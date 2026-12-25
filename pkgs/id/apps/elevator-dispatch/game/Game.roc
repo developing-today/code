@@ -291,8 +291,21 @@ pick_row = |m, key|
     else if key == "w" and m.cursor > 0 { { ..m, cursor: m.cursor - 1, path: "${m.path}w" } }
     else { m }
 
+# Word/button aliases canonicalise to the tape keys recorded in the
+# snapshot path, so buttons/text/terminal replay identically to WASD.
+normalize : Str -> Str
+normalize = |key|
+    if key == "up" { "w" } else if key == "down" { "s" }
+    else if key == "left" { "a" } else if key == "right" { "d" }
+    else if key == "step" { "n" } else if key == "run" { "g" }
+    else if key == "edit" { "e" } else if key == "level" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, key| step(m, normalize(key))
+
+step : Model, Str -> Model
+step = |m, key|
     if key == "reset" { init(m.seed) }
     else if Str.count_utf8_bytes(m.path) >= max_path { m }
     else if m.phase != "in_progress" {
@@ -371,13 +384,13 @@ view : Model -> Str
 view = |m| {
     tower = Str.join_with(List.map(RocList.indices(floors(m.difficulty)), |i| floor_line(m, floors(m.difficulty) - 1 - i)), "\n")
     rules = Str.join_with(List.map(RocList.indices(4), |row| policy_line(m, row)), "\n")
-    status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}"
+    status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}  Goal beat ${m.baseline.to_str()}"
     hint =
         if m.phase != "in_progress" { "E edit policy" }
         else if m.clock != 0 { "N step  G run" }
         else if m.path == "" { "W/S pick  A/D change  N step  G run  V level" }
         else { "W/S pick  A/D change  N step  G run" }
-    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${notice(m)}\n${hint}"
+    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${notice(m)}\n${hint}\n[Up] [Down] [Left] [Right] [Step] [Run] [Edit] [Level]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -450,6 +463,12 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and init(95) == 
 expect restore(snapshot(play(start(3, 1), "sdnnn"))) == play(start(3, 1), "sdnnn") and restore("${snapshot(play(init(0), "sd"))}q") == init(0)
 expect restore("ED1104") == init(0) and restore("ED1002") == init(0) and restore("ED1") == init(0) and restore("bad") == init(0)
 expect Str.contains(view(init(0)), "ELEVATOR DISPATCH  Normal  tick 0  0 pts\n 9 |  .  |  .  |  .  |\n")
-expect Str.contains(view(init(0)), " 0 | A0- | B0- | C0- |\n> Distance weight 1\n  Load weight 0\n  Reverse penalty 0\n  Idle cars park at stay\nDelivered 0 of 36  Wait 0  Longest 0  Baseline 114\n")
+expect Str.contains(view(init(0)), " 0 | A0- | B0- | C0- |\n> Distance weight 1\n  Load weight 0\n  Reverse penalty 0\n  Idle cars park at stay\nDelivered 0 of 36  Wait 0  Longest 0  Baseline 114  Goal beat 114\n")
 expect Str.contains(view(play(init(0), "sssdd")), "> Idle cars park at floor 1") and Str.contains(view(play(init(0), route_zero)), "Your policy saved 50 ticks of waiting!")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1500")
+
+# Lane SA: word/button aliases replay as the canonical tape keys.
+expect update(init(0), 1, "run") == update(init(0), 1, "g")
+    and update(init(0), 1, "down") == update(init(0), 1, "s")
+    and restore(snapshot(update(init(0), 1, "run"))) == update(init(0), 1, "g")
+    and Str.contains(view(init(0)), "[Step] [Run]")

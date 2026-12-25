@@ -24,7 +24,7 @@ fn asset_store_publishes_revisions_and_resolves_declared_parts() {
     let pref = PresentationRef {
         asset: rev1.clone(),
         filters: vec![glow.clone()],
-        parts: BTreeMap::from([(cape.clone(), vec![glow.clone()])]),
+        parts: BTreeMap::from([(cape, vec![glow.clone()])]),
     };
     assert!(matches!(pref.resolve(&store), Resolution::Rich(_)));
 

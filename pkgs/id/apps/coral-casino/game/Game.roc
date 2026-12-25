@@ -170,10 +170,27 @@ act = |m, key| {
     } else { m }
 }
 
+canon : Str -> Str
+canon = |key|
+    if key == "X" or key == "hit" or key == "deal" { "x" }
+    else if key == "Z" or key == "stand" { "z" }
+    else if key == "D" or key == "double" { "d" }
+    else if key == "B" or key == "auto" { "b" }
+    else if key == "C" or key == "cpu" { "c" }
+    else if key == "U" or key == "humans" { "u" }
+    else if key == "V" or key == "level" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw|
+    if raw == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if raw == "next" and m.done { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } }
     else if m.done { m }
+    else { update_key(m, canon(raw)) }
+
+update_key : Model, Str -> Model
+update_key = |m, key|
+    if Bool.False { m }
     else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
     else if (cpu(m) and key != "c") or (!cpu(m) and key == "c") { m }
@@ -190,7 +207,10 @@ update = |m, _pid, key|
 view : Model -> Str
 view = |m| {
     round = if m.live { m.rounds + 1 } else { m.rounds }
-    header = "CORAL CASINO  ${round.to_str()}/6  Play chips"
+    best = high(m.scores)
+    leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+    lead = if List.len(leaders) == 1 { "  Leader P${(List.get(leaders, 0) ?? 0).to_str()}" } else { "  Leader tied" }
+    header = "CORAL CASINO  ${round.to_str()}/6  Play chips${lead}"
     dealer =
         if m.live { "${face((List.get(m.dealer, 0) ?? 0))} ??" }
         else if m.rounds == 0 { "?? ??" }
@@ -203,15 +223,17 @@ view = |m| {
             else if natural(cards) { "${labels(cards)}  / BJ" }
             else {
                 doubled = if (List.get(m.stakes, p - 1) ?? 0) == 4 { " x2" } else { "" }
-                "${labels(cards)}  / ${total(cards).to_str()}${doubled}"
+                soft_tag = if soft(cards) and total(cards) <= 21 { " soft" } else { "" }
+                bust = if total(cards) > 21 { " BUST" } else if total(cards) == 21 { " 21!" } else { "" }
+                "${labels(cards)}  / ${total(cards).to_str()}${soft_tag}${doubled}${bust}"
             }
         "P${p.to_str()}${pointer}  ${status}"
     })
     hint =
-        if m.done { "Six hands complete" }
-        else if !m.live { "X deal   Natural pays 3" }
-        else if List.len(hand(m, m.seat)) == 2 { "X hit  Z stand  D double" }
-        else { "X hit  Z stand" }
+        if m.done { "Six hands complete  [next] new match  [reset] replay" }
+        else if !m.live { "[deal] X   Natural pays 3" }
+        else if List.len(hand(m, m.seat)) == 2 { "[hit] X  [stand] Z  [double] D  [auto] B" }
+        else { "[hit] X  [stand] Z  [auto] B" }
     "${header}\n${standings(m)}\nDealer  ${dealer}\n${Str.join_with(rows, "\n")}\n${m.notice}\n${hint}\n${settings(m)}"
 }
 
@@ -241,7 +263,7 @@ standings = |m| Str.join_with(List.map(seats, |p| {
 settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  reset to replay" }
+    if m.done { "${outcome(m)}  /  next for a new match" }
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
@@ -339,5 +361,12 @@ expect {
 finish = List.fold(List.repeat("", 246), init(2147483645), |m, _v| update(m, 1, if cpu(m) { "c" } else { "b" }))
 expect finish.done and finish.rounds == 6 and !cpu(finish) and outcome(finish) != "in_progress"
 expect List.all(finish.scores, |chips| chips <= 48) and Str.contains(records(finish), "coral-casino")
-expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == init(2147483645)
+expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == { ..init(2147483645), humans: finish.humans, difficulty: finish.difficulty }
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}x") == init(0)
+
+expect update(init(1), 1, "deal") == update(init(1), 1, "x") and update(init(1), 1, "HIT") == init(1)
+expect {
+    nxt = update(finish, 1, "next")
+    !nxt.done and nxt.rounds == 0 and nxt.humans == finish.humans and update(init(1), 1, "next") == init(1)
+}
+expect Str.contains(view(init(1)), "[deal]") and Str.contains(view(init(1)), "Leader")

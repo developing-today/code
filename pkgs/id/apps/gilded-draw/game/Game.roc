@@ -140,10 +140,36 @@ draw = |m| {
     }
 }
 
+# Word/button aliases canonicalise to the tape keys.
+normalize : Str -> Str
+normalize = |ev|
+    if ev == "left" { "a" } else if ev == "right" { "d" }
+    else if ev == "hold" { "z" }
+    else if ev == "deal" or ev == "draw" or ev == "play" or ev == "enter" { "x" }
+    else if ev == "hint" { "h" } else if ev == "next" { "n" }
+    else { ev }
+
+# Suggested holds: a made hand stays pat; otherwise keep pairs/trips
+# and every jack-or-better card (aces included).
+hint_pick : Model -> U64
+hint_pick = |m|
+    if rank(m.cards) >= 5 { 31 }
+    else {
+        List.fold(List.map_with_index(m.cards, |card, i| (card, i)), 0, |mask, pair| {
+            r = pair.0 % 13
+            copies = List.len(List.keep_if(m.cards, |c| c % 13 == r))
+            if copies >= 2 or r == 0 or r >= 10 { mask + (List.get(weights, pair.1) ?? 0) } else { mask }
+        })
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, ev|
+update = |m, _pid, ev| step(m, normalize(ev))
+
+step : Model, Str -> Model
+step = |m, ev|
     if ev == "reset" { init(m.seed) }
-    else if outcome(m) != "in_progress" { m }
+    else if outcome(m) != "in_progress" { if ev == "n" { init(m.seed + 1) } else { m } }
+    else if ev == "h" and m.active { select_at(m, m.choice, hint_pick(m)) }
     else if ev == "x" { if m.active { draw(m) } else { deal(m) } }
     else if ev == "a" { select_at(m, (m.choice + 4) % 5, m.pick) }
     else if ev == "d" { select_at(m, (m.choice + 1) % 5, m.pick) }
@@ -169,10 +195,10 @@ view = |m| {
     table = "${cards}\n${locks}\n${cursor}\n${status}"
     result = outcome(m)
     prompt =
-        if result != "in_progress" { "${result}  reset to replay" }
-        else if m.active { "A/D move ^   Z hold H   X draw" }
-        else { "X deal for 1 chip   Goal >5" }
-    "${head}\n${table}\n${prompt}\nJJ+ 1  Two pair 2  Trips 3\nRun 4  Flush 6  House 9  Four 25\nStraight flush 50  Royal 250"
+        if result != "in_progress" { "${result}  N next run   reset replay" }
+        else if m.active { "A/D move ^   Z hold H   H hint   X draw" }
+        else { "X deal for 1 chip   Goal finish above 5" }
+    "${head}\n${table}\n${prompt}\n[Left] [Right] [Hold] [Hint] [Deal] [Next]\nJJ+ 1  Two pair 2  Trips 3\nRun 4  Flush 6  House 9  Four 25\nStraight flush 50  Royal 250"
 }
 
 layout : Model, U64, U64 -> Str
@@ -270,3 +296,9 @@ expect {
 expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)
 
 expect rank(finish.cards) == 4 and finish.kept == 7
+
+# Lane SA: hint holds the pair of aces on the seed-zero deal; next run.
+expect update(play(init(0), "x"), 1, "hint").pick != 0
+    and update(play(init(0), "x"), 1, "right") == update(play(init(0), "x"), 1, "d")
+    and Str.contains(view(init(0)), "[Hold] [Hint] [Deal]")
+    and update({ ..init(0), rounds: 5, chips: 7 }, 1, "next") == init(1)

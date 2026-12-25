@@ -336,7 +336,7 @@ put = |model, p, spots, said| {
     grown = { ..model, placed: List.append(model.placed, { piece: p, cells: spots }) }
     if List.len(grown.placed) == List.len(names) {
         done = log({ ..grown, phase: "done", solved: grown.solved + 1 }, "puzzle ${U64.to_str(grown.puzzle)} tiled")
-        { ..done, last_msg: "${said} TILED puzzle ${U64.to_str(grown.puzzle)}" }
+        { ..done, last_msg: "${said} TILED puzzle ${U64.to_str(grown.puzzle)} score=${U64.to_str(score(done))} grade=${grade(done)} say next" }
     } else {
         { ..grown, last_msg: said }
     }
@@ -430,6 +430,19 @@ do_hint = |model| {
 do_next : Model -> Model
 do_next = |model| if model.phase == "tile" { fail(model, "puzzle_in_progress") } else { deal(model) }
 
+## Live arcade score: 10 a covered cell, 50 a placed piece, 150 off a
+## hint, 500 for the tiling.
+score : Model -> U64
+score = |model| {
+    gain = List.len(covered(model)) * 10 + List.len(model.placed) * 50 + if model.phase == "done" { 500 } else { 0 }
+    loss = model.hints * 150
+    if gain > loss { gain - loss } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
+
+
 # --- Projection ----------------------------------------------------------------
 
 ## The piece on a cell, or a dot.
@@ -463,11 +476,11 @@ projection : Model -> List(Str)
 projection = |model| {
     cover = "${U64.to_str(List.len(covered(model)))} of ${U64.to_str(model.rows * model.cols)} cells covered"
     state = if model.phase == "done" { "tiled; say next for another puzzle" } else { cover }
-    List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tray: ${tray(model)}", "tally: ${tally(model)}"], grid_lines(model))
+    List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tray: ${tray(model)}", "tally: ${tally(model)} score=${U64.to_str(score(model))}", "[Hint] [Undo] [Next] [Reset]"], grid_lines(model))
 }
 
 status_line : Model -> Str
-status_line = |model| "PENTOMINO viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} tiled=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)}"
+status_line = |model| "PENTOMINO viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} tiled=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)} score=${U64.to_str(score(model))}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -517,6 +530,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "covered", value: num(List.len(covered(model))) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
+    { key: "score", value: num(score(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -765,4 +779,14 @@ expect {
     and update(run(m, ["as spectator", "hint"]), 1, "reset") == m
     and Str.starts_with(run(m, ["bogus"]).last_msg, "ERROR:")
     and Str.contains(view(m), "\"reset\"")
+}
+
+# Arcade layer: live score and button row (undo/next already existed).
+expect {
+    m = init(13)
+    h = run(m, ["hint"])
+    score(m) == 0
+    and score(h) == 0
+    and List.any(projection(m), |l| l == "[Hint] [Undo] [Next] [Reset]")
+    and has_text(status_line(h), "score=")
 }

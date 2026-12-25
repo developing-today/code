@@ -131,7 +131,7 @@ land = |m, i|
             bonus = if cleared { 25 * m.wave } else { 0 }
             score = m.points + landing_points + bonus
             tape = "${m.tape}${key(i)}"
-            if cleared and m.wave < 3 {
+            if cleared and m.wave != 3 {
                 # Next shift: fresh schedule and clock, score and tape
                 # carry over.
                 { ..m, wave: m.wave + 1, ticks: 0, runway_free: 0,
@@ -173,6 +173,10 @@ clock = |event|
 update : Model, U64, Str -> Model
 update = |m, player, event|
     if event == "reset" and player > 0 { init(m.seed) }
+    else if event == "n" and player > 0 and m.outcome == "won" {
+        { ..m, wave: 4, ticks: 0, runway_free: 0, planes: planes_for(3, m.seed % 3),
+            landed: 0, tape: "${m.tape}n", outcome: "in_progress", paused: Bool.False }
+    }
     else if event == "tick" or clock(event) { tick(m) }
     else if player == 0 or m.outcome != "in_progress" { m }
     else if event == "pause" or event == "p" or event == "P" { { ..m, paused: !m.paused } }
@@ -198,12 +202,12 @@ view = |m| {
     controls = "Controls: a-${last_key} land  p/pause  reset  tick advances clock"
     paused_tag = if m.paused { "  PAUSED" } else { "" }
     result =
-        if m.outcome == "won" { "All shifts cleared! You won. Reset to play again." }
+        if m.outcome == "won" { "All shifts cleared! You won. N endless tower, reset to play again." }
         else if m.outcome == "lost" { "Fuel exhausted on shift ${m.wave.to_str()}/3. Reset to retry." }
         else if m.paused { "PAUSED — p/pause resume  reset restart" }
         else if m.landed == 0 and m.wave > 1 and m.ticks == 0 { "Shift cleared! ${controls}" }
         else { controls }
-    "TOWER CONTROL  Shift ${m.wave.to_str()}/3${paused_tag}\nTick ${m.ticks.to_str()}   Score ${m.points.to_str()}   Landed ${m.landed.to_str()}/${(List.len(m.planes)).to_str()}\n${Str.join_with(rows, "\n")}\n${tower}\n${result}"
+    "TOWER CONTROL  Shift ${m.wave.to_str()}${if m.wave <= 3 { "/3" } else { " endless" }}${paused_tag}\nTick ${m.ticks.to_str()}   Score ${m.points.to_str()}   Landed ${m.landed.to_str()}/${(List.len(m.planes)).to_str()}\n${Str.join_with(rows, "\n")}\n${tower}\n${result}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -212,7 +216,7 @@ layout = |m, _width, _height| view(m)
 wants : Model -> Str
 wants = |m| {
     # The clock speeds up each shift: 1000, then 800, then 600 ms.
-    speed = if m.wave == 3 { "600" } else if m.wave == 2 { "800" } else { "1000" }
+    speed = if m.wave == 1 { "1000" } else if m.wave == 2 { "800" } else if m.wave >= 9 { "300" } else { (600 - 50 * (m.wave - 3)).to_str() }
     if m.outcome == "in_progress" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${speed}\"],\"requests\":[]}" }
     else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
 }
@@ -255,7 +259,7 @@ restore = |text| {
     is_paused = size >= 5 and (List.get(bytes, size - 1) ?? 0) == 80
     body = if is_paused { List.drop_last(bytes, 1) } else { bytes }
     body_size = List.len(body)
-    if body_size < 4 or body_size > 80 or as_text(List.sublist(body, { start: 0, len: 2 })) != "A1" {
+    if body_size < 4 or body_size > 240 or as_text(List.sublist(body, { start: 0, len: 2 })) != "A1" {
         init(0)
     } else {
         seed = number(body, 2)
@@ -449,3 +453,14 @@ expect List.all([0, 1, 2, 17, 57, 99], |seed| {
     and restored == paused
     and update(resumed, 1, "tick") == update(mid, 1, "tick")
 })
+
+# Endless tower: N after the win opens shift 4 (550 ms clock);
+# clearing it banks 49 + 100 and opens shift 5.
+expect {
+    endless = update(campaign, 1, "n")
+    cleared4 = play_events(endless, ["b", "tick", "tick", "d", "tick", "tick", "a", "tick", "tick", "f", "tick", "tick", "c", "tick", "tick", "e", "tick", "tick", "g"])
+    endless.wave == 4 and endless.points == 235 and endless.outcome == "in_progress"
+    and Str.contains(wants(endless), "time.tick:550")
+    and cleared4.wave == 5 and cleared4.points == 384
+    and restore(snapshot(cleared4)) == cleared4
+}

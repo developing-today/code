@@ -89,15 +89,4 @@ public class DocumentSelectionTest {
         assertFalse(DocumentSelection.isImageOnly(null));
     }
 
-    @Test public void imagePredicateMaxCountAndUnmodifiableResultHold() {
-        assertTrue(DocumentSelection.isImageOnly(new String[]{"image/png", ".webp"}));
-        assertFalse(DocumentSelection.isImageOnly(new String[]{"image/png", "application/zip"}));
-        assertFalse(DocumentSelection.isImageOnly(null));
-        assertEquals(1, DocumentSelection.maxCount(false));
-        assertEquals(DocumentSelection.LIMIT, DocumentSelection.maxCount(true));
-
-        List<String> selected = DocumentSelection.collect(true, 2, i -> "doc-" + i, ignored -> true);
-        assertEquals(Arrays.asList("doc-0", "doc-1"), selected);
-        assertThrows(UnsupportedOperationException.class, () -> selected.add("doc-2"));
-    }
 }

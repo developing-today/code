@@ -46,3 +46,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+- `rematch`: after a result, play again keeping mode/difficulty — winning as **A** steps up to the next board size; a DANGER line warns while hot 3-sided boxes are ready to claim

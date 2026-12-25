@@ -37,6 +37,7 @@ Model : {
     pencils : List(U64),
     moves : U64,
     hints : U64,
+    history : List(Str),
     journal : List(Str),
     steps : U64,
     last_msg : Str,
@@ -137,6 +138,7 @@ setup = |seed, puzzle, transform| {
         pencils: List.map(RocList.indices(cell_count), |_| 0),
         moves: 0,
         hints: 0,
+        history: [],
         journal: [],
         steps: 0,
         last_msg: "",
@@ -252,6 +254,8 @@ update = |model, _pid, raw| {
         "pencil" => handle_pencil(model, cmd.args)
         "p" => handle_pencil(model, cmd.args)
         "hint" => handle_hint(model)
+        "undo" => handle_undo(model)
+        "next" => handle_next(model)
         "check" => handle_check(model)
         "new" => handle_new(model, cmd.args)
         "restart" => restarted(model)
@@ -263,7 +267,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: set <row> <col> <digit> | clear <row> <col> | pencil <row> <col> <digit> | hint | check | new [seed] | restart | quit. Rows and columns are 1 to 5, digits 1 to 5."
+help_text = "COMMANDS: set <row> <col> <digit> | clear <row> <col> | pencil <row> <col> <digit> | hint | undo | check | next | new [seed] | restart | quit. Rows and columns are 1 to 5, digits 1 to 5."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -317,7 +321,7 @@ handle_set = |model, args| {
     } else if at(model.cells, i) == d {
         { ..model, last_msg: "ERROR: already ${U64.to_str(d)} at ${cell_name(i)}" }
     } else {
-        placed = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1 }
+        placed = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, history: List.append(model.history, cells_text(model.cells)) }
         logged = log(placed, "${U64.to_str(placed.moves)}. ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "SET ${cell_name(i)} = ${U64.to_str(d)}")
     }
@@ -332,7 +336,7 @@ handle_clear = |model, args| {
     } else if at(model.cells, i) == 0 {
         { ..model, last_msg: "ERROR: already_empty ${cell_name(i)}" }
     } else {
-        cleared = { ..model, cells: RocList.replace_at(model.cells, i, 0), moves: model.moves + 1 }
+        cleared = { ..model, cells: RocList.replace_at(model.cells, i, 0), moves: model.moves + 1, history: List.append(model.history, cells_text(model.cells)) }
         logged = log(cleared, "${U64.to_str(cleared.moves)}. ${cell_name(i)} cleared")
         { ..logged, last_msg: "CLEARED ${cell_name(i)}" }
     }
@@ -365,11 +369,45 @@ handle_hint = |model| {
     } else {
         i = List.fold(RocList.indices(cell_count), 99, |found, j| if found == 99 and at(model.cells, j) != at(model.solution, j) { j } else { found })
         d = at(model.solution, i)
-        hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
+        hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1, history: List.append(model.history, cells_text(model.cells)) }
         logged = log(hinted, "${U64.to_str(hinted.moves)}. hint ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "HINT ${cell_name(i)} = ${U64.to_str(d)}")
     }
 }
+
+## Take back the last set, clear or hint (a hint taken back still counts).
+handle_undo : Model -> Model
+handle_undo = |model| {
+    if solved(model) {
+        { ..model, last_msg: "ERROR: solved_say_next" }
+    } else {
+        match List.last(model.history) {
+            Err(_) => { ..model, last_msg: "ERROR: nothing_to_undo" }
+            Ok(prev) => {
+                undone = { ..model, cells: List.map(Str.to_utf8(prev), digit_value), moves: model.moves + 1, history: List.take_first(model.history, List.len(model.history) - 1) }
+                logged = log(undone, "${U64.to_str(undone.moves)}. undo")
+                { ..logged, last_msg: "UNDO score=${U64.to_str(score(logged))}" }
+            }
+        }
+    }
+}
+
+## The next puzzle, once this one is solved.
+handle_next : Model -> Model
+handle_next = |model| if solved(model) { deal(model.seed % max_seed + 1) } else { { ..model, last_msg: "ERROR: puzzle_in_progress" } }
+
+## Live arcade score: 100 a filled cell of your own, 50 off a conflict
+## cell, 150 off a hint, 500 for the solve. Never reads the solution.
+score : Model -> U64
+score = |model| {
+    filled = List.len(List.keep_if(RocList.indices(cell_count), |i| at(model.givens, i) == 0 and at(model.cells, i) != 0))
+    gain = filled * 100 + if solved(model) { 500 } else { 0 }
+    loss = List.len(conflicts(model.cells, model.greater)) * 50 + model.hints * 150
+    if gain > loss { gain - loss } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
 
 handle_check : Model -> Model
 handle_check = |model| {
@@ -386,7 +424,7 @@ finished : Model, Str -> Model
 finished = |model, msg| {
     if solved(model) {
         logged = log(model, "solved in ${U64.to_str(model.moves)} moves")
-        { ..logged, last_msg: "SOLVED in ${U64.to_str(model.moves)} moves" }
+        { ..logged, last_msg: "SOLVED in ${U64.to_str(model.moves)} moves score=${U64.to_str(score(model))} grade=${grade(model)} say next" }
     } else {
         { ..model, last_msg: msg }
     }
@@ -495,13 +533,13 @@ projection = |model| {
     marked = List.keep_if(RocList.indices(cell_count), |i| at(model.cells, i) == 0 and at(model.pencils, i) != 0)
     marks = List.map(marked, |i| "pencil ${cell_name(i)}: ${marks_text(at(model.pencils, i))}")
     conflict_line = if List.is_empty(bad) { "conflicts: none" } else { "conflicts: ${Str.join_with(List.map(bad, cell_name), " ")}" }
-    List.concat(List.append(grid_lines(model), conflict_line), marks)
+    List.concat(List.concat(List.append(grid_lines(model), conflict_line), marks), ["[Hint] [Check] [Undo] [Next] [Restart]"])
 }
 
 status_line : Model -> Str
 status_line = |model| {
     state = if solved(model) { "solved" } else { "playing" }
-    "FUTOSHIKI puzzle=${U64.to_str(model.puzzle + 1)} view=${U64.to_str(model.transform + 1)} moves=${U64.to_str(model.moves)} empty=${U64.to_str(empty_count(model))} hints=${U64.to_str(model.hints)} ${state}"
+    "FUTOSHIKI puzzle=${U64.to_str(model.puzzle + 1)} view=${U64.to_str(model.transform + 1)} moves=${U64.to_str(model.moves)} empty=${U64.to_str(empty_count(model))} hints=${U64.to_str(model.hints)} score=${U64.to_str(score(model))} ${state}"
 }
 
 view : Model -> Str
@@ -526,6 +564,9 @@ layout = |model, width, height| {
     Ui.render_json(Ui.doc("Futoshiki", root, [
         Ui.action("check", "check", "Check"),
         Ui.action("hint", "hint", "Hint"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("next", "next", "Next puzzle"),
+        Ui.action("restart", "restart", "Restart"),
         Ui.action("new", "new", "New puzzle"),
         Ui.action("help", "help", "Help"),
     ]))
@@ -549,6 +590,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, model.greater), |i| RocJson.String(cell_name(i)))) },
     { key: "moves", value: num(model.moves) },
     { key: "hints", value: num(model.hints) },
+    { key: "score", value: num(score(model)) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
@@ -581,6 +623,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "pencils", value: RocJson.Array(List.map(model.pencils, num)) },
     { key: "moves", value: num(model.moves) },
     { key: "hints", value: num(model.hints) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -619,6 +662,7 @@ restore = |raw| match RocJson.decode(raw) {
                         pencils: pencils,
                         moves: RocJson.get_u64_or(obj, "moves", 0),
                         hints: RocJson.get_u64_or(obj, "hints", 0),
+                        history: List.keep_if(RocJson.get_strings_or(obj, "history", []), |h| List.len(Str.to_utf8(h)) == cell_count and List.all(Str.to_utf8(h), |b| b == 46 or digit_value(b) != 0)),
                         journal: Panel.journal_read(obj, max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY futoshiki")),
@@ -751,7 +795,7 @@ expect {
     done = run(m, solving(m))
     hinted = run(m, List.map(RocList.indices(cell_count), |_| "hint"))
     solved(done)
-    and done.last_msg == "SOLVED in 25 moves"
+    and Str.starts_with(done.last_msg, "SOLVED in 25 moves score=")
     and run(done, ["set 1 1 1"]).last_msg == "ERROR: solved"
     and run(done, ["hint"]).last_msg == "ERROR: solved"
     and solved(hinted)
@@ -785,4 +829,21 @@ expect {
     and restore(snapshot({ ..start, pencils: RocList.replace_at(start.pencils, 0, 1) })) == init(0)
     and restore(snapshot({ ..start, puzzle: 99 })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Arcade layer: live score, undo, next after the solve, button row.
+expect {
+    m = init(3)
+    a = run(m, ["set 2 3 4"])
+    u = run(a, ["undo"])
+    done = run(m, solving(m))
+    score(m) == 0
+    and score(done) >= 500
+    and u.cells == m.cells
+    and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and run(m, ["next"]).last_msg == "ERROR: puzzle_in_progress"
+    and run(done, ["undo"]).last_msg == "ERROR: solved_say_next"
+    and run(done, ["next"]).seed == m.seed % max_seed + 1
+    and List.any(projection(m), |l| l == "[Hint] [Check] [Undo] [Next] [Restart]")
+    and restore(snapshot(a)) == a
 }

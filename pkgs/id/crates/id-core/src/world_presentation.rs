@@ -2842,7 +2842,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .clone(),
-            ..valid_result.clone()
+            ..valid_result
         };
         assert!(form.validate_result(&invalid_result).is_err());
         let with_html = serde_json::json!({

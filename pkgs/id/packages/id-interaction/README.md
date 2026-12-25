@@ -73,7 +73,7 @@ expect match Form.text(entries, "page") {
   preserves focus across page-size changes (plus `count`, `is_empty`,
   `first`, `last`, `has_prev`, `has_next`, `prev`, `next`, `advance_by`,
   `retreat_by`, `contains`, `page_of` returning `Try(U64, [ZeroSize, OutOfRange])`,
-  and `local_index` / `global_index` returning `OutOfWindow`). Zero page size produces `Err(ZeroSize)`. Empty lists have zero
+  `local_index` / `global_index` returning `OutOfWindow`, `remaining_pages` (pages strictly following this window), `rows_after` (rows in `total` strictly after `end`), `is_first`, and `is_last`). Zero page size produces `Err(ZeroSize)`. Empty lists have zero
   pages and offsets. Both page calculation and selection use constant space even for
   U64-sized lists.
 

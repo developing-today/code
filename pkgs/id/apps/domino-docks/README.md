@@ -24,3 +24,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Word/button controls (`left/right/up/down/play/hint/auto/next`) mirror WASD/X; `hint` jumps to the richest pair and `next` starts a fresh match keeping seats and level.

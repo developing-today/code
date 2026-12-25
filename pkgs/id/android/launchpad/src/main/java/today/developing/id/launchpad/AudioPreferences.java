@@ -69,6 +69,10 @@ final class AudioPreferences {
         return Math.max(MIN_PERCENT, Math.min(MAX_PERCENT, value));
     }
 
+    private static int clampPercent(long value) {
+        return (int) Math.max(0L, Math.min(100L, value));
+    }
+
     private static boolean parseBool(JSONObject obj, String key, boolean fallback) {
         if (!obj.has(key)) return fallback;
         Object raw = obj.opt(key);
@@ -79,13 +83,13 @@ final class AudioPreferences {
         if (obj.has(pctKey)) {
             Object raw = obj.opt(pctKey);
             if (raw instanceof Number n && Double.isFinite(n.doubleValue())) {
-                return clampPercent((int) Math.round(n.doubleValue()));
+                return clampPercent(Math.round(n.doubleValue()));
             }
         }
         if (obj.has(floatKey)) {
             Object raw = obj.opt(floatKey);
             if (raw instanceof Number n && Double.isFinite(n.doubleValue())) {
-                return clampPercent((int) Math.round(n.doubleValue() * 100.0));
+                return clampPercent(Math.round(n.doubleValue() * 100.0));
             }
         }
         return fallback;
@@ -110,6 +114,11 @@ final class AudioPreferences {
         } catch (JSONException invalid) {
             return null;
         }
+    }
+
+    static AudioPreferences decodeOrDefault(String raw) {
+        AudioPreferences parsed = decode(raw);
+        return parsed != null ? parsed : DEFAULT;
     }
 
     String encode() {
@@ -160,6 +169,30 @@ final class AudioPreferences {
         return !isAudible();
     }
 
+    boolean isDefault() {
+        return equals(DEFAULT);
+    }
+
+    boolean isMusicSuppressedByReducedMotion() {
+        return !muted && music && musicPercent > 0 && reducedMotion;
+    }
+
+    AudioPreferences toggleMuted() {
+        return withMuted(!muted);
+    }
+
+    AudioPreferences adjustSfxPercent(int delta) {
+        long target = (long) sfxPercent + (long) delta;
+        int clamped = (int) Math.max(0L, Math.min(100L, target));
+        return withSfxPercent(clamped);
+    }
+
+    AudioPreferences adjustMusicPercent(int delta) {
+        long target = (long) musicPercent + (long) delta;
+        int clamped = (int) Math.max(0L, Math.min(100L, target));
+        return withMusicPercent(clamped);
+    }
+
     AudioPreferences withSfx(boolean enabled) {
         return new AudioPreferences(muted && !enabled, enabled, music,
                 sfxPercent, musicPercent, haptics, captions, reducedMotion);
@@ -187,6 +220,14 @@ final class AudioPreferences {
                 sfxPercent, next, haptics, captions, reducedMotion);
     }
 
+    AudioPreferences withVolumes(int nextSfxPercent, int nextMusicPercent) {
+        int nextSfx = clampPercent(nextSfxPercent);
+        int nextMusic = clampPercent(nextMusicPercent);
+        boolean nextMuted = muted && nextSfx == 0 && nextMusic == 0;
+        return new AudioPreferences(nextMuted, nextSfx > 0, nextMusic > 0,
+                nextSfx, nextMusic, haptics, captions, reducedMotion);
+    }
+
     AudioPreferences withHaptics(boolean value) {
         return new AudioPreferences(muted, sfx, music, sfxPercent, musicPercent, value, captions, reducedMotion);
     }
@@ -207,28 +248,6 @@ final class AudioPreferences {
     AudioPreferences withMusicEnabled(boolean value) {
         boolean nextMuted = value ? false : (muted || !sfx);
         return new AudioPreferences(nextMuted, sfx, value, sfxPercent, musicPercent, haptics, captions, reducedMotion);
-    }
-
-    boolean isAudible() {
-        return effectiveSfxGain() > 0f || effectiveMusicGain() > 0f;
-    }
-
-    boolean isDefault() {
-        return equals(DEFAULT);
-    }
-
-    @Override public boolean equals(Object other) {
-        if (this == other) return true;
-        if (!(other instanceof AudioPreferences)) return false;
-        AudioPreferences that = (AudioPreferences) other;
-        return muted == that.muted
-                && sfx == that.sfx
-                && music == that.music
-                && sfxPercent == that.sfxPercent
-                && musicPercent == that.musicPercent
-                && haptics == that.haptics
-                && captions == that.captions
-                && reducedMotion == that.reducedMotion;
     }
 
     @Override public int hashCode() {
@@ -278,8 +297,4 @@ final class AudioPreferences {
                 && reducedMotion == that.reducedMotion;
     }
 
-    @Override
-    public int hashCode() {
-        return Objects.hash(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, reducedMotion);
-    }
 }
