@@ -34,11 +34,13 @@ Ident : { kind : Str, bytes : List(U64) }
 Parsed : { ok : Bool, id : Ident }
 
 ## `mode` is the last result shown: "", "inspect", "compare" or "sort".
-Model : { mode : Str, ids : List(Ident), saved : List(Ident), message : Str, ok : Bool }
+## The `chal` fields hold the arcade challenge; `hist` is its replay log.
+Model : { mode : Str, ids : List(Ident), saved : List(Ident), message : Str, ok : Bool, chal : Bool, base : U64, round_no : U64, score : U64, streak : U64, tries : U64, hinted : Bool, done : Bool, over : Bool, won : Bool, hist : List(Str) }
 
 title = "UUID & ULID Inspector"
 app_id = "uuid-ulid-inspect"
-help = "Enter inspect followed by a UUID or ULID, compare with two identifiers, or sort with 2 to 8. save keeps the inspected identifier and forget clears the list. Try inspect 01AN4Z07BY79KA1307SR9X4MV3"
+help = "inspect <id>, compare <a> <b>, sort <2-8 ids>, save, forget. challenge [seed] starts the arcade game: answer <text>, hint (-25), next, lab exits; reach 300 in 5 rounds. Try inspect 01AN4Z07BY79KA1307SR9X4MV3"
+button_row = "[Example] [Challenge] [Hint] [Next] [Help] [Reset]"
 
 max_saved : U64
 max_saved = 8
@@ -47,7 +49,7 @@ max_sort : U64
 max_sort = 8
 
 init : U64 -> Model
-init = |_seed| { mode: "", ids: [], saved: [], message: help, ok: Bool.True }
+init = |_seed| { mode: "", ids: [], saved: [], message: help, ok: Bool.True, chal: Bool.False, base: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, done: Bool.False, over: Bool.False, won: Bool.False, hist: [] }
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -56,7 +58,7 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat([button_row], lines(model)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -90,7 +92,22 @@ apply = |model, words| {
     rest = List.drop_first(words, 1)
     count = List.len(rest)
     bad = first_bad(rest)
-    if verb == "inspect" or verb == "compare" or verb == "sort" {
+    if verb == "challenge" {
+        if count == 1 and lower_text(Commands.arg(rest, 0)) == "off" { exit_game(model) }
+        else if count == 0 { start_game(model, 0) }
+        else if count == 1 and seed_of(Commands.arg(rest, 0)).ok { start_game(model, seed_of(Commands.arg(rest, 0)).value) }
+        else { fail(model, "Enter challenge, challenge <seed>, or challenge off.") }
+    } else if verb == "lab" {
+        if count == 0 { exit_game(model) } else { fail(model, "Enter lab to leave the challenge.") }
+    } else if verb == "answer" {
+        answer_game(model, rest)
+    } else if verb == "hint" {
+        if count == 0 { hint_game(model) } else { fail(model, "Enter hint on its own.") }
+    } else if verb == "next" {
+        if count == 0 { next_game(model) } else { fail(model, "Enter next on its own.") }
+    } else if model.chal and (verb == "inspect" or verb == "compare" or verb == "sort" or verb == "save" or verb == "forget") {
+        fail(model, "Challenge running: answer, hint, next, or lab to exit first.")
+    } else if verb == "inspect" or verb == "compare" or verb == "sort" {
         wanted =
             if verb == "inspect" { count == 1 }
             else if verb == "compare" { count == 2 }
@@ -122,6 +139,141 @@ when_saving = |model| match List.first(model.ids) {
         else if List.len(model.saved) >= max_saved { fail(model, "Up to 8 identifiers can be saved. Enter forget to clear them.") }
         else { { ..model, saved: List.append(model.saved, id), ok: Bool.True, message: "Saved ${canonical(id)}." } }
     Err(_) => fail(model, "Inspect an identifier first, then save it.")
+}
+
+## Arcade challenge: 5 rounds from a rotating pool, reach 300 to win.
+## Correct scores 100/60/30 by attempt, plus a streak bonus of 10 per
+## consecutive correct round (capped at 30); a hint costs 25, once a round.
+goal : U64
+goal = 300
+
+Seed : { ok : Bool, value : U64 }
+
+## A seed word as a pool offset, folded modulo the pool size.
+seed_of : Str -> Seed
+seed_of = |word| {
+    bytes = Str.to_utf8(word)
+    if List.is_empty(bytes) or List.any(bytes, |c| c < 48 or c > 57) { { ok: Bool.False, value: 0 } }
+    else { { ok: Bool.True, value: List.fold(bytes, 0, |acc, c| (acc * 10 + (U8.to_u64(c) - 48)) % List.len(pool)) } }
+}
+
+Question : { prompt : List(Str), answers : List(Str), hint_text : Str, reveal : Str }
+
+## Answers are stored cleaned: lower case, letters and digits only.
+pool : List(Question)
+pool = [
+    { prompt: ["What kind/version is this identifier?", "919108f7-52d1-4320-9bac-f847db4148a8", "Answer like: v4, v1, ulid, nil, invalid"], answers: ["v4", "uuidv4", "version4", "uuidversion4", "4"], hint_text: "The 13th hex digit (first of group 3) is the version.", reveal: "UUID v4: version nibble 4, variant digit 9." },
+    { prompt: ["Which ULID is earlier?", "A: 01AN4Z07BY79KA1307SR9X4MV3", "B: 01FWHE4YDGFK1SHH6W1G60EECF", "Answer: first or second"], answers: ["first", "a", "1", "01an4z07by79ka1307sr9x4mv3"], hint_text: "The first 10 ULID characters encode the time; compare left to right.", reveal: "The first ULID is earlier: 2016, against 2022 for the second." },
+    { prompt: ["In what year was this version 1 UUID made?", "c232ab00-9414-11ec-b3c8-9f6bdeced846", "Answer: a four-digit year"], answers: ["2022"], hint_text: "Version 1 embeds Gregorian time; these fields land in the early 2020s.", reveal: "2022: it decodes to 2022-02-22T19:22:22Z." },
+    { prompt: ["Which identifier is invalid?", "A: 01AN4Z07BY79KA1307SR9X4MV3", "B: 01AN4Z07BY79KA1307SR9X4MVU", "Answer: first or second"], answers: ["second", "b", "2", "01an4z07by79ka1307sr9x4mvu"], hint_text: "ULIDs use Crockford base-32, which has no I, L, O or U.", reveal: "The second is invalid: U is not a Crockford base-32 character." },
+    { prompt: ["What is this special UUID called?", "00000000-0000-0000-0000-000000000000", "Answer like: nil, max, v4"], answers: ["nil", "niluuid", "zero", "allzero", "zeros"], hint_text: "Every bit is zero.", reveal: "The nil UUID: every bit is 0." },
+    { prompt: ["What kind/version is this identifier?", "6ba7b810-9dad-11d1-80b4-00c04fd430c8", "Answer like: v4, v1, ulid, nil, invalid"], answers: ["v1", "uuidv1", "version1", "uuidversion1", "1"], hint_text: "The 13th hex digit is the version; the variant digit is 8.", reveal: "UUID v1: version nibble 1, variant digit 8." },
+    { prompt: ["What kind of identifier is this?", "01FWHE4YDGFK1SHH6W1G60EECF", "Answer like: v4, v1, ulid, nil, invalid"], answers: ["ulid"], hint_text: "26 Crockford base-32 characters; the first 10 encode milliseconds.", reveal: "A ULID: 26 Crockford base-32 characters." },
+    { prompt: ["In what year was this ULID made?", "01AN4Z07BY79KA1307SR9X4MV3", "Answer: a four-digit year"], answers: ["2016"], hint_text: "The first 10 characters encode milliseconds; 01AN... is mid-2010s.", reveal: "2016: it decodes to 2016-06-13T13:25:20.894Z." },
+]
+
+question_for : Model -> Question
+question_for = |model| {
+    offset = if model.round_no == 0 { 0 } else { model.round_no - 1 }
+    List.get(pool, (model.base + offset) % List.len(pool)) ?? { prompt: [], answers: [], hint_text: "", reveal: "" }
+}
+
+## Case, spacing and punctuation do not matter: "UUID-V4" cleans to "uuidv4".
+clean_answer : List(Str) -> Str
+clean_answer = |words| {
+    bytes = lower(Str.to_utf8(Str.join_with(words, " ")))
+    Str.from_utf8_lossy(List.keep_if(bytes, |c| (c >= 97 and c <= 122) or (c >= 48 and c <= 57)))
+}
+
+grade : U64 -> Str
+grade = |score|
+    if score >= 380 { "S" }
+    else if score >= 340 { "A" }
+    else if score >= 310 { "B" }
+    else { "C" }
+
+base_points : U64 -> U64
+base_points = |tries| if tries == 0 { 100 } else if tries == 1 { 60 } else { 30 }
+
+streak_bonus : U64 -> U64
+streak_bonus = |streak| 10 * (if streak > 3 { 3 } else { streak })
+
+start_game : Model, U64 -> Model
+start_game = |model, base| { ..model, chal: Bool.True, base, round_no: 1, score: 0, streak: 0, tries: 0, hinted: Bool.False, done: Bool.False, over: Bool.False, won: Bool.False, hist: [], ok: Bool.True, message: "Challenge! Reach 300 in 5 rounds. answer <text>; hint costs 25; lab exits." }
+
+exit_game : Model -> Model
+exit_game = |model| { ..model, chal: Bool.False, base: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, done: Bool.False, over: Bool.False, won: Bool.False, hist: [], ok: Bool.True, message: "Challenge off. Back in the lab." }
+
+answer_game : Model, List(Str) -> Model
+answer_game = |model, words| {
+    q = question_for(model)
+    given = clean_answer(words)
+    if !model.chal { fail(model, "No challenge running. Enter challenge to start.") }
+    else if model.over { fail(model, "Game over. Enter next to play again or lab to exit.") }
+    else if model.done { fail(model, "Round resolved. Enter next.") }
+    else if given == "" { fail(model, "Enter answer followed by your answer.") }
+    else if List.any(q.answers, |a| a == given) {
+        gained = base_points(model.tries) + streak_bonus(model.streak)
+        score = model.score + gained
+        won = score >= goal
+        over = won or model.round_no >= 5
+        note =
+            if won { "Correct! +${gained.to_str()} points. ${q.reveal} WIN! Score ${score.to_str()} - Grade ${grade(score)}. Enter next to play again or lab to exit." }
+            else if over { "Correct! +${gained.to_str()} points. ${q.reveal} LOSE: ${score.to_str()}/300 after 5 rounds. Enter next to play again or lab to exit." }
+            else { "Correct! +${gained.to_str()} points. ${q.reveal} Score ${score.to_str()}/300. Enter next." }
+        { ..model, score, streak: model.streak + 1, done: Bool.True, over, won, hist: List.append(model.hist, "answer ${List.first(q.answers) ?? "zzz"}"), ok: Bool.True, message: note }
+    } else {
+        tries = model.tries + 1
+        if tries >= 3 {
+            over = model.round_no >= 5
+            note =
+                if over { "Out of attempts. ${q.reveal} LOSE: ${model.score.to_str()}/300 after 5 rounds. Enter next to play again or lab to exit." }
+                else { "Out of attempts. ${q.reveal} Score ${model.score.to_str()}/300. Enter next." }
+            { ..model, tries, streak: 0, done: Bool.True, over, hist: List.append(model.hist, "answer zzz"), ok: Bool.True, message: note }
+        } else {
+            left = 3 - tries
+            note = if left == 1 { "Wrong. DANGER: last attempt!" } else { "Wrong. ${left.to_str()} attempts left." }
+            { ..model, tries, hist: List.append(model.hist, "answer zzz"), ok: Bool.True, message: note }
+        }
+    }
+}
+
+hint_game : Model -> Model
+hint_game = |model| {
+    q = question_for(model)
+    if !model.chal { fail(model, "No challenge running. Enter challenge to start.") }
+    else if model.over or model.done { fail(model, "Round resolved. Enter next.") }
+    else if model.hinted { { ..model, ok: Bool.True, message: "Hint (already paid): ${q.hint_text}" } }
+    else {
+        score = if model.score >= 25 { model.score - 25 } else { 0 }
+        { ..model, score, hinted: Bool.True, hist: List.append(model.hist, "hint"), ok: Bool.True, message: "Hint (-25): ${q.hint_text} Score ${score.to_str()}/300." }
+    }
+}
+
+next_game : Model -> Model
+next_game = |model|
+    if !model.chal { fail(model, "No challenge running. Enter challenge to start.") }
+    else if model.over { start_game(model, (model.base + 1) % List.len(pool)) }
+    else if !model.done { fail(model, "Answer first: 3 attempts, hint costs 25, lab exits.") }
+    else {
+        round_no = model.round_no + 1
+        { ..model, round_no, tries: 0, hinted: Bool.False, done: Bool.False, hist: List.append(model.hist, "next"), ok: Bool.True, message: "Round ${round_no.to_str()}/5. Score ${model.score.to_str()}/300." }
+    }
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    header = "CHALLENGE Round ${model.round_no.to_str()}/5  Score ${model.score.to_str()}/300  Streak ${model.streak.to_str()}"
+    status =
+        if model.over and model.won { "WIN! Final score ${model.score.to_str()} - Grade ${grade(model.score)}" }
+        else if model.over { "LOSE. Final score ${model.score.to_str()}/300." }
+        else if model.done { "Round resolved." }
+        else if model.tries == 2 { "DANGER: last attempt!" }
+        else { "Attempts left: ${(3 - model.tries).to_str()}" }
+    footer =
+        if model.over { "next plays again - lab exits" }
+        else if model.done { "Enter next for the next round." }
+        else { "answer <text> - hint (-25) - lab exits" }
+    List.concat(List.concat([header, status], question_for(model).prompt), [footer])
 }
 
 usage : Str -> Str
@@ -463,25 +615,29 @@ lines = |model| {
     first = List.get(model.ids, 0) ?? { kind: "", bytes: [] }
     second = List.get(model.ids, 1) ?? { kind: "", bytes: [] }
     result =
-        if model.mode == "inspect" and count == 1 { inspect_lines(first) }
+        if model.chal { challenge_lines(model) }
+        else if model.mode == "inspect" and count == 1 { inspect_lines(first) }
         else if model.mode == "compare" and count == 2 { compare_lines(first, second) }
         else if model.mode == "sort" { sort_lines(model.ids) }
         else { [] }
     List.concat(result, saved_lines(model))
 }
 
-## The commands that rebuild the state, joined by semicolons.
+## The commands that rebuild the state, joined by semicolons. A challenge
+## replays from its seed and canonical hist (wrong answers as "answer zzz");
+## snapshots without a challenge part restore with the challenge off.
 snapshot : Model -> Str
 snapshot = |m| {
     kept = List.map(m.saved, |id| "inspect ${canonical(id)};save")
     current = if m.mode == "" { [] } else { ["${m.mode} ${Str.join_with(List.map(m.ids, canonical), " ")}"] }
-    Str.join_with(List.concat(kept, current), ";")
+    game = if m.chal { List.concat(["challenge ${m.base.to_str()}"], m.hist) } else { [] }
+    Str.join_with(List.concat(List.concat(kept, current), game), ";")
 }
 
 restore : Str -> Model
 restore = |text| {
     steps = Str.split_on(text, ";")
-    if text == "" or Str.count_utf8_bytes(text) > 1200 or List.len(steps) > 2 * max_saved + 1 { init(0) }
+    if text == "" or Str.count_utf8_bytes(text) > 1200 or List.len(steps) > 2 * max_saved + 32 { init(0) }
     else {
         rebuilt = List.fold(steps, init(0), |m, step| update(m, 1, step))
         if rebuilt.ok and snapshot(rebuilt) == text { rebuilt } else { init(0) }
@@ -562,3 +718,55 @@ expect {
 }
 expect snapshot(init(0)) == "" and restore("") == init(0) and restore("inspect nope") == init(0) and restore("inspect 919108F7-52D1-4320-9BAC-F847DB4148A8") == init(0)
 expect restore("forget;inspect 01AN4Z07BY79KA1307SR9X4MV3") == init(0)
+# Arcade challenge: start, answers, hint, next, win and lose.
+game1 = update(init(0), 1, "challenge")
+expect game1.chal and game1.round_no == 1 and game1.score == 0 and List.first(lines(game1)) == Ok("CHALLENGE Round 1/5  Score 0/300  Streak 0") and List.get(lines(game1), 3) == Ok("919108f7-52d1-4320-9bac-f847db4148a8") and List.first(panel(game1).lines) == Ok(button_row) and Str.count_utf8_bytes(button_row) <= 78
+expect update(game1, 1, "answer Version 4").score == 100 and update(game1, 1, "answer UUID-V4").score == 100 and update(game1, 1, "answer v4").done
+expect {
+    w1 = update(game1, 1, "answer zzz")
+    w2 = update(w1, 1, "answer ulid")
+    c = update(w1, 1, "answer v4")
+    w1.ok and w1.tries == 1 and w2.tries == 2 and w2.message == "Wrong. DANGER: last attempt!" and List.any(lines(w2), |l| l == "DANGER: last attempt!") and c.score == 60 and c.done
+}
+expect {
+    scored = update(game1, 1, "answer v4")
+    hinted = update(update(scored, 1, "next"), 1, "hint")
+    hinted.score == 75 and hinted.hinted and update(hinted, 1, "hint").score == 75 and hinted.message == "Hint (-25): The first 10 ULID characters encode the time; compare left to right. Score 75/300."
+}
+expect {
+    advanced = update(update(game1, 1, "answer v4"), 1, "next")
+    !update(game1, 1, "next").ok and advanced.round_no == 2 and advanced.tries == 0 and List.get(lines(advanced), 3) == Ok("A: 01AN4Z07BY79KA1307SR9X4MV3")
+}
+expect {
+    won_game = List.fold(["answer v4", "next", "answer first", "next", "answer 2022"], game1, |m, cmd| update(m, 1, cmd))
+    won_game.score == 330 and won_game.streak == 3 and won_game.won and won_game.over and won_game.message == "Correct! +120 points. 2022: it decodes to 2022-02-22T19:22:22Z. WIN! Score 330 - Grade B. Enter next to play again or lab to exit."
+}
+expect {
+    miss = ["answer zzz", "answer zzz", "answer zzz", "next"]
+    lost_game = List.fold(List.concat(List.concat(List.concat(miss, miss), List.concat(miss, miss)), ["answer zzz", "answer zzz", "answer zzz"]), game1, |m, cmd| update(m, 1, cmd))
+    lost_game.over and !lost_game.won and lost_game.score == 0 and lost_game.round_no == 5 and lost_game.message == "Out of attempts. The nil UUID: every bit is 0. LOSE: 0/300 after 5 rounds. Enter next to play again or lab to exit."
+}
+# The pool identifiers really are what the questions claim.
+expect version(parse_id("919108f7-52d1-4320-9bac-f847db4148a8").id.bytes) == 4 and version(parse_id("6ba7b810-9dad-11d1-80b4-00c04fd430c8").id.bytes) == 1 and label(parse_id("00000000-0000-0000-0000-000000000000").id) == "nil UUID" and !parse_id("01AN4Z07BY79KA1307SR9X4MVU").ok and parse_id("01FWHE4YDGFK1SHH6W1G60EECF").id.kind == "ulid"
+expect {
+    rounds = [["0", "v4"], ["1", "first"], ["2", "2022"], ["3", "b"], ["4", "nil"], ["5", "v1"], ["6", "ulid"], ["7", "2016"]]
+    List.all(rounds, |pair| {
+        seed = List.get(pair, 0) ?? ""
+        ans = List.get(pair, 1) ?? ""
+        update(update(init(0), 1, "challenge ${seed}"), 1, "answer ${ans}").done
+    })
+}
+expect !update(game1, 1, "inspect 01AN4Z07BY79KA1307SR9X4MV3").ok and update(game1, 1, "inspect 01AN4Z07BY79KA1307SR9X4MV3").chal and !update(init(0), 1, "answer v4").ok
+# Challenge snapshots replay exactly; legacy snapshots restore challenge-off.
+expect {
+    mid = List.fold(["challenge 1", "answer zzz", "hint", "answer first"], init(0), |m, cmd| update(m, 1, cmd))
+    snapshot(mid) == "challenge 1;answer zzz;hint;answer first" and restore(snapshot(mid)) == mid
+}
+expect {
+    kept_game = List.fold(["inspect 01AN4Z07BY79KA1307SR9X4MV3", "save", "challenge", "answer v4"], init(0), |m, cmd| update(m, 1, cmd))
+    snapshot(kept_game) == "inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 01AN4Z07BY79KA1307SR9X4MV3;challenge 0;answer v4" and restore(snapshot(kept_game)) == kept_game
+}
+expect {
+    legacy = restore("inspect 01AN4Z07BY79KA1307SR9X4MV3;save;inspect 919108f7-52d1-4320-9bac-f847db4148a8")
+    !legacy.chal and legacy.score == 0 and List.len(legacy.saved) == 1 and !update(game1, 1, "lab").chal and !update(game1, 1, "challenge off").chal and snapshot(update(game1, 1, "lab")) == ""
+}
