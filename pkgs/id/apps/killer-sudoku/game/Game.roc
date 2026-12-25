@@ -934,8 +934,8 @@ records = |model| RocJson.encode_or(
 ## replays the moves. Cells, mistakes, hints and won are kept as checks;
 ## hints is optional on restore, so snapshots written before hints
 ## existed (no hints field, no hint moves) still restore.
-snapshot : Model -> Str
-snapshot = |model| snapshot_with(model, grid_rows(model.givens))
+snapshot_body : Model -> Str
+snapshot_body = |model| snapshot_with(model, grid_rows(model.givens))
 
 snapshot_with : Model, List(Str) -> Str
 snapshot_with = |model, givens_rows| RocJson.encode_or(
@@ -962,8 +962,8 @@ snapshot_with = |model, givens_rows| RocJson.encode_or(
 ## fresh seed-zero game. Saved hints and mistakes may exceed the replayed
 ## counts, since undoing does not refund either. The snapshot format is
 ## unchanged, so legacy snapshots restore byte-identically.
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         level = level_of(RocJson.get_string_or(doc, "level", ""))
         well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and level != 0
@@ -994,6 +994,19 @@ restore = |text| match RocJson.decode(text) {
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+}
+
 
 ## ---- helpers -------------------------------------------------------------------
 

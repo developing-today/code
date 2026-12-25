@@ -1004,8 +1004,8 @@ records = |model| {
 ## the hash, which must agree with a replay of the commands. The encode is
 ## unchanged, so a state reached by legacy commands alone snapshots
 ## byte-identically to before.
-snapshot : Model -> Str
-snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
+snapshot_body : Model -> Str
+snapshot_body = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 ## Restore is bounded before and after the replay: oversized text is
 ## refused outright, and a replayed state outside the game's own invariants
@@ -1013,8 +1013,8 @@ snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 ## length) is refused back to that seed's start with a loud notice instead
 ## of being trusted. HistorySave itself refuses a hash mismatch the same
 ## way, so a forged history cannot smuggle in debt-free progress.
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     if List.len(Str.to_utf8(text)) > 262144 {
         refuse(init(0), "ERROR: snapshot too large - refused, fresh puzzle dealt.")
     } else {
@@ -1027,6 +1027,19 @@ restore = |text| {
         }
     }
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+}
+
 
 # --- small helpers -------------------------------------------------------------------
 

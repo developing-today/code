@@ -871,11 +871,11 @@ records = |model| {
 ## snapshot whose hash was taken before the campaign fields existed still
 ## restores through the legacy digest. New snapshots are written with the
 ## full hash, so a tampered history is refused.
-snapshot : Model -> Str
-snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
+snapshot_body : Model -> Str
+snapshot_body = |model| HistorySave.write(model.seed, model.history, hash(model))
 
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     current = HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
     if current != init(0) {
         current
@@ -883,6 +883,19 @@ restore = |text| {
         HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, legacy_hash)
     }
 }
+
+## The message line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "message", RocJson.String(model.message))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    { ..model, message: RocJson.string_field_or(text, "message", model.message) }
+}
+
 
 # --- small helpers -------------------------------------------------------------------
 
