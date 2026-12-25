@@ -32,6 +32,7 @@ Model : {
     round_rolls : U64,
     total_rolls : U64,
     rival : Rival,
+    exhibition : Bool,
     mode_switches : U64,
     next_starter : U64,
     turn_dice : Str,
@@ -108,9 +109,9 @@ rival_name = |rival| match rival {
 rival_tag : Rival -> Str
 rival_tag = |rival| match rival {
     Hotseat => ""
-    Cautious => "[Cautious]"
-    Greedy => "[Greedy]"
-    Adaptive => "[Adaptive]"
+    Cautious => "(Cautious)"
+    Greedy => "(Greedy)"
+    Adaptive => "(Adaptive)"
 }
 
 rival_key : Rival -> Str
@@ -214,6 +215,7 @@ init = |seed| {
     round_rolls: 0,
     total_rolls: 0,
     rival: Hotseat,
+    exhibition: Bool.False,
     mode_switches: 0,
     next_starter: 1,
     turn_dice: "",
@@ -268,8 +270,8 @@ finish_round = |m, p1_score, p2_score, last_note| {
             else { "draw" }
         winner = if phase == "p1" { "P1" } else { "P2" }
         notice =
-            if phase == "draw" { "${round_summary} | MATCH DRAW (${p1_final.to_str()}-${p2_final.to_str()} w/ acorns)! [Next N] rematch." }
-            else { "${round_summary} | ${winner} WINS MATCH (${p1_rounds.to_str()}-${p2_rounds.to_str()} rds)! [Next N] rematch." }
+            if phase == "draw" { "${round_summary} | MATCH DRAW (${p1_final.to_str()}-${p2_final.to_str()} w/ acorns)! [next] rematch." }
+            else { "${round_summary} | ${winner} WINS MATCH (${p1_rounds.to_str()}-${p2_rounds.to_str()} rds)! [next] rematch (new seed)." }
         {
             ..m,
             p1: p1_score,
@@ -302,10 +304,18 @@ finish_round = |m, p1_score, p2_score, last_note| {
             ledger: ledger,
             next_starter: next_starter,
             phase: "round_over",
-            notice: "${last_note} ${round_summary}. [Next N] for R${(m.round + 1).to_str()} (target ${next_target.to_str()}, P${next_starter.to_str()} leads).",
+            notice: "${last_note} ${round_summary}. [next] for R${(m.round + 1).to_str()} (target ${next_target.to_str()}, P${next_starter.to_str()} leads).",
         }
     }
 }
+
+# Cap the ledger dice list so a long turn cannot blow out the view width.
+dice_display : Str -> Str
+dice_display = |turn_dice|
+    if turn_dice == "" { "-" }
+    else if List.len(Str.to_utf8(turn_dice)) > 23 {
+        "${RocText.text_of(List.sublist(Str.to_utf8(turn_dice), { start: 0, len: 20 }))}..."
+    } else { turn_dice }
 
 settle_turn : Model, SettleKind, Str -> Model
 settle_turn = |m, kind, reason| {
@@ -340,16 +350,17 @@ settle_turn = |m, kind, reason| {
     p1_best = if m.seat == 1 and gain > m.p1_best { gain } else { m.p1_best }
     p2_best = if m.seat == 2 and gain > m.p2_best { gain } else { m.p2_best }
     bonus_parts =
-        if b_bonus > 0 and ms.note != "" { " [Basket+${b_bonus.to_str()}, ${ms.note}]" }
-        else if b_bonus > 0 { " [Basket+${b_bonus.to_str()}]" }
-        else if ms.note != "" { " [${ms.note}]" }
+        if b_bonus > 0 and ms.note != "" { " (Basket+${b_bonus.to_str()}, ${ms.note})" }
+        else if b_bonus > 0 { " (Basket+${b_bonus.to_str()})" }
+        else if ms.note != "" { " (${ms.note})" }
         else { "" }
+    shield_part = if kind == SafePack and m.shield { " (shield unused, acorn spent)" } else { "" }
     outcome_text = match kind {
-        SafePack => "pack +${gain.to_str()}${bonus_parts}"
+        SafePack => "pack +${gain.to_str()}${bonus_parts}${shield_part}"
         BustAll => "BUST (${reason}, lost ${m.basket.to_str()})"
         BustHalf => "${reason} (kept ${kept_basket.to_str()}/${m.basket.to_str()})"
     }
-    dice_str = if m.turn_dice == "" { "-" } else { m.turn_dice }
+    dice_str = dice_display(m.turn_dice)
     entry = "R${m.round.to_str()} ${player_label(m)}: ${dice_str} -> ${outcome_text}"
     next_seat = 3 - m.seat
     updated = {
@@ -570,9 +581,12 @@ maybe_run_ai = |m|
 path_has_room : Model -> Bool
 path_has_room = |m| List.len(Str.to_utf8(m.path)) < max_path_len
 
+# Reset/rematch advances the seed, so memorized dice from the match just
+# played cannot be farmed on an identical replay. Snapshot format is
+# unchanged: the new seed is what the next P2 save records.
 reset_match : Model -> Model
 reset_match = |m| {
-    fresh = init(m.seed)
+    fresh = init((m.seed + 1) % max_seed)
     if m.rival == Hotseat {
         fresh
     } else {
@@ -587,9 +601,33 @@ lower_ascii : Str -> Str
 lower_ascii = |text|
     RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
+trim_left_bytes : List(U8) -> List(U8)
+trim_left_bytes = |bytes|
+    match List.first(bytes) {
+        Ok(b) =>
+            if b == 32 or b == 9 or b == 10 or b == 13 {
+                trim_left_bytes(List.drop_first(bytes, 1))
+            } else {
+                bytes
+            }
+        Err(_) => bytes
+    }
+
+reverse_bytes : List(U8), List(U8) -> List(U8)
+reverse_bytes = |bytes, acc|
+    match List.first(bytes) {
+        Ok(b) => reverse_bytes(List.drop_first(bytes, 1), List.concat([b], acc))
+        Err(_) => acc
+    }
+
+# Terminal/text-box input may carry surrounding whitespace.
+trim_ascii : Str -> Str
+trim_ascii = |text|
+    RocText.text_of(reverse_bytes(trim_left_bytes(reverse_bytes(trim_left_bytes(Str.to_utf8(text)), [])), []))
+
 canonical_key : Str -> Str
 canonical_key = |raw| {
-    key = lower_ascii(raw)
+    key = if raw == " " { "x" } else { lower_ascii(trim_ascii(raw)) }
     if key == "x" or key == "roll" or key == "right" or key == "arrowright" or key == ">" or key == " " { "x" }
     else if key == "z" or key == "pack" or key == "bank" or key == "up" or key == "arrowup" or key == "^" { "z" }
     else if key == "a" or key == "shield" or key == "acorn" or key == "left" or key == "arrowleft" or key == "<" { "a" }
@@ -598,93 +636,95 @@ canonical_key = |raw| {
     else if key == "c" or key == "cautious" { "c" }
     else if key == "g" or key == "greedy" { "g" }
     else if key == "d" or key == "adaptive" { "d" }
+    else if key == "help" or key == "?" { "help" }
+    else if key == "hint" { "hint" }
     else if key == "reset" or key == "restart" or key == "again" or key == "rematch" or key == "new" { "reset" }
     else { key }
 }
 
 apply_rival_switch : Model, Rival -> Model
 apply_rival_switch = |m, new_rival|
-    if new_rival == m.rival or m.mode_switches >= max_mode_switches {
-        m
+    if new_rival == m.rival {
+        { ..m, notice: "Already vs ${rival_name(m.rival)}." }
+    } else if m.mode_switches >= max_mode_switches {
+        { ..m, notice: "Rival switches exhausted (${max_mode_switches.to_str()} max)." }
     } else {
+        # Switching rival mid-round (e.g. sabotaging P2 in hotseat, then
+        # claiming a win vs AI) marks the match exhibition in records.
+        # The switch still works, so legacy P2 tapes replay identically.
+        mid_match = m.phase == "in_progress" and m.total_rolls > 0
         switched = {
             ..m,
             rival: new_rival,
+            exhibition: m.exhibition or mid_match,
             mode_switches: m.mode_switches + 1,
             path: "${m.path}${rival_key(new_rival)}",
-            notice: "Rival set to ${rival_name(new_rival)}.",
+            notice:
+                if mid_match { "Rival set to ${rival_name(new_rival)}: mid-match switch, exhibition match." }
+                else { "Rival set to ${rival_name(new_rival)}." },
         }
         maybe_run_ai(switched)
     }
 
-update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
-    key = canonical_key(raw_key)
-    match_over = m.phase != "in_progress" and m.phase != "round_over"
-    if key == "reset" or (match_over and (key == "n" or key == "x")) {
-        reset_match(m)
-    } else if !path_has_room(m) {
-        m
+# Feedback for a known command that is unavailable right now, and for
+# unknown input. Notices are transient: they never enter the tape/path,
+# so P2 snapshots stay byte-identical.
+unavailable_notice : Model, Str -> Str
+unavailable_notice = |m, key|
+    if m.phase != "in_progress" and m.phase != "round_over" {
+        if key == "z" or key == "a" { "Match over: [next] rematch or [reset]." }
+        else { "Unknown command: type [help] for commands." }
     } else if m.phase == "round_over" {
-        if key == "n" or key == "x" {
-            maybe_run_ai(start_next_round({ ..m, path: "${m.path}n" }))
-        } else {
-            match parse_rival(key) {
-                Ok(new_rival) => apply_rival_switch(m, new_rival)
-                Err(_) => m
-            }
-        }
-    } else if match_over {
-        match parse_rival(key) {
-            Ok(new_rival) => apply_rival_switch(m, new_rival)
-            Err(_) => m
-        }
+        if key == "z" or key == "a" { "Round over: [next] starts the next round." }
+        else { "Unknown command: type [help] for commands." }
+    } else if key == "z" {
+        "Nothing to pack yet: [roll] first."
+    } else if key == "a" and m.shield {
+        "Shield already armed for this turn."
+    } else if key == "a" and m.basket == 0 {
+        "Shield needs a basket: [roll] first."
+    } else if key == "a" {
+        "No acorns left for shield."
+    } else if key == "n" {
+        "next works between rounds only."
     } else {
-        match parse_rival(key) {
-            Ok(new_rival) => apply_rival_switch(m, new_rival)
-            Err(_) =>
-                if key == "x" {
-                    maybe_run_ai(apply_roll({ ..m, path: "${m.path}x" }))
-                } else if key == "z" and m.basket > 0 {
-                    maybe_run_ai(apply_pack({ ..m, path: "${m.path}z" }))
-                } else if key == "a" and m.basket > 0 and !m.shield and active_acorns(m) > 0 {
-                    apply_shield({ ..m, path: "${m.path}a" })
-                } else {
-                    m
-                }
-        }
+        "Unknown command: type [help] for commands."
     }
-}
-
-join_lines : List(Str) -> Str
-join_lines = |lines|
-    List.fold(lines, "", |acc, line| if acc == "" { line } else { "${acc}\n${line}" })
 
 next_hint : Model -> Str
 next_hint = |m| {
     target = round_target(m.round)
+    haz = hazard_info(m)
     if m.phase == "round_over" {
-        "[Next N] begins Round ${(m.round + 1).to_str()} (target ${round_target(m.round + 1).to_str()})."
+        "[next] begins Round ${(m.round + 1).to_str()} (target ${round_target(m.round + 1).to_str()})."
     } else if m.phase != "in_progress" {
-        "Match complete. [Next N] or [Reset] for a rematch (seed ${m.seed.to_str()})."
+        "Match complete. [next] or [reset] rematch (new seed ${((m.seed + 1) % max_seed).to_str()})."
     } else if m.basket == 0 and m.total_rolls == 0 and m.rival == Hotseat {
-        "Solo? [Cautious C]/[Greedy G]/[Adaptive D] for AI, else [Roll X]."
+        "Solo? [cautious]/[greedy]/[adaptive] for AI, else [roll]."
     } else if m.basket == 0 {
-        "[Roll X] to roll ([Pack Z] unlocks once basket > 0)."
+        "[roll] to roll (pack unlocks once basket > 0)."
     } else {
         raw = active_score(m) + m.basket
         b_bonus = basket_bonus_for(m.basket)
         ms = milestone_bonus(active_score(m), raw, target)
         if ms.note != "" {
-            "Pack NOW [Pack Z] -> ${ms.note}!"
+            "Pack NOW [pack] -> ${ms.note}!"
         } else if b_bonus > 0 {
-            "Pack NOW [Pack Z] -> ${raw.to_str()} +${b_bonus.to_str()} Basket Bonus!"
-        } else if active_acorns(m) > 0 and !m.shield and (hazard_info(m)).pct >= 33 {
-            "WARNING hazard ${(hazard_info(m)).pct.to_str()}%! [Shield A], [Pack Z], or risk [Roll X]."
-        } else if !m.shield and (hazard_info(m)).pct >= 33 {
-            "WARNING hazard ${(hazard_info(m)).pct.to_str()}%, no shield: [Pack Z] banks ${m.basket.to_str()}, [Roll X] risks it."
+            "Pack NOW [pack] -> ${raw.to_str()} +${b_bonus.to_str()} Basket Bonus!"
+        } else if haz.pct >= 50 and m.shield {
+            "DANGER hazard ${haz.pct.to_str()}% (${haz.label}), shield armed: [roll] or [pack]."
+        } else if haz.pct >= 50 and active_acorns(m) > 0 {
+            "DANGER hazard ${haz.pct.to_str()}% (${haz.label})! [shield], [pack], or risk [roll]."
+        } else if haz.pct >= 50 {
+            "DANGER hazard ${haz.pct.to_str()}% (${haz.label}), no shield: [pack] banks ${m.basket.to_str()}."
+        } else if m.shield {
+            "Shield armed: [roll] survives one hazard, or [pack] banks ${m.basket.to_str()}."
+        } else if active_acorns(m) > 0 and haz.pct >= 33 {
+            "WARNING hazard ${haz.pct.to_str()}%! [shield], [pack], or risk [roll]."
+        } else if haz.pct >= 33 {
+            "WARNING hazard ${haz.pct.to_str()}%, no shield: [pack] banks ${m.basket.to_str()}, [roll] risks it."
         } else {
-            "[Pack Z] banks -> ${(raw + b_bonus).to_str()}, or [Roll X] again."
+            "[pack] banks -> ${(raw + b_bonus).to_str()}, or [roll] again."
         }
     }
 }
@@ -697,6 +737,90 @@ milestone_hint = |m| {
     else if cur < 20 { "Next milestone: 20 exact (+3 & +1 acorn)" }
     else { "Target exact: ${target.to_str()} (+5 match & +1 acorn)" }
 }
+
+update : Model, U64, Str -> Model
+update = |m, _pid, raw_key| {
+    key = canonical_key(raw_key)
+    match_over = m.phase != "in_progress" and m.phase != "round_over"
+    if key == "reset" or (match_over and (key == "n" or key == "x")) {
+        reset_match(m)
+    } else if key == "help" {
+        { ..m, notice: "Commands: roll pack shield next reset | hotseat cautious greedy adaptive" }
+    } else if key == "hint" {
+        { ..m, notice: "Hint: ${next_hint(m)}" }
+    } else if key == "" {
+        m
+    } else if !path_has_room(m) {
+        { ..m, notice: "Tape full (${max_path_len.to_str()}): only [reset] works now." }
+    } else if m.phase == "round_over" {
+        if key == "n" or key == "x" {
+            maybe_run_ai(start_next_round({ ..m, path: "${m.path}n" }))
+        } else {
+            match parse_rival(key) {
+                Ok(new_rival) => apply_rival_switch(m, new_rival)
+                Err(_) => { ..m, notice: unavailable_notice(m, key) }
+            }
+        }
+    } else if match_over {
+        match parse_rival(key) {
+            Ok(new_rival) => apply_rival_switch(m, new_rival)
+            Err(_) => { ..m, notice: unavailable_notice(m, key) }
+        }
+    } else {
+        match parse_rival(key) {
+            Ok(new_rival) => apply_rival_switch(m, new_rival)
+            Err(_) =>
+                if key == "x" {
+                    maybe_run_ai(apply_roll({ ..m, path: "${m.path}x" }))
+                } else if key == "z" and m.basket > 0 {
+                    maybe_run_ai(apply_pack({ ..m, path: "${m.path}z" }))
+                } else if key == "a" and m.basket > 0 and !m.shield and active_acorns(m) > 0 {
+                    apply_shield({ ..m, path: "${m.path}a" })
+                } else {
+                    { ..m, notice: unavailable_notice(m, key) }
+                }
+        }
+    }
+}
+
+join_lines : List(Str) -> Str
+join_lines = |lines|
+    List.fold(lines, "", |acc, line| if acc == "" { line } else { "${acc}\n${line}" })
+
+# Declared button rows: every label is a verbatim accepted command, and
+# rows are state-aware so no advertised button is dead.
+buttons_line : Model -> Str
+buttons_line = |m|
+    if m.phase == "round_over" {
+        if path_has_room(m) { "Buttons: [next] [reset]" } else { "Buttons: [reset]" }
+    } else if m.phase != "in_progress" {
+        "Buttons: [next] [reset]"
+    } else if !path_has_room(m) {
+        "Buttons: [reset]"
+    } else if m.basket == 0 {
+        "Buttons: [roll] [reset]"
+    } else if !m.shield and active_acorns(m) > 0 {
+        "Buttons: [roll] [pack] [shield] [reset]"
+    } else {
+        "Buttons: [roll] [pack] [reset]"
+    }
+
+# Rival row only where switching is advertised: before the first roll,
+# between rounds, or after the match; never the current rival.
+rival_buttons_line : Model -> Str
+rival_buttons_line = |m|
+    if (m.phase == "in_progress" and m.total_rolls > 0)
+        or m.mode_switches >= max_mode_switches
+        or !path_has_room(m) {
+        ""
+    } else {
+        match m.rival {
+            Hotseat => "Buttons: [cautious] [greedy] [adaptive]"
+            Cautious => "Buttons: [hotseat] [greedy] [adaptive]"
+            Greedy => "Buttons: [hotseat] [cautious] [adaptive]"
+            Adaptive => "Buttons: [hotseat] [cautious] [greedy]"
+        }
+    }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, height| {
@@ -713,27 +837,29 @@ layout = |m, _width, height| {
     shield_tag = if m.shield { "  |  SHIELD: ON" } else { "" }
     p1_ms = total_match_with_acorns(m.p1_match_score, m.p1_acorns)
     p2_ms = total_match_with_acorns(m.p2_match_score, m.p2_acorns)
-    header = "PIG PICNIC  [R${m.round.to_str()}/${max_rounds.to_str()}  Target ${target.to_str()}]  vs ${rival_name(m.rival)}"
+    header = "PIG PICNIC  (R${m.round.to_str()}/${max_rounds.to_str()}  Target ${target.to_str()})  vs ${rival_name(m.rival)}"
     goal_line = "Goal: reach ${target.to_str()} to win the round; first to 2 rounds wins."
     banner =
-        if m.phase == "p1" { "*** P1 WINS MATCH ***  [Next N] rematch" }
-        else if m.phase == "p2" { "*** P2 WINS MATCH ***  [Next N] rematch" }
-        else if m.phase == "draw" { "*** MATCH DRAW ***  [Next N] rematch" }
-        else if m.phase == "round_over" { "*** ROUND OVER ***  [Next N] for Round ${(m.round + 1).to_str()}" }
+        if m.phase == "p1" { "*** P1 WINS MATCH ***  [next] rematch" }
+        else if m.phase == "p2" { "*** P2 WINS MATCH ***  [next] rematch" }
+        else if m.phase == "draw" { "*** MATCH DRAW ***  [next] rematch" }
+        else if m.phase == "round_over" { "*** ROUND OVER ***  [next] for Round ${(m.round + 1).to_str()}" }
         else { "SCORE P1 ${m.p1.to_str()} - ${m.p2.to_str()} P2  (target ${target.to_str()}, basket ${m.basket.to_str()} at risk)" }
-    rounds_line = "Rounds: P1 ${m.p1_rounds.to_str()} - ${m.p2_rounds.to_str()} P2   Rolls: ${m.round_rolls.to_str()}/${max_round_rolls.to_str()} (Total ${m.total_rolls.to_str()})"
+    exhibition_tag = if m.exhibition { "  (exhibition)" } else { "" }
+    rounds_line = "Rounds: P1 ${m.p1_rounds.to_str()} - ${m.p2_rounds.to_str()} P2   Rolls: ${m.round_rolls.to_str()}/${max_round_rolls.to_str()} (Total ${m.total_rolls.to_str()})${exhibition_tag}"
     p1_line = "P1: ${m.p1.to_str()} pts  Acorns ${m.p1_acorns.to_str()}  Best ${m.p1_best.to_str()}  Match ${p1_ms.to_str()}"
     p2_line = "P2: ${m.p2.to_str()} pts  Acorns ${m.p2_acorns.to_str()}  Best ${m.p2_best.to_str()}  Match ${p2_ms.to_str()}"
     turn_line = "> P${m.seat.to_str()}  |  Basket: ${m.basket.to_str()} (Streak ${m.streak.to_str()}: ${streak_label(m.streak)})${shield_tag}"
-    die_line = "  Die: [${m.die.to_str()}] (prev [${m.prev_die.to_str()}])  |  Hazard: ${haz.pct.to_str()}% (${haz.label})"
+    die_line = "  Die: ${m.die.to_str()} (prev ${m.prev_die.to_str()})  |  Hazard: ${haz.pct.to_str()}% (${haz.label})"
     ms_line = "  ${milestone_hint(m)}"
     hint_line = "  Next: ${next_hint(m)}"
     status_line = "  ${m.notice}"
     sep = "--------------------------------------------------"
-    controls1 = "[Roll X] [Pack Z] [Shield A] [Next N] [Reset]"
-    controls2 = "[Hotseat H] [Cautious C] [Greedy G] [Adaptive D]"
-    controls3 = "Words/arrows work too: roll pack shield next, right/up/left/down"
-    join_lines([
+    rival_btns = rival_buttons_line(m)
+    controls =
+        if rival_btns == "" { [buttons_line(m)] }
+        else { [buttons_line(m), rival_btns] }
+    join_lines(List.concat([
         header,
         goal_line,
         banner,
@@ -750,10 +876,7 @@ layout = |m, _width, height| {
         "Ledger (recent):",
         ledger_body,
         sep,
-        controls1,
-        controls2,
-        controls3,
-    ])
+    ], List.concat(controls, ["Keys/arrows: x/z/a/n, right/up/left/down; help/hint work too"])))
 }
 
 view : Model -> Str
@@ -769,7 +892,7 @@ records = |m| {
     rival_str = rival_name(m.rival)
     summary = "Pig Picnic ${m.phase} R${m.round.to_str()}, P1 ${m.p1_rounds.to_str()}-${m.p2_rounds.to_str()} P2 (${p1_total.to_str()} to ${p2_total.to_str()} match, vs ${rival_str})"
     result = "{\"app_id\":\"pig-picnic\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\"],\"score\":${score.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
-    "{\"p1\":${m.p1.to_str()},\"p2\":${m.p2.to_str()},\"score\":${round_score.to_str()},\"match_score\":${score.to_str()},\"p1_match_score\":${p1_total.to_str()},\"p2_match_score\":${p2_total.to_str()},\"round\":${m.round.to_str()},\"target\":${round_target(m.round).to_str()},\"p1_rounds\":${m.p1_rounds.to_str()},\"p2_rounds\":${m.p2_rounds.to_str()},\"p1_acorns\":${m.p1_acorns.to_str()},\"p2_acorns\":${m.p2_acorns.to_str()},\"basket\":${m.basket.to_str()},\"streak\":${m.streak.to_str()},\"shield\":${if m.shield { "true" } else { "false" }},\"hazard_pct\":${haz.pct.to_str()},\"rival\":\"${rival_str}\",\"seat\":${m.seat.to_str()},\"rolls\":${m.total_rolls.to_str()},\"round_rolls\":${m.round_rolls.to_str()},\"app_result\":${result}}"
+    "{\"p1\":${m.p1.to_str()},\"p2\":${m.p2.to_str()},\"score\":${round_score.to_str()},\"match_score\":${score.to_str()},\"p1_match_score\":${p1_total.to_str()},\"p2_match_score\":${p2_total.to_str()},\"round\":${m.round.to_str()},\"target\":${round_target(m.round).to_str()},\"p1_rounds\":${m.p1_rounds.to_str()},\"p2_rounds\":${m.p2_rounds.to_str()},\"p1_acorns\":${m.p1_acorns.to_str()},\"p2_acorns\":${m.p2_acorns.to_str()},\"basket\":${m.basket.to_str()},\"streak\":${m.streak.to_str()},\"shield\":${if m.shield { "true" } else { "false" }},\"hazard_pct\":${haz.pct.to_str()},\"rival\":\"${rival_str}\",\"exhibition\":${if m.exhibition { "true" } else { "false" }},\"seat\":${m.seat.to_str()},\"rolls\":${m.total_rolls.to_str()},\"round_rolls\":${m.round_rolls.to_str()},\"app_result\":${result}}"
 }
 
 all_digits : List(U8) -> Bool
@@ -820,14 +943,23 @@ restore = |text| {
 
 # --- Expect Tests ---
 
-# Basic initial state and invalid commands are safely ignored.
+# Basic initial state; invalid/dead commands give feedback, change no
+# game state, and never enter the tape (snapshot unchanged).
 expect {
     m0 = init(2)
+    junk = play(m0, "z?q!a")
     m0.round == 1
     and m0.p1_acorns == 1
     and m0.p2_acorns == 1
     and m0.rival == Hotseat
-    and play(m0, "z?q!a") == m0
+    and junk.path == ""
+    and junk.p1 == 0 and junk.basket == 0 and junk.total_rolls == 0
+    and snapshot(junk) == snapshot(m0)
+    and Str.contains(junk.notice, "Shield needs a basket")
+    and Str.contains((update(m0, 1, "bogus")).notice, "Unknown command")
+    and Str.contains((update(m0, 1, "pack")).notice, "Nothing to pack")
+    and Str.contains((update(m0, 1, "next")).notice, "between rounds only")
+    and update(m0, 1, "") == m0
 }
 
 # Case-insensitive commands normalize cleanly into canonical path.
@@ -939,9 +1071,11 @@ expect {
 expect {
     m0 = init(0)
     armed = play(m0, "xa")
-    update(m0, 1, "a") == m0
-    and update(armed, 1, "a") == armed
-    and update({ ..armed, shield: Bool.False }, 1, "a") == { ..armed, shield: Bool.False }
+    Str.contains((update(m0, 1, "a")).notice, "Shield needs a basket")
+    and (update(m0, 1, "a")).path == ""
+    and Str.contains((update(armed, 1, "a")).notice, "already armed")
+    and (update(armed, 1, "a")).path == armed.path
+    and Str.contains((update({ ..armed, shield: Bool.False }, 1, "a")).notice, "No acorns left")
 }
 
 # Double-Six Jackpot grants +4 bonus treats and +1 Golden Acorn.
@@ -1019,8 +1153,9 @@ expect {
     hs_match = play(init(7145), "xx")
     hs_reset = update(hs_match, 1, "reset")
     ai_reset.rival == Adaptive and ai_reset.p1 == 0 and ai_reset.total_rolls == 0
+    and ai_reset.seed == 1146
     and restore(snapshot(ai_reset)) == ai_reset
-    and hs_reset == init(7145)
+    and hs_reset == init(1146)
 }
 
 # View, layout, and records expose rich gameplay state and valid JSON keys.
@@ -1052,8 +1187,8 @@ expect {
     and picnic.p1 == 36
     and picnic.p2 == 9
     and picnic.total_rolls == 23
-    and play(picnic, "x") == init(0)
-    and update(picnic, 1, "reset") == init(0)
+    and play(picnic, "x") == init(1)
+    and update(picnic, 1, "reset") == init(1)
     and restore(snapshot(picnic)) == picnic
     and restore("${snapshot(picnic)}x") == init(0)
 }
@@ -1095,11 +1230,15 @@ expect {
     hot = view(play(init(0), "xxxx"))
     Str.contains(start_view, "Goal: reach 30")
     and Str.contains(start_view, "SCORE P1 0 - 0 P2")
-    and Str.contains(start_view, "[Roll X] [Pack Z] [Shield A] [Next N] [Reset]")
-    and Str.contains(start_view, "[Hotseat H] [Cautious C] [Greedy G] [Adaptive D]")
+    and Str.contains(start_view, "Buttons: [roll] [reset]")
+    and Str.contains(start_view, "Buttons: [cautious] [greedy] [adaptive]")
+    and !Str.contains(start_view, "[pack]")
+    and !Str.contains(start_view, "[shield]")
+    and !Str.contains(start_view, "[hotseat]")
     and Str.contains(start_view, "Solo?")
     and Str.contains(hot, "SCORE P1 0 - 0 P2")
-    and Str.contains(hot, "Pack NOW [Pack Z]")
+    and Str.contains(hot, "Buttons: [roll] [pack] [shield] [reset]")
+    and Str.contains(hot, "Pack NOW [pack]")
 }
 
 # Round-over and match-end banners offer Next; Next progresses, never dead-ends.
@@ -1110,8 +1249,103 @@ expect {
     and update(won_r1, 1, "next") == update(won_r1, 1, "n")
     and (update(won_r1, 1, "down")).round == 2
     and Str.contains(view(picnic), "P1 WINS MATCH")
-    and update(picnic, 1, "next") == init(0)
-    and update(picnic, 1, "again") == init(0)
+    and Str.contains(view(won_r1), "Buttons: [next] [reset]")
+    and !Str.contains(view(won_r1), "[roll]")
+    and update(picnic, 1, "next") == init(1)
+    and update(picnic, 1, "again") == init(1)
     and update(picnic, 1, "cautious") != picnic
     and (update(update(picnic, 1, "cautious"), 1, "next")).rival == Cautious
+}
+
+# Lose to completion: seed 0, P1 packs timidly after one roll while P2
+# pushes to 13+; P2 takes both rounds. Then [next] rematches on seed 1.
+expect {
+    lost = play(init(0), "xzxxxzxzxxxnxxxxzxzxxzxxxxxxzxzx")
+    lost.phase == "p2"
+    and lost.p1_rounds == 0
+    and lost.p2_rounds == 2
+    and lost.round == 2
+    and lost.p1 == 9
+    and lost.p2 == 36
+    and lost.total_rolls == 23
+    and Str.contains(view(lost), "P2 WINS MATCH")
+    and Str.contains(view(lost), "Buttons: [next] [reset]")
+    and update(lost, 1, "next") == init(1)
+    and restore(snapshot(lost)) == lost
+}
+
+# Declared Buttons rows are state-aware: no dead buttons advertised.
+expect {
+    armed = play(init(2453), "xa")
+    vs_ai = play(init(0), "c")
+    mid = play(init(0), "xx")
+    Str.contains(view(armed), "Buttons: [roll] [pack] [reset]")
+    and !Str.contains(view(armed), "[shield]")
+    and Str.contains(view(vs_ai), "Buttons: [hotseat] [greedy] [adaptive]")
+    and !Str.contains(view(vs_ai), "[cautious]")
+    and !Str.contains(view(mid), "[cautious]")
+    and buttons_line({ ..init(0), path: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }) == "Buttons: [reset]"
+    and rival_buttons_line({ ..init(0), path: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }) == ""
+}
+
+# Whitespace/case from terminal or text box; space still rolls; help/hint
+# are transient and never enter the tape.
+expect {
+    update(init(0), 1, "  Roll\n") == update(init(0), 1, "x")
+    and update(init(0), 1, " ") == update(init(0), 1, "x")
+    and update(play(init(0), "xx"), 1, "\tPACK ") == play(init(0), "xxz")
+    and Str.contains((update(init(0), 1, "help")).notice, "Commands:")
+    and (update(init(0), 1, "help")).path == ""
+    and Str.contains((update(play(init(0), "xxxx"), 1, "hint")).notice, "Hint:")
+    and snapshot(update(init(0), 1, "?")) == snapshot(init(0))
+}
+
+# DANGER tier at 50% hazard (ants + wasp), WARNING at 33%.
+expect {
+    danger = { ..init(0), basket: 9, streak: 4, prev_die: 2 }
+    warn = { ..init(0), basket: 9, streak: 1, prev_die: 2 }
+    Str.contains(view(danger), "DANGER hazard 50%")
+    and Str.contains(view(warn), "WARNING hazard 33%")
+}
+
+# Mid-match rival switch marks exhibition (records + view); pre-match and
+# between-rounds switches do not. Legacy tape with a mid-match switch
+# still restores byte-identically.
+expect {
+    switched = play(init(0), "xxc")
+    won_r1 = finish_round(play(init(0), "xxxxzx"), 30, 10, "P1 reached 30.")
+    switched.exhibition == Bool.True
+    and Str.contains(records(switched), "\"exhibition\":true")
+    and Str.contains(view(switched), "(exhibition)")
+    and (play(init(0), "c")).exhibition == Bool.False
+    and (update(won_r1, 1, "cautious")).exhibition == Bool.False
+    and restore("P21000xxc") == switched
+    and snapshot(switched) == "P21000xxc"
+}
+
+# Same-rival and exhausted-switch feedback; tape-full feedback, reset escapes.
+expect {
+    capped = { ..init(0), mode_switches: 10 }
+    full = { ..init(0), path: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+    Str.contains((update(init(0), 1, "hotseat")).notice, "Already vs Hotseat")
+    and (update(init(0), 1, "hotseat")).path == ""
+    and Str.contains((update(capped, 1, "cautious")).notice, "switches exhausted")
+    and (update(capped, 1, "cautious")).rival == Hotseat
+    and Str.contains((update(full, 1, "roll")).notice, "Tape full")
+    and update(full, 1, "reset") == init(1)
+}
+
+# Shield spent but unused on pack is reported; long ledger dice truncate.
+expect {
+    packed_shield = apply_pack({ ..init(0), basket: 5, shield: Bool.True, turn_dice: "6" })
+    long_turn = apply_pack({ ..init(0), basket: 5, streak: 9, turn_dice: "6,6,6,6,6,6,6,6,6,6,6,6,6" })
+    Str.contains(packed_shield.notice, "shield unused")
+    and Str.contains(view(long_turn), "...")
+}
+
+# Legacy P2 snapshot bytes unchanged for an ordinary tape.
+expect {
+    valid = play(init(0), "xxxxzxxxz")
+    snapshot(valid) == "P21000xxxxzxxxz"
+    and restore("P21000xxxxzxxxz") == valid
 }
