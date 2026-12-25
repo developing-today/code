@@ -1,1 +1,1 @@
-package [Request, Backoff, Debounce, Agenda, History, RateLimit, CircuitBreaker, Lease, RetryBudget, Semaphore, TokenBucket] {}
+package [Request, Backoff, Debounce, Agenda, History, RateLimit, CircuitBreaker, Lease, RetryBudget, Semaphore, TokenBucket, SlidingWindow] {}
