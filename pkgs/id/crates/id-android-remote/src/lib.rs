@@ -38,13 +38,16 @@ pub mod records;
 /// A joined world's documents for the Android shell (#30953).
 pub mod documents;
 
+/// The phone as a capability provider, v1: `client.notify` (#31492).
+pub mod provider;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
 
 use std::{net::SocketAddr, time::Duration};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use id_worlds::{
     shell_contract::{Phase, ShellContract},
     world_net::WorldClient,
@@ -214,6 +217,10 @@ pub enum RemoteSessionUpdate {
     /// The host's `document` reply to a read the session sent (#30953);
     /// [`documents::document_text`] reads it.
     Document(Value),
+    /// The host asks the phone to run a client provider (#31492), as the
+    /// contract-checked `provider_request` frame;
+    /// [`provider::NotifyProvider::answer`] answers it.
+    ProviderRequest(Value),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -251,6 +258,9 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
     }
     if kind == "document" {
         return Ok(Some(RemoteSessionUpdate::Document(frame.clone())));
+    }
+    if kind == "provider_request" {
+        return Ok(Some(RemoteSessionUpdate::ProviderRequest(frame.clone())));
     }
     if kind == "error"
         && let Some(refusal) = nonfatal_error(frame)
@@ -471,6 +481,35 @@ impl RemoteWorldSession {
             .context(SessionDropped::Send)?;
         self.record("client", &frame);
         Ok(())
+    }
+
+    /// Send a contract-checked `provider_offer` or `provider_reply`
+    /// (#31492), built by [`provider::offer_frame`] or
+    /// [`provider::NotifyProvider::answer`].
+    ///
+    /// # Errors
+    ///
+    /// When the frame is neither kind, the contract rejects it, or the
+    /// send fails.
+    pub async fn send_provider_frame(&mut self, frame: &Value) -> Result<()> {
+        let kind = check_client_frame(frame)?;
+        ensure!(
+            matches!(kind.as_str(), "provider_offer" | "provider_reply"),
+            "{kind} is not a provider frame"
+        );
+        self.client
+            .send_json(frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", frame);
+        Ok(())
+    }
+
+    /// The last world sequence the session has applied (#31492): what a
+    /// `client.notify` hint's head is compared with.
+    #[must_use]
+    pub const fn last_sequence(&self) -> Option<u64> {
+        self.last_sequence
     }
 
     /// Read one of the joined world's documents (#30953). The reply

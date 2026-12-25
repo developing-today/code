@@ -100,6 +100,9 @@ class MainActivity : Activity() {
     private var documentView: TextView? = null
     private var documentClose: Button? = null
     private var shownDocument: String? = null
+    // #31492: whether this session lets the world nudge the phone with
+    // client.notify re-sync hints; off for every new session.
+    private var notifyToggle: CheckBox? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -390,6 +393,12 @@ class MainActivity : Activity() {
             contentDescription = "Close the open document"
             setOnClickListener { hideDocument() }
         }
+        notifyToggle = CheckBox(this).apply {
+            text = "Let this world nudge me while the app is open"
+            isChecked = false
+            contentDescription = "Let this world send re-sync hints while the app is open"
+            setOnCheckedChangeListener { _, checked -> setNotify(checked, status) }
+        }
         val chatRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(chatInput, LinearLayout.LayoutParams(0, -2, 1f))
@@ -454,6 +463,7 @@ class MainActivity : Activity() {
             addView(documentsList, LinearLayout.LayoutParams(-1, -2))
             addView(documentClose, LinearLayout.LayoutParams(-2, -2))
             addView(documentView, LinearLayout.LayoutParams(-1, -2))
+            addView(notifyToggle, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -646,6 +656,7 @@ class MainActivity : Activity() {
         showRecords(null)
         showDocuments(null, statusView)
         showDocument(null)
+        resetNotifyToggle()
         poll(sessionId, status, surface)
     }
 
@@ -730,6 +741,7 @@ class MainActivity : Activity() {
         showRecords(null)
         showDocuments(null, statusView)
         showDocument(null)
+        resetNotifyToggle()
     }
 
     /** Show the world's last chat lines, `who: text`, newest last. */
@@ -826,6 +838,31 @@ class MainActivity : Activity() {
     private fun hideDocument() {
         documentView?.visibility = View.GONE
         documentClose?.visibility = View.GONE
+    }
+
+    /** Turn the world's client.notify hints on or off for this session (#31492). */
+    private fun setNotify(allowed: Boolean, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            if (allowed) {
+                status.text = "Connect to a live app before allowing nudges."
+                resetNotifyToggle()
+            }
+            return
+        }
+        native.nativeSetNotify(sessionId, allowed)
+    }
+
+    /** Show the toggle off without sending anything: a new session starts with nudges off. */
+    private fun resetNotifyToggle() {
+        val toggle = notifyToggle ?: return
+        if (!toggle.isChecked) return
+        val listener = toggle
+        listener.setOnCheckedChangeListener(null)
+        toggle.isChecked = false
+        val status = statusView
+        listener.setOnCheckedChangeListener { _, checked -> if (status != null) setNotify(checked, status) }
     }
 
     private fun askDocuments(prefix: String, after: String, status: TextView) {
@@ -1180,6 +1217,7 @@ class MainActivity : Activity() {
         showRecords(null)
         showDocuments(null, statusView)
         showDocument(null)
+        resetNotifyToggle()
         super.onStop()
     }
 
