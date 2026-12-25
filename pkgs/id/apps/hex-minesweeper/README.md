@@ -14,7 +14,8 @@ explaining the rejection instead of failing silently.
 
 Declared in `app.toml`:
 
-- `id`: `"hex-minesweeper"`, `route`: `"/hex-minesweeper"`, `mode`: `"adapter"`
+- `id`: `"hex-minesweeper"`, `name`: `"Hex Minesweeper"`, `version`: `"0.1.0"`, `primary_genre`: `"puzzle"`, `genres`: `["puzzle", "logic"]`
+- `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/hex-minesweeper"`
 - `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/hex-minesweeper-web.wasm"`
 - `purity`: `"pure"`, `permissions`: `[]` (`wants` returns `"{}"`)

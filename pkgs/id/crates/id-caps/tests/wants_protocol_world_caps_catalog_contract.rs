@@ -60,7 +60,10 @@ fn production_catalog_counts_and_legacy_catalog_view_match_spec() -> Result<(), 
         )?;
         check_true(
             seen_prod.insert(entry.name),
-            &format!("duplicate capability name in PRODUCTION_CATALOG_ENTRIES: {}", entry.name),
+            &format!(
+                "duplicate capability name in PRODUCTION_CATALOG_ENTRIES: {}",
+                entry.name
+            ),
         )?;
         check_eq(
             &entry.version,
@@ -78,7 +81,10 @@ fn production_catalog_counts_and_legacy_catalog_view_match_spec() -> Result<(), 
         )?;
         check_true(
             is_known_cap_class(entry.class),
-            &format!("{} class {} must be a known cap class", entry.name, entry.class),
+            &format!(
+                "{} class {} must be a known cap class",
+                entry.name, entry.class
+            ),
         )?;
     }
 
@@ -93,7 +99,10 @@ fn production_catalog_counts_and_legacy_catalog_view_match_spec() -> Result<(), 
     for entry in CATALOG_ENTRIES {
         check_true(
             seen_all.insert(entry.name),
-            &format!("duplicate capability name in CATALOG_ENTRIES: {}", entry.name),
+            &format!(
+                "duplicate capability name in CATALOG_ENTRIES: {}",
+                entry.name
+            ),
         )?;
     }
 
@@ -197,8 +206,16 @@ fn runtime_provider_counts_default_ceilings_and_sensor_cap_invariants() -> Resul
         .iter()
         .filter(|entry| entry.default_ceiling == DefaultCeiling::Excluded)
         .count();
-    check_eq(&included.len(), &36usize, "Included production entries count")?;
-    check_eq(&excluded_count, &39usize, "Excluded production entries count")?;
+    check_eq(
+        &included.len(),
+        &36usize,
+        "Included production entries count",
+    )?;
+    check_eq(
+        &excluded_count,
+        &39usize,
+        "Excluded production entries count",
+    )?;
     check_eq(
         &default_ceiling_names(),
         &included,
@@ -215,7 +232,10 @@ fn runtime_provider_counts_default_ceilings_and_sensor_cap_invariants() -> Resul
         let manifest = PROVIDER_REGISTRY
             .get(sensor)
             .ok_or_else(|| format!("PROVIDER_REGISTRY missing sensor cap {sensor}"))?;
-        check_true(is_sensor_cap(sensor), &format!("is_sensor_cap({sensor}) must be true"))?;
+        check_true(
+            is_sensor_cap(sensor),
+            &format!("is_sensor_cap({sensor}) must be true"),
+        )?;
         check_eq(
             &manifest.default_ceiling,
             &DefaultCeiling::Excluded,
@@ -268,7 +288,11 @@ fn provider_registry_and_catalog_drive_section_3_error_precedence() -> Result<()
         .usage()
         .get(UNKNOWN_CAP_USAGE_KEY)
         .ok_or_else(|| "UNKNOWN_CAP_USAGE_KEY usage bucket missing".to_owned())?;
-    check_eq(&unknown_usage.denied, &1u64, "UNKNOWN_CAP_USAGE_KEY denied count")?;
+    check_eq(
+        &unknown_usage.denied,
+        &1u64,
+        "UNKNOWN_CAP_USAGE_KEY denied count",
+    )?;
 
     // Precedence 2: Known Excluded cap -> outside_ceiling before actor_denied or wildcard grant.
     check_true(is_known("http.fetch"), "http.fetch must be known")?;

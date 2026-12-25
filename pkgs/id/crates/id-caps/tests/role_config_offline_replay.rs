@@ -93,7 +93,10 @@ fn upsert_bumps_version_on_edit_and_audits_invalid_definitions_without_mutating(
     assert_eq!(second.event.kind, EVENT_ROLE_EDIT);
     assert_eq!(reg.record("scout").expect("scout").version, 2);
     assert_eq!(
-        reg.record("scout").expect("scout").definition.lifetime_max_secs,
+        reg.record("scout")
+            .expect("scout")
+            .definition
+            .lifetime_max_secs,
         7_200
     );
 
@@ -152,12 +155,18 @@ fn role_definition_validate_rejects_bad_name_lifetime_bounds_and_zero_replenishm
     let mut below_min = valid_role("r1");
     below_min.lifetime_min_secs = MIN_LIFETIME_SECS.saturating_sub(1);
     if MIN_LIFETIME_SECS > 0 {
-        assert_eq!(below_min.validate(), Err(RoleConfigError::BadLifetimeBounds));
+        assert_eq!(
+            below_min.validate(),
+            Err(RoleConfigError::BadLifetimeBounds)
+        );
     }
 
     let mut above_max = valid_role("r2");
     above_max.lifetime_max_secs = MAX_LIFETIME_SECS.saturating_add(1);
-    assert_eq!(above_max.validate(), Err(RoleConfigError::BadLifetimeBounds));
+    assert_eq!(
+        above_max.validate(),
+        Err(RoleConfigError::BadLifetimeBounds)
+    );
 
     let mut zero_cadence = valid_role("r3");
     zero_cadence.quota_class.replenishment = Some(Replenishment {
@@ -184,9 +193,10 @@ fn role_definition_serde_roundtrip_rejects_unknown_fields() {
 
     // Injecting an unknown field must fail deserialization (`deny_unknown_fields`).
     let mut val: serde_json::Value = serde_json::from_str(&json).expect("parse json");
-    val.as_object_mut()
-        .expect("json object")
-        .insert("injected_privilege".to_owned(), serde_json::Value::Bool(true));
+    val.as_object_mut().expect("json object").insert(
+        "injected_privilege".to_owned(),
+        serde_json::Value::Bool(true),
+    );
     assert!(serde_json::from_value::<RoleDefinition>(val).is_err());
 }
 
