@@ -467,13 +467,10 @@ digits = |bytes, most| {
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 ## The run of digits from `index`, at most seven of them.
 take_digits : List(U8), U64, U64, U64 -> { value : U64, next : U64, count : U64 }
 take_digits = |bytes, index, value, count| {
-    b = byte_at(bytes, index)
+    b = RocText.byte_at(bytes, index)
     if b >= 48 and b <= 57 and count < 7 {
         take_digits(bytes, index + 1, value * 10 + (b - 48).to_u64(), count + 1)
     } else {
@@ -493,20 +490,20 @@ parse_dice = |text| {
     n = take_digits(bytes, 0, 0, 0)
     count = if n.count == 0 { 1 } else { n.value }
     s = take_digits(bytes, n.next + 1, 0, 0)
-    mark = byte_at(bytes, s.next)
-    side = byte_at(bytes, s.next + 1)
+    mark = RocText.byte_at(bytes, s.next)
+    side = RocText.byte_at(bytes, s.next + 1)
     k = take_digits(bytes, s.next + 2, 0, 0)
     selecting = (mark == 107 or mark == 100) and (side == 104 or side == 108) and k.count > 0
     after = if selecting { k.next } else { s.next }
     keep_high = if !selecting { Bool.True } else if mark == 107 { side == 104 } else { side == 108 }
     dropping = selecting and mark == 100
-    sign = byte_at(bytes, after)
+    sign = RocText.byte_at(bytes, after)
     m = take_digits(bytes, after + 1, 0, 0)
     signed = (sign == 43 or sign == 45) and m.count > 0
     finish = if signed { m.next } else { after }
     keep = if !selecting { count } else if dropping { if k.value < count { count - k.value } else { 0 } } else { k.value }
     dice = { count, sides: s.value, low: !keep_high, keep, minus: signed and sign == 45, modifier: if signed { m.value } else { 0 } }
-    if byte_at(bytes, n.next) != 100 or s.count == 0 or finish != List.len(bytes) {
+    if RocText.byte_at(bytes, n.next) != 100 or s.count == 0 or finish != List.len(bytes) {
         { ok: Bool.False, dice: no_dice, why: bad_notation }
     } else if count < 1 or count > 20 {
         { ok: Bool.False, dice: no_dice, why: "Roll from 1 to 20 dice." }

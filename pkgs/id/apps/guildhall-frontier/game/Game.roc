@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import rpg.Health
 import rpg.Inventory
@@ -2303,8 +2304,8 @@ restore = |raw| {
                             Err(_) => acc
                             Ok(pos) => {
                                 bs = Str.to_utf8(entry)
-                                seat_str = as_str(List.sublist(bs, { start: 0, len: pos }))
-                                cmd_enc = as_str(List.drop_first(bs, pos + 1))
+                                seat_str = RocText.text_of(List.sublist(bs, { start: 0, len: pos }))
+                                cmd_enc = RocText.text_of(List.drop_first(bs, pos + 1))
                                 seat = parse_u64(seat_str, 1)
                                 update(acc, seat, decode_snap_cmd(cmd_enc))
                             }
@@ -2325,7 +2326,7 @@ encode_snap_cmd = |text| {
         else if b == 10 { List.concat(acc, [37, 48, 65]) } # \n -> %0A
         else { List.append(acc, b) }
     })
-    as_str(out)
+    RocText.text_of(out)
 }
 
 decode_snap_cmd : Str -> Str
@@ -2347,7 +2348,7 @@ decode_snap_cmd = |text| {
             { out: List.append(acc.out, b), skip: 0, idx: acc.idx + 1 }
         }
     })
-    as_str(res.out)
+    RocText.text_of(res.out)
 }
 
 # --- Pure Helpers ---
@@ -2547,28 +2548,19 @@ split_words = |text| List.keep_if(Str.split_on(trim_str(text), " "), |part| part
 trim_str : Str -> Str
 trim_str = |text| {
     bs = Str.to_utf8(text)
-    start = List.fold_until(bs, 0.U64, |i, b| if is_ws(b) { Continue(i + 1) } else { Break(i) })
+    start = List.fold_until(bs, 0.U64, |i, b| if RocText.is_space(b) { Continue(i + 1) } else { Break(i) })
     end = List.fold(bs, { idx: 0.U64, last: 0.U64 }, |acc, b| {
-        next_last = if is_ws(b) { acc.last } else { acc.idx + 1 }
+        next_last = if RocText.is_space(b) { acc.last } else { acc.idx + 1 }
         { idx: acc.idx + 1, last: next_last }
     }).last
-    if start >= end { "" } else { as_str(List.sublist(bs, { start, len: end - start })) }
+    if start >= end { "" } else { RocText.text_of(List.sublist(bs, { start, len: end - start })) }
 }
-
-is_ws : U8 -> Bool
-is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
 
 ascii_lower_str : Str -> Str
-ascii_lower_str = |s| as_str(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+ascii_lower_str = |s| RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 ascii_upper_str : Str -> Str
-ascii_upper_str = |s| as_str(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
-
-as_str : List(U8) -> Str
-as_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
+ascii_upper_str = |s| RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 find_first_byte : List(U8), U8 -> Try(U64, [NotFound])
 find_first_byte = |bs, target| {
@@ -2595,7 +2587,7 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    as_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8

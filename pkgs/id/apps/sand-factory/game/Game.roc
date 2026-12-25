@@ -2048,9 +2048,6 @@ rev_loop = |rem, acc|
 abs_diff : U64, U64 -> U64
 abs_diff = |a, b| if a > b { a - b } else { b - a }
 
-is_ws : U8 -> Bool
-is_ws = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 trim_ws : Str -> Str
 trim_ws = |text| {
     bytes = Str.to_utf8(text)
@@ -2064,13 +2061,13 @@ trim_ws = |text| {
 scan_left : List(U8), U64, U64 -> U64
 scan_left = |bytes, pos, len|
     if pos >= len { len }
-    else if is_ws(List.get(bytes, pos) ?? 0) { scan_left(bytes, pos + 1, len) }
+    else if RocText.is_space(List.get(bytes, pos) ?? 0) { scan_left(bytes, pos + 1, len) }
     else { pos }
 
 scan_right : List(U8), U64, U64 -> U64
 scan_right = |bytes, pos, min_pos|
     if pos <= min_pos { min_pos }
-    else if is_ws(List.get(bytes, pos - 1) ?? 0) { scan_right(bytes, pos - 1, min_pos) }
+    else if RocText.is_space(List.get(bytes, pos - 1) ?? 0) { scan_right(bytes, pos - 1, min_pos) }
     else { pos }
 
 to_lower_ascii : Str -> Str

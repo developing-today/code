@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import lib.Pointer
 
@@ -55,7 +56,7 @@ deal = |seed, requested| {
     distribution = if List.len(target_letters) == 0 { Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZ") } else { target_letters }
     placed = place_words(blank, words, seed, 0, [])
     filled = List.map_with_index(placed.board, |cell, i|
-        if cell == 0 { byte_at(distribution, (seed % List.len(distribution) + i) % List.len(distribution)) } else { cell })
+        if cell == 0 { RocText.byte_at(distribution, (seed % List.len(distribution) + i) % List.len(distribution)) } else { cell })
     board = bytes_to_str(filled, empty_board)
     {
         seed: seed,
@@ -169,7 +170,7 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
 path_word : Str, List(U64) -> Str
 path_word = |board, cells| {
     letters = Str.to_utf8(board)
-    bytes_to_str(List.map(cells, |cell| byte_at(letters, cell)), "")
+    bytes_to_str(List.map(cells, |cell| RocText.byte_at(letters, cell)), "")
 }
 
 select_path : Model, U64, U64 -> Model
@@ -229,7 +230,7 @@ view = |model| {
     rows = List.map_with_index(List.repeat("", 10), |_v, row| {
         cells = List.map_with_index(List.repeat("", 10), |_u, col| {
             index = row * 10 + col
-            letter = bytes_to_str([byte_at(Str.to_utf8(model.board), index)], "?")
+            letter = bytes_to_str([RocText.byte_at(Str.to_utf8(model.board), index)], "?")
             if List.contains(model.selected, index) { "[${letter}]" } else if model.cursor == index { "(${letter})" } else { " ${letter} " }
         })
         Str.join_with(cells, "")
@@ -355,9 +356,9 @@ find_placement = |board, word, origin, attempt| {
         cells = placement_cells(start, direction, List.len(Str.to_utf8(word)))
         word_bytes = Str.to_utf8(word)
         fits = List.len(cells) == List.len(word_bytes) and List.all(List.map_with_index(cells, |cell, i| {cell:cell, i:i}), |pair|
-            byte_at(board, pair.cell) == 0 or byte_at(board, pair.cell) == byte_at(word_bytes, pair.i))
+            RocText.byte_at(board, pair.cell) == 0 or RocText.byte_at(board, pair.cell) == RocText.byte_at(word_bytes, pair.i))
         if fits {
-            next_board = List.fold(List.map_with_index(cells, |cell, i| {cell:cell, letter:byte_at(word_bytes, i)}), board, |acc, pair|
+            next_board = List.fold(List.map_with_index(cells, |cell, i| {cell:cell, letter:RocText.byte_at(word_bytes, i)}), board, |acc, pair|
                 match List.set(acc, pair.cell, pair.letter) { Ok(next) => next Err(_) => acc })
             { board: next_board, placement: { word: word, start: start, direction: direction, cells: cells }, ok: Bool.True }
         } else {
@@ -430,8 +431,6 @@ strings_field_valid = |json, key| match RocJson.as_array(RocJson.get_or_null(jso
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 numbers_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, number_value) Err(_) => [] }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 trim = |text| Str.trim(text)
@@ -454,7 +453,7 @@ expect {
 expect List.len(fixture.words) == 2 and List.len(fixture.placements) == 2
 expect List.all(Str.to_utf8(fixture.board), |letter| List.contains(Str.to_utf8("CATDOG"), letter))
 expect List.all(fixture.placements, |p| List.len(p.cells) == List.len(Str.to_utf8(p.word)))
-expect List.all(fixture.placements, |p| List.all(List.map_with_index(p.cells, |cell, i| {cell:cell, i:i}), |pair| byte_at(Str.to_utf8(fixture.board), pair.cell) == byte_at(Str.to_utf8(p.word), pair.i)))
+expect List.all(fixture.placements, |p| List.all(List.map_with_index(p.cells, |cell, i| {cell:cell, i:i}), |pair| RocText.byte_at(Str.to_utf8(fixture.board), pair.cell) == RocText.byte_at(Str.to_utf8(p.word), pair.i)))
 expect select_path(fixture, (List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).start, List.last((List.first(fixture.placements) ?? {word:"",start:0,direction:0,cells:[]}).cells) ?? 100).found == ["CAT"]
 expect select_path(fixture, 0, 99) == fixture
 expect select_path(fixture, 100, 101) == fixture

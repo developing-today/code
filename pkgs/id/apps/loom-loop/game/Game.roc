@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 
 # Loom Loop is a six-level arcade campaign over strand crossings. Each
@@ -82,7 +83,7 @@ blank_loom = |count| Str.join_with(List.repeat("?", count), "")
 correct_count : U64, U64, Str -> U64
 correct_count = |seed, level, loom| {
     target_bytes = Str.to_utf8(target_for(seed, level))
-    marks = List.map_with_index(Str.to_utf8(loom), |byte, i| if byte == byte_at(target_bytes, i) { 1 } else { 0 })
+    marks = List.map_with_index(Str.to_utf8(loom), |byte, i| if byte == RocText.byte_at(target_bytes, i) { 1 } else { 0 })
     List.fold(marks, 0, |acc, mark| acc + mark)
 }
 
@@ -163,7 +164,7 @@ rotate = |model, index| {
         model
     } else {
         bytes = Str.to_utf8(model.loom)
-        current = byte_at(bytes, index)
+        current = RocText.byte_at(bytes, index)
         next = if current == unknown_byte { over_byte } else if current == over_byte { under_byte } else { unknown_byte }
         match List.set(bytes, index, next) {
             Ok(changed) => {
@@ -256,7 +257,7 @@ view = |model| {
     rows = List.map_with_index(List.repeat("", limit), |_slot, i| {
         marker = if i == model.cursor { "> " } else { "  " }
         pair = str_at(pair_names, i, "?/?")
-        mark = mark_name(byte_at(bytes, i))
+        mark = mark_name(RocText.byte_at(bytes, i))
         "${marker}[${i.to_str()}] ${pair}: ${mark}"
     })
     correct = correct_count(model.seed, model.level, model.loom)
@@ -456,12 +457,6 @@ u64_at : List(U64), U64, U64 -> U64
 u64_at = |list, index, fallback| match List.get(list, index) {
     Ok(value) => value
     Err(_) => fallback
-}
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(value) => value
-    Err(_) => 0
 }
 
 unknown_byte : U8

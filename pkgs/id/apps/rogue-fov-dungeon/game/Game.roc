@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import live.Seed
 import sim.SimSnapshot
@@ -134,12 +135,6 @@ manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
 
 is_walkable : U8 -> Bool
 is_walkable = |t| t != tile_wall
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
@@ -1014,7 +1009,7 @@ try_scroll = |m|
 trim_ascii : Str -> Str
 trim_ascii = |text| {
     bytes = Str.to_utf8(text)
-    bytes_to_str(trim_end(trim_start(bytes)))
+    RocText.text_of(trim_end(trim_start(bytes)))
 }
 
 trim_start : List(U8) -> List(U8)
@@ -1068,7 +1063,7 @@ next_depth = |m| {
 
 lower_ascii : Str -> Str
 lower_ascii = |text|
-    bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+    RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 is_next_cmd : Str -> Bool
 is_next_cmd = |cmd|
@@ -1382,7 +1377,7 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| {
     hash = state_hash(m)
-    tape_str = bytes_to_str(m.tape)
+    tape_str = RocText.text_of(m.tape)
     "RFD1|${m.seed.to_str()}|${m.difficulty.to_str()}|${hash}|${tape_str}"
 }
 
@@ -1449,8 +1444,8 @@ restore = |raw| {
                 } else {
                     match (parse_u64_bytes(seed_b), parse_u64_bytes(diff_b)) {
                         (Ok(seed), Ok(diff)) if diff >= 1 and diff <= 3 => {
-                            replayed = List.fold(tape_b, start(seed, diff), |st, b| update(st, 1, bytes_to_str([b])))
-                            expected_hash = bytes_to_str(hash_b)
+                            replayed = List.fold(tape_b, start(seed, diff), |st, b| update(st, 1, RocText.text_of([b])))
+                            expected_hash = RocText.text_of(hash_b)
                             if state_hash(replayed) == expected_hash and replayed.tape == tape_b {
                                 replayed
                             } else {
@@ -1519,7 +1514,7 @@ floor_connected = |seed, floor| {
 }
 
 play_keys : Model, Str -> Model
-play_keys = |m, keys| List.fold(Str.to_utf8(keys), m, |st, b| update(st, 1, bytes_to_str([b])))
+play_keys = |m, keys| List.fold(Str.to_utf8(keys), m, |st, b| update(st, 1, RocText.text_of([b])))
 
 # 1-5: Procedural 5-floor room connectivity on seeds 0, 1, 7, 42, 99
 expect List.all([1, 2, 3, 4, 5], |fl| floor_connected(0, fl))

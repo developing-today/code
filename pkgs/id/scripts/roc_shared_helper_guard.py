@@ -19,6 +19,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "bytes_to_str_bs": (
+        'bytes_to_str = |bs| match Str.from_utf8(bs) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocText.text_of",
+    ),
+    "byte_at_idx": (
+        "byte_at = |bytes, idx| List.get(bytes, idx) ?? 0\n",
+        "RocText.byte_at",
+    ),
+    "byte_at_index": (
+        "byte_at = |bytes, index| List.get(bytes, index) ?? 0\n",
+        "RocText.byte_at",
+    ),
     "list_holds": (
         "holds = |list, value| List.any(list, |x| x == value)\n",
         "List.contains",

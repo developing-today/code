@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Panel
 import graph.Graph
 import lib.RocJson
@@ -160,14 +161,11 @@ trim_bytes = |bs| {
     if e <= s { [] } else { List.sublist(bs, { start: s, len: e - s }) }
 }
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 13 or b == 10
-
 trim_left_idx : List(U8), U64, U64 -> U64
 trim_left_idx = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         trim_left_idx(bs, i + 1, n)
     } else {
         i
@@ -178,7 +176,7 @@ trim_right_idx : List(U8), U64, U64 -> U64
 trim_right_idx = |bs, s, e| {
     if e <= s {
         s
-    } else if is_space(List.get(bs, e - 1) ?? 0) {
+    } else if RocText.is_space(List.get(bs, e - 1) ?? 0) {
         trim_right_idx(bs, s, e - 1)
     } else {
         e
@@ -206,7 +204,7 @@ scan_non_space : List(U8), U64, U64 -> U64
 scan_non_space = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         i
     } else {
         scan_non_space(bs, i + 1, n)
@@ -543,7 +541,7 @@ check_userinfo_pass = |bs, i, n, saw_colon, pass_len| {
 
 is_high_entropy_secret : List(U8), U64 -> Bool
 is_high_entropy_secret = |bs, n| {
-    if n < 20 or contains_sub(bs, Str.to_utf8("://")) or List.any(bs, is_space) or (List.get(bs, 0) ?? 0) == 47 {
+    if n < 20 or contains_sub(bs, Str.to_utf8("://")) or List.any(bs, RocText.is_space) or (List.get(bs, 0) ?? 0) == 47 {
         Bool.False
     } else {
         stats = List.fold(bs, { mask: 0.U8, uniq: [] }, |acc, b| {
@@ -1002,7 +1000,7 @@ cmd_template = |model, doc| {
 format_env_val : Str -> Str
 format_env_val = |val| {
     info = bytes_of(val)
-    needs_quote = List.any(info.bytes, |b| is_space(b) or b == 35 or b == 34)
+    needs_quote = List.any(info.bytes, |b| RocText.is_space(b) or b == 35 or b == 34)
     if !needs_quote {
         info.text
     } else {
