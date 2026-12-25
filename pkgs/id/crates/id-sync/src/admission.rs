@@ -1352,6 +1352,9 @@ mod tests {
         assert!(admission.allows_topic("ws"));
         assert!(admission.allows_topic("http/pull"));
         assert!(!admission.allows_topic("unknown"));
+    }
+
+    #[test]
     fn malformed_carrier_fails_before_acquiring_revocation_mutex() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
