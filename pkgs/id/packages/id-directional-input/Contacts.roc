@@ -69,10 +69,7 @@ expect {
             Contacts.count(s1) == 1
             and Contacts.has_contact(s1, 7)
             and not Contacts.has_contact(s1, 8)
-            and match Contacts.direction_of(s1, 7) {
-                Ok(DirectionInput.Direction.North) => Bool.True
-                _ => Bool.False
-            }
+            and Contacts.direction_of(s1, 7) == Ok(DirectionInput.Direction.North)
         Err(_) => Bool.False
     }
 }

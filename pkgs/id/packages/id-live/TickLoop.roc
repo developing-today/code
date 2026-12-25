@@ -339,6 +339,6 @@ expect {
     s0 = TickLoop.start(100.U64, Bool.False)
     state_json = TickLoop.encode_state_json(s0)
     event_json = TickLoop.encode_event_json(s0, "tick")
-    Str.contains(state_json, ""run_mode":"playing"") and
-        Str.contains(event_json, ""kind":"tick"")
+    Str.contains(state_json, "\"run_mode\":\"playing\"") and
+        Str.contains(event_json, "\"kind\":\"tick\"")
 }

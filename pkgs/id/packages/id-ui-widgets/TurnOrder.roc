@@ -78,13 +78,6 @@ TurnOrder := {}.{
         List.map(List.keep_if(ordered, |row| !row.active and ready(row.entry)), |row| row.entry)
     }
 
-    ## Return the next ready participant after the active row (or first ready when idle).
-    next_ready : Panel -> Try(Entry, [NoneReady])
-    next_ready = |panel| match List.get(upcoming_ready(panel), 0) {
-        Ok(entry) => Ok(entry)
-        Err(_) => Err(NoneReady)
-    }
-
     ## Number of participants currently waiting for their turn.
     waiting_count : Panel -> U64
     waiting_count = |panel| List.len(List.keep_if(panel.rows, |row| match row.entry.status {

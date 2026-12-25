@@ -260,23 +260,17 @@ RocCap := {
 	## combining subscriptions and outstanding session requests.
 	wants_document : List(Str), RocCap -> RocJson
 	wants_document = |subscriptions, session|
-	## All outstanding request ids targeting capability `cap`, in issue order.
-	pending_for_cap : RocCap, Str -> List(Str)
-	pending_for_cap = |session, cap|
-		List.map(List.keep_if(session.pending, |entry| entry.cap == cap), |entry| entry.id)
-
-	## Build the canonical v1 `wants` envelope for `subscriptions` and the
-	## session's outstanding requests, ready for `RocJson.encode`.
-	wants_document : RocCap, List(Str) -> RocJson
-	wants_document = |session, subscriptions|
 		RocJson.Object([
 			{ key: "v", value: RocJson.Number("1") },
 			{ key: "subscribe", value: RocJson.Array(List.map(subscriptions, |sub| RocJson.String(sub))) },
 			{ key: "requests", value: RocJson.Array(requests(session)) },
 		])
 
-	## Encode `wants_document` to JSON text, falling back to an empty wants
-	## envelope if encoding exceeds the output budget.
+	## All outstanding request ids targeting capability `cap`, in issue order.
+	pending_for_cap : RocCap, Str -> List(Str)
+	pending_for_cap = |session, cap|
+		List.map(List.keep_if(session.pending, |entry| entry.cap == cap), |entry| entry.id)
+
 	wants_json : List(Str), RocCap -> Str
 	wants_json = |subscriptions, session| match RocJson.encode(wants_document(subscriptions, session)) {
 		Ok(text) => text
@@ -462,7 +456,7 @@ expect {
 	s1_res = RocCap.issue(RocCap.empty, "chat.say")
 	s1 = RocCap.attach(s1_res.session, s1_res.id, RocCap.chat_request(s1_res.id, "hi"))
 	rebuilt = RocCap.from_pending(RocCap.counter(s1), RocCap.requests(s1))
-	envelope = RocCap.wants_document(rebuilt, ["time.tick:500"])
+	envelope = RocCap.wants_document(["time.tick:500"], rebuilt)
 	RocCap.answered(rebuilt, "r0") == "chat.say"
 		and RocCap.number_text(envelope, "v") == "1"
 		and List.len(RocCap.list_field(envelope, "subscribe")) == 1
