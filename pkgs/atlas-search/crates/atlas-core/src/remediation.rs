@@ -239,6 +239,205 @@ pub fn with_revalidated_purge_candidates<T>(
     apply(&candidates)
 }
 
+/// Format marker for a resumable purge progress record.
+pub const PURGE_PROGRESS_FORMAT: &str = "atlas-remediation-purge-progress/v1";
+/// Format marker for a trace-safe post-purge verification record.
+pub const POST_PURGE_FORMAT: &str = "atlas-remediation-post-purge/v1";
+
+/// Persisted progress for a gated executor. It records IDs only, never content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeProgress {
+    pub format: String,
+    pub inventory_run_id: String,
+    pub source: String,
+    pub destination: String,
+    pub destination_fingerprint: String,
+    pub candidate_source_ids: Vec<i64>,
+    pub applied_source_ids: Vec<i64>,
+}
+
+impl PurgeProgress {
+    /// Start a resumable progress record from a validated dry-run plan.
+    pub fn new(plan: &PurgeDryRunPlan) -> Result<Self> {
+        if !is_sha256_hex(&plan.inventory_run_id)
+            || !is_sha256_hex(&plan.destination_fingerprint)
+            || plan.source.is_empty()
+            || plan.destination.is_empty()
+            || plan.source == plan.destination
+            || plan
+                .candidate_source_ids
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(Error::fatal(
+                "purge progress requires a valid candidate plan",
+            ));
+        }
+        Ok(Self {
+            format: PURGE_PROGRESS_FORMAT.to_string(),
+            inventory_run_id: plan.inventory_run_id.clone(),
+            source: plan.source.clone(),
+            destination: plan.destination.clone(),
+            destination_fingerprint: plan.destination_fingerprint.clone(),
+            candidate_source_ids: plan.candidate_source_ids.clone(),
+            applied_source_ids: Vec::new(),
+        })
+    }
+
+    fn matches_plan(&self, plan: &PurgeDryRunPlan) -> bool {
+        self.format == PURGE_PROGRESS_FORMAT
+            && self.inventory_run_id == plan.inventory_run_id
+            && self.source == plan.source
+            && self.destination == plan.destination
+            && self.destination_fingerprint == plan.destination_fingerprint
+            && self.candidate_source_ids == plan.candidate_source_ids
+            && self.applied_source_ids.len() <= self.candidate_source_ids.len()
+            && self.applied_source_ids == self.candidate_source_ids[..self.applied_source_ids.len()]
+    }
+
+    /// Number of candidates recorded as applied.
+    pub fn applied_count(&self) -> usize {
+        self.applied_source_ids.len()
+    }
+
+    /// IDs for the next bounded batch, in the plan's stable order.
+    pub fn next_batch(&self, limit: usize) -> Vec<i64> {
+        if self.applied_source_ids.len() > self.candidate_source_ids.len() {
+            return Vec::new();
+        }
+        let end = self
+            .applied_source_ids
+            .len()
+            .saturating_add(limit)
+            .min(self.candidate_source_ids.len());
+        self.candidate_source_ids[self.applied_source_ids.len()..end].to_vec()
+    }
+
+    /// Record a successful executor batch. Only the exact next prefix is valid;
+    /// this prevents duplicate, skipped, reordered, or foreign IDs on resume.
+    pub fn record_applied(&mut self, plan: &PurgeDryRunPlan, ids: &[i64]) -> Result<()> {
+        if !self.matches_plan(plan) {
+            return Err(Error::fatal(
+                "purge progress does not match the candidate plan",
+            ));
+        }
+        if ids.is_empty() || self.next_batch(ids.len()) != ids {
+            return Err(Error::fatal(
+                "purge progress batch must be the exact next candidate prefix",
+            ));
+        }
+        self.applied_source_ids.extend_from_slice(ids);
+        Ok(())
+    }
+
+    /// True only when the complete candidate list is recorded as applied.
+    pub fn is_complete(&self) -> bool {
+        self.format == PURGE_PROGRESS_FORMAT && self.applied_source_ids == self.candidate_source_ids
+    }
+}
+
+/// Counts and destination rows observed after the executor finishes. The
+/// destination rows carry IDs, hashes, and vector fingerprints only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostPurgeObservation {
+    pub remaining_source_rows: u64,
+    pub destination: Vec<DestinationChunk>,
+}
+
+/// Trace-safe evidence emitted only after all candidates were applied, the
+/// source is empty, and the destination fingerprint still matches the
+/// pre-mutation inventory exactly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostPurgeRecord {
+    pub format: String,
+    pub inventory_run_id: String,
+    pub applied: u64,
+    pub remaining_source_rows: u64,
+    pub destination_fingerprint: String,
+    pub destination_intact: bool,
+}
+
+/// Verify the post-run absence and destination-integrity predicates. The
+/// observation must come from fresh read-only queries against canonical stores.
+pub fn verify_post_purge(
+    report: &InventoryReport,
+    progress: &PurgeProgress,
+    observed: &PostPurgeObservation,
+) -> Result<PostPurgeRecord> {
+    let plan = build_purge_dry_run_plan(report)?;
+    if !progress.matches_plan(&plan) || !progress.is_complete() {
+        return Err(Error::fatal(
+            "post-purge verification requires complete progress for this inventory",
+        ));
+    }
+    if observed.remaining_source_rows != 0 {
+        return Err(Error::fatal(
+            "post-purge verification found residual source rows",
+        ));
+    }
+    let fingerprint = destination_fingerprint(&observed.destination);
+    if fingerprint != report.destination_fingerprint {
+        return Err(Error::fatal(
+            "post-purge verification found destination content or vector drift",
+        ));
+    }
+    Ok(PostPurgeRecord {
+        format: POST_PURGE_FORMAT.to_string(),
+        inventory_run_id: report.run_id.clone(),
+        applied: progress.applied_count() as u64,
+        remaining_source_rows: observed.remaining_source_rows,
+        destination_fingerprint: fingerprint,
+        destination_intact: true,
+    })
+}
+
+/// Persist trace-safe progress without replacing an existing record.
+pub fn write_progress(path: &Path, progress: &PurgeProgress) -> Result<()> {
+    if progress.format != PURGE_PROGRESS_FORMAT
+        || progress.applied_source_ids.len() > progress.candidate_source_ids.len()
+        || progress.applied_source_ids
+            != progress.candidate_source_ids[..progress.applied_source_ids.len()]
+    {
+        return Err(Error::fatal("purge progress record is invalid"));
+    }
+    let json = serde_json::to_vec_pretty(progress)
+        .map_err(|e| Error::backend(format!("remediation: serialize purge progress: {e}")))?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|e| Error::backend(format!("remediation: create {}: {e}", path.display())))?;
+    file.write_all(&json)
+        .map_err(|e| Error::backend(format!("remediation: write {}: {e}", path.display())))
+}
+
+/// Read and validate a resumable progress record.
+pub fn read_progress(path: &Path) -> Result<PurgeProgress> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| Error::backend(format!("remediation: read {}: {e}", path.display())))?;
+    let progress: PurgeProgress = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::backend(format!("remediation: parse {}: {e}", path.display())))?;
+    if progress.format != PURGE_PROGRESS_FORMAT
+        || !is_sha256_hex(&progress.inventory_run_id)
+        || !is_sha256_hex(&progress.destination_fingerprint)
+        || progress.source.is_empty()
+        || progress.destination.is_empty()
+        || progress.source == progress.destination
+        || progress
+            .candidate_source_ids
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+        || progress.applied_source_ids.len() > progress.candidate_source_ids.len()
+        || progress.applied_source_ids
+            != progress.candidate_source_ids[..progress.applied_source_ids.len()]
+    {
+        return Err(Error::fatal("purge progress record is invalid or foreign"));
+    }
+    Ok(progress)
+}
+
 /// One source chunk and the destination record it maps to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MappingEntry {
