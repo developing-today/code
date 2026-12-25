@@ -139,11 +139,6 @@ rec {
       url = "github:numtide/flake-utils"; # ?shallow=1
       inputs.systems.follows = "systems";
     };
-    flake-compat = {
-      # TODO: use this?
-      url = "github:edolstra/flake-compat"; # ?shallow=1
-      flake = false;
-    };
     crane = {
       # Splits Rust dependency compilation out of package builds
       # (craneLib.buildDepsOnly -> cargoArtifacts) so a workspace

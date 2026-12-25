@@ -18,7 +18,6 @@
       (from-root "nixos/programs")
       (from-root "nixos/security")
       (from-root "nixos/services")
-      (from-root "nixos/virtualisation") # (sic)
     ]
     ++ [ inputs.self.nixosModules.${system} ];
 }
