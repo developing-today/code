@@ -33,8 +33,17 @@ Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.s
 Type `play` for an 8-round challenge over this calculator's own maths:
 guess the exact whole-number answer (`guess <n>` or a bare number, or move
 the pick with `+`/`-` and commit with `guess`). Three tries a round, three
-lives a campaign; `hint` shaves the award, streaks raise it, `next`
-restarts after a win or loss, `quit` leaves. The calculator pauses while a
-round is live. Buttons for Play/Guess/Hint/Next are declared for the
-default-controls deck; text input and the Quake terminal drive the same
-commands.
+lives a campaign; one `hint` a round shaves 15 off the award, streaks
+raise it, and a wrong guess ends the streak. An invalid guess (not a whole
+number from 1 to 1,000,000, or extra words) is refused and uses no try.
+`score` shows the standing, `quit` leaves keeping the bank and campaign,
+and the calculator pauses while a round is live (`example` included).
+Winning and typing `next` banks the score and starts a harder campaign
+(two tries a round, then one, for a bigger award); a perfect first
+campaign (every answer first try, no hints) scores 2020. Losing and typing
+`next` retries the same campaign with the bank intact. The calculator
+plan survives every restart. Buttons labelled with the verbatim commands
+`example`, `play`, `+`, `-`, `guess`, `hint`, `next`, `quit` and `help`
+are declared for the default-controls deck; text input and the Quake
+terminal drive the same commands. A saved-game line is restore-only:
+typing one is refused, so a win cannot be forged.
