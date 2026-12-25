@@ -616,6 +616,12 @@ jobs:
           fi
         env:
           RECOVERED_WEB: ${{ steps.recovery.outputs.live }}
+          # Atlas search (#31062): the pm-search door's
+          # launchpad-scoped app token, forwarded by
+          # build-release.sh into the APK's BuildConfig. Until
+          # the secret is installed the value is empty and the
+          # build stays unconfigured (fail closed).
+          LAUNCHPAD_ATLAS_DOOR_TOKEN: ${{ secrets.LAUNCHPAD_ATLAS_DOOR_TOKEN }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

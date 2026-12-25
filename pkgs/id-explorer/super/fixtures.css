@@ -34,9 +34,13 @@
   box-sizing: border-box;
   touch-action: manipulation;
 }
-.freight button:hover,
 .freight button:focus-visible {
   background: #206041;
+}
+@media (hover: hover) {
+  .freight button:hover {
+    background: #206041;
+  }
 }
 .freight form {
   display: flex;
@@ -423,10 +427,15 @@
   border: 3px solid #137867;
   background: #53ceae3d;
 }
-.br-board button:focus-visible,
-.br-board button:hover {
+.br-board button:focus-visible {
   z-index: 1;
   outline: 2px solid #92fbe5;
+}
+@media (hover: hover) {
+  .br-board button:hover {
+    z-index: 1;
+    outline: 2px solid #92fbe5;
+  }
 }
 .br-kitchen {
   display: grid;

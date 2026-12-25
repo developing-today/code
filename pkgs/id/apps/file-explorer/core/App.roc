@@ -280,15 +280,19 @@ update = |model, _pid, raw_ev| {
             }
             "open" => apply_open(model, split_first_word(split0.rest).first)
             "filter" => apply_filter(model, split_first_word(split0.rest).first)
+            "reset" | "clear" => init(0)
             "quit" => next_model(model, model.store_files, model.local_granted, model.selected, model.tag_filter, model.last_error, model.last_read_ok, model.last_read_content, model.last_open_app, "BYE", ["BYE"])
-            "help" => {
-                msg = "COMMANDS: list | select <name> | read <path> | grant client.file.read | revoke | tag <name> <tag> | open <name> | filter <tag> | quit"
+            "help" | "usage" => {
+                msg = help_text
                 next_model(model, model.store_files, model.local_granted, model.selected, model.tag_filter, model.last_error, model.last_read_ok, model.last_read_content, model.last_open_app, msg, [msg])
             }
             _ => reply_err(model, "unknown_command")
         }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: list | select <name> | read <path> | grant client.file.read | revoke | tag <name> <tag> | open <name> | filter <tag> | reset | clear | help | quit"
 
 apply_list : Model -> Model
 apply_list = |model| {
@@ -524,11 +528,13 @@ layout = |model, width, height| {
     )
     doc = Ui.doc(
         "File Explorer",
-        Ui.document([Ui.page("File Explorer", [body, status])]),
+        Ui.document([Ui.page("File Explorer", [body, Ui.text(help_text), status])]),
         [
             Ui.action("list", "list", "List Files"),
             Ui.action("grant", "grant client.file.read", "Grant Local Read"),
             Ui.action("revoke", "revoke", "Revoke Local Read"),
+            Ui.action("reset", "reset", "Reset Explorer"),
+            Ui.action("help", "help", "Show Help"),
         ],
     )
     Ui.render_json(doc)
@@ -827,4 +833,26 @@ expect {
         and Str.contains(v, "\"kind\":\"semantic\"")
         and !Line.has_escape(st)
         and wants(m2) == "{}"
+}
+
+expect {
+    # UX conformance oracle: reset/clear revoke local grant and restore defaults; help/usage agree and list reset; semantic view exposes reset and help.
+    m_dirty = update(update(update(update(init(0), 1, "grant client.file.read"), 1, "filter docs"), 1, "read ../secret"), 1, "select report.html")
+    m_help = update(m_dirty, 1, "help")
+    m_usage = update(m_dirty, 1, "usage")
+    m_after = update(m_help, 1, "list")
+    m_reset = update(m_dirty, 1, "reset")
+    m_clear = update(m_dirty, 1, "clear")
+    m_help.last_reply == help_text
+    and m_usage.last_reply == help_text
+    and Str.contains(help_text, "reset")
+    and !Str.contains(m_after.last_reply, "COMMANDS:")
+    and !m_reset.local_granted
+    and m_reset.selected == "readme.md"
+    and m_reset.tag_filter == ""
+    and m_reset.last_error == ""
+    and m_reset.last_read_content == ""
+    and !m_clear.local_granted
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
 }

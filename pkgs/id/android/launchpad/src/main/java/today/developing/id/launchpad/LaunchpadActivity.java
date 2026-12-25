@@ -192,6 +192,7 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout nav = row();
         ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
         ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
+        ViewerControls.action(nav, "Atlas", 1f, () -> atlas());
         ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
         ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
         ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
@@ -336,6 +337,14 @@ public final class LaunchpadActivity extends Activity {
 
     private void graph(String listing) {
         startActivity(new Intent(this, GraphActivity.class).putExtra("listingId", listing));
+    }
+
+    private void atlas() {
+        Intent intent = new Intent(this, AtlasSearchActivity.class);
+        AppSession current = badge == null ? null : badge.current();
+        String userId = current == null ? null : current.userId();
+        if (userId != null) intent.putExtra(AtlasSearchActivity.EXTRA_USER_ID, userId);
+        startActivity(intent);
     }
 
     private void hosted(String url) {

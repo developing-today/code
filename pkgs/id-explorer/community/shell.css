@@ -83,11 +83,13 @@
   touch-action: manipulation;
 }
 
-.id-shell a:hover,
-.id-shell button:hover {
-  background: var(--sh-raised);
-  border-color: var(--sh-border);
-  color: var(--sh-accent);
+@media (hover: hover) {
+  .id-shell a:hover,
+  .id-shell button:hover {
+    background: var(--sh-raised);
+    border-color: var(--sh-border);
+    color: var(--sh-accent);
+  }
 }
 
 .id-shell a:focus-visible,
