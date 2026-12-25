@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use id_android_remote::chat::chat_frame;
+use id_android_remote::text_input::{RemoteKey, key_frame};
 use id_android_remote::{RemoteSessionUpdate, RemoteView, RemoteWorldSession, join_world_session};
 use id_worlds::world::{
     Participant, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldLimits, WorldProgram,
@@ -57,7 +57,7 @@ fn screen(count: u32) -> Value {
     json!({"kind": "screen", "version": 1, "width": WIDTH, "height": HEIGHT, "cells": cells})
 }
 
-/// A world whose screen counts the chat lines it has seen.
+/// A world whose screen counts the inputs it has seen.
 struct Counter {
     count: Arc<Mutex<u32>>,
 }
@@ -68,7 +68,7 @@ impl WorldProgram for Counter {
     }
 
     fn update(&mut self, event: &WorldEvent) -> anyhow::Result<()> {
-        if matches!(event.kind, WorldEventKind::Chat(_)) {
+        if matches!(event.kind, WorldEventKind::Input(_)) {
             *self.count.lock().unwrap() += 1;
         }
         Ok(())
@@ -85,17 +85,19 @@ async fn loopback_endpoint() -> Endpoint {
 
 /// The next view whose screen shows `count`.
 async fn view_showing(session: &mut RemoteWorldSession, count: u32) -> RemoteView {
-    tokio::time::timeout(TIMEOUT, async {
+    let mut last = None;
+    let found = tokio::time::timeout(TIMEOUT, async {
         loop {
-            if let RemoteSessionUpdate::View(view) = session.next_update().await.unwrap()
-                && view.surface.as_ref() == Some(&screen(count))
-            {
-                return view;
+            if let RemoteSessionUpdate::View(view) = session.next_update().await.unwrap() {
+                if view.surface.as_ref() == Some(&screen(count)) {
+                    return view;
+                }
+                last = Some(view);
             }
         }
     })
-    .await
-    .unwrap_or_else(|_| panic!("timed out waiting for a view showing {count}"))
+    .await;
+    found.unwrap_or_else(|_| panic!("timed out waiting for a view showing {count}; last {last:?}"))
 }
 
 #[tokio::test]
@@ -137,11 +139,11 @@ async fn screen_changes_arrive_as_patches_and_rebuild_the_full_screen() {
     .expect("the capability-authorized session succeeds");
     assert_eq!(first.surface, Some(screen(0)));
 
-    // Each chat line changes one cell; the host sends it as a patch and
+    // Each key press changes one cell; the host sends it as a patch and
     // the bridge hands the app the whole screen.
     for tick in 1..=3 {
         session
-            .send_queued_frame(&chat_frame("tick").unwrap())
+            .send_text_input_frame(&key_frame(RemoteKey::Tab).unwrap())
             .await
             .unwrap();
         let view = view_showing(&mut session, tick).await;
