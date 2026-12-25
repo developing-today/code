@@ -5,6 +5,8 @@ import sync.Outbox
 import sync.Reconcile
 import sync.OrderedLog
 import sync.Watermark
+import sync.Snapshot
+import sync.VectorClock
 
 Consumer := {}.{}
 
@@ -428,3 +430,7 @@ expect {
         and Watermark.is_caught_up(current)
         and Watermark.lag(Watermark.advance(lagging, 5)) == 30
 }
+
+## Snapshot refuses an empty history; an empty vector clock knows no nodes.
+expect Snapshot.latest([]) == Err(NoSnapshots) and Snapshot.policy(0, 1000, 2) == Err(InvalidPolicy)
+expect VectorClock.tick_of(VectorClock.empty, 1) == 0 and VectorClock.node_count(VectorClock.empty) == 0

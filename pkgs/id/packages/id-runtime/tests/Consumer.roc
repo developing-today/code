@@ -4,6 +4,8 @@ import runtime.Debounce
 import runtime.Agenda
 import runtime.History
 import runtime.RateLimit
+import runtime.CircuitBreaker
+import runtime.Lease
 
 Consumer := {}.{}
 
@@ -141,3 +143,10 @@ expect {
         }
     }
 }
+
+## A breaker starts closed; a vacant lease is expired and has no time left.
+expect match CircuitBreaker.init({ failure_threshold: 2, success_threshold: 1, cooldown_ms: 1000, half_open_max_probes: 1 }) {
+    Ok(breaker) => CircuitBreaker.is_closed(breaker)
+    Err(_) => Bool.False
+}
+expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 100) == 0

@@ -1,1 +1,1 @@
-package [Request, Backoff, Debounce, Agenda, History, RateLimit] {}
+package [Request, Backoff, Debounce, Agenda, History, RateLimit, CircuitBreaker, Lease] {}
