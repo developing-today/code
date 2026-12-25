@@ -997,8 +997,10 @@ restore_cc3 = |text, bytes| {
                                                 if p4.head != [49] or undos > 999 or retries > 999 or List.len(p4.tail) > mode_spec(mode).max_beats * 3 + 2 or !validate_script(p4.tail) {
                                                     init(0)
                                                 } else {
-                                                    start = { ..init_mode(mode, undos, retries), solo: Bool.True }
-                                                    candidate = List.fold(p4.tail, start, |prior, b| send_raw(prior, b))
+                                                    # Both orders are already in the tape. Solo may have
+                                                    # been enabled after earlier two-player beats.
+                                                    replayed = List.fold(p4.tail, init_mode(mode, undos, retries), |prior, b| send_raw(prior, b))
+                                                    candidate = { ..replayed, solo: Bool.True }
                                                     if snapshot(candidate) == text { candidate } else { init(0) }
                                                 }
                                         }
@@ -1326,3 +1328,5 @@ expect {
         and update(paused, 1, "reset") == init(0)
         and update(chimes, 1, "pause") == chimes
 }
+
+expect snapshot(restore("CC30:0:0:1:a-.--")) == "CC30:0:0:1:a-.--"

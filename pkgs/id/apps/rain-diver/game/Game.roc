@@ -876,13 +876,17 @@ restore = |text| {
                 } else {
                     queued = RocText.text_of(List.sublist(bytes, { start: 4, len: count }))
                     played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4 + count)))
-                    m = List.fold(Str.to_utf8(queued), played, |acc, b| queue(acc, RocText.text_of([b])))
+                    # The last tick can end a run with commands still buffered.
+                    # Restoring those bytes is not a new input to a finished run.
+                    m = { ..played, pending: sanitize_cmds(queued, max_pending_bytes) }
                     if snapshot(m) == text { m } else { init(0) }
                 }
             }
         }
     }
 }
+
+expect snapshot(restore("R211wsxws")) == "R211wsxws"
 
 restore_json : Str -> Model
 restore_json = |text| {
