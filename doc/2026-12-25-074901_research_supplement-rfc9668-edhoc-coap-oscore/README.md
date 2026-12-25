@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9668 - Using EDHOC with CoAP and OSCORE
 
 - **Batch / Track**: 21513-b669 / Track H (H883-H885)
-- **Primary Source**: IETF RFC 9668, *Using Ephemeral Diffie-Hellman Over COSE (EDHOC) with the Constrained Application Protocol (CoAP) and Object Security for Constrained RESTful Environments (OSCORE)*, Proposed Standard, November 2024
+- **Primary Source**: IETF RFC 9668, _Using Ephemeral Diffie-Hellman Over COSE (EDHOC) with the Constrained Application Protocol (CoAP) and Object Security for Constrained RESTful Environments (OSCORE)_, Proposed Standard, November 2024
 - **Authors**: F. Palombini, M. Tiloca, R. Hoglund, S. Hristozov, G. Selander
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9668/ (DOI: 10.17487/RFC9668)
 - **References**: Refs #21513, Refs #18437, Refs #20785
