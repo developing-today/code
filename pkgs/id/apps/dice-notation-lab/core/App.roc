@@ -368,9 +368,6 @@ max_debt = 150
 win_at : U64 -> U64
 win_at = |tier| win_score - 25 + 25 * tier
 
-net_of : U64, U64 -> U64
-net_of = |gross, debt| if gross >= debt { gross - debt } else { 0 }
-
 capped_debt : U64, U64 -> U64
 capped_debt = |debt, extra| if debt + extra > max_debt { max_debt } else { debt + extra }
 
@@ -461,7 +458,7 @@ start_challenge = |model| {
 settled : Model -> Model
 settled = |model| {
     if model.finished {
-        won_run = net_of(model.score, model.debt) >= win_at(model.tier)
+        won_run = RocNum.sub_floor(model.score, model.debt) >= win_at(model.tier)
         tier = if won_run {
             if model.tier >= max_tier { max_tier } else { model.tier + 1 }
         } else if model.tier == 0 {
@@ -625,8 +622,8 @@ challenge_roll = |model| {
         ## cannot reach the winning mark, the challenge ends at once
         ## instead of dragging through rounds that cannot matter.
         mark = win_at(model.tier)
-        net = net_of(score, model.debt)
-        reachable = net_of(score + 150 * (total_rounds - model.round), model.debt)
+        net = RocNum.sub_floor(score, model.debt)
+        reachable = RocNum.sub_floor(score + 150 * (total_rounds - model.round), model.debt)
         finished = round_done and (model.round == total_rounds or reachable < mark)
         left = attempts_per_round - attempts
         debt_note = if model.debt > 0 { " (gross ${score.to_str()} - debt ${model.debt.to_str()})" } else { "" }
@@ -869,7 +866,7 @@ challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     if model.finished {
         mark = win_at(model.tier)
-        net = net_of(model.score, model.debt)
+        net = RocNum.sub_floor(model.score, model.debt)
         verdict = if net >= mark { "you win!" } else { "not enough." }
         [
             "GOAL: bank ${mark.to_str()}+ net over ${total_rounds.to_str()} rounds (tier ${model.tier.to_str()}).",
@@ -893,10 +890,10 @@ challenge_lines = |model| {
             if exact_next > model.best { exact_next } else { model.best }
         }
         mark = win_at(model.tier)
-        live_net = net_of(live, model.debt)
-        reachable = net_of(model.score + round_max + 150 * (total_rounds - model.round), model.debt)
-        danger = if net_of(model.score, model.debt) >= mark {
-            "DANGER: the win is secured at ${net_of(model.score, model.debt).to_str()} net; only your grade is at risk. ${attempts_text(left)} this round."
+        live_net = RocNum.sub_floor(live, model.debt)
+        reachable = RocNum.sub_floor(model.score + round_max + 150 * (total_rounds - model.round), model.debt)
+        danger = if RocNum.sub_floor(model.score, model.debt) >= mark {
+            "DANGER: the win is secured at ${RocNum.sub_floor(model.score, model.debt).to_str()} net; only your grade is at risk. ${attempts_text(left)} this round."
         } else if live_net >= mark {
             "DANGER: the live net score is past ${mark.to_str()} but not banked yet; finish the round to keep it. ${attempts_text(left)}."
         } else if reachable < mark {
@@ -905,7 +902,7 @@ challenge_lines = |model| {
             "DANGER: ${attempts_text(left)} this round; need ${(mark - live_net).to_str()} more net points, at most ${reachable.to_str()} still reachable or you are eliminated."
         }
         status = if model.done {
-            "SCORE: ${net_of(model.score, model.debt).to_str()} net (${model.score.to_str()} banked - ${model.debt.to_str()} debt) | Round banked - enter next | Win at ${mark.to_str()}"
+            "SCORE: ${RocNum.sub_floor(model.score, model.debt).to_str()} net (${model.score.to_str()} banked - ${model.debt.to_str()} debt) | Round banked - enter next | Win at ${mark.to_str()}"
         } else {
             "SCORE: ${live_net.to_str()} live net (${model.score.to_str()} banked + ${model.best.to_str()} round best - ${model.debt.to_str()} debt) | Attempts left: ${left.to_str()} | Win at ${mark.to_str()}"
         }
