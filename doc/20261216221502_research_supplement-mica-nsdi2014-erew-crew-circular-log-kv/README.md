@@ -40,3 +40,4 @@ To keep EREW/CREW partitioning effective end-to-end, MICA bypasses the kernel ne
 ## Primary Sources
 
 - [MICA: A Holistic Approach to Fast In-Memory Key-Value Storage (USENIX NSDI 2014 PDF)](https://files.usenix.org/s3fs-public/cdn/nsdi14-paper-lim.pdf)
+**MICA** (*A Holistic Approach to Fast In-Memory Key-Value Storage*, USENIX NSDI 2014; Hyeontaek Lim, Dongsu Han, David G. Andersen, and Michael Kaminsky) demonstrates that achieving tens of millions of operations per second on a single commodity multi-core server requires co-designing **parallel data access**, **network request direction**, and **memory/index data structures** holistically rather than optimizing each layer in isolation.

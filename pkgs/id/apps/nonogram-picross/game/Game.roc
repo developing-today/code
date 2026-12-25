@@ -415,7 +415,13 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if (command == "undo" or command == "u") and List.len(args) == 1 {
+        undo_move(model)
+    } else if (command == "hint" or command == "h") and List.len(args) == 1 {
+        apply_move(model, "hint")
+    } else if command == "next" and List.len(args) == 1 {
+        if model.won { deal(model.seed + 1, if model.size == 5 { 10 } else { 15 }) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
@@ -437,11 +443,32 @@ new_game = |model, seed_text, size_text| match U64.from_str(seed_text) {
     Err(_) => model
 }
 
+## Take back the last recorded move by replaying the rest.
+undo_move : Model -> Model
+undo_move = |model|
+    if model.won or List.is_empty(model.history) {
+        model
+    } else {
+        List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), |m, move| apply_move(m, move))
+    }
+
 ## Apply one canonical move and record it, or return the model unchanged.
+## A hint fills the first picture cell still unfilled and is recorded as
+## "hint", so snapshots replay it and the score can charge for it.
 apply_move : Model, Str -> Model
 apply_move = |model, move| {
     if model.won {
         model
+    } else if move == "hint" {
+        target = List.fold(RocList.range(0, model.size * model.size), model.size * model.size, |found, i| {
+            if found == model.size * model.size and (List.get(model.solution, i) ?? Bool.False) and (List.get(model.cells, i) ?? 0) != 1 { i } else { found }
+        })
+        if target >= model.size * model.size {
+            model
+        } else {
+            cells = set_at(model.cells, target, 1)
+            { ..model, cells, history: List.append(model.history, "hint"), won: List.map(cells, |v| v == 1) == model.solution }
+        }
     } else {
         match next_cells(model, move) {
             Ok(cells) => {
@@ -502,7 +529,19 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
         x = tap.x
         y = tap.y
-        if !valid or x >= model.size or y >= model.size {
+        height = List.fold(model.col_clues, 1, |acc, clue| max_u64(acc, List.len(clue)))
+        if valid and (y == model.size or y == model.size + height + 5) {
+            ## Button row under the grid: [Undo] [Hint] [Next] [Reset]
+            ## [New 5] [New 10] [New 15], by character column.
+            if x < 7 { undo_move(model) }
+            else if x < 14 { apply_move(model, "hint") }
+            else if x < 21 { update(model, 0, "next") }
+            else if x < 29 { update(model, 0, "reset") }
+            else if x < 37 { deal(model.seed + 1, 5) }
+            else if x < 46 { deal(model.seed + 1, 10) }
+            else if x < 54 { deal(model.seed + 1, 15) }
+            else { model }
+        } else if !valid or x >= model.size or y >= model.size {
             model
         } else {
             current = List.get(model.cells, y * model.size + x) ?? 0
@@ -519,6 +558,30 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         }
     }
     Err(_) => model
+}
+
+## ---- arcade score ------------------------------------------------------------
+
+## Live feedback: correct fills and finished lines pay, wrong fills
+## and hints cost. Derived from the cells, so replay needs no field.
+mistakes : Model -> U64
+mistakes = |model| List.count_if(RocList.range(0, model.size * model.size), |i| (List.get(model.cells, i) ?? 0) == 1 and !(List.get(model.solution, i) ?? Bool.False))
+
+lines_done : Model -> U64
+lines_done = |model| {
+    n = model.size
+    rows = List.count_if(RocList.range(0, n), |r| line_done(List.sublist(model.cells, { start: r * n, len: n }), List.get(model.row_clues, r) ?? []))
+    cols = List.count_if(RocList.range(0, n), |c| line_done(col_of(model.cells, n, c), List.get(model.col_clues, c) ?? []))
+    rows + cols
+}
+
+score : Model -> U64
+score = |model| {
+    correct = List.count_if(RocList.range(0, model.size * model.size), |i| (List.get(model.cells, i) ?? 0) == 1 and (List.get(model.solution, i) ?? Bool.False))
+    hints = List.count_if(model.history, |move| move == "hint")
+    earned = correct * 10 + lines_done(model) * 25 + (if model.won { model.size * model.size } else { 0 })
+    owed = mistakes(model) * 15 + hints * 30
+    if earned > owed { earned - owed } else { 0 }
 }
 
 ## ---- views -------------------------------------------------------------------
@@ -559,9 +622,10 @@ view = |model| {
     col_marks = List.map(RocList.range(0, n), |c| if line_done(col_of(model.cells, n, c), List.get(model.col_clues, c) ?? []) { " ok" } else { "   " })
     filled = List.len(List.keep_if(model.cells, |v| v == 1))
     title = if model.won { "NONOGRAM ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} - ${model.name}" } else { "NONOGRAM ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}" }
-    status = if model.won { "SOLVED: you drew a ${model.name}" } else { "Filled ${filled.to_str()} - moves ${List.len(model.history).to_str()}" }
-    help = "fill|mark|clear <row> <col>, row <row> <#x.>, reset, new <seed> [5|10|15]"
-    Str.join_with(List.concat(List.concat(List.concat([title], clue_lines), List.concat([numbers], grid_lines)), ["${gutter}${Str.join_with(col_marks, "")}", status, help]), "\n")
+    status = if model.won { "SOLVED: you drew a ${model.name} - score ${score(model).to_str()} - next for a bigger picture" } else { "Filled ${filled.to_str()} - moves ${List.len(model.history).to_str()} - score ${score(model).to_str()} - mistakes ${mistakes(model).to_str()} - lines ${lines_done(model).to_str()}/${(2 * n).to_str()}" }
+    help = "fill|mark|clear <row> <col>, row <row> <#x.>, undo, hint, next, reset, new <seed> [5|10|15]"
+    buttons = "[Undo] [Hint] [Next] [Reset] [New 5] [New 10] [New 15]"
+    Str.join_with(List.concat(List.concat(List.concat([title], clue_lines), List.concat([numbers], grid_lines)), ["${gutter}${Str.join_with(col_marks, "")}", status, help, buttons]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -583,6 +647,8 @@ records = |model| RocJson.encode_or(
         { key: "cells", value: RocJson.from_strings(grid_rows(model.cells, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "mistakes", value: RocJson.Number(mistakes(model).to_str()) },
         { key: "picture", value: RocJson.String(if model.won { model.name } else { "" }) },
         {
             key: "app_result",
@@ -591,6 +657,7 @@ records = |model| RocJson.encode_or(
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "score", value: RocJson.Number(score(model).to_str()) },
                 { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${List.len(model.history).to_str()} moves") },
             ]),
         },
@@ -764,4 +831,13 @@ expect {
 }
 expect Str.contains(records(play(deal(8, 10), solving_moves(deal(8, 10)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 10), solving_moves(deal(8, 10)))), "SOLVED: you drew a")
-expect Str.contains(view(deal(0, 5)), "NONOGRAM 5x5 seed=0")
+expect Str.contains(view(deal(0, 5)), "NONOGRAM 5x5 seed=0") and Str.contains(view(deal(0, 5)), "[Hint]") and score(deal(0, 5)) == 0
+expect {
+    g = update(deal(1, 5), 0, "hint")
+    g.history == ["hint"] and mistakes(g) == 0 and List.len(List.keep_if(g.cells, |v| v == 1)) == 1 and restore(snapshot(g)) == g and update(g, 0, "undo") == deal(1, 5)
+}
+expect {
+    g = play(deal(8, 5), solving_moves(deal(8, 5)))
+    update(g, 0, "next").size == 10 and update(g, 0, "next").seed == 9 and score(g) > 0
+}
+expect update(deal(1, 5), 0, Pointer.click("primary", 8, 5)).history == ["hint"]

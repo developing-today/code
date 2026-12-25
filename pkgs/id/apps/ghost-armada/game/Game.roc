@@ -114,6 +114,7 @@ Model : {
     draws : U64,
     skirmishes : U64,
     score : U64,
+    scored_keys : List(Str),
     total_los_blocks : U64,
     total_nebula_hits : U64,
     phase : Str,
@@ -174,7 +175,7 @@ max_all_markers : U64
 max_all_markers = 48
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_trace_cells : U64
 max_trace_cells = 32
@@ -598,6 +599,7 @@ init = |seed| {
         draws: 0,
         skirmishes: 0,
         score: 0,
+        scored_keys: [],
         total_los_blocks: 0,
         total_nebula_hits: 0,
         phase: "ready",
@@ -1064,7 +1066,13 @@ finalize_battle = |m| {
     dur = Overlay.duration_ticks(next_overlay)
     next_ctrl = Overlay.seek_clamped(m.overlay_ctrl, dur, dur)
     self_bonus = if b.rival_id == 0 and b.outcome == "win" { 50 } else { 0 }
-    delta_score = if b.outcome == "win" {
+    # Combat is deterministic: the identical battle pays once. Change
+    # rival, seed, stance, order, or fleet to score again.
+    score_key = "${b.rival_id.to_str()}/${m.seed.to_str()}/${stance_code(m.stance)}/${order_code(m.order)}/${Str.join_with(List.map(m.fleet, |h| hull_stats(h).name), ",")}"
+    already_scored = List.any(m.scored_keys, |k| k == score_key)
+    delta_score = if already_scored {
+        0
+    } else if b.outcome == "win" {
         100 + living_hp_sum(b.player_ships) + self_bonus
     } else if b.outcome == "draw" {
         40
@@ -1099,10 +1107,11 @@ finalize_battle = |m| {
         draws: d,
         skirmishes: sk_id,
         score: new_score,
+        scored_keys: if already_scored { m.scored_keys } else { List.append(m.scored_keys, score_key) },
         total_los_blocks: m.total_los_blocks + b.los_blocks,
         total_nebula_hits: m.total_nebula_hits + b.nebula_hits,
         phase: b.outcome,
-        notice: "${verdict} vs ${b.rival_name} in ${b.tick.to_str()} ticks! +${delta_score.to_str()} pts (LOS ${b.los_blocks.to_str()}, neb ${b.nebula_hits.to_str()}). Ghost saved.",
+        notice: "${verdict} vs ${b.rival_name} in ${b.tick.to_str()} ticks! +${delta_score.to_str()} pts${if already_scored { " (identical battle already scored — change rival/seed/fleet)" } else { "" }} (LOS ${b.los_blocks.to_str()}, neb ${b.nebula_hits.to_str()}). Ghost saved.",
     }
 }
 
@@ -1128,6 +1137,8 @@ update = |m, _dt, raw_cmd| {
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "Arena reset for seed ${m.seed.to_str()} (100/100 budget staged)." }
+    } else if List.len(m.command_log) >= max_command_log {
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' for a new arena." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
@@ -1172,6 +1183,7 @@ dispatch = |m, cmd| {
         match verb {
             "engage" => cmd_engage(base)
             "run" => cmd_engage(base)
+            "next" => cmd_rival(base, U64.to_str(m.active_rival % 4 + 1))
             "step" => cmd_step(base)
             "rival" => cmd_rival(base, arg1)
             "mirror" => cmd_rival(base, "self")
@@ -1268,8 +1280,12 @@ cmd_stance : Model, Str -> Model
 cmd_stance = |m, arg| {
     match parse_stance(arg) {
         Ok(s) => {
-            next = restage_battle({ ..m, stance: s })
-            { ..next, notice: "Formation stance set to ${stance_code(s)}." }
+            if m.battle.outcome == "active" and m.battle.tick > 0 {
+                { ..m, stance: s, notice: "Stance ${stance_code(s)} applies next tick (battle continues)." }
+            } else {
+                next = restage_battle({ ..m, stance: s })
+                { ..next, notice: "Formation stance set to ${stance_code(s)}." }
+            }
         }
         Err(_) => { ..m, notice: "Usage: stance <wedge|line|flank|turtle>." }
     }
@@ -1279,8 +1295,12 @@ cmd_order : Model, Str -> Model
 cmd_order = |m, arg| {
     match parse_order(arg) {
         Ok(o) => {
-            next = restage_battle({ ..m, order: o })
-            { ..next, notice: "Standing order set to ${order_code(o)}." }
+            if m.battle.outcome == "active" and m.battle.tick > 0 {
+                { ..m, order: o, notice: "Order ${order_code(o)} applies next tick (battle continues)." }
+            } else {
+                next = restage_battle({ ..m, order: o })
+                { ..next, notice: "Standing order set to ${order_code(o)}." }
+            }
         }
         Err(_) => { ..m, notice: "Usage: order <focus|kite|rush|screen>." }
     }
@@ -1354,7 +1374,14 @@ cmd_replay = |m, arg1, arg2| {
     if arg1 == "" {
         toggle_inspect(m, "overlay")
     } else if arg1 == "play" {
-        { ..m, inspect: "overlay", overlay_ctrl: Overlay.toggle_play(m.overlay_ctrl), notice: "Replay playback toggled." }
+        toggled = Overlay.toggle_play(m.overlay_ctrl)
+        stepped = Overlay.step_ticks(toggled, 1)
+        clamped = if Overlay.playhead_tick(stepped) > dur and toggled.loop {
+            Overlay.seek_clamped(stepped, dur, 0)
+        } else {
+            Overlay.seek_clamped(stepped, dur, Overlay.playhead_tick(stepped))
+        }
+        { ..m, inspect: "overlay", overlay_ctrl: clamped, notice: "Replay playing at tick ${Overlay.playhead_tick(clamped).to_str()}/${dur.to_str()}." }
     } else if arg1 == "loop" {
         next_loop = !m.overlay_ctrl.loop
         { ..m, inspect: "overlay", overlay_ctrl: Overlay.set_loop(m.overlay_ctrl, next_loop), notice: "Replay loop: ${if next_loop { "on" } else { "off" }}." }
@@ -1498,7 +1525,7 @@ view_main = |m| {
     p_alive = living_count(m.battle.player_ships)
     r_alive = living_count(m.battle.rival_ships)
     stats = "Tick ${m.battle.tick.to_str()} | You ${p_alive.to_str()} | Foe ${r_alive.to_str()} | FOV ${fog.visible.to_str()}v/${fog.explored.to_str()}e | LOS ${m.battle.los_blocks.to_str()} Neb ${m.battle.nebula_hits.to_str()}"
-    hint = "Cmd: engage|step|rival|stance|order|add|overlay|graph|export|help"
+    hint = "[Engage engage] [Step step] [Next next] [Help help]"
     short_notice = clip_ascii(m.notice, 76)
     lines = List.concat(
         [header, col_hdr, top],
@@ -2157,3 +2184,18 @@ expect {
     s1.seed == 55 and s1.skirmishes == 0 and fleet_cost(s1.fleet) == 100 and
         List.len(s1.command_log) == 0 and List.len(s1.overlay.attempts) == 0
 }
+
+# 37. Quarter-test regressions: identical engage scores once; mid-battle
+# order applies live without wiping the battle.
+expect {
+    s1 = update(init(0), 1, "engage")
+    s2 = update(s1, 1, "engage")
+    s1.score > 0 and s2.score == s1.score and s2.skirmishes == s1.skirmishes + 1
+}
+expect {
+    s = play(init(0), ["step", "order kite", "step"])
+    s.battle.tick == 2 and order_code(s.order) == "kite"
+}
+
+expect Str.contains(view(init(0)), "[Engage engage]")
+expect update(init(0), 1, "next").active_rival == init(0).active_rival + 1

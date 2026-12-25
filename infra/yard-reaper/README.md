@@ -94,4 +94,4 @@ python3 -m unittest discover -s infra/yard-reaper/tests -v
 
 CI runs the suite nightly (`17 7 * * *`, daily 07:17 UTC) and on
 `workflow_dispatch` via `.github/workflows/yard-reaper-tests.yml`
-(#7879; registered in `doc/fleet-schedule-registry.md` Surface 3).
+(#7879; registered in `doc/fleet-schedule-registry.md` Surface 4).

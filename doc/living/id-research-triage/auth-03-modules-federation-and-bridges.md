@@ -66,3 +66,18 @@
 - **Acceptance sketch**:
   1. Gate replication inventory greetings by signed peer trust class so unauthorized peers cannot learn object IDs/digests.
   2. Add the replica phase 5 operator fetch CLI/config and automated resilience exercises.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0087` | 3 | **Deduped -> open `#7938`** | Android physical-device parity acceptance criteria belong under `#7938` (native Android client v1). |
+| `IDEA-0088` | 3 | **Clustered -> Packet A3-B** | Attachment dispatch later slices: live verb dispatch, declared-migration execution, registry persistence (`attachment_dispatch.rs:13`). |
+| `IDEA-0089` | 3 | **Clustered -> Packet A3-C** | Bridge semantics between hosted (HTTPS/WS) edition and native iroh nodes (ordering, conflict, replay/journal interop, trust). |
+| `IDEA-0090` | 3 | **Clustered -> Packet A3-C** | Cloudflare Workers rendezvous/relay component under verified platform limits with abuse/auth invariants and self-host parity. |
+| `IDEA-0092` | 3 | **Clustered -> Packet A3-A** | Dedicated compile service turning Roc source into installable world modules so clients never compile untrusted paths. |
+| `IDEA-0099` | 3 | **Deduped -> open `#10665` / `#6303`** | Hosted agent services, listing registry (`#10662`), hire/attach (`#10663`), presence/wake (`#10664`), and host trust boundary (`#10665`). |
+| `IDEA-0105` | 3 | **Clustered -> Packet A3-A** | Module trust: admin trust list and install-time signature check (`#1069` follow-ups). |
+| `IDEA-0106` | 3 | **Clustered -> Packet A3-B** | Native Roc tier outside Wasm confined by a seccomp allowlist (no `open`, sockets, `clone`, or `exec` after startup). |
+| `IDEA-0107` | 3 | **Clustered -> Packet A3-D** | Peer trust classes for federation with signed-data acceptance rules per class (`#9141`, cluster `#9129–#9148`). |
+| `IDEA-0111` | 3 | **Clustered -> Packet A3-D** | Replica phase 5 remainder: operator fetch CLI/config for replication stream + admission lease and resilience exercises (`replica.rs:13`). |
+| `IDEA-0112` | 3 | **Clustered -> Packet A3-D** | Replication metadata entitlement per peer class (prevent native implicit-trust greeting leaking full inventory before scoping offers). |
+| `IDEA-0114` | 3 | **Clustered -> Packet A3-A** | Source-only world installs with dual provenance (observed runtime provenance + build provenance) + admin trust-list signature check. |
+| `IDEA-0115` | 3 | **Deduped -> open `#8546`** | Transactional app upgrade and post-commit downgrade flow into worlds is tracked by `#8546`. |

@@ -44,3 +44,8 @@ This supplement synthesizes the Binary JSON (BSON) v1.1 wire grammar, length-pre
 
 - [BSON (Binary JSON) Specification Version 1.1 -- bsonspec.org](https://bsonspec.org/spec.html)
 - [MongoDB BSON Types -- MongoDB Database Manual](https://www.mongodb.com/docs/manual/reference/bson-types/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent precision loss or date/oplog mismatch | Confusing BSON `Timestamp` (internal 32-bit sec + 32-bit ordinal) with BSON `Date` (64-bit epoch ms) | Use BSON `Date` for application timestamps and reserve BSON `Timestamp` strictly for replication/oplog metadata |
+| Wire-size inflation on large scalar arrays | BSON encodes arrays as documents with ASCII string keys (`"0"`, `"1"`, ...) and repeats field names per document | Pack homogeneous numeric arrays into `BinData` (e.g., subtype `9` Vector) or use columnar formats for bulk analytics |
+| Off-by-one string framing errors in custom parsers | Forgetting that a BSON `string`'s leading `int32` length includes the trailing `0x00` byte | Validate `len >= 1` and trailing byte `== 0x00`, slicing `payload[..len - 1]` for UTF-8 decoding |

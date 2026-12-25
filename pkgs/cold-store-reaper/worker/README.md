@@ -148,7 +148,7 @@ verified bundles, every `/fetch/<sha>` is a well-formed 404.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (§1, §3, §4, §6, #17379, #15793, #5767, #1427):
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 1, Surface 2b, Surface 4, and Surface 7, #17379, #15793, #5767, #1427):
 
 - **Worker cron triggers:** none (`wrangler.toml` and `cloudflare.config.ts` stay in parity via `test/config-parity.test.mjs`, with no `[triggers]` cron). The Worker is request-driven and polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `COLD_STORE_REHYDRATOR` service binding (`pm-stack/console/edge/wrangler.jsonc`).
 - **Companion host/agent schedules:** `cold-store-eviction-scan` (`weekly@Mon-06:12:00`), `cold-store-drill.timer` (`OnCalendar=*-*-01 05:12:00`), and `cold-store-nightly.timer` (`OnCalendar=*-*-* 03:12:00`).

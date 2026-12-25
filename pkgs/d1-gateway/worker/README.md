@@ -15,9 +15,10 @@ broad and is not restricted to voice-line callers. A separate
 `VoiceLineGateway` entrypoint is available to service bindings intended for the
 voice-line ledger; it accepts only the exact canonical name
 `voice-line-ledger` and delegates to that D1 binding. This is a database-name
-capability boundary, not caller identity or authorization. Using the class in a
-binding requires a separate deployment configuration change; this PR does not
-change bindings, database configuration, or backend selection. Changes to this
+capability boundary, not caller identity or authorization. Callers opt into
+this narrowed entrypoint via a `[[services]]` binding targeting
+`entrypoint = "VoiceLineGateway"` (for example, `D1GW` in
+`pm-stack/voice-line-worker/wrangler.toml`). Changes to this
 Worker's source are included in its normal push-to-main auto-deployment flow.
 
 Semantics D1 imposes (see src/hrana.js): no batons, so nothing outlives one

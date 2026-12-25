@@ -195,18 +195,23 @@ step = |m, key| {
     }
 }
 
-## X cycles blank, 0, 1 on a square that is not a given.
-mark : Model -> Model
-mark = |m| {
+## X cycles blank, 0, 1 on a square that is not a given; 0, 1 and C
+## (clear) set it directly, so a known square costs one press, not three.
+## Setting a square to the value it already holds is not a mark.
+mark_value : Model, U64, Str -> Model
+mark_value = |m, value, key| {
     i = m.cy * side(m.difficulty) + m.cx
-    if (List.get(m.givens, i) ?? 0) != 0 {
+    if (List.get(m.givens, i) ?? 0) != 0 or square_at(m, i) == value {
         m
     } else {
-        board = List.set(m.board, i, (square_at(m, i) + 1) % 3) ?? m.board
-        marked = { ..m, board, marks: m.marks + 1, path: "${m.path}x" }
+        board = List.set(m.board, i, value) ?? m.board
+        marked = { ..m, board, marks: m.marks + 1, path: "${m.path}${key}" }
         if solved(marked) { { ..marked, phase: "won" } } else { marked }
     }
 }
+
+mark : Model -> Model
+mark = |m| mark_value(m, (square_at(m, m.cy * side(m.difficulty) + m.cx) + 1) % 3, "x")
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
@@ -219,15 +224,38 @@ update = |m, _pid, key|
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
     else if key == "x" { capped(mark(m)) }
+    else if key == "0" { capped(mark_value(m, 1, "0")) }
+    else if key == "1" { capped(mark_value(m, 2, "1")) }
+    else if key == "c" { capped(mark_value(m, 0, "c")) }
     else { m }
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
+## Live arcade score: every filled blank earns, every broken line costs,
+## so the score moves on every press instead of only appearing at the win.
+## The win bonus still rewards finishing under par marks.
 points : Model -> U64
 points = |m| {
     par = 2 * blanks(m)
-    if m.phase != "won" { 0 } else if m.marks >= par { 500 } else { 500 + 10 * (par - m.marks) }
+    if m.phase == "won" {
+        if m.marks >= par { 500 } else { 500 + 10 * (par - m.marks) }
+    } else {
+        filled = blanks(m) - List.count_if(m.board, |v| v == 0)
+        bad = List.count_if(bad_rows(m), |b| b) + List.count_if(bad_cols(m), |b| b)
+        earned = filled * 10
+        fined = bad * 25
+        if earned > fined { earned - fined } else { 0 }
+    }
+}
+
+## Rows and columns that are full and break no rule: progress to cheer.
+clean_lines : Model -> U64
+clean_lines = |m| {
+    n = side(m.difficulty)
+    rows = List.count_if(RocList.indices(n), |r| !List.any(row_line(m, r), |v| v == 0) and !(List.get(bad_rows(m), r) ?? Bool.False))
+    cols = List.count_if(RocList.indices(n), |c| !List.any(col_line(m, c), |v| v == 0) and !(List.get(bad_cols(m), c) ?? Bool.False))
+    rows + cols
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -264,6 +292,7 @@ notice = |m| {
     if m.phase == "won" { "Solved! Every row and column balances." }
     else if m.phase == "lost" { "Out of moves. Reset to retry." }
     else if any_bad(m) { "A rule is broken where ! shows." }
+    else if clean_lines(m) > 0 { "${clean_lines(m).to_str()} line(s) complete and clean. Keep going!" }
     else if m.path == "" { "Fill every square with 0 or 1. X cycles the square under the cursor." }
     else if (List.get(m.givens, i) ?? 0) != 0 { "That square is part of the puzzle." }
     else { "No three alike in a line, equal counts, no twin lines." }
@@ -272,7 +301,7 @@ notice = |m| {
 view : Model -> Str
 view = |m| {
     left = List.count_if(m.board, |v| v == 0)
-    hint = if m.path == "" { "WASD move  X 0/1/blank  V level before play" } else { "WASD move  X 0/1/blank" }
+    hint = if m.path == "" { "WASD move  0/1 set  X cycle  C clear  V level before play" } else { "WASD move  0/1 set  X cycle  C clear" }
     "BINAIRO  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\nBlank ${left.to_str()}  Marks ${m.marks.to_str()}\n${notice(m)}\n${hint}"
 }
 
@@ -327,3 +356,8 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxd"))) == play(i
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("BN1104") == init(0) and restore("BN1002") == init(0) and restore("BN1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(view(play(init(0), route_zero)), "Solved!")
+# Direct entry, live score and clean-line feedback.
+expect (List.get(play(init(0), "1").board, 0) ?? 0) == 2 and play(init(0), "11").marks == 1 and play(init(0), "10").marks == 2
+expect play(init(0), "1c").board == init(0).board and restore(snapshot(play(init(0), "10dc"))) == play(init(0), "10dc")
+expect points(init(0)) == 0 and points(play(init(0), "x")) == 10 and clean_lines(init(0)) == 0
+expect clean_lines(play(init(0), route_zero)) == 12 and points(play(init(0), "xdx")) == 0

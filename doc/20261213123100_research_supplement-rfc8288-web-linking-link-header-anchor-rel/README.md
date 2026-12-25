@@ -42,3 +42,8 @@ A `Link` HTTP header field conveys one or more typed relationships between a **l
 
 - [RFC 8288: Web Linking -- RFC Editor](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [Link -- Expert Guide to HTTP Headers (http.dev)](https://http.dev/link)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Naive comma-splitting breaks `Link` parsing | Target URIs or quoted parameter values (`title="..."`) can legally contain commas | Parse `Link` headers with an RFC 8288-compliant parser that respects `<...>` angle brackets and quoted strings |
+| Dropping `anchor` misattributes link scope | Consumers assume every `Link` header applies to the entire response representation | Inspect the `anchor` parameter and resolve it relative to the response context before indexing or applying a link |
+| Unregistered custom `rel` tokens collide across APIs | Inventing bare tokens like `rel="cursor"` instead of URI-based extension relations | Use registered IANA relation types where applicable, or full extension URIs for domain-specific links |

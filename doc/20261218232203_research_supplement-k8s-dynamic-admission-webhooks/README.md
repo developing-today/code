@@ -31,3 +31,4 @@ Dynamic admission control extends the Kubernetes API server via HTTP callbacks r
   2. Verify `matchConditions` short-circuits to skip when any predicate evaluates `false`, even if another predicate raises a runtime CEL error.
   3. Verify mutating webhooks run before schema validation and validating webhooks observe the final post-mutation object.
   4. Verify `timeoutSeconds` values outside `1..30` are rejected at configuration admission time.
+- **Primary Source**: Kubernetes Documentation, *Dynamic Admission Control* (`admissionregistration.k8s.io/v1`) -- https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/

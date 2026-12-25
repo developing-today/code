@@ -568,6 +568,38 @@ test('Warehouse discovery oracle • each advertised cabinet exists and district
   }
 })
 
+test('Cabinet grouping oracle • ordinary stations mix small trios with six- and nine-cabinet bays',()=>{
+  const counts=new Set()
+  for(let x=0;x<30;x++){
+    const layout=layoutForStation({x,y:2})
+    for(const east of [false,true]){
+      const onSide=layout.filter(([dx])=>(dx>0)===east)
+      assert.equal(onSide.length,12)
+      for(const south of [false,true])counts.add(onSide.filter(([,dy])=>(dy>0)===south).length)
+    }
+  }
+  assert.deepEqual(counts,new Set([3,6,9]))
+})
+
+test('Return routing oracle • a numbered outlet and the transfer chooser use the same closest known walk-in',t=>{
+  const m=station(t)
+  m.use('terminal')
+  Object.assign(m.player,center(4,0))
+  m.use('terminal')
+  m.submit('2.2','0.17')
+  m.advance()
+  assert.equal(m.player.x,2*W+744)
+  m.use('iris')
+  assert.deepEqual(m.form.elements.slice(0,2).map(v=>Number(v.value)),[4,0])
+  m.submit('1.1','0.17')
+  assert.deepEqual(m.signals.at(-1).target,{x:4,y:0})
+  m.advance(700)
+  assert.equal(m.player.x,W-744)
+  m.use('iris')
+  m.submit()
+  assert.deepEqual(m.signals.at(-1).target,local)
+})
+
 test('numbered outlets agree with the host across the lattice, including boundary rows',t=>{
   const {floor}=station(t)
   for(const [x,y] of [[0,0],[1,0],[4,4],[6,5],[MAX-1,MAX-1]]){
@@ -587,4 +619,71 @@ test('numbered outlets agree with the host across the lattice, including boundar
   for(const port of [0,4,5,'2',-1,2.3,null]){
     assert.equal(destination(local,{source:local,target:{x:0,y:0,port}}),null)
   }
+})
+
+test('Preselection oracle • each entrance keeps its own numbered destination through reload and travel',t=>{
+  const storage=new Map(),m=station(t,storage)
+  const preset=()=>readStop(...m.form.elements.slice(0,2).map(el=>el.value))
+  m.use('terminal')
+  m.put('6.2','5.17')
+  m.api.close()
+  Object.assign(m.player,center(4,0))
+  m.use('terminal')
+  m.put('3.1','2.17')
+  m.reload()
+  m.use('tube')
+  assert.deepEqual(preset(),{x:3,y:2,port:1})
+  m.api.close()
+  Object.assign(m.player,local)
+  m.use('tube')
+  assert.equal(m.canvas.hidden,true)
+  assert.deepEqual(preset(),{x:6,y:5,port:2})
+  m.submit()
+  m.advance()
+  assert.deepEqual(m.signals.at(-1).target,{x:6,y:5,port:2})
+  const data=storage.get('transit.v1')
+  assert.equal(data.selections.length,2)
+  assert.equal(data.selection.walkIn,'4,0')
+})
+
+test('Return page oracle • viewing older stops keeps recent returns and the nearest transfer valid',async t=>{
+  for(const direct of [true,false]){
+    const m=station(t)
+    const home={x:4,y:0},older={x:12,y:0}
+    const welcome={actor:'same',entries:[home,local],warned:false,nextCursor:7}
+    m.api.freight=()=>welcome
+    m.api.stationPage=async cursor=>{
+      assert.equal(cursor,7)
+      return {actor:welcome.actor,entries:[older],hasMore:false,nextCursor:null}
+    }
+    Object.assign(m.player,center(5,0))
+    m.use('iris')
+    assert.deepEqual(m.form.elements.slice(0,2).map(el=>Number(el.value)),[4,0])
+    await m.rows.find(b=>b.textContent==='Older stops').onclick()
+    assert.ok(m.rows.some(b=>b.textContent.includes('12,0')))
+    assert.ok(!m.rows.some(b=>b.textContent.includes('4,0')))
+    if(direct)m.submit()
+    else m.submit('6.2','5.17')
+    assert.equal(m.signals.length,1)
+    assert.equal(m.signals[0].returning,true)
+    assert.deepEqual(m.signals[0].target,home)
+    m.advance(700)
+    assert.deepEqual(m.signals.map(v=>v.returning),direct?[true,true]:[true,true,false,false])
+    assert.equal(m.player.x,direct?4*W:6*W+744)
+    assert.equal(m.player.y,direct?0:-5*H)
+  }
+})
+
+test('Return authorization oracle • a revoked destination cannot turn into an iris transfer',t=>{
+  const m=station(t)
+  const old={x:4,y:0}
+  let welcome={actor:'same',entries:[old,local],warned:false}
+  m.api.freight=()=>welcome
+  Object.assign(m.player,center(5,0))
+  m.use('iris')
+  welcome={...welcome,entries:[local]}
+  m.submit()
+  assert.equal(m.floor.riding(),false)
+  assert.deepEqual(m.signals,[])
+  assert.equal(m.messages.at(-1),'NOT FOUND')
 })

@@ -57,3 +57,9 @@ The pure-Rust `fastcdc` crate implements both the 2016 and 2020 FastCDC variants
 3. [BorgBackup Internals: Data Structures](https://borgbackup.readthedocs.io/en/stable/internals/data-structures.html)
 4. [nlfiedler/fastcdc-rs Repository](https://github.com/nlfiedler/fastcdc-rs)
 5. [fastcdc Crate Documentation](https://docs.rs/fastcdc/latest/fastcdc/)
+| Mechanism | Throughput | Boundary Shift Resilience | Cross-Version Dedup | Primary Trade-off |
+| --- | --- | --- | --- | --- |
+| Fixed-size blocks | Very high | Poor (shifts all later blocks) | Low on insertions | Simple offset indexing |
+| Rabin CDC | Moderate | High | High | Higher CPU cost per byte |
+| FastCDC (Gear + normalized) | High (multi-GB/s) | High | High with tight variance | Requires pack aggregation for small chunks |
+| Space-scoped encrypted packs | High | High | High within space | No cross-tenant dedup (by design) |

@@ -21,9 +21,9 @@ const room = (x,y) => plans.find(p=>x>=p.left && (x<p.right || (p.right===3072 &
 const exterior = {left:-1460,top:220,right:3072,bottom:5336}
 function bounds(x,y) {
   const name = room(x,y)
-  if(name==='Arcade'||name==='Den') return plans.find(p=>p.name===name)
   if(name==='Backroom') return {...plans[1],top:y<780?220:780}
-  return exterior
+  const plan = plans.find(p=>p.name===name)
+  return plan ? {...plan} : {...exterior}
 }
 
 const base = {

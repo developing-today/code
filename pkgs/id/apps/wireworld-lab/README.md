@@ -82,3 +82,5 @@ All rules, transitions, and 23 inline `expect` tests live in `game/Game.roc`;
 the three platform entrypoints only expose that shared implementation. The app
 keeps its own small stepper rather than the `id-sim-sdk`, `id-scene` and
 `id-live` packages.
+
+Each preset is a challenge with a goal line and score (150/pulse past the probe, 2/wire cell, +500 for the goal): blank = build 20+ wire with an electron running, wire/diode = deliver an electron to the probe, clock = 3 pulses. `next` loads the next challenge; buttons `[Step] [Step 10] [Next] [Reset]`.

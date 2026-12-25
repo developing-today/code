@@ -99,10 +99,35 @@ choose = |m, is_a, action|
         }
     }
 
+# Solo arcade mode: keys 1/2/3 pick P1's move and the CPU sled answers
+# at once. The CPU boosts in turns when it has heat, drafts while trailing
+# to earn heat, and coasts when tied or leading (a tied draft stalls at
+# speed 0, so the CPU never picks it). Both choices enter the tape, so
+# snapshots and replays are unchanged.
+cpu_choice : Model -> U8
+cpu_choice = |m|
+    if turn_round(m.round) and m.b.heat >= 2 { boost }
+    else if !turn_round(m.round) and m.b.distance < m.a.distance { draft }
+    else { coast }
+
+solo : Model, U8 -> Model
+solo = |m, action|
+    if m.outcome != 0 or m.a.choice != 0 or m.b.choice != 0 or !valid_choice(m.a, m.round, action) {
+        m
+    } else {
+        resolve(m, action, cpu_choice(m))
+    }
+
 update : Model, U64, Str -> Model
 update = |m, _player, event|
     if event == "reset" {
         init(0)
+    } else if event == "1" {
+        solo(m, coast)
+    } else if event == "2" {
+        solo(m, draft)
+    } else if event == "3" {
+        solo(m, boost)
     } else if event == "p1 coast" or event == "a" {
         choose(m, Bool.True, coast)
     } else if event == "p1 draft" or event == "s" {
@@ -132,7 +157,10 @@ view = |m| {
     a_choice = if m.a.choice == 0 { "waiting" } else { "ready" }
     b_choice = if m.b.choice == 0 { "waiting" } else { "ready" }
     status = if m.outcome == 0 { "${section}: choose together; a trailing draft on straights earns heat" } else if m.outcome == 3 { "Photo finish: tie. Reset / rematch." } else { "${winner(m)} wins. Reset / rematch." }
-    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()}\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\nTRACK  START ---------------- FINISH\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nP1 a/s/d Coast/Draft/Boost   P2 j/k/l Coast/Draft/Boost\n${status}"
+    track_a = Str.concat(Str.repeat("-", m.a.distance), ">")
+    track_b = Str.concat(Str.repeat("-", m.b.distance), ">")
+    lead = if m.a.distance > m.b.distance { "P1 leads" } else if m.b.distance > m.a.distance { "P2 leads" } else { "Dead heat" }
+    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()}  ${lead}  FINISH ${finish.to_str()}m\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\n${track_a}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\n${track_b}\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nSOLO 1/2/3 Coast/Draft/Boost vs CPU   P1 a/s/d   P2 j/k/l\n${status}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -263,3 +291,14 @@ slow_race = |rounds| List.fold(List.repeat("", rounds), init(0), |m, _| update(u
 expect restore(snapshot(slow_race(13))) == slow_race(13)
 expect slow_race(48).outcome == 3 and slow_race(48).round == 48
 expect restore(snapshot(slow_race(48))) == slow_race(48)
+
+# Solo CPU oracles: one key resolves a full round, the CPU drafts while
+# trailing to earn heat and boosts in the turn, and a solo race replays.
+solo_race : Model
+solo_race = run(["1", "1", "1", "1"])
+expect solo_race.round == 4 and solo_race.a.distance == 4 and solo_race.b.distance == 4
+expect restore(snapshot(solo_race)) == solo_race
+expect run(["2"]).round == 1 and run(["2"]).a.distance == 0 and run(["2"]).b.distance == 1
+expect solo({ ..init(0), a: { distance: 2, heat: 0, choice: 0 }, b: { distance: 1, heat: 0, choice: 0 } }, coast).b.heat == 1
+expect solo({ ..init(0), round: 3, a: { distance: 3, heat: 0, choice: 0 }, b: { distance: 3, heat: 2, choice: 0 } }, coast).b.distance == 6
+expect Str.contains(view(solo_race), "SOLO") and Str.contains(view(solo_race), "Dead heat")

@@ -38,3 +38,8 @@ This supplement synthesizes Prometheus `/federate` scraping mechanics, label-pre
 ## 5. Sources
 
 - [Federation -- Prometheus Documentation](https://prometheus.io/docs/prometheus/latest/federation/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Source `job`/`instance` labels overwritten by leaf Prometheus hostname | Omitting `honor_labels: true` on the `/federate` scrape job | Always set `honor_labels: true` in every federation `scrape_configs` entry |
+| Multi-minute `/federate` scrape timeouts and dropped data points | Federating all raw high-cardinality metrics (`{__name__=~".+"}`) across servers | Federate only pre-aggregated recording rules (`job:*`) or narrow `match[]` subsets; use Remote Write for full mirroring |
+| Staleness or jagged rates on federated counters | Federated scrape interval mismatched with source scrape/rule evaluation interval | Align recording-rule `evaluation_interval` and federated `scrape_interval` and prefer federating pre-computed rates/sums |

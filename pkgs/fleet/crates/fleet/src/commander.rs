@@ -70,6 +70,11 @@ fn bearer_from_provisioned_file(path: &str) -> Result<String, String> {
             "commander bearer file {path} (from {BEARER_FILE_ENV}) is empty"
         ));
     }
+    if bearer.chars().any(char::is_control) {
+        return Err(format!(
+            "commander bearer file {path} (from {BEARER_FILE_ENV}) contains control characters"
+        ));
+    }
     Ok(bearer)
 }
 
@@ -144,7 +149,7 @@ impl Client {
         if !(200..300).contains(&status) {
             return Err(format!("commander HTTP {status}"));
         }
-        let msg = pick_message(&text, id)
+        let msg = pick_message(&text, id)?
             .ok_or_else(|| format!("commander reply to {method} carried no result"))?;
         if let Some(err) = msg.get("error") {
             let m = err
@@ -184,6 +189,8 @@ impl Client {
             .headers()
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
             .map(str::to_string);
         let text = resp
             .body_mut()
@@ -209,7 +216,7 @@ impl Client {
     }
 }
 
-fn pick_message(text: &str, want_id: u64) -> Option<Value> {
+fn pick_message(text: &str, want_id: u64) -> Result<Option<Value>, String> {
     let mut candidates: Vec<Value> = Vec::new();
     for line in text.lines() {
         if let Some(data) = line.trim().strip_prefix("data:") {
@@ -223,11 +230,20 @@ fn pick_message(text: &str, want_id: u64) -> Option<Value> {
             candidates.push(v);
         }
     }
-    candidates
-        .iter()
-        .find(|v| v.get("id").and_then(Value::as_u64) == Some(want_id))
-        .cloned()
-        .or_else(|| candidates.last().cloned())
+    let mut matched: Option<Value> = None;
+    for candidate in candidates {
+        if candidate.get("id").and_then(Value::as_u64) == Some(want_id)
+            && candidate.get("method").is_none()
+        {
+            if matched.is_some() {
+                return Err(format!(
+                    "commander reply contained duplicate JSON-RPC responses for id {want_id}"
+                ));
+            }
+            matched = Some(candidate);
+        }
+    }
+    Ok(matched)
 }
 
 fn content_text(result: &Value) -> String {
@@ -304,7 +320,9 @@ fn parse_read_chunk(text: &str, prev_total: u64) -> ReadChunk {
         }
         out_lines.push(l);
     }
-    let total_lines = total.unwrap_or(prev_total + out_lines.len() as u64);
+    let total_lines = total
+        .map(|t| t.max(prev_total))
+        .unwrap_or_else(|| prev_total.saturating_add(out_lines.len() as u64));
     let mut output = out_lines.join("\n");
     if !output.is_empty() {
         output.push('\n');
@@ -579,5 +597,49 @@ mod tests {
         let chunk = parse_read_chunk("one\ntwo", 5);
         assert_eq!(chunk.total_lines, 7);
         assert_eq!(chunk.exit_code, None);
+    }
+
+    #[test]
+    fn pick_message_rejects_mismatched_id_and_duplicate_responses() {
+        // Stale response with a wrong id must not be accepted via fallback.
+        let wrong = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+        assert_eq!(pick_message(wrong, 2), Ok(None));
+
+        // Duplicate responses for the same id must fail closed.
+        let dup = "data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}
+                   data: {"jsonrpc":"2.0","id":4,"result":{"a":2}}
+";
+        assert!(pick_message(dup, 4).is_err());
+
+        // Single matching response alongside a notification succeeds.
+        let ok_sse = "data: {"jsonrpc":"2.0","method":"notifications/progress"}
+                      data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}
+";
+        let picked = pick_message(ok_sse, 4).unwrap().unwrap();
+        assert_eq!(picked["result"]["a"], 1);
+    }
+
+    #[test]
+    fn provisioned_bearer_file_rejects_control_characters_without_leaking_value() {
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-commander-test-ctrl-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bearer");
+        std::fs::write(&path, "tok\r\nX-Evil: 1\n").unwrap();
+        let err = bearer_from_provisioned_file(path.to_str().unwrap()).unwrap_err();
+        assert!(err.contains("control characters"));
+        assert!(!err.contains("X-Evil"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parse_read_chunk_never_regresses_total_lines_below_prev_total() {
+        let regressed = "[Reading 1 new lines (total: 2 lines)]
+
+replayed-line";
+        let chunk = parse_read_chunk(regressed, 10);
+        assert_eq!(chunk.total_lines, 10);
     }
 }

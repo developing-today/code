@@ -58,3 +58,9 @@ Primary references:
 3. **Serialize Explicit `(KEM, KDF, AEAD)` Suite Identifiers in Envelope
    Headers**: Keep ciphersuite negotiation agile to support future post-quantum
    KEM transitions without breaking wire compatibility.
+| HPKE Mode | Authentication Properties | Typical Use Case |
+| --- | --- | --- |
+| **Base (`mode_base`)** | Encrypts to recipient public key only; no sender authentication | Anonymous submission, TLS ECH, OHTTP requests |
+| **PSK (`mode_psk`)** | Mixes a pre-shared key (`psk` + `psk_id`) into the key schedule | Provisioned devices or services sharing a symmetric key alongside asymmetric rotation |
+| **Auth (`mode_auth`)** | Authenticates sender's KEM private key (requires an Auth-capable KEM) | Mutual-identity sealed envelopes without separate signature overhead |
+| **AuthPSK (`mode_auth_psk`)** | Combines sender KEM authentication and pre-shared key binding | High-assurance point-to-point channels |

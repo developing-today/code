@@ -45,6 +45,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 | `ccw` / `q`                  | Rotate counter-clockwise (with wall kick)                              |
 | `down` / `s`                 | Soft drop 1 row (locks when blocked)                                   |
 | `drop` / `space`             | Hard drop and resolve cascades                                         |
+| `tick`                       | Host gravity: pair falls 1 row (2 rows at stage 3+ or 20+ pieces), locks when blocked; spawn blockage (col 2 rows 0–1) is top-out |
 | `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                           |
 | `mode endless\|fever\|stage` | Switch game mode                                                       |
 | `hint`                       | Run greedy simulation over all `(col, dir)` drops and report best move |

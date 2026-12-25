@@ -29,3 +29,4 @@ Historically (starting with FTP in RFC 775 and email headers in RFC 822), applic
   2. Verify HTTP parser/router implementations treat `X-` and non-`X-` header names identically (case-insensitive RFC 9110 field names) without applying special trust or strip rules solely based on the `X-` prefix.
   3. Verify dual-header compatibility bridges (when migrating a legacy `X-` header to a standardized successor) define deterministic precedence and prevent header-smuggling splits between proxy and origin.
   4. Verify protocol registry validators accept legacy `X-` names when explicitly registered rather than rejecting them syntactically.
+- **Primary Source**: P. Saint-Andre, D. Crocker, and M. Nottingham, *Deprecating the "X-" Prefix and Similar Constructs in Application Protocols*, RFC 6648 / BCP 178 (June 2012) -- https://www.rfc-editor.org/info/rfc6648/

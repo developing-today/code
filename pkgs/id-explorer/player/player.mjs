@@ -50,6 +50,7 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
+import { createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -438,7 +439,8 @@ const boroughUndo = [];
 let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {}, caveThrust;
-let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
+let pilot, pilotScreen, arcadeControls, arena, gamepadControls, quakeTerminal;
+let deckState = null, cancelDeckHold = () => {};
 let restoring = false;
 let replayActive = false;
 let intervals = [];
@@ -1367,6 +1369,33 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+// Re-parse the actions the game declares in its own text on every paint
+// and rebuild just the declared buttons when the set changes — a game
+// that only mentions "Press F to fire" after the blaster pickup gets its
+// Fire button then, not never. Nav/core/reset/chrome buttons are untouched.
+function syncDeclaredDeck(view) {
+  if (!deckState || typeof view !== "string" || view === deckState.text) return;
+  deckState.text = view;
+  const { changed, declared, keys } = declaredDeckUpdate(deckState.declared, view.slice(0, 12000), deckState.taken);
+  if (!changed) return;
+  deckState.declared = keys;
+  const pad = $("keys");
+  for (const stale of pad.querySelectorAll("button[data-declared]")) stale.remove();
+  const anchor = pad.querySelector("button[data-deck-chrome]") ||
+    [...pad.querySelectorAll("button[data-key]")].find(b => deckState.taken.includes(b.dataset.key) && (b.dataset.key === "reset" || b.dataset.key === "restart"));
+  for (const [key, label] of declared) {
+    const b = document.createElement("button");
+    b.dataset.key = key;
+    b.dataset.declared = key;
+    b.textContent = label;
+    b.setAttribute("aria-label", label);
+    b.classList.add("default-deck-key");
+    if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", key);
+    b.onclick = () => { input(key); surface.focus({preventScroll:true}); };
+    if (anchor) pad.insertBefore(b, anchor); else pad.append(b);
+  }
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1380,7 +1409,15 @@ function controls(kind) {
   caveThrust = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
-  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  // Default button deck: every game without hand-built controls (touch
+  // screen, command pad, button list, club board) still gets nav + core
+  // buttons, plus buttons for actions its own text declares. Buttons send
+  // the keyboard's tokens, so keyboard play is unchanged.
+  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || classic || game?.family);
+  const viewText = (()=>{ try { return app?.view() ?? ""; } catch { return ""; } })();
+  const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
+  const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1392,7 +1429,13 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    if (deckLabels.has(key)) {
+      b.setAttribute("aria-label", deckLabels.get(key).name);
+      b.classList.add("default-deck-key");
+      if (deckLabels.get(key).group === "nav") b.dataset.deckNav = "";
+      if (deckLabels.get(key).group === "declared") b.dataset.declared = key;
+    }
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
@@ -1454,12 +1497,55 @@ function controls(kind) {
           if (rb) rb.textContent="Retry";
         }
       }
-      input(!pad && screenKeys.includes(key) ? encode(key) : key);
+      input(!pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
   }));
   pilot?.mount();
+  quakeTerminal?.destroy(); quakeTerminal = undefined;
+  document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  if (deck) {
+    $("keys").classList.add("default-deck");
+    // Text stays available beside the buttons; text-centric games get
+    // their command box back even if an earlier screen hid it.
+    if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
+    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
+    const terminalBtn = document.createElement("button");
+    terminalBtn.type = "button";
+    terminalBtn.textContent = "Terminal";
+    terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
+    terminalBtn.onclick = () => quakeTerminal.toggle();
+    const positionBtn = document.createElement("button");
+    positionBtn.type = "button";
+    const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
+    syncPosition();
+    positionBtn.setAttribute("aria-label", "Move the button controls to the top or bottom");
+    positionBtn.onclick = () => {
+      const top = !document.body.classList.contains("deck-top");
+      document.body.classList.toggle("deck-top", top);
+      try { localStorage.setItem(DECK_POSITION_KEY, top ? "top" : "bottom"); } catch {}
+      syncPosition();
+      surface.focus({preventScroll:true});
+    };
+    terminalBtn.dataset.deckChrome = "";
+    positionBtn.dataset.deckChrome = "";
+    $("keys").append(terminalBtn, positionBtn);
+    // Declared actions are re-parsed on every paint (syncDeclaredDeck):
+    // games declare new actions mid-game, and the deck follows.
+    deckState = { declared: [...deck.declared], taken: allKeys.filter(key => !deck.declared.includes(key)), text: viewText };
+    // Hold-to-repeat on the nav pad only; Confirm/Action/Back and
+    // declared actions stay tap-only. Respects the hold/tap preference.
+    cancelDeckHold();
+    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), () =>
+      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      { mode: () => holdMode });
+  } else {
+    $("keys").classList.remove("default-deck");
+    deckState = null;
+    cancelDeckHold();
+    cancelDeckHold = () => {};
+  }
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
@@ -1468,7 +1554,7 @@ function controls(kind) {
   }
   syncRetryEmphasis();
   document.getElementById("hold-mode-toggle")?.remove();
-  if (isHoldCapable(id) && allKeys.length) {
+  if ((isHoldCapable(id) || deck) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "hold-mode-toggle";
@@ -1479,6 +1565,7 @@ function controls(kind) {
     syncModeBtn();
     modeBtn.onclick = () => {
       cancelHold();
+      cancelDeckHold();
       holdMode = setHoldMode(holdMode === "hold" ? "tap" : "hold");
       syncModeBtn();
       surface.focus({preventScroll:true});
@@ -2275,6 +2362,8 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  syncDeclaredDeck(view);
+  quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();

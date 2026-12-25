@@ -9,6 +9,19 @@
 // table scoped "pm:search". Absent/empty table -> 503 (fail closed);
 // bad or under-scoped token -> 401.
 //
+// Launchpad scope (#30921): a token scoped "launchpad:search" is
+// the ID Launchpad app's door credential. Such a caller must state
+// `launchpad_user` (the signed-in user's graph identity) on every
+// search; only the atlas-live group answers, with the user passed
+// through to the atlas-search Worker, which enforces the Launchpad
+// classification policy (public GitHub + graph-internal + that
+// user's own data) in the Atlas search path itself. The door's
+// other groups are operator surfaces (the ledger, the patch
+// exchange, operator GitHub search) and are never part of a
+// Launchpad answer. A pm-scoped token stating a launchpad_user —
+// or a launchpad-scoped token omitting one — is refused, never
+// silently widened or unscoped.
+//
 // Sources — two distinct Atlas corpora, each its own source of
 // truth (Drew's correction, 2026-12-24); neither is a copy or a
 // fallback of the other:
@@ -35,6 +48,7 @@
 
 const SERVICE = "pm-search-door";
 const SEARCH_ROUTE = "pm:search";
+const LAUNCHPAD_ROUTE = "launchpad:search";
 const CF_ACCOUNT = "234b866b99ce2b142d7963d8d139cbfa";
 const ATLAS_INSTANCE = "ask-the-ledger";
 const ATLAS_SNAPSHOT_DATE = "2026-11-05";
@@ -59,23 +73,29 @@ async function sha256Hex(text) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Returns null when the caller is authorized, else the error Response.
+// Returns { record } when the caller is authorized for either
+// search route, else { response } with the error to return.
 async function gate(env, req) {
   let table = env.CALLER_TOKEN_SHA256;
   if (typeof table === "string") {
     try { table = JSON.parse(table); } catch { table = null; }
   }
   if (!table || typeof table !== "object" || Object.keys(table).length === 0) {
-    return json({ error: "caller_table_not_configured" }, 503);
+    return { response: json({ error: "caller_table_not_configured" }, 503) };
   }
   const header = req.headers.get("Authorization") || "";
   const match = /^Bearer (.+)$/.exec(header);
-  if (!match) return json({ error: "unauthorized" }, 401);
+  if (!match) return { response: json({ error: "unauthorized" }, 401) };
   const record = table[await sha256Hex(match[1])];
-  if (!record || record.active !== true || !Array.isArray(record.routes) || !record.routes.includes(SEARCH_ROUTE)) {
-    return json({ error: "unauthorized" }, 401);
+  if (
+    !record ||
+    record.active !== true ||
+    !Array.isArray(record.routes) ||
+    (!record.routes.includes(SEARCH_ROUTE) && !record.routes.includes(LAUNCHPAD_ROUTE))
+  ) {
+    return { response: json({ error: "unauthorized" }, 401) };
   }
-  return null;
+  return { record };
 }
 
 async function fetchJson(url, opts = {}, timeoutMs = SOURCE_TIMEOUT_MS) {
@@ -99,12 +119,16 @@ function excerpt(text, n = 280) {
 }
 
 // --- Atlas (live): Turso via the atlas-search Worker ---------------------
-async function searchAtlasLive(env, query, perSource) {
+async function searchAtlasLive(env, query, perSource, launchpadUser) {
   if (!env.ATLAS_GATE_TOKEN) throw new Error("ATLAS_GATE_TOKEN not configured");
   const init = {
     method: "POST",
     headers: { Authorization: `Bearer ${env.ATLAS_GATE_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query, k: perSource }),
+    body: JSON.stringify({
+      query,
+      k: perSource,
+      ...(launchpadUser ? { launchpad_user: launchpadUser } : {}),
+    }),
   };
   let body;
   if (env.ATLAS_SEARCH_SVC) {
@@ -127,6 +151,18 @@ async function searchAtlasLive(env, query, perSource) {
   const result = body?.result;
   if (!result || result.status !== "done") {
     throw new Error(`atlas-search status: ${result?.status ?? "no result"}`);
+  }
+  if (launchpadUser) {
+    // The scoped answer must state its scope (#30921): the
+    // atlas-core envelope names the user it ran for. Anything
+    // else — an older Worker, a scope dropped on the way — is
+    // refused here rather than served as if it were scoped.
+    if (result.envelope?.launchpad?.user !== launchpadUser) {
+      throw new Error("atlas-search did not honor the launchpad scope");
+    }
+    if (result.effective_launchpad_user !== launchpadUser) {
+      throw new Error("atlas-search did not report the launchpad scope");
+    }
   }
   const results = result.envelope?.results ?? [];
   return results.slice(0, perSource).map((r) => ({
@@ -363,22 +399,50 @@ const SOURCES = [
   },
 ];
 
+const LAUNCHPAD_USER_SHAPE = /^[A-Za-z0-9._:-]{1,128}$/;
+
 async function handleSearch(env, req, ctx) {
-  const denied = await gate(env, req);
-  if (denied) return denied;
+  const gated = await gate(env, req);
+  if (gated.response) return gated.response;
   let body;
   try { body = await req.json(); } catch { return json({ error: "invalid json" }, 400); }
   const query = String(body?.query ?? "").trim();
   if (!query) return json({ error: "query required" }, 400);
   const perSource = Math.min(Math.max(Number(body?.perSource) || 8, 1), 25);
 
+  // Launchpad scope (#30921): decided by the caller's token
+  // routes, never by the body alone. A launchpad-scoped caller
+  // must state the user and gets only the scoped Atlas group; a
+  // pm-scoped caller must not state one.
+  const launchpadScoped = gated.record.routes.includes(LAUNCHPAD_ROUTE);
+  const launchpadUser = typeof body?.launchpad_user === "string" ? body.launchpad_user : null;
+  if (launchpadScoped) {
+    if (!launchpadUser || !LAUNCHPAD_USER_SHAPE.test(launchpadUser)) {
+      return json({ error: "launchpad_user required (the signed-in user's graph identity)" }, 400);
+    }
+  } else if (launchpadUser !== null) {
+    return json({ error: "launchpad_user is only accepted from a launchpad-scoped caller" }, 400);
+  }
+
   const groups = await Promise.all(
     SOURCES.map(async (source) => {
+      if (launchpadScoped && source.id !== "atlas-live") {
+        return {
+          source: source.id,
+          label: source.label,
+          status: "not_in_scope",
+          note: "Not part of the Launchpad scope: Atlas answers Launchpad searches under the per-user classification policy (#30921).",
+          results: [],
+        };
+      }
       if (!source.run) {
         return { source: source.id, label: source.label, status: "not_wired", note: source.note, results: [] };
       }
       try {
-        const results = await source.run(env, query, perSource, ctx);
+        const results =
+          source.id === "atlas-live"
+            ? await searchAtlasLive(env, query, perSource, launchpadUser ?? undefined)
+            : await source.run(env, query, perSource, ctx);
         return { source: source.id, label: source.label, status: "ok", note: source.note, results };
       } catch (err) {
         return {
@@ -391,7 +455,12 @@ async function handleSearch(env, req, ctx) {
       }
     })
   );
-  return json({ query, generatedAt: new Date().toISOString(), groups });
+  return json({
+    query,
+    generatedAt: new Date().toISOString(),
+    ...(launchpadScoped ? { launchpadUser } : {}),
+    groups,
+  });
 }
 
 export default {

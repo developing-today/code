@@ -207,22 +207,27 @@ deal = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "discard" => handle_discard(model, arg(cmd.args, 0), arg(cmd.args, 1))
-        "play" => handle_play(model, arg(cmd.args, 0))
-        "go" => { ..model, last_msg: "ERROR: go_is_automatic" }
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE cribbage" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        init(model.seed)
+    } else {
+        next = match cmd.command {
+            "" => model
+            "as" => handle_as(model, arg(cmd.args, 0))
+            "discard" => handle_discard(model, arg(cmd.args, 0), arg(cmd.args, 1))
+            "play" => handle_play(model, arg(cmd.args, 0))
+            "go" => { ..model, last_msg: "ERROR: go_is_automatic" }
+            "new" => handle_new(model, arg(cmd.args, 0))
+            "help" => { ..model, last_msg: help_text }
+            "usage" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE cribbage" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
     }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|spectator | discard <card> <card> | play <card> | new <seed> | quit. Go is automatic. Cards are rank then suit: AC, 10D or TD, QS, 5H"
+help_text = "COMMANDS: as p1|p2|spectator | discard <card> <card> | play <card> | new <seed> | reset | help | usage | quit. Go is automatic. Cards are rank then suit: AC, 10D or TD, QS, 5H"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -997,4 +1002,7 @@ expect {
     and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
     and Str.starts_with(run(m, ["new 5"]).last_msg, "NEW match DEAL hand 1")
     and run(m, ["fly"]).last_msg == "ERROR: unknown_command fly"
+    and run(m, ["usage"]).last_msg == run(m, ["help"]).last_msg
+    and Str.contains(run(m, ["help"]).last_msg, "reset")
+    and update(run(m, ["as spectator", "go"]), 1, "reset") == m
 }

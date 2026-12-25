@@ -174,6 +174,7 @@ export async function searchService(
   ceiling: Ceiling = CEILING,
   context: DisclosureContext = CONTEXT,
   corpora?: readonly string[],
+  launchpadUser?: string,
 ): Promise<{ result: Record<string, unknown>; ms: number }> {
   const t0 = Date.now();
   const scope = corpora === undefined ? undefined : normalizeCorpora(corpora);
@@ -183,6 +184,7 @@ export async function searchService(
     context,
     k,
     ...(scope === undefined ? {} : { corpora: scope }),
+    ...(launchpadUser === undefined ? {} : { launchpad_user: launchpadUser }),
   });
   // The response is untrusted until validated, exactly like the embed
   // door (validateEmbed in space.ts): a JSON null 200 cannot even be
@@ -215,6 +217,19 @@ export async function searchService(
         `search service reported effective_corpora ${JSON.stringify(reported)}, expected ${JSON.stringify(scope)}`,
       );
     }
+  }
+  // The Launchpad scope (#30921) is verified the same way: when
+  // the caller requested one, the service must report running
+  // under exactly that user. A service that ignored the scope —
+  // or scoped to someone else — fails the request: an unscoped
+  // (or wrongly scoped) result is never served or cached as if
+  // it satisfied the scope. A service too old to know the field
+  // reports nothing, which is also a mismatch.
+  if (launchpadUser !== undefined && result.effective_launchpad_user !== launchpadUser) {
+    throw new ServiceError(
+      502,
+      `search service reported effective_launchpad_user ${JSON.stringify(result.effective_launchpad_user)}, expected ${JSON.stringify(launchpadUser)}`,
+    );
   }
   return { result, ms: Date.now() - t0 };
 }

@@ -25,3 +25,4 @@ The `pg_visibility` extension inspects a table's **visibility map (VM)** and com
 ## 4. Spec-Gen and Verification Implications
 
 - Database integrity verification runbooks should pair `pg_check_visible` and `pg_check_frozen` with expected empty-set assertions, enforce `pg_stat_scan_tables` least-privilege grants for read-only audits, and gate `pg_truncate_visibility_map` behind superuser recovery procedures followed by `VACUUM`.
+- **Primary Reference**: PostgreSQL Documentation, *Appendix F.38: `pg_visibility` -- visibility map information and utilities* (`https://www.postgresql.org/docs/current/pgvisibility.html`).

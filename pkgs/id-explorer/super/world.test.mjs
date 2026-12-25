@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,occluderMap,controls,safe} from './world.mjs'
 import {floor,spawn} from './floor.mjs'
+import {hasCapability} from './themes/roles.mjs'
 
 test('origin and upgrade oracle • no cross-site or HTTP admission',async()=>{
   const url='https://hotel.example/api/super/world'
@@ -1962,4 +1963,24 @@ test('Sparse receipt oracle • acknowledge only committed and checkpointed pose
       assert.deepEqual(packets,fail?[]:[{type:'ack',x:15,y:38,n:7}])
     }
   }
+})
+
+test('QX #31089 oracle \u2022 SUPER_MOD_ACTORS bootstrap grants curator only to listed signed-in actors',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>[]}
+  const owner='u-'+'a'.repeat(32),other='u-'+'b'.repeat(32)
+  const world=new SuperWorld(ctx,{SUPER_MOD_ACTORS:' '+owner+' , u-'+'c'.repeat(32)})
+  assert.equal(world.getRole(owner),'curator')
+  assert.equal(hasCapability(world.getRole(owner),'canModerate'),true)
+  assert.equal(world.getRole(other),'guest')
+  assert.equal(world.getRole('g-'+'a'.repeat(32)),'guest')
+  const bare=new SuperWorld(ctx)
+  assert.equal(bare.getRole(owner),'guest')
+  // Table assignment still wins for non-bootstrap actors.
+  bare.setRoleAssignment(other,'receptionist')
+  assert.equal(bare.getRole(other),'receptionist')
 })

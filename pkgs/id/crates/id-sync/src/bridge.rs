@@ -172,12 +172,12 @@ pub fn summarize_outcomes(outcomes: &[Ingest]) -> OutcomeSummary {
     };
     for outcome in outcomes {
         match outcome {
-            Ingest::Accepted { .. } => summary.accepted += 1,
-            Ingest::Duplicate { .. } => summary.duplicate += 1,
-            Ingest::Fork { .. } => summary.fork += 1,
-            Ingest::Waiting { .. } => summary.waiting += 1,
-            Ingest::Refused(_) => summary.refused += 1,
-            Ingest::Voided { .. } => summary.voided += 1,
+            Ingest::Accepted { .. } => summary.accepted = summary.accepted.saturating_add(1),
+            Ingest::Duplicate { .. } => summary.duplicate = summary.duplicate.saturating_add(1),
+            Ingest::Fork { .. } => summary.fork = summary.fork.saturating_add(1),
+            Ingest::Waiting { .. } => summary.waiting = summary.waiting.saturating_add(1),
+            Ingest::Refused(_) => summary.refused = summary.refused.saturating_add(1),
+            Ingest::Voided { .. } => summary.voided = summary.voided.saturating_add(1),
         }
     }
     summary
@@ -188,7 +188,7 @@ pub fn summarize_outcomes(outcomes: &[Ingest]) -> OutcomeSummary {
 pub fn encode_batch(events: &[Vec<u8>]) -> Vec<u8> {
     let mut size = 4usize;
     for event in events {
-        size += 4 + event.len();
+        size = size.saturating_add(4).saturating_add(event.len());
     }
     let mut out = Vec::with_capacity(size);
     // The wire count and length fields are u32. A batch anywhere
@@ -227,17 +227,17 @@ pub fn decode_batch(bytes: &[u8], limits: &BridgeLimits) -> Result<Vec<Vec<u8>>>
     let mut events = Vec::with_capacity(count);
     let mut at = 4usize;
     for _ in 0..count {
-        ensure!(at + 4 <= bytes.len(), "batch is truncated");
+        ensure!(at.saturating_add(4) <= bytes.len(), "batch is truncated");
         let len = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap_or([0; 4])) as usize;
-        at += 4;
+        at = at.saturating_add(4);
         ensure!(
             len <= limits.max_event_bytes,
             "event of {len} bytes is over the {}-byte bound",
             limits.max_event_bytes
         );
-        ensure!(at + len <= bytes.len(), "batch is truncated");
+        ensure!(at.saturating_add(len) <= bytes.len(), "batch is truncated");
         events.push(bytes[at..at + len].to_vec());
-        at += len;
+        at = at.saturating_add(len);
     }
     ensure!(at == bytes.len(), "trailing bytes after the batch");
     Ok(events)
@@ -394,6 +394,14 @@ pub async fn connect(url: &str) -> Result<ConnectedBridgeWebSocket> {
 pub struct ConnectedBridgeWebSocket {
     stream: WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     peer_id: Option<String>,
+}
+
+impl std::fmt::Debug for ConnectedBridgeWebSocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectedBridgeWebSocket")
+            .field("peer_id", &self.peer_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl BridgeTransport for ConnectedBridgeWebSocket {
@@ -739,7 +747,9 @@ impl BridgeDialer {
             let mut flight_frames: Vec<Vec<u8>> = Vec::new();
             loop {
                 let payload = next_tag(transport, TAG_RANGE).await?;
-                spent += payload.len() + frame_entry_count(&payload)? * ENTRY_CHARGE;
+                spent = spent
+                    .saturating_add(payload.len())
+                    .saturating_add(frame_entry_count(&payload)?.saturating_mul(ENTRY_CHARGE));
                 ensure!(
                     spent <= self.params.session_budget(),
                     "range session budget exceeded"
@@ -965,20 +975,21 @@ async fn send_batches<T: BridgeTransport>(
     for event in events {
         if !batch.is_empty()
             && (batch.len() >= limits.max_batch_events
-                || batch_bytes + 4 + event.len() > limits.max_batch_bytes)
+                || batch_bytes.saturating_add(4).saturating_add(event.len())
+                    > limits.max_batch_bytes)
         {
             send_frame(transport, TAG_BATCH, &encode_batch(&batch)).await?;
             batch.clear();
             batch_bytes = 4;
         }
         ensure!(
-            batch_bytes + 4 + event.len() <= limits.max_batch_bytes,
+            batch_bytes.saturating_add(4).saturating_add(event.len()) <= limits.max_batch_bytes,
             "event of {} bytes cannot fit the {}-byte batch bound",
             event.len(),
             limits.max_batch_bytes
         );
         batch.push(event.clone());
-        batch_bytes += 4 + event.len();
+        batch_bytes = batch_bytes.saturating_add(4).saturating_add(event.len());
     }
     if !batch.is_empty() {
         send_frame(transport, TAG_BATCH, &encode_batch(&batch)).await?;

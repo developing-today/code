@@ -40,6 +40,9 @@ cp store/{index.html,store.mjs,collections.mjs,showcase.mjs,account.mjs,pairing-
 if [[ -d store/cabinet-icons ]]; then
   cp -r store/cabinet-icons "$dest/store/cabinet-icons"
 fi
+if [[ -d store/screenshots ]]; then
+  cp -r store/screenshots "$dest/store/screenshots"
+fi
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write

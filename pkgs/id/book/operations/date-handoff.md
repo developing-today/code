@@ -65,9 +65,19 @@ calendar date; the fixture starts its draft at 09:00 UTC on March 8, 2026.
 In the same shell, issue another ticket with `issue_ticket`. Start
 `python3 "$planner" serve --journal "$journal" --date-destinations both`, then
 open `http://127.0.0.1:18691/meeting-planner/handoff?ticket=TICKET` on the same
+device, substituting the printed ticket. Check the date, expiry and destination,
+then select **Open local draft** for the chosen destination and use
+**Save initial draft**. On the review page, **Decline handoff** leaves the
+offer pending (and **Cancel draft** does the same from an unsaved draft page,
+changing to **Close draft** after saving); use **Revoke handoff** to withdraw
+the ticket before a save. You can preview or delete expired local handoffs from
+the terminal with `python3 "$planner" prune-expired --journal "$journal"`
+(add `--apply` to delete). Ticket URLs and the plaintext journal are private.
+Use only the synthetic date for this rehearsal.
 device, substituting the printed ticket. Check the date, expiry and destination.
-Choose a destination and use **Save initial draft**. **Cancel** leaves the
-offer pending; use **Revoke handoff** to withdraw it before a save. Ticket URLs
+Choose a destination and use **Save initial draft**. **Decline handoff** on
+the review page (or **Cancel draft** on the draft page) leaves the offer
+pending; use **Revoke handoff** on the review page to withdraw it before a save. Ticket URLs
 and the plaintext journal are private. Use only the synthetic date for this
 rehearsal.
 
