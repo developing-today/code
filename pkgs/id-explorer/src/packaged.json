@@ -16440,6 +16440,60 @@
     "cabinetIcon": "/try/store/cabinet-icons/star-sector-bbs.svg"
   },
   {
+    "id": "star-swarm",
+    "title": "Star Swarm",
+    "version": "0.1.0",
+    "description": "Galaga-inspired formation shooter with swooping Drones, Wasps, and Flagship Commanders, tractor-beam ship capture and Dual-Fighter rescue, non-lethal Challenge bonus stages, a multi-phase Swarm Queen boss, power-ups, EMP bombs, combo multipliers, sprite definitions, and adaptive MML chiptune music.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "boss-waves",
+      "high-score",
+      "power-ups",
+      "waves"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg"
+  },
+  {
     "id": "sticky-didit",
     "title": "Sticky Did-It",
     "version": "0.1.0",
