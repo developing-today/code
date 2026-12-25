@@ -135,6 +135,7 @@ var dma_sad: [4]u32 = [_]u32{0} ** 4;
 var dma_dad: [4]u32 = [_]u32{0} ** 4;
 var dma_cnt_l: [4]u16 = [_]u16{0} ** 4;
 var dma_cnt_h: [4]u16 = [_]u16{0} ** 4;
+var dma_in_progress: bool = false;
 
 // Mode-0 line composition helper buffers (static, zero stack bloat)
 var bg_prio_buf: [FB_W]u8 = [_]u8{4} ** FB_W;
@@ -416,10 +417,14 @@ fn read32(addr: u32) u32 {
 }
 
 fn runDma(ch: usize) void {
+    if (dma_in_progress) return;
     const ctrl = dma_cnt_h[ch];
     if ((ctrl & 0x8000) == 0) return;
     const timing = (ctrl >> 12) & 3;
     if (timing != 0) return; // immediate DMA only for now
+
+    dma_in_progress = true;
+    defer dma_in_progress = false;
 
     const word32 = (ctrl & 0x0400) != 0;
     const dst_ctl = (ctrl >> 5) & 3;
@@ -514,9 +519,16 @@ fn write8(addr: u32, val: u8) void {
         0x03 => iwram[addr & (IWRAM_LEN - 1)] = val,
         0x04 => {
             const off: usize = @intCast(addr & 0x3FE);
-            const cur = le16(&io_regs, off);
-            const next = if ((addr & 1) == 0) (cur & 0xFF00) | val else (cur & 0x00FF) | (@as(u16, val) << 8);
-            writeIo16(off, next);
+            if (off == IO_IF) {
+                // Write-1-to-clear ONLY the written byte so the untouched byte is preserved.
+                const cur = le16(&io_regs, IO_IF);
+                const mask: u16 = if ((addr & 1) == 0) val else @as(u16, val) << 8;
+                putLe16(&io_regs, IO_IF, cur & ~mask);
+            } else {
+                const cur = le16(&io_regs, off);
+                const next = if ((addr & 1) == 0) (cur & 0xFF00) | val else (cur & 0x00FF) | (@as(u16, val) << 8);
+                writeIo16(off, next);
+            }
         },
         0x05 => {
             // Authentic GBA quirk: 8-bit writes duplicate byte across aligned halfword.
@@ -1641,14 +1653,37 @@ fn execArm(instr: u32) u32 {
         const is_load = (instr & 0x00100000) != 0;
         const rn = (instr >> 16) & 0xF;
         const rlist = instr & 0xFFFF;
-        const count: u32 = @popCount(rlist);
         const base = regs[rn];
 
+        if (rlist == 0) {
+            // ARM7TDMI empty rlist quirk: transfer R15 and adjust base by ±0x40.
+            const addr: u32 = if (up)
+                (if (pre) base +% 4 else base)
+            else
+                (if (pre) base -% 0x40 else base -% 0x3C);
+            const final_base: u32 = if (up) base +% 0x40 else base -% 0x40;
+            if (is_load) {
+                const v = read32Raw(addr);
+                if (s_bit) restoreCpsrFromSpsr();
+                writePcAligned(v);
+                if (wb) regs[rn] = final_base;
+                return 3;
+            } else {
+                write32(addr, orig_pc +% 12);
+                if (wb) regs[rn] = final_base;
+                regs[15] = next_pc;
+                return 3;
+            }
+        }
+
+        const count: u32 = @popCount(rlist);
         var addr: u32 = if (up)
             (if (pre) base +% 4 else base)
         else
-            (if (pre) base -% count * 4 else base -% (count -% 1) * 4);
+            (if (pre) base -% count * 4 else base -% (count - 1) * 4);
         const final_base = if (up) base +% count * 4 else base -% count * 4;
+        const rn_bit: u32 = @as(u32, 1) << @intCast(rn);
+        const rn_is_lowest = (rlist & (rn_bit - 1)) == 0;
 
         var wrote_pc = false;
         var r: u32 = 0;
@@ -1664,12 +1699,19 @@ fn execArm(instr: u32) u32 {
                     regs[r] = v;
                 }
             } else {
-                const v = if (r == 15) orig_pc +% 12 else regs[r];
+                const v = if (r == 15)
+                    orig_pc +% 12
+                else if (r == rn and wb and !rn_is_lowest)
+                    final_base
+                else if (r == rn)
+                    base
+                else
+                    regs[r];
                 write32(addr, v);
             }
             addr +%= 4;
         }
-        if (wb and !(is_load and (rlist & (@as(u32, 1) << @intCast(rn))) != 0)) {
+        if (wb and !(is_load and (rlist & rn_bit) != 0)) {
             regs[rn] = final_base;
         }
         if (!wrote_pc) regs[15] = next_pc;
@@ -2017,8 +2059,8 @@ fn execThumb(instr: u16) u32 {
         return hleSwi(instr & 0xFF);
     }
 
-    // Format 16: Conditional branch
-    if ((instr & 0xF000) == 0xD000) {
+    // Format 16: Conditional branch (exclude cond == 0xE UDF 0xDE00..0xDEFF; 0xF is SWI above)
+    if ((instr & 0xF000) == 0xD000 and ((instr >> 8) & 0xF) < 0xE) {
         const cond = (instr >> 8) & 0xF;
         if (checkCond(cond)) {
             const off: i32 = @as(i32, @as(i8, @bitCast(@as(u8, @truncate(instr))))) << 1;
@@ -2151,7 +2193,7 @@ fn validateRomHeader(len: u32) u32 {
     if (chk != rom_buf[0xBD]) return ERR_BAD_HEADER_CHECKSUM;
 
     const entry = le32(&rom_buf, 0);
-    if ((entry & 0x0F000000) != 0x0A000000) return ERR_INVALID_ENTRY_BRANCH;
+    if ((entry & 0xFF000000) != 0xEA000000) return ERR_INVALID_ENTRY_BRANCH;
 
     var off: i32 = @bitCast(entry << 8);
     off >>= 6;
@@ -2182,6 +2224,7 @@ export fn gba_reset() void {
     @memset(&dma_dad, 0);
     @memset(&dma_cnt_l, 0);
     @memset(&dma_cnt_h, 0);
+    dma_in_progress = false;
 
     // Authentic post-boot HLE state (System mode, zero proprietary BIOS bytes).
     cpsr = MODE_SYS;
@@ -2297,7 +2340,14 @@ export fn gba_step_instruction() i32 {
 
 export fn gba_run_frame(max_fuel_in: u32) i32 {
     if (!rom_loaded or halted) return 0;
-    const max_fuel: u32 = if (max_fuel_in == 0) 400_000 else max_fuel_in;
+    const MAX_ALLOWED_FUEL: u32 = 2_000_000;
+    if (max_fuel_in == 0) {
+        fuel_used = 0;
+        budget_misses += 1;
+        last_error = ERR_FUEL_EXHAUSTED;
+        return 0;
+    }
+    const max_fuel: u32 = @min(max_fuel_in, MAX_ALLOWED_FUEL);
     const start_cycles = total_cycles;
     fuel_used = 0;
     frame_dirty = false;
@@ -2376,15 +2426,17 @@ export fn gba_save_state() u32 {
 
 export fn gba_load_state(len: u32) i32 {
     if (len != STATE_LEN) {
-        last_error = ERR_BAD_STATE_HEADER;
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
     if (le32(&state_buf, 0) != STATE_MAGIC or le32(&state_buf, 4) != STATE_VERSION) {
-        last_error = ERR_BAD_STATE_HEADER;
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
     if (le32(&state_buf, 8) != rom_len) {
-        last_error = ERR_BAD_STATE_HEADER;
+        return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
+    }
+    const next_vcount = le32(&state_buf, 112);
+    const next_line_cycles = le32(&state_buf, 116);
+    if (next_vcount >= LINES_TOTAL or next_line_cycles >= CYCLES_PER_LINE) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
 
@@ -2402,8 +2454,8 @@ export fn gba_load_state(len: u32) i32 {
     sp_svc = le32(&state_buf, 100);
     lr_svc = le32(&state_buf, 104);
     spsr_svc = le32(&state_buf, 108);
-    vcount = le32(&state_buf, 112);
-    line_cycles = le32(&state_buf, 116);
+    vcount = next_vcount;
+    line_cycles = next_line_cycles;
     frame_count = le32(&state_buf, 120);
     total_cycles = @as(u64, le32(&state_buf, 124)) | (@as(u64, le32(&state_buf, 128)) << 32);
     fuel_used = le32(&state_buf, 132);

@@ -330,10 +330,6 @@ function buildHomebrewGba() {
   // Genuine ARM IRQ handler (called by HLE BIOS trampoline via [0x03007FFC]).
   // Entry: r0 = 0x04000000, lr = HLE return sentinel.
   b.label("irq_handler");
-  b.emit32(arm.ldrhImm(1, 0, 0x202)); // r1 = IF (WAIT: 0x202 doesn't fit 8-bit imm! Use addImm r0, #0x200)
-  // Wait — fix above! Offset 0x202 exceeds 8-bit LDRH immediate (max 0xFF)!
-  // Rewind 4 bytes and emit cleanly:
-  b.pos -= 4;
   b.emit32(arm.addImm(0, 0, 0x200)); // r0 = 0x04000200
   b.emit32(arm.ldrhImm(1, 0, 2)); // r1 = IF (0x04000202)
   b.emit32(arm.andImm(1, 1, 1)); // mask VBlank bit
