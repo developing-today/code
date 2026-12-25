@@ -120,6 +120,29 @@ class TimerEvidence(unittest.TestCase):
         ])
         self.assertEqual(self.read(check.QUARANTINES), [{"priority": 15, "blocked": 1}])
 
+    def test_release_remains_visible_until_a_new_claim(self):
+        # Oracle: a pre-quarantine claim cannot demonstrate post-release service.
+        self.db.executescript("""
+            ALTER TABLE events ADD COLUMN task_id INTEGER;
+            CREATE TABLE leases(task_id);
+            CREATE TABLE tasks(id,priority,status,last_error,ready_condition);
+            INSERT INTO tasks VALUES (28822,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (28850,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (28851,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (99,60,'queued',NULL,NULL);
+            INSERT INTO events(task_id,kind,created_at) VALUES
+              (28822,'claimed','2026-12-24'), (28822,'blocked','2026-12-24'),
+              (28822,'unblocked','2026-12-25');
+        """)
+        rows = self.read(check.TASKS)
+        self.assertEqual([r["id"] for r in rows], [28822, 28850, 28851])
+        self.assertLess(rows[0]["last_claim"], rows[0]["last_block"])
+        self.assertLess(rows[0]["last_block"], rows[0]["last_release"])
+        self.assertEqual(self.read(check.TRANSITIONS)[0]["kind"], "unblocked")
+        self.db.execute("INSERT INTO events(task_id,kind,created_at) VALUES (28822,'claimed','2026-12-25')")
+        row = self.read(check.TASKS)[0]
+        self.assertGreater(row["last_claim"], row["last_release"])
+
     def test_legacy_rejected_before_network_and_d1_needs_only_cf(self):
         with patch.object(check.parity, "_read_d1") as read:
             with self.assertRaises(SystemExit) as err:
