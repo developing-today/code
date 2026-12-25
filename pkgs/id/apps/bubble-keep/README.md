@@ -1,0 +1,52 @@
+# Bubble Keep
+
+Five-stage *Bubble Bobble*-inspired single-screen arcade platformer written in pure Roc (`roc-world`, `roc-web-wasm`, `roc-stdio`).
+
+## Controls
+
+| Key | Action |
+|-----|--------|
+| `a` / `d` or `←` / `→` | Move left / right (2 tiles/step with Speed Candy) |
+| `w` / `↑` / `Space` / `k` | Jump (passes UP through one-way platforms; bounce on empty bubbles!) |
+| `f` / `z` / `x` / `j` | Blow bubble (traps enemies; hits King Slime on Stage 5) |
+| `p` / `pause` / `resume` | Pause / resume (stops `time.tick` subscription) |
+| `?` / `h` / `help` / `Esc` | Toggle filled help overlay |
+| `r` / `reset` / `restart` | Restart run (preserves `best_score`) |
+
+## Stages & Enemy AI
+
+1. **Sunny Atrium** — 3 Hoppers, gentle center updraft, center wrap-around pit.
+2. **Twin Vents** — 2 Hoppers + 1 Spitter (2-tick telegraph fireball), cross-breeze, twin side pits.
+3. **Updraft Tower** — 2 Hoppers + 1 Spitter + 1 Diver (anti-gravity diagonal tracker), strong diagonal updraft.
+4. **Cyclone Vault** — 1 Hopper + 2 Spitters + 2 Divers, counter-clockwise vortex current, wide center pit.
+5. **Slime Citadel (Boss)** — King Slime (`6 HP`, `+2 HP` per loop) + Hopper escorts, converging arena currents.
+
+## Core Mechanics
+
+- **One-way platforms**: jump up through from below and land solidly on top while descending.
+- **Wrap-around floor/ceiling pits**: falling through a bottom gap wraps cleanly out the ceiling.
+- **Bubble trapping & chain-pop combos**: trap enemies in floating bubbles, then jump into or push them to flood-pop adjacent trapped bubbles for `2x` / `4x` / `8x` multipliers and ricocheting fruit/gem pickups.
+- **Tactical bubble-stepping**: falling onto an empty floating bubble bounces you skyward to reach high ledges.
+- **Angry breakout**: unpopped trapped bubbles turn angry (red) at `age >= 24` and break out fast at `age >= 36`.
+- **Hurry-up escalation**: at `T <= 25` the music speeds up; at `T == 0` a relentless Ghost chaser (`&`) spawns ignoring platforms.
+- **Candy power-ups & EXTEND**: Speed (`S`), Long-Range (`L`), Rapid-Fire (`R`), Lightning row-bolt (`Z`), Fire drop (`F`), and `EXTEND` letters (`+1` extra life at 5/5).
+
+## Audio & Sprite Data
+
+- `records.audio_cues`: per-tick cues cleared on the next update (`jump`, `bubble`, `trap`, `pop`, `chain`, `pickup`, `hurt`, `hurry`, `stage_clear`, `game_over`).
+- `records.music` & `records.mml`: 6 strictly valid MML tracks (`t`, `v`, `o`, `l`, notes `a-g`/`r`, `#`/`-`, durations, `<512 B`).
+- `Game.palette`, `Game.sprites`, `Game.sprite_manifest_json`: embedded Grove-compatible 33-color palette and 8×8 indexed pixel sprites (no external `Gallery.roc` dependency).
+- `records.scene`: compact bounded JSON snapshot of board geometry, player, boss, ghost, bubbles, and enemies.
+
+## Build & Test
+
+```bash
+roc check pkgs/id/apps/bubble-keep/game/Game.roc
+roc check pkgs/id/apps/bubble-keep/game/main.roc
+roc check pkgs/id/apps/bubble-keep/program/main.roc
+roc check pkgs/id/apps/bubble-keep/stdio/main.roc
+roc check pkgs/id/apps/bubble-keep/web/main.roc
+roc test pkgs/id/apps/bubble-keep/game/main.roc
+roc test pkgs/id/apps/bubble-keep/stdio/main.roc
+bash pkgs/id/apps/bubble-keep/web/build.sh
+```
