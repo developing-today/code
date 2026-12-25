@@ -55,8 +55,19 @@ Model : {
     game_water_left_cL : U64,
     game_score : U64,
     game_level_start_score : U64,
-    ## One-step undo for the last pour: "level,status,ppm,moves,water,score" or "".
+    ## One-step undo for the last pour:
+    ## "level,status,ppm,moves,water,score,debt_paydown" or "" (legacy
+    ## snapshots carry the first six fields only, paydown implicitly 0).
     game_prev : Str,
+    ## Arcade-quarter state: seed rotates level parameters (0 = legacy),
+    ## debt is hint/undo fees owed from future points (survives undo,
+    ## retry, play and reset), hints/undos are per-level capped counters,
+    ## ease counts loss-easing steps applied to the current level.
+    game_seed : U64,
+    game_debt : U64,
+    game_hints : U64,
+    game_undos : U64,
+    game_ease : U64,
 }
 
 title = "Aquarium Water-Change Calculator"
@@ -65,8 +76,31 @@ disclaimer = "Calculation only, not veterinary advice."
 help = "Calculation only, not veterinary advice. Try change 75 40 20 (tank L, current ppm, target ppm)."
 extra_help = "Also: mix <L> <cur> <tgt> <tap>, series <L> <cur> <pct> <steps>, stock <L> <fish-cm>."
 workspace_help = "Workspace: preset <n|name>, preset save|load|del <name>, presets, history [clear], pin [a|b|clear], compare, undo, redo, export csv|md|json|graph."
-game_help = "Game: play [easy|normal|hard] starts Tank Rescue; pour <1-75> changes that percent of the tank toward tap-water nitrate. Reach the target ppm before moves/water run out. hint, undo (last pour), retry (same level), next (after a win)."
-button_row = "[play] [pour 10] [pour 25] [pour 50] [hint] [undo] [next] [reset]"
+game_help = "Game: play [easy|normal|hard] starts Tank Rescue; pour <1-75> changes that percent of the tank toward tap-water nitrate. GOAL: reach target ppm before moves/water run out. DANGER: waste raises ppm after each non-winning pour. hint costs debt (max 2/level), undo costs debt (max 1/level, no refund), retry replays, next escalates after a win and eases after a loss. Calculator is locked while playing."
+## State-aware button deck: every label is a verbatim typed command
+## (brackets/case are canonicalised, so tapping or typing it both work),
+## and only commands that are valid right now are shown.
+buttons : Model -> Str
+buttons = |model| {
+    labels = if model.game_status == 1 {
+        tank_cL = game_tank_cL(model.game_level, model.game_seed)
+        max_pct = model.game_water_left_cL * 100 / tank_cL
+        pours = List.keep_if([10, 25, 50], |pct| pct <= max_pct)
+        pour_labels = if List.is_empty(pours) and max_pct >= 1 {
+            ["[pour ${max_pct.to_str()}]"]
+        } else {
+            List.map(pours, |pct| "[pour ${pct.to_str()}]")
+        }
+        hint_label = if model.game_hints < 2 { ["[hint]"] } else { [] }
+        undo_label = if model.game_prev != "" and model.game_undos < 1 { ["[undo]"] } else { [] }
+        List.concat(pour_labels, List.concat(hint_label, List.concat(undo_label, ["[retry]", "[reset]"])))
+    } else if model.game_status == 2 or model.game_status == 3 {
+        ["[next]", "[retry]", "[play]", "[reset]"]
+    } else {
+        ["[play]", "[play easy]", "[play hard]", "[change 75 40 20]", "[reset]"]
+    }
+    "Buttons: ${Str.join_with(labels, " ")}"
+}
 
 max_view_cols : U64
 max_view_cols = 78
@@ -86,7 +120,7 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     mode: Mode.None,
     message: help,
     ok: Bool.True,
@@ -100,6 +134,11 @@ init = |_seed| {
     game_score: 0,
     game_level_start_score: 0,
     game_prev: "",
+    game_seed: seed % 1000003,
+    game_debt: 0,
+    game_hints: 0,
+    game_undos: 0,
+    game_ease: 0,
 }
 
 view : Model -> Str
@@ -127,7 +166,7 @@ view_footer = |model| {
     } else {
         []
     }
-    List.concat(score_line, [button_row])
+    List.concat(score_line, [buttons(model)])
 }
 
 game_status_word : U64 -> Str
@@ -151,21 +190,55 @@ records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    if Str.trim(raw) == "reset" {
-        ## Full reset, but keep the chosen difficulty (reset must not
-        ## silently drop it back to normal).
-        { ..init(0), game_difficulty: model.game_difficulty }
+    normalized = normalize_input(raw)
+    result = if normalized == "reset" {
+        ## Setup-preserving reset: difficulty, seed and outstanding hint/
+        ## undo debt survive, so reset cannot wipe setup or farm hints.
+        { ..init(model.game_seed), game_difficulty: model.game_difficulty, game_debt: model.game_debt, message: "NOTICE: reset. Difficulty, seed and debt ${model.game_debt.to_str()} kept. ${help}" }
+    } else if normalized == "example" and model.game_status == 1 {
+        { ..model, ok: Bool.False, message: "Calculator locked while Tank Rescue is playing (no oracle). Finish, retry or reset first." }
     } else {
-        Commands.dispatch(model, raw, 160, "${help} ${extra_help} ${game_help} ${workspace_help}", { reset: init, example: |m| apply(m, ["change", "75", "40", "20"]), apply: route })
+        Commands.dispatch(model, normalized, 160, "${help} ${extra_help} ${game_help} ${workspace_help}", { reset: init, example: |m| apply(m, ["change", "75", "40", "20"]), apply: route })
+    }
+    ## Every refusal is a loud ERROR and consumes nothing (state, moves,
+    ## water, score and debt are exactly as before the refused command).
+    if !result.ok and !Str.starts_with(result.message, "ERROR:") {
+        { ..result, message: "ERROR: ${result.message}" }
+    } else {
+        result
     }
 }
+
+## Canonicalisation: button brackets, stray punctuation and case are
+## stripped/lowered, so "[POUR 50]", "Pour 50" and "pour 50" are the
+## same command in the text box, terminal and button deck alike.
+normalize_input : Str -> Str
+normalize_input = |raw| {
+    spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(raw), |b| if b == 9 { 32 } else { b }))
+    tokens = List.keep_if(Str.split_on(spaced, " "), |t| Str.trim(t) != "")
+    cleaned = List.map(tokens, |t| lower_ascii(strip_token(t)))
+    Str.join_with(List.keep_if(cleaned, |t| t != ""), " ")
+}
+
+strip_token : Str -> Str
+strip_token = |token| {
+    bytes = List.keep_if(Str.to_utf8(Str.trim(token)), |b| b != 91 and b != 93 and b != 40 and b != 41 and b != 44 and b != 59)
+    Str.from_utf8_lossy(bytes)
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 ## Game verbs and pour-undo first, then workspace, then calculator verbs.
 route : Model, List(Str) -> Model
 route = |model, raw_words| {
     words = canonical_words(raw_words)
     verb = Commands.arg(words, 0)
-    if verb == "play" or verb == "pour" or verb == "hint" or verb == "retry" or verb == "next" {
+    if model.game_status == 1 and (verb == "change" or verb == "mix" or verb == "series" or verb == "stock" or verb == "preset" or verb == "example" or verb == "history" or verb == "presets" or verb == "pin" or verb == "compare" or verb == "redo" or verb == "export" or (verb == "undo" and model.game_prev == "")) {
+        ## The calculator is an exact-pour oracle, so it is locked
+        ## mid-round; the refusal consumes no move, water or debt.
+        { ..model, ok: Bool.False, message: "Calculator locked while Tank Rescue is playing (no oracle). Finish, retry or reset first." }
+    } else if verb == "play" or verb == "pour" or verb == "hint" or verb == "retry" or verb == "next" {
         apply_game(model, words)
     } else if verb == "undo" and List.len(words) == 1 and model.game_prev != "" {
         undo_pour(model)
@@ -183,10 +256,16 @@ canonical_words : List(Str) -> List(Str)
 canonical_words = |words| {
     verb = Commands.arg(words, 0)
     rest = List.drop_first(words, 1)
-    if verb == "game" or verb == "start" {
+    if verb == "game" or verb == "start" or verb == "new" {
         List.concat(["play"], rest)
-    } else if verb == "restart" {
+    } else if verb == "restart" or verb == "again" {
         ["retry"]
+    } else if verb == "continue" {
+        ["next"]
+    } else if verb == "tip" {
+        ["hint"]
+    } else if verb == "back" {
+        ["undo"]
     } else if verb == "pour10" or verb == "small" {
         ["pour", "10"]
     } else if verb == "pour25" or verb == "medium" {
@@ -323,25 +402,68 @@ apply_stock = |model, words| {
 ## water (doubled on hard). Lose by running out of moves/water; retry
 ## replays the level at its starting score, next advances after a win.
 
-game_tank_cL : U64 -> U64
-game_tank_cL = |level| (40 + 20 * level) * 100
+## Seed 0 is the legacy parameter set. Any other seed rotates tank,
+## start ppm and tap ppm deterministically per level, so a memorised
+## pour does not farm every run and next levels re-rotate.
+game_tank_cL : U64, U64 -> U64
+game_tank_cL = |level, seed| (40 + 20 * level) * 100 + (if seed == 0 { 0 } else { ((seed + level) % 3) * 1000 })
 
-game_start_tenths : U64 -> U64
-game_start_tenths = |level| 350 + 50 * RocNum.min_u64(level, 4)
+game_start_tenths : U64, U64 -> U64
+game_start_tenths = |level, seed| 350 + 50 * RocNum.min_u64(level, 4) + (if seed == 0 { 0 } else { ((seed + level * 7) % 5) * 25 })
 
 game_target_tenths : U64
 game_target_tenths = 200
 
-game_source_tenths : U64 -> U64
-game_source_tenths = |level| if level == 0 { 0 } else { RocNum.min_u64((level - 1) * 20, 100) }
+game_source_tenths : U64, U64 -> U64
+game_source_tenths = |level, seed| if level == 0 { 0 } else { RocNum.min_u64((level - 1) * 20, 100) + (if seed == 0 { 0 } else { ((seed + level) % 3) * 10 }) }
+
+## Waste drift after a non-winning pour (tenths of ppm): the DANGER
+## that makes dithering with small pours lose at higher levels.
+game_drift_tenths : U64 -> U64
+game_drift_tenths = |level| RocNum.min_u64(if level == 0 { 0 } else { level - 1 }, 4) * 2
+
+game_budget_eased_cL : U64, U64, U64, U64 -> U64
+game_budget_eased_cL = |level, difficulty, seed, ease| game_budget_cL(level, difficulty, seed) * (100 + 20 * ease) / 100
+
+game_moves_eased : U64, U64 -> U64
+game_moves_eased = |difficulty, ease| game_moves_total(difficulty) + ease
+
+## Points first pay outstanding hint/undo debt; only the remainder
+## lands in the score. Fees only ever add debt, never refund.
+award_points : Model, U64 -> Model
+award_points = |model, points| {
+    paid = RocNum.min_u64(model.game_debt, points)
+    { ..model, game_score: model.game_score + (points - paid), game_debt: model.game_debt - paid }
+}
+
+game_grade : Model -> Str
+game_grade = |model| {
+    if model.game_status == 2 {
+        if model.game_hints == 0 and model.game_debt == 0 and model.game_undos == 0 and model.game_moves_left >= 1 {
+            "S"
+        } else if model.game_debt == 0 and model.game_hints <= 1 {
+            "A"
+        } else if model.game_debt <= 25 {
+            "B"
+        } else if model.game_debt <= 75 {
+            "C"
+        } else {
+            "D"
+        }
+    } else if model.game_status == 3 {
+        if model.game_ppm_tenths <= 260 { "E" } else { "F" }
+    } else {
+        "-"
+    }
+}
 
 game_moves_total : U64 -> U64
 game_moves_total = |difficulty| if difficulty == 0 { 4 } else if difficulty == 2 { 2 } else { 3 }
 
-game_budget_cL : U64, U64 -> U64
-game_budget_cL = |level, difficulty| {
+game_budget_cL : U64, U64, U64 -> U64
+game_budget_cL = |level, difficulty, seed| {
     pct = 130 - 3 * RocNum.min_u64(level, 10)
-    base = game_tank_cL(level) * pct / 100
+    base = game_tank_cL(level, seed) * pct / 100
     if difficulty == 0 {
         base * 125 / 100
     } else if difficulty == 2 {
@@ -363,25 +485,27 @@ game_lines = |model| {
         []
     } else {
         status_line = if model.game_status == 2 {
-            "Won! Type next for level ${(model.game_level + 1).to_str()}, or retry to beat your score."
+            "Won! Grade ${game_grade(model)}. next escalates, retry beats score."
         } else if model.game_status == 3 {
-            "Out of moves/water. Type retry to replay this level, or play for a new run."
+            "Lost. Grade ${game_grade(model)}. next eases this level, retry replays."
         } else {
-            "Pour a percent: pour 10, pour 25, pour 50, or hint for the exact pour."
+            "pour <1-75>; hint costs debt (max 2), undo costs debt (max 1)."
         }
         [
-            "Tank Rescue L${model.game_level.to_str()}: ${fixed(model.game_ppm_tenths, 10)} -> target ${fixed(game_target_tenths, 10)} ppm (tap ${fixed(game_source_tenths(model.game_level), 10)} ppm)",
-            "Moves left: ${model.game_moves_left.to_str()} | Water left: ${fixed(model.game_water_left_cL, 100)} L | Score: ${model.game_score.to_str()}",
+            "Tank Rescue L${model.game_level.to_str()}: ${fixed(model.game_ppm_tenths, 10)} -> target ${fixed(game_target_tenths, 10)} ppm (tap ${fixed(game_source_tenths(model.game_level, model.game_seed), 10)} ppm)",
+            "GOAL: <= ${fixed(game_target_tenths, 10)} ppm before moves/water end.",
+            "DANGER: waste +${fixed(game_drift_tenths(model.game_level), 10)} ppm after each non-winning pour.",
+            "Moves: ${model.game_moves_left.to_str()} | Water: ${fixed(model.game_water_left_cL, 100)} L | Score: ${model.game_score.to_str()} | Debt: ${model.game_debt.to_str()}",
             status_line,
         ]
     }
 }
 
-start_level : Model, U64, U64, U64, Str -> Model
-start_level = |model, level, difficulty, score, verb_word| {
-    tank_cL = game_tank_cL(level)
-    budget_cL = game_budget_cL(level, difficulty)
-    moves = game_moves_total(difficulty)
+start_level : Model, U64, U64, U64, Str, U64 -> Model
+start_level = |model, level, difficulty, score, verb_word, ease| {
+    tank_cL = game_tank_cL(level, model.game_seed)
+    budget_cL = game_budget_eased_cL(level, difficulty, model.game_seed, ease)
+    moves = game_moves_eased(difficulty, ease)
     {
         ..model,
         mode: Mode.None,
@@ -389,13 +513,16 @@ start_level = |model, level, difficulty, score, verb_word| {
         game_level: level,
         game_difficulty: difficulty,
         game_status: 1,
-        game_ppm_tenths: game_start_tenths(level),
+        game_ppm_tenths: game_start_tenths(level, model.game_seed),
         game_moves_left: moves,
         game_water_left_cL: budget_cL,
         game_score: score,
         game_level_start_score: score,
         game_prev: "",
-        message: "${verb_word} Tank Rescue L${level.to_str()} (${game_difficulty_word(difficulty)}): ${fixed(tank_cL, 100)} L tank at ${fixed(game_start_tenths(level), 10)} ppm, tap ${fixed(game_source_tenths(level), 10)} ppm. Reach <= ${fixed(game_target_tenths, 10)} ppm in ${moves.to_str()} pours with ${fixed(budget_cL, 100)} L. pour <1-75>; hint is free.",
+        game_hints: 0,
+        game_undos: 0,
+        game_ease: ease,
+        message: "${verb_word} Tank Rescue L${level.to_str()} (${game_difficulty_word(difficulty)}): ${fixed(tank_cL, 100)} L tank at ${fixed(game_start_tenths(level, model.game_seed), 10)} ppm, tap ${fixed(game_source_tenths(level, model.game_seed), 10)} ppm. GOAL <= ${fixed(game_target_tenths, 10)} ppm in ${moves.to_str()} pours with ${fixed(budget_cL, 100)} L. DANGER waste +${fixed(game_drift_tenths(level), 10)} ppm per non-winning pour. Debt owed: ${model.game_debt.to_str()}.",
     }
 }
 
@@ -405,13 +532,13 @@ apply_game = |model, words| {
     if verb == "play" {
         arg = Commands.arg(words, 1)
         if List.len(words) == 1 {
-            start_level(model, 1, model.game_difficulty, 0, "New run:")
+            start_level(model, 1, model.game_difficulty, 0, "New run:", 0)
         } else if List.len(words) == 2 and arg == "easy" {
-            start_level(model, 1, 0, 0, "New run:")
+            start_level(model, 1, 0, 0, "New run:", 0)
         } else if List.len(words) == 2 and arg == "normal" {
-            start_level(model, 1, 1, 0, "New run:")
+            start_level(model, 1, 1, 0, "New run:", 0)
         } else if List.len(words) == 2 and arg == "hard" {
-            start_level(model, 1, 2, 0, "New run:")
+            start_level(model, 1, 2, 0, "New run:", 0)
         } else {
             { ..model, ok: Bool.False, message: "Use play, play easy, play normal, or play hard." }
         }
@@ -429,7 +556,7 @@ apply_game = |model, words| {
         } else if model.game_level == 0 {
             { ..model, ok: Bool.False, message: "No Tank Rescue run yet. Type play to start level 1." }
         } else {
-            start_level(model, model.game_level, model.game_difficulty, model.game_level_start_score, "Retry:")
+            start_level(model, model.game_level, model.game_difficulty, model.game_level_start_score, "Retry (debt kept):", model.game_ease)
         }
     } else if verb == "next" {
         if List.len(words) != 1 {
@@ -437,11 +564,15 @@ apply_game = |model, words| {
         } else if model.game_level == 0 {
             { ..model, ok: Bool.False, message: "No Tank Rescue run yet. Type play to start level 1." }
         } else if model.game_status == 3 {
-            { ..model, ok: Bool.False, message: "Level lost: type retry to replay it, or play for a new run." }
+            ## Loss does not dead-end: next retries the same level eased
+            ## (+1 move, +20% water per ease, max 3), score rewound to
+            ## the level start, debt kept.
+            ease = RocNum.min_u64(model.game_ease + 1, 3)
+            start_level(model, model.game_level, model.game_difficulty, model.game_level_start_score, "Eased retry (ease ${ease.to_str()}):", ease)
         } else if model.game_status != 2 {
-            { ..model, ok: Bool.False, message: "Win this level first (reach <= ${fixed(game_target_tenths, 10)} ppm), then type next. hint shows the exact pour." }
+            { ..model, ok: Bool.False, message: "Win this level first (reach <= ${fixed(game_target_tenths, 10)} ppm), then type next." }
         } else {
-            start_level(model, model.game_level + 1, model.game_difficulty, model.game_score, "Next level:")
+            start_level(model, model.game_level + 1, model.game_difficulty, model.game_score, "Next level (harder):", 0)
         }
     } else {
         { ..model, ok: Bool.False, message: game_help }
@@ -452,7 +583,7 @@ apply_game = |model, words| {
 game_needed_pct : Model -> U64
 game_needed_pct = |model| {
     cur = model.game_ppm_tenths
-    source = game_source_tenths(model.game_level)
+    source = game_source_tenths(model.game_level, model.game_seed)
     if cur <= game_target_tenths {
         0
     } else {
@@ -467,27 +598,37 @@ game_hint = |model| {
     if model.game_level == 0 {
         { ..model, ok: Bool.False, message: "No Tank Rescue run yet. Type play to start level 1." }
     } else if model.game_status == 2 {
-        { ..model, ok: Bool.True, message: "Already won. Type next for level ${(model.game_level + 1).to_str()}, or retry to beat your score." }
+        { ..model, ok: Bool.True, message: "Already won (grade ${game_grade(model)}). Type next to escalate, or retry to beat your score." }
     } else if model.game_status == 3 {
-        { ..model, ok: Bool.True, message: "Level lost. Type retry: the exact winning pour is hinted once you are playing again." }
+        { ..model, ok: Bool.True, message: "Level lost (grade ${game_grade(model)}). Type next to ease it or retry to replay; hints are sold only while playing." }
+    } else if model.game_hints >= 2 {
+        { ..model, ok: Bool.False, message: "Hint cap reached for this level (2). No debt charged; pour, undo or retry." }
     } else {
+        ## Costed, capped oracle: first hint 25 debt, second 50. Debt
+        ## is paid from future points and survives undo/retry/play/reset.
+        cost = if model.game_hints == 0 { 25 } else { 50 }
+        charged = { ..model, game_hints: model.game_hints + 1, game_debt: model.game_debt + cost }
         needed = game_needed_pct(model)
-        max_pct = model.game_water_left_cL * 100 / game_tank_cL(model.game_level)
+        max_pct = model.game_water_left_cL * 100 / game_tank_cL(model.game_level, model.game_seed)
         msg = if needed > 75 {
-            "Hint: even pour 75 cannot reach ${fixed(game_target_tenths, 10)} ppm in one pour; pour 75 now, then hint again. Moves left: ${model.game_moves_left.to_str()}."
+            "NOTICE: hint bought for ${cost.to_str()} debt (owed ${charged.game_debt.to_str()}). Even pour 75 cannot reach ${fixed(game_target_tenths, 10)} ppm in one pour; pour 75 now. Moves left: ${model.game_moves_left.to_str()}."
         } else if needed > max_pct {
-            "Hint: winning needs pour ${needed.to_str()}, but only ${fixed(model.game_water_left_cL, 100)} L left (max pour ${max_pct.to_str()}). undo refunds the last pour, or retry the level."
+            "NOTICE: hint bought for ${cost.to_str()} debt (owed ${charged.game_debt.to_str()}). Winning needs pour ${needed.to_str()}, but only ${fixed(model.game_water_left_cL, 100)} L left (max pour ${max_pct.to_str()}). undo (debt fee) or retry."
         } else if model.game_moves_left == 1 {
-            "Hint: last move - pour ${needed.to_str()} exactly reaches the target; smaller loses, bigger wastes water bonus."
+            "NOTICE: hint bought for ${cost.to_str()} debt (owed ${charged.game_debt.to_str()}). Last move - pour ${needed.to_str()} exactly reaches the target; smaller loses, bigger wastes water bonus."
         } else {
-            "Hint: pour ${needed.to_str()} reaches <= ${fixed(game_target_tenths, 10)} ppm in one pour. A smaller pour now can still win and may save water."
+            "NOTICE: hint bought for ${cost.to_str()} debt (owed ${charged.game_debt.to_str()}). pour ${needed.to_str()} reaches <= ${fixed(game_target_tenths, 10)} ppm in one pour. A smaller pour now can still win and may save water, but waste adds +${fixed(game_drift_tenths(model.game_level), 10)} ppm."
         }
-        { ..model, ok: Bool.True, message: msg }
+        { ..charged, ok: Bool.True, message: msg }
     }
 }
 
-encode_game_prev : Model -> Str
-encode_game_prev = |model| "${model.game_level.to_str()},${model.game_status.to_str()},${model.game_ppm_tenths.to_str()},${model.game_moves_left.to_str()},${model.game_water_left_cL.to_str()},${model.game_score.to_str()}"
+## The trailing field is how much of the pour's points (plus win bonus,
+## on a winning pour) went to paying down debt instead of score. Undo
+## rewinds score, so it must also reverse that paydown -- otherwise a
+## hint's debt could be farmed away by pouring and undoing the pour.
+encode_game_prev : Model, U64 -> Str
+encode_game_prev = |model, debt_paydown| "${model.game_level.to_str()},${model.game_status.to_str()},${model.game_ppm_tenths.to_str()},${model.game_moves_left.to_str()},${model.game_water_left_cL.to_str()},${model.game_score.to_str()},${debt_paydown.to_str()}"
 
 parse_game_u64 : Str -> Try(U64, [BadNum])
 parse_game_u64 = |text| {
@@ -503,25 +644,36 @@ undo_pour : Model -> Model
 undo_pour = |model| {
     parts = Str.split_on(model.game_prev, ",")
     parsed = List.map(parts, parse_game_u64)
-    if List.len(parts) == 6 and List.all(parsed, |r| match r { Ok(_) => Bool.True, Err(_) => Bool.False }) {
+    if (List.len(parts) == 6 or List.len(parts) == 7) and List.all(parsed, |r| match r { Ok(_) => Bool.True, Err(_) => Bool.False }) {
         level = num_at(parsed, 0)
         status = num_at(parsed, 1)
         ppm = num_at(parsed, 2)
         moves = num_at(parsed, 3)
         water = num_at(parsed, 4)
         score = num_at(parsed, 5)
-        {
-            ..model,
-            mode: Mode.None,
-            ok: Bool.True,
-            game_level: level,
-            game_status: status,
-            game_ppm_tenths: ppm,
-            game_moves_left: moves,
-            game_water_left_cL: water,
-            game_score: score,
-            game_prev: "",
-            message: "Undid last pour: back to ${fixed(ppm, 10)} ppm, score ${score.to_str()}, ${moves.to_str()} moves and ${fixed(water, 100)} L left.",
+        ## Reverse the undone pour's debt paydown (its points are being
+        ## rewound with the score), then add the 15 undo fee. Fees
+        ## charged after the pour stay in model.game_debt untouched.
+        debt_paydown = if List.len(parts) == 7 { num_at(parsed, 6) } else { 0 }
+        debt_after = model.game_debt + debt_paydown + 15
+        if model.game_undos >= 1 {
+            { ..model, ok: Bool.False, message: "Undo cap reached for this level (1). No debt charged." }
+        } else {
+            {
+                ..model,
+                mode: Mode.None,
+                ok: Bool.True,
+                game_level: level,
+                game_status: status,
+                game_ppm_tenths: ppm,
+                game_moves_left: moves,
+                game_water_left_cL: water,
+                game_score: score,
+                game_prev: "",
+                game_undos: model.game_undos + 1,
+                game_debt: debt_after,
+                message: "NOTICE: undid last pour for 15 debt (owed ${debt_after.to_str()}, no refund of hint debt): back to ${fixed(ppm, 10)} ppm, score ${score.to_str()}, ${moves.to_str()} moves and ${fixed(water, 100)} L left.",
+            }
         }
     } else {
         { ..model, ok: Bool.False, message: "Nothing to undo." }
@@ -537,7 +689,7 @@ num_at = |nums, idx| match List.get(nums, idx) {
 apply_pour : Model, List(Str) -> Model
 apply_pour = |model, words| {
     pct = Portions.amount(Commands.arg(words, 1), 0)
-    tank_cL = game_tank_cL(model.game_level)
+    tank_cL = game_tank_cL(model.game_level, model.game_seed)
     if model.game_level == 0 {
         { ..model, ok: Bool.False, message: "No Tank Rescue run yet. Type play to start level 1, then pour <1-75>." }
     } else if model.game_status == 2 {
@@ -545,14 +697,14 @@ apply_pour = |model, words| {
     } else if model.game_status == 3 {
         { ..model, ok: Bool.False, message: "Level lost. Type retry to replay it at score ${model.game_level_start_score.to_str()}, or play for a new run." }
     } else if List.len(words) != 2 or pct == Portions.invalid or pct == 0 or pct > 75 {
-        { ..model, ok: Bool.False, message: "Use pour <1-75>: percent of the tank to change, e.g. pour 25. hint shows the exact pour." }
+        { ..model, ok: Bool.False, message: "Use pour <1-75>: percent of the tank to change, e.g. pour 25. Nothing consumed." }
     } else {
         used_cL = tank_cL * pct / 100
         if used_cL > model.game_water_left_cL {
             max_pct = model.game_water_left_cL * 100 / tank_cL
-            { ..model, ok: Bool.False, message: "Not enough water left: ${fixed(model.game_water_left_cL, 100)} L (max pour ${max_pct.to_str()}). Try pour ${max_pct.to_str()}, hint, or undo to refund the last pour." }
+            { ..model, ok: Bool.False, message: "Not enough water left: ${fixed(model.game_water_left_cL, 100)} L (max pour ${max_pct.to_str()}). Nothing consumed. Try pour ${max_pct.to_str()}, hint (debt), or undo (debt)." }
         } else {
-            source = game_source_tenths(model.game_level)
+            source = game_source_tenths(model.game_level, model.game_seed)
             cur = model.game_ppm_tenths
             next_ppm = source + ((cur - source) * (100 - pct) + 50) / 100
             reduction = cur - next_ppm
@@ -560,39 +712,42 @@ apply_pour = |model, words| {
             points = reduction / 5 * mult
             moves_after = model.game_moves_left - 1
             water_after = model.game_water_left_cL - used_cL
-            score_after = model.game_score + points
+            awarded = award_points(model, points)
+            score_after = awarded.game_score
+            drifted_ppm = if next_ppm <= game_target_tenths { next_ppm } else { next_ppm + game_drift_tenths(model.game_level) }
             base = {
-                ..model,
+                ..awarded,
                 mode: Mode.None,
                 ok: Bool.True,
-                game_ppm_tenths: next_ppm,
+                game_ppm_tenths: drifted_ppm,
                 game_moves_left: moves_after,
                 game_water_left_cL: water_after,
-                game_prev: encode_game_prev(model),
+                game_prev: encode_game_prev(model, model.game_debt - awarded.game_debt),
             }
             if next_ppm <= game_target_tenths {
                 bonus = (100 * model.game_level + moves_after * 10 + water_after / 100) * mult
+                win_awarded = award_points(base, bonus)
                 overshoot = if next_ppm + 50 < game_target_tenths {
                     " Overshot well below target: a smaller pour keeps more water bonus."
                 } else {
                     ""
                 }
+                ## Win bonus pays debt too, so the undo record carries
+                ## the pour's total paydown (points + bonus).
+                won = { ..win_awarded, game_status: 2, game_prev: encode_game_prev(model, model.game_debt - win_awarded.game_debt) }
                 {
-                    ..base,
-                    game_status: 2,
-                    game_score: score_after + bonus,
-                    message: "Won L${model.game_level.to_str()}! Poured ${pct.to_str()}%: ${fixed(cur, 10)} -> ${fixed(next_ppm, 10)} ppm (target ${fixed(game_target_tenths, 10)}). +${points.to_str()} pts, win bonus +${bonus.to_str()}. Score ${(score_after + bonus).to_str()}.${overshoot} Type next for level ${(model.game_level + 1).to_str()}.",
+                    ..won,
+                    message: "Won L${model.game_level.to_str()}! Grade ${game_grade(won)}. Poured ${pct.to_str()}%: ${fixed(cur, 10)} -> ${fixed(next_ppm, 10)} ppm (target ${fixed(game_target_tenths, 10)}). +${points.to_str()} pts, win bonus +${bonus.to_str()} (debt paid first, owed ${won.game_debt.to_str()}). Score ${won.game_score.to_str()}.${overshoot} Type next to escalate to level ${(model.game_level + 1).to_str()}.",
                 }
             } else if moves_after == 0 or water_after < tank_cL / 100 {
+                lost = { ..base, game_status: 3, game_score: score_after }
                 {
-                    ..base,
-                    game_status: 3,
-                    game_score: score_after,
-                    message: "Lost L${model.game_level.to_str()}: poured ${pct.to_str()}% to ${fixed(next_ppm, 10)} ppm, still above ${fixed(game_target_tenths, 10)} ppm with no moves/water left. Score ${score_after.to_str()}. Type retry (score back to ${model.game_level_start_score.to_str()}) - hint gives the exact pour.",
+                    ..lost,
+                    message: "Lost L${model.game_level.to_str()}. Grade ${game_grade(lost)}: poured ${pct.to_str()}% to ${fixed(drifted_ppm, 10)} ppm, still above ${fixed(game_target_tenths, 10)} ppm with no moves/water left. Score ${score_after.to_str()}, debt owed ${lost.game_debt.to_str()}. Type next to ease this level or retry (score back to ${model.game_level_start_score.to_str()}, debt kept).",
                 }
             } else {
                 warning = if moves_after == 1 {
-                    " Last move: hint shows the exact winning pour."
+                    " Last move: a hint (debt) can name the winning pour."
                 } else {
                     ""
                 }
@@ -600,7 +755,7 @@ apply_pour = |model, words| {
                     ..base,
                     game_status: 1,
                     game_score: score_after,
-                    message: "Poured ${pct.to_str()}%: ${fixed(cur, 10)} -> ${fixed(next_ppm, 10)} ppm (target ${fixed(game_target_tenths, 10)}). +${points.to_str()} pts, score ${score_after.to_str()}. Moves ${moves_after.to_str()}, water ${fixed(water_after, 100)} L left.${warning}",
+                    message: "Poured ${pct.to_str()}%: ${fixed(cur, 10)} -> ${fixed(drifted_ppm, 10)} ppm (target ${fixed(game_target_tenths, 10)}, waste included). +${points.to_str()} pts (debt paid first, owed ${base.game_debt.to_str()}), score ${score_after.to_str()}. Moves ${moves_after.to_str()}, water ${fixed(water_after, 100)} L left.${warning}",
                 }
             }
         }
@@ -730,6 +885,11 @@ apply_domain_only = |model, text| {
                 game_score: model.game_score,
                 game_level_start_score: model.game_level_start_score,
                 game_prev: model.game_prev,
+                game_seed: model.game_seed,
+                game_debt: model.game_debt,
+                game_hints: model.game_hints,
+                game_undos: model.game_undos,
+                game_ease: model.game_ease,
             })
         } else {
             Err(BadState)
@@ -1000,15 +1160,18 @@ compare_slots = |model| {
 
 ## Snapshot: legacy single-calculation and ws1 workspace forms are unchanged
 ## when no game run exists (calculator snapshots stay byte-compatible).
-## A game run (or a non-default difficulty) appends one "game1 ..." line;
-## restore strips and validates it, and any malformed part resets to init.
+## A game run (or non-default difficulty/seed/debt) appends one "game2 ..."
+## line; legacy "game1 ..." lines still restore (seed/debt/hints/undos/
+## ease default to 0). Restore validates reachable state, so forged
+## scores, impossible ppm/moves/water, inconsistent undo records and
+## status/ppm contradictions reset to init instead of loading.
 game_snapshot_line : Model -> Str
 game_snapshot_line = |m| {
-    if m.game_level == 0 and m.game_difficulty == 1 and m.game_status == 0 and m.game_score == 0 and m.game_prev == "" {
+    if m.game_level == 0 and m.game_difficulty == 1 and m.game_status == 0 and m.game_score == 0 and m.game_prev == "" and m.game_seed == 0 and m.game_debt == 0 {
         ""
     } else {
         prev = if m.game_prev == "" { "-" } else { m.game_prev }
-        "game1 ${m.game_level.to_str()} ${m.game_difficulty.to_str()} ${m.game_status.to_str()} ${m.game_ppm_tenths.to_str()} ${m.game_moves_left.to_str()} ${m.game_water_left_cL.to_str()} ${m.game_score.to_str()} ${m.game_level_start_score.to_str()} ${prev}"
+        "game2 ${m.game_level.to_str()} ${m.game_difficulty.to_str()} ${m.game_status.to_str()} ${m.game_ppm_tenths.to_str()} ${m.game_moves_left.to_str()} ${m.game_water_left_cL.to_str()} ${m.game_score.to_str()} ${m.game_level_start_score.to_str()} ${prev} ${m.game_seed.to_str()} ${m.game_debt.to_str()} ${m.game_hints.to_str()} ${m.game_undos.to_str()} ${m.game_ease.to_str()}"
     }
 }
 
@@ -1036,7 +1199,7 @@ restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, "\n")
     last = List.last(parts) ?? ""
-    if Str.starts_with(last, "game1 ") {
+    if Str.starts_with(last, "game1 ") or Str.starts_with(last, "game2 ") {
         base_text = Str.join_with(List.sublist(parts, { start: 0, len: List.len(parts) - 1 }), "\n")
         match restore_base(base_text) {
             Ok(base) => match parse_game_line(last) {
@@ -1052,6 +1215,11 @@ restore = |text| {
                     game_score: game.score,
                     game_level_start_score: game.level_start_score,
                     game_prev: game.prev,
+                    game_seed: game.seed,
+                    game_debt: game.debt,
+                    game_hints: game.hints,
+                    game_undos: game.undos,
+                    game_ease: game.ease,
                 }
                     if game.level > 0 {
                         { ..restored, message: "Restored Tank Rescue L${game.level.to_str()} (${game_status_word(game.status)}), score ${game.score.to_str()}. ${game_help}" }
@@ -1085,44 +1253,92 @@ restore_base = |text| {
     }
 }
 
-parse_game_line : Str -> Try({ level : U64, difficulty : U64, status : U64, ppm : U64, moves : U64, water : U64, score : U64, level_start_score : U64, prev : Str }, [BadSnapshot])
+GameSnapshot : { level : U64, difficulty : U64, status : U64, ppm : U64, moves : U64, water : U64, score : U64, level_start_score : U64, prev : Str, seed : U64, debt : U64, hints : U64, undos : U64, ease : U64 }
+
+parse_game_line : Str -> Try(GameSnapshot, [BadSnapshot])
 parse_game_line = |line| {
     words = Str.split_on(line, " ")
-    if List.len(words) != 10 {
+    is_v2 = Commands.arg(words, 0) == "game2"
+    if (is_v2 and List.len(words) != 15) or (!is_v2 and List.len(words) != 10) {
         Err(BadSnapshot)
     } else {
         nums = List.map(List.sublist(words, { start: 1, len: 8 }), parse_game_u64)
+        extra = if is_v2 { List.map(List.sublist(words, { start: 10, len: 5 }), parse_game_u64) } else { [Ok(0), Ok(0), Ok(0), Ok(0), Ok(0)] }
         prev_raw = Commands.arg(words, 9)
-        prev_ok = if prev_raw == "-" {
-            Bool.True
-        } else {
-            prev_parts = Str.split_on(prev_raw, ",")
-            List.len(prev_parts) == 6 and List.all(prev_parts, |part| match parse_game_u64(part) { Ok(_) => Bool.True, Err(_) => Bool.False })
+        game = {
+            level: num_at(nums, 0),
+            difficulty: num_at(nums, 1),
+            status: num_at(nums, 2),
+            ppm: num_at(nums, 3),
+            moves: num_at(nums, 4),
+            water: num_at(nums, 5),
+            score: num_at(nums, 6),
+            level_start_score: num_at(nums, 7),
+            prev: if prev_raw == "-" { "" } else { prev_raw },
+            seed: num_at(extra, 0),
+            debt: num_at(extra, 1),
+            hints: num_at(extra, 2),
+            undos: num_at(extra, 3),
+            ease: num_at(extra, 4),
         }
-        level = num_at(nums, 0)
-        difficulty = num_at(nums, 1)
-        status = num_at(nums, 2)
-        ppm = num_at(nums, 3)
-        moves = num_at(nums, 4)
-        water = num_at(nums, 5)
-        score = num_at(nums, 6)
-        level_start_score = num_at(nums, 7)
-        all_nums_ok = List.all(nums, |r| match r { Ok(_) => Bool.True, Err(_) => Bool.False })
-        if all_nums_ok and prev_ok and level <= 1000 and difficulty <= 2 and status <= 3 and ppm <= 100000 and moves <= 10 and water <= 100000000 and score <= 100000000 and level_start_score <= score {
-            Ok({
-                level,
-                difficulty,
-                status,
-                ppm,
-                moves,
-                water,
-                score,
-                level_start_score,
-                prev: if prev_raw == "-" { "" } else { prev_raw },
-            })
+        all_nums_ok = List.all(List.concat(nums, extra), |r| match r { Ok(_) => Bool.True, Err(_) => Bool.False })
+        if all_nums_ok and game_snapshot_reachable(game) {
+            Ok(game)
         } else {
             Err(BadSnapshot)
         }
+    }
+}
+
+## Reachable-state validation: every field must be producible by play.
+game_snapshot_reachable : GameSnapshot -> Bool
+game_snapshot_reachable = |g| {
+    basics = g.level <= 1000 and g.difficulty <= 2 and g.status <= 3 and g.seed < 1000003 and g.debt <= 100000 and g.hints <= 2 and g.undos <= 1 and g.ease <= 3 and g.level_start_score <= g.score
+    if !basics {
+        Bool.False
+    } else if g.level == 0 {
+        g.status == 0 and g.ppm == 0 and g.moves == 0 and g.water == 0 and g.score == 0 and g.level_start_score == 0 and g.prev == "" and g.hints == 0 and g.undos == 0 and g.ease == 0
+    } else {
+        tank_cL = game_tank_cL(g.level, g.seed)
+        budget = game_budget_eased_cL(g.level, g.difficulty, g.seed, g.ease)
+        moves_total = game_moves_eased(g.difficulty, g.ease)
+        start_ppm = game_start_tenths(g.level, g.seed)
+        source = game_source_tenths(g.level, g.seed)
+        mult = game_score_mult(g.difficulty)
+        max_gain = (start_ppm - source) / 5 * mult + (100 * g.level + moves_total * 10 + budget / 100) * mult + 10
+        ppm_ok = g.ppm >= source and g.ppm <= start_ppm + game_drift_tenths(g.level) * moves_total
+        status_ok = if g.status == 2 {
+            g.ppm <= game_target_tenths
+        } else if g.status == 3 {
+            g.ppm > game_target_tenths and (g.moves == 0 or g.water < tank_cL / 100)
+        } else if g.status == 1 {
+            g.ppm > game_target_tenths and g.moves >= 1 and g.water >= tank_cL / 100
+        } else {
+            Bool.False
+        }
+        prev_ok = if g.prev == "" {
+            Bool.True
+        } else {
+            parts = Str.split_on(g.prev, ",")
+            parsed = List.map(parts, parse_game_u64)
+            if (List.len(parts) == 6 or List.len(parts) == 7) and List.all(parsed, |r| match r { Ok(_) => Bool.True, Err(_) => Bool.False }) {
+                used = if num_at(parsed, 4) > g.water { num_at(parsed, 4) - g.water } else { 0 }
+                ## A pour cannot pay down more debt than the points and
+                ## bonus it could possibly have earned.
+                debt_paydown = if List.len(parts) == 7 { num_at(parsed, 6) } else { 0 }
+                num_at(parsed, 0) == g.level and num_at(parsed, 1) == 1 and
+                    num_at(parsed, 2) >= source and num_at(parsed, 2) <= start_ppm + game_drift_tenths(g.level) * moves_total and
+                    num_at(parsed, 2) > game_target_tenths and
+                    num_at(parsed, 3) == g.moves + 1 and num_at(parsed, 3) <= moves_total and
+                    num_at(parsed, 4) <= budget and used >= tank_cL / 100 and used * 100 <= tank_cL * 75 and
+                    num_at(parsed, 5) >= g.level_start_score and num_at(parsed, 5) <= g.score and
+                    debt_paydown <= max_gain
+            } else {
+                Bool.False
+            }
+        }
+        status_ok and ppm_ok and prev_ok and g.moves <= moves_total and g.water <= budget and
+            g.score - g.level_start_score <= max_gain
     }
 }
 
@@ -1346,22 +1562,24 @@ expect {
     g0.ok and g0.game_level == 1 and g0.game_ppm_tenths == 400 and
         g1.game_status == 2 and g1.game_score == 206 and
         g2.game_level == 2 and g2.game_ppm_tenths == 450 and g2.game_score == 206 and
-        Str.contains(hint.message, "pour 59") and
+        Str.contains(hint.message, "pour 59") and hint.game_debt == 25 and hint.game_hints == 1 and
         g3.game_status == 2 and g3.game_ppm_tenths == 196 and g3.game_score == 528 and
         g4.game_level == 3 and g4.game_status == 1 and g4.game_score == 528
 }
-## 21. Lose by wasting moves, pour/next rejected, retry restores level+score.
+## 21. Lose by wasting moves; pour refused, next eases, retry restores.
 expect {
     g1 = update(update(update(update(init(0), 1, "play"), 1, "pour 10"), 1, "pour 10"), 1, "pour 10")
     blocked_pour = update(g1, 1, "pour 50")
-    blocked_next = update(g1, 1, "next")
+    eased_next = update(g1, 1, "next")
     retried = update(g1, 1, "retry")
     g1.game_status == 3 and g1.game_score == 21 and g1.game_ppm_tenths == 292 and
-        !blocked_pour.ok and !blocked_next.ok and
+        !blocked_pour.ok and Str.starts_with(blocked_pour.message, "ERROR:") and
+        eased_next.ok and eased_next.game_level == 1 and eased_next.game_status == 1 and
+        eased_next.game_ease == 1 and eased_next.game_moves_left == 4 and eased_next.game_score == 0 and
         retried.ok and retried.game_level == 1 and retried.game_status == 1 and
         retried.game_score == 0 and retried.game_moves_left == 3 and retried.game_ppm_tenths == 400
 }
-## 22. Hint is exact on L1; alias pour canonicalises; undo refunds the pour.
+## 22. Hint is exact but debt-costed; alias canonicalises; undo fees debt.
 expect {
     g0 = update(init(0), 1, "play")
     hint = update(g0, 1, "hint")
@@ -1369,10 +1587,11 @@ expect {
     via_canonical = update(g0, 1, "pour 25")
     undone = update(via_alias, 1, "undo")
     undone_again = update(undone, 1, "undo")
-    Str.contains(hint.message, "pour 50") and
+    Str.contains(hint.message, "pour 50") and hint.game_debt == 25 and
         snapshot(via_alias) == snapshot(via_canonical) and
         via_alias.game_ppm_tenths == 300 and via_alias.game_score == 20 and
         undone.ok and undone.game_ppm_tenths == 400 and undone.game_score == 0 and
+        undone.game_debt == 15 and undone.game_undos == 1 and
         undone.game_moves_left == 3 and !undone_again.ok
 }
 ## 23. Invalid pours and over-budget pours fail cleanly, state preserved.
@@ -1381,7 +1600,7 @@ expect {
     bad_zero = update(g0, 1, "pour 0")
     bad_big = update(g0, 1, "pour 76")
     bad_word = update(g0, 1, "pour lots")
-    tight = restore("game1 6 1 1 213 2 5920 500 206 6,1,550,3,17920,206")
+    tight = restore("game1 6 1 1 221 2 5920 271 206 6,1,550,3,17920,206")
     over_budget = update(tight, 1, "pour 50")
     !bad_zero.ok and !bad_big.ok and !bad_word.ok and
         snapshot(bad_zero) == snapshot(g0) and snapshot(bad_big) == snapshot(g0) and
@@ -1394,12 +1613,17 @@ expect {
     g1 = update(update(init(0), 1, "play"), 1, "pour 25")
     snap = snapshot(g1)
     restored = restore(snap)
-    Str.contains(snap, "game1 1 1 1 300 2 6120 20 0 ") and
+    Str.contains(snap, "game2 1 1 1 300 2 6120 20 0 1,1,400,3,7620,0,0 0 0 0 0 0") and
         snapshot(restored) == snap and restored.game_score == 20 and
         restored.game_ppm_tenths == 300 and
         restore("game1 1 9 1 400 3 7620 0 0 -") == init(0) and
         restore("garbage\ngame1 1 1 1 400 3 7620 0 0 -") == init(0) and
-        restore("game1 1 1 1 400") == init(0)
+        restore("game1 1 1 1 400") == init(0) and
+        restore("game1 1 1 1 400 3 7620 0 0 -").game_ppm_tenths == 400 and
+        restore("game2 1 1 2 400 3 7620 9999 0 - 0 0 0 0 0") == init(0) and
+        restore("game2 1 1 1 100 3 7620 0 0 - 0 0 0 0 0") == init(0) and
+        restore("game2 1 1 1 300 2 6120 20 0 1,1,400,2,7620,0 0 0 0 0 0") == init(0) and
+        restore("game2 1 1 1 300 2 6120 20 0 - 0 0 9 0 0") == init(0)
 }
 ## 25. Reset clears the run but preserves chosen difficulty.
 expect {
@@ -1408,18 +1632,22 @@ expect {
     replayed = update(cleared, 1, "play")
     hard.game_moves_left == 2 and cleared.game_level == 0 and
         cleared.game_difficulty == 2 and lines(cleared) == [] and
-        snapshot(cleared) == "game1 0 2 0 0 0 0 0 0 -" and
+        snapshot(cleared) == "game2 0 2 0 0 0 0 0 0 - 0 0 0 0 0" and
         replayed.game_difficulty == 2 and replayed.game_moves_left == 2
 }
-## 26. Button row in text views; live score line when a calculation covers
-## the game; calculator records lines unchanged during a run.
+## 26. State-aware verbatim Buttons; calculator oracle locked mid-round
+## (refusal consumes nothing); records stay calculator-shaped when idle.
 expect {
-    g0 = update(init(0), 1, "play")
+    idle = init(0)
+    g0 = update(idle, 1, "play")
     calc = update(g0, 1, "change 75 40 20")
-    Str.contains(stdio_view(g0), button_row) and has_no_esc_and_fits_78(stdio_view(g0)) and
-        lines(calc) == ["Nitrate reduction: 50%", "Water change: 37.50 L"] and
-        Str.contains(view(calc), button_row) and
-        Str.contains(view(calc), "Tank Rescue L1 score 0")
+    oracle = update(g0, 1, "mix 60 40 20 0")
+    Str.contains(stdio_view(idle), "Buttons: [play] [play easy] [play hard]") and
+        Str.contains(stdio_view(g0), "Buttons: [pour 10] [pour 25] [pour 50] [hint] [retry] [reset]") and
+        has_no_esc_and_fits_78(stdio_view(g0)) and
+        !calc.ok and !oracle.ok and Str.starts_with(calc.message, "ERROR:") and
+        snapshot(calc) == snapshot(g0) and snapshot(oracle) == snapshot(g0) and
+        Str.contains(view(g0), "GOAL:") and Str.contains(view(g0), "DANGER:")
 }
 ## 27. Aliases canonicalise to tape/history keys (wc/start/large).
 expect {
@@ -1437,4 +1665,86 @@ expect {
         !update(init(0), 1, "next").ok and
         !update(init(0), 1, "retry").ok and
         !update(init(0), 1, "play brutal").ok
+}
+## 29. Button-label commands verbatim (brackets/case canonicalised) win
+## to completion with grade S; invalid input is a loud ERROR, no consume.
+expect {
+    g0 = update(init(0), 1, "[play]")
+    bad = update(g0, 1, "[pour lots]")
+    g1 = update(g0, 1, "[POUR 50]")
+    g0.ok and g0.game_status == 1 and !bad.ok and
+        Str.starts_with(bad.message, "ERROR:") and snapshot(bad) == snapshot(g0) and
+        g1.game_status == 2 and g1.game_score == 206 and game_grade(g1) == "S" and
+        Str.contains(g1.message, "Grade S") and
+        Str.contains(stdio_view(g1), "Buttons: [next] [retry] [play] [reset]")
+}
+## 30. Lose to completion via buttons, grade F, next eases (not dead-end),
+## and the eased level is then winnable.
+expect {
+    g0 = update(init(0), 1, "[play]")
+    g1 = update(update(update(g0, 1, "[pour 10]"), 1, "[pour 10]"), 1, "[pour 10]")
+    eased = update(g1, 1, "[next]")
+    won = update(eased, 1, "[pour 50]")
+    g1.game_status == 3 and game_grade(g1) == "F" and
+        Str.contains(stdio_view(g1), "Buttons: [next] [retry] [play] [reset]") and
+        eased.game_status == 1 and eased.game_moves_left == 4 and
+        eased.game_water_left_cL > g0.game_water_left_cL and
+        won.game_status == 2
+}
+## 31. Hint cap + escalating debt; debt survives retry, play and reset,
+## and future points pay it before scoring.
+expect {
+    g0 = update(init(0), 1, "play")
+    h1 = update(g0, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h3 = update(h2, 1, "hint")
+    retried = update(h2, 1, "retry")
+    replayed = update(h2, 1, "play")
+    cleared = update(h2, 1, "reset")
+    won = update(h2, 1, "pour 50")
+    h1.game_debt == 25 and h2.game_debt == 75 and !h3.ok and h3.game_debt == 75 and
+        retried.game_debt == 75 and replayed.game_debt == 75 and cleared.game_debt == 75 and
+        cleared.game_level == 0 and won.game_status == 2 and won.game_debt == 0 and
+        won.game_score == 206 - 75
+}
+## 32. Undo is capped and non-refunding: hint debt stays, fee is added,
+## and a second undo in the level is refused without charge. Arithmetic:
+## hint debt 25; pour 25 earns 20 pts, paying debt down to 5; undo
+## reverses that paydown and adds its 15 fee (25 + 15 = 40, not 20);
+## pouring 25 again earns 20 pts paying debt to 20; the refused second
+## undo consumes nothing, so debt and snapshot stay exactly as poured2.
+expect {
+    g0 = update(init(0), 1, "play")
+    h1 = update(g0, 1, "hint")
+    poured = update(h1, 1, "pour 25")
+    undone = update(poured, 1, "undo")
+    poured2 = update(undone, 1, "pour 25")
+    undone2 = update(poured2, 1, "undo")
+    undone.ok and undone.game_ppm_tenths == 400 and undone.game_score == 0 and
+        undone.game_debt == 40 and undone.game_hints == 1 and
+        poured2.game_debt == 20 and
+        !undone2.ok and undone2.game_debt == 20 and snapshot(undone2) == snapshot(poured2)
+}
+## 33. Seed rotation: seed 0 is the legacy level, other seeds rotate
+## start/tap/tank deterministically and survive snapshot + reset.
+expect {
+    legacy = update(init(0), 1, "play")
+    seeded = update(init(7), 1, "play")
+    seeded2 = update(init(7), 1, "play")
+    restored = restore(snapshot(seeded))
+    cleared = update(seeded, 1, "reset")
+    legacy.game_ppm_tenths == 400 and seeded.game_seed == 7 and
+        seeded.game_ppm_tenths != 400 and snapshot(seeded) == snapshot(seeded2) and
+        snapshot(restored) == snapshot(seeded) and cleared.game_seed == 7 and
+        update(cleared, 1, "play").game_ppm_tenths == seeded.game_ppm_tenths
+}
+## 34. Waste drift punishes dithering past L1; calculator works again
+## once the round is over.
+expect {
+    g0 = update(update(init(0), 1, "play"), 1, "pour 50")
+    l2 = update(g0, 1, "next")
+    small = update(l2, 1, "pour 10")
+    calc_after = update(g0, 1, "change 75 40 20")
+    l2.game_ppm_tenths == 450 and small.game_ppm_tenths == 409 and
+        calc_after.ok and lines(calc_after) == ["Nitrate reduction: 50%", "Water change: 37.50 L"]
 }
