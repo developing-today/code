@@ -36,8 +36,14 @@ fn plain_ext(kind: &str, after: Vec<Hash>) -> ChainExt {
 #[test]
 fn seq_zero_rejects_backlink_and_nonzero_requires_backlink() {
     let key = test_signing_key();
-    let genesis = sign(&key, 0, None, Some(b"genesis-payload"), plain_ext("replay.genesis", vec![]))
-        .expect("seq 0 without backlink must sign cleanly");
+    let genesis = sign(
+        &key,
+        0,
+        None,
+        Some(b"genesis-payload"),
+        plain_ext("replay.genesis", vec![]),
+    )
+    .expect("seq 0 without backlink must sign cleanly");
 
     let seq0_with_backlink = sign(
         &key,

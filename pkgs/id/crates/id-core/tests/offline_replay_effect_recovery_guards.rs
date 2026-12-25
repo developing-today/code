@@ -30,7 +30,9 @@ fn effect_ledger_blocks_double_commit_and_enforces_revoked_grant_refusal() {
 
     let receipt_a = [0xAA; 32];
     let receipt_b = [0xBB; 32];
-    ledger.committed(&id, receipt_a).expect("first commit succeeds");
+    ledger
+        .committed(&id, receipt_a)
+        .expect("first commit succeeds");
     assert_eq!(ledger.committed_count(), 1);
 
     // Same receipt is idempotent; a conflicting second receipt must fail AlreadyCommitted.
@@ -125,7 +127,9 @@ fn channel_state_rejects_version_rollback_wrong_channel_and_unverified_rollback_
 
     // Deliberate rollback to previously verified d1 with compatible checkpoint succeeds at v3.
     let good_rb = ChannelDecision::sign(&key, "stable", 3, d1, Some(cp));
-    state.apply(&good_rb, |dig, chk| *dig == d1 && *chk == cp).expect("valid rollback succeeds");
+    state
+        .apply(&good_rb, |dig, chk| *dig == d1 && *chk == cp)
+        .expect("valid rollback succeeds");
     assert_eq!(state.version(), 3);
     assert_eq!(state.current(), Some(&d1));
 }

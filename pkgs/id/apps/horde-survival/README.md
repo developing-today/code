@@ -13,20 +13,22 @@ Inputs are matched as exact lowercase strings:
 - `w`, `a`, `s`, `d` — set walk direction (starts the beat clock on first input).
 - `x` — stop moving (also starts the beat clock on first input).
 - `1`, `2`, `3` — pick an offered level-up upgrade while paused.
-- `tick` (or host `time.tick` beat) — advance one beat; `ERROR` (no state change) before the first input (`path == ""`) and while an upgrade offer is open.
+- `tick` (or host `time.tick` beat) — advance one beat; `ERROR` (no state change) before the first walk/stop key (hint/pause alone never start the clock) and while an upgrade offer is open.
+- `hint` — priced advice (nearest foe and the heading away from it, or which upgrade to take): +50 score debt per hint, capped at 300, taped as `h`. Debt survives `reset`, `quit`, `next`, and snapshot/restore; at the cap `hint` is an `ERROR` and leaves the `Buttons:` row.
+- `quit` — forfeit a started run: a recorded loss (`GAME OVER - forfeited`), debt kept, no win bonus. Before the first walk/stop key it is an `ERROR`.
 - `p` / `pause` — toggle pause (tape parity); while paused only `p`/`reset`/`help` act.
 - `help` — `NOTICE:` summary, no state change. Uppercase `W/A/S/D/X/P`, arrows, direction words and space also map onto the tape keys.
-- `reset` — restart the current seed (`init(m.seed)`), preserving setup. `next` — only once `phase` is `"won"`/`"lost"`, starts seed+1.
-- Invalid input (unknown command, `1`–`3` with no/short offer, walking/pausing/ticking during an upgrade offer, acting while paused or after the run ends, `next` mid-run, tick before starting) shows `ERROR: …` with zero game-state/path change; valid moves/picks show `NOTICE: …`. The view carries a `GOAL:`/`DANGER:` escalation line (spawn rate, foe kinds), score + S–F grade, `YOU WIN`/`GAME OVER` banners, and a state-aware verbatim `Buttons: [w] [a] [s] [d] [x] [p] [reset] [help]` row (offer: `[1] [2] [3] …`, paused: `[p] …`, terminal: `[next] [reset] [help]`) whose labels are exactly the typed commands.
+- `reset` — restart the current seed at the same difficulty tier with hint debt kept, so it neither farms ease nor sheds debt. `next` — only once `phase` is `"won"`/`"lost"`, starts seed+1 and shifts the tier: a win escalates (+1, cap +3: spawns sooner/larger, zombies/brutes earlier, +250 score per tier), a loss lasting 60+ beats eases (-1, cap -2: spawns later/smaller, kinds later); an early quit changes nothing, so ease cannot be farmed by instant forfeits.
+- Invalid input (unknown command — including typed tape marks `h`/`q`/`+`/`-` — `1`–`3` with no/short offer, walking/pausing/ticking during an upgrade offer, acting while paused or after the run ends, `next` mid-run, tick before starting, `quit` before starting, `hint` at the debt cap) shows `ERROR: …` with zero game-state/path change; valid moves/picks show `NOTICE: …`, hints show `HINT: …`. The view carries `GOAL:`, `DANGER:` (tier, spawn rate, foe kinds) and `SCORE:`/`GRADE:` (with debt and tier) lines, `YOU WIN`/`GAME OVER` banners, and a state-aware verbatim `Buttons:` row whose labels are exactly the typed commands: fresh `[w] [a] [s] [d] [x] [p] [hint] [reset] [help]`, active adds `[quit]`, offer `[1] [2] [3] [hint] [quit] [reset] [help]`, paused `[p] [hint] [quit] [reset] [help]`, terminal `[next] [reset] [help]` (`[hint]` drops out at the debt cap).
 - `records` (`roc-stdio` wrapper only, `stdio/main.roc`) — display `Game.program.records` JSON instead of the arena view.
 
 Using all `max_path = 3000` recorded inputs (beats included) ends an in-progress run as `"lost"` (`"Out of moves."`).
 
 ## Records, Wants, and Snapshots
 
-- **`wants`**: Conditional 250 ms beat subscription via `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)` (`time.tick:250` only while active, unpaused, and not on an upgrade offer).
-- **`records`**: Emits JSON with `seat` (`1`), `humans` (`1`), `cpu` (`false`), `score`/`p1` (`kills * 10 + beat`, plus `500 + hp * 20` on a win), `grade` (S/A/B/C/D/F by score: 5500/4500/3500/2500/1500), `beat`, `hp`, `max_hp`, `level`, `xp`, `kills`, `wand`, `whip`, `garlic`, `magnet`, `offer`, `phase`, `board`, and `app_result` (`app_id: "horde-survival"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`).
-- **`snapshot` / `restore`**: Encodes `HS1<seed+10:2><path>` (`5..=3005` bytes, `seed` `0..=89` stored as `10..=99`, `.` per beat). `restore` replays the input tape and requires exact canonical equality with `snapshot`, falling back to `init(0)` on any invalid save.
+- **`wants`**: Conditional 250 ms beat subscription via `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)` (`time.tick:250` only once a walk/stop key has started the run, unpaused, and not on an upgrade offer).
+- **`records`**: Emits JSON with `seat` (`1`), `humans` (`1`), `cpu` (`false`), `score`/`p1` (`kills * 10 + beat`, plus `500 + hp * 20` on a win and `250` per positive tier, minus hint debt, floored at 0), `grade` (S/A/B/C/D/F by score: 5500/4500/3500/2500/1500), `debt`, `hints`, `tier`, `beat`, `hp`, `max_hp`, `level`, `xp`, `kills`, `wand`, `whip`, `garlic`, `magnet`, `offer`, `phase`, `board`, and `app_result` (`app_id: "horde-survival"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`).
+- **`snapshot` / `restore`**: Encodes `HS1<seed+10:2><path>` (`5..=3005` bytes, `seed` `0..=89` stored as `10..=99`, `.` per beat, `h` per hint, `q` for a forfeit, `+`/`-` tier marks as a same-sign prefix). No new format: a run with no debt and tier 0 — and every legacy save — is byte-identical to before, and legacy saves restore unchanged. `restore` replays the input tape and requires exact canonical equality with `snapshot`, falling back to `init(0)` on any invalid save, so forged marks are bounded (at most `+++`/`--` before the run starts, at most six `h`, `q` only as a real forfeit) or the whole save is rejected.
 
 ## Platforms, Build, and Tests
 
@@ -38,7 +40,7 @@ Declared in `app.toml`:
 
 Build and verification commands (from `pkgs/id/`):
 
-- `roc test apps/horde-survival/game/main.roc` — runs the 24 inline `expect` tests in `game/Game.roc`.
+- `roc test apps/horde-survival/game/main.roc` — runs the 29 inline `expect` tests in `game/Game.roc`.
 - `apps/horde-survival/program/build.sh` — builds the `roc-world` target.
 - `apps/horde-survival/web/build.sh` — builds `web/horde-survival-web.wasm`.
 - `apps/horde-survival/stdio/build.sh` — builds the `roc-stdio` binary.

@@ -7,6 +7,8 @@ import interaction.Shortcut
 import interaction.Filter
 import interaction.Toast
 import interaction.Pagination
+import interaction.ScrollAnchor
+import interaction.StepFlow
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -296,3 +298,7 @@ expect Toast.init(0) == Err(InvalidCapacity)
 
 ## Pagination: one public behaviour each, through the package.
 expect Pagination.new(100, 0, 1) == Err(InvalidPageSize)
+
+## ScrollAnchor, StepFlow: one public behaviour each, through the package.
+expect ScrollAnchor.init(0, 500, 0) == Err(InvalidViewport)
+expect StepFlow.init(0) == Err(EmptyFlow)

@@ -344,10 +344,25 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         // sandboxed Python execution, and fantasy-console display/audio/netplay.
         // A plain audio presentation surface is also external I/O, with no guest
         // call endpoint.
-        b"http.fetch" | b"notify" | b"form.present" | b"form.result" | b"form.cancel"
-        | b"speech.synthesize" | b"client.notify" | b"net.connect" | b"net.send" | b"net.close"
-        | b"http.request" | b"ws.connect" | b"ws.send" | b"ws.close" | b"exec.python"
-        | b"AudioOut" | b"display.framebuffer" | b"audio.tone" | b"audio.beep"
+        b"http.fetch"
+        | b"notify"
+        | b"form.present"
+        | b"form.result"
+        | b"form.cancel"
+        | b"speech.synthesize"
+        | b"client.notify"
+        | b"net.connect"
+        | b"net.send"
+        | b"net.close"
+        | b"http.request"
+        | b"ws.connect"
+        | b"ws.send"
+        | b"ws.close"
+        | b"exec.python"
+        | b"AudioOut"
+        | b"display.framebuffer"
+        | b"audio.tone"
+        | b"audio.beep"
         | b"netplay.rollback" => PurityClass::Impure(ImpurityKind::ExternalIo),
 
         // Direct cross-app or cross-world bridge capabilities.

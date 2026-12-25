@@ -10,7 +10,7 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **WASM bundle:** `web/qr-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 8 inline `expect` checks)
+- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 9 inline `expect` checks)
 
 ## Capabilities & Invariants
 
