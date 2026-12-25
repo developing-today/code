@@ -1,3 +1,8 @@
+//! ABI scope: host-side Rust CLI command (`id graph query-ir`); defines no
+//! C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts live
+//! in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! CLI handler for `id graph query-ir` backed by `id_store::graph_query_ir`.
 //!
 //! Reads a JSON [`GraphQuerySpec`] (`kind: "scan"` or `kind: "join"`) from
