@@ -272,7 +272,10 @@ mod tests {
 
     fn table() -> CeilingTable {
         let mut table = CeilingTable::new();
-        table.set(PlatformTarget::new("gemini", v(1, 0)), ["net.fetch", "kv.read"]);
+        table.set(
+            PlatformTarget::new("gemini", v(1, 0)),
+            ["net.fetch", "kv.read"],
+        );
         table.set(
             PlatformTarget::new("gemini", v(1, 1)),
             ["net.fetch", "kv.read", "kv.write"],
@@ -300,7 +303,10 @@ mod tests {
     #[test]
     fn each_capability_above_a_ceiling_and_each_unknown_target_is_listed() {
         let violations = check_library(
-            &manifest(&["kv.write", "kv.read", "gpu.compute"], &[(1, 0), (1, 1), (2, 0)]),
+            &manifest(
+                &["kv.write", "kv.read", "gpu.compute"],
+                &[(1, 0), (1, 1), (2, 0)],
+            ),
             &table(),
         );
         let text: Vec<String> = violations.iter().map(ToString::to_string).collect();
@@ -374,6 +380,10 @@ mod tests {
             table.ceiling(&target).map(|set| set.contains("clock.read")),
             Some(true)
         );
-        assert!(table.ceiling(&PlatformTarget::new("roc", v(2, 2))).is_none());
+        assert!(
+            table
+                .ceiling(&PlatformTarget::new("roc", v(2, 2)))
+                .is_none()
+        );
     }
 }
