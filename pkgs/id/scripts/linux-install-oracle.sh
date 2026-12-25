@@ -9,7 +9,9 @@
 #         On a machine with Nix: write the runtime closure of the built
 #         `id` package as a tar.gz, a manifest naming the source
 #         revision, the store path, the SHA-256 of bin/id and of the world
-#         module, a copy of that module (world.wasm), and a SHA256SUMS file.
+#         module, the module's BLAKE3 hash (the world's module identity,
+#         which the guest pins with --module-hash), a copy of that module
+#         (world.wasm), and a SHA256SUMS file.
 #
 #   check --manifest FILE [--port PORT] [--timeout SECONDS]
 #         In a clean distribution image with the closure mounted at
@@ -141,6 +143,16 @@ if [ "$mode" = pack ]; then
     printf '%s: no world module at %q\n' "$PROG" "$module" >&2
     exit 1
   }
+  # The world names its module by the BLAKE3 hash of its bytes.
+  if command -v b3sum >/dev/null 2>&1; then
+    module_blake3="$(b3sum --no-names "$module")"
+  else
+    module_blake3="$(nix run nixpkgs#b3sum -- --no-names "$module")"
+  fi
+  [[ $module_blake3 =~ ^[0-9a-f]{64}$ ]] || {
+    printf '%s: could not hash the world module\n' "$PROG" >&2
+    exit 1
+  }
   mkdir -p "$outdir"
   cp "$module" "$outdir/world.wasm"
   mapfile -t closure < <(nix-store -qR "$store_path" | LC_ALL=C sort)
@@ -164,6 +176,7 @@ if [ "$mode" = pack ]; then
     printf 'store_path=%s\n' "$store_path"
     printf 'id_sha256=%s\n' "$id_sha"
     printf 'module_sha256=%s\n' "$(sha256sum "$outdir/world.wasm" | cut -d' ' -f1)"
+    printf 'module_blake3=%s\n' "$module_blake3"
     printf 'closure_paths=%s\n' "${#closure[@]}"
     printf 'closure_bytes=%s\n' "$closure_bytes"
   } >"$outdir/manifest.txt"
@@ -192,12 +205,14 @@ m_rev=""
 m_store=""
 m_sha=""
 m_module_sha=""
+m_module_blake3=""
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
   rev=*) m_rev="${line#rev=}" ;;
   store_path=*) m_store="${line#store_path=}" ;;
   id_sha256=*) m_sha="${line#id_sha256=}" ;;
   module_sha256=*) m_module_sha="${line#module_sha256=}" ;;
+  module_blake3=*) m_module_blake3="${line#module_blake3=}" ;;
   closure_paths=* | closure_bytes=*) ;;
   *)
     printf '%s: unexpected manifest line\n' "$PROG" >&2
@@ -226,6 +241,10 @@ is_store_path "$m_store" || {
 }
 [[ $m_module_sha =~ ^[0-9a-f]{64}$ ]] || {
   verdict FAIL manifest "bad-module-sha"
+  exit 1
+}
+[[ $m_module_blake3 =~ ^[0-9a-f]{64}$ ]] || {
+  verdict FAIL manifest "bad-module-hash"
   exit 1
 }
 
@@ -343,8 +362,8 @@ join_out="$run_dir/join.out"
 : >"$join_out"
 coproc JOIN {
   "$id_bin" world join "$node" --world "$world" \
-    --addr "127.0.0.1:$port" --no-relay --command-mode --json \
-    2>"$join_err"
+    --addr "127.0.0.1:$port" --no-relay --module-hash "$m_module_blake3" \
+    --command-mode --json 2>"$join_err"
 }
 # shellcheck disable=SC2154 # JOIN_PID and JOIN are set by the coproc
 join_pid="$JOIN_PID"

@@ -77,7 +77,7 @@ expect_status 2 "check missing manifest file" check --manifest "$tmp/absent"
 [ ! -e "$TRACE" ] || fail "a rejected call ran nix-store"
 
 manifest() {
-  printf 'rev=%s\nstore_path=%s\nid_sha256=%s\nmodule_sha256=%s\n' "$1" "$2" "$3" "${4:-$sha64}" >"$tmp/m.txt"
+  printf 'rev=%s\nstore_path=%s\nid_sha256=%s\nmodule_sha256=%s\nmodule_blake3=%s\n' "$1" "$2" "$3" "${4:-$sha64}" "${5:-$sha64}" >"$tmp/m.txt"
 }
 manifest "$sha40" "$store" "$sha64"
 printf 'evil=1\n' >>"$tmp/m.txt"
@@ -94,5 +94,8 @@ grep -q 'reason=bad-sha' "$tmp/out" || fail "bad sha names the reason"
 manifest "$sha40" "$store" "$sha64" "nope"
 expect_status 1 "manifest with a bad module sha" check --manifest "$tmp/m.txt"
 grep -q 'reason=bad-module-sha' "$tmp/out" || fail "bad module sha names the reason"
+manifest "$sha40" "$store" "$sha64" "$sha64" "nope"
+expect_status 1 "manifest with a bad module hash" check --manifest "$tmp/m.txt"
+grep -q 'reason=bad-module-hash' "$tmp/out" || fail "bad module hash names the reason"
 
 echo "linux-install-oracle-args-test: ok"
