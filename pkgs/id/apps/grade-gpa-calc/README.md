@@ -30,3 +30,7 @@ Declared in `app.toml` (`id = "grade-gpa-calc"`, `version = "0.1.0"`, `primary_g
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/grade-gpa-calc-web.wasm"`).
 - **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+
+## Challenge campaign
+
+Type `play` for an 8-job arcade campaign: exact needed-final percents and GPA hundredths (3.43 is answered as 343). Three tries per job, three lives, staged `hint`s that shave the award, `undo` for one move, `next` after a win or loss, `quit` to leave. `+`/`-` sets your pick and `answer` commits it (or `answer <n>`, or a bare number); the button row and Panel actions drive the same commands as the text box. The calculator is paused mid-job so a stale result cannot answer it, and using the calculator after a campaign clears it. Campaign state rides in the snapshot after the workspace record; legacy snapshots restore unchanged.
