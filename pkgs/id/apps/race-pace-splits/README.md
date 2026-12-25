@@ -20,10 +20,14 @@ Use `example` to try it, `help` for usage, and `reset` to start over. Each host 
 
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
 
+## Pace Call challenge mode
+
+Type `challenge` to start Pace Call, an arcade pace-guessing game that leaves the calculator (and any current calculation) untouched underneath. Each round asks for a pace — an even pace for a distance and target finish time, the pace needed for the rest of a race after a slow split, or the second-half pace of a negative split — and you answer with `answer <m:ss>` (for example `answer 5:00`), a bare `m:ss`, or plain seconds per kilometre. Answers within the round's tolerance (shown in the panel, tightening from ±5s to ±1s as rounds escalate to longer distances and faster paces) clear the round and score points, with bonuses for spare tries, streaks, and difficulty. You have 3 tries per round and 3 lives; exhausting a round's tries costs a life, and the panel warns `DANGER` on your last life or last try. `hint` costs 30 points and narrows the pace to a ±30s range, then ±10s (two hints per round). Clear 6 rounds to win and earn an S/A/B/C grade; lose all 3 lives and the run ends. After a win or loss, `next` starts a harder run (more rounds, longer distances, tighter tolerance), `challenge` restarts at the first difficulty, and `quit` returns to the calculator. While a run is live the panel shows a `[Challenge] [Hint] [Next] [Quit] [Help]` button row plus the live round, cleared count, lives, score, and streak. Rounds are generated deterministically from a seed in the app state. Snapshots stay backward-compatible: with no run in progress the snapshot is exactly the legacy `pace <time> <km>` form, and a live or finished run only appends an additive `| challenge …` suffix that older snapshots simply lack.
+
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`pkgs/id/apps/race-pace-splits/`).
 
 ```sh
-roc test core/main.roc        # 17 expect checks in core/App.roc
+roc test core/main.roc        # 23 expect checks in core/App.roc
 bash program/build.sh         # builds program/race-pace-splits.wasm
 bash web/build.sh             # builds web/race-pace-splits-web.wasm
 bash stdio/build.sh           # builds stdio/race-pace-splits-stdio
