@@ -152,7 +152,10 @@ fn session_host_is_send_sync_and_preserves_availability_across_spawn() -> Result
             calls: Arc::clone(&calls),
         };
         let host_clone = host.clone();
-        { let __prop_ok = (format!("{host:?}").contains("StubHost")); prop_assert!(__prop_ok); };
+        {
+            let __prop_ok = (format!("{host:?}").contains("StubHost"));
+            prop_assert!(__prop_ok);
+        };
 
         let is_err_case = account.is_empty() && after == u64::MAX;
         let result = rt
