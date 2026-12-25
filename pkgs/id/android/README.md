@@ -236,6 +236,15 @@ the document's text below the list, and More asks for the next page of names. A
 missing or unreadable document shows the host's reason, such as "document not
 found", and the session stays connected.
 
+The "Let this world nudge me" switch, off for every new session, lets the world
+send `client.notify` re-sync hints, the phone's first capability provider
+(#31492, `provider.rs`). While it is on, the bridge offers the provider after
+each join and answers the host's requests the way the native shell does: a hint
+may name a world head and nothing else, at most 30 a minute. An accepted hint
+shows as a notice while the app is open. It never becomes a system
+notification, a background wake or a push, and turning the switch off withdraws
+the offer at once.
+
 The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.
