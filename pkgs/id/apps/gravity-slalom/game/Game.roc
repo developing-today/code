@@ -39,6 +39,8 @@ Model : {
     gate : U64,
     pulses : U64,
     log : List(Pulse),
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -169,6 +171,8 @@ fresh = |seed, aim, power| {
     gate: 0,
     pulses: 3,
     log: [],
+    paused: Bool.False,
+    show_help: Bool.False,
 }
 
 launch : Model -> Model
@@ -268,34 +272,45 @@ update = |model, _player, raw| {
         count = List.len(args)
         aiming = model.phase == "aiming"
         flying = model.phase == "flying"
-        if aiming and count == 1 and (command == "a" or command == "left") {
-            { ..model, aim: (model.aim + 15) % 16 }
+        active = aiming or flying
+        if count == 1 and (command == "help" or command == "?") {
+            { ..model, show_help: !model.show_help }
+        } else if command == "reset" and count == 1 and (!aiming or model.paused) {
+            fresh(model.seed, model.aim, model.power)
+        } else if command == "new" and count == 2 and arg(0) < 1000000 {
+            init(arg(0))
+        } else if active and count == 1 and command == "p" {
+            { ..model, paused: !model.paused }
+        } else if active and count == 1 and command == "pause" {
+            { ..model, paused: Bool.True }
+        } else if active and count == 1 and command == "resume" {
+            { ..model, paused: Bool.False }
+        } else if model.paused {
+            model
+        } else if aiming and count == 1 and (command == "a" or command == "left") {
+            { ..model, aim: (model.aim + 15) % 16, show_help: Bool.False }
         } else if aiming and count == 1 and (command == "d" or command == "right") {
-            { ..model, aim: (model.aim + 1) % 16 }
+            { ..model, aim: (model.aim + 1) % 16, show_help: Bool.False }
         } else if aiming and count == 1 and (command == "w" or command == "up") and model.power < 9 {
-            { ..model, power: model.power + 1 }
+            { ..model, power: model.power + 1, show_help: Bool.False }
         } else if aiming and count == 1 and (command == "s" or command == "down") and model.power > 1 {
-            { ..model, power: model.power - 1 }
+            { ..model, power: model.power - 1, show_help: Bool.False }
         } else if aiming and count == 1 and (command == "launch" or command == "space" or command == "enter" or command == "fire") {
-            launch(model)
+            launch({ ..model, show_help: Bool.False })
         } else if command == "next" and count == 1 and model.phase == "arrived" {
             init(model.seed + 1)
         } else if command == "aim" and count == 2 and aiming and arg(0) < 16 and arg(0) != model.aim {
-            { ..model, aim: arg(0) }
+            { ..model, aim: arg(0), show_help: Bool.False }
         } else if command == "power" and count == 2 and aiming and arg(0) >= 1 and arg(0) <= 9 and arg(0) != model.power {
-            { ..model, power: arg(0) }
+            { ..model, power: arg(0), show_help: Bool.False }
         } else if command == "launch" and count == 1 and aiming {
-            launch(model)
+            launch({ ..model, show_help: Bool.False })
         } else if command == "pulse" and count == 2 and flying and model.pulses > 0 and arg(0) < 8 {
-            fire(model, arg(0))
+            fire({ ..model, show_help: Bool.False }, arg(0))
         } else if command == "tick" and count == 1 and flying {
             step(model)
         } else if command == "tick" and count == 2 and flying and arg(0) >= 1 and arg(0) <= max_ticks {
             advance(model, arg(0))
-        } else if command == "reset" and count == 1 and !aiming {
-            fresh(model.seed, model.aim, model.power)
-        } else if command == "new" and count == 2 and arg(0) < 1000000 {
-            init(arg(0))
         } else {
             model
         }
@@ -317,36 +332,41 @@ heading_toward = |dx, dy, stride| {
 ## the clicked cell and a secondary click launches; in flight a primary
 ## click fires a pulse toward the clicked cell.
 update_event : Model, Str -> Model
-update_event = |model, raw| match RocJson.decode(raw) {
-    Ok(doc) => {
-        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
-            if model.phase == "flying" { step(model) } else { model }
-        } else {
-            tap = Pointer.read(doc)
-            button = tap.button
-            valid = tap.release
-            x = tap.x.to_i64_wrap()
-            y = tap.y.to_i64_wrap()
-            inside = x < field_w and y < field_h
-            if !valid or !inside {
-                model
-            } else if model.phase == "aiming" and button == "primary" {
-                dx = x - start_x
-                dy = start_y - y
-                if dx == 0 and dy == 0 { model } else { { ..model, aim: heading_toward(dx, dy, 1) } }
-            } else if model.phase == "aiming" and button == "secondary" {
-                launch(model)
-            } else if model.phase == "flying" and button == "primary" and model.pulses > 0 {
-                dx = x - cell_of(model.px)
-                dy = cell_of(model.py) - y
-                if dx == 0 and dy == 0 { model } else { fire(model, heading_toward(dx, dy, 2)) }
-            } else {
-                model
+update_event = |model, raw|
+    if model.paused {
+        model
+    } else {
+        match RocJson.decode(raw) {
+            Ok(doc) => {
+                if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+                    if model.phase == "flying" { step(model) } else { model }
+                } else {
+                    tap = Pointer.read(doc)
+                    button = tap.button
+                    valid = tap.release
+                    x = tap.x.to_i64_wrap()
+                    y = tap.y.to_i64_wrap()
+                    inside = x < field_w and y < field_h
+                    if !valid or !inside {
+                        model
+                    } else if model.phase == "aiming" and button == "primary" {
+                        dx = x - start_x
+                        dy = start_y - y
+                        if dx == 0 and dy == 0 { model } else { { ..model, aim: heading_toward(dx, dy, 1), show_help: Bool.False } }
+                    } else if model.phase == "aiming" and button == "secondary" {
+                        launch({ ..model, show_help: Bool.False })
+                    } else if model.phase == "flying" and button == "primary" and model.pulses > 0 {
+                        dx = x - cell_of(model.px)
+                        dy = cell_of(model.py) - y
+                        if dx == 0 and dy == 0 { model } else { fire({ ..model, show_help: Bool.False }, heading_toward(dx, dy, 2)) }
+                    } else {
+                        model
+                    }
+                }
             }
+            Err(_) => model
         }
     }
-    Err(_) => model
-}
 
 ## ---- views -----------------------------------------------------------------------
 
@@ -384,25 +404,29 @@ rows_text = |m| {
 view : Model -> Str
 view = |m| {
     gates = List.len(course_of(m.course).gates)
-    head = "GRAVITY SLALOM seed=${m.seed.to_str()} course ${(m.course + 1).to_str()} - ${m.phase}, tick ${m.t.to_str()}, gates ${m.gate.to_str()}/${gates.to_str()}, pulses ${m.pulses.to_str()}, score ${score(m).to_str()}"
+    paused_note = if m.paused { "  PAUSED" } else { "" }
+    head = "GRAVITY SLALOM seed=${m.seed.to_str()} course ${(m.course + 1).to_str()} - ${m.phase}, tick ${m.t.to_str()}, gates ${m.gate.to_str()}/${gates.to_str()}, pulses ${m.pulses.to_str()}, score ${score(m).to_str()}${paused_note}"
     edge = "+${Str.join_with(List.repeat("-", field_w.to_u64_wrap()), "")}+"
     body = List.map(rows_text(m), |row| "|${row}|")
     aim = "heading ${m.aim.to_str()} (of 16, 0 east, 4 north), power ${m.power.to_str()}"
-    help = if m.phase == "aiming" {
-        "[<][>] aim  [^][v] power  [LAUNCH] space  |  aim <0-15>, power <1-9>, launch, new <seed>"
+    help = if m.paused {
+        "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?"
+    } else if m.phase == "aiming" {
+        "[<][>] aim  [^][v] power  [LAUNCH] space  P pause  ? help  |  aim <0-15>, power <1-9>, launch, new <seed>"
     } else if m.phase == "flying" {
-        "click/tap to pulse toward a cell  |  pulse <0-7> (0 east, 2 north), tick [n], reset"
+        "click/tap to pulse toward a cell  P pause  ? help  |  pulse <0-7> (0 east, 2 north), tick [n], reset"
     } else {
         if m.phase == "arrived" { "ARRIVED in ${m.t.to_str()} ticks — [NEXT] next course, reset to refly, new <seed>" } else { "reset to fly again, new <seed>" }
     }
-    Str.join_with(List.concat(List.concat([head, edge], body), [edge, aim, help]), "\n")
+    extra = if m.show_help { ["Help: A/D or aim <0-15> steers, W/S or power <1-9> sets speed, space/launch flies, click or pulse <0-7> thrusts, P pause, ? help, reset retries."] } else { [] }
+    Str.join_with(List.concat(List.concat([head, edge], body), List.concat([edge, aim, help], extra)), "\n")
 }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "flying" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.phase == "flying" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
 
 int_json : I64 -> RocJson
 int_json = |n| RocJson.Number(n.to_str())
@@ -419,6 +443,7 @@ records = |m| {
             { key: "seed", value: RocJson.Number(m.seed.to_str()) },
             { key: "course", value: RocJson.Number(m.course.to_str()) },
             { key: "phase", value: RocJson.String(m.phase) },
+            { key: "paused", value: RocJson.Bool(m.paused) },
             { key: "tick", value: RocJson.Number(m.t.to_str()) },
             { key: "aim", value: RocJson.Number(m.aim.to_str()) },
             { key: "power", value: RocJson.Number(m.power.to_str()) },
@@ -451,8 +476,8 @@ records = |m| {
 ## A snapshot is the seed, the launch settings, the pulses with their ticks
 ## and the tick reached; restore replays the flight.
 snapshot : Model -> Str
-snapshot = |m| RocJson.encode_or(
-    RocJson.Object([
+snapshot = |m| {
+    base = [
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
         { key: "aim", value: RocJson.Number(m.aim.to_str()) },
@@ -461,9 +486,10 @@ snapshot = |m| RocJson.encode_or(
         { key: "pulses", value: RocJson.Array(List.map(m.log, |p| RocJson.Array([RocJson.Number(p.t.to_str()), RocJson.Number(p.d.to_str())]))) },
         { key: "tick", value: RocJson.Number(m.t.to_str()) },
         { key: "phase", value: RocJson.String(m.phase) },
-    ]),
-    "{}",
-)
+    ]
+    fields = if m.paused { List.append(base, { key: "paused", value: RocJson.Bool(Bool.True) }) } else { base }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
+}
 
 ## Replay pulses in order: fly to each pulse's tick, fire, continue.
 replay : Model, List(Pulse), U64 -> Try(Model, [Bad])
@@ -500,20 +526,25 @@ restore = |text| match RocJson.decode(text) {
             Ok(b) => b
             Err(_) => Bool.False
         }
+        paused_ok = !RocJson.has_key(doc, "paused") or match RocJson.get_bool(doc, "paused") {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+        paused = RocJson.get_bool_or(doc, "paused", Bool.False)
         log = match RocJson.as_array(RocJson.get_or_null(doc, "pulses")) {
             Ok(values) => List.map(values, pair_of)
             Err(_) => []
         }
         t = RocJson.get_number_u64_or(doc, "tick", 0)
         base = fresh(RocJson.get_number_u64_or(doc, "seed", 0), aim, power)
-        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
+        ok = paused_ok and RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and List.len(log) <= 3
         if !ok {
             init(0)
         } else if !launched {
-            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { base } else { init(0) }
+            if t == 0 and List.is_empty(log) and RocJson.get_string_or(doc, "phase", "") == "aiming" { { ..base, paused } } else { init(0) }
         } else {
             match replay(launch(base), log, t) {
-                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") { m } else { init(0) }
+                Ok(m) => if m.t == t and m.phase == RocJson.get_string_or(doc, "phase", "") and (!paused or m.phase == "flying") { { ..m, paused } } else { init(0) }
                 Err(_) => init(0)
             }
         }
@@ -625,4 +656,49 @@ expect {
         and update(init(0), 0, "next") == init(0)
         and Str.contains(view(done), "[NEXT]")
         and Str.contains(view(init(0)), "[LAUNCH]")
+}
+
+# Oracle: pause freezes flying ticks/pulses/clicks and drops time.tick,
+# persists across snapshot/restore with strict bool validation, and help toggles.
+expect {
+    flying = play(init(0), ["aim 2", "power 4", "launch", "tick 5"])
+    paused = update(flying, 0, "pause")
+    resumed = update(paused, 0, "resume")
+    toggled = update(resumed, 0, "P")
+    untoggled = update(toggled, 0, "p")
+    helped = update(paused, 0, "help")
+    closed = update(helped, 0, "?")
+    p_snap = snapshot(paused)
+    bad_num = Str.replace_first(p_snap, "\"paused\":true", "\"paused\":123")
+    bad_str = Str.replace_first(p_snap, "\"paused\":true", "\"paused\":\"true\"")
+    bad_null = Str.replace_first(p_snap, "\"paused\":true", "\"paused\":null")
+    done = flight(0, 2, 4)
+    forged_done = snapshot({ ..done, paused: Bool.True })
+    aim_paused = update(init(0), 0, "p")
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 0, "tick") == paused
+        and update(paused, 0, host_tick) == paused
+        and update(paused, 0, "pulse 0") == paused
+        and update(paused, 0, Pointer.click("primary", 10, 4)) == paused
+        and Str.contains(wants(paused), "[]")
+        and Str.contains(wants(flying), "time.tick:50")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(p_snap) == paused
+        and restore(bad_num) == init(0)
+        and restore(bad_str) == init(0)
+        and restore(bad_null) == init(0)
+        and restore(forged_done) == init(0)
+        and aim_paused.paused and update(aim_paused, 0, "launch") == aim_paused
+        and update(aim_paused, 0, "reset") == init(0)
+        and restore(snapshot(aim_paused)) == aim_paused
+        and update(done, 0, "pause") == done
 }
