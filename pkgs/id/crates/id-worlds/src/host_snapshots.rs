@@ -32,7 +32,7 @@
 //! copies of the same journal. Encryption at rest stays a deployment
 //! property: sets are the P3 format, unchanged.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -173,9 +173,14 @@ pub fn parse_set_name(name: &str) -> Option<(u64, u64)> {
 }
 
 /// The directory holding `world`'s sets under `snapshot_root`.
+///
+/// # Errors
+///
+/// Fails when `world` is not one plain path component (#25201).
 #[must_use]
-pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> PathBuf {
-    snapshot_root.join(world)
+pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> Result<PathBuf> {
+    validate_snapshot_world(world)?;
+    Ok(snapshot_root.join(world))
 }
 
 /// Refuse a world name that is not one plain directory name before it
@@ -183,11 +188,13 @@ pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> PathBuf {
 /// replace the root outright and `..`/separators would escape it, and
 /// the sets listed from there feed `remove_sets` deletion.
 fn validate_snapshot_world(world: &str) -> Result<()> {
-    if world.is_empty()
-        || world == "."
-        || world == ".."
+    let mut components = Path::new(world).components();
+    let is_one_normal_component =
+        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none();
+    if !is_one_normal_component
         || world.contains('/')
         || world.contains('\\')
+        || world.contains('\0')
     {
         bail!("world name {world:?} is not a plain directory name");
     }
@@ -202,8 +209,7 @@ fn validate_snapshot_world(world: &str) -> Result<()> {
 ///
 /// Fails when the directory exists but cannot be listed.
 pub fn list_sets(snapshot_root: &Path, world: &str) -> Result<Vec<SnapshotSet>> {
-    validate_snapshot_world(world)?;
-    let dir = world_snapshot_dir(snapshot_root, world);
+    let dir = world_snapshot_dir(snapshot_root, world)?;
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -448,19 +454,32 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_world_paths_stay_beneath_the_snapshot_root() {
-        // Oracle: Path::starts_with compares path components, so an absolute
-        // or parent-traversal world name must never resolve outside `root`.
+    fn snapshot_world_paths_reject_absolute_and_traversal_names() {
+        // Oracle: the helper rejects names that would replace or traverse
+        // above `root`, while retaining ordinary single-component names.
         let root = tempfile::TempDir::new().unwrap();
         for world in ["/outside", "../outside"] {
-            let path = world_snapshot_dir(root.path(), world);
-            assert!(path.starts_with(root.path()), "{world:?} escaped to {path:?}");
+            assert!(world_snapshot_dir(root.path(), world).is_err(), "{world:?}");
         }
+        #[cfg(windows)]
+        assert!(world_snapshot_dir(root.path(), "C:outside").is_err());
 
         assert_eq!(
-            world_snapshot_dir(root.path(), "alpha"),
+            world_snapshot_dir(root.path(), "alpha").unwrap(),
             root.path().join("alpha")
         );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn accepted_snapshot_world_paths_stay_under_the_root(world in ".*") {
+            // Property oracle: successful PathBuf construction must remain
+            // component-wise beneath the supplied snapshot root.
+            let root = tempfile::TempDir::new().unwrap();
+            if let Ok(path) = world_snapshot_dir(root.path(), &world) {
+                proptest::prop_assert!(path.starts_with(root.path()), "{world:?} escaped to {path:?}");
+            }
+        }
     }
 
     #[test]
@@ -503,7 +522,7 @@ mod tests {
     #[test]
     fn listing_reads_sets_oldest_first_and_ignores_other_files() {
         let root = tempfile::TempDir::new().unwrap();
-        let dir = world_snapshot_dir(root.path(), "alpha");
+        let dir = world_snapshot_dir(root.path(), "alpha").unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(set_file_name(20, 3)), b"abc").unwrap();
         std::fs::write(dir.join(set_file_name(10, 2)), b"ab").unwrap();
