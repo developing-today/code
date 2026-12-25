@@ -87,7 +87,7 @@ Snapshot: `SB1:0:A:K:d,d,d,e,j,j,k` (strictly validated on `restore`; malformed 
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/street-brawler/game/main.roc   # 35 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/street-brawler/game/main.roc   # 40 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 ```
 
