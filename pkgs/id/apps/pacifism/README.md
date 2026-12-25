@@ -3,7 +3,8 @@
 A platform-agnostic Roc Geometry Wars Pacifism / Shepard arcade game built on deterministic fixed-point integer physics.
 No weapons: fly through the center of explosive gates to detonate pursuing chasers and chain your multiplier while avoiding lethal gate posts.
 
-- Deterministic fixed-point simulation logic: `game/Game.roc` (`app.toml` declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`)
+- App manifest (`app.toml`): `id = "pacifism"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pacifism"`, `wasm_bundle = "web/pacifism-web.wasm"`
+- Deterministic fixed-point simulation logic: `game/Game.roc` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`, `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
 - `roc-world` target: `program/main.roc`
 - `roc-web-wasm` target: `web/main.roc` (`web/pacifism-web.wasm`)
 - `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
