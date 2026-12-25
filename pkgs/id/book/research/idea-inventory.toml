@@ -3645,13 +3645,13 @@ issues = [22316]
 [[idea]]
 id = "IDEA-0257"
 title = "Host serve-attach and the `id host` CLI surface"
-statement = "Serve-attach (clients reaching started worlds over the network) and the `id host` CLI surface are follow-up slices of the host state machine."
+statement = "Host-mode serving lets clients attach to existing worlds under the configured wake policy (#15243). The id host CLI provides read-only inspection and sends operator controls through the serving node's local owner-only socket (#15291, #15472); network clients do not use that control socket. The deployed-host VM scenario is checked in, but this inventory entry does not certify a live deployment."
 area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-worlds/src/host.rs:26"]
+status = "partially-landed"
+sources = ["pkgs/id/book/operations/services.md", "pkgs/id/nix/tests/world-host-test.nix"]
 depends_on = "host state machine (landed)"
 unblocks = "operating hosted worlds over the network"
 issues = [22318]
