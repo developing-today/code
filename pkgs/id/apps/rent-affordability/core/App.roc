@@ -80,7 +80,7 @@ Model : {
 
 title = "Rent Affordability"
 app_id = "rent-affordability"
-help = "Enter yearly income in dollars, the rent rule percent, deposit months, fees in dollars and monthly saving in dollars. Try rent 60000 30 1 200 400. Challenge game: challenge, answer <amount> or a bare amount, hint (-30 pts, max 3 per set, unpaid cost becomes debt), next after a win/loss, quit/off, reset keeps your setup. Five rounds, 3 lives; the calculator and workspace are locked mid-round so they cannot answer for you."
+help = "Enter yearly income in dollars, the rent rule percent, deposit months, fees in dollars and monthly saving in dollars. Try rent 60000 30 1 200 400. Challenge game: challenge, answer <amount> or a bare amount, hint (-30 pts, max 3 per set, unpaid cost becomes debt that quit/restart cannot refund), next after a win/loss, quit/off, reset keeps your setup. Five rounds, 3 lives; the calculator and workspace are locked mid-round so they cannot answer for you."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 wants : Model -> Str
@@ -89,21 +89,31 @@ wants = |_model| "{}"
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
-## Declared verbatim, state-aware button row: every label shown works
-## typed exactly (brackets/case included) in the text box and the Quake
-## terminal, because update canonicalises the verb before dispatch.
+## Declared verbatim, state-aware button row: every token shown is an
+## exact command that works typed as-is in the text box, the
+## default-controls deck and the Quake terminal. (Bracketed/capitalised
+## spellings also canonicalise, but are never shown as labels.)
 buttons : Model -> Str
 buttons = |model| if model.ch_phase == Active {
-    if model.ch_hints >= 3 { "Buttons: [Help] [Quit] [Reset]" } else { "Buttons: [Hint] [Help] [Quit] [Reset]" }
+    if model.ch_hints >= 3 { "Buttons: help quit reset" } else { "Buttons: hint help quit reset" }
 } else if model.ch_phase == Idle {
-    "Buttons: [Challenge] [Example] [Help] [Reset]"
+    "Buttons: challenge example help reset"
 } else {
-    "Buttons: [Next] [Challenge] [Help] [Quit] [Reset]"
+    "Buttons: next challenge help quit reset"
 }
 
 panel : Model -> Panel.Data
 panel = |model| {
-    invite = if model.ch_phase == Idle { ["GOAL: type challenge for 5 escalating rent rounds, 3 lives, exact answers."] } else { [] }
+    invite = if model.ch_phase == Idle {
+        tab = if model.ch_debt == 0 and model.ch_hints == 0 {
+            ""
+        } else {
+            " Tab carried in: ${model.ch_hints.to_str()}/3 hints used, ${model.ch_debt.to_str()} debt."
+        }
+        ["GOAL: type challenge for 5 escalating rent rounds, 3 lives, exact answers.${tab}"]
+    } else {
+        []
+    }
     rows = List.concat(lines(model), List.append(invite, buttons(model)))
     { app_id, title, lines: rows, message: model.message, ok: model.ok }
 }
@@ -163,6 +173,32 @@ is_oracle_verb = |verb| List.any(["rent", "example", "preset", "presets", "histo
 is_known_verb : Str -> Bool
 is_known_verb = |verb| List.any(["rent", "challenge", "answer", "hint", "next", "quit", "off", "help", "reset", "example", "preset", "presets", "history", "pin", "compare", "undo", "redo", "export"], |known| known == verb)
 
+## Exact arity/sub-verb forms for the calculator and workspace verbs,
+## checked here rather than trusting dispatch/workspace handling:
+## junk like "undo now", "example please" or "export foo" must be a
+## loud ERROR that executes nothing, in every phase. Challenge verbs
+## check their own arity in challenge_cmd; reset is checked in update.
+well_formed_words : List(Str) -> Bool
+well_formed_words = |words| {
+    verb = Commands.arg(words, 0)
+    sub = Commands.arg(words, 1)
+    if List.any(["help", "example", "presets", "compare", "undo", "redo"], |known| known == verb) {
+        List.len(words) == 1
+    } else if verb == "rent" {
+        List.len(words) == 6
+    } else if verb == "history" {
+        List.len(words) == 1 or (List.len(words) == 2 and sub == "clear")
+    } else if verb == "pin" {
+        List.len(words) == 2 and (sub == "a" or sub == "b")
+    } else if verb == "export" {
+        List.len(words) == 2 and List.any(["csv", "md", "json", "graph"], |known| known == sub)
+    } else if verb == "preset" {
+        List.len(words) == 3 and List.any(["save", "load", "del"], |known| known == sub)
+    } else {
+        Bool.True
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     words = canonical_words(List.keep_if(Str.split_on(raw, " "), |word| !Str.is_empty(word)))
@@ -179,6 +215,8 @@ update = |model, _pid, raw| {
         loud_err(model, "calculator and workspace are locked during a challenge round - answer, hint, quit, or reset. ${ch_prompt(model)}")
     } else if !is_known_verb(verb) and !(model.ch_phase == Active and is_bare_amount(verb)) {
         loud_err(model, "unknown command '${verb}' - use the Buttons row, or type help.")
+    } else if !well_formed_words(words) {
+        loud_err(model, "invalid command '${verb}' with those words - type help for exact forms. No game state changed.")
     } else {
         Commands.dispatch(model, Str.join_with(words, " "), 160, "${help} ${workspace_help}", { reset: init, example, apply })
     }
@@ -453,24 +491,31 @@ lines = |m| match m.mode {
 ## <phase> <hints> <debt> <seed>"), additive over the first-pass
 ## 9-token suffix and the pre-arcade 6-token suffix, both of which
 ## still restore. While idle only a nonzero seed is carried ("seed
-## <n>"), so legacy idle snapshots stay byte-identical. Decoding is
-## consistency-bounded: a forged suffix cannot claim more score than
-## a set can earn (1750 over the banked score, itself at most 1750
-## per completed set), wins that do not match the round/phase, more
-## hints than the cap, or an out-of-range seed -- it is rejected
-## whole, leaving the calculator part restored.
+## <n>"), so legacy idle snapshots stay byte-identical -- unless a
+## hint/debt tab is outstanding (quit/restart never refunds it), in
+## which case the additive form is "seed <n> <hints> <debt>".
+## Decoding is consistency-bounded: a forged suffix cannot claim
+## more net score than the wins so far can have earned, wins that do
+## not match the round/phase, more hints than the cap, or an
+## out-of-range seed -- it is rejected whole, leaving the calculator
+## part restored.
 snapshot : Model -> Str
 snapshot = |m| {
     rent_part = if m.income == 0 { "" } else {
         format_rent_cmd({ income: m.income, pct: m.pct, deposit_months: m.deposit_months, fees: m.fees, saving: m.saving })
     }
     if m.ch_phase == Idle {
-        if m.ch_seed == 0 {
+        seed_part = if m.ch_hints == 0 and m.ch_debt == 0 {
+            if m.ch_seed == 0 { "" } else { "seed ${m.ch_seed.to_str()}" }
+        } else {
+            "seed ${m.ch_seed.to_str()} ${m.ch_hints.to_str()} ${m.ch_debt.to_str()}"
+        }
+        if Str.is_empty(seed_part) {
             rent_part
         } else if Str.is_empty(rent_part) {
-            "seed ${m.ch_seed.to_str()}"
+            seed_part
         } else {
-            "${rent_part} seed ${m.ch_seed.to_str()}"
+            "${rent_part} ${seed_part}"
         }
     } else {
         token = "challenge ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_lives.to_str()} ${m.ch_streak.to_str()} ${m.ch_wins.to_str()} ${m.ch_banked.to_str()} ${ch_phase_token(m.ch_phase)} ${m.ch_hints.to_str()} ${m.ch_debt.to_str()} ${m.ch_seed.to_str()}"
@@ -524,44 +569,71 @@ ch_restored = |model, set_no, round, score, lives, streak, wins, banked, phase, 
     { ..next, message: Commands.arg(challenge_lines(next), 0) }
 }
 
+## Most points the first `wins` rounds can have earned (100 x round
+## plus 25 x streak, streak unbroken): 0, 100, 325, 675, 1150, 1750.
+ch_max_gains : U64 -> U64
+ch_max_gains = |wins| match wins {
+    0 => 0
+    1 => 100
+    2 => 325
+    3 => 675
+    4 => 1150
+    _ => 1750
+}
+
 ## Shared consistency bounds for the 9- and 12-token suffixes. The
 ## 12-token form additionally requires score >= banked (penalties are
 ## paid from earned points or become debt, never from the bank).
+## Net of debt, score over banked cannot exceed what the wins so far
+## can have earned -- a forged "round 5, 4 wins, 1750 pts" is
+## rejected, not bankable. Done (pre-arcade final grade, wins could
+## be any subset of rounds) keeps the plain 1750 cap. Wins below
+## round - 1 are accepted so a pre-arcade restore (earlier rounds
+## lost) round-trips through its own snapshot. Every bound is
+## checked before the arithmetic that relies on it, so forged huge
+## tokens cannot overflow: set_no is capped before 1750 * set_no,
+## banked and debt before they are added to.
 ch_suffix_valid : U64, U64, U64, U64, U64, U64, U64, ChPhase, U64, U64, U64, Bool -> Bool
 ch_suffix_valid = |set_no, round, score, lives, streak, wins, banked, phase, hints, debt, seed, strict| {
     wins_match = if wins > 5 {
         Bool.False
     } else {
         match phase {
-            Active => wins + 1 == round
+            Active => wins < round
             Won => round == 5 and wins == 5
-            Lost => wins + 1 == round
+            Lost => wins < round
             Done => round == 5
             Idle => Bool.False
         }
     }
-    set_no != Portions.invalid and set_no <= 99 and
+    set_no != Portions.invalid and set_no <= 999 and
         banked != Portions.invalid and banked <= 1750 * set_no and
         round >= 1 and round <= 5 and
-        score != Portions.invalid and score <= banked + 1750 and
-        (!strict or score >= banked) and
         lives <= 3 and
         streak != Portions.invalid and streak <= wins and
         wins <= 5 and wins_match and
         hints <= 3 and
-        debt != Portions.invalid and debt <= 9999 and
+        debt != Portions.invalid and debt <= 999999 and
         seed != Portions.invalid and seed <= 999999 and
         phase != Idle and
         (phase != Lost or lives == 0) and
-        (phase == Lost or lives >= 1)
+        (phase == Lost or lives >= 1) and
+        score != Portions.invalid and score <= banked + 1750 and
+        (!strict or score >= banked) and
+        (phase == Done or score <= banked + debt + ch_max_gains(wins))
 }
 
 ch_decode : Model, List(Str) -> Model
 ch_decode = |model, words| {
     if Commands.arg(words, 0) == "seed" {
         seed = parse_count(Commands.arg(words, 1))
-        if List.len(words) == 2 and seed != Portions.invalid and seed <= 999999 {
-            { ..model, ch_seed: seed }
+        hints = if List.len(words) == 4 { parse_count(Commands.arg(words, 2)) } else { 0 }
+        debt = if List.len(words) == 4 { parse_count(Commands.arg(words, 3)) } else { 0 }
+        if (List.len(words) == 2 or List.len(words) == 4) and
+            seed != Portions.invalid and seed <= 999999 and
+            hints <= 3 and
+            debt != Portions.invalid and debt <= 999999 {
+            { ..model, ch_seed: seed, ch_hints: hints, ch_debt: debt }
         } else {
             model
         }
@@ -595,16 +667,20 @@ ch_decode = |model, words| {
         ## Pre-arcade suffix: "challenge <round> <score> <streak> <wins>
         ## <phase>", where w/l meant that round had finished. Resume at
         ## the next round with a fresh 3 lives; d was the final grade.
-        ## A pre-arcade set could earn at most 1750, so more is forged.
+        ## Score cannot exceed what the rounds played so far could
+        ## earn, and wins cannot exceed rounds played, so a forged
+        ## "challenge 5 1750 5 5 a" or "challenge 1 1750 0 0 w" is
+        ## rejected instead of resuming one answer from a banked S.
         round = parse_count(Commands.arg(words, 1))
         score = parse_count(Commands.arg(words, 2))
         streak = parse_count(Commands.arg(words, 3))
         wins = parse_count(Commands.arg(words, 4))
         token = Commands.arg(words, 5)
+        played = if token == "a" and round >= 1 and round <= 5 { round - 1 } else { round }
         valid = round >= 1 and round <= 5 and
-            score != Portions.invalid and score <= 1750 and
+            score != Portions.invalid and score <= ch_max_gains(played) and
             streak != Portions.invalid and streak <= wins and
-            wins <= 5 and
+            wins <= played and
             (token == "a" or token == "w" or token == "l" or token == "d")
         if !valid {
             model
@@ -635,7 +711,8 @@ ch_decode = |model, words| {
 ## Penalties are paid only from points earned above the banked
 ## score; any shortfall becomes debt that future correct answers pay
 ## off first, so a hint or wrong guess at score 0 is never free and
-## retry/reset cannot refund it (hints used and debt survive both).
+## no escape refunds it: hints used and debt survive retry, reset,
+## a fresh challenge, and quit-then-challenge alike.
 ## next after a win banks the score into a harder set; next after a
 ## loss, reset, a fresh challenge, and quit all advance the seed
 ## variant, so revealed/memorised answers never replay. The
@@ -657,17 +734,21 @@ ch_spec = |set_no, round, seed| {
     ## Harder sets lift income, the rent-rule percent, fees and saving;
     ## the lift caps at internal set 4, as in sale-price. The seed
     ## variant lifts income/fees/saving further so each seed (and each
-    ## retry, which advances it) deals different numbers.
+    ## retry, which advances it) deals different numbers, and a slower
+    ## cycle lift (one step per 8 seeds) means the board does not
+    ## repeat after 8 quits/resets -- the combined period is 512
+    ## advances. Seeds 0-7 deal exactly the boards they always did.
     lift = if set_no > 4 { 4 } else { set_no }
     variant = seed % 8
+    cycle = (seed / 8) % 64
     {
         kind: base.kind,
         params: {
-            income: base.params.income + lift * 360000 + variant * 600000,
+            income: base.params.income + lift * 360000 + variant * 600000 + cycle * 120000,
             pct: base.params.pct + lift,
             deposit_months: base.params.deposit_months,
-            fees: base.params.fees + lift * 2500 + variant * 500,
-            saving: base.params.saving + lift * 5000 + variant * 1000,
+            fees: base.params.fees + lift * 2500 + variant * 500 + cycle * 100,
+            saving: base.params.saving + lift * 5000 + variant * 1000 + cycle * 100,
         },
     }
 }
@@ -740,7 +821,7 @@ ch_charge = |model, cost| {
 ch_grade : Model -> Str
 ch_grade = |model| {
     earned = RocNum.sub_floor(model.ch_score, model.ch_banked + model.ch_debt)
-    if earned >= 1650 and model.ch_lives == 3 { "S" } else if earned >= 1300 { "A" } else if earned >= 1000 { "B" } else if earned >= 600 { "C" } else { "D" }
+    if earned >= 1650 and model.ch_lives == 3 { "S" } else if earned >= 1300 { "A" } else if earned >= 1000 { "B" } else if earned >= 600 { "C" } else if earned >= 300 { "D" } else { "F" }
 }
 
 ch_prompt : Model -> Str
@@ -799,26 +880,33 @@ ch_start_set = |model, set_no, banked, seed, hints, debt| {
     { ..next, message: "Challenge started! ${ch_prompt(next)}" }
 }
 
-## Quit clears the game but advances the seed variant, so the next
-## challenge never replays numbers already seen. Calculator setup and
-## workspace are untouched.
+## Quit clears the game but advances the seed, so the next challenge
+## never replays numbers already seen, and it does NOT refund the
+## hint/debt tab: hints used and debt carry into the next set (and
+## ride the idle snapshot), so quitting cannot make hints or wrong
+## guesses free. Calculator setup and workspace are untouched.
 ch_quit : Model -> Model
 ch_quit = |model| {
-    ..model,
-    ch_set: 0,
-    ch_round: 0,
-    ch_score: 0,
-    ch_lives: 0,
-    ch_streak: 0,
-    ch_wins: 0,
-    ch_banked: 0,
-    ch_hints: 0,
-    ch_debt: 0,
-    ch_seed: (model.ch_seed + 1) % 1000000,
-    ch_phase: Idle,
-    mode: Calc,
-    ok: Bool.True,
-    message: "Challenge off. Type challenge to play again with new numbers.",
+    tab = if model.ch_debt == 0 and model.ch_hints == 0 {
+        ""
+    } else {
+        " Hint/debt tab kept: ${model.ch_hints.to_str()}/3 hints used, ${model.ch_debt.to_str()} debt."
+    }
+    {
+        ..model,
+        ch_set: 0,
+        ch_round: 0,
+        ch_score: 0,
+        ch_lives: 0,
+        ch_streak: 0,
+        ch_wins: 0,
+        ch_banked: 0,
+        ch_seed: (model.ch_seed + 1) % 1000000,
+        ch_phase: Idle,
+        mode: Calc,
+        ok: Bool.True,
+        message: "Challenge off. Type challenge to play again with new numbers.${tab}",
+    }
 }
 
 ## Reset preserves the calculator setup, workspace, banked score,
@@ -838,10 +926,14 @@ challenge_cmd = |model, words| {
     verb = Commands.arg(words, 0)
     if verb == "challenge" {
         if List.len(words) == 1 {
+            ## A fresh set is dealt, but the hint/debt tab is never
+            ## refunded by restarting (or by quit-then-challenge):
+            ## it carries in until correct answers pay the debt and
+            ## a won set's next refreshes the hint allowance.
             if model.ch_phase == Idle {
-                ch_start_set(model, 0, 0, model.ch_seed, 0, 0)
+                ch_start_set(model, 0, 0, model.ch_seed, model.ch_hints, model.ch_debt)
             } else {
-                ch_start_set(model, 0, 0, model.ch_seed + 1, 0, 0)
+                ch_start_set(model, 0, 0, model.ch_seed + 1, model.ch_hints, model.ch_debt)
             }
         } else if List.len(words) == 2 and (Commands.arg(words, 1) == "off" or Commands.arg(words, 1) == "quit") {
             ch_quit(model)
@@ -875,7 +967,11 @@ ch_next = |model, words| if List.len(words) != 1 {
             { ..started, message: "Retrying this set with new numbers; score reset to banked ${model.ch_banked.to_str()}, debt and hints used kept. ${ch_prompt(started)}" }
         }
         _ => {
-            started = ch_start_set(model, model.ch_set + 1, model.ch_score, model.ch_seed, 0, model.ch_debt)
+            ## Set lift caps at internal set 4, so from there the seed
+            ## advances instead -- later sets keep dealing new numbers
+            ## rather than replaying one memorised board for +1750.
+            next_seed = if model.ch_set >= 4 { model.ch_seed + 1 } else { model.ch_seed }
+            started = ch_start_set(model, model.ch_set + 1, model.ch_score, next_seed, 0, model.ch_debt)
             set_no = model.ch_set + 2
             { ..started, message: "Escalating! Harder set ${set_no.to_str()} (score banked). ${ch_prompt(started)}" }
         }
@@ -1090,8 +1186,8 @@ expect {
 expect {
     m = update(init(0), 1, "challenge")
     m.ok and m.ch_round == 1 and m.ch_lives == 3 and m.ch_phase == Active and
-        Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help] [Reset]") and
-        Str.contains(view(m), "Buttons: [Hint] [Help] [Quit] [Reset]") and
+        Str.contains(view(init(0)), "Buttons: challenge example help reset") and
+        Str.contains(view(m), "Buttons: hint help quit reset") and
         Str.contains(view(init(0)), "GOAL: type challenge for 5 escalating rent rounds") and
         List.any(lines(m), |l| Str.contains(l, "Challenge round 1/5 | Score: 0 | Lives: 3")) and
         List.any(lines(m), |l| Str.contains(l, "Round 1: $48000/yr, 30% rule. Answer the monthly rent ceiling.")) and
@@ -1201,9 +1297,9 @@ expect {
     w2.ch_lives == 1 and Str.contains(w2.message, "DANGER: 1 life left!") and
         lost.ch_phase == Lost and lost.ch_lives == 0 and lost.ch_score == 0 and
         lost.ch_wins == 0 and
-        Str.contains(lost.message, "=== CHALLENGE LOST === Grade D") and
+        Str.contains(lost.message, "=== CHALLENGE LOST === Grade F") and
         Str.contains(lost.message, "Correct was $1200.00") and
-        List.any(lines(lost), |l| Str.contains(l, "=== CHALLENGE LOST === Grade D")) and
+        List.any(lines(lost), |l| Str.contains(l, "=== CHALLENGE LOST === Grade F")) and
         retried.ch_phase == Active and retried.ch_round == 1 and
         retried.ch_lives == 3 and retried.ch_score == 0 and retried.ch_set == 0 and
         retried.ch_seed == 1 and retried.ch_debt == 150 and
@@ -1282,8 +1378,9 @@ expect {
         restore("challenge 0 9 0 3 0 0 0 a").ch_phase == Idle
 }
 
-## Second-pass oracle: every declared Buttons label works typed
-## verbatim (brackets/case included), and the row is state-aware.
+## Second-pass oracle: bracketed/capitalised spellings still work
+## typed verbatim, and the Buttons row is state-aware (exact tokens
+## since the third pass).
 expect {
     idle = init(0)
     started = update(idle, 1, "[Challenge]")
@@ -1298,7 +1395,7 @@ expect {
         reset.income == 6000000 and reset.ch_phase == Idle and
         update(idle, 1, "CHALLENGE").ch_phase == Active and
         update(started, 1, "HINT").ch_hints == 1 and
-        Str.contains(view(quit), "Buttons: [Challenge] [Example] [Help] [Reset]")
+        Str.contains(view(quit), "Buttons: challenge example help reset")
 }
 
 ## Second-pass oracle: invalid input and extra words are loud ERRORs
@@ -1355,7 +1452,7 @@ expect {
     h3.ch_hints == 3 and h3.ch_debt == 90 and h3.ch_score == 0 and
         !h4.ok and h4.ch_hints == 3 and h4.ch_debt == 90 and
         Str.contains(h4.message, "ERROR: hint limit reached") and
-        !Str.contains(view(h3), "[Hint]") and
+        !Str.contains(view(h3), "Buttons: hint") and
         paid.ch_round == 2 and paid.ch_score == 10 and paid.ch_debt == 0 and
         reset.ch_phase == Active and reset.ch_round == 1 and
         reset.ch_seed == 1 and reset.ch_hints == 1 and reset.ch_debt == 30 and
@@ -1435,5 +1532,97 @@ expect {
         update(retry, 1, "answer 1200").ch_lives == 2 and
         r5.ch_phase == Won and r5.ch_score == 1600 and r5.ch_debt == 0 and
         Str.contains(r5.message, "=== CHALLENGE WON === Grade A") and
-        Str.contains(view(r5), "Buttons: [Next] [Challenge] [Help] [Quit] [Reset]")
+        Str.contains(view(r5), "Buttons: next challenge help quit reset")
+}
+
+## Third-pass oracle: quit and a fresh challenge do not refund the
+## hint/debt tab. The tab rides the idle snapshot, is shown in the
+## idle GOAL line, and the carried-in set can still be played to a
+## win, with the debt paid from the first correct answer.
+expect {
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    quit = update(hinted, 1, "quit")
+    restored = restore(snapshot(quit))
+    restarted = update(hinted, 1, "challenge")
+    back = update(quit, 1, "challenge")
+    w1 = update(back, 1, "answer 1350")
+    w2 = update(w1, 1, "answer 3555")
+    w3 = update(w2, 1, "answer 8")
+    w4 = update(w3, 1, "answer 5225")
+    w5 = update(w4, 1, "answer 10984.99")
+    hinted.ch_debt == 30 and hinted.ch_hints == 1 and
+        quit.ch_phase == Idle and quit.ch_debt == 30 and quit.ch_hints == 1 and
+        snapshot(quit) == "seed 1 1 30" and
+        restored.ch_debt == 30 and restored.ch_hints == 1 and restored.ch_seed == 1 and
+        Str.contains(view(quit), "Tab carried in: 1/3 hints used, 30 debt") and
+        restarted.ch_phase == Active and restarted.ch_debt == 30 and
+        restarted.ch_hints == 1 and restarted.ch_seed == 1 and
+        back.ch_phase == Active and back.ch_debt == 30 and back.ch_hints == 1 and
+        w1.ch_score == 70 and w1.ch_debt == 0 and
+        w5.ch_phase == Won and w5.ch_wins == 5 and w5.ch_score == 1720 and
+        Str.contains(w5.message, "=== CHALLENGE WON === Grade S")
+}
+
+## Third-pass oracle: the carried tab also survives into a set played
+## to a loss (grade F), and the loss adds its own debt on top.
+expect {
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    back = update(update(hinted, 1, "quit"), 1, "challenge")
+    lost = update(update(update(back, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    lost.ch_phase == Lost and lost.ch_lives == 0 and lost.ch_score == 0 and
+        lost.ch_hints == 1 and lost.ch_debt == 180 and
+        Str.contains(lost.message, "=== CHALLENGE LOST === Grade F") and
+        Str.contains(view(lost), "Buttons: next challenge help quit reset")
+}
+
+## Third-pass oracle: the board does not repeat after 8 seed advances
+## (seed 8 deals a cycle-lifted board, not the seed-0 board), and
+## escalation past the set-lift cap advances the seed so set 6 is not
+## a replay of set 5.
+expect {
+    cycled = update(init(8), 1, "challenge")
+    won4 = restore("challenge 4 5 7000 3 5 5 5250 w 0 0 0")
+    set6 = update(won4, 1, "next")
+    List.any(lines(cycled), |l| Str.contains(l, "Round 1: $49200/yr, 30% rule.")) and
+        update(cycled, 1, "answer 1200").ch_lives == 2 and
+        update(cycled, 1, "answer 1230").ch_round == 2 and
+        won4.ch_phase == Won and
+        set6.ch_set == 5 and set6.ch_seed == 1 and set6.ch_banked == 7000 and
+        set6.ch_phase == Active and
+        List.any(lines(set6), |l| Str.contains(l, "Round 1: $68400/yr, 34% rule.")) and
+        update(set6, 1, "answer 1938").ch_round == 2
+}
+
+## Third-pass oracle: forged snapshots cannot claim more net score
+## than the wins so far can earn (12-token and pre-arcade forms),
+## while a pre-arcade restore with earlier rounds lost round-trips
+## through its own snapshot.
+expect {
+    restore("challenge 0 5 1750 3 4 4 0 a 0 0 0").ch_phase == Idle and
+        restore("challenge 0 5 1150 3 4 4 0 a 0 0 0").ch_phase == Active and
+        restore("challenge 5 1750 5 5 a").ch_phase == Idle and
+        restore("challenge 1 1750 0 0 w").ch_phase == Idle and
+        restore("challenge 0 1 0 3 0 0 0 a 0 0 0").ch_phase == Active and
+        restore(snapshot(restore("challenge 3 100 0 1 a"))).ch_phase == Active and
+        restore(snapshot(restore("challenge 3 100 0 1 a"))).ch_wins == 1 and
+        restore("seed 1 4 30").ch_hints == 0 and
+        restore("seed 1 1 30").ch_debt == 30
+}
+
+## Third-pass oracle: junk arity/sub-verb forms of calculator and
+## workspace verbs are loud ERRORs that execute nothing, idle or
+## mid-round, leaving the snapshot byte-identical.
+expect {
+    m = update(example(init(0)), 1, "preset save base")
+    bad = ["help now", "example now", "presets now", "compare now", "undo now", "redo now", "history foo", "history clear now", "pin c", "pin a now", "export foo", "export csv now", "preset save", "preset foo bar", "preset save a b", "rent 1 2 3"]
+    active = update(m, 1, "challenge")
+    List.all(bad, |cmd| {
+        next = update(m, 1, cmd)
+        !next.ok and Str.starts_with(next.message, "ERROR:") and
+            snapshot(next) == snapshot(m) and next.income == m.income and
+            List.len(Workspace.list_presets(next.workspace)) == 1
+    }) and
+        !update(active, 1, "undo now").ok and
+        snapshot(update(active, 1, "undo now")) == snapshot(active) and
+        update(active, 1, "undo now").ch_lives == 3
 }
