@@ -7,7 +7,13 @@ seven tans; slide, turn and flip the pieces until they fill it.
 ## Controls
 
 The pieces are `L1` and `L2` (large triangles), `M` (medium triangle), `S1` and
-`S2` (small triangles), `Q` (square) and `P` (parallelogram).
+`S2` (small triangles), `Q` (square) and `P` (parallelogram). The view's
+`Buttons:` rows list the exact commands valid in the current state, verbatim:
+while playing, the first row focuses another piece (a bare piece name) and
+lists only the controls that would do something, and the second row is every
+one-step move, turn and flip of the focused piece that stays on the board, so
+a puzzle is playable button-only. Solved and failed puzzles offer only
+`[new]` and `[reset]`.
 
 - `L1 w 3` moves a piece three units west. The directions are `e`, `ne`, `n`,
   `nw`, `w`, `sw`, `s` and `se` (or `right`, `up`, `left`, `down`), and the
@@ -17,15 +23,30 @@ The pieces are `L1` and `L2` (large triangles), `M` (medium triangle), `S1` and
   clockwise.
 - `P flip` flips a piece over.
 - `hint` puts the first piece that is out of place where the outline has it.
-- `new` deals the next puzzle; `reset` returns to the seed's first puzzle.
+  Hints are capped at three per puzzle and cost escalating debt
+  (50/100/200); undoing a hinted piece refunds neither the hint nor the debt.
+- `undo` restores the previous placement for debt +15.
+- `new` deals the next puzzle: after a solve it raises the level (a more
+  scrambled silhouette and a smaller move budget, 36 down to 22), after a
+  loss it eases a level, and skipping a live puzzle holds the level and
+  charges debt +60. `reset` restarts the same puzzle at the same level for
+  debt (cheap after a loss, dear after a solve).
 
-A move that would push any corner off the 20 by 11 board is refused. The puzzle
-is solved when every piece lies wholly inside the outline and no two pieces
-overlap, so any arrangement that fills the outline counts, not only the one the
-generator used. A solved puzzle takes only `new` and `reset`.
+A move that would push any corner off the 20 by 11 board, an unknown command,
+and any command that does not apply in the current state are refused with a
+loud `ERROR:` notice and zero state change. The puzzle is solved when every
+piece lies wholly inside the outline and no two pieces overlap, so any
+arrangement that fills the outline counts, not only the one the generator
+used. Running out of moves loses the puzzle (grade F); solving grades S-F by
+moves, hints and debt. Debt survives undo, reset, skipping and losing, is
+subtracted from the score at all times, and is only paid down a little by
+solving, so no shortcut can be farmed for score or grade.
 
 The board is drawn with one character per quarter unit across and half a unit
 down: each piece has its own letter and the uncovered outline shows as dots.
+The view shows level, budget, hints, debt, grade, a `GOAL:` line and a
+`DANGER:` line, but never the seed or puzzle number, either of which would
+regenerate the silhouette and leak the solution.
 
 ## Exact geometry
 
@@ -37,20 +58,26 @@ those pairs with integer arithmetic, so every host agrees exactly.
 ## Generation
 
 Each puzzle number seeds a xorshift generator. Starting from the classic
-square, it moves a random piece eight times to a random spot that keeps the
+square, it moves a random piece 7 + level times (eight at level 1) to a
+random spot that keeps the
 figure connected along whole edges, free of overlaps and within six units
 across, then turns and flips the whole figure and sets it near the board's
 corner. The pieces start in a tray to the right of the outline.
 
 ## State and records
 
-`records()` reports the puzzle number, every piece's turn, flip and position,
-how many pieces are inside the outline, how many pairs overlap, the moves and
-hints used, whether it is solved, the board text and a hash.
+`records()` reports the level, debt, grade, score, budget, focus, every
+piece's own turn, flip and position, how many pieces are inside the outline,
+how many pairs overlap, the moves and hints used, whether it is solved or
+failed, the board text and a hash. It deliberately carries no seed, puzzle
+number or target poses: any of those would leak the solution.
 
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+A snapshot holds the seed, every accepted command (including focus, undo and
+reset, so level and debt replay exactly) and the hash. Restoring replays the
+commands and refuses the snapshot when the replay hash does not match, when
+the text is oversized, or when the replayed state is outside the game's
+invariants. The hash formula and level-1 silhouettes are the legacy ones, so
+a state reached by legacy commands alone still snapshots byte-identically.
 
 ## Build and test
 
@@ -71,11 +98,11 @@ build with an independent JavaScript port after every command.
 
 ## Manifest & Platform Summary (`app.toml`)
 
-- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0`
+- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0` (`primary_genre = "indie"`, `genres = ["indie", "strategy"]`)
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/tangram"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/tangram-web.wasm`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
-- **Inline tests:** `game/Game.roc` contains 15 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
+- **Inline tests:** `game/Game.roc` contains 24 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
