@@ -241,11 +241,11 @@ export function createChip8Console({
         reason: `Unknown CHIP-8 profile '${String(profileId)}'`,
       };
     }
-    // Save and pause cleanly before changing profile selection.
-    const saveRes = insertedCart ? saveCurrent() : { ok: true, skipped: true };
+    // Pause and save cleanly before changing profile selection.
     if (insertedCart) {
       vm.pause();
     }
+    const saveRes = insertedCart ? saveCurrent() : { ok: true, skipped: true };
     activeProfileId = profile.id;
     filterState = { ...filterState, profileId: profile.id };
     if (!profile.supported) {
@@ -348,11 +348,11 @@ export function createChip8Console({
       return val;
     }
 
-    // Checkpoint previous cart under its own isolated key before swapping.
-    const saveRes = insertedCart ? saveCurrent() : { ok: true, skipped: true };
+    // Pause and checkpoint previous cart under its own isolated key before swapping.
     if (insertedCart) {
       vm.pause();
     }
+    const saveRes = insertedCart ? saveCurrent() : { ok: true, skipped: true };
 
     const loadRes = vm.load(romBytes, {
       cartId: entry.cartridgeId,
@@ -506,8 +506,8 @@ export function createChip8Console({
   }
 
   function eject() {
-    const saveRes = insertedCart ? saveCurrent() : { ok: true, skipped: true };
     vm.pause();
+    const saveRes = insertedCart ? saveCurrent() : { ok: true, skipped: true };
     vm.eject();
     insertedCart = null;
     lastError = null;

@@ -21,6 +21,14 @@ export const CHIP8_MAX_STEP_BURST = 10000;
 export const CHIP8_MAX_TICK_BURST = 600;
 export const CHIP8_SAVE_STATE_VERSION = 2;
 
+const SNAPSHOT_REFUSAL_ERRORS = new Set([
+  "unsupported_profile",
+  "invalid_rom_hex",
+  "rom_too_large",
+  "invalid_snapshot",
+  "unsupported_snapshot_version",
+]);
+
 export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: CHIP8_SYSTEM_ID,
   profileId: CHIP8_PROFILE_ID,
@@ -70,6 +78,45 @@ function clampInt(val, min, max, fallback) {
   if (n < min) return min;
   if (n > max) return max;
   return n;
+}
+
+function clampTickrate(val) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return CHIP8_DEFAULT_TICKRATE;
+  const n = Math.trunc(val);
+  if (n <= 0) return CHIP8_DEFAULT_TICKRATE;
+  if (n > CHIP8_MAX_TICKRATE) return CHIP8_MAX_TICKRATE;
+  return n;
+}
+
+function decodeRomHex(text) {
+  if (typeof text !== "string") {
+    return {
+      ok: false,
+      code: "invalid_rom_hex",
+      reason: "Snapshot cart_rom must be a hex string",
+    };
+  }
+  const cleaned = text.replace(/[ \t\n\r]+/g, "");
+  if (cleaned.length === 0 || cleaned.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(cleaned)) {
+    return {
+      ok: false,
+      code: "invalid_rom_hex",
+      reason: "Snapshot cart_rom is not valid even-length hex",
+    };
+  }
+  const byteLen = cleaned.length / 2;
+  if (byteLen > CHIP8_MAX_ROM_BYTES) {
+    return {
+      ok: false,
+      code: "rom_too_large",
+      reason: `Snapshot cart_rom is ${byteLen} bytes; max base size is ${CHIP8_MAX_ROM_BYTES} bytes`,
+    };
+  }
+  const bytes = new Uint8Array(byteLen);
+  for (let i = 0; i < byteLen; i += 1) {
+    bytes[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+  }
+  return { ok: true, bytes };
 }
 
 function parseJsonObject(raw) {
@@ -218,12 +265,7 @@ export function createChip8Adapter({
       typeof opts?.cartId === "string" && opts.cartId.trim()
         ? opts.cartId.trim()
         : `${CHIP8_SYSTEM_ID}/custom`;
-    const tickrate = clampInt(
-      opts?.tickrate,
-      1,
-      CHIP8_MAX_TICKRATE,
-      CHIP8_DEFAULT_TICKRATE
-    );
+    const tickrate = clampTickrate(opts?.tickrate);
     const cmd = JSON.stringify({
       kind: "LoadHex",
       hex: bytesToUpperHex(romBytes),
@@ -495,7 +537,14 @@ export function createChip8Adapter({
         reason: "payload.vmSnapshot is not valid JSON",
       };
     }
-    const snapProfile = snapDoc.cart_profile ?? "chip8";
+    if (snapDoc.v_ver !== 1 && snapDoc.v_ver !== 2) {
+      return {
+        ok: false,
+        code: "unsupported_snapshot_version",
+        reason: `Snapshot v_ver '${String(snapDoc.v_ver)}' is not supported (expected 1 or 2)`,
+      };
+    }
+    const snapProfile = snapDoc.v_ver === 2 ? (snapDoc.cart_profile ?? "chip8") : "chip8";
     if (snapProfile !== "" && snapProfile !== CHIP8_PROFILE_ID) {
       return {
         ok: false,
@@ -503,15 +552,43 @@ export function createChip8Adapter({
         reason: `Snapshot profile '${String(snapProfile)}' is not supported (pending #31680 conformance)`,
       };
     }
+    let decodedCartRom = null;
+    if (
+      snapDoc.v_ver === 2 &&
+      snapDoc.cart_rom !== undefined &&
+      snapDoc.cart_rom !== null &&
+      snapDoc.cart_rom !== ""
+    ) {
+      const romCheck = decodeRomHex(snapDoc.cart_rom);
+      if (!romCheck.ok) {
+        return romCheck;
+      }
+      decodedCartRom = romCheck.bytes;
+    }
     host.restore(vmSnap);
     const rec = refreshRecords();
-    if (rec && rec.error === "unsupported_profile") {
-      return { ok: false, code: "unsupported_profile", reason: "VM refused snapshot profile" };
+    if (rec && typeof rec.error === "string" && SNAPSHOT_REFUSAL_ERRORS.has(rec.error)) {
+      lastErrorCode = rec.error;
+      return {
+        ok: false,
+        code: rec.error,
+        reason: `VM refused snapshot (${rec.error})`,
+      };
     }
-    loaded = Boolean(rec?.has_cart ?? loaded);
+    const nextLoaded = Boolean(rec?.has_cart ?? false);
+    loaded = nextLoaded;
     paused = !rec?.running;
-    cartId = v.cartId;
-    cartDigest = v.sha256;
+    if (nextLoaded) {
+      cartId = v.cartId;
+      cartDigest = v.sha256;
+      if (decodedCartRom) {
+        pinnedRom = decodedCartRom;
+      }
+    } else {
+      cartId = "";
+      cartDigest = "";
+      pinnedRom = null;
+    }
     frameDirty = true;
     lastErrorCode = rec?.error || null;
     return { ok: true, records: rec };

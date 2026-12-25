@@ -49,7 +49,7 @@ function createLifecycleHostSpy() {
     cart_id: "",
     cart_digest: "",
     cart_profile: "chip8",
-    cart_rom_hex: "",
+    cart_rom: "",
     running: false,
     halted: false,
     error: "",
@@ -80,7 +80,7 @@ function createLifecycleHostSpy() {
     cart_profile: state.cart_profile,
     running: state.running,
     tickrate: state.tickrate,
-    has_cart: state.cart_rom_hex.length > 0,
+    has_cart: state.cart_rom.length > 0,
     supported_profiles: ["chip8"],
   });
 
@@ -100,11 +100,13 @@ function createLifecycleHostSpy() {
           state = { ...state, error: "unsupported_profile" };
           return;
         }
+        const rawRate = typeof msg.tickrate === "number" ? Math.trunc(msg.tickrate) : 10;
+        const tickrate = rawRate <= 0 ? 10 : Math.min(1000, rawRate);
         state = {
           cart_id: msg.id ?? "",
           cart_digest: msg.digest ?? "",
           cart_profile: "chip8",
-          cart_rom_hex: msg.hex ?? "",
+          cart_rom: msg.hex ?? "",
           running: false,
           halted: false,
           error: "",
@@ -113,13 +115,13 @@ function createLifecycleHostSpy() {
           dt: 5, // deterministic non-zero timer for Tick independence tests
           st: 3,
           sp: 0,
-          tickrate: Math.max(1, Math.min(1000, msg.tickrate ?? 10)),
+          tickrate,
           keys: Array(16).fill(0),
         };
       } else if (msg.kind === "Pause") {
         state = { ...state, running: false };
       } else if (msg.kind === "Resume") {
-        if (!state.cart_rom_hex) {
+        if (!state.cart_rom) {
           state = { ...state, error: "no_cartridge", running: false };
         } else if (!state.halted) {
           state = { ...state, running: true, error: "" };
@@ -135,7 +137,7 @@ function createLifecycleHostSpy() {
           st: Math.max(0, state.st - n),
         };
       } else if (msg.kind === "RunFrame") {
-        if (state.cart_rom_hex && !state.halted && (state.running || msg.force)) {
+        if (state.cart_rom && !state.halted && (state.running || msg.force)) {
           state = {
             ...state,
             pc: state.pc + 2 * state.tickrate,
@@ -170,7 +172,7 @@ function createLifecycleHostSpy() {
           cart_id: "",
           cart_digest: "",
           cart_profile: "chip8",
-          cart_rom_hex: "",
+          cart_rom: "",
           running: false,
           halted: false,
           error: "",
@@ -188,8 +190,25 @@ function createLifecycleHostSpy() {
     snapshot: () => JSON.stringify({ v_ver: 2, ...state }),
     restore(raw) {
       const doc = JSON.parse(raw);
-      if (doc.cart_profile && doc.cart_profile !== "chip8") {
+      if (doc.v_ver !== 1 && doc.v_ver !== 2) {
+        state = { ...state, error: "unsupported_snapshot_version" };
+        return;
+      }
+      if (doc.v_ver === 2 && doc.cart_profile && doc.cart_profile !== "chip8") {
         state = { ...state, error: "unsupported_profile" };
+        return;
+      }
+      if (doc.v_ver === 1) {
+        state = {
+          ...state,
+          ...doc,
+          cart_id: "",
+          cart_digest: "",
+          cart_profile: "chip8",
+          cart_rom: "",
+          running: false,
+          tickrate: 10,
+        };
         return;
       }
       state = { ...state, ...doc };
@@ -560,3 +579,155 @@ test("oracle (M3-B1 #31684): real Game.roc chip8-stdio binary smoke (skipped onl
   assert.equal(proc.status, 0, proc.stdout + proc.stderr);
   assert.match(proc.stdout, /SMOKE 40\/40 passed/);
 });
+
+test("oracle (M3-B1 fix-up): adapter restore pre-validates v_ver and cart_rom, syncs pinnedRom, clears on v1, and maps tickrate 0 to 10", () => {
+  const spy = createLifecycleHostSpy();
+  let restoreCalls = 0;
+  const origRestore = spy.restore;
+  spy.restore = (raw) => {
+    restoreCalls += 1;
+    return origRestore(raw);
+  };
+  const adapter = createChip8Adapter({ host: spy });
+
+  // tickrate: 0 maps to default 10 (consistent with Game.roc).
+  const loaded = adapter.load(romA, { cartId: cartA.cartridgeId, tickrate: 0 });
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.tickrate, 10);
+  assert.equal(loaded.records.tickrate, 10);
+  adapter.step(3);
+  const validSnap = adapter.snapshot();
+  assert.equal(validSnap.ok, true);
+
+  // Unsupported v_ver rejected pre-call without touching host.
+  const badVerEnv = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: cartA.cartridgeId,
+    sha256: cartA.sha256,
+    stateVersion: 2,
+    payload: { vmSnapshot: JSON.stringify({ v_ver: 99, cart_profile: "chip8" }) },
+  });
+  const callsBefore = restoreCalls;
+  const badVerRes = adapter.restore(badVerEnv);
+  assert.equal(badVerRes.ok, false);
+  assert.equal(badVerRes.code, "unsupported_snapshot_version");
+  assert.equal(restoreCalls, callsBefore);
+  assert.equal(adapter.getDiagnostics().loaded, true);
+
+  // Invalid cart_rom hex rejected pre-call without touching host.
+  const badHexEnv = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: cartA.cartridgeId,
+    sha256: cartA.sha256,
+    stateVersion: 2,
+    payload: { vmSnapshot: JSON.stringify({ v_ver: 2, cart_profile: "chip8", cart_rom: "ZZZZ" }) },
+  });
+  const badHexRes = adapter.restore(badHexEnv);
+  assert.equal(badHexRes.ok, false);
+  assert.equal(badHexRes.code, "invalid_rom_hex");
+  assert.equal(restoreCalls, callsBefore);
+
+  // Odd-length cart_rom hex rejected pre-call.
+  const oddHexEnv = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: cartA.cartridgeId,
+    sha256: cartA.sha256,
+    stateVersion: 2,
+    payload: { vmSnapshot: JSON.stringify({ v_ver: 2, cart_profile: "chip8", cart_rom: "600" }) },
+  });
+  assert.equal(adapter.restore(oddHexEnv).code, "invalid_rom_hex");
+
+  // Oversized cart_rom hex rejected pre-call.
+  const bigHexEnv = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: cartA.cartridgeId,
+    sha256: cartA.sha256,
+    stateVersion: 2,
+    payload: { vmSnapshot: JSON.stringify({ v_ver: 2, cart_profile: "chip8", cart_rom: "00".repeat(CHIP8_MAX_ROM_BYTES + 1) }) },
+  });
+  assert.equal(adapter.restore(bigHexEnv).code, "rom_too_large");
+  assert.equal(restoreCalls, callsBefore);
+
+  // Post-call refusal error does not overwrite adapter state.
+  const refusingSpy = {
+    ...spy,
+    restore() {},
+    records: () => JSON.stringify({
+      halted: false,
+      error: "invalid_snapshot",
+      pc: 512,
+      cycles: 0,
+      has_cart: false,
+      running: false,
+    }),
+  };
+  const refAdapter = createChip8Adapter({ host: refusingSpy });
+  const refRes = refAdapter.restore(validSnap.envelope);
+  assert.equal(refRes.ok, false);
+  assert.equal(refRes.code, "invalid_snapshot");
+  assert.equal(refAdapter.getDiagnostics().loaded, false);
+  assert.equal(refAdapter.getDiagnostics().guestHash, null);
+
+  // Direct restore() on an empty adapter syncs pinnedRom so resetSameRom() works.
+  const freshAdapter = createChip8Adapter({ host: createLifecycleHostSpy() });
+  assert.equal(freshAdapter.getDiagnostics().loaded, false);
+  const directRes = freshAdapter.restore(validSnap.envelope);
+  assert.equal(directRes.ok, true);
+  assert.equal(freshAdapter.getDiagnostics().loaded, true);
+  assert.equal(freshAdapter.getDiagnostics().cycles, 3);
+  const resetRes = freshAdapter.resetSameRom();
+  assert.equal(resetRes.ok, true);
+  assert.equal(resetRes.cartId, cartA.cartridgeId);
+  assert.equal(freshAdapter.getDiagnostics().cycles, 0);
+
+  // Restoring a v_ver: 1 snapshot (empty cart_rom) clears loaded/cartId/cartDigest/pinnedRom.
+  const v1Env = createSaveEnvelope({
+    systemId: "chip8",
+    profileId: "chip8",
+    cartId: cartA.cartridgeId,
+    sha256: cartA.sha256,
+    stateVersion: 1,
+    payload: {
+      vmSnapshot: JSON.stringify({ v_ver: 1, pc: 512, cycles: 7, halted: false, error: "" }),
+    },
+  });
+  const v1Res = freshAdapter.restore(v1Env);
+  assert.equal(v1Res.ok, true);
+  assert.equal(freshAdapter.getDiagnostics().loaded, false);
+  assert.equal(freshAdapter.getDiagnostics().guestHash, null);
+  assert.equal(freshAdapter.resetSameRom().code, "no_cartridge");
+});
+
+test("oracle (M3-B1 fix-up): switching carts or profiles pauses BEFORE checkpointing so re-insert starts paused", () => {
+  const host = createLifecycleHostSpy();
+  const consoleUi = createChip8Console({ manifest, host });
+
+  // Play cart A (running=true), then switch to cart B -> A's saved envelope has running=false.
+  assert.equal(consoleUi.playCartridge({ cartridgeId: cartA.cartridgeId, romBytes: romA }).ok, true);
+  assert.equal(consoleUi.getConsoleState().running, true);
+  consoleUi.step(2);
+  assert.equal(consoleUi.insertCartridge({ cartridgeId: cartB.cartridgeId, romBytes: romB }).ok, true);
+  const savedA = consoleUi.saveStore.get("chip8", "chip8", cartA.sha256);
+  assert.equal(JSON.parse(savedA.payload.vmSnapshot).running, false);
+
+  // Re-insert cart A via insertCartridge() -> must restore state AND stay paused until explicit resume/play.
+  const reinsertA = consoleUi.insertCartridge({ cartridgeId: cartA.cartridgeId, romBytes: romA });
+  assert.equal(reinsertA.ok, true);
+  assert.equal(reinsertA.restored, true);
+  assert.equal(consoleUi.getConsoleState().cycles, 2);
+  assert.equal(consoleUi.getConsoleState().paused, true);
+  assert.equal(consoleUi.getConsoleState().running, false);
+
+  // Play A again, switch profile to superchip -> pause occurs before snapshot so saved running=false.
+  assert.equal(consoleUi.resume().ok, true);
+  assert.equal(consoleUi.getConsoleState().running, true);
+  const profRes = consoleUi.selectProfile("superchip");
+  assert.equal(profRes.ok, false);
+  const savedAAfterProf = consoleUi.saveStore.get("chip8", "chip8", cartA.sha256);
+  assert.equal(JSON.parse(savedAAfterProf.payload.vmSnapshot).running, false);
+});
+

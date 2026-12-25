@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Per-ROM smoke runner for all 40 CC0-1.0 base CHIP-8 cartridges against the real Game.roc VM.
 
-Command-line contract (#3352): strict argparse with no unknown flags or extra
-positionals; invalid usage exits 2 before spawning any subprocess or reading files.
+Command-line contract (#3352): strict argparse (allow_abbrev=False) with no
+unknown flags or extra positionals; invalid usage, symlinks, missing paths, or
+invalid JSON manifest exit 2 before spawning any subprocess.
+Exit codes:
+    0  all smoke checks passed
+    1  smoke or VM contract validation failure
+    2  CLI usage, symlink, missing path, or IO/manifest error
 Usage:
     smoke_chip8_roms.py [--binary PATH] [--manifest PATH] [--roms-dir PATH] [--json-out PATH] [--steps N]
 """
@@ -139,6 +144,8 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
     # 3. Bounded Step + deterministic Reset check.
     vm.send(json.dumps({"kind": "Step", "count": steps}, separators=(",", ":")))
     rec1 = vm.records()
+    if rec1["cycles"] != steps:
+        return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": f"expected {steps} cycles, got {rec1['cycles']}"}
     k1 = state_key(rec1)
 
     # 4. Snapshot before extra ops.
@@ -243,9 +250,45 @@ def check_pause_runframe(vm: StdioVm, entry: dict, roms_dir: Path) -> None:
     vm.send(json.dumps({"kind": "Eject"}, separators=(",", ":")))
 
 
+def check_restore_refusals(vm: StdioVm, entry: dict, roms_dir: Path) -> None:
+    slug_file = entry["upstreamUrl"].rsplit("/", 1)[-1]
+    rom_bytes = (roms_dir / slug_file).read_bytes()
+    vm.send(json.dumps({
+        "kind": "LoadHex",
+        "hex": rom_bytes.hex().upper(),
+        "id": entry["cartridgeId"],
+        "digest": entry["sha256"],
+        "profile": "chip8",
+        "tickrate": 10,
+    }, separators=(",", ":")))
+    vm.send(json.dumps({"kind": "Step", "count": 4}, separators=(",", ":")))
+    before = vm.records()
+    probes = (
+        ("restore <<<malformed>>>", "ERR invalid_snapshot"),
+        ('restore {"v_ver":99}', "ERR unsupported_snapshot_version"),
+        ('restore {"v_ver":2,"cart_profile":"superchip"}', "ERR unsupported_profile"),
+        ('restore {"v_ver":2,"cart_rom":"ZZZZ"}', "ERR invalid_rom_hex"),
+    )
+    for cmd, expected_reply in probes:
+        reply = vm.send(cmd)
+        if not reply.startswith("ERR ") or reply != expected_reply:
+            raise RuntimeError(f"restore probe {cmd!r} replied {reply!r}, expected {expected_reply!r}")
+        after = vm.records()
+        if (
+            after["cart_id"] != before["cart_id"]
+            or after["pc"] != before["pc"]
+            or after["cycles"] != before["cycles"]
+            or after["v"] != before["v"]
+            or after["error"] != before["error"]
+        ):
+            raise RuntimeError(f"restore probe {cmd!r} mutated active cart state: before={before} after={after}")
+    vm.send(json.dumps({"kind": "Eject"}, separators=(",", ":")))
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="smoke_chip8_roms.py",
+        allow_abbrev=False,
         description="Run all CC0-1.0 base CHIP-8 ROMs through the real chip8-stdio Game.roc VM.",
     )
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
@@ -259,16 +302,65 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
+def validate_inputs(args: argparse.Namespace) -> list[dict]:
+    def fail(msg: str) -> None:
+        print(f"error: {msg}", file=sys.stderr)
+        sys.exit(2)
+
+    if args.binary.is_symlink():
+        fail(f"--binary must not be a symlink: {args.binary}")
+    if not args.binary.is_file():
+        fail(f"chip8-stdio binary not found at {args.binary}")
+
+    if args.manifest.is_symlink():
+        fail(f"--manifest must not be a symlink: {args.manifest}")
+    if not args.manifest.is_file():
+        fail(f"manifest not found at {args.manifest}")
+
+    if args.roms_dir.is_symlink():
+        fail(f"--roms-dir must not be a symlink: {args.roms_dir}")
+    if not args.roms_dir.is_dir():
+        fail(f"roms directory not found at {args.roms_dir}")
+
+    if args.json_out is not None:
+        if args.json_out.is_symlink():
+            fail(f"--json-out must not be a symlink: {args.json_out}")
+        if args.json_out.exists() and args.json_out.is_dir():
+            fail(f"--json-out must not be a directory: {args.json_out}")
+        if args.json_out.parent.is_symlink() or not args.json_out.parent.is_dir():
+            fail(f"--json-out parent directory is invalid: {args.json_out.parent}")
+
+    try:
+        manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        fail(f"invalid JSON manifest at {args.manifest}: {exc}")
+
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("cartridges"), list) or not manifest["cartridges"]:
+        fail(f"manifest must contain a non-empty 'cartridges' array: {args.manifest}")
+
+    entries = manifest["cartridges"]
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("upstreamUrl"), str):
+            fail("manifest cartridge entry missing string 'upstreamUrl'")
+        slug_file = entry["upstreamUrl"].rsplit("/", 1)[-1]
+        if not slug_file or slug_file in (".", "..") or "/" in slug_file or "\\" in slug_file:
+            fail(f"invalid ROM filename in manifest: {slug_file!r}")
+        rom_path = args.roms_dir / slug_file
+        if rom_path.is_symlink():
+            fail(f"ROM path must not be a symlink: {rom_path}")
+        if not rom_path.is_file():
+            fail(f"ROM file not found: {rom_path}")
+
+    return entries
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
-    if not args.binary.is_file():
-        print(f"error: chip8-stdio binary not found at {args.binary}", file=sys.stderr)
-        return 1
-    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    entries = manifest["cartridges"]
+    entries = validate_inputs(args)
     vm = StdioVm(args.binary)
     try:
         check_pause_runframe(vm, entries[0], args.roms_dir)
+        check_restore_refusals(vm, entries[0], args.roms_dir)
         results = [smoke_one(vm, entry, args.roms_dir, args.steps) for entry in entries]
     finally:
         vm.close()

@@ -165,11 +165,11 @@ apply_json = |model, cmd| {
             u64_field(cmd, "tickrate", default_tickrate),
         )
     } else if kind == "Step" {
-        raw_count = u64_field(cmd, "count", 1)
+        raw_count = count_field(cmd, "count", 1)
         count = if raw_count > max_step_burst { max_step_burst } else { raw_count }
         step_n(model, count)
     } else if kind == "Tick" {
-        raw_count = u64_field(cmd, "count", 1)
+        raw_count = count_field(cmd, "count", 1)
         count = if raw_count > max_tick_burst { max_tick_burst } else { raw_count }
         tick_timers(model, count)
     } else if kind == "RunFrame" {
@@ -321,7 +321,12 @@ eject_cart = |model| init(model.rng)
 # Timer ticks are explicit so world, web and stdio replay have the same clock.
 tick_timers : Model, U64 -> Model
 tick_timers = |model, elapsed|
-    { ..model, dt: countdown(model.dt, elapsed), st: countdown(model.st, elapsed) }
+    if elapsed == 0 {
+        model
+    } else {
+        next_err = if model.halted { model.error } else { "" }
+        { ..model, dt: countdown(model.dt, elapsed), st: countdown(model.st, elapsed), error: next_err }
+    }
 
 countdown : U8, U64 -> U8
 countdown = |remaining, elapsed|
@@ -399,15 +404,18 @@ step_one : Model -> Model
 step_one = |model|
     if model.halted {
         model
-    } else if model.pc + 1 >= mem_size {
-        halt_with(model, "pc_out_of_bounds")
     } else {
-        hi = get_u8(model.mem, model.pc).to_u64()
-        lo = get_u8(model.mem, model.pc + 1).to_u64()
-        opcode = hi * 256 + lo
-        next_pc = model.pc + 2
-        m = { ..model, pc: next_pc, cycles: model.cycles + 1 }
-        exec_opcode(m, opcode)
+        cleared = if model.error == "" { model } else { { ..model, error: "" } }
+        if cleared.pc + 1 >= mem_size {
+            halt_with(cleared, "pc_out_of_bounds")
+        } else {
+            hi = get_u8(cleared.mem, cleared.pc).to_u64()
+            lo = get_u8(cleared.mem, cleared.pc + 1).to_u64()
+            opcode = hi * 256 + lo
+            next_pc = cleared.pc + 2
+            m = { ..cleared, pc: next_pc, cycles: cleared.cycles + 1 }
+            exec_opcode(m, opcode)
+        }
     }
 
 exec_opcode : Model, U64 -> Model
@@ -757,11 +765,11 @@ snapshot = |model| encode_or_crash(
 restore : Str -> Model
 restore = |text|
     match RocJson.decode(text) {
-        Err(_) => init(0)
+        Err(_) => { ..init(0), error: "invalid_snapshot" }
         Ok(doc) => {
             ver = u64_field(doc, "v_ver", 0)
             if ver != 1 and ver != 2 {
-                init(0)
+                { ..init(0), error: "unsupported_snapshot_version" }
             } else {
                 raw_profile = if ver == 2 { RocJson.get_string_or(doc, "cart_profile", "chip8") } else { "chip8" }
                 if raw_profile != "" and raw_profile != "chip8" {
@@ -948,6 +956,22 @@ parse_u64 = |val, fallback|
 
 u64_field : RocJson, Str, U64 -> U64
 u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
+
+count_field : RocJson, Str, U64 -> U64
+count_field = |doc, key, fallback|
+    match RocJson.as_number(RocJson.get_or_null(doc, key)) {
+        Ok(text) =>
+            if Str.starts_with(text, "-") {
+                0
+            } else {
+                match U64.from_str(text) {
+                    Ok(n) => n
+                    Err(_) => fallback
+                }
+            }
+
+        Err(_) => fallback
+    }
 
 trim_ascii : Str -> Str
 trim_ascii = |text| {
@@ -1221,3 +1245,55 @@ expect {
     and rebooted.rng == loaded.cart_seed
     and run2 == run1
 }
+
+# Oracle (M3-B1 fix-up): explicit restore error codes, negative Step/Tick
+# counts treated as 0 (no-op), non-halting stale error cleared on next valid
+# Step/Tick, and halted VM errors preserved.
+expect {
+    bad_snap = restore("<<<malformed>>>")
+    bad_ver = restore("{\"v_ver\":99}")
+    zero_ver = restore("{\"v_ver\":0}")
+    loaded = update(init(17), 1, "{\"kind\":\"LoadHex\",\"hex\":\"6005F015600170011206\",\"id\":\"chip8/fixup\"}")
+    armed = update(loaded, 1, "{\"kind\":\"Step\",\"count\":2}")
+    neg_step = update(armed, 1, "{\"kind\":\"Step\",\"count\":-1}")
+    zero_step = update(armed, 1, "{\"kind\":\"Step\",\"count\":0}")
+    neg_tick = update(armed, 1, "{\"kind\":\"Tick\",\"count\":-5}")
+    zero_tick = update(armed, 1, "{\"kind\":\"Tick\",\"count\":0}")
+    default_step = update(armed, 1, "{\"kind\":\"Step\"}")
+    default_tick = update(armed, 1, "{\"kind\":\"Tick\"}")
+    refused = update(armed, 1, "{\"kind\":\"LoadHex\",\"hex\":\"00FF\",\"profile\":\"superchip\"}")
+    refused_neg_step = update(refused, 1, "{\"kind\":\"Step\",\"count\":-1}")
+    refused_neg_tick = update(refused, 1, "{\"kind\":\"Tick\",\"count\":-1}")
+    cleared_by_step = update(refused, 1, "{\"kind\":\"Step\",\"count\":1}")
+    cleared_by_tick = update(refused, 1, "{\"kind\":\"Tick\",\"count\":1}")
+    halted_after_step = update(c8_bad, 1, "{\"kind\":\"Step\",\"count\":1}")
+    halted_after_tick = update(c8_bad, 1, "{\"kind\":\"Tick\",\"count\":1}")
+    bad_snap.halted == Bool.False
+    and bad_snap.error == "invalid_snapshot"
+    and bad_ver.halted == Bool.False
+    and bad_ver.error == "unsupported_snapshot_version"
+    and zero_ver.halted == Bool.False
+    and zero_ver.error == "unsupported_snapshot_version"
+    and neg_step == armed
+    and zero_step == armed
+    and neg_tick == armed
+    and zero_tick == armed
+    and default_step.cycles == armed.cycles + 1
+    and default_tick.dt == armed.dt - 1
+    and refused.error == "unsupported_profile"
+    and refused_neg_step == refused
+    and refused_neg_tick == refused
+    and cleared_by_step.error == ""
+    and cleared_by_step.cycles == armed.cycles + 1
+    and cleared_by_tick.error == ""
+    and cleared_by_tick.dt == armed.dt - 1
+    and halted_after_step.error == "invalid_opcode"
+    and halted_after_tick.error == "invalid_opcode"
+}
+
+# Oracle (M3-B1 fix-up): tickrate 0 maps to default_tickrate (10).
+expect {
+    loaded_zero = update(init(19), 1, "{\"kind\":\"LoadHex\",\"hex\":\"6001\",\"tickrate\":0}")
+    loaded_zero.tickrate == default_tickrate
+}
+
