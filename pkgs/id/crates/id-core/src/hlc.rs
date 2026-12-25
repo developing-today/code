@@ -322,7 +322,11 @@ mod tests {
         let mut clock = HlcClock::new(1_000);
         assert_eq!(clock.now(100).unwrap(), at(100, 0));
         assert_eq!(clock.now(100).unwrap(), at(100, 1));
-        assert_eq!(clock.now(90).unwrap(), at(100, 2), "a clock step back never goes back");
+        assert_eq!(
+            clock.now(90).unwrap(),
+            at(100, 2),
+            "a clock step back never goes back"
+        );
         assert_eq!(clock.now(101).unwrap(), at(101, 0));
     }
 
@@ -345,16 +349,28 @@ mod tests {
         };
         assert_eq!((drift.ahead_ms, drift.max_offset_ms), (1_001, 1_000));
         assert_eq!(clock.last(), before);
-        assert!(clock.observe(at(11_000, 0), 10_000).is_ok(), "the bound itself is allowed");
+        assert!(
+            clock.observe(at(11_000, 0), 10_000).is_ok(),
+            "the bound itself is allowed"
+        );
     }
 
     #[test]
     fn quarantined_envelopes_come_back_in_order_once_time_catches_up() {
         let mut clock = HlcClock::new(100);
         let mut quarantine = Quarantine::new(8);
-        assert!(matches!(admit(&mut clock, &mut quarantine, at(500, 1), "b", 0), Admitted::Quarantined(_)));
-        assert!(matches!(admit(&mut clock, &mut quarantine, at(300, 0), "a", 0), Admitted::Quarantined(_)));
-        assert!(matches!(admit(&mut clock, &mut quarantine, at(50, 0), "now", 0), Admitted::Accepted(_, "now")));
+        assert!(matches!(
+            admit(&mut clock, &mut quarantine, at(500, 1), "b", 0),
+            Admitted::Quarantined(_)
+        ));
+        assert!(matches!(
+            admit(&mut clock, &mut quarantine, at(300, 0), "a", 0),
+            Admitted::Quarantined(_)
+        ));
+        assert!(matches!(
+            admit(&mut clock, &mut quarantine, at(50, 0), "now", 0),
+            Admitted::Accepted(_, "now")
+        ));
         assert_eq!(quarantine.len(), 2);
         assert_eq!(quarantine.release(&mut clock, 150), Vec::new());
         let first = quarantine.release(&mut clock, 250);
