@@ -26,6 +26,27 @@ reads `09:00 Monday–Friday`, and the first run after Friday 2026-12-11
 | `overlaps <from> <hours>`                                              | Find overlapping run times across 2+ saved schedules over a 1–168 hour UTC window.                                                                                                                         |
 | `history`, `pin`, `unpin`                                              | Inspect up to 16 recorded commands or toggle workspace pinning (`id.workspace/v1` JSON snapshot).                                                                                                          |
 | `example`, `help`, `reset`                                             | The worked example, the help line, and a fresh start.                                                                                                                                                      |
+| `challenge [seed]` / `quiz` / `restart`                                | Start (or restart) the seeded 5-round quiz below; seed defaults to 1, or the current game's seed.                                                                                                          |
+| `answer <1-4>` / `guess <1-4>` / `1`–`4`                               | Answer the current multiple-choice question (+100 if correct, −1 life if wrong).                                                                                                                           |
+| `hint`                                                                 | Reveal a hint for the current question (−25 points, at most 2 per round).                                                                                                                                  |
+| `next`                                                                 | Advance after answering, skip an unanswered question (−1 life), or start a new seed after the game ends.                                                                                                   |
+
+## Challenge quiz
+
+`challenge 1` starts a deterministic, seeded arcade quiz: 5 escalating
+rounds, goal 300 points, 3 lives. Odd rounds ask what an expression means
+in plain words; even rounds ask when it next runs after Fri 2026-12-11
+10:00 UTC — both derived from the same explain/next-run logic as above,
+with four options to choose from (`answer <1-4>`, `guess <1-4>`, or just
+`1`–`4`). The view shows live Score / Goal / Streak / Level / Lives /
+Danger and a `[Challenge] [Hint] [Next] [Help] [1] [2] [3] [4]` button
+row. A correct answer scores +100 and builds the streak; a wrong answer
+or a `next` skip costs a life; `hint` costs 25 points. Reach 300 by the
+end of round 5 to win; lose all 3 lives (or finish below the goal) and
+the game is over — `challenge` restarts, `next` starts the next seed.
+Quiz state rides along in the workspace JSON snapshot; legacy snapshots
+and pre-quiz JSON restore with the quiz inactive, and explaining
+expressions works exactly as before.
 
 ## Two rules worth knowing
 
@@ -48,7 +69,7 @@ extensions, and seconds or year fields in cron lines.
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 39 expect checks in core/App.roc
+roc test core/main.roc        # 44 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

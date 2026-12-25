@@ -37,6 +37,12 @@ import kit.Panel
 ## - Every view is a projection for one viewer, picked with `as`. A seat
 ##   sees only its own hand; a spectator sees no hand. The discard pile and
 ##   the table are public. Records carry no hidden card.
+## - `cpu` plays the whole turn of the seat on turn (for solo play, call it
+##   on the other seat's turn), deciding from that seat's hand and public
+##   facts only, and records the same canonical moves a human would, so
+##   snapshots replay unchanged. `hint` suggests the next move, but only
+##   to the seat on turn, so it can never leak that seat's hand. `next`
+##   starts a rematch once the match is over.
 
 Model : {
     seed : U64,
@@ -287,6 +293,10 @@ update = |model, _pid, raw| {
             "meld" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "meld"), " "))
             "lay" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "lay"), " "))
             "discard" => act(model, acting_seat(model), "discard ${arg(cmd.args, 0)}")
+            "cpu" => handle_cpu(model)
+            "hint" => handle_hint(model)
+            "next" => handle_next(model)
+            "rematch" => handle_next(model)
             "new" => handle_new(model, arg(cmd.args, 0))
             "help" => { ..model, last_msg: help_text }
             "usage" => { ..model, last_msg: help_text }
@@ -298,7 +308,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|spectator | draw | take <card> | meld <card> <card> <card>... | lay <card> [meld number] | discard <card> | new <seed> | reset | help | usage | quit. Cards are rank then suit: AC, 10D or TD, QS, 5H"
+help_text = "COMMANDS: as p1|p2|spectator | draw | take <card> | meld <card> <card> <card>... | lay <card> [meld number] | discard <card> | cpu | hint | next | new <seed> | reset | help | usage | quit. Cards are rank then suit: AC, 10D or TD, QS, 5H. cpu plays the whole turn of the seat on turn; hint advises that seat and is shown only to it; next rematches after the match ends"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -317,6 +327,37 @@ handle_new = |model, text| {
     } else {
         fresh = new_match(seed % 1000000007, model.viewer)
         { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
+    }
+}
+
+## Rematch after the match ends: the next seed in line, same viewer, so a
+## solo player can keep going without picking a seed. Mid-match it refuses.
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "done" {
+        fail(model, "match_in_progress")
+    } else {
+        seed = if model.seed + 1 >= 1000000007 { 1 } else { model.seed + 1 }
+        fresh = new_match(seed, model.viewer)
+        { ..fresh, last_msg: "NEXT match ${fresh.last_msg}" }
+    }
+}
+
+## A hint names cards from the hand of the seat on turn, so it is given
+## only when the viewer is that seat; anyone else would learn hidden cards.
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if model.phase == "done" {
+        fail(model, "game_over")
+    } else if acting_seat(model) != model.turn {
+        fail(model, "hint_only_for_seat_on_turn")
+    } else {
+        choice = cpu_action(model)
+        if choice.move == "" {
+            fail(model, "no_legal_move")
+        } else {
+            { ..model, last_msg: "HINT ${seat_name(model.turn)}: ${choice.move} - ${choice.why}" }
+        }
     }
 }
 
@@ -503,6 +544,203 @@ do_discard = |model, seat, text| {
     }
 }
 
+# --- CPU and hint --------------------------------------------------------------
+#
+# One decision procedure serves both: `cpu` plays it out for the seat on
+# turn, `hint` shows the first step to that seat. It reads only that seat's
+# hand plus public facts (the pile, the melds, whose turn and phase it is,
+# and the must/took cards, which came from the public pile). It never reads
+# the other hand or the stock's contents, so its moves cannot leak them,
+# and every move goes through `act`, keeping the canonical move list (and
+# therefore snapshot/restore) exactly as a human turn would leave it.
+
+meld_points : List(U64) -> I64
+meld_points = |meld| List.fold(meld, 0.I64, |acc, c| acc + table_value(c, meld))
+
+## Whether using `used` would strand the card just taken from the pile top
+## as the whole hand, where it may not be discarded again this turn.
+strands_took : List(U64), List(U64), U64 -> Bool
+strands_took = |hand, used, took| {
+    rest = List.keep_if(hand, |c| !(holds(used, c)))
+    took < 52 and List.len(rest) == 1 and (List.first(rest) ?? none) == took
+}
+
+## The better of the hand's first set and first run, by points, skipping a
+## meld that would strand the just-taken card.
+meld_candidate : List(U64), U64 -> List(U64)
+meld_candidate = |hand, took| {
+    set = find_set(hand)
+    straight = find_run(hand)
+    set_ok = !(List.is_empty(set)) and !(strands_took(hand, set, took))
+    run_ok = !(List.is_empty(straight)) and !(strands_took(hand, straight, took))
+    if set_ok and run_ok {
+        if meld_points(straight) > meld_points(set) { straight } else { set }
+    } else if set_ok {
+        set
+    } else if run_ok {
+        straight
+    } else {
+        []
+    }
+}
+
+## The most valuable card that can be laid off, or `none`.
+lay_choice : List(U64), List(List(U64)), U64 -> U64
+lay_choice = |hand, melds, took| List.fold(hand, none, |best, c| {
+    if lay_target(melds, c) < List.len(melds) and !(strands_took(hand, [c], took)) and (best >= 52 or hand_value(c) > hand_value(best)) { c } else { best }
+})
+
+## Same suit within two run places, counting the ace below the two.
+run_near : U64, U64 -> Bool
+run_near = |card, other| {
+    a = rank(card).to_i64_wrap()
+    b = rank(other).to_i64_wrap()
+    gap = if a > b { a - b } else { b - a }
+    suit(card) == suit(other) and (gap == 1 or gap == 2 or (rank(card) == 12 and rank(other) <= 1) or (rank(other) == 12 and rank(card) <= 1))
+}
+
+## How good a card is to throw away: worth a lot, with no pair or run
+## forming around it, and not one the next seat could lay straight off.
+discard_score : List(U64), List(List(U64)), U64 -> I64
+discard_score = |hand, melds, card| {
+    others = List.keep_if(hand, |c| c != card)
+    pairs = List.len(List.keep_if(others, |c| rank(c) == rank(card)))
+    nears = List.len(List.keep_if(others, |c| run_near(card, c)))
+    feeds = if lay_target(melds, card) < List.len(melds) { 9.I64 } else { 0.I64 }
+    hand_value(card) - pairs.to_i64_wrap() * 6 - nears.to_i64_wrap() * 3 - feeds
+}
+
+## The card to discard, never the one just taken from the pile top, or
+## `none` when that card is the whole hand.
+discard_choice : List(U64), List(List(U64)), U64 -> U64
+discard_choice = |hand, melds, took| List.fold(hand, none, |best, c| {
+    if c != took and (best >= 52 or discard_score(hand, melds, c) > discard_score(hand, melds, best)) { c } else { best }
+})
+
+## A three-card run window around `card` that the hand holds, or nothing.
+run_window_meld : List(U64), U64, Bool -> List(U64)
+run_window_meld = |hand, card, low| {
+    o = order_of(card, low)
+    List.fold([0, 1, 2], [], |found, d| {
+        if !(List.is_empty(found)) or d > o {
+            found
+        } else {
+            start = o - d
+            window = List.map([start, start + 1, start + 2], |x| card_at(suit(card), x, low))
+            if start + 2 <= 12 and List.all(window, |c| holds(hand, c)) { window } else { [] }
+        }
+    })
+}
+
+## How the dug-out card gets on the table this turn: in a set, in a run,
+## or laid off. One of these always exists, because digging was only
+## allowed when the card could be melded or laid off.
+must_action : List(U64), U64, List(List(U64)) -> Str
+must_action = |hand, must, melds| {
+    set = List.keep_if(hand, |c| rank(c) == rank(must))
+    high = run_window_meld(hand, must, Bool.False)
+    low = run_window_meld(hand, must, Bool.True)
+    target = lay_target(melds, must)
+    if List.len(set) >= 3 {
+        "meld ${deck_text(set)}"
+    } else if !(List.is_empty(high)) {
+        "meld ${deck_text(high)}"
+    } else if !(List.is_empty(low)) {
+        "meld ${deck_text(low)}"
+    } else if target < List.len(melds) {
+        "lay ${card_name(must)} ${U64.to_str(target + 1)}"
+    } else {
+        ""
+    }
+}
+
+## The draw: take the pile top when it melds or lays off at once, dig up
+## to three cards deep for a card that does, else draw from the stock.
+take_choice : Model, List(U64) -> Str
+take_choice = |model, hand| {
+    n = List.len(model.pile)
+    top = List.last(model.pile) ?? none
+    dig = List.fold([2, 3, 4], "", |found, taken| {
+        if found != "" or taken > n {
+            found
+        } else {
+            card = at(model.pile, n - taken)
+            if meldable(card, hand, model.melds) { "take ${card_name(card)}" } else { "" }
+        }
+    })
+    if top < 52 and meldable(top, hand, model.melds) {
+        "take ${card_name(top)}"
+    } else if dig != "" {
+        dig
+    } else if !(List.is_empty(model.stock)) {
+        "draw"
+    } else if top < 52 {
+        "take ${card_name(top)}"
+    } else {
+        ""
+    }
+}
+
+## The next move for the seat on turn, in canonical move text, with the
+## reason a hint shows. An empty move means there is no legal move.
+cpu_action : Model -> { move : Str, why : Str }
+cpu_action = |model| {
+    hand = hand_of(model, model.turn)
+    if model.phase == "done" {
+        { move: "", why: "the match is over; next rematches" }
+    } else if model.phase == "draw" {
+        move = take_choice(model, hand)
+        { move: move, why: if Str.starts_with(move, "take") { "it melds with your hand" } else { "no pile card melds yet" } }
+    } else if model.must < 52 {
+        { move: must_action(hand, model.must, model.melds), why: "the dug card must meld this turn" }
+    } else {
+        meld = meld_candidate(hand, model.took)
+        lay = lay_choice(hand, model.melds, model.took)
+        discard = discard_choice(hand, model.melds, model.took)
+        if !(List.is_empty(meld)) {
+            { move: "meld ${deck_text(meld)}", why: "points on the table beat cards in hand" }
+        } else if lay < 52 {
+            { move: "lay ${card_name(lay)} ${U64.to_str(lay_target(model.melds, lay) + 1)}", why: "lay it off for points" }
+        } else if discard < 52 {
+            { move: "discard ${card_name(discard)}", why: "least useful card to hold" }
+        } else {
+            { move: "", why: "no legal move" }
+        }
+    }
+}
+
+cpu_step : Model -> Model
+cpu_step = |model| {
+    if model.phase == "done" {
+        model
+    } else {
+        choice = cpu_action(model)
+        if choice.move == "" { fail(model, "no_legal_move") } else { act(model, model.turn, choice.move) }
+    }
+}
+
+## Play the whole turn of the seat on turn, whoever is viewing: the viewer
+## does not change, and the turn stops at the discard, the round's end, or
+## the match's end. Each step draws once, shrinks the hand, or discards,
+## so eighty steps always cover a turn, even after digging deep.
+handle_cpu : Model -> Model
+handle_cpu = |model| {
+    if model.phase == "done" {
+        fail(model, "game_over")
+    } else {
+        seat = model.turn
+        start = { ..model, last_msg: "" }
+        played = List.fold(RocList.indices(80), start, |m, _| {
+            if m.phase == "done" or m.round != model.round or m.turn != seat or Str.starts_with(m.last_msg, "ERROR") { m } else { cpu_step(m) }
+        })
+        if Str.starts_with(played.last_msg, "ERROR") {
+            played
+        } else {
+            { ..played, last_msg: "CPU ${seat_name(seat)}: ${played.last_msg}" }
+        }
+    }
+}
+
 # --- Scoring -------------------------------------------------------------------
 
 ## Points a seat has put on the table this round.
@@ -560,6 +798,24 @@ meld_line = |model, idx| {
 melds_text : Model -> Str
 melds_text = |model| if List.is_empty(model.melds) { "(none)" } else { Str.join_with(List.map(RocList.indices(List.len(model.melds)), |i| meld_line(model, i)), "; ") }
 
+## The goal and who is chasing it, from the public scores alone.
+goal_line : Model -> Str
+goal_line = |model| {
+    a = i_at(model.scores, 0)
+    b = i_at(model.scores, 1)
+    if model.phase == "done" {
+        gap = if a > b { a - b } else { b - a }
+        "goal: ${I64.to_str(game_target)} reached; ${seat_name(model.winner)} wins by ${I64.to_str(gap)} (next rematches)"
+    } else if a == b {
+        "goal: first to ${I64.to_str(game_target)} with the higher score; tied at ${I64.to_str(a)}"
+    } else {
+        leader = if a > b { 0 } else { 1 }
+        lead = i_at(model.scores, leader)
+        gap = if a > b { a - b } else { b - a }
+        "goal: first to ${I64.to_str(game_target)} with the higher score; ${seat_name(leader)} leads by ${I64.to_str(gap)}, needs ${I64.to_str(game_target - lead)} more"
+    }
+}
+
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
@@ -567,27 +823,29 @@ projection = |model, viewer| {
     pile_text = if List.is_empty(model.pile) { "(empty)" } else { deck_text(model.pile) }
     public = [
         "scores: ${scores_text(model.scores)} (game ${I64.to_str(game_target)})",
+        goal_line(model),
         "round ${U64.to_str(model.round)}, dealer ${seat_name(dealer_of(model.round))}",
         "discard pile, bottom to top: ${pile_text}",
         "stock: ${U64.to_str(List.len(model.stock))} cards",
         "melds: ${melds_text(model)}",
         "on the table: p1=${I64.to_str(table_points(model, 0))} p2=${I64.to_str(table_points(model, 1))}",
         "cards held: p1=${U64.to_str(List.len(hand_of(model, 0)))} p2=${U64.to_str(List.len(hand_of(model, 1)))}",
+        "buttons: [draw] [cpu] [hint] [next] [help]",
     ]
     if idx >= max_seats {
         public
     } else {
         hand = hand_of(model, idx)
         prompt = if model.phase == "done" {
-            []
+            ["match over: next for a rematch"]
         } else if model.turn != idx {
-            ["waiting for ${seat_name(model.turn)}"]
+            ["waiting for ${seat_name(model.turn)} (cpu plays that turn)"]
         } else if model.phase == "draw" {
-            ["your turn: draw, or take <card> from the pile"]
+            ["your turn: draw, or take <card> from the pile (hint advises, cpu plays it)"]
         } else if model.must < 52 {
             ["you must meld ${card_name(model.must)} this turn"]
         } else {
-            ["your turn: meld, lay off, then discard <card>"]
+            ["your turn: meld, lay off, then discard <card> (hint advises, cpu plays it)"]
         }
         hand_text = if List.is_empty(hand) { "(empty)" } else { deck_text(hand) }
         List.concat(List.concat(["your hand: ${hand_text}"], prompt), public)
@@ -620,6 +878,9 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("Rummy 500", root, [
         Ui.action("draw", "draw", "Draw"),
+        Ui.action("cpu", "cpu", "CPU turn"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Rematch"),
         Ui.action("new", "new 1", "New match"),
         Ui.action("reset", "reset", "Reset match"),
         Ui.action("help", "help", "Help"),
@@ -818,13 +1079,15 @@ run_from = |hand, st, low, start| {
     walked.got
 }
 
-## The first run of three or more in a hand, or nothing.
+## The first run of three or more in a hand, or nothing: every suit and
+## start with the ace high, then again with the ace below the two, so an
+## ace-low run is found too.
 find_run : List(U64) -> List(U64)
-find_run = |hand| List.fold(RocList.indices(52), [], |found, k| {
+find_run = |hand| List.fold(RocList.indices(104), [], |found, k| {
     if !(List.is_empty(found)) {
         found
     } else {
-        got = run_from(hand, k / 13, k % 13 == 12, k % 13)
+        got = run_from(hand, (k % 52) / 13, k >= 52, k % 13)
         if List.len(got) >= 3 { got } else { found }
     }
 })
@@ -833,41 +1096,23 @@ find_run = |hand| List.fold(RocList.indices(52), [], |found, k| {
 worst : List(U64) -> U64
 worst = |hand| List.fold(hand, none, |best, c| if best >= 52 or hand_value(c) > hand_value(best) { c } else { best })
 
-## One move by the seat on turn: draw from the stock, meld a set or a run,
-## lay a card off, or discard the card worth most.
+## One move by the seat on turn, by the same procedure `cpu` and `hint`
+## use, so the long-match test below exercises the shipped opponent.
 bot_step : Model -> Model
-bot_step = |m| {
-    s = m.turn
-    who = seat_name(s)
-    if m.phase == "done" {
-        m
-    } else if m.phase == "draw" {
-        run(m, ["as ${who}", "draw"])
-    } else {
-        hand = hand_of(m, s)
-        set = find_set(hand)
-        straight = find_run(hand)
-        layable = List.keep_if(hand, |c| lay_target(m.melds, c) < List.len(m.melds))
-        if !(List.is_empty(set)) {
-            run(m, ["as ${who}", "meld ${deck_text(set)}"])
-        } else if !(List.is_empty(straight)) {
-            run(m, ["as ${who}", "meld ${deck_text(straight)}"])
-        } else if !(List.is_empty(layable)) {
-            run(m, ["as ${who}", "lay ${card_name(List.first(layable) ?? 0)}"])
-        } else {
-            run(m, ["as ${who}", "discard ${card_name(worst(hand))}"])
-        }
-    }
-}
+bot_step = |m| cpu_step(m)
 
 bot_steps : Model, U64 -> Model
 bot_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| bot_step(m))
 
-## Hidden cards: no card of either hand appears in the records.
+## Hidden cards: no card of either hand appears in the records, unless it
+## was made public on the way there: still in the pile, or named in the
+## journal by a public event (a pile card taken into a hand was face up
+## for everyone first, and a scored round reveals both hands).
 hides_hands : Model -> Bool
 hides_hands = |model| {
     text = records(model)
-    List.all(List.concat(hand_of(model, 0), hand_of(model, 1)), |c| !(Str.contains(text, card_name(c))) or List.any(model.pile, |p| p == c))
+    public = Str.join_with(List.append(model.journal, deck_text(model.pile)), " ")
+    List.all(List.concat(hand_of(model, 0), hand_of(model, 1)), |c| !(Str.contains(text, card_name(c))) or Str.contains(public, card_name(c)))
 }
 
 # Cards: names round-trip and values follow the rules.
@@ -1047,4 +1292,84 @@ expect {
     and Str.contains(run(m, ["help"]).last_msg, "reset")
     and update(run(m, ["as spectator", "draw"]), 1, "reset") == m
     and Str.contains(view(m), "\"reset\"")
+}
+
+# CPU, hint, buttons and the goal line: cpu plays the turn seat's whole
+# turn without changing the viewer, hint advises only that seat, and no
+# card of the turn seat's hand reaches another viewer through a hint.
+expect {
+    m = init(42)
+    cpued = run(m, ["cpu"])
+    hinted = run(m, ["as p2", "hint"])
+    leak = run(m, ["hint"])
+    spec = run(m, ["as spectator", "hint"])
+    Str.starts_with(cpued.last_msg, "CPU p2:") and cpued.viewer == "p1"
+    and (cpued.turn == 0 or cpued.round != m.round or cpued.phase == "done")
+    and !(List.is_empty(cpued.moves)) and List.all(cpued.moves, |mv| Str.starts_with(mv, "p2 "))
+    and snapshot(restore(snapshot(cpued))) == snapshot(cpued)
+    and Str.starts_with(hinted.last_msg, "HINT p2:") and hinted.hands == m.hands and hinted.moves == m.moves
+    and leak.last_msg == "ERROR: hint_only_for_seat_on_turn"
+    and spec.last_msg == "ERROR: hint_only_for_seat_on_turn"
+    and List.all(hand_of(m, 1), |c| !(Str.contains(leak.last_msg, card_name(c))))
+    and Str.contains(view(m), "\"cpu\"") and Str.contains(view(m), "\"hint\"") and Str.contains(view(m), "\"next\"")
+    and Str.contains(stdio_view(m), "buttons:")
+    and List.any(projection(m, "spectator"), |l| Str.contains(l, "goal:"))
+    and Str.contains(run(m, ["help"]).last_msg, "cpu") and Str.contains(run(m, ["help"]).last_msg, "next")
+}
+
+# CPU and hint decisions depend only on the turn seat's hand and public
+# facts: changing the other hand and the stock's contents changes neither.
+# The stock is rotated, not emptied: its size is public, and an empty stock
+# would legitimately end the round on the discard, changing the message.
+expect {
+    m = init(7)
+    base = { ..m, phase: "play", turn: 0, pile: [], melds: [], hands: [cards("8C 8D 8S 2C KD"), cards("AS KS QD")], took: none, must: none }
+    variant = { ..base, stock: List.concat(List.drop_first(base.stock, 1), List.take_first(base.stock, 1)), hands: [hand_of(base, 0), cards("3C 4D 5S")] }
+    cpued = run(base, ["cpu"])
+    cpued_v = run(variant, ["cpu"])
+    hinted = run(base, ["hint"])
+    cpued.turn == 1 and table_points(cpued, 0) == 24
+    and cpued.moves == cpued_v.moves and cpued.last_msg == cpued_v.last_msg
+    and hinted.last_msg == "HINT p1: meld 8C 8D 8S - points on the table beat cards in hand"
+    and hinted.last_msg == run(variant, ["hint"]).last_msg
+}
+
+# Digging: hint and cpu dig for a card that melds, meld it that turn, and
+# pass; a meld that would strand the just-taken card is skipped instead.
+expect {
+    m = init(7)
+    dig = { ..m, phase: "draw", turn: 0, pile: cards("8H 3C KD"), melds: [], hands: [cards("8C 8D 2S 5C 6D 9S JC QS TD 7S AD 4H 3D"), hand_of(m, 1)] }
+    cpued = run(dig, ["cpu"])
+    took_base = { ..m, phase: "play", turn: 0, pile: [], melds: [], hands: [cards("8C 8D 8S QS"), hand_of(m, 1)], took: parse_card("QS"), must: none }
+    took_cpu = run(took_base, ["cpu"])
+    Str.contains(run(dig, ["hint"]).last_msg, "take 8H")
+    and cpued.turn == 1 and cpued.must == none and table_points(cpued, 0) == 24
+    and !(Str.contains(cpued.last_msg, "ERROR"))
+    and took_cpu.turn == 1 and !(Str.contains(took_cpu.last_msg, "ERROR"))
+    and (List.last(took_cpu.pile) ?? none) == parse_card("8C")
+    and find_run(cards("AH 2H 3H 9C")) == cards("AH 2H 3H")
+}
+
+# Next rematches only after the match, the goal line names the leader,
+# a legacy snapshot still replays, and cpu alone can finish a match.
+expect {
+    m = init(42)
+    done = { ..m, phase: "done", winner: 0, scores: [504, 285] }
+    nxt = run(done, ["next"])
+    early = run(m, ["next"])
+    goal = projection({ ..m, scores: [320, 283] }, "spectator")
+    tied = projection({ ..m, scores: [500, 500] }, "spectator")
+    legacy = restore("{\"v\":\"RUMMY500-1\",\"seed\":42,\"moves\":[\"p2 draw\"],\"viewer\":\"p1\",\"steps\":1,\"last_msg\":\"\"}")
+    cpu_match = List.fold(RocList.indices(900), init(42), |acc, _| update(acc, 1, "cpu"))
+    nxt.phase == "draw" and nxt.scores == [0, 0] and nxt.round == 1 and nxt.seed == 43 and nxt.viewer == m.viewer
+    and Str.starts_with(nxt.last_msg, "NEXT match DEAL round 1")
+    and snapshot(restore(snapshot(nxt))) == snapshot(nxt)
+    and early.last_msg == "ERROR: match_in_progress" and early.hands == m.hands
+    and run(done, ["cpu"]).last_msg == "ERROR: game_over"
+    and run(done, ["hint"]).last_msg == "ERROR: game_over"
+    and List.any(goal, |l| Str.contains(l, "p1 leads by 37, needs 180 more"))
+    and List.any(tied, |l| Str.contains(l, "tied at 500"))
+    and legacy.moves == ["p2 draw"] and legacy.phase == "play" and legacy.turn == 1
+    and cpu_match.phase == "done" and i_at(cpu_match.scores, cpu_match.winner) >= 500
+    and snapshot(restore(snapshot(cpu_match))) == snapshot(cpu_match)
 }

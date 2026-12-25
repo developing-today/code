@@ -47,6 +47,13 @@ Model : {
     pinned : Bool,
     ws_rev : U64,
     ws_history : List(Str),
+    game_seed : U64,
+    game_round : U64,
+    game_score : I64,
+    game_streak : U64,
+    game_lives : U64,
+    game_answer : U64,
+    game_hint : U64,
 }
 
 ## A schedule: allowed values per field, indexed by value.
@@ -66,7 +73,7 @@ Spec : {
 
 title = "Cron & systemd Timer Explainer"
 app_id = "cron-explain"
-help = "Enter cron and five fields, like cron 0 9 * * 1-5, or cron @daily. Enter timer and a systemd OnCalendar line, like timer Mon..Fri *-*-* 09:00. Enter from, tz UTC|+HH:MM|-HH:MM, save <name>, schedules, presets, load <name>, unsave <name>, overlaps <from> <hours>, pin or unpin."
+help = "Enter cron and five fields, like cron 0 9 * * 1-5, or cron @daily. Enter timer and a systemd OnCalendar line, like timer Mon..Fri *-*-* 09:00. Enter from, tz UTC|+HH:MM|-HH:MM, save <name>, schedules, presets, load <name>, unsave <name>, overlaps <from> <hours>, pin or unpin. Enter challenge [seed] for a 5-round quiz: answer 1-4 or guess <n>, hint (-25 points), next."
 
 limit : U64
 limit = 1024
@@ -107,10 +114,17 @@ init = |_seed| {
     pinned: Bool.False,
     ws_rev: 0,
     ws_history: [],
+    game_seed: 0,
+    game_round: 0,
+    game_score: 0,
+    game_streak: 0,
+    game_lives: 0,
+    game_answer: 0,
+    game_hint: 0,
 }
 
 has_ws : Model -> Bool
-has_ws = |model| model.tz_mins != 0 or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history)
+has_ws = |model| model.tz_mins != 0 or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history) or model.game_seed != 0 or model.game_round != 0 or model.game_score != 0 or model.game_streak != 0 or model.game_lives != 0 or model.game_answer != 0 or model.game_hint != 0
 
 push_history : List(Str), Str -> List(Str)
 push_history = |hist, entry| {
@@ -286,11 +300,224 @@ apply = |model, words| {
         }
         "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") })
         "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") })
+        "challenge" | "quiz" | "restart" | "answer" | "guess" | "hint" | "next" | "1" | "2" | "3" | "4" => Ready(apply_challenge(model, words))
         _ => Ready(Commands.fail(model, help))
     }
     match action {
         Ready(m) => m
         Refresh(r) => show(r.next, model, r.force_ws, r.ws_cmd, r.msg_prefix)
+    }
+}
+
+# --- Challenge quiz (additive arcade mode) ---
+# Five escalating rounds, goal 300, three lives. Odd rounds ask what an
+# expression means (describe), even rounds its next run (upcoming/stamp)
+# after a fixed moment. Correct +100, hint -25, wrong/skip -1 life.
+# game_round 0 = inactive, 1-5 = playing, 6 = over; game_answer 0 = answered.
+
+game_goal : I64
+game_goal = 300
+
+challenge_base : U64
+challenge_base = 1796983200
+
+challenge_pool : List(Str)
+challenge_pool = ["cron 0 9 * * *", "cron 30 8 * * *", "cron 0 9 * * 1-5", "cron */15 * * * *", "cron 0 0 13 * 5", "cron 30 2 1 * *", "cron 0 8-18 * * 1-5", "timer Fri *-*-13 00:00", "cron 0 0 29 2 *", "cron 15 3 1 jan-mar *"]
+
+challenge_index : U64, U64 -> U64
+challenge_index = |seed, round| (round - 1) * 2 + seed % 2
+
+challenge_expr : U64, U64 -> Str
+challenge_expr = |seed, round| List.get(challenge_pool, challenge_index(seed, round)) ?? "cron 0 9 * * *"
+
+challenge_answer_for : U64, U64 -> U64
+challenge_answer_for = |seed, round| {
+    k = (seed + round) % 4
+    if k == 0 { 1 } else { 5 - k }
+}
+
+challenge_describe : Str -> Str
+challenge_describe = |expr| match parse_spec_expr(expr) {
+    Ok(spec) => describe(spec)
+    Err(_) => expr
+}
+
+challenge_next_time : Str -> U64
+challenge_next_time = |expr| match parse_spec_expr(expr) {
+    Ok(spec) => List.first(upcoming(spec, challenge_base, 1)) ?? challenge_base
+    Err(_) => challenge_base
+}
+
+challenge_options : Model -> List(Str)
+challenge_options = |model| {
+    expr = challenge_expr(model.game_seed, model.game_round)
+    idx = challenge_index(model.game_seed, model.game_round)
+    base_opts = if model.game_round % 2 == 0 {
+        t = challenge_next_time(expr)
+        secs = Str.starts_with(expr, "timer ")
+        [stamp(t, secs), stamp(t + 3600, secs), stamp(t + 86400, secs), stamp(t + 604800, secs)]
+    } else {
+        [challenge_describe(expr), challenge_describe(List.get(challenge_pool, (idx + 2) % 10) ?? expr), challenge_describe(List.get(challenge_pool, (idx + 4) % 10) ?? expr), challenge_describe(List.get(challenge_pool, (idx + 6) % 10) ?? expr)]
+    }
+    k = (model.game_seed + model.game_round) % 4
+    List.concat(List.drop_first(base_opts, k), List.take_first(base_opts, k))
+}
+
+challenge_status : Model -> Str
+challenge_status = |model| {
+    level = if model.game_round > 5 { 5 } else if model.game_round == 0 { 1 } else { model.game_round }
+    danger = if model.game_lives >= 3 { "Low" } else if model.game_lives == 2 { "Medium" } else if model.game_lives == 1 { "High!" } else { "Out" }
+    "Score: ${model.game_score.to_str()}  Goal: ${game_goal.to_str()}  Streak: ${model.game_streak.to_str()}  Level: ${level.to_str()}  Lives: ${model.game_lives.to_str()}  Danger: ${danger}"
+}
+
+challenge_buttons : Str
+challenge_buttons = "[Challenge] [Hint] [Next] [Help] [1] [2] [3] [4]"
+
+challenge_verdict : Model -> Str
+challenge_verdict = |model| if model.game_lives == 0 { "Game over — out of lives." } else if model.game_score >= game_goal { "You win!" } else { "Game over — goal missed." }
+
+challenge_hint_text : Model, U64 -> Str
+challenge_hint_text = |model, which| {
+    if which == 2 {
+        "Hint: option ${(challenge_answer_for(model.game_seed, model.game_round) % 4 + 1).to_str()} is wrong."
+    } else {
+        expr = challenge_expr(model.game_seed, model.game_round)
+        words = Str.split_on(expr, " ")
+        if Str.starts_with(expr, "cron ") and List.len(words) == 6 {
+            "Hint: minute=${Commands.arg(words, 1)} hour=${Commands.arg(words, 2)} day-of-month=${Commands.arg(words, 3)} month=${Commands.arg(words, 4)} day-of-week=${Commands.arg(words, 5)}."
+        } else {
+            "Hint: read it as weekdays, then date, then time: ${Str.join_with(List.drop_first(words, 1), " ")}."
+        }
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if model.game_round > 5 {
+        [challenge_verdict(model), challenge_status(model), "Enter challenge to restart, or next for a new seed.", challenge_buttons]
+    } else if model.game_round == 0 {
+        ["Enter challenge to start the quiz.", challenge_buttons]
+    } else {
+        expr = challenge_expr(model.game_seed, model.game_round)
+        question = if model.game_round % 2 == 0 {
+            "After ${stamp(challenge_base, Bool.False)} UTC, when does ${expr} next run?"
+        } else {
+            "What does ${expr} mean?"
+        }
+        hints = if model.game_hint >= 2 {
+            [challenge_hint_text(model, 1), challenge_hint_text(model, 2)]
+        } else if model.game_hint == 1 {
+            [challenge_hint_text(model, 1)]
+        } else {
+            []
+        }
+        head = ["Challenge round ${model.game_round.to_str()}/5 (seed ${model.game_seed.to_str()})", challenge_status(model), question]
+        opts = List.map_with_index(challenge_options(model), |opt, i| "${(i + 1).to_str()}) ${opt}")
+        List.concat(List.concat(head, opts), List.append(hints, challenge_buttons))
+    }
+}
+
+challenge_view : Model, Str, Bool -> Model
+challenge_view = |model, message, ok| { ..model, ok, lines: challenge_lines(model), message }
+
+challenge_start : Model, U64 -> Model
+challenge_start = |model, seed| {
+    base = { ..model, game_seed: seed, game_round: 1, game_score: 0, game_streak: 0, game_lives: 3, game_answer: challenge_answer_for(seed, 1), game_hint: 0 }
+    challenge_view(base, "Challenge started: 5 rounds, goal ${game_goal.to_str()}, 3 lives. Answer 1-4, hint costs 25, next skips (-1 life).", Bool.True)
+}
+
+## Move to the next round, or end the game after round 5 / at 0 lives.
+challenge_advance : Model, Str, Bool -> Model
+challenge_advance = |model, message, ok| {
+    if model.game_round >= 5 or model.game_lives == 0 {
+        ended = { ..model, game_round: 6, game_answer: 0 }
+        challenge_view(ended, "${message} ${challenge_verdict(ended)} Enter challenge to restart, or next for a new seed.", ok)
+    } else {
+        nxt = { ..model, game_round: model.game_round + 1, game_hint: 0, game_answer: challenge_answer_for(model.game_seed, model.game_round + 1) }
+        challenge_view(nxt, message, ok)
+    }
+}
+
+apply_challenge : Model, List(Str) -> Model
+apply_challenge = |model, words| match Commands.arg(words, 0) {
+    "challenge" | "quiz" | "restart" => {
+        if List.len(words) == 1 {
+            challenge_start(model, if model.game_seed == 0 { 1 } else { model.game_seed })
+        } else if List.len(words) == 2 {
+            match number(Str.to_utf8(Commands.arg(words, 1))) {
+                Ok(seed) if seed >= 1 and seed <= 999999 => challenge_start(model, seed)
+                _ => Commands.fail(model, "Use challenge or challenge <seed> with a seed from 1 to 999999.")
+            }
+        } else {
+            Commands.fail(model, "Use challenge or challenge <seed>.")
+        }
+    }
+    "hint" => {
+        if List.len(words) != 1 {
+            Commands.fail(model, "Enter hint on its own.")
+        } else if model.game_round == 0 {
+            Commands.fail(model, "Enter challenge first, then hint.")
+        } else if model.game_round > 5 {
+            Commands.fail(model, "Game over. Enter challenge to restart or next for a new seed.")
+        } else if model.game_answer == 0 {
+            Commands.fail(model, "Already answered. Enter next for the next round.")
+        } else if model.game_hint >= 2 {
+            Commands.fail(model, "No more hints this round.")
+        } else {
+            challenge_view({ ..model, game_score: model.game_score - 25, game_hint: model.game_hint + 1 }, "Hint used: -25 points.", Bool.True)
+        }
+    }
+    "next" => {
+        if List.len(words) != 1 {
+            Commands.fail(model, "Enter next on its own.")
+        } else if model.game_round == 0 {
+            Commands.fail(model, "Enter challenge first, then next.")
+        } else if model.game_round > 5 {
+            challenge_start(model, if model.game_seed >= 999999 { 1 } else { model.game_seed + 1 })
+        } else if model.game_answer != 0 {
+            correct = List.get(challenge_options(model), model.game_answer - 1) ?? ""
+            skipped = { ..model, game_lives: if model.game_lives > 0 { model.game_lives - 1 } else { 0 }, game_streak: 0, game_answer: 0 }
+            challenge_advance(skipped, "Skipped (-1 life). Correct was ${model.game_answer.to_str()}) ${correct}.", Bool.False)
+        } else {
+            challenge_advance(model, "Round ${(model.game_round + 1).to_str()} of 5.", Bool.True)
+        }
+    }
+    _ => {
+        guess_raw = if List.len(words) == 1 { Commands.arg(words, 0) } else { Commands.arg(words, 1) }
+        guess = match number(Str.to_utf8(guess_raw)) {
+            Ok(n) if n >= 1 and n <= 4 and List.len(words) <= 2 => Ok(n)
+            _ => Err(Invalid)
+        }
+        match guess {
+            Err(_) => Commands.fail(model, "Answer with answer <1-4>, guess <1-4>, or just 1, 2, 3 or 4.")
+            Ok(n) => {
+                if model.game_round == 0 {
+                    Commands.fail(model, "Enter challenge first, then answer 1-4.")
+                } else if model.game_round > 5 {
+                    Commands.fail(model, "Game over. Enter challenge to restart or next for a new seed.")
+                } else if model.game_answer == 0 {
+                    Commands.fail(model, "Already answered. Enter next for the next round.")
+                } else if n == model.game_answer {
+                    scored = { ..model, game_score: model.game_score + 100, game_streak: model.game_streak + 1, game_answer: 0 }
+                    if model.game_round >= 5 {
+                        challenge_advance(scored, "Correct! +100 points.", Bool.True)
+                    } else {
+                        viewed = challenge_view(scored, "Correct! +100 points. Enter next.", Bool.True)
+                        { ..viewed, lines: List.append(challenge_lines(scored), "Correct! +100 points. Enter next.") }
+                    }
+                } else {
+                    correct = List.get(challenge_options(model), model.game_answer - 1) ?? ""
+                    hurt = { ..model, game_lives: if model.game_lives > 0 { model.game_lives - 1 } else { 0 }, game_streak: 0, game_answer: 0 }
+                    note = "Wrong (-1 life). Correct was ${model.game_answer.to_str()}) ${correct}."
+                    if model.game_round >= 5 or hurt.game_lives == 0 {
+                        challenge_advance(hurt, note, Bool.False)
+                    } else {
+                        viewed = challenge_view(hurt, "${note} Enter next.", Bool.False)
+                        { ..viewed, lines: List.append(challenge_lines(hurt), "${note} Enter next.") }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -939,7 +1166,7 @@ json_presets : List(Preset) -> Str
 json_presets = |presets| "[${Str.join_with(List.map(presets, |p| "{\"name\":${Line.json_quote(p.name)},\"command\":${Line.json_quote(p.command)}}"), ",")}]"
 
 effective_rev : Model -> U64
-effective_rev = |model| if model.ws_rev > 0 { model.ws_rev } else if model.expr != "" or model.from != Unset { 1 } else { 0 }
+effective_rev = |model| if model.ws_rev > 0 { model.ws_rev } else if model.expr != "" or model.from != Unset or model.game_round != 0 { 1 } else { 0 }
 
 effective_history : Model -> List(Str)
 effective_history = |model| {
@@ -956,7 +1183,7 @@ persistence_hint : Model -> Str
 persistence_hint = |model| {
     if model.pinned {
         "pinned_permanent"
-    } else if model.expr == "" and model.from == Unset and List.is_empty(model.presets) and List.is_empty(model.ws_history) and model.tz_mins == 0 {
+    } else if model.expr == "" and model.from == Unset and List.is_empty(model.presets) and List.is_empty(model.ws_history) and model.tz_mins == 0 and model.game_round == 0 {
         "ephemeral"
     } else {
         "auto_saved"
@@ -997,7 +1224,7 @@ snapshot = |model| {
             At(seconds) => seconds.to_str()
             Unset => "unset"
         }
-        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"from\":${Line.json_quote(from_val)},\"expr\":${Line.json_quote(model.expr)},\"tz_mins\":${model.tz_mins.to_str()},\"lines\":${json_str_list(model.lines)},\"ok\":${json_bool_str(model.ok)},\"message\":${Line.json_quote(model.message)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)}}"
+        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"from\":${Line.json_quote(from_val)},\"expr\":${Line.json_quote(model.expr)},\"tz_mins\":${model.tz_mins.to_str()},\"lines\":${json_str_list(model.lines)},\"ok\":${json_bool_str(model.ok)},\"message\":${Line.json_quote(model.message)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"game_seed\":${model.game_seed.to_str()},\"game_round\":${model.game_round.to_str()},\"game_score\":${model.game_score.to_str()},\"game_streak\":${model.game_streak.to_str()},\"game_lives\":${model.game_lives.to_str()},\"game_answer\":${model.game_answer.to_str()},\"game_hint\":${model.game_hint.to_str()}}"
     }
 }
 
@@ -1046,6 +1273,40 @@ json_str_items = |doc, key, cap| List.fold(List.take_first(json_arr(doc, key), c
     Ok(s) if Str.count_utf8_bytes(s) <= limit => List.append(acc, s)
     _ => acc
 })
+
+json_u64 : RocJson, Str, U64 -> U64
+json_u64 = |doc, key, cap| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => match number(Str.to_utf8(s)) {
+            Ok(n) if n <= cap => n
+            _ => 0
+        }
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
+
+json_i64 : RocJson, Str -> I64
+json_i64 = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => {
+            bs = Str.to_utf8(s)
+            if at(bs, 0) == 45 {
+                match number(List.drop_first(bs, 1)) {
+                    Ok(n) if n <= 100000 => 0 - n.to_i64_wrap()
+                    _ => 0
+                }
+            } else {
+                match number(bs) {
+                    Ok(n) if n <= 100000 => n.to_i64_wrap()
+                    _ => 0
+                }
+            }
+        }
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
 
 restore_json : Str -> Model
 restore_json = |text| match RocJson.decode_bounded(text, 65536) {
@@ -1108,6 +1369,13 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                         pinned,
                         ws_rev,
                         ws_history,
+                        game_seed: json_u64(doc, "game_seed", 999999),
+                        game_round: json_u64(doc, "game_round", 6),
+                        game_score: json_i64(doc, "game_score"),
+                        game_streak: json_u64(doc, "game_streak", 5),
+                        game_lives: json_u64(doc, "game_lives", 3),
+                        game_answer: json_u64(doc, "game_answer", 4),
+                        game_hint: json_u64(doc, "game_hint", 2),
                     }
                 }
                 _ => init(0)
@@ -1156,6 +1424,13 @@ restore = |text| {
                                 pinned: Bool.False,
                                 ws_rev: 0,
                                 ws_history: [],
+                                game_seed: 0,
+                                game_round: 0,
+                                game_score: 0,
+                                game_streak: 0,
+                                game_lives: 0,
+                                game_answer: 0,
+                                game_hint: 0,
                             })
                             Err(_) => Err(Invalid)
                         }
@@ -1288,3 +1563,49 @@ expect {
     and after.ws_rev == 1
     and bump_ws({ ..m, ws_rev: 18446744073709551615 }, "pin").ws_rev == 18446744073709551615
 }
+
+# Challenge quiz: seeded playthrough to a win (hint costs 25, correct +100).
+expect {
+    started = update(init(0), 1, "challenge 1")
+    hinted = update(started, 1, "hint")
+    played = update(update(update(update(update(update(update(update(update(hinted, 1, "answer 3"), 1, "next"), 1, "guess 2"), 1, "next"), 1, "1"), 1, "next"), 1, "answer 4"), 1, "next"), 1, "answer 3")
+    List.get(lines(started), 1) == Ok("Score: 0  Goal: 300  Streak: 0  Level: 1  Lives: 3  Danger: Low")
+    and List.get(lines(started), 5) == Ok("3) 08:30 every day")
+    and List.contains(lines(started), "[Challenge] [Hint] [Next] [Help] [1] [2] [3] [4]")
+    and hinted.game_score == -25
+    and List.any(lines(hinted), |row| Str.starts_with(row, "Hint:"))
+    and played.game_round == 6
+    and played.game_score == 475
+    and played.game_lives == 3
+    and played.game_streak == 5
+    and Str.contains(played.message, "You win!")
+    and restore(snapshot(played)) == played
+    and restore(snapshot(hinted)) == hinted
+}
+
+# Challenge next-run round derives its answer from upcoming/stamp; next skips.
+expect {
+    round2 = update(update(init(0), 1, "challenge 1"), 1, "next")
+    round2.game_round == 2
+    and round2.game_lives == 2
+    and List.get(lines(round2), 4) == Ok("2) Fri 2026-12-11 10:15")
+}
+
+# Three wrong answers lose all lives; next after the end starts a new seed.
+expect {
+    lost = update(update(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "next"), 1, "answer 1"), 1, "next"), 1, "answer 2")
+    restarted = update(lost, 1, "next")
+    lost.game_round == 6
+    and lost.game_lives == 0
+    and Str.contains(lost.message, "Game over")
+    and !update(lost, 1, "answer 1").ok
+    and restarted.game_round == 1
+    and restarted.game_seed == 2
+    and restarted.game_score == 0
+    and restarted.game_lives == 3
+    and update(restarted, 1, "challenge").game_seed == 2
+}
+
+# Legacy snapshots and pre-challenge JSON restore with the quiz inactive.
+expect restore(snapshot(fixture)) == fixture and fixture.game_round == 0
+expect restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"cron-explain\",\"from\":\"unset\",\"tz_mins\":0,\"expr\":\"\",\"lines\":[],\"ok\":true,\"message\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[],\"history\":[]}").game_round == 0

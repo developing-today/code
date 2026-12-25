@@ -48,6 +48,8 @@ RentParams : {
     saving : U64,
 }
 
+ChPhase : [Idle, Active, Won, Lost, Done]
+
 Model : {
     income : U64,
     pct : U64,
@@ -55,6 +57,11 @@ Model : {
     fees : U64,
     saving : U64,
     workspace : Workspace.State,
+    ch_round : U64,
+    ch_score : U64,
+    ch_streak : U64,
+    ch_wins : U64,
+    ch_phase : ChPhase,
     mode : ViewMode,
     message : Str,
     ok : Bool,
@@ -62,7 +69,7 @@ Model : {
 
 title = "Rent Affordability"
 app_id = "rent-affordability"
-help = "Enter yearly income in dollars, the rent rule percent, deposit months, fees in dollars and monthly saving in dollars. Try rent 60000 30 1 200 400"
+help = "Enter yearly income in dollars, the rent rule percent, deposit months, fees in dollars and monthly saving in dollars. Try rent 60000 30 1 200 400. Challenge game: challenge, answer <amount>, hint (-30 pts), next."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 wants : Model -> Str
@@ -72,7 +79,11 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| {
+    invite = if model.ch_round == 0 { ["Goal: type challenge for 5 escalating rent rounds."] } else { [] }
+    rows = List.concat(lines(model), List.append(invite, "[Challenge] [Next] [Hint] [Help] [Reset]"))
+    { app_id, title, lines: rows, message: model.message, ok: model.ok }
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example or help (presets, history, compare, undo/redo, export)")
@@ -100,6 +111,11 @@ init = |_seed| {
     fees: 0,
     saving: 0,
     workspace: Workspace.initial(Workspace.default_history_cap),
+    ch_round: 0,
+    ch_score: 0,
+    ch_streak: 0,
+    ch_wins: 0,
+    ch_phase: Idle,
     mode: Calc,
     message: help,
     ok: Bool.True,
@@ -109,9 +125,16 @@ example : Model -> Model
 example = |model| apply(model, ["rent", "60000", "30", "1", "200", "400"])
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match try_workspace(model, words) {
-    Ok(next) => next
-    Err(NotWorkspace) => apply_calc(model, words)
+apply = |model, words| match Commands.arg(words, 0) {
+    "challenge" => ch_start(model)
+    "next" => ch_next(model)
+    "hint" => ch_hint(model)
+    "answer" => ch_answer(model, words)
+    _ =>
+        match try_workspace(model, words) {
+            Ok(next) => next
+            Err(NotWorkspace) => apply_calc(model, words)
+        }
 }
 
 parse_rent : List(Str) -> Try(RentParams, Str)
@@ -157,6 +180,11 @@ apply_calc = |model, words| match parse_rent(words) {
             fees: r.fees,
             saving: r.saving,
             workspace: ws2,
+            ch_round: model.ch_round,
+            ch_score: model.ch_score,
+            ch_streak: model.ch_streak,
+            ch_wins: model.ch_wins,
+            ch_phase: model.ch_phase,
             mode: Calc,
             ok: Bool.True,
             message: "Ceiling rounds down to the cent. Move-in total is before any last-month prepayment beyond the deposit months entered.",
@@ -177,6 +205,11 @@ load_active_fields = |model, ws, msg| {
                 fees: r.fees,
                 saving: r.saving,
                 workspace: ws,
+                ch_round: model.ch_round,
+                ch_score: model.ch_score,
+                ch_streak: model.ch_streak,
+                ch_wins: model.ch_wins,
+                ch_phase: model.ch_phase,
                 mode: Calc,
                 ok: Bool.True,
                 message: msg,
@@ -253,12 +286,14 @@ calc_lines_for = |r| {
 
 lines : Model -> List(Str)
 lines = |m| match m.mode {
-    Calc =>
-        if m.income == 0 or !m.ok {
+    Calc => {
+        base = if m.income == 0 or !m.ok {
             []
         } else {
             calc_lines_for({ income: m.income, pct: m.pct, deposit_months: m.deposit_months, fees: m.fees, saving: m.saving })
         }
+        List.concat(base, ch_lines(m))
+    }
     Presets => {
         presets = Workspace.list_presets(m.workspace)
         if List.is_empty(presets) {
@@ -285,13 +320,179 @@ lines = |m| match m.mode {
     }
 }
 
+## Challenge state rides the snapshot as a canonical suffix token
+## ("challenge <round> <score> <streak> <wins> <phase>"), omitted while
+## idle so legacy snapshots stay byte-identical and still restore.
 snapshot : Model -> Str
-snapshot = |m| if m.income == 0 { "" } else {
-    format_rent_cmd({ income: m.income, pct: m.pct, deposit_months: m.deposit_months, fees: m.fees, saving: m.saving })
+snapshot = |m| {
+    rent_part = if m.income == 0 { "" } else {
+        format_rent_cmd({ income: m.income, pct: m.pct, deposit_months: m.deposit_months, fees: m.fees, saving: m.saving })
+    }
+    if m.ch_round == 0 {
+        rent_part
+    } else {
+        token = "challenge ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_streak.to_str()} ${m.ch_wins.to_str()} ${ch_phase_token(m.ch_phase)}"
+        if Str.is_empty(rent_part) { token } else { "${rent_part} ${token}" }
+    }
 }
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "rent ") { update(init(0), 1, text) } else { init(0) }
+restore = |text| {
+    words = Str.split_on(text, " ")
+    if Commands.arg(words, 0) == "rent" {
+        base = update(init(0), 1, Str.join_with(List.take_first(words, 6), " "))
+        ch_decode(base, List.drop_first(words, 6))
+    } else if Commands.arg(words, 0) == "challenge" {
+        ch_decode(init(0), words)
+    } else {
+        init(0)
+    }
+}
+
+ch_phase_token : ChPhase -> Str
+ch_phase_token = |phase| match phase {
+    Idle => "i"
+    Active => "a"
+    Won => "w"
+    Lost => "l"
+    Done => "d"
+}
+
+ch_decode : Model, List(Str) -> Model
+ch_decode = |model, words| {
+    round = Portions.amount(Commands.arg(words, 1), 0)
+    if Commands.arg(words, 0) != "challenge" or List.len(words) != 6 or round == 0 or round > 5 {
+        model
+    } else {
+        phase = match Commands.arg(words, 5) {
+            "a" => Active
+            "w" => Won
+            "l" => Lost
+            "d" => Done
+            _ => Idle
+        }
+        {
+            ..model,
+            ch_round: round,
+            ch_score: Portions.amount(Commands.arg(words, 2), 0),
+            ch_streak: Portions.amount(Commands.arg(words, 3), 0),
+            ch_wins: Portions.amount(Commands.arg(words, 4), 0),
+            ch_phase: phase,
+            mode: Calc,
+            ok: Bool.True,
+            message: "Challenge restored at round ${round.to_str()} of 5.",
+        }
+    }
+}
+
+## --- Challenge game: 5 deterministic escalating rounds -------------------
+## Scenarios are fixed by round number (no randomness): ceiling, move-in,
+## months to save, then exact-cent move-in totals. One answer per round;
+## correct scores 100 x round plus a 25-per-streak bonus, wrong loses the
+## round and 50 points, a hint costs 30 points.
+ch_scenario : U64 -> { prompt : Str, goal : Str, expected : U64, hint : Str }
+ch_scenario = |round| match round {
+    1 => { prompt: "Round 1: $48000/yr, 30% rule.", goal: "Answer the monthly rent ceiling.", expected: 120000, hint: "Hint: ceiling = income x pct / 12, pct as a percent." }
+    2 => { prompt: "Round 2: $72000/yr, 25%, 1 deposit month, $300 fees.", goal: "Answer the move-in total.", expected: 330000, hint: "Hint: move-in = ceiling + deposit months x ceiling + fees." }
+    3 => { prompt: "Round 3: $54000/yr, 30%, 2 dep. months, $150 fees, save $600/mo.", goal: "Answer months to save for move-in.", expected: 700, hint: "Hint: months = move-in / monthly saving, rounded up." }
+    4 => { prompt: "Round 4: $96000/yr, 28%, 1 deposit month, $460 fees.", goal: "Answer the move-in total.", expected: 494000, hint: "Hint: ceiling is $96000 x 28% / 12; add deposit and fees." }
+    _ => { prompt: "Round 5: $125000/yr, 32%, 2 deposit months, $500 fees.", goal: "Answer move-in, exact to the cent.", expected: 1049999, hint: "Hint: ceiling floors to cents: $125000 x 32% / 12 = $3333.33." }
+}
+
+ch_grade : U64 -> Str
+ch_grade = |score| if score >= 1600 { "S" } else if score >= 1300 { "A" } else if score >= 1000 { "B" } else if score >= 600 { "C" } else { "D" }
+
+ch_sub : U64, U64 -> U64
+ch_sub = |score, cost| if score >= cost { score - cost } else { 0 }
+
+ch_lines : Model -> List(Str)
+ch_lines = |m| if m.ch_round == 0 { [] } else {
+    sc = ch_scenario(m.ch_round)
+    status = match m.ch_phase {
+        Active => "Goal: ${sc.goal} answer <amount>; hint -30 pts."
+        Won => "Round won. Press next to escalate."
+        Lost => "Round lost. Press next to escalate."
+        Done => "Challenge complete: grade ${ch_grade(m.ch_score)} (${m.ch_wins.to_str()}/5 wins). Type challenge to replay."
+        Idle => "Type challenge to start."
+    }
+    [
+        "Challenge round ${m.ch_round.to_str()}/5 | Score: ${m.ch_score.to_str()} | Streak: ${m.ch_streak.to_str()} | Wins: ${m.ch_wins.to_str()}",
+        sc.prompt,
+        status,
+    ]
+}
+
+ch_start : Model -> Model
+ch_start = |model| {
+    sc = ch_scenario(1)
+    {
+    ..model,
+    ch_round: 1,
+    ch_score: 0,
+    ch_streak: 0,
+    ch_wins: 0,
+    ch_phase: Active,
+    mode: Calc,
+    ok: Bool.True,
+    message: "Challenge started! ${sc.prompt} ${sc.goal}",
+    }
+}
+
+ch_next : Model -> Model
+ch_next = |model| match model.ch_phase {
+    Idle => ch_start(model)
+    Active => { ..model, ok: Bool.False, message: "WARNING: answer round ${model.ch_round.to_str()} first (answer <amount>), or take a hint." }
+    Done => { ..model, ok: Bool.True, message: "Challenge complete: grade ${ch_grade(model.ch_score)}, score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()}/5 wins. Type challenge to replay." }
+    _ =>
+        if model.ch_round >= 5 {
+            { ..model, ch_phase: Done, mode: Calc, ok: Bool.True, message: "Challenge complete: grade ${ch_grade(model.ch_score)}, score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()}/5 wins. Type challenge to replay." }
+        } else {
+            round = model.ch_round + 1
+            sc = ch_scenario(round)
+            { ..model, ch_round: round, ch_phase: Active, mode: Calc, ok: Bool.True, message: "Escalating! ${sc.prompt} ${sc.goal}" }
+        }
+}
+
+ch_hint : Model -> Model
+ch_hint = |model| if model.ch_phase != Active {
+    { ..model, ok: Bool.False, message: "No active round to hint. Type challenge to start." }
+} else {
+    sc = ch_scenario(model.ch_round)
+    { ..model, ch_score: ch_sub(model.ch_score, 30), mode: Calc, ok: Bool.True, message: "${sc.hint} (-30 pts)" }
+}
+
+ch_answer : Model, List(Str) -> Model
+ch_answer = |model, words| if model.ch_phase != Active {
+    { ..model, ok: Bool.False, message: "No active round. Type challenge to start, or next to escalate." }
+} else if List.len(words) != 2 {
+    { ..model, ok: Bool.False, message: "Use answer <amount>, e.g. answer 1200 or answer 10499.99." }
+} else {
+    sc = ch_scenario(model.ch_round)
+    given = Portions.amount(Commands.arg(words, 1), 2)
+    if given == sc.expected {
+        gained = 100 * model.ch_round + 25 * model.ch_streak
+        {
+            ..model,
+            ch_score: model.ch_score + gained,
+            ch_streak: model.ch_streak + 1,
+            ch_wins: model.ch_wins + 1,
+            ch_phase: Won,
+            mode: Calc,
+            ok: Bool.True,
+            message: "WIN! +${gained.to_str()} pts (streak bonus included). Press next.",
+        }
+    } else {
+        {
+            ..model,
+            ch_score: ch_sub(model.ch_score, 50),
+            ch_streak: 0,
+            ch_phase: Lost,
+            mode: Calc,
+            ok: Bool.True,
+            message: "DANGER: wrong answer, round lost (-50 pts). Correct was ${hundredths(sc.expected)}. Press next.",
+        }
+    }
+}
 
 ## Oracles: the filed worked example ($60,000 at the 30% rule -> $1,500 ceiling;
 ## $1,500 rent + 1-month deposit + $200 fees -> $3,200 move-in), exact division,
@@ -398,4 +599,73 @@ expect {
 expect {
     legacy = restore("rent 60000 30 1 200 400")
     legacy.ok and legacy == example(init(0))
+}
+
+## Challenge oracle: start, button row, goal/score line in view.
+expect {
+    m = update(init(0), 1, "challenge")
+    m.ok and m.ch_round == 1 and m.ch_phase == Active and
+        Str.contains(view(m), "[Challenge] [Next] [Hint] [Help] [Reset]") and
+        List.any(lines(m), |l| Str.contains(l, "Challenge round 1/5 | Score: 0")) and
+        List.any(lines(m), |l| Str.contains(l, "Round 1: $48000/yr"))
+}
+
+## Challenge oracle: correct play wins and scores; next escalates.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "answer 1200")
+    m3 = update(m2, 1, "next")
+    m2.ch_phase == Won and m2.ch_score == 100 and m2.ch_streak == 1 and
+        Str.contains(m2.message, "WIN!") and
+        m3.ch_round == 2 and m3.ch_phase == Active and
+        List.any(lines(m3), |l| Str.contains(l, "Round 2: $72000/yr"))
+}
+
+## Challenge oracle: wrong play loses the round, penalty and streak reset.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 1200")
+    m2 = update(update(m1, 1, "next"), 1, "answer 9999")
+    m2.ch_phase == Lost and m2.ch_score == 50 and m2.ch_streak == 0 and
+        Str.contains(m2.message, "DANGER")
+}
+
+## Challenge oracle: hint costs 30 points and next refuses mid-round.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 1200")
+    m2 = update(m1, 1, "next")
+    m3 = update(m2, 1, "hint")
+    m3.ok and m3.ch_score == 70 and Str.contains(m3.message, "Hint:") and
+        !update(m2, 1, "next").ok and
+        !update(init(0), 1, "hint").ok and
+        !update(init(0), 1, "answer 1200").ok
+}
+
+## Challenge oracle: full win path to grade S (100+225+350+475+600).
+expect {
+    s0 = update(init(0), 1, "challenge")
+    s1 = update(s0, 1, "answer 1200")
+    s2 = update(update(s1, 1, "next"), 1, "answer 3300")
+    s3 = update(update(s2, 1, "next"), 1, "answer 7")
+    s4 = update(update(s3, 1, "next"), 1, "answer 4940")
+    s5 = update(update(s4, 1, "next"), 1, "answer 10499.99")
+    done = update(s5, 1, "next")
+    s5.ch_wins == 5 and s5.ch_score == 1750 and
+        done.ch_phase == Done and Str.contains(done.message, "grade S") and
+        List.any(lines(done), |l| Str.contains(l, "grade S"))
+}
+
+## Challenge oracle: snapshot round-trip mid-challenge, with and without
+## a calculator result; legacy snapshots restore idle.
+expect {
+    m1 = update(update(example(init(0)), 1, "challenge"), 1, "answer 1200")
+    snap = snapshot(m1)
+    back = restore(snap)
+    bare = update(init(0), 1, "challenge")
+    bare_back = restore(snapshot(bare))
+    snap == "rent 60000.00 30 1 200.00 400.00 challenge 1 100 1 1 w" and
+        back.ch_round == 1 and back.ch_score == 100 and back.ch_phase == Won and
+        snapshot(back) == snap and
+        bare_back.ch_round == 1 and bare_back.ch_phase == Active and
+        snapshot(bare_back) == snapshot(bare) and
+        restore("rent 60000 30 1 200 400").ch_round == 0
 }

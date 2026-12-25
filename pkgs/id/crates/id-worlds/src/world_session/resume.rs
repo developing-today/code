@@ -182,7 +182,7 @@ impl BaselineCache {
         let now = Instant::now();
         let ttl = self.ttl;
         self.entries
-            .retain(|(_, baseline)| now.duration_since(baseline.issued) < ttl);
+            .retain(|(_, baseline)| now.saturating_duration_since(baseline.issued) < ttl);
     }
 }
 
@@ -479,6 +479,122 @@ mod tests {
             prop_assert!(cache
                 .take_matching(&token, participant, version, width, height)
                 .is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::BTreeSet;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::world_presentation::{ScreenCell, ScreenSurface};
+
+    fn test_screen() -> ScreenSurface {
+        ScreenSurface::from_cells(
+            1,
+            1,
+            vec![ScreenCell {
+                symbol: "a".to_owned(),
+                fg: 0,
+                bg: 0,
+                bold: false,
+                columns: 1,
+                token: None,
+            }],
+        )
+        .expect("a 1x1 screen")
+    }
+
+    proptest! {
+        #[test]
+        fn prop_issued_tokens_are_32_lowercase_hex_and_unique(
+            revisions in prop::collection::vec(any::<u64>(), 1..=32),
+            participant in any::<u64>(),
+        ) {
+            let mut cache = BaselineCache::new(64, RESUME_BASELINE_TTL);
+            let mut seen = BTreeSet::new();
+            for rev in revisions {
+                let token = cache.issue(ScreenBaseline::new(
+                    participant,
+                    rev,
+                    1,
+                    80,
+                    24,
+                    test_screen(),
+                ));
+                prop_assert_eq!(token.len(), RESUME_TOKEN_SEED_BYTES * 2);
+                prop_assert!(token.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+                prop_assert!(seen.insert(token));
+            }
+        }
+
+        #[test]
+        fn prop_take_matching_enforces_exact_binding_without_consuming_on_mismatch(
+            participant in 0u64..1000,
+            other_participant in 0u64..1000,
+            revision in any::<u64>(),
+            version in 0u8..8,
+            other_version in 0u8..8,
+            width in 1u16..200,
+            other_width in 1u16..200,
+            height in 1u16..100,
+            other_height in 1u16..100,
+        ) {
+            let mut cache = BaselineCache::default();
+            let token = cache.issue(ScreenBaseline::new(
+                participant,
+                revision,
+                version,
+                width,
+                height,
+                test_screen(),
+            ));
+
+            if other_participant != participant {
+                prop_assert_eq!(cache.viewport_for(&token, other_participant), None);
+                prop_assert!(cache.take_matching(&token, other_participant, version, width, height).is_none());
+            }
+            if other_version != version {
+                prop_assert!(cache.take_matching(&token, participant, other_version, width, height).is_none());
+            }
+            if other_width != width || other_height != height {
+                prop_assert!(cache.take_matching(&token, participant, version, other_width, other_height).is_none());
+            }
+
+            prop_assert_eq!(cache.viewport_for(&token, participant), Some((width, height)));
+            let taken = cache.take_matching(&token, participant, version, width, height);
+            prop_assert!(taken.is_some());
+            prop_assert_eq!(taken.unwrap().revision, revision);
+            prop_assert!(cache.take_matching(&token, participant, version, width, height).is_none());
+            prop_assert_eq!(cache.viewport_for(&token, participant), None);
+        }
+
+        #[test]
+        fn prop_cache_capacity_evicts_oldest_entries_first(
+            capacity in 1usize..=12,
+            extra in 1usize..=16,
+        ) {
+            let total = capacity + extra;
+            let mut cache = BaselineCache::new(capacity, RESUME_BASELINE_TTL);
+            let mut tokens = Vec::with_capacity(total);
+            for rev in 0..total as u64 {
+                let token = cache.issue(ScreenBaseline::new(1, rev, 1, 1, 1, test_screen()));
+                tokens.push((rev, token));
+            }
+
+            let evicted_count = total - capacity;
+            for (_, tok) in &tokens[..evicted_count] {
+                prop_assert!(cache.take_matching(tok, 1, 1, 1, 1).is_none());
+            }
+            for (rev, tok) in &tokens[evicted_count..] {
+                let taken = cache.take_matching(tok, 1, 1, 1, 1);
+                prop_assert!(taken.is_some());
+                prop_assert_eq!(taken.unwrap().revision, *rev);
+            }
         }
     }
 }

@@ -30,6 +30,9 @@ Model : {
 Game := {}.{
     State : Model
 
+    help_text : Str
+    help_text = help_guide
+
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,
@@ -42,6 +45,9 @@ Game := {}.{
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
+
+help_guide : Str
+help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | step (1 instr) | tick (timers) | key <0-f> / keyup <0-f> | load <hex> | reset | JSON: LoadHex, Step, Tick, KeyDown, KeyUp, Reset, Help"
 
 mem_size : U64
 mem_size = 4096
@@ -138,6 +144,8 @@ apply_json = |model, cmd| {
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 0) } } else { model }
     } else if kind == "Reset" {
         init(model.rng)
+    } else if kind == "Help" {
+        model
     } else {
         model
     }
@@ -167,7 +175,9 @@ load_demo = |model, n| {
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
     trimmed = trim_ascii(ev)
-    if trimmed == "step" {
+    if trimmed == "help" or trimmed == "?" {
+        model
+    } else if trimmed == "step" {
         step_one(model)
     } else if trimmed == "run" {
         # One arcade frame burst: 60 instructions and one 60 Hz tick.
@@ -565,7 +575,8 @@ records = |model| {
             { key: "demo_name", value: RocJson.String(demo_name(model.demo)) },
             { key: "arcade_score", value: RocJson.Number((lit * 10 + model.cycles).to_str()) },
             { key: "goal", value: RocJson.String("demo 1|2|3 or next, run frames, key <hex> on the keypad, load <hex> for your own ROM") },
-            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset] key <0-f> keyup <0-f>") },
+            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset] [Help help/?] key <0-f> keyup <0-f>") },
+            { key: "help", value: RocJson.String(help_guide) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -875,4 +886,21 @@ expect {
     and restore(snapshot(counting)) == counting
     and Str.contains(records(counting), "counting-digit")
     and update(counting, 1, "keyup a").keys == counting.keys
+}
+
+# Oracle: help, ?, and JSON Help are non-mutating (including while halted)
+# and records exposes accurate guidance alongside the untouched 64x32 view.
+expect {
+    fresh = init(1)
+    running = update(update(fresh, 1, "demo 2"), 1, "step")
+    update(fresh, 1, "help") == fresh
+    and update(fresh, 1, "?") == fresh
+    and update(fresh, 1, "{\"kind\":\"Help\"}") == fresh
+    and update(running, 1, "help") == running
+    and update(running, 1, "?") == running
+    and update(c8_bad, 1, "help") == c8_bad
+    and snapshot(update(running, 1, "help")) == snapshot(running)
+    and Str.contains(records(fresh), "[Help help/?]")
+    and Str.contains(records(fresh), "Help (?/help):")
+    and Str.contains(records(fresh), "load <hex>")
 }

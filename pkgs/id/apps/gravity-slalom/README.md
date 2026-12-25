@@ -36,7 +36,9 @@ toward zero. The square root is an exact integer square root.
 
 - `aim <0-15>`, `power <1-9>`, `launch`.
 - `pulse <0-7>`, `tick` or `tick <n>` (the browser's clock ticks every
-  50 ms during a flight).
+  50 ms during an unpaused flight).
+- `p`/`pause`/`resume`: toggle pause while aiming or flying.
+- `help`/`?`: toggle controls help.
 - `reset`: fly the same course again with the same heading and power.
 - `new <seed>`.
 

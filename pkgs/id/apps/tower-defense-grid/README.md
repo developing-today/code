@@ -20,9 +20,9 @@ Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/tower-defense-grid"` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`. `wants` subscribes to `time.tick:500` via `RocCap.beat_subscription` only while a wave is running and `phase == "in_progress"`, clearing between waves and once the run ends.
-- **Additional commands:** `reset` restarts the current seed on Normal difficulty; in `stdio` mode (`stdio/main.roc`), entering `records` switches the view to the JSON records snapshot until the next input.
-- **Records & snapshots:** `records` emits `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `wave`, `lives`, `kills`, `gold`, `towers`, `beats`, and `app_result` (`app_id: "tower-defense-grid"`, `result_kind: "completion"`). Snapshots use the `TD1<seed+10><difficulty><path>` replay format (up to 900 inputs, `.` per beat) and fall back to `init(0)` if tampered.
+- **Purity & capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`. `wants` subscribes to `time.tick:500` via `RocCap.beat_subscription` only while a wave is running, `phase == "in_progress"`, and unpaused, clearing when paused, between waves, and once the run ends.
+- **Additional commands:** `p`/`pause`/`resume` toggles pause; `help`/`?` toggles controls help; `reset` restarts the current seed on the current difficulty; in `stdio` mode (`stdio/main.roc`), entering `records` switches the view to the JSON records snapshot until the next input.
+- **Records & snapshots:** `records` emits `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `wave`, `lives`, `kills`, `gold`, `towers`, `beats`, and `app_result` (`app_id: "tower-defense-grid"`, `result_kind: "completion"`). Snapshots use the `TD1<seed+10><difficulty><path>` replay format (or `TD2` when paused, up to 900 inputs, `.` per beat) and fall back to `init(0)` if tampered.
 
 ## Build and test
 

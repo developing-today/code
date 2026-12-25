@@ -10,7 +10,8 @@ without special cases. `python3 scripts/roc-kit.py new <dir> --template game` st
 seeded game already on `Rng`, `Tape`, `Record`, `Commands` and `Panel`. `--template tool`
 starts a calculator with the workspace kit's presets, history, comparison
 and export. `--template board` starts a seeded board puzzle that reads clicks
-with `Pointer.read` and typed moves in a terminal. [Shared Roc helpers](roc-shared-helpers.md) lists the
+with `Pointer.read` and typed moves in a terminal. `--template table` starts a
+four-seat card game with private hands, a committed shuffle and a replayed save. [Shared Roc helpers](roc-shared-helpers.md) lists the
 calls this page refers to.
 
 ## Directory layout

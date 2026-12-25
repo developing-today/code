@@ -27,3 +27,5 @@ Word/button aliases (`left`, `right`, `pin`, `sun`, `rotate`) canonicalise
 to the tape keys; `next` deals the next puzzle after a result, and the
 view shows cleared/score, a last-daylight DANGER warning, and a declared
 button row.
+
+`hint` moves the cursor to a free king, a sun pair, or a pairable free card; `undo` replays the journal without its last entry.

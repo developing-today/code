@@ -13,6 +13,37 @@
 //! `jini_lease`, [`id_core::json_unique`], `presentation_policy`, and
 //! `signed_envelope`); the dependency points one way — `id-core` never
 //! names this crate.
+//!
+//! ## Modules
+//!
+//! - **Capability catalog, scopes & execution limits:** [`world_caps`],
+//!   [`world_limits`], [`world_manifest`], [`world_scopes`], [`governance`],
+//!   [`world_powers`], [`world_facts`], [`app_level`], [`used_caps`],
+//!   [`roc_cap_req`], [`cap_class`], [`cap_profile`], [`cap_state`],
+//!   [`cap_expr`].
+//! - **Agreement, disclosure & admission control:** [`cap_agreement`],
+//!   [`cap_baseline`], [`cap_diff`], [`cap_disclosure`], [`cap_notice`],
+//!   [`admission_lock`], [`lock_diff`], [`abuse_terms`], [`constitution`],
+//!   [`constitution_workflow`], [`parcel`], [`portal`], [`membrane`],
+//!   [`creation_cap`], [`revocation_freshness`], [`lease_policy`],
+//!   [`ceiling_audit`], [`composition_purity`], [`embed_coupling`],
+//!   [`factory_discreetness`].
+//! - **Quotas, budgets & network/query/storage contracts:**
+//!   [`account_quota`], [`fuel_budget`], [`population_budget`],
+//!   [`quota_cap`], [`http_fetch_url`], [`http_request`], [`ws_connect`],
+//!   [`query_cap`], [`query_ceiling`], [`query_policy`], [`storage_needs`],
+//!   [`storage_binding`], [`transport_suitability`].
+//! - **Libraries, platform declarations & pre-flight:** [`declaration`],
+//!   [`library_manifest`], [`library_resolution`], [`library_gate`],
+//!   [`library_attach`], [`platform_declaration`], [`platform_performance`],
+//!   [`platform_performance_fixture`], [`performance_rank`],
+//!   [`specialization`], [`conformance_kit`], [`preflight`],
+//!   [`preflight_text`], [`session_synth`].
+//! - **Agents, shared work surfaces & MCP:** [`role_config`],
+//!   [`world_agents`], [`agent_delegation`], [`agent_majority`],
+//!   [`agent_quota_ledger`], [`owner_review`], [`task_delegation`],
+//!   [`work_surfaces`], [`surface_host`], [`shared_review`], [`mcp_attach`],
+//!   [`mcp_bridge`], [`mcp_gateway`], [`mcp_policy`].
 
 pub mod abuse_terms;
 pub mod account_quota;

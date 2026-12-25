@@ -13,6 +13,16 @@ Commands:
 - `save <name>`, `load <name>`, `presets`, `unsave <name>`, `history`, `pin`, and `unpin` manage up to 16 saved presets, 16 history entries, and workspace pinning (`id.workspace/v1` JSON snapshots).
 - `example`, `help` and `reset` work across hosts.
 
+## Hash Challenge
+
+`play` starts a deterministic 5-round quiz over this app's own domain: naming an algorithm from its digest length, picking a tamper-safe choice, spotting a shortened digest among decoys, and judging what CRC32, BLAKE3, HMAC and `verify-detail` results actually prove. Rounds 1–2 offer 3 choices, rounds 3–5 offer 4, and points rise each round (100–220 in campaign 1) plus a 10-point bonus per point of current streak. You have 3 lives: a wrong answer costs one and moves on (with an explanation), and finishing round 5 with lives left — at least 3 correct — wins, with a grade (A from 750, B from 600, C from 450, otherwise D; a perfect campaign 1 scores 870). Losing all 3 lives ends the run early. The view always ends with the button row `[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]`.
+
+- Answer with a bare `1`, `2`, `3` or `4`, or with `answer <n>`. Out-of-range answers cost nothing.
+- `hint` narrows the current round down for 30 points (never below a score of 0), once per round.
+- `undo` takes back the last answer, restoring score, lives, streak and round — including after a win or loss.
+- `next` after a win or loss starts the next campaign: campaign 2 has a harder question set (120–260 points, 1030 for a perfect run), and later campaigns replay it with rotated choices and a small per-answer bonus. `next` mid-game is refused.
+- `quit` leaves the challenge; the hash utility is untouched, and utility commands also work mid-game without disturbing the round. Game state rides along in the JSON workspace snapshot (and in `records` as a `game` object); legacy plain-command and pre-game JSON snapshots restore exactly as before.
+
 Text is hashed as UTF-8, exactly as typed after the command and one space, so further spaces count. A command line holds at most 16384 UTF-8 bytes (`limit = 16384` in `core/App.roc`) and one line. MD5 and SHA-1 are marked weak because collisions for them are practical, and CRC32 is marked as a checksum: all three catch accidental damage but not deliberate tampering, for which SHA-256 or BLAKE3 should be used.
 
 The hashes come from the pure Roc package [id-hash](../../packages/id-hash/README.md), checked against their published test vectors; `test-web.mjs` checks the app against Node's own MD5, SHA-1, SHA-256 and CRC32 and an independent JavaScript BLAKE3. It makes no network requests.
@@ -24,7 +34,7 @@ The hashes come from the pure Roc package [id-hash](../../packages/id-hash/READM
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
 ```sh
-roc test core/main.roc        # 23 expect checks in core/App.roc
+roc test core/main.roc        # 38 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

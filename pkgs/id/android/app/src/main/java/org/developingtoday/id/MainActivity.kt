@@ -85,6 +85,12 @@ class MainActivity : Activity() {
     // The world's chat (#30232): the lines now shown, as their JSON text.
     private var chatView: TextView? = null
     private var shownChat: String? = null
+    // The world's records (#30665): the page now shown, as its JSON text,
+    // and the cursor for the next page.
+    private var recordsView: TextView? = null
+    private var recordsMore: Button? = null
+    private var shownRecords: String? = null
+    private var recordsNextAfter: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -296,6 +302,38 @@ class MainActivity : Activity() {
             contentDescription = "Send the chat message"
             setOnClickListener { sendChat(chatInput, status) }
         }
+        // #30665: list the world's records, a page at a time.
+        val recordsPrefix = EditText(this).apply {
+            hint = "Record key prefix (optional)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+            contentDescription = "Record key prefix"
+        }
+        val recordsAsk = Button(this).apply {
+            text = "Records"
+            isAllCaps = false
+            contentDescription = "List the world's records"
+            setOnClickListener { askRecords(recordsPrefix.text.toString(), "", status) }
+        }
+        val more = Button(this).apply {
+            text = "More"
+            isAllCaps = false
+            visibility = View.GONE
+            contentDescription = "List the next page of records"
+            setOnClickListener { askRecords(recordsPrefix.text.toString(), recordsNextAfter.orEmpty(), status) }
+        }.also { recordsMore = it }
+        val recordsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(recordsPrefix, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(recordsAsk, LinearLayout.LayoutParams(-2, -2))
+            addView(more, LinearLayout.LayoutParams(-2, -2))
+        }
+        recordsView = TextView(this).apply {
+            visibility = View.GONE
+            typeface = Typeface.MONOSPACE
+            setPadding(12, 8, 12, 8)
+            contentDescription = "Records of the live app"
+        }
         val chatRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(chatInput, LinearLayout.LayoutParams(0, -2, 1f))
@@ -354,6 +392,8 @@ class MainActivity : Activity() {
             addView(keys, LinearLayout.LayoutParams(-1, -2))
             addView(chatView, LinearLayout.LayoutParams(-1, -2))
             addView(chatRow, LinearLayout.LayoutParams(-1, -2))
+            addView(recordsRow, LinearLayout.LayoutParams(-1, -2))
+            addView(recordsView, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -543,6 +583,7 @@ class MainActivity : Activity() {
         shownStyled = null
         showForm(null)
         showChat(null)
+        showRecords(null)
         poll(sessionId, status, surface)
     }
 
@@ -583,6 +624,7 @@ class MainActivity : Activity() {
                             sendGrid(surface)
                             showForm(snapshot.optJSONObject("form"))
                             showChat(snapshot.optJSONArray("chat"))
+                            showRecords(snapshot.optJSONObject("records"))
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         // #26044: the native session lost its relay and is
@@ -621,6 +663,7 @@ class MainActivity : Activity() {
         shownStyled = null
         showForm(null)
         showChat(null)
+        showRecords(null)
     }
 
     /** Show the world's last chat lines, `who: text`, newest last. */
@@ -630,6 +673,38 @@ class MainActivity : Activity() {
         if (key == shownChat) return
         shownChat = key
         view.text = formatChatLines(lines)
+    }
+
+    /** Show the last records page as `key = value` lines, and More when another page follows. */
+    private fun showRecords(page: JSONObject?) {
+        val view = recordsView ?: return
+        val key = page?.toString()
+        if (key == shownRecords) return
+        shownRecords = key
+        recordsNextAfter = if (page != null && page.has("next_after") && !page.isNull("next_after")) {
+            page.optString("next_after")
+        } else {
+            null
+        }
+        recordsMore?.visibility = if (recordsNextAfter == null) View.GONE else View.VISIBLE
+        if (page == null) {
+            view.visibility = View.GONE
+            view.text = ""
+            return
+        }
+        view.visibility = View.VISIBLE
+        view.text = formatRecords(page)
+    }
+
+    private fun askRecords(prefix: String, after: String, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before listing records."
+            return
+        }
+        // A refused page shows its reason as the session notice.
+        native.nativeRecords(sessionId, prefix, after)
     }
 
     private fun sendChat(field: EditText, status: TextView) {
@@ -947,6 +1022,7 @@ class MainActivity : Activity() {
         shownStyled = null
         showForm(null)
         showChat(null)
+        showRecords(null)
         super.onStop()
     }
 
@@ -971,6 +1047,18 @@ class MainActivity : Activity() {
         private const val OPAQUE: Int = -0x1000000
         private const val NO_CHAT = "No chat yet."
         private const val CHAT_LINES_SHOWN = 6
+
+        /** A records page as `key = value` lines, with how many more the page held. */
+        internal fun formatRecords(page: JSONObject): String {
+            val rows = page.optJSONArray("rows") ?: JSONArray()
+            if (rows.length() == 0) return "No records" + (page.optString("prefix").takeIf { page.has("prefix") }?.let { " under $it" } ?: "") + "."
+            val lines = (0 until rows.length()).mapNotNull { i ->
+                rows.optJSONObject(i)?.let { "${it.optString("key")} = ${it.optString("value")}" }
+            }.toMutableList()
+            val hidden = page.optInt("hidden", 0)
+            if (hidden > 0) lines += "… and $hidden more on this page"
+            return lines.joinToString("\n")
+        }
 
         /** The last [CHAT_LINES_SHOWN] chat lines as `who: text`, or a placeholder. */
         internal fun formatChatLines(lines: JSONArray?): String {

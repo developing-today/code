@@ -10,6 +10,10 @@ Use `example` to try it and `reset` to start over. Each host uses the same pure 
 
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
 
+## Laundry quiz
+
+Type `play` for an escalating quiz over the same care-symbol table. Campaign 1 asks symbol meanings (6 rounds, 3 lives), campaign 2 garment scenarios (7 rounds, 2 lives), and campaign 3+ the hard scenario set (8 rounds, 1 life) with rising points per correct answer and streak bonuses. Answer with `answer <1-4>` or a bare `1`-`4`; `hint` costs 30 points once per round, `undo` takes back the last quiz move, `quit` returns to the decoder, and `next` starts the harder campaign after a win or loss (it is refused mid-game). Wrong answers on dangerous symbols (bleach, hot irons, forbidden cleaning) carry a DANGER warning. Finishing a campaign with lives left wins it, with a grade from S to D (F if you run out of lives). The view shows a `[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]` button row. Snapshots taken mid-quiz round-trip the full game state; legacy plain `decode ...` snapshots still restore with the game off.
+
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
@@ -26,4 +30,4 @@ Declared in `app.toml` (`id = "laundry-symbols"`, `version = "0.1.0"`, `primary_
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/laundry-symbols-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 19 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Tests:** 28 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)

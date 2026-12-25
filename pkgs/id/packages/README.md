@@ -197,12 +197,13 @@ for browser behavior. The generated HTML is self-contained for solo play.
 See [live app hosts](../book/development/app-development.md#run-a-live-app)
 for multiplayer, native world timers and terminal replay.
 
-## Start a seeded game, a calculator or a board puzzle
+## Start a seeded game, a calculator, a board puzzle or a card table
 
 ```sh
 python3 scripts/roc-kit.py new examples/trail-hunt --template game
 python3 scripts/roc-kit.py new examples/tally --template tool
 python3 scripts/roc-kit.py new examples/glow-grid --template board
+python3 scripts/roc-kit.py new examples/rook-night --template table
 ```
 
 `--template game` starts from
@@ -226,7 +227,16 @@ with your own calculation.
 is the seed and the move history, restored by replay. Replace the rules and
 the view with your own board.
 
-All three build like any other project, and
+`--template table` starts from
+[High Trick](../examples/roc-kit-table/core/App.roc), a four-seat trick game
+on `id-cards`, `id-hash` and the `Panel.seated_table` view. Each seat sees
+only its own hand, a spectator sees none, and records carry only public
+facts. The deal publishes the SHA-256 of the shuffled deck, and the journal
+reveals the deck and checks it when the hand ends. Try `play AS`, `cpu`,
+`as e` and `new 9`. Its save is the seed, the viewer and the cards played,
+restored by replay. Replace the rules, scoring and bidding with your own game.
+
+All four build like any other project, and
 [Roc app conventions](../book/reference/roc-app-conventions.md) lists the
 kits they use.
 
