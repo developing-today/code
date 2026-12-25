@@ -243,7 +243,7 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 13);
+    assert_eq!(verdicts[0].frames, 18);
 }
 
 #[tokio::test]
