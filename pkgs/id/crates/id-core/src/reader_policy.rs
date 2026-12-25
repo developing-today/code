@@ -400,7 +400,10 @@ mod tests {
             Operation::ReadIndex,
             Operation::FetchContent,
         ] {
-            assert_eq!(policy.decide(&BOB, &NOTES, operation), Decision::Unavailable);
+            assert_eq!(
+                policy.decide(&BOB, &NOTES, operation),
+                Decision::Unavailable
+            );
         }
         let rows = [(NOTES, "citation")];
         assert_eq!(policy.project(&BOB, &rows), Projection::Rows(vec![]));

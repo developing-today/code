@@ -88,8 +88,8 @@ impl World {
 
     fn put(&mut self, object: SourceObject) {
         let n = object.id[0];
-        let revision = u8::try_from(self.versions.get(&object.id).map_or(0, BTreeSet::len))
-            .unwrap();
+        let revision =
+            u8::try_from(self.versions.get(&object.id).map_or(0, BTreeSet::len)).unwrap();
         self.versions
             .entry(object.id)
             .or_default()
