@@ -1238,7 +1238,7 @@ expect {
 }
 
 ## Hint oracle: only the viewer's own hand counts. Ten HCP with five spades
-## suggests pass; a balanced 16 suggests 1NT.
+## suggests pass; a balanced 17 suggests 1NT.
 expect {
     weak = { ..init(17), viewer: "s", hands: [[], [], [51, 50, 49, 48, 39, 0, 1, 2, 13, 14, 15, 26, 27], []] }
     update(weak, 0, "hint").last_msg == "HINT: 10 HCP, longest S (5); suggest pass"
@@ -1246,7 +1246,7 @@ expect {
 
 expect {
     strong = { ..init(17), viewer: "s", hands: [[], [], [51, 50, 39, 38, 37, 26, 24, 13, 14, 0, 1, 2, 3], []] }
-    Str.contains(update(strong, 0, "hint").last_msg, "16 HCP")
+    Str.contains(update(strong, 0, "hint").last_msg, "17 HCP")
     and Str.contains(update(strong, 0, "hint").last_msg, "suggest 1NT")
 }
 
