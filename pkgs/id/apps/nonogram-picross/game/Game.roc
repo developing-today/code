@@ -12,11 +12,15 @@ import lib.RocText
 ## at deal time a line solver must determine every cell from the clues
 ## alone, which proves the clues have exactly one solution. A picture that
 ## fails the check is skipped. The game is won when the filled cells equal
-## the picture.
+## the picture, and lost at three strikes: a strike is a move that adds a
+## wrong fill (clearing it afterwards does not refund the strike). Undo can
+## rescue a lost game by taking back the fatal move; next and reset always
+## continue from a win or a loss.
 ##
 ## Every move is a pure transition. An illegal move (out of range,
-## malformed, a cell already in that state, or any move after the win)
-## returns the state unchanged.
+## malformed, a cell already in that state, or any move after the win or
+## loss) leaves the grid and history unchanged but sets `message`, so no
+## input is ever silently ignored.
 
 Picture : { name : Str, rows : List(Str) }
 
@@ -33,6 +37,9 @@ Model : {
     history : List(Str),
     unique : Bool,
     won : Bool,
+    strikes : U64,
+    message : Str,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -204,6 +211,9 @@ build = |seed, pref, transform, picture| {
         history: [],
         unique: n > 0 and clues_unique(n, row_clues, col_clues, solution),
         won: Bool.False,
+        strikes: 0,
+        message: "Fresh puzzle - fill the hidden picture, or type help.",
+        show_help: Bool.False,
     }
 }
 
@@ -415,74 +425,179 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if (command == "undo" or command == "u") and List.len(args) == 1 {
-        undo_move(model)
-    } else if (command == "hint" or command == "h") and List.len(args) == 1 {
-        apply_move(model, "hint")
-    } else if command == "next" and List.len(args) == 1 {
-        if model.won { deal(model.seed + 1, if model.size == 5 { 10 } else { 15 }) } else { model }
-    } else if command == "reset" and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
-    } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
-        new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
-    } else if command == "" {
-        model
+    if command == "" {
+        { ..model, message: "No command given - type help for the controls, or fill <row> <col> to play." }
+    } else if command == "help" or command == "?" or command == "commands" {
+        if List.len(args) == 1 {
+            if model.show_help {
+                { ..model, show_help: Bool.False, message: "Help hidden - type help to show it again." }
+            } else {
+                { ..model, show_help: Bool.True, message: "Help shown below the grid - type help again to hide it." }
+            }
+        } else {
+            { ..model, message: "Invalid: help takes no arguments." }
+        }
+    } else if command == "undo" or command == "u" or command == "back" {
+        if List.len(args) == 1 { undo_move(model) } else { { ..model, message: "Invalid: undo takes no arguments." } }
+    } else if command == "hint" or command == "h" {
+        if List.len(args) == 1 { apply_move(model, "hint") } else { { ..model, message: "Invalid: hint takes no arguments." } }
+    } else if command == "next" or command == "n" or command == "skip" {
+        if List.len(args) == 1 { next_game(model) } else { { ..model, message: "Invalid: next takes no arguments." } }
+    } else if command == "reset" or command == "restart" or command == "retry" {
+        if List.len(args) == 1 { reset_game(model) } else { { ..model, message: "Invalid: reset takes no arguments." } }
+    } else if command == "new" or command == "deal" {
+        if List.len(args) == 2 or List.len(args) == 3 {
+            new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
+        } else {
+            { ..model, message: "Invalid: use new <seed> [5|10|15]." }
+        }
+    } else if command == "fill" or command == "f" or command == "mark" or command == "m" or command == "x" or command == "clear" or command == "c" or command == "erase" {
+        canonical = if command == "fill" or command == "f" { "fill" } else if command == "mark" or command == "m" or command == "x" { "mark" } else { "clear" }
+        if List.len(args) == 3 {
+            apply_move(model, "${canonical} ${List.get(args, 1) ?? ""} ${List.get(args, 2) ?? ""}")
+        } else {
+            { ..model, message: "Invalid: use ${canonical} <row> <col>, rows and columns 1-${model.size.to_str()}." }
+        }
+    } else if command == "row" or command == "setrow" {
+        if List.len(args) == 3 {
+            apply_move(model, "row ${List.get(args, 1) ?? ""} ${List.get(args, 2) ?? ""}")
+        } else {
+            { ..model, message: "Invalid: use row <row> <pattern> with ${model.size.to_str()} characters of # x ." }
+        }
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+        { ..model, message: "Invalid command '${command}' - type help for fill/mark/clear/row/hint/undo/next/reset/new." }
     }
+}
+
+## Next is always live: after a win it escalates the size, after a loss or
+## a mid-game skip it deals a fresh puzzle of the same size.
+next_game : Model -> Model
+next_game = |model| {
+    if model.won {
+        size = if model.size == 5 { 10 } else { 15 }
+        fresh = deal(model.seed + 1, size)
+        { ..fresh, show_help: model.show_help, message: "Next: solved it - now a bigger ${size.to_str()}x${size.to_str()} picture (seed ${fresh.seed.to_str()})." }
+    } else if is_lost(model) {
+        fresh = deal(model.seed + 1, model.size)
+        { ..fresh, show_help: model.show_help, message: "Next: fresh ${model.size.to_str()}x${model.size.to_str()} puzzle after the loss (seed ${fresh.seed.to_str()}) - strikes cleared." }
+    } else {
+        fresh = deal(model.seed + 1, model.size)
+        { ..fresh, show_help: model.show_help, message: "Skipped: fresh ${model.size.to_str()}x${model.size.to_str()} puzzle (seed ${fresh.seed.to_str()})." }
+    }
+}
+
+## Reset is always live, even before the first move or after the end.
+reset_game : Model -> Model
+reset_game = |model| {
+    fresh = deal(model.seed, model.size_pref)
+    { ..fresh, show_help: model.show_help, message: "Reset: same seed ${model.seed.to_str()} puzzle, fresh grid - strikes and score cleared." }
 }
 
 new_game : Model, Str, Str -> Model
 new_game = |model, seed_text, size_text| match U64.from_str(seed_text) {
     Ok(seed) => match U64.from_str(size_text) {
-        Ok(pref) => if pref == 0 or pref == 5 or pref == 10 or pref == 15 { deal(seed, pref) } else { model }
-        Err(_) => model
+        Ok(pref) => if pref == 0 or pref == 5 or pref == 10 or pref == 15 {
+            fresh = deal(seed, pref)
+            { ..fresh, show_help: model.show_help, message: "New ${fresh.size.to_str()}x${fresh.size.to_str()} puzzle (seed ${seed.to_str()}) - fill the hidden picture." }
+        } else {
+            { ..model, message: "Invalid size '${size_text}': use new <seed> [5|10|15]." }
+        }
+        Err(_) => { ..model, message: "Invalid size '${size_text}': use new <seed> [5|10|15]." }
     }
-    Err(_) => model
+    Err(_) => { ..model, message: "Invalid seed '${seed_text}': use new <seed> [5|10|15]." }
 }
 
 ## Take back the last recorded move by replaying the rest.
 undo_move : Model -> Model
 undo_move = |model|
-    if model.won or List.is_empty(model.history) {
-        model
+    if model.won {
+        { ..model, message: "Already solved - undo is closed; use next for a bigger picture or reset to replay." }
+    } else if List.is_empty(model.history) {
+        { ..model, message: "Nothing to undo yet - make a move first (fill <row> <col>)." }
     } else {
-        List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), |m, move| apply_move(m, move))
+        replayed = List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), |m, move| apply_move_mode(m, move, Bool.True))
+        rescued = if is_lost(model) { " That takes back the fatal strike - you are back in the game." } else { "" }
+        { ..replayed, show_help: model.show_help, message: "Undid the last move.${rescued}" }
     }
 
-## Apply one canonical move and record it, or return the model unchanged.
-## A hint fills the first picture cell still unfilled and is recorded as
+## Apply one canonical move and record it. A rejected move leaves the
+## grid and history unchanged but explains itself in `message`. A hint
+## fills the first picture cell still unfilled and is recorded as
 ## "hint", so snapshots replay it and the score can charge for it.
+## `replaying` is only for snapshot/undo reconstruction: legacy histories
+## may contain moves made after what is now the third strike, and replay
+## must reproduce them exactly instead of dropping them.
 apply_move : Model, Str -> Model
-apply_move = |model, move| {
+apply_move = |model, move| apply_move_mode(model, move, Bool.False)
+
+apply_move_mode : Model, Str, Bool -> Model
+apply_move_mode = |model, move, replaying| {
     if model.won {
-        model
+        { ..model, message: "Already solved - use next for a bigger picture or reset to replay this one." }
+    } else if is_lost(model) and !replaying {
+        { ..model, message: "LOST: three strikes - use next for a fresh puzzle, reset to retry, or undo to take back the fatal move." }
     } else if move == "hint" {
         target = List.fold(RocList.range(0, model.size * model.size), model.size * model.size, |found, i| {
             if found == model.size * model.size and (List.get(model.solution, i) ?? Bool.False) and (List.get(model.cells, i) ?? 0) != 1 { i } else { found }
         })
         if target >= model.size * model.size {
-            model
+            { ..model, message: "Hint: every picture cell is already filled - clear the ${mistakes(model).to_str()} wrong fill(s) to win." }
         } else {
             cells = set_at(model.cells, target, 1)
-            { ..model, cells, history: List.append(model.history, "hint"), won: List.map(cells, |v| v == 1) == model.solution }
+            won = List.map(cells, |v| v == 1) == model.solution
+            spot = "row ${(target / model.size + 1).to_str()}, column ${(target % model.size + 1).to_str()}"
+            note = if won { " That completes the picture!" } else { "" }
+            { ..model, cells, history: List.append(model.history, "hint"), won, message: "Hint: filled ${spot} (-30 score).${note}" }
         }
     } else {
         match next_cells(model, move) {
             Ok(cells) => {
                 if cells == model.cells {
-                    model
+                    { ..model, message: "No change: that cell or row is already in that state - no move used." }
                 } else {
                     won = List.map(cells, |v| v == 1) == model.solution
-                    { ..model, cells, history: List.append(model.history, move), won }
+                    struck = mistakes({ ..model, cells }) > mistakes(model)
+                    strikes = model.strikes + (if struck { 1 } else { 0 })
+                    args = Str.split_on(move, " ")
+                    base =
+                        if List.get(args, 0) == Ok("row") {
+                            "Set row ${List.get(args, 1) ?? ""}."
+                        } else if List.get(args, 0) == Ok("fill") {
+                            "Filled row ${List.get(args, 1) ?? ""}, column ${List.get(args, 2) ?? ""}."
+                        } else if List.get(args, 0) == Ok("mark") {
+                            "Marked row ${List.get(args, 1) ?? ""}, column ${List.get(args, 2) ?? ""} as empty."
+                        } else {
+                            "Cleared row ${List.get(args, 1) ?? ""}, column ${List.get(args, 2) ?? ""}."
+                        }
+                    note =
+                        if won {
+                            " That completes the picture!"
+                        } else if strikes >= strike_limit {
+                            " Strike ${strikes.to_str()}/${strike_limit.to_str()} - LOST. Next for a fresh puzzle, reset to retry, or undo the fatal move."
+                        } else if struck and strikes + 1 == strike_limit {
+                            " Strike ${strikes.to_str()}/${strike_limit.to_str()}: a wrong fill - DANGER, one strike left!"
+                        } else if struck {
+                            " Strike ${strikes.to_str()}/${strike_limit.to_str()}: that added a wrong fill."
+                        } else {
+                            ""
+                        }
+                    { ..model, cells, history: List.append(model.history, move), won, strikes, message: "${base}${note}" }
                 }
             }
-            Err(_) => model
+            Err(_) => { ..model, message: "Invalid move '${move}': use fill/mark/clear <row> <col> (1-${model.size.to_str()}), row <row> <${model.size.to_str()} of #x.>, or help." }
         }
     }
 }
+
+## Three strikes loses. Derived from the recorded strike count, so a
+## cleared wrong fill cannot buy a life back.
+strike_limit : U64
+strike_limit = 3
+
+is_lost : Model -> Bool
+is_lost = |model| !model.won and model.strikes >= strike_limit
 
 next_cells : Model, Str -> Try(List(U8), [Illegal])
 next_cells = |model, move| {
@@ -526,23 +641,43 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
         tap = Pointer.read(event)
         button = tap.button
-        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        released_click = tap.release and tap.is_click
+        valid = released_click and (button == "primary" or button == "secondary")
         x = tap.x
         y = tap.y
         height = List.fold(model.col_clues, 1, |acc, clue| max_u64(acc, List.len(clue)))
-        if valid and (y == model.size or y == model.size + height + 5) {
+        ## The declared button row is the last view line; it is also
+        ## reachable on the row directly under the grid (y == size) for
+        ## cell-coordinate decks. Conditional view lines shift it.
+        extra_lines = (if model.strikes + 1 == strike_limit and !model.won and !is_lost(model) { 1 } else { 0 }) + (if model.message != "" { 1 } else { 0 }) + (if model.show_help { 4 } else { 0 })
+        button_line = model.size + height + 6 + extra_lines
+        if valid and (y == model.size or y == button_line) {
             ## Button row under the grid: [Undo] [Hint] [Next] [Reset]
-            ## [New 5] [New 10] [New 15], by character column.
+            ## [Help] [New 5] [New 10] [New 15], by character column.
             if x < 7 { undo_move(model) }
             else if x < 14 { apply_move(model, "hint") }
-            else if x < 21 { update(model, 0, "next") }
-            else if x < 29 { update(model, 0, "reset") }
-            else if x < 37 { deal(model.seed + 1, 5) }
-            else if x < 46 { deal(model.seed + 1, 10) }
-            else if x < 54 { deal(model.seed + 1, 15) }
-            else { model }
-        } else if !valid or x >= model.size or y >= model.size {
+            else if x < 21 { next_game(model) }
+            else if x < 29 { reset_game(model) }
+            else if x < 36 { update(model, 0, "help") }
+            else if x < 43 {
+                fresh = deal(model.seed + 1, 5)
+                { ..fresh, show_help: model.show_help, message: "New 5x5 puzzle (seed ${fresh.seed.to_str()})." }
+            }
+            else if x < 52 {
+                fresh = deal(model.seed + 1, 10)
+                { ..fresh, show_help: model.show_help, message: "New 10x10 puzzle (seed ${fresh.seed.to_str()})." }
+            }
+            else if x < 61 {
+                fresh = deal(model.seed + 1, 15)
+                { ..fresh, show_help: model.show_help, message: "New 15x15 puzzle (seed ${fresh.seed.to_str()})." }
+            }
+            else { { ..model, message: "That click missed the buttons - tap [Undo] [Hint] [Next] [Reset] [Help] or a cell." } }
+        } else if !released_click {
             model
+        } else if !valid {
+            { ..model, message: "That click was not a primary or secondary tap - primary fills, secondary marks empty." }
+        } else if x >= model.size or y >= model.size {
+            { ..model, message: "That click missed the grid and the button row - tap a cell, or [Hint] [Next] [Reset] [Help] below it." }
         } else {
             current = List.get(model.cells, y * model.size + x) ?? 0
             spot = "${(y + 1).to_str()} ${(x + 1).to_str()}"
@@ -557,7 +692,7 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
             apply_move(model, move)
         }
     }
-    Err(_) => model
+    Err(_) => { ..model, message: "Invalid input - type help for the text commands." }
 }
 
 ## ---- arcade score ------------------------------------------------------------
@@ -580,7 +715,7 @@ score = |model| {
     correct = List.count_if(RocList.range(0, model.size * model.size), |i| (List.get(model.cells, i) ?? 0) == 1 and (List.get(model.solution, i) ?? Bool.False))
     hints = List.count_if(model.history, |move| move == "hint")
     earned = correct * 10 + lines_done(model) * 25 + (if model.won { model.size * model.size } else { 0 })
-    owed = mistakes(model) * 15 + hints * 30
+    owed = mistakes(model) * 15 + hints * 30 + model.strikes * 25
     if earned > owed { earned - owed } else { 0 }
 }
 
@@ -621,11 +756,34 @@ view = |model| {
     })
     col_marks = List.map(RocList.range(0, n), |c| if line_done(col_of(model.cells, n, c), List.get(model.col_clues, c) ?? []) { " ok" } else { "   " })
     filled = List.len(List.keep_if(model.cells, |v| v == 1))
+    target : U64
+    target = List.fold(model.row_clues, 0, |acc, clue| acc + List.fold(clue, 0, |a, v| a + v))
     title = if model.won { "NONOGRAM ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} - ${model.name}" } else { "NONOGRAM ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}" }
-    status = if model.won { "SOLVED: you drew a ${model.name} - score ${score(model).to_str()} - next for a bigger picture" } else { "Filled ${filled.to_str()} - moves ${List.len(model.history).to_str()} - score ${score(model).to_str()} - mistakes ${mistakes(model).to_str()} - lines ${lines_done(model).to_str()}/${(2 * n).to_str()}" }
-    help = "fill|mark|clear <row> <col>, row <row> <#x.>, undo, hint, next, reset, new <seed> [5|10|15]"
-    buttons = "[Undo] [Hint] [Next] [Reset] [New 5] [New 10] [New 15]"
-    Str.join_with(List.concat(List.concat(List.concat([title], clue_lines), List.concat([numbers], grid_lines)), ["${gutter}${Str.join_with(col_marks, "")}", status, help, buttons]), "\n")
+    goal = "GOAL: fill exactly the hidden picture so every row and column matches its clue (${target.to_str()} filled cells) - ${strike_limit.to_str()} wrong-fill strikes loses."
+    status =
+        if model.won {
+            "SOLVED: you drew a ${model.name} - score ${score(model).to_str()} - next for a bigger picture, reset to replay"
+        } else if is_lost(model) {
+            "LOST: three strikes - score ${score(model).to_str()} - next for a fresh puzzle, reset to retry, undo to take back the fatal move"
+        } else {
+            "Filled ${filled.to_str()}/${target.to_str()} - moves ${List.len(model.history).to_str()} - score ${score(model).to_str()} - mistakes ${mistakes(model).to_str()} - strikes ${model.strikes.to_str()}/${strike_limit.to_str()} - lines ${lines_done(model).to_str()}/${(2 * n).to_str()}"
+        }
+    danger = if model.strikes + 1 == strike_limit and !model.won and !is_lost(model) { ["DANGER: one strike left - the next wrong fill loses the puzzle. Play safe, hint, undo, or reset."] } else { [] }
+    message_line = if model.message != "" { [model.message] } else { [] }
+    help_lines =
+        if model.show_help {
+            [
+                "HOW TO PLAY: each clue lists the run lengths of filled cells in that row or column, in order; 'ok' marks a line whose fills already match.",
+                "Fill cells (#), mark known-empty cells (x), clear mistakes. A move adding a wrong fill is a strike; three strikes loses, and clearing does not refund one.",
+                "Hint fills one true picture cell for -30 score. Undo takes back the last move (even the fatal one). Next skips or escalates; reset replays this seed.",
+                "Commands: fill/mark/clear <row> <col> (f/m/c), row <row> <#x.>, hint (h), undo (u), next (n), reset/restart, new <seed> [5|10|15], help (?).",
+            ]
+        } else {
+            []
+        }
+    help = "fill|mark|clear <row> <col>, row <row> <#x.>, hint, undo, next, reset, new <seed> [5|10|15], help"
+    buttons = "[Undo] [Hint] [Next] [Reset] [Help] [New 5] [New 10] [New 15]"
+    Str.join_with(List.concat(List.concat(List.concat(List.concat([title, goal], clue_lines), List.concat([numbers], grid_lines)), List.concat(["${gutter}${Str.join_with(col_marks, "")}", status], danger)), List.concat(List.concat(message_line, help_lines), [help, buttons])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -647,6 +805,9 @@ records = |model| RocJson.encode_or(
         { key: "cells", value: RocJson.from_strings(grid_rows(model.cells, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(is_lost(model)) },
+        { key: "strikes", value: RocJson.Number(model.strikes.to_str()) },
+        { key: "strikes_left", value: RocJson.Number((if model.strikes >= strike_limit { 0 } else { strike_limit - model.strikes }).to_str()) },
         { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "mistakes", value: RocJson.Number(mistakes(model).to_str()) },
         { key: "picture", value: RocJson.String(if model.won { model.name } else { "" }) },
@@ -656,7 +817,7 @@ records = |model| RocJson.encode_or(
                 { key: "app_id", value: RocJson.String("nonogram-picross") },
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "outcome", value: RocJson.String(if model.won { "won" } else if is_lost(model) { "lost" } else { "in_progress" }) },
                 { key: "score", value: RocJson.Number(score(model).to_str()) },
                 { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${List.len(model.history).to_str()} moves") },
             ]),
@@ -681,12 +842,20 @@ snapshot = |model| RocJson.encode_or(
         { key: "history", value: RocJson.from_strings(model.history) },
         { key: "cells", value: RocJson.from_strings(grid_rows(model.cells, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "strikes", value: RocJson.Number(model.strikes.to_str()) },
+        { key: "lost", value: RocJson.Bool(is_lost(model)) },
+        { key: "message", value: RocJson.String(model.message) },
+        { key: "show_help", value: RocJson.Bool(model.show_help) },
     ]),
     "{}",
 )
 
-## Re-deal and replay; any move that does not apply, or a cells or won
-## field that disagrees with the replay, restores a fresh seed-zero game.
+## Re-deal and replay; any move that does not apply, or a cells, won,
+## strikes or lost field that disagrees with the replay, restores a fresh
+## seed-zero game. The strikes/lost/message/show_help fields are optional
+## additions to version 1: legacy snapshots without them restore with the
+## replayed strikes and a blank message, and replay is permissive about
+## moves after the third strike so legacy histories reproduce exactly.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
@@ -697,11 +866,15 @@ restore = |text| match RocJson.decode(text) {
         } else {
             base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
             replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
-                next = apply_move(acc.model, move)
+                next = apply_move_mode(acc.model, move, Bool.True)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
-            consistent = replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(replayed.model.cells, replayed.model.size) and RocJson.get_bool_or(doc, "won", Bool.False) == replayed.model.won
-            if consistent { replayed.model } else { init(0) }
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(replayed.model.cells, replayed.model.size) and RocJson.get_bool_or(doc, "won", Bool.False) == replayed.model.won and RocJson.get_number_u64_or(doc, "strikes", replayed.model.strikes) == replayed.model.strikes and RocJson.get_bool_or(doc, "lost", is_lost(replayed.model)) == is_lost(replayed.model)
+            if consistent {
+                { ..replayed.model, message: RocJson.get_string_or(doc, "message", ""), show_help: RocJson.get_bool_or(doc, "show_help", Bool.False) }
+            } else {
+                init(0)
+            }
         }
     }
     Err(_) => init(0)
@@ -740,6 +913,15 @@ fill_moves = |model| {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
+## One `fill` per cell outside the picture, in reading order: each is a
+## strike, so the first three lose the game.
+wrong_moves : Model -> List(Str)
+wrong_moves = |model| {
+    n = model.size
+    spots = List.keep_if(RocList.range(0, n * n), |i| !(List.get(model.solution, i) ?? Bool.False))
+    List.map(spots, |i| "fill ${(i / n + 1).to_str()} ${(i % n + 1).to_str()}")
+}
+
 ## Every picture in the bank, under every transform, passes the check.
 expect List.all(bank, |p| List.all(RocList.range(0, 8), |t| build(0, 0, t, p).unique))
 
@@ -763,14 +945,19 @@ expect List.len(List.keep_if(RocList.range(0, 8), |t| deal(t * 4, 5).transform =
 expect List.all(RocList.range(0, 20), |s| deal(s, 0).unique)
 expect deal(9, 0).cells == List.repeat(0, deal(9, 0).size * deal(9, 0).size)
 
-## Illegal moves leave the state unchanged.
+## Illegal moves leave the grid and history unchanged but explain
+## themselves in the message and the view: no silent input.
 expect {
     g = deal(1, 5)
-    List.all(["fill 0 1", "fill 6 1", "fill 1", "mark a b", "clear 1 1", "row 1 ##", "row 1 #####x", "row 1 #?###", "row 9 #####", "dance", "new x", "new 1 7", "reset", "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["fill 0 1", "fill 6 1", "fill 1", "mark a b", "clear 1 1", "row 1 ##", "row 1 #####x", "row 1 #?###", "row 9 #####", "dance", "new x", "new 1 7", "hint now", ""], |bad| {
+        after = update(g, 0, bad)
+        after.cells == g.cells and after.history == g.history and after.strikes == 0 and (Str.contains(after.message, "Invalid") or Str.contains(after.message, "No change") or Str.contains(after.message, "No command"))
+    })
 }
 expect {
     g = update(deal(1, 5), 0, "fill 2 3")
-    update(g, 0, "fill 2 3") == g and update(g, 0, "FILL 2 3") == g
+    again = update(g, 0, "FILL 2 3")
+    again.cells == g.cells and again.history == g.history and Str.contains(again.message, "already")
 }
 
 ## Moves, pointer toggles and the row command.
@@ -784,15 +971,20 @@ expect {
     d = update(c, 0, Pointer.click("primary", 2, 1))
     a.history == ["fill 2 3"] and b.cells == g.cells and c.history == ["fill 2 3", "clear 2 3", "mark 2 3"] and (List.get(d.cells, 7) ?? 0) == 1
 }
-expect update(deal(1, 5), 0, Pointer.click("middle", 0, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, Pointer.click("primary", 5, 0)) == deal(1, 5)
+expect {
+    g = deal(1, 5)
+    middle = update(g, 0, Pointer.click("middle", 0, 0))
+    off_grid = update(g, 0, Pointer.click("primary", 5, 0))
+    middle.cells == g.cells and Str.contains(middle.message, "primary") and off_grid.cells == g.cells and Str.contains(off_grid.message, "missed")
+}
 expect update(deal(1, 5), 0, "row 2 #x.#x").cells == List.concat(List.concat(List.repeat(0, 5), [1, 2, 0, 1, 2]), List.repeat(0, 15))
 
 ## Win detection, for every size, and no moves after the win.
 expect List.all([5, 10, 15], |size| {
     g = deal(8, size)
     done = play(g, solving_moves(g))
-    done.won and !(play(g, List.drop_last(fill_moves(g), 1)).won) and update(done, 0, "clear 1 1") == done
+    after = update(done, 0, "clear 1 1")
+    done.won and !(play(g, List.drop_last(fill_moves(g), 1)).won) and after.cells == done.cells and Str.contains(after.message, "Already solved")
 })
 
 ## Marks are not needed to win: filling exactly the picture wins.
@@ -819,8 +1011,12 @@ expect {
     restore(tampered) == init(0)
 }
 expect restore("{\"version\":1,\"seed\":2,\"size_pref\":5,\"history\":[\"fill 1 1\",\"fill 1 1\"],\"cells\":[],\"won\":false}") == init(0)
-expect update(update(deal(2, 5), 0, "fill 1 1"), 0, "reset") == deal(2, 5)
-expect update(deal(2, 5), 0, "new 7 15") == deal(7, 15)
+expect {
+    reset = update(update(deal(2, 5), 0, "fill 1 1"), 0, "reset")
+    fresh_new = update(deal(2, 5), 0, "new 7 15")
+    reset.cells == deal(2, 5).cells and reset.history == [] and reset.strikes == 0 and Str.contains(reset.message, "Reset")
+    and fresh_new.seed == 7 and fresh_new.size == 15 and fresh_new.cells == deal(7, 15).cells and Str.contains(fresh_new.message, "New 15x15")
+}
 
 ## Hidden information: before the win, records hold no picture and no name.
 expect {
@@ -834,10 +1030,108 @@ expect Str.contains(view(play(deal(8, 10), solving_moves(deal(8, 10)))), "SOLVED
 expect Str.contains(view(deal(0, 5)), "NONOGRAM 5x5 seed=0") and Str.contains(view(deal(0, 5)), "[Hint]") and score(deal(0, 5)) == 0
 expect {
     g = update(deal(1, 5), 0, "hint")
-    g.history == ["hint"] and mistakes(g) == 0 and List.len(List.keep_if(g.cells, |v| v == 1)) == 1 and restore(snapshot(g)) == g and update(g, 0, "undo") == deal(1, 5)
+    undone = update(g, 0, "undo")
+    g.history == ["hint"] and mistakes(g) == 0 and List.len(List.keep_if(g.cells, |v| v == 1)) == 1 and restore(snapshot(g)) == g
+    and undone.cells == deal(1, 5).cells and undone.history == [] and Str.contains(undone.message, "Undid") and Str.contains(g.message, "Hint: filled row")
 }
 expect {
     g = play(deal(8, 5), solving_moves(deal(8, 5)))
     update(g, 0, "next").size == 10 and update(g, 0, "next").seed == 9 and score(g) > 0
 }
 expect update(deal(1, 5), 0, Pointer.click("primary", 8, 5)).history == ["hint"]
+
+## Goal, declared button row, help toggle and text aliases.
+expect Str.contains(view(deal(0, 5)), "GOAL: fill exactly the hidden picture")
+    and Str.contains(view(deal(0, 5)), "[Undo] [Hint] [Next] [Reset] [Help] [New 5] [New 10] [New 15]")
+    and Str.contains(view(deal(0, 5)), "strikes 0/3")
+expect {
+    g = deal(1, 5)
+    helped = update(g, 0, "help")
+    hidden = update(helped, 0, "?")
+    clicked = update(g, 0, Pointer.click("primary", 31, 5))
+    helped.show_help and Str.contains(view(helped), "HOW TO PLAY") and !(hidden.show_help)
+    and clicked.show_help and restore(snapshot(helped)) == helped
+}
+expect {
+    g = deal(1, 5)
+    update(g, 0, "f 2 3").history == ["fill 2 3"] and update(g, 0, "m 2 3").history == ["mark 2 3"]
+    and update(update(g, 0, "f 2 3"), 0, "c 2 3").history == ["fill 2 3", "clear 2 3"]
+    and update(g, 0, "restart").cells == g.cells and update(g, 0, "n").seed == 2 and update(g, 0, "n").size == 5
+}
+
+## Reset and next are live before any move; next after a 15x15 win stays
+## at 15 with a fresh seed, and a hint can land the winning cell.
+expect {
+    g = deal(3, 10)
+    reset = update(g, 0, "reset")
+    big = play(deal(8, 15), solving_moves(deal(8, 15)))
+    after_big = update(big, 0, "next")
+    reset.history == [] and Str.contains(reset.message, "Reset")
+    and after_big.size == 15 and after_big.seed == 9 and Str.contains(after_big.message, "Next: solved it")
+}
+expect {
+    g = deal(4, 5)
+    nearly = play(g, List.drop_last(fill_moves(g), 1))
+    done = update(nearly, 0, "h")
+    done.won and Str.contains(done.message, "completes the picture")
+}
+
+## Lose to completion: DANGER at two strikes, LOST at three, moves then
+## blocked with an explanation, and undo/next/reset all continue.
+expect {
+    g = deal(6, 5)
+    wrong = wrong_moves(g)
+    two = play(g, List.take_first(wrong, 2))
+    lost = play(two, [List.get(wrong, 2) ?? "fill 1 1"])
+    blocked = update(lost, 0, "mark 1 1")
+    rescued = update(lost, 0, "undo")
+    next = update(lost, 0, "next")
+    reset = update(lost, 0, "reset")
+    two.strikes == 2 and !(is_lost(two)) and Str.contains(view(two), "DANGER: one strike left")
+    and is_lost(lost) and lost.strikes == 3 and Str.contains(view(lost), "LOST: three strikes")
+    and Str.contains(records(lost), "\"outcome\":\"lost\"") and restore(snapshot(lost)) == lost
+    and blocked.cells == lost.cells and Str.contains(blocked.message, "LOST")
+    and !(is_lost(rescued)) and rescued.strikes == 2 and Str.contains(rescued.message, "back in the game")
+    and next.seed == 7 and next.size == 5 and next.strikes == 0 and Str.contains(next.message, "after the loss")
+    and reset.seed == 6 and reset.cells == g.cells and reset.strikes == 0
+}
+
+## Strikes are per move, not per wrong cell, and clearing a wrong fill
+## does not refund one.
+expect {
+    g = deal(6, 5)
+    wrong = List.get(wrong_moves(g), 0) ?? "fill 1 1"
+    refilled = play(g, [wrong, Str.join_with(Str.split_on(wrong, "fill"), "clear"), wrong])
+    rowed = update(g, 0, "row 1 #####")
+    refilled.strikes == 2 and mistakes(refilled) == 1 and rowed.strikes <= 1
+}
+
+## Legacy version-1 snapshots (no strikes/lost/message/show_help) still
+## restore, including a history with moves after the third strike.
+expect {
+    legacy = restore("{\"version\":1,\"seed\":2,\"size_pref\":5,\"history\":[\"fill 1 1\"],\"cells\":[\"#....\",\".....\",\".....\",\".....\",\".....\"],\"won\":false}")
+    legacy.history == ["fill 1 1"] and legacy.message == "" and !(legacy.show_help)
+}
+expect {
+    g = deal(6, 5)
+    wrong = wrong_moves(g)
+    moves = List.concat(List.take_first(wrong, 3), [Str.join_with(Str.split_on(List.get(wrong, 0) ?? "fill 1 1", "fill"), "clear")])
+    cells = List.fold(moves, g.cells, |acc, move| match next_cells({ ..g, cells: acc }, move) {
+        Ok(next) => next
+        Err(_) => acc
+    })
+    rows = Str.join_with(grid_rows(cells, 5), "\",\"")
+    history = Str.join_with(moves, "\",\"")
+    legacy = restore("{\"version\":1,\"seed\":6,\"size_pref\":5,\"history\":[\"${history}\"],\"cells\":[\"${rows}\"],\"won\":false}")
+    legacy.history == moves and legacy.cells == cells and legacy.strikes == 3 and is_lost(legacy)
+}
+
+## Pointer buttons: Help, Next and Reset by their declared columns.
+expect {
+    g = deal(1, 5)
+    update(g, 0, Pointer.click("primary", 17, 5)).seed == 2
+    and Str.contains(update(g, 0, Pointer.click("primary", 24, 5)).message, "Reset")
+    and update(g, 0, Pointer.click("primary", 38, 5)).size == 5
+    and update(g, 0, Pointer.click("primary", 47, 5)).size == 10
+    and update(g, 0, Pointer.click("primary", 56, 5)).size == 15
+}
