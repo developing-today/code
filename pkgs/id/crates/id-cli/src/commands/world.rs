@@ -2542,7 +2542,7 @@ mod tests {
             let issued_text = String::from_utf8(issued.stdout).unwrap();
             let paste = issued_text
                 .lines()
-                .find(|line| line.starts_with("idworld:invite:v1:"))
+                .find(|line| line.starts_with("id://ticket/"))
                 .unwrap();
             let invitation = invitation::WorldInvitation::decode(paste).unwrap();
             assert_eq!(invitation.publisher, bundle.manifest().author);
