@@ -18,9 +18,15 @@ import lib.RocList
 ## out again and the best (fewest moves) for each episode is kept for the
 ## rest of the session.
 ##
-## Every command is a pure transition. An illegal command (a slide across
-## the axis, into another vehicle or off the lot, nothing to undo, or a move
-## after the episode is cleared) returns the state unchanged.
+## Arcade rules: each attempt has a fuel budget (slides) sized from par and
+## tightened on every loop after the last episode; running out of fuel
+## before X is out loses the attempt. Hints cost score, undo never refunds
+## fuel or hint debt, and `next` after a clear banks the score and advances
+## (looping past Gridlock to a tighter, richer rematch). Invalid commands
+## explain themselves in a notice and consume no move, fuel or history.
+##
+## Every command is a pure transition. Words work in any case, with or
+## without brackets: `[Hint]`, `HINT` and `hint` are the same command.
 
 Car : { id : U8, horiz : Bool, len : U64, pos : U64 }
 
@@ -38,6 +44,12 @@ Model : {
     history : List(Str),
     best : List(U64),
     won : Bool,
+    notice : Str,
+    hints : U64,
+    fuel : U64,
+    lost : Bool,
+    loop : U64,
+    banked : U64,
 }
 
 Slide : { id : U8, dir : Str, n : U64 }
@@ -120,6 +132,12 @@ init = |seed| {
         history: [],
         best: List.repeat(0, episode_count),
         won: Bool.False,
+        notice: "",
+        hints: 0,
+        fuel: 0,
+        lost: Bool.False,
+        loop: 0,
+        banked: 0,
     }
     board(blank, seed % episode_count)
 }
@@ -138,8 +156,22 @@ board = |model, ep| {
             List.append(acc, { id: b, horiz, len: List.count_if(cells, |other| other == b), pos: i })
         }
     })
-    { ..model, episode: ep, cars, selected: 0, moves: 0, undo: [], won: Bool.False }
+    { ..model, episode: ep, cars, selected: 0, moves: 0, undo: [], won: Bool.False, lost: Bool.False, fuel: fuel_max(ep, model.loop) }
 }
+
+## Slides allowed per attempt: par plus slack, tightened by two per loop
+## (never below par + 2), so rematches escalate instead of repeating.
+fuel_max : U64, U64 -> U64
+fuel_max = |ep, loop| {
+    par = (level_of(ep)).par
+    slack = 6 + par / 2
+    cut = loop * 2
+    room = if slack > cut + 2 { slack - cut } else { 2 }
+    par + room
+}
+
+noted : Model, Str -> Model
+noted = |model, text| { ..model, notice: text }
 
 ## ---- lot helpers ---------------------------------------------------------------
 
@@ -200,34 +232,71 @@ path_of = |car, dir, n| {
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
-    args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
+    text = unbracket(Str.trim(raw))
+    args = List.keep_if(Str.split_on(text, " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "" {
-        model
+        noted(model, "Type a slide like Bl2 or b left 2, or hint, undo, restart, next, help.")
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
-    } else if command == "new" and List.len(args) == 2 {
-        match U64.from_str(List.get(args, 1) ?? "") {
-            Ok(seed) => init(seed)
-            Err(_) => model
+    } else if command == "new" {
+        if List.len(args) == 2 {
+            match U64.from_str(List.get(args, 1) ?? "") {
+                Ok(seed) => init(seed)
+                Err(_) => noted(model, "new needs a numeric seed, like new 6. Nothing changed.")
+            }
+        } else {
+            noted(model, "new needs exactly one numeric seed, like new 6. Nothing changed.")
         }
     } else {
         match canonical(args) {
-            Ok(text) => apply(model, text)
-            Err(_) => model
+            Ok(cmd) => {
+                if cmd == "help" {
+                    noted(model, "Commands: <car><u|d|l|r>[cells] like Bl2, Bleft or b left 2; select <car>; hint (-50 score); undo (no fuel refund); restart/reset (same episode, loop and banked score); next (after a clear: bank and advance; after a loss: retry); episode <1-${episode_count.to_str()}>; new <seed>. Words work in any case, bracketed or not.")
+                } else if cmd == "next" and !(model.won) and !(model.lost) {
+                    noted(model, "Next is locked until X is out (or the attempt is lost) - no skipping lots. Clear this one first; hint costs 50 score if stuck.")
+                } else if cmd == "next" and model.lost {
+                    apply(model, "restart")
+                } else {
+                    apply(model, cmd)
+                }
+            }
+            Err(_) => noted(model, "Unknown command '${text}'. Try a slide like Bl2 or b left 2, select <car>, hint, undo, restart, next, episode <1-${episode_count.to_str()}>, or help. Nothing changed and no fuel was spent.")
         }
     }
 }
 
-## The canonical text of a typed command: `undo`, `restart`, `episode <k>`,
-## `select <ID>`, or a slide such as `Bl2` (vehicle, direction, cells).
+## `[Hint]` and `Hint` are the same command: strip one bracket pair.
+unbracket : Str -> Str
+unbracket = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) >= 2 and (List.first(bytes) ?? 0) == 91 and (List.last(bytes) ?? 0) == 93 {
+        match Str.from_utf8(List.drop_last(List.drop_first(bytes, 1), 1)) {
+            Ok(inner) => Str.trim(inner)
+            Err(_) => text
+        }
+    } else {
+        text
+    }
+}
+
+## The canonical text of a typed command: `undo`, `restart`, `hint`, `next`,
+## `help`, `episode <k>`, `select <ID>`, or a slide such as `Bl2` (vehicle,
+## direction, cells). Aliases and any casing fold to the canonical form, so
+## the recorded history (and snapshot replay) is unchanged in shape.
 canonical : List(Str) -> Try(Str, [Unknown])
 canonical = |args| {
     first = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
-    if count == 1 and (first == "undo" or first == "restart" or first == "hint" or first == "next") {
-        Ok(first)
-    } else if count == 2 and first == "episode" {
+    if count == 1 and (first == "undo" or first == "back") {
+        Ok("undo")
+    } else if count == 1 and (first == "restart" or first == "reset" or first == "retry") {
+        Ok("restart")
+    } else if count == 1 and (first == "hint" or first == "next" or first == "continue") {
+        Ok(if first == "continue" { "next" } else { first })
+    } else if count == 1 and (first == "help" or first == "?" or first == "h") {
+        Ok("help")
+    } else if count == 2 and (first == "episode" or first == "level") {
         k = List.get(args, 1) ?? ""
         Ok("episode ${k}")
     } else if count == 2 and first == "select" {
@@ -283,14 +352,38 @@ direction = |word| {
     }
 }
 
-## `bl`, `Bl2` or `xr4`: a vehicle letter, a direction letter and an
-## optional count of cells (one when left out).
+## `bl`, `Bl2`, `xr4` or the word form `Bleft` / `Cup2`: a vehicle letter,
+## a direction (letter or word) and an optional count of cells (one when
+## left out).
 parse_slide : Str -> Try(Slide, [Bad])
 parse_slide = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) < 2 {
-        Err(Bad)
-    } else {
+    lower = RocText.lowercase(text)
+    word = List.find_first(["up", "down", "left", "right"], |w| {
+        tail = List.drop_first(Str.to_utf8(lower), 1)
+        head = List.take_first(tail, List.len(Str.to_utf8(w)))
+        head == Str.to_utf8(w)
+    })
+    match word {
+        Ok(w) => {
+            rest = List.drop_first(bytes, 1 + List.len(Str.to_utf8(w)))
+            n =
+                if List.is_empty(rest) {
+                    Ok(1)
+                } else if List.all(rest, |b| b >= 48 and b <= 57) and List.len(rest) <= 2 {
+                    Ok(List.fold(rest, 0, |acc, b| acc * 10 + (b - 48).to_u64()))
+                } else {
+                    Err(Bad)
+                }
+            match (vehicle_id(byte_str(List.get(bytes, 0) ?? 0)), direction(w), n) {
+                (Ok(i), Ok(d), Ok(k)) => Ok({ id: i, dir: d, n: k })
+                _ => Err(Bad)
+            }
+        }
+        Err(_) => {
+            if List.len(bytes) < 2 {
+                Err(Bad)
+            } else {
         id = vehicle_id(byte_str(List.get(bytes, 0) ?? 0))
         dir = direction(RocText.lowercase(byte_str(List.get(bytes, 1) ?? 0)))
         rest = List.drop_first(bytes, 2)
@@ -302,9 +395,11 @@ parse_slide = |text| {
             } else {
                 Err(Bad)
             }
-        match (id, dir, n) {
-            (Ok(i), Ok(d), Ok(k)) => Ok({ id: i, dir: d, n: k })
-            _ => Err(Bad)
+                match (id, dir, n) {
+                    (Ok(i), Ok(d), Ok(k)) => Ok({ id: i, dir: d, n: k })
+                    _ => Err(Bad)
+                }
+            }
         }
     }
 }
@@ -312,83 +407,119 @@ parse_slide = |text| {
 slide_text : Slide -> Str
 slide_text = |s| "${byte_str(s.id)}${s.dir}${s.n.to_str()}"
 
-## Apply a canonical command and record it, or return the model unchanged.
+## Apply a canonical command and record it. A refused command appends no
+## history and spends no fuel; it only sets an explanatory notice.
+## `enforce` is Bool.False only when replaying a legacy (pre-fuel) snapshot,
+## so an old long wander still restores instead of losing mid-replay.
 apply : Model, Str -> Model
-apply = |model, command| {
+apply = |model, command| apply_mode(model, command, Bool.True)
+
+apply_mode : Model, Str, Bool -> Model
+apply_mode = |model, command, enforce| {
     args = Str.split_on(command, " ")
     head = List.get(args, 0) ?? ""
     if command == "undo" {
-        match List.last(model.undo) {
-            Ok(prev) => {
-                if model.won {
-                    model
-                } else {
-                    { ..model, cars: prev.cars, moves: prev.moves, undo: List.drop_last(model.undo, 1), history: List.append(model.history, "undo") }
-                }
+        if model.won {
+            noted(model, "X is already out - undo is closed. Next banks the score, restart replays the lot.")
+        } else if model.lost {
+            noted(model, "Out of fuel - undo cannot resurrect a lost attempt. Restart or next retries the same lot.")
+        } else {
+            match List.last(model.undo) {
+                Ok(prev) => { ..model, cars: prev.cars, moves: prev.moves, undo: List.drop_last(model.undo, 1), history: List.append(model.history, "undo"), notice: "Undone. Fuel and hint debt are not refunded." }
+                Err(_) => noted(model, "Nothing to undo yet - slide a vehicle first.")
             }
-            Err(_) => model
         }
     } else if command == "next" {
-        if model.episode + 1 < episode_count {
+        if model.won {
+            banked = model.banked + score(model)
+            if model.episode + 1 < episode_count {
+                fresh = board({ ..model, banked }, model.episode + 1)
+                { ..fresh, hints: 0, notice: "Banked ${score(model).to_str()}. Next lot, same loop ${model.loop.to_str()}.", history: List.append(model.history, "next") }
+            } else {
+                looped = { ..model, banked, loop: model.loop + 1 }
+                fresh = board(looped, 0)
+                { ..fresh, hints: 0, notice: "Banked ${score(model).to_str()}. Loop ${(model.loop + 1).to_str()}: tighter fuel, richer clears.", history: List.append(model.history, "next") }
+            }
+        } else if model.lost {
+            apply_mode(model, "restart", enforce)
+        } else if enforce {
+            noted(model, "Next is locked until X is out (or the attempt is lost) - no skipping lots.")
+        } else if model.episode + 1 < episode_count {
+            # Legacy snapshots could record a mid-play next; replay it as-is.
             fresh = board(model, model.episode + 1)
-            { ..fresh, history: List.append(model.history, "next") }
+            { ..fresh, hints: 0, notice: "", history: List.append(model.history, "next") }
         } else {
-            model
+            noted(model, "Next is locked until X is out - this is the last lot of the loop.")
         }
     } else if command == "hint" {
-        { ..model, history: List.append(model.history, "hint") }
+        if model.won {
+            noted(model, "X is already out - no hint needed and none charged. Next banks the score.")
+        } else if model.lost {
+            noted(model, "Out of fuel - restart or next retries the lot; no hint charged.")
+        } else {
+            hints = model.hints + 1
+            { ..model, hints, notice: "Hint ${hints.to_str()} charged: -50 score (debt ${(hints * 50).to_str()}).", history: List.append(model.history, "hint") }
+        }
     } else if command == "restart" {
-        if model.moves == 0 and List.is_empty(model.undo) {
-            model
+        if model.moves == 0 and List.is_empty(model.undo) and !(model.lost) and !(model.won) {
+            noted(model, "Already a fresh lot - slide a vehicle, or hint if stuck (-50 score).")
         } else {
             fresh = board(model, model.episode)
-            { ..fresh, history: List.append(model.history, "restart") }
+            { ..fresh, notice: "Lot reset: same episode, loop ${model.loop.to_str()}, banked ${model.banked.to_str()} and best scores kept; hint debt kept.", history: List.append(model.history, "restart") }
         }
     } else if List.len(args) == 2 and head == "episode" {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(k) => {
                 if k < 1 or k > episode_count {
-                    model
-                } else if k - 1 == model.episode and model.moves == 0 and List.is_empty(model.undo) {
-                    model
+                    noted(model, "Episodes run 1-${episode_count.to_str()}; ${k.to_str()} is off the map. Nothing changed.")
+                } else if k - 1 == model.episode and model.moves == 0 and List.is_empty(model.undo) and !(model.lost) and !(model.won) {
+                    noted(model, "Already on episode ${k.to_str()}, fresh. Slide a vehicle to begin.")
                 } else {
                     fresh = board(model, k - 1)
-                    { ..fresh, history: List.append(model.history, "episode ${k.to_str()}") }
+                    { ..fresh, hints: 0, notice: "Episode ${k.to_str()} laid out; loop, banked score and best scores kept.", history: List.append(model.history, "episode ${k.to_str()}") }
                 }
             }
-            Err(_) => model
+            Err(_) => noted(model, "episode needs a number 1-${episode_count.to_str()}, like episode 5. Nothing changed.")
         }
     } else if List.len(args) == 2 and head == "select" {
         match vehicle_id(List.get(args, 1) ?? "") {
             Ok(id) => {
-                if model.won or id == model.selected {
-                    model
+                if model.won {
+                    noted(model, "X is already out - next banks the score, restart replays the lot.")
+                } else if model.lost {
+                    noted(model, "Out of fuel - restart or next retries the lot.")
+                } else if id == model.selected {
+                    noted(model, "${byte_str(id)} is already selected - click an empty cell in line, or slide it by name.")
                 } else {
                     match car_of(model, id) {
-                        Ok(_) => {
-                            { ..model, selected: id, history: List.append(model.history, "select ${byte_str(id)}") }
-                        }
-                        Err(_) => model
+                        Ok(_) => { ..model, selected: id, notice: "", history: List.append(model.history, "select ${byte_str(id)}") }
+                        Err(_) => noted(model, "No vehicle ${byte_str(id)} on this lot. Letters on the grid are the vehicles.")
                     }
                 }
             }
-            Err(_) => model
+            Err(_) => noted(model, "select needs one vehicle letter, like select B.")
         }
     } else if List.len(args) == 1 {
         match parse_slide(command) {
-            Ok(s) => slide(model, s)
-            Err(_) => model
+            Ok(s) => slide(model, s, enforce)
+            Err(_) => noted(model, "Unknown command '${command}'. Try Bl2, b left 2, hint, undo, restart, next, or help.")
         }
     } else {
-        model
+        noted(model, "Unknown command '${command}'. Try Bl2, b left 2, hint, undo, restart, next, or help.")
     }
 }
 
-## Slide one vehicle along its axis through empty cells, as one move.
-slide : Model, Slide -> Model
-slide = |model, s| {
+## Slide one vehicle along its axis through empty cells, as one move and
+## one fuel. Refusals name the reason and spend nothing. Spending the last
+## fuel without clearing loses the attempt.
+slide : Model, Slide, Bool -> Model
+slide = |model, s, enforce| {
     if model.won {
-        model
+        noted(model, "X is already out - next banks the score, restart replays the lot.")
+    } else if model.lost and enforce {
+        noted(model, "Out of fuel - restart or next retries the lot. No slide spent.")
+    } else if s.n == 0 {
+        noted(model, "Slide at least one cell, like ${byte_str(s.id)}${s.dir}1. Nothing spent.")
     } else {
         match car_of(model, s.id) {
             Ok(car) => match path_of(car, s.dir, s.n) {
@@ -396,10 +527,13 @@ slide = |model, s| {
                     if List.all(path.cells, |cell| is_empty(model, cell)) {
                         cars = List.map(model.cars, |c| if c.id == s.id { { ..c, pos: path.pos } } else { c })
                         moves = model.moves + 1
+                        fuel = if model.fuel > 0 { model.fuel - 1 } else { 0 }
                         next = {
                             ..model,
                             cars,
                             moves,
+                            fuel,
+                            notice: "",
                             undo: List.append(model.undo, { cars: model.cars, moves: model.moves }),
                             history: List.append(model.history, slide_text(s)),
                         }
@@ -407,16 +541,21 @@ slide = |model, s| {
                             old = List.get(model.best, model.episode) ?? 0
                             record = if old == 0 or moves < old { moves } else { old }
                             { ..next, won: Bool.True, best: set_u64(model.best, model.episode, record) }
+                        } else if enforce and fuel == 0 {
+                            { ..next, lost: Bool.True, notice: "Out of fuel with X still in the lot." }
                         } else {
                             next
                         }
                     } else {
-                        model
+                        noted(model, "${byte_str(s.id)} is blocked that way - every cell it passes through must be empty. Nothing spent.")
                     }
                 }
-                Err(_) => model
+                Err(_) => {
+                    axis = if car.horiz { "left/right" } else { "up/down" }
+                    noted(model, "${byte_str(s.id)} only slides ${axis} and must stay on the lot. Nothing spent.")
+                }
             }
-            Err(_) => model
+            Err(_) => noted(model, "No vehicle ${byte_str(s.id)} on this lot. Letters on the grid are the vehicles; nothing spent.")
         }
     }
 }
@@ -430,8 +569,10 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         valid = tap.release and tap.is_click and tap.button == "primary"
         x = tap.x
         y = tap.y
-        if !valid or x >= size or y >= size {
+        if !valid {
             model
+        } else if x >= size or y >= size {
+            noted(model, "That click is off the lot - the grid is 6x6.")
         } else {
             target = y * size + x
             match occupant(model, target) {
@@ -439,14 +580,14 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
                 Err(_) => match car_of(model, model.selected) {
                     Ok(car) => match toward(car, x, y) {
                         Ok(s) => apply(model, slide_text(s))
-                        Err(_) => model
+                        Err(_) => noted(model, "Click an empty cell in line with the selected vehicle to slide it there.")
                     }
-                    Err(_) => model
+                    Err(_) => noted(model, "Select a vehicle first - click it, or type select <car>.")
                 }
             }
         }
     }
-    Err(_) => model
+    Err(_) => noted(model, "That pointer event could not be read. Nothing changed.")
 }
 
 ## The slide that brings a vehicle's nearer end onto column `x`, row `y`.
@@ -478,16 +619,37 @@ cell_char = |model, cell| match occupant(model, cell) {
     Err(_) => "."
 }
 
-## Arcade score: clearing pays by par; progress pays per move under par pace.
+## Arcade score: clearing pays by par and loop; over-par moves and hint
+## debt come off the top. A loss scores nothing for the attempt.
 score : Model -> U64
 score = |model| {
     level = level_of(model.episode)
     if model.won {
-        base = 500 + level.par * 50
-        penalty = if model.moves > level.par { (model.moves - level.par) * 25 } else { 0 }
-        if base > penalty { base - penalty } else { 100 }
+        base = 500 + level.par * 50 + model.loop * 250
+        over = if model.moves > level.par { (model.moves - level.par) * 25 } else { 0 }
+        penalty = over + model.hints * 50
+        if base > penalty + 100 { base - penalty } else { 100 }
     } else {
         0
+    }
+}
+
+## S at par with no hints, then A/B/C by slack used; F for a loss.
+grade_letter : Model -> Str
+grade_letter = |model| {
+    par = (level_of(model.episode)).par
+    if model.lost {
+        "F"
+    } else if !(model.won) {
+        "-"
+    } else if model.moves <= par and model.hints == 0 {
+        "S"
+    } else if model.moves <= par + 2 {
+        "A"
+    } else if model.moves <= par + 6 {
+        "B"
+    } else {
+        "C"
     }
 }
 
@@ -507,27 +669,39 @@ best_text = |v| if v == 0 { "-" } else { v.to_str() }
 view : Model -> Str
 view = |model| {
     level = level_of(model.episode)
-    title = "TRAFFIC JAM episode ${(model.episode + 1).to_str()}/${episode_count.to_str()} ${level.name} (${grade(level.par)}, par ${level.par.to_str()}) seed=${model.seed.to_str()}"
+    title = "TRAFFIC JAM episode ${(model.episode + 1).to_str()}/${episode_count.to_str()} ${level.name} (${grade(level.par)}, par ${level.par.to_str()}) loop ${model.loop.to_str()} seed=${model.seed.to_str()}"
+    goal = "GOAL: slide red car X out the right gate in par ${level.par.to_str()} before fuel (${fuel_max(model.episode, model.loop).to_str()} slides) runs out. Hints -50 score; undo refunds no fuel."
     lot = List.map_with_index(grid_rows(model), |row, y| if y == exit_row { "|${row} => EXIT" } else { "|${row}|" })
     edge = "+------+"
     chosen = if model.selected == 0 { "" } else { " - selected ${byte_str(model.selected)}" }
-    counts = "Score ${score(model).to_str()} - Moves ${model.moves.to_str()} - par ${level.par.to_str()}${chosen}"
+    counts = "Score ${score(model).to_str()} banked ${model.banked.to_str()} - Moves ${model.moves.to_str()} - par ${level.par.to_str()} - Fuel ${model.fuel.to_str()} - Hints ${model.hints.to_str()}${chosen}"
     bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
     status =
         if model.won {
             rating = if model.moves == level.par { " That is par." } else { " Par is ${level.par.to_str()}." }
             if model.episode + 1 < episode_count {
-                "X IS OUT in ${model.moves.to_str()} moves.${rating} Type episode ${(model.episode + 2).to_str()} for the next lot."
+                "YOU WIN - X IS OUT in ${model.moves.to_str()} moves.${rating} Grade ${grade_letter(model)}, score ${score(model).to_str()}. Next banks it and opens episode ${(model.episode + 2).to_str()}; restart replays this lot."
             } else {
-                "X IS OUT in ${model.moves.to_str()} moves.${rating} That was the last lot."
+                "YOU WIN - X IS OUT in ${model.moves.to_str()} moves.${rating} Grade ${grade_letter(model)}, score ${score(model).to_str()}. That was the last lot - next banks it and starts loop ${(model.loop + 1).to_str()} with tighter fuel."
             }
+        } else if model.lost {
+            "YOU LOSE - out of fuel in ${model.moves.to_str()} moves with X still in the lot. Grade F. Restart or next retries episode ${(model.episode + 1).to_str()} (loop, banked score and best kept)."
+        } else if model.fuel <= 3 {
+            "DANGER: ${model.fuel.to_str()} fuel left - X must be out within ${model.fuel.to_str()} slides or the attempt is lost. Undo refunds no fuel."
         } else {
             "Slide the red car X out through the gate on the right."
         }
-    help = "<car><u|d|l|r>[cells] like Bl2 or b left 2, select <car>, hint, undo, restart, next, episode <1-${episode_count.to_str()}>, new <seed>\n[Hint] [Undo] [Restart] [Next]"
+    help = "<car><u|d|l|r>[cells] like Bl2, Bleft or b left 2, select <car>, hint, undo, restart, next, episode <1-${episode_count.to_str()}>, new <seed>, help"
+    buttons =
+        if model.won or model.lost {
+            "Buttons: [Next] [Restart] [Help]"
+        } else {
+            "Buttons: [Hint] [Undo] [Restart] [Next] [Help]"
+        }
     last = List.last(model.history) ?? ""
-    hint_line = if last == "hint" { [hint_text(model)] } else { [] }
-    Str.join_with(List.concat(List.concat(List.concat([title, edge], lot), [edge, counts, bests, status]), List.concat(hint_line, [help])), "\n")
+    hint_line = if last == "hint" and !(model.won) and !(model.lost) { [hint_text(model)] } else { [] }
+    notice_line = if model.notice == "" { [] } else { [model.notice] }
+    Str.join_with(List.concat(List.concat(List.concat([title, goal, edge], lot), [edge, counts, bests, status]), List.concat(notice_line, List.concat(hint_line, [help, buttons]))), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -568,13 +742,20 @@ records = |model| {
             { key: "score", value: RocJson.Number(score(model).to_str()) },
             { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
             { key: "won", value: RocJson.Bool(model.won) },
+            { key: "lost", value: RocJson.Bool(model.lost) },
+            { key: "fuel", value: RocJson.Number(model.fuel.to_str()) },
+            { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+            { key: "loop", value: RocJson.Number(model.loop.to_str()) },
+            { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+            { key: "grade_letter", value: RocJson.String(grade_letter(model)) },
+            { key: "notice", value: RocJson.String(model.notice) },
             {
                 key: "app_result",
                 value: RocJson.Object([
                     { key: "app_id", value: RocJson.String("traffic-jam") },
                     { key: "result_kind", value: RocJson.String("completion") },
                     { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                    { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                    { key: "outcome", value: RocJson.String(if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }) },
                     { key: "summary", value: RocJson.String("episode ${(model.episode + 1).to_str()} in ${model.moves.to_str()} moves, par ${level.par.to_str()}") },
                 ]),
             },
@@ -587,7 +768,11 @@ records = |model| {
 
 ## Canonical complete state: the seed fixes the start, and the history
 ## replays every slide, selection, undo, restart and episode change. The
-## rest is kept as a check on the replay.
+## rest is kept as a check on the replay. The arcade fields are additive:
+## a legacy version-1 snapshot without them still restores (replayed
+## without fuel enforcement, then handed at least one fuel), while a new
+## snapshot must match the enforced replay exactly, so fuel, hints, loop
+## and banked score cannot be forged. The notice is cosmetic text only.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(
     RocJson.Object([
@@ -598,9 +783,21 @@ snapshot = |model| RocJson.encode_or(
         { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(model.lost) },
+        { key: "fuel", value: RocJson.Number(model.fuel.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "loop", value: RocJson.Number(model.loop.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "notice", value: RocJson.String(model.notice) },
     ]),
     "{}",
 )
+
+replay : U64, List(Str), Bool -> { model : Model, ok : Bool }
+replay = |seed, history, enforce| List.fold(history, { model: init(seed), ok: Bool.True }, |acc, command| {
+    next = apply_mode(acc.model, command, enforce)
+    { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 and List.last(next.history) == Ok(command) }
+})
 
 ## Replay from the seed; any command that does not apply, or a field that
 ## disagrees with the replay, restores a fresh seed-zero game.
@@ -610,13 +807,23 @@ restore = |text| match RocJson.decode(text) {
         if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, command| {
-                next = apply(acc.model, command)
-                { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 and List.last(next.history) == Ok(command) }
-            })
+            seed = RocJson.get_number_u64_or(doc, "seed", 0)
+            history = RocJson.get_strings_or(doc, "history", [])
+            legacy = !(RocJson.has_number_u64(doc, "fuel"))
+            replayed = replay(seed, history, !(legacy))
             m = replayed.model
-            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
-            if consistent { m } else { init(0) }
+            base_ok = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
+            notice = RocJson.get_string_or(doc, "notice", "")
+            arcade_ok = legacy or (RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost and RocJson.get_number_u64_or(doc, "fuel", 0) == m.fuel and RocJson.get_number_u64_or(doc, "hints", 0) == m.hints and RocJson.get_number_u64_or(doc, "loop", 0) == m.loop and RocJson.get_number_u64_or(doc, "banked", 0) == m.banked and List.len(Str.to_utf8(notice)) <= 240)
+            if base_ok and arcade_ok {
+                if legacy and !(m.won) and m.fuel == 0 {
+                    { ..m, fuel: 1, notice }
+                } else {
+                    { ..m, notice }
+                }
+            } else {
+                init(0)
+            }
         }
     }
     Err(_) => init(0)
@@ -703,14 +910,18 @@ expect {
 expect {
     g = play(start_of(0), ["Bl1", "Cu2"])
     far = update(g, 0, "Xr3")
-    update(start_of(0), 0, "Cu2") == start_of(0) and far.moves == 3 and grid_rows(far) == [".AABBC", ".....C", "...XX.", "DDEE..", "FFFGGH", ".II..H"]
+    update(start_of(0), 0, "Cu2").moves == 0 and update(start_of(0), 0, "Cu2").notice != "" and far.moves == 3 and grid_rows(far) == [".AABBC", ".....C", "...XX.", "DDEE..", "FFFGGH", ".II..H"]
 }
 
-## Illegal commands leave the state unchanged: across the axis, into
-## another vehicle, off the lot, unknown vehicles and words.
+## Illegal commands explain themselves and spend nothing: across the
+## axis, into another vehicle, off the lot, unknown vehicles and words.
+## Cars, moves, fuel and history are untouched; only the notice changes.
 expect {
     g = start_of(0)
-    List.all(["Bu1", "Bd1", "Br1", "Xr4", "Xl1", "Cd1", "Cu3", "Zl1", "Bl0", "Bl999", "bx", "b", "undo", "restart", "episode 1", "episode 0", "episode 9", "episode x", "select Z", "new", "new x", "jump", "b l 2 3", "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["Bu1", "Bd1", "Br1", "Xr4", "Xl1", "Cd1", "Cu3", "Zl1", "Bl0", "Bl999", "bx", "b", "undo", "restart", "episode 1", "episode 0", "episode 9", "episode x", "select Z", "new", "new x", "jump", "b l 2 3", "next", "[Next]"], |bad| {
+        r = update(g, 0, bad)
+        r.cars == g.cars and r.moves == g.moves and r.fuel == g.fuel and r.history == g.history and r.notice != ""
+    })
 }
 
 ## Undo, restart and episode select.
@@ -737,7 +948,7 @@ expect {
     fast = play(slow, ["restart", "Bl1", "Cu2", "Xr4"])
     again = play(fast, ["restart", "Al1", "Bl1", "Cu2", "Xr4"])
     away = update(again, 0, "episode 2")
-    again.won and again.moves == 4 and slow.won and slow.moves == 5 and slow.best == [5, 0, 0, 0, 0, 0, 0, 0] and fast.best == [3, 0, 0, 0, 0, 0, 0, 0] and again.best == [3, 0, 0, 0, 0, 0, 0, 0] and away.best == again.best and !(away.won) and update(slow, 0, "undo") == slow and update(slow, 0, "Xl1") == slow and update(slow, 0, "select A") == slow
+    again.won and again.moves == 4 and slow.won and slow.moves == 5 and slow.best == [5, 0, 0, 0, 0, 0, 0, 0] and fast.best == [3, 0, 0, 0, 0, 0, 0, 0] and again.best == [3, 0, 0, 0, 0, 0, 0, 0] and away.best == again.best and !(away.won) and List.all(["undo", "Xl1", "select A", "hint"], |bad| { r = update(slow, 0, bad) r.moves == slow.moves and r.history == slow.history and r.hints == slow.hints and r.notice != "" })
 }
 
 ## Pointer clicks select a vehicle, then slide it to an empty cell in line.
@@ -745,7 +956,7 @@ expect {
     g = start_of(0)
     picked = update(g, 0, click(4, 0))
     slid = update(picked, 0, click(3, 0))
-    picked.selected == 66 and picked.history == ["select B"] and slid == play(g, ["select B", "Bl1"]) and update(picked, 0, click(0, 1)) == picked and update(picked, 0, click(4, 1)) == picked
+    picked.selected == 66 and picked.history == ["select B"] and slid == play(g, ["select B", "Bl1"]) and List.all([click(0, 1), click(4, 1)], |bad| { r = update(picked, 0, bad) r.moves == picked.moves and r.history == picked.history and r.notice != "" })
 }
 expect {
     g = play(start_of(0), ["Bl1", "Cu2", "select X"])
@@ -754,7 +965,7 @@ expect {
 }
 expect {
     g = start_of(0)
-    update(g, 0, click(0, 0)) == g and update(g, 0, click(9, 1)) == g and update(update(g, 0, click(5, 2)), 0, click(5, 2)) == update(g, 0, click(5, 2)) and update(update(g, 0, click(5, 2)), 0, click(0, 1)) == update(g, 0, click(5, 2))
+    List.all([click(0, 0), click(9, 1)], |bad| { r = update(g, 0, bad) r.moves == 0 and r.history == [] and r.notice != "" }) and update(g, 0, click(5, 2)).selected == 67 and update(update(g, 0, click(5, 2)), 0, click(5, 2)).notice != "" and update(update(g, 0, click(5, 2)), 0, click(0, 1)).moves == 0
 }
 
 ## Snapshot and restore round-trip at every step, and a restored game
@@ -783,7 +994,7 @@ expect restore("{\"version\":1,\"seed\":0,\"history\":[\"bl\"],\"episode\":1,\"r
 expect update(update(start_of(4), 0, "Bd1"), 0, "new 6") == init(6)
 
 ## The view and records show the lot, the gate and the scores.
-expect Str.contains(view(start_of(0)), "TRAFFIC JAM episode 1/8 Side Street (beginner, par 3) seed=0")
+expect Str.contains(view(start_of(0)), "TRAFFIC JAM episode 1/8 Side Street (beginner, par 3) loop 0 seed=0") and Str.contains(view(start_of(0)), "GOAL: slide red car X out") and Str.contains(view(start_of(0)), "Buttons: [Hint] [Undo] [Restart] [Next] [Help]")
 expect Str.contains(view(start_of(0)), "|XX...C => EXIT")
 expect Str.contains(view(play(start_of(0), moves_of(0))), "X IS OUT in 3 moves. That is par.")
 expect Str.contains(records(play(start_of(0), moves_of(0))), "\"outcome\":\"won\"")
@@ -792,9 +1003,63 @@ expect Str.contains(records(start_of(0)), "{\"id\":\"X\",\"horizontal\":true,\"l
 
 expect {
     g = update(start_of(0), 0, "hint")
-    Str.contains(view(g), "blocks X's exit row") and Str.contains(view(g), "[Hint] [Undo] [Restart] [Next]") and restore(snapshot(g)) == g
+    Str.contains(view(g), "blocks X's exit row") and Str.contains(view(g), "Buttons: [Hint] [Undo] [Restart] [Next] [Help]") and g.hints == 1 and restore(snapshot(g)) == g
 }
 expect {
     won = play(start_of(0), moves_of(0))
     score(won) == 650 and update(won, 0, "next").episode == 1 and restore(snapshot(update(won, 0, "next"))) == update(won, 0, "next")
+}
+
+## Buttons, capitals, brackets and word forms are one command set.
+expect {
+    g = start_of(0)
+    update(g, 0, "[Hint]") == update(g, 0, "HINT") and update(g, 0, "hint").hints == 1 and update(g, 0, "Bleft") == update(g, 0, "Bl1") and update(g, 0, "b LEFT 1") == update(g, 0, "Bl1") and Str.contains(update(g, 0, "[Help]").notice, "Commands:") and update(update(g, 0, "Bl1"), 0, "[Undo]").moves == 0 and List.last(update(update(g, 0, "Bl1"), 0, "Reset").history) == Ok("restart")
+}
+
+## Lose to completion: ten wasted slides burn episode 1 fuel (par 3 + 7),
+## DANGER shows at three fuel, and a loss is terminal until retry.
+expect {
+    g = start_of(0)
+    waste = ["Bl1", "Br1", "Bl1", "Br1", "Bl1", "Br1", "Bl1", "Br1", "Bl1", "Br1"]
+    danger = play(g, List.take_first(waste, 7))
+    lost = play(g, waste)
+    retry = update(lost, 0, "next")
+    g.fuel == 10 and danger.fuel == 3 and Str.contains(view(danger), "DANGER: 3 fuel left") and lost.lost and lost.moves == 10 and lost.fuel == 0 and grade_letter(lost) == "F" and score(lost) == 0 and Str.contains(view(lost), "YOU LOSE") and Str.contains(view(lost), "Buttons: [Next] [Restart] [Help]") and update(lost, 0, "Bl1").history == lost.history and update(lost, 0, "undo").notice != "" and !(retry.lost) and retry.moves == 0 and retry.fuel == 10 and retry.episode == 0 and restore(snapshot(lost)) == lost
+}
+
+## Undo refunds no fuel; hints charge score every time and the debt
+## survives restart, so hint-then-reset cannot farm a clean clear.
+expect {
+    g = start_of(0)
+    undone = play(g, ["Bl1", "undo"])
+    hinted = play(g, ["hint", "hint", "Bl1", "Cu2", "Xr4"])
+    reset = play(g, ["hint", "Bl1", "restart"])
+    undone.moves == 0 and undone.fuel == 9 and hinted.won and hinted.hints == 2 and score(hinted) == 550 and grade_letter(hinted) == "A" and reset.hints == 1 and reset.fuel == 10 and update(hinted, 0, "hint").hints == 2
+}
+
+## Win the last lot, bank it, and loop: tighter fuel, richer clears, and
+## restart preserves episode, loop, banked score and best.
+expect {
+    won = play(start_of(7), moves_of(7))
+    looped = update(won, 0, "[Next]")
+    reset = play(looped, ["Bl1", "restart"])
+    won.won and score(won) == 1650 and grade_letter(won) == "S" and looped.episode == 0 and looped.loop == 1 and looped.banked == 1650 and looped.fuel == 8 and reset.episode == 0 and reset.loop == 1 and reset.banked == 1650 and reset.fuel == 8 and reset.best == looped.best and restore(snapshot(looped)) == looped and Str.contains(records(won), "\"grade_letter\":\"S\"")
+}
+
+## Legacy version-1 snapshots (no arcade fields) still restore, including
+## a mid-play next and a wander longer than today's fuel budget; forged
+## arcade fields in a new snapshot do not.
+expect restore("{\"version\":1,\"seed\":0,\"history\":[\"Bl1\"],\"episode\":1,\"rows\":[\".AABB.\",\"......\",\"XX...C\",\"DDEE.C\",\"FFFGGH\",\".II..H\"],\"moves\":1,\"won\":false}") == update(start_of(0), 0, "Bl1")
+expect {
+    m = restore("{\"version\":1,\"seed\":0,\"history\":[\"next\"],\"episode\":2,\"rows\":[\".AA..B\",\"CDDEEB\",\"C.XXFG\",\"C.HHFG\",\".IJKK.\",\".IJ.LL\"],\"moves\":0,\"won\":false}")
+    m.episode == 1 and m.history == ["next"]
+}
+expect {
+    m = restore("{\"version\":1,\"seed\":0,\"history\":[\"Bl1\",\"Br1\",\"Bl1\",\"Br1\",\"Bl1\",\"Br1\",\"Bl1\",\"Br1\",\"Bl1\",\"Br1\",\"Bl1\",\"Br1\"],\"episode\":1,\"rows\":[\".AA.BB\",\"......\",\"XX...C\",\"DDEE.C\",\"FFFGGH\",\".II..H\"],\"moves\":12,\"won\":false}")
+    m.moves == 12 and !(m.lost) and m.fuel == 1
+}
+expect {
+    g = update(start_of(0), 0, "Bl1")
+    forged = Str.join_with(Str.split_on(snapshot(g), "\"fuel\":9"), "\"fuel\":99")
+    restore(forged) == init(0) and restore(snapshot(update(g, 0, "jump"))) == update(g, 0, "jump")
 }
