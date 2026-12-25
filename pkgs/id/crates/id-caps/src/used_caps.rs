@@ -1816,6 +1816,10 @@ pub fn derive_used_caps(
             continue;
         }
         let facts = scanner.facts(&node)?;
+        #[cfg(test)]
+        if facts.dynamic {
+            eprintln!("reachable dynamic capability position: {}", scanner.label(&node));
+        }
         used.extend(facts.names);
         dynamic |= facts.dynamic;
         queue.extend(facts.edges.into_iter().filter(|n| !seen.contains(n)));
