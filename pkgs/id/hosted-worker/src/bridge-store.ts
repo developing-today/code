@@ -253,6 +253,9 @@ function authorTopRecompute(author: string): string {
  * has the same author and position as its replacement, so the top is
  * unchanged. Not migrated: a store without its ready row builds it on
  * the first pull. */
+/** How many kept tops a pull page reads at a time (#31312). */
+export const AUTHOR_TOPS_CHUNK = 512;
+
 export const AUTHOR_TOPS_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_author_tops (author TEXT PRIMARY KEY, top INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS bridge_author_tops_state (k TEXT PRIMARY KEY)`,
@@ -963,10 +966,13 @@ export class BridgeStore {
    * whole sync set. */
   eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
-    const tops = this.authorTops();
     const events: HeldEvent[] = [];
-    for (let i = 0; i < tops.length; i++) {
-      const { author, top } = tops[i]!;
+    // #31312: the kept tops are read a chunk at a time, in author
+    // order, so a page that fills early reads only the authors it
+    // reached, not every author the store holds.
+    const chunks = this.authorTopChunks();
+    for (let next = chunks.next(); !next.done; next = chunks.next()) {
+      const { author, top } = next.value;
       const from = Math.max(0, positions.get(author) ?? 0);
       if (top < from) continue;
       const remaining = maxEvents - events.length;
@@ -1004,8 +1010,10 @@ export class BridgeStore {
         events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobBytes(row.bytes) });
       }
       if (events.length === maxEvents) {
-        const later = tops.slice(i + 1).some((t) => t.top >= Math.max(0, positions.get(t.author) ?? 0));
-        return { events, more: later };
+        for (let later = chunks.next(); !later.done; later = chunks.next()) {
+          if (later.value.top >= Math.max(0, positions.get(later.value.author) ?? 0)) return { events, more: true };
+        }
+        return { events, more: false };
       }
     }
     return { events, more: false };
@@ -1015,6 +1023,28 @@ export class BridgeStore {
    * highest position, in author order: the kept tops, built from the
    * rows first if this store has none yet. */
   authorTops(): { author: string; top: number }[] {
+    return [...this.authorTopChunks()];
+  }
+
+  /** The kept tops in author order, read `chunk` rows at a time
+   * (#31312), built from the rows first if this store has none yet. */
+  *authorTopChunks(chunk = AUTHOR_TOPS_CHUNK): Generator<{ author: string; top: number }> {
+    this.ensureAuthorTops();
+    let after: string | null = null;
+    for (;;) {
+      const rows: Record<string, unknown>[] =
+        after === null
+          ? this.sql.exec("SELECT author, top FROM bridge_author_tops ORDER BY author LIMIT ?", chunk).toArray()
+          : this.sql
+              .exec("SELECT author, top FROM bridge_author_tops WHERE author > ? ORDER BY author LIMIT ?", after, chunk)
+              .toArray();
+      for (const r of rows) yield { author: String(r.author), top: Number(r.top) };
+      if (rows.length < chunk) return;
+      after = String(rows[rows.length - 1]!.author);
+    }
+  }
+
+  private ensureAuthorTops(): void {
     if (!this.authorTopsReady) {
       if (this.sql.exec("SELECT 1 AS x FROM bridge_author_tops_state WHERE k = 'ready'").toArray().length === 0) {
         // Synchronous, so no write interleaves with the build.
@@ -1026,10 +1056,6 @@ export class BridgeStore {
       }
       this.authorTopsReady = true;
     }
-    return this.sql
-      .exec("SELECT author, top FROM bridge_author_tops ORDER BY author")
-      .toArray()
-      .map((r) => ({ author: String(r.author), top: Number(r.top) }));
   }
 
   /** The authors whose kept top differs from a recomputation over the
