@@ -269,7 +269,7 @@ test('S12.12–16 • replay oracle observes lift, two turns, hidden approach, g
   assert.equal(capture(3100).angle,Math.PI)
   const hidden=capture(3600)
   assert.equal(hidden.visible,false)
-  assert.ok(capture(3500).s.x<W*10&&capture(3500).s.x>W*10-176)
+  assert.ok(capture(3500).s.x>W*10&&capture(3500).s.x<W*10+176)
   assert.equal(hidden.s.x,W*10)
   assert.ok(capture(4250).rise>capture(4750).rise)
   assert.equal(capture(5050).rise,0)

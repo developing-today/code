@@ -20,9 +20,12 @@ import lib.RocText
 ##   `snapshot`/`restore`, and escape-free `roc-stdio` line protocol.
 ## - Arcade challenge mode (`PLAY`): a 7-round escalating formula-puzzle
 ##   campaign over the sheet's own functions (3 tries/round, 3 lives,
-##   score + streak, paid hints, win/lose banners). Inactive challenge
-##   state is omitted from snapshots/records, so legacy behaviour and
-##   legacy snapshots are byte-identical while it is off.
+##   score + streak, one paid hint per round with debt at score 0,
+##   win/lose banners with grades, state-aware `Buttons:` row whose
+##   labels work typed verbatim). The sheet is frozen and preserved
+##   during a campaign so it cannot be a formula oracle. Inactive
+##   challenge state is omitted from snapshots/records, so legacy
+##   snapshots restore with it off and stay byte-identical.
 
 CellVal : [Num(I64), Text(Str), Cycle, ErrVal(Str), Empty]
 
@@ -35,7 +38,9 @@ CellEntry : {
 
 # Arcade challenge state. `phase`: 0 = off, 1 = playing a round,
 # 2 = round solved (NEXT advances), 3 = campaign won, 4 = campaign lost,
-# 5 = round failed (NEXT retries the same round with fresh tries).
+# 5 = round failed (RETRY/NEXT retries the same round with fresh tries).
+# `debt` is unpaid hint cost repaid from the next award; `hint_round`
+# is the round whose one hint is used (0 = none this round).
 Challenge : {
     phase : U64,
     round_no : U64,
@@ -45,6 +50,8 @@ Challenge : {
     streak : U64,
     hints : U64,
     solved : U64,
+    debt : U64,
+    hint_round : U64,
 }
 
 Model : {
@@ -131,12 +138,106 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 # --- Command Dispatch (WASM + stdio) ---------------------------------------
+#
+# One command language for every surface: the declared `Buttons:` row in
+# the view, the host text box, the Quake terminal, stdio lines, and JSON
+# events all land here. Verbs are case-insensitive and aliases are
+# canonicalised (START/CHALLENGE -> PLAY, GUESS/SUBMIT -> ANSWER,
+# CLUE -> HINT, CONTINUE -> NEXT, RESET -> RESTART, EXIT/LEAVE -> QUIT,
+# SCORE/PROGRESS -> STATUS, DELETE/REMOVE -> UNSET, SHOW -> GET,
+# PUT -> SET), so every button label typed verbatim works and every
+# refusal answers with a notice plus the state-aware Buttons row --
+# nothing is silently swallowed.
+
+reply_lines : Model, List(Str) -> Model
+reply_lines = |model, lines| {
+    ..model,
+    steps: model.steps + 1,
+    last_reply: Str.join_with(lines, " | "),
+    stdio_lines: lines,
+}
+
+notice : Model, Str -> Model
+notice = |model, msg| reply_lines(model, [msg, challenge_buttons(model.challenge)])
+
+unknown_notice : Model -> Model
+unknown_notice = |model|
+    notice(model, "ERR: unknown_command. Type HELP for commands, PLAY for the challenge, or SET <CELL> <EXPR> for the sheet. Nothing changed.")
+
+extra_args_notice : Model, Str -> Model
+extra_args_notice = |model, verb|
+    notice(model, "ERR: ${verb} takes no arguments. Type ${verb} on its own. Nothing changed.")
+
+canonical_verb : Str -> Str
+canonical_verb = |verb| {
+    if verb == "CHALLENGE" or verb == "START" or verb == "BEGIN" {
+        "PLAY"
+    } else if verb == "GUESS" or verb == "SUBMIT" {
+        "ANSWER"
+    } else if verb == "CLUE" {
+        "HINT"
+    } else if verb == "CONTINUE" or verb == "NEXT ROUND" {
+        "NEXT"
+    } else if verb == "RETRY ROUND" {
+        "RETRY"
+    } else if verb == "RESET" {
+        "RESTART"
+    } else if verb == "EXIT" or verb == "LEAVE" {
+        "QUIT"
+    } else if verb == "COMMANDS" or verb == "?" {
+        "HELP"
+    } else if verb == "SCORE" or verb == "PROGRESS" {
+        "STATUS"
+    } else if verb == "DELETE" or verb == "REMOVE" {
+        "UNSET"
+    } else if verb == "SHOW" {
+        "GET"
+    } else if verb == "PUT" {
+        "SET"
+    } else {
+        verb
+    }
+}
+
+# JSON commands may arrive as "play_again", "Play-Again", or " play ";
+# normalise to the same canonical form a typed button label produces.
+normalize_cmd : Str -> Str
+normalize_cmd = |raw| {
+    mapped = RocText.text_of(List.map(Str.to_utf8(raw), |b| if b == 45 or b == 95 { 32.U8 } else { upper_byte(b) }))
+    cleaned = trim_spaces_str(mapped)
+    split1 = split_first_word(cleaned)
+    if split1.rest == "" {
+        split1.first
+    } else {
+        split2 = split_first_word(split1.rest)
+        if split2.rest == "" {
+            "${split1.first} ${split2.first}"
+        } else {
+            cleaned
+        }
+    }
+}
+
+is_no_arg_verb : Str -> Bool
+is_no_arg_verb = |verb|
+    List.any(["PLAY", "PLAY AGAIN", "HINT", "NEXT", "RETRY", "RESTART", "STATUS", "HELP", "QUIT", "LIST", "EVAL", "CLEAR"], |v| v == verb)
+
+# While a round is live (or waiting on NEXT/RETRY) the sheet is frozen:
+# it cannot be used as a formula oracle for the current or next round,
+# and the player's setup is preserved untouched until QUIT / win / lose.
+sheet_frozen : Model -> Bool
+sheet_frozen = |model|
+    model.challenge.phase == 1 or model.challenge.phase == 2 or model.challenge.phase == 5
+
+frozen_notice : Model -> Model
+frozen_notice = |model|
+    notice(model, "ERR: sheet_frozen during the challenge -- your spreadsheet setup is preserved and cannot be used as a formula oracle. ANSWER, HINT, STATUS, RESTART, or QUIT (exit challenge to edit the sheet). Nothing changed.")
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     clean = Line.format_line(raw_ev)
     if clean == "" {
-        model
+        notice(model, "ERR: empty_command. Type HELP for commands or PLAY for the challenge. Nothing changed.")
     } else if Str.starts_with(clean, "{") {
         match RocJson.decode(clean) {
             Ok(doc) => apply_json_event(model, doc)
@@ -149,11 +250,12 @@ update = |model, _pid, raw_ev| {
 
 apply_json_event : Model, RocJson -> Model
 apply_json_event = |model, doc| {
-    cmd = upper_ascii(RocJson.get_string_or(doc, "cmd", ""))
+    cmd0 = RocJson.get_string_or(doc, "cmd", "")
+    cmd1 = if cmd0 != "" { cmd0 } else { RocJson.get_string_or(doc, "action", "") }
+    cmd_raw = if cmd1 != "" { cmd1 } else { RocJson.get_string_or(doc, "command", "") }
+    cmd = canonical_verb(normalize_cmd(cmd_raw))
     if cmd == "SET" {
-        cell = RocJson.get_string_or(doc, "cell", "")
-        expr = RocJson.get_string_or(doc, "expr", "")
-        apply_set(model, cell, expr)
+        apply_set(model, RocJson.get_string_or(doc, "cell", ""), json_text_or_number(doc, "expr"))
     } else if cmd == "UNSET" {
         apply_unset(model, RocJson.get_string_or(doc, "cell", ""))
     } else if cmd == "GET" {
@@ -164,47 +266,74 @@ apply_json_event = |model, doc| {
         apply_eval(model)
     } else if cmd == "LIST" {
         apply_list(model)
-    } else if cmd == "PLAY" or cmd == "CHALLENGE" {
-        challenge_start(model)
-    } else if cmd == "ANSWER" or cmd == "GUESS" {
+    } else if cmd == "PLAY" {
+        challenge_play(model)
+    } else if cmd == "PLAY AGAIN" {
+        challenge_play_again(model)
+    } else if cmd == "ANSWER" {
         challenge_answer(model, json_answer_text(doc))
     } else if cmd == "HINT" {
         challenge_hint(model)
     } else if cmd == "NEXT" {
         challenge_next(model)
-    } else if cmd == "QUIT" and model.challenge.phase != 0 {
-        challenge_quit(model)
-    } else {
+    } else if cmd == "RETRY" {
+        challenge_retry(model)
+    } else if cmd == "RESTART" {
+        challenge_restart(model)
+    } else if cmd == "STATUS" {
+        challenge_status(model)
+    } else if cmd == "HELP" {
+        apply_help(model)
+    } else if cmd == "QUIT" {
+        quit_or_bye(model)
+    } else if cmd == "" {
         match RocJson.get(doc, "cells") {
             Ok(cells_val) => match RocJson.as_object(cells_val) {
-                Ok(fields) => {
-                    raw_pairs = List.fold(fields, [], |acc, f| {
-                        norm_id = normalize_cell_id(f.key)
-                        if norm_id == "" {
-                            acc
-                        } else {
-                            expr_s = match f.value {
-                                String(s) => s
-                                Number(n) => n
-                                _ => ""
-                            }
-                            upsert_raw_pair(acc, norm_id, expr_s)
-                        }
-                    })
-                    evaled = evaluate_sheet(raw_pairs)
-                    reply = "EVAL_OK count=${U64.to_str(List.len(evaled.cells))}"
-                    {
-                        cells: evaled.cells,
-                        eval_order: evaled.order,
-                        steps: model.steps + 1,
-                        challenge: model.challenge,
-                        last_reply: reply,
-                        stdio_lines: [reply],
-                    }
-                }
-                Err(_) => model
+                Ok(fields) => apply_bulk_cells(model, fields)
+                Err(_) => notice(model, "ERR: cells must be an object like {\"cells\":{\"A1\":\"10\"}}. Nothing changed.")
             }
-            Err(_) => model
+            Err(_) => notice(model, "ERR: missing_command. Send {\"cmd\":\"PLAY\"}, {\"cmd\":\"SET\",\"cell\":\"A1\",\"expr\":\"10\"}, or {\"cells\":{...}}. Nothing changed.")
+        }
+    } else {
+        unknown_notice(model)
+    }
+}
+
+apply_bulk_cells : Model, List({ key : Str, value : RocJson }) -> Model
+apply_bulk_cells = |model, fields| {
+    if sheet_frozen(model) {
+        frozen_notice(model)
+    } else {
+        invalid = List.fold(fields, 0, |acc, f| {
+            expr_ok = match f.value {
+                String(_) => Bool.True
+                Number(_) => Bool.True
+                _ => Bool.False
+            }
+            if normalize_cell_id(f.key) == "" or !expr_ok { acc + 1 } else { acc }
+        })
+        if invalid > 0 {
+            noun = if invalid == 1 { "entry" } else { "entries" }
+            notice(model, "ERR: invalid_cell in bulk cells (${U64.to_str(invalid)} bad ${noun}; cells are A1..Z99 with text/number values). Nothing changed.")
+        } else {
+            raw_pairs = List.fold(fields, [], |acc, f| {
+                expr_s = match f.value {
+                    String(s) => s
+                    Number(n) => n
+                    _ => ""
+                }
+                upsert_raw_pair(acc, normalize_cell_id(f.key), expr_s)
+            })
+            evaled = evaluate_sheet(raw_pairs)
+            reply = "EVAL_OK count=${U64.to_str(List.len(evaled.cells))}"
+            {
+                cells: evaled.cells,
+                eval_order: evaled.order,
+                steps: model.steps + 1,
+                challenge: model.challenge,
+                last_reply: reply,
+                stdio_lines: [reply],
+            }
         }
     }
 }
@@ -212,90 +341,108 @@ apply_json_event = |model, doc| {
 apply_line_cmd : Model, Str -> Model
 apply_line_cmd = |model, line| {
     split0 = split_first_word(line)
-    verb = upper_ascii(split0.first)
-    match verb {
-        "" => model
-        "SET" => {
-            split1 = split_first_word(split0.rest)
-            apply_set(model, split1.first, split1.rest)
-        }
-        "UNSET" => {
-            split1 = split_first_word(split0.rest)
-            apply_unset(model, split1.first)
-        }
-        "GET" => {
-            split1 = split_first_word(split0.rest)
-            apply_get(model, split1.first)
-        }
-        "CLEAR" => apply_clear(model)
-        "LIST" => apply_list(model)
-        "EVAL" => apply_eval(model)
-        "PLAY" => challenge_start(model)
-        "CHALLENGE" => challenge_start(model)
-        "ANSWER" => challenge_answer(model, split0.rest)
-        "GUESS" => challenge_answer(model, split0.rest)
-        "HINT" => challenge_hint(model)
-        "NEXT" => challenge_next(model)
-        "QUIT" => {
-            if model.challenge.phase != 0 {
-                challenge_quit(model)
-            } else {
-                {
-                    cells: model.cells,
-                    eval_order: model.eval_order,
-                    steps: model.steps + 1,
-                    challenge: model.challenge,
-                    last_reply: "BYE",
-                    stdio_lines: ["BYE"],
+    verb0 = canonical_verb(upper_ascii(split0.first))
+    split1 = split_first_word(split0.rest)
+    second = upper_ascii(split1.first)
+    # Multi-word button labels typed verbatim: "Play Again", "Next Round".
+    phrase = if verb0 == "PLAY" and second == "AGAIN" and split1.rest == "" {
+        "PLAY AGAIN"
+    } else if verb0 == "NEXT" and second == "ROUND" and split1.rest == "" {
+        "NEXT"
+    } else if verb0 == "RETRY" and second == "ROUND" and split1.rest == "" {
+        "RETRY"
+    } else {
+        verb0
+    }
+    consumed = phrase != verb0 or (second == "ROUND" and split1.rest == "" and (verb0 == "NEXT" or verb0 == "RETRY"))
+    rest = if consumed { "" } else { split0.rest }
+    if is_no_arg_verb(phrase) and rest != "" {
+        extra_args_notice(model, phrase)
+    } else {
+        match phrase {
+            "" => notice(model, "ERR: empty_command. Type HELP for commands or PLAY for the challenge. Nothing changed.")
+            "SET" => {
+                arg = split_first_word(rest)
+                apply_set(model, arg.first, arg.rest)
+            }
+            "UNSET" => {
+                arg = split_first_word(rest)
+                if arg.rest != "" {
+                    extra_args_notice(model, "UNSET <CELL>")
+                } else {
+                    apply_unset(model, arg.first)
                 }
             }
-        }
-        "HELP" => {
-            msg = if model.challenge.phase != 0 {
-                "CHALLENGE COMMANDS: ANSWER <number> (or just type the number) | HINT (costs 30 points) | NEXT | QUIT (exit challenge) | PLAY (restart) -- sheet commands still work"
-            } else {
-                "COMMANDS: SET <CELL> <EXPR> | UNSET <CELL> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
+            "GET" => {
+                arg = split_first_word(rest)
+                if arg.rest != "" {
+                    extra_args_notice(model, "GET <CELL>")
+                } else {
+                    apply_get(model, arg.first)
+                }
             }
-            {
-                cells: model.cells,
-                eval_order: model.eval_order,
-                steps: model.steps + 1,
-                challenge: model.challenge,
-                last_reply: msg,
-                stdio_lines: [msg],
-            }
-        }
-        _ => {
-            if model.challenge.phase == 1 and is_bare_answer(line) {
-                challenge_answer(model, line)
-            } else {
-                msg = "ERR: unknown_command"
-                {
-                    cells: model.cells,
-                    eval_order: model.eval_order,
-                    steps: model.steps + 1,
-                    challenge: model.challenge,
-                    last_reply: msg,
-                    stdio_lines: [msg],
+            "CLEAR" => apply_clear(model)
+            "LIST" => apply_list(model)
+            "EVAL" => apply_eval(model)
+            "PLAY" => challenge_play(model)
+            "PLAY AGAIN" => challenge_play_again(model)
+            "ANSWER" => challenge_answer(model, rest)
+            "HINT" => challenge_hint(model)
+            "NEXT" => challenge_next(model)
+            "RETRY" => challenge_retry(model)
+            "RESTART" => challenge_restart(model)
+            "STATUS" => challenge_status(model)
+            "QUIT" => quit_or_bye(model)
+            "HELP" => apply_help(model)
+            _ => {
+                if is_bare_answer(line) {
+                    challenge_answer(model, line)
+                } else {
+                    unknown_notice(model)
                 }
             }
         }
     }
 }
 
+quit_or_bye : Model -> Model
+quit_or_bye = |model| {
+    if model.challenge.phase != 0 {
+        challenge_quit(model)
+    } else {
+        { ..model, steps: model.steps + 1, last_reply: "BYE", stdio_lines: ["BYE"] }
+    }
+}
+
+apply_help : Model -> Model
+apply_help = |model| {
+    lines = if model.challenge.phase == 0 {
+        [
+            "COMMANDS: SET <CELL> <EXPR> | UNSET <CELL> | GET <CELL> | LIST | EVAL | CLEAR | PLAY | HELP | QUIT",
+            challenge_goal,
+            "PLAY starts the challenge (your sheet is frozen and preserved during it); aliases START, GUESS, CLUE, CONTINUE, RESET, EXIT, SCORE all work, any case.",
+            challenge_buttons(model.challenge),
+        ]
+    } else {
+        [
+            "CHALLENGE COMMANDS: ANSWER <number> (or just type the number) | HINT (30 points, one per round) | NEXT / RETRY | STATUS | RESTART | QUIT (exit challenge)",
+            challenge_goal,
+            "Sheet is frozen during the challenge so it cannot be a formula oracle; GET/LIST still show your preserved setup. Aliases GUESS, CLUE, CONTINUE, RESET, EXIT, SCORE all work, any case.",
+            challenge_buttons(model.challenge),
+        ]
+    }
+    reply_lines(model, lines)
+}
+
 apply_set : Model, Str, Str -> Model
 apply_set = |model, raw_cell, expr| {
     cell_id = normalize_cell_id(raw_cell)
-    if cell_id == "" {
-        msg = "ERR: invalid_cell"
-        {
-            cells: model.cells,
-            eval_order: model.eval_order,
-            steps: model.steps + 1,
-            challenge: model.challenge,
-            last_reply: msg,
-            stdio_lines: [msg],
-        }
+    if sheet_frozen(model) {
+        frozen_notice(model)
+    } else if cell_id == "" {
+        notice(model, "ERR: invalid_cell \"${raw_cell}\" (cells are A1..Z99, e.g. SET B2 =SUM(A1:A3)). Nothing changed.")
+    } else if trim_spaces_str(expr) == "" {
+        notice(model, "ERR: SET ${cell_id} needs a value or formula (e.g. SET ${cell_id} 10 or SET ${cell_id} =SUM(A1:A3)); UNSET ${cell_id} removes it. Nothing changed.")
     } else {
         existing = List.map(model.cells, |c| { id: c.id, expr: c.expr })
         updated_raw = upsert_raw_pair(existing, cell_id, expr)
@@ -316,16 +463,18 @@ apply_set = |model, raw_cell, expr| {
 apply_unset : Model, Str -> Model
 apply_unset = |model, raw_cell| {
     cell_id = normalize_cell_id(raw_cell)
-    if cell_id == "" {
-        msg = "ERR: invalid_cell"
-        { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
+    if sheet_frozen(model) {
+        frozen_notice(model)
+    } else if cell_id == "" {
+        notice(model, "ERR: invalid_cell \"${raw_cell}\" (cells are A1..Z99, e.g. UNSET A1). Nothing changed.")
     } else {
         saved = List.keep_if(model.cells, |c| c.id != cell_id)
-        msg = "UNSET_OK ${cell_id}"
         if List.len(saved) == List.len(model.cells) {
+            msg = "UNSET_OK ${cell_id} (already empty)"
             { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
         } else {
             evaled = evaluate_sheet(List.map(saved, |c| { id: c.id, expr: c.expr }))
+            msg = "UNSET_OK ${cell_id}"
             {
                 cells: evaled.cells,
                 eval_order: evaled.order,
@@ -342,21 +491,23 @@ apply_get : Model, Str -> Model
 apply_get = |model, raw_cell| {
     cell_id = normalize_cell_id(raw_cell)
     if cell_id == "" {
-        msg = "ERR: invalid_cell"
-        {
-            cells: model.cells,
-            eval_order: model.eval_order,
-            steps: model.steps + 1,
-            challenge: model.challenge,
-            last_reply: msg,
-            stdio_lines: [msg],
-        }
+        notice(model, "ERR: invalid_cell \"${raw_cell}\" (cells are A1..Z99, e.g. GET B1). Nothing changed.")
     } else {
         val_str = val_to_str(lookup_val(model.cells, cell_id))
-        reply = "VAL ${cell_id}=${val_str}"
+        reply = if val_str == "" { "VAL ${cell_id}= (empty)" } else { "VAL ${cell_id}=${val_str}" }
+        { ..model, steps: model.steps + 1, last_reply: reply, stdio_lines: [reply] }
+    }
+}
+
+apply_clear : Model -> Model
+apply_clear = |model| {
+    if sheet_frozen(model) {
+        frozen_notice(model)
+    } else {
+        reply = "CLEARED cells=${U64.to_str(List.len(model.cells))}"
         {
-            cells: model.cells,
-            eval_order: model.eval_order,
+            cells: [],
+            eval_order: [],
             steps: model.steps + 1,
             challenge: model.challenge,
             last_reply: reply,
@@ -365,29 +516,10 @@ apply_get = |model, raw_cell| {
     }
 }
 
-apply_clear : Model -> Model
-apply_clear = |model| {
-    {
-        cells: [],
-        eval_order: [],
-        steps: model.steps + 1,
-        challenge: model.challenge,
-        last_reply: "CLEARED",
-        stdio_lines: ["CLEARED"],
-    }
-}
-
 apply_list : Model -> Model
 apply_list = |model| {
     if List.is_empty(model.cells) {
-        {
-            cells: model.cells,
-            eval_order: model.eval_order,
-            steps: model.steps + 1,
-            challenge: model.challenge,
-            last_reply: "EMPTY",
-            stdio_lines: ["EMPTY"],
-        }
+        reply_lines(model, ["EMPTY (no cells -- SET A1 10 to add one)", challenge_buttons(model.challenge)])
     } else {
         lines = List.map(model.cells, |c| "${c.id}=${val_to_str(c.val)} (${c.expr})")
         summary = Str.join_with(List.map(model.cells, |c| "${c.id}=${val_to_str(c.val)}"), " ")
@@ -423,18 +555,40 @@ apply_eval = |model| {
 # A 7-round escalating formula-puzzle campaign over the sheet's own domain:
 # each round shows a mini sheet and a formula, and the player answers with
 # the exact value the formula would display. 3 tries per round, 3 lives
-# (failing a round costs a life and NEXT retries it), score + streak,
-# HINT costs 30 points, win/lose banners with a grade on a win.
-# Sheet commands keep working while a challenge runs; QUIT exits the
-# challenge instead of the app while one is active. While the challenge
-# is off, replies, records, and snapshots are byte-identical to the
-# pre-challenge app (the challenge key is omitted entirely).
+# (failing a round costs a life and RETRY/NEXT retries it), score + streak,
+# one paid HINT per round, win/lose banners with a grade either way.
+# The view and every challenge reply declare a state-aware `Buttons:` row
+# whose labels work typed verbatim in the text box / Quake terminal.
+# The spreadsheet is frozen (setup preserved, no formula oracle) while a
+# round is live; QUIT exits the challenge instead of the app. While the
+# challenge is off, records and snapshots omit it entirely, so legacy
+# snapshots restore with the challenge off and stay byte-identical.
 
-challenge_buttons : Str
-challenge_buttons = "[Play] [Answer] [Hint] [Next] [Quit]"
+challenge_goal : Str
+challenge_goal = "GOAL: solve all 7 formula rounds before you lose 3 lives -- 3 tries per round, exact value wins the round, HINT costs 30 points (one per round)."
+
+# State-aware: only buttons that do something right now are declared.
+challenge_buttons : Challenge -> Str
+challenge_buttons = |ch| {
+    if ch.phase == 1 {
+        if ch.hint_round == ch.round_no {
+            "Buttons: [Answer] [Status] [Restart] [Quit]"
+        } else {
+            "Buttons: [Answer] [Hint] [Status] [Restart] [Quit]"
+        }
+    } else if ch.phase == 2 {
+        "Buttons: [Next] [Status] [Restart] [Quit]"
+    } else if ch.phase == 5 {
+        "Buttons: [Retry] [Status] [Restart] [Quit]"
+    } else if ch.phase == 3 or ch.phase == 4 {
+        "Buttons: [Play Again] [Status] [Quit]"
+    } else {
+        "Buttons: [Play] [Help] [List]"
+    }
+}
 
 challenge_off : Challenge
-challenge_off = { phase: 0, round_no: 0, tries: 0, lives: 0, score: 0, streak: 0, hints: 0, solved: 0 }
+challenge_off = { phase: 0, round_no: 0, tries: 0, lives: 0, score: 0, streak: 0, hints: 0, solved: 0, debt: 0, hint_round: 0 }
 
 challenge_total_rounds : U64
 challenge_total_rounds = 7
@@ -442,9 +596,22 @@ challenge_total_rounds = 7
 challenge_hint_cost : U64
 challenge_hint_cost = 30
 
+challenge_theme : U64 -> Str
+challenge_theme = |round_no| match round_no {
+    1 => "SUM basics"
+    2 => "MIN/MAX with precedence"
+    3 => "ROUND with decimals"
+    4 => "sparse ranges (blanks)"
+    5 => "text LEN and ABS"
+    6 => "composite average and spread"
+    _ => "multi-cell dependency chain"
+}
+
+# Round values deliberately differ from the seeded sheet (A1=10, A2=20,
+# A3=30, B1=60) so the grid on screen never shows a live answer.
 challenge_question : U64 -> Str
 challenge_question = |round_no| match round_no {
-    1 => "A1=10, A2=20, A3=30. What value does =SUM(A1:A3) show?"
+    1 => "A1=12, A2=25, A3=31. What value does =SUM(A1:A3) show?"
     2 => "A1=8, A2=14, A3=20. What value does =MIN(A1:A3) + MAX(A1:A3) * 2 show? (Multiplication binds tighter than addition.)"
     3 => "A1=33.30. What value does =ROUND(A1 * 1.5, 2) show?"
     4 => "A1=2, B1=3, A3=8, and every other cell in A1:B3 is blank. What value does =SUM(A1:B3) + COUNT(A1:B3) * 10 show?"
@@ -453,21 +620,22 @@ challenge_question = |round_no| match round_no {
     _ => "A1=3, B1 is =A1 * A1, C1 is =B1 + A1, D1 is =C1 * B1 - A1. What value does D1 show?"
 }
 
+# Method only -- a hint never states an intermediate result or the answer.
 challenge_hint_text : U64 -> Str
 challenge_hint_text = |round_no| match round_no {
-    1 => "Add all three cells: 10 + 20 + 30."
-    2 => "Work out MAX(A1:A3) * 2 first, then add MIN(A1:A3)."
-    3 => "Half of 33.30 is 16.65; add it to 33.30."
-    4 => "SUM ignores blanks and COUNT counts only filled cells: there are 3 filled cells."
-    5 => "LEN counts letters; ABS(-5) is 5."
-    6 => "The average of the four cells is 27; then add the spread between MAX and MIN."
-    _ => "Follow the chain: B1 is 9 and C1 is 12; D1 multiplies those and subtracts A1."
+    1 => "SUM adds every cell in the range, endpoints included."
+    2 => "Work out the MAX term first (multiplication binds tighter), then add MIN."
+    3 => "Multiplying by 1.5 means the value plus half of itself; ROUND to 2 decimals changes nothing here."
+    4 => "SUM ignores blanks and COUNT counts only filled cells; count the filled cells in A1:B3 carefully."
+    5 => "LEN counts letters in the text; ABS drops the minus sign."
+    6 => "SUM/COUNT is the average; then add the spread between MAX and MIN."
+    _ => "Follow the chain one cell at a time: B1 first, then C1, then D1 uses both."
 }
 
 # Exact answers in the sheet's fixed-point scale (fp_scale = 1_000_000).
 challenge_answer_fp : U64 -> I64
 challenge_answer_fp = |round_no| match round_no {
-    1 => 60 * fp_scale
+    1 => 68 * fp_scale
     2 => 48 * fp_scale
     3 => 49_950_000
     4 => 43 * fp_scale
@@ -478,6 +646,20 @@ challenge_answer_fp = |round_no| match round_no {
 
 challenge_base_points : U64 -> U64
 challenge_base_points = |round_no| 50 + 50 * round_no
+
+# Highest score honestly reachable after solving this many rounds
+# (perfect tries + full streak, no hints). Bounds snapshot forgery.
+challenge_max_score : U64 -> U64
+challenge_max_score = |solved| match solved {
+    0 => 0
+    1 => 150
+    2 => 360
+    3 => 630
+    4 => 960
+    5 => 1350
+    6 => 1800
+    _ => 2310
+}
 
 challenge_grade : U64 -> Str
 challenge_grade = |score| {
@@ -497,15 +679,19 @@ challenge_grade = |score| {
 challenge_status_line : Challenge -> Str
 challenge_status_line = |ch| {
     danger_try = if ch.phase == 1 and ch.tries == 1 { " DANGER: last try!" } else { "" }
-    danger_life = if ch.phase != 0 and ch.lives == 1 { " DANGER: last life!" } else { "" }
-    "CHALLENGE round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} score=${U64.to_str(ch.score)} lives=${U64.to_str(ch.lives)} tries=${U64.to_str(ch.tries)} streak=${U64.to_str(ch.streak)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)}${danger_try}${danger_life}"
+    danger_life = if ch.phase != 0 and ch.phase != 3 and ch.lives == 1 { " DANGER: last life!" } else { "" }
+    danger_debt = if ch.debt > 0 { " DANGER: hint debt of ${U64.to_str(ch.debt)} is repaid from your next award!" } else { "" }
+    hint_state = if ch.phase == 1 and ch.hint_round == ch.round_no { " hint=used" } else if ch.phase == 1 { " hint=available" } else { "" }
+    "CHALLENGE round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} (${challenge_theme(ch.round_no)}, base ${U64.to_str(challenge_base_points(ch.round_no))} points) score=${U64.to_str(ch.score)} debt=${U64.to_str(ch.debt)} lives=${U64.to_str(ch.lives)} tries=${U64.to_str(ch.tries)} streak=${U64.to_str(ch.streak)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)}${hint_state}${danger_try}${danger_life}${danger_debt}"
 }
 
 challenge_prompt_lines : Challenge -> List(Str)
 challenge_prompt_lines = |ch| [
     challenge_status_line(ch),
+    challenge_goal,
     challenge_question(ch.round_no),
-    challenge_buttons,
+    "Answer with ANSWER <number> or just the number.",
+    challenge_buttons(ch),
 ]
 
 challenge_reply : Model, Challenge, List(Str) -> Model
@@ -518,42 +704,118 @@ challenge_reply = |model, ch, lines| {
 }
 
 challenge_notice : Model, Str -> Model
-challenge_notice = |model, msg| challenge_reply(model, model.challenge, [msg, challenge_buttons])
+challenge_notice = |model, msg| notice(model, msg)
+
+challenge_fresh : Challenge
+challenge_fresh = { phase: 1, round_no: 1, tries: 3, lives: 3, score: 0, streak: 0, hints: 0, solved: 0, debt: 0, hint_round: 0 }
+
+challenge_start_with : Model, List(Str) -> Model
+challenge_start_with = |model, intro| {
+    ch = challenge_fresh
+    lines = List.concat(intro, challenge_prompt_lines(ch))
+    challenge_reply(model, ch, lines)
+}
 
 challenge_start : Model -> Model
-challenge_start = |model| {
-    ch = { phase: 1, round_no: 1, tries: 3, lives: 3, score: 0, streak: 0, hints: 0, solved: 0 }
-    lines = List.concat(
-        [
-            "*** SHEETS CHALLENGE ***",
-            "7 rounds of formula puzzles. 3 tries per round, 3 lives. Answer with the exact value, HINT costs 30 points, QUIT exits the challenge.",
-        ],
-        challenge_prompt_lines(ch),
-    )
-    challenge_reply(model, ch, lines)
+challenge_start = |model|
+    challenge_start_with(model, [
+        "*** SHEETS CHALLENGE ***",
+        "7 rounds of formula puzzles, each harder than the last. Your spreadsheet is frozen and preserved during the campaign; QUIT exits the challenge.",
+    ])
+
+# PLAY never silently wipes a live campaign: RESTART is the explicit,
+# setup-preserving reset, and PLAY AGAIN is for after a win/lose.
+challenge_play : Model -> Model
+challenge_play = |model| {
+    phase = model.challenge.phase
+    if phase == 1 or phase == 2 or phase == 5 {
+        reply_lines(model, [
+            "CHALLENGE: already running (round ${U64.to_str(model.challenge.round_no)}/${U64.to_str(challenge_total_rounds)}, score=${U64.to_str(model.challenge.score)}). PLAY does not reset it -- RESTART resets the campaign (sheet setup preserved), QUIT exits it. Nothing changed.",
+            challenge_status_line(model.challenge),
+            challenge_buttons(model.challenge),
+        ])
+    } else {
+        challenge_start(model)
+    }
+}
+
+challenge_play_again : Model -> Model
+challenge_play_again = |model| {
+    phase = model.challenge.phase
+    if phase == 1 or phase == 2 or phase == 5 {
+        reply_lines(model, [
+            "CHALLENGE: campaign still running. Finish it, RESTART it (sheet setup preserved), or QUIT it first. Nothing changed.",
+            challenge_status_line(model.challenge),
+            challenge_buttons(model.challenge),
+        ])
+    } else {
+        challenge_start(model)
+    }
+}
+
+challenge_restart : Model -> Model
+challenge_restart = |model| {
+    if model.challenge.phase == 0 {
+        challenge_notice(model, "CHALLENGE: no challenge running to restart. Type PLAY to start; your sheet is unchanged.")
+    } else {
+        challenge_start_with(model, [
+            "*** SHEETS CHALLENGE RESTART ***",
+            "Campaign reset to round 1; spreadsheet setup preserved (${U64.to_str(List.len(model.cells))} cells, frozen again during the campaign).",
+        ])
+    }
 }
 
 challenge_quit : Model -> Model
 challenge_quit = |model| {
     ch = model.challenge
-    msg = "CHALLENGE QUIT score=${U64.to_str(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)}. Back to the spreadsheet."
-    challenge_reply(model, challenge_off, [msg, challenge_buttons])
+    msg = "CHALLENGE QUIT score=${U64.to_str(ch.score)} debt=${U64.to_str(ch.debt)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)}. Back to the spreadsheet -- setup exactly as you left it."
+    challenge_reply(model, challenge_off, [msg, challenge_buttons(challenge_off)])
 }
 
+challenge_status : Model -> Model
+challenge_status = |model| {
+    ch = model.challenge
+    if ch.phase == 0 {
+        reply_lines(model, [
+            "CHALLENGE: no challenge running. Type PLAY to start.",
+            challenge_goal,
+            challenge_buttons(ch),
+        ])
+    } else if ch.phase == 1 {
+        reply_lines(model, List.concat(["STATUS:"], challenge_prompt_lines(ch)))
+    } else if ch.phase == 2 {
+        reply_lines(model, [challenge_status_line(ch), challenge_goal, "Round solved - type NEXT for a harder round.", challenge_buttons(ch)])
+    } else if ch.phase == 5 {
+        reply_lines(model, [challenge_status_line(ch), challenge_goal, "Round failed - type RETRY (or NEXT) to retry it with 3 fresh tries.", challenge_buttons(ch)])
+    } else if ch.phase == 3 {
+        reply_lines(model, ["*** YOU WIN! *** CHALLENGE WIN score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} hints=${U64.to_str(ch.hints)} debt=${U64.to_str(ch.debt)}", challenge_buttons(ch)])
+    } else {
+        reply_lines(model, ["*** GAME OVER *** CHALLENGE LOSE score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} hints=${U64.to_str(ch.hints)} debt=${U64.to_str(ch.debt)}", challenge_buttons(ch)])
+    }
+}
+
+# One hint per round, always costly: what score cannot pay becomes debt
+# repaid from the next award, so a hint at score 0 is never free and
+# repeat hints cannot be farmed.
 challenge_hint : Model -> Model
 challenge_hint = |model| {
     ch = model.challenge
     if ch.phase == 0 {
         challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start.")
     } else if ch.phase != 1 {
-        challenge_notice(model, "CHALLENGE: no live round to hint. Type NEXT, PLAY, or QUIT.")
+        challenge_notice(model, "CHALLENGE: no live round to hint. Type NEXT, PLAY, or QUIT. No charge.")
+    } else if ch.hint_round == ch.round_no {
+        challenge_notice(model, "CHALLENGE: hint already used this round (one per round). No charge -- ANSWER a number, STATUS, or QUIT.")
     } else {
-        new_score = if ch.score >= challenge_hint_cost { ch.score - challenge_hint_cost } else { 0 }
-        ch2 = { ..ch, score: new_score, hints: ch.hints + 1 }
-        lines = List.concat(
-            ["HINT (costs ${U64.to_str(challenge_hint_cost)} points): ${challenge_hint_text(ch.round_no)}"],
-            challenge_prompt_lines(ch2),
-        )
+        paid = if ch.score >= challenge_hint_cost { challenge_hint_cost } else { ch.score }
+        owed = challenge_hint_cost - paid
+        ch2 = { ..ch, score: ch.score - paid, debt: ch.debt + owed, hints: ch.hints + 1, hint_round: ch.round_no }
+        cost_line = if owed > 0 {
+            "HINT (costs ${U64.to_str(challenge_hint_cost)} points: ${U64.to_str(paid)} from score, ${U64.to_str(owed)} added to hint debt): ${challenge_hint_text(ch.round_no)}"
+        } else {
+            "HINT (costs ${U64.to_str(challenge_hint_cost)} points): ${challenge_hint_text(ch.round_no)}"
+        }
+        lines = List.concat([cost_line], challenge_prompt_lines(ch2))
         challenge_reply(model, ch2, lines)
     }
 }
@@ -562,26 +824,54 @@ challenge_next : Model -> Model
 challenge_next = |model| {
     ch = model.challenge
     if ch.phase == 2 {
-        ch2 = { ..ch, phase: 1, round_no: ch.round_no + 1, tries: 3 }
-        challenge_reply(model, ch2, challenge_prompt_lines(ch2))
-    } else if ch.phase == 5 {
-        ch2 = { ..ch, phase: 1, tries: 3 }
+        ch2 = { ..ch, phase: 1, round_no: ch.round_no + 1, tries: 3, hint_round: 0 }
         lines = List.concat(
-            ["Retrying round ${U64.to_str(ch.round_no)} with 3 fresh tries."],
+            ["Round ${U64.to_str(ch2.round_no)}/${U64.to_str(challenge_total_rounds)} - ${challenge_theme(ch2.round_no)}: harder, base ${U64.to_str(challenge_base_points(ch2.round_no))} points."],
             challenge_prompt_lines(ch2),
         )
         challenge_reply(model, ch2, lines)
+    } else if ch.phase == 5 {
+        challenge_retry_round(model, ch)
     } else if ch.phase == 1 {
-        challenge_notice(model, "CHALLENGE: finish this round first -- ANSWER a number, HINT, or QUIT.")
+        challenge_notice(model, "CHALLENGE: finish this round first -- ANSWER a number, HINT, STATUS, RESTART, or QUIT. Nothing changed.")
     } else if ch.phase == 0 {
         challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start.")
     } else {
-        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY to play again or QUIT to exit.")
+        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY AGAIN to play again or QUIT to exit.")
     }
 }
 
-# Accepts "60", "-5", "49.95", and a leading "=" (formula style).
-# Length-capped so fixed-point parsing can never overflow.
+challenge_retry : Model -> Model
+challenge_retry = |model| {
+    ch = model.challenge
+    if ch.phase == 5 {
+        challenge_retry_round(model, ch)
+    } else if ch.phase == 0 {
+        challenge_notice(model, "CHALLENGE: no challenge running to retry. Type PLAY to start.")
+    } else if ch.phase == 1 {
+        challenge_notice(model, "CHALLENGE: this round is still live -- ANSWER a number (tries left: ${U64.to_str(ch.tries)}), HINT, or QUIT. Nothing changed.")
+    } else if ch.phase == 2 {
+        challenge_notice(model, "CHALLENGE: round already solved -- type NEXT for the harder round, not RETRY. Nothing changed.")
+    } else {
+        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY AGAIN to play again or QUIT to exit.")
+    }
+}
+
+# Retrying keeps score, debt, and the used-hint mark for this round:
+# failing on purpose buys neither points nor a second hint.
+challenge_retry_round : Model, Challenge -> Model
+challenge_retry_round = |model, ch| {
+    ch2 = { ..ch, phase: 1, tries: 3 }
+    lines = List.concat(
+        ["Retrying round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} (${challenge_theme(ch.round_no)}) with 3 fresh tries. Lives left: ${U64.to_str(ch.lives)}."],
+        challenge_prompt_lines(ch2),
+    )
+    challenge_reply(model, ch2, lines)
+}
+
+# Accepts "68", "-5", "49.95", and a leading "=" (formula style).
+# Length- and precision-capped so fixed-point parsing can neither
+# overflow nor silently truncate extra decimals into a correct answer.
 parse_challenge_answer : Str -> Try(I64, [BadNum])
 parse_challenge_answer = |raw| {
     trimmed = trim_spaces_str(raw)
@@ -592,10 +882,23 @@ parse_challenge_answer = |raw| {
     }
     bytes = Str.to_utf8(body)
     len = List.len(bytes)
-    if len == 0 or len > 12 {
+    if len == 0 or len > 12 or !frac_digits_ok(bytes, 0, len, Bool.False, 0) {
         Err(BadNum)
     } else {
         parse_fp_bytes(bytes, 0, len)
+    }
+}
+
+frac_digits_ok : List(U8), U64, U64, Bool, U64 -> Bool
+frac_digits_ok = |bytes, idx, len, seen_dot, digits| {
+    if idx >= len {
+        digits <= 6
+    } else if RocText.byte_at(bytes, idx) == 46 {
+        if seen_dot { Bool.False } else { frac_digits_ok(bytes, idx + 1, len, Bool.True, digits) }
+    } else if seen_dot and is_digit(RocText.byte_at(bytes, idx)) {
+        frac_digits_ok(bytes, idx + 1, len, seen_dot, digits + 1)
+    } else {
+        frac_digits_ok(bytes, idx + 1, len, seen_dot, digits)
     }
 }
 
@@ -609,14 +912,18 @@ challenge_answer : Model, Str -> Model
 challenge_answer = |model, raw| {
     ch = model.challenge
     if ch.phase == 0 {
-        challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start.")
-    } else if ch.phase == 2 or ch.phase == 5 {
-        challenge_notice(model, "CHALLENGE: round over. Type NEXT to continue.")
+        challenge_notice(model, "CHALLENGE: no challenge running. Type PLAY to start, then ANSWER <number>. No try used.")
+    } else if ch.phase == 2 {
+        challenge_notice(model, "CHALLENGE: round already solved. Type NEXT for the harder round. No try used.")
+    } else if ch.phase == 5 {
+        challenge_notice(model, "CHALLENGE: round failed. Type RETRY to retry it with 3 fresh tries. No try used.")
     } else if ch.phase != 1 {
-        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY to play again or QUIT to exit.")
+        challenge_notice(model, "CHALLENGE: campaign over. Type PLAY AGAIN to play again or QUIT to exit. No try used.")
+    } else if trim_spaces_str(raw) == "" {
+        reply_lines(model, List.concat(["ANSWER: type the exact value, e.g. ANSWER 42 -- or just type the number. No try used."], challenge_prompt_lines(ch)))
     } else {
         match parse_challenge_answer(raw) {
-            Err(_) => challenge_notice(model, "CHALLENGE: answer must be a number (e.g. ANSWER 60). No try used.")
+            Err(_) => challenge_notice(model, "CHALLENGE: answer must be one number with at most 6 decimals (e.g. ANSWER 12.5). No try used.")
             Ok(got) => {
                 target = challenge_answer_fp(ch.round_no)
                 if got == target {
@@ -635,27 +942,31 @@ challenge_correct = |model, ch| {
     try_bonus = if ch.tries > 1 { (ch.tries - 1) * 25 } else { 0 }
     streak_bonus = ch.streak * 10
     award = base + try_bonus + streak_bonus
-    new_score = ch.score + award
+    debt_paid = if ch.debt >= award { award } else { ch.debt }
+    new_score = ch.score + (award - debt_paid)
+    new_debt = ch.debt - debt_paid
     new_streak = ch.streak + 1
     new_solved = ch.solved + 1
-    correct_line = "CORRECT! +${U64.to_str(award)} points (base ${U64.to_str(base)} + try bonus ${U64.to_str(try_bonus)} + streak bonus ${U64.to_str(streak_bonus)})."
+    debt_note = if debt_paid > 0 { " Hint debt repaid: ${U64.to_str(debt_paid)}." } else { "" }
+    correct_line = "CORRECT! +${U64.to_str(award)} points (base ${U64.to_str(base)} + try bonus ${U64.to_str(try_bonus)} + streak bonus ${U64.to_str(streak_bonus)}).${debt_note} Score: ${U64.to_str(new_score)}."
     if ch.round_no >= challenge_total_rounds {
-        ch2 = { ..ch, phase: 3, score: new_score, streak: new_streak, solved: new_solved }
+        ch2 = { ..ch, phase: 3, score: new_score, debt: new_debt, streak: new_streak, solved: new_solved }
         lines = [
             correct_line,
             "*** YOU WIN! ***",
-            "CHALLENGE WIN score=${U64.to_str(new_score)} grade=${challenge_grade(new_score)} lives=${U64.to_str(ch.lives)} hints=${U64.to_str(ch.hints)} streak=${U64.to_str(new_streak)}",
-            "Type PLAY to play again or QUIT to exit challenge mode.",
-            challenge_buttons,
+            "CHALLENGE WIN score=${U64.to_str(new_score)} grade=${challenge_grade(new_score)} lives=${U64.to_str(ch.lives)} hints=${U64.to_str(ch.hints)} debt=${U64.to_str(new_debt)} streak=${U64.to_str(new_streak)} solved=${U64.to_str(new_solved)}/${U64.to_str(challenge_total_rounds)}",
+            challenge_goal,
+            "Type PLAY AGAIN to play again or QUIT to exit challenge mode (sheet setup preserved).",
+            challenge_buttons(ch2),
         ]
         challenge_reply(model, ch2, lines)
     } else {
-        ch2 = { ..ch, phase: 2, score: new_score, streak: new_streak, solved: new_solved }
+        ch2 = { ..ch, phase: 2, score: new_score, debt: new_debt, streak: new_streak, solved: new_solved }
         lines = [
             correct_line,
             challenge_status_line(ch2),
-            "Type NEXT for round ${U64.to_str(ch.round_no + 1)}/${U64.to_str(challenge_total_rounds)}.",
-            challenge_buttons,
+            "Type NEXT for round ${U64.to_str(ch.round_no + 1)}/${U64.to_str(challenge_total_rounds)} (${challenge_theme(ch.round_no + 1)}, base ${U64.to_str(challenge_base_points(ch.round_no + 1))} points -- harder).",
+            challenge_buttons(ch2),
         ]
         challenge_reply(model, ch2, lines)
     }
@@ -664,12 +975,14 @@ challenge_correct = |model, ch| {
 challenge_wrong : Model, Challenge, I64, I64 -> Model
 challenge_wrong = |model, ch, got, target| {
     direction = if got > target { "TOO HIGH" } else { "TOO LOW" }
+    diff = if got > target { got - target } else { target - got }
+    closeness = if diff <= target / 10 { " Close!" } else { " Not close." }
     tries_left = if ch.tries > 0 { ch.tries - 1 } else { 0 }
     if tries_left > 0 {
         ch2 = { ..ch, tries: tries_left, streak: 0 }
         danger = if tries_left == 1 { " DANGER: last try on this round!" } else { "" }
         lines = List.concat(
-            ["WRONG - ${direction}. Tries left: ${U64.to_str(tries_left)}.${danger}"],
+            ["WRONG - ${direction}.${closeness} Tries left: ${U64.to_str(tries_left)}.${danger}"],
             challenge_prompt_lines(ch2),
         )
         challenge_reply(model, ch2, lines)
@@ -678,22 +991,22 @@ challenge_wrong = |model, ch, got, target| {
         if lives_left == 0 {
             ch2 = { ..ch, phase: 4, tries: 0, lives: 0, streak: 0 }
             lines = [
-                "WRONG - ${direction}. No tries left.",
+                "WRONG - ${direction}.${closeness} No tries left.",
                 "*** GAME OVER ***",
-                "CHALLENGE LOSE score=${U64.to_str(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} hints=${U64.to_str(ch.hints)}",
+                "CHALLENGE LOSE score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} hints=${U64.to_str(ch.hints)} debt=${U64.to_str(ch.debt)}",
                 "The answer was ${format_fp(target)}.",
-                "Type PLAY to play again or QUIT to exit challenge mode.",
-                challenge_buttons,
+                "Type PLAY AGAIN to play again or QUIT to exit challenge mode (sheet setup preserved).",
+                challenge_buttons(ch2),
             ]
             challenge_reply(model, ch2, lines)
         } else {
             ch2 = { ..ch, phase: 5, tries: 0, lives: lives_left, streak: 0 }
             danger = if lives_left == 1 { " DANGER: last life!" } else { "" }
             lines = [
-                "WRONG - ${direction}. No tries left - you lose a life. Lives left: ${U64.to_str(lives_left)}.${danger}",
+                "WRONG - ${direction}.${closeness} No tries left - you lose a life. Lives left: ${U64.to_str(lives_left)}.${danger}",
                 challenge_status_line(ch2),
-                "Type NEXT to retry round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} with 3 fresh tries.",
-                challenge_buttons,
+                "Type RETRY to retry round ${U64.to_str(ch.round_no)}/${U64.to_str(challenge_total_rounds)} with 3 fresh tries (score and hint debt kept).",
+                challenge_buttons(ch2),
             ]
             challenge_reply(model, ch2, lines)
         }
@@ -704,58 +1017,112 @@ challenge_view_text : Model -> Str
 challenge_view_text = |model| {
     ch = model.challenge
     if ch.phase == 0 {
-        "Formula Challenge: type PLAY for a 7-round escalating formula-puzzle campaign (3 tries per round, 3 lives, HINT costs 30 points)."
+        "Formula Challenge: type PLAY for a 7-round escalating formula-puzzle campaign. ${challenge_goal}"
     } else if ch.phase == 1 {
-        "${challenge_status_line(ch)} ${challenge_question(ch.round_no)} Answer with ANSWER <number> or just the number."
+        "${challenge_status_line(ch)} ${challenge_goal} ${challenge_question(ch.round_no)} Answer with ANSWER <number> or just the number. Sheet frozen (setup preserved, no formula oracle)."
     } else if ch.phase == 2 {
-        "${challenge_status_line(ch)} Round solved - type NEXT."
+        "${challenge_status_line(ch)} ${challenge_goal} Round solved - type NEXT for a harder round."
     } else if ch.phase == 5 {
-        "${challenge_status_line(ch)} Round failed - type NEXT to retry it."
+        "${challenge_status_line(ch)} ${challenge_goal} Round failed - type RETRY to retry it."
     } else if ch.phase == 3 {
-        "*** YOU WIN! *** CHALLENGE WIN score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} - type PLAY to play again or QUIT to exit."
+        "*** YOU WIN! *** CHALLENGE WIN score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} - type PLAY AGAIN or QUIT to exit."
     } else {
-        "*** GAME OVER *** CHALLENGE LOSE score=${U64.to_str(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} - type PLAY to play again or QUIT to exit."
+        "*** GAME OVER *** CHALLENGE LOSE score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)} solved=${U64.to_str(ch.solved)}/${U64.to_str(challenge_total_rounds)} - type PLAY AGAIN or QUIT to exit."
     }
 }
 
+# Additive snapshot fields: debt/hint_round are omitted while zero, so
+# snapshots from before they existed (and no-debt states) are unchanged.
 challenge_json : Challenge -> RocJson
-challenge_json = |ch| RocJson.Object([
-    { key: "phase", value: RocJson.Number(U64.to_str(ch.phase)) },
-    { key: "round_no", value: RocJson.Number(U64.to_str(ch.round_no)) },
-    { key: "tries", value: RocJson.Number(U64.to_str(ch.tries)) },
-    { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
-    { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
-    { key: "streak", value: RocJson.Number(U64.to_str(ch.streak)) },
-    { key: "hints", value: RocJson.Number(U64.to_str(ch.hints)) },
-    { key: "solved", value: RocJson.Number(U64.to_str(ch.solved)) },
-])
+challenge_json = |ch| {
+    base_fields = [
+        { key: "phase", value: RocJson.Number(U64.to_str(ch.phase)) },
+        { key: "round_no", value: RocJson.Number(U64.to_str(ch.round_no)) },
+        { key: "tries", value: RocJson.Number(U64.to_str(ch.tries)) },
+        { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
+        { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
+        { key: "streak", value: RocJson.Number(U64.to_str(ch.streak)) },
+        { key: "hints", value: RocJson.Number(U64.to_str(ch.hints)) },
+        { key: "solved", value: RocJson.Number(U64.to_str(ch.solved)) },
+    ]
+    with_debt = if ch.debt > 0 {
+        List.append(base_fields, { key: "debt", value: RocJson.Number(U64.to_str(ch.debt)) })
+    } else {
+        base_fields
+    }
+    fields = if ch.hint_round > 0 {
+        List.append(with_debt, { key: "hint_round", value: RocJson.Number(U64.to_str(ch.hint_round)) })
+    } else {
+        with_debt
+    }
+    RocJson.Object(fields)
+}
 
 # Legacy snapshots have no "challenge" key and restore with it off.
-# Out-of-range values also restore as off rather than a broken campaign.
+# Forged or inconsistent challenge state also restores as off: phase,
+# round, solved, tries, and lives must agree with each other, score is
+# capped at what solved rounds could honestly have earned, streak and
+# hints are bounded by progress, and debt by hints actually taken.
 restore_challenge : RocJson -> Challenge
 restore_challenge = |doc| match RocJson.get(doc, "challenge") {
     Err(_) => challenge_off
     Ok(obj) => {
         phase = RocJson.get_number_u64_or(obj, "phase", 0)
         round_no = RocJson.get_number_u64_or(obj, "round_no", 0)
-        if phase > 5 or (phase != 0 and (round_no < 1 or round_no > challenge_total_rounds)) {
-            challenge_off
-        } else if phase == 0 {
-            challenge_off
+        tries = RocJson.get_number_u64_or(obj, "tries", 0)
+        lives = RocJson.get_number_u64_or(obj, "lives", 0)
+        score = RocJson.get_number_u64_or(obj, "score", 0)
+        streak = RocJson.get_number_u64_or(obj, "streak", 0)
+        hints = RocJson.get_number_u64_or(obj, "hints", 0)
+        solved = RocJson.get_number_u64_or(obj, "solved", 0)
+        debt = RocJson.get_number_u64_or(obj, "debt", 0)
+        hint_round = RocJson.get_number_u64_or(obj, "hint_round", 0)
+        expected_solved = if phase == 2 or phase == 3 {
+            round_no
+        } else if phase == 1 or phase == 4 or phase == 5 {
+            if round_no > 0 { round_no - 1 } else { 99 }
         } else {
-            tries = RocJson.get_number_u64_or(obj, "tries", 0)
-            lives = RocJson.get_number_u64_or(obj, "lives", 0)
-            solved = RocJson.get_number_u64_or(obj, "solved", 0)
+            99
+        }
+        tries_ok = if phase == 1 or phase == 2 or phase == 3 {
+            tries >= 1 and tries <= 3
+        } else {
+            tries == 0
+        }
+        lives_ok = if phase == 4 {
+            lives == 0
+        } else if phase == 5 {
+            lives >= 1 and lives <= 2
+        } else {
+            lives >= 1 and lives <= 3
+        }
+        streak_ok = streak <= solved and (phase != 4 and phase != 5 or streak == 0) and (phase != 2 and phase != 3 or streak >= 1)
+        debt_ok = if hints > challenge_total_rounds { Bool.False } else { debt <= hints * challenge_hint_cost }
+        valid = phase >= 1 and phase <= 5
+            and round_no >= 1 and round_no <= challenge_total_rounds
+            and solved == expected_solved
+            and (phase != 3 or (round_no == challenge_total_rounds and solved == challenge_total_rounds))
+            and tries_ok and lives_ok and streak_ok
+            and score <= challenge_max_score(solved)
+            and hints <= round_no
+            and debt_ok
+            and (hint_round == 0 or hint_round == round_no)
+            and (hint_round == 0 or hints >= 1)
+        if valid {
             {
                 phase: phase,
                 round_no: round_no,
-                tries: if tries > 3 { 3 } else { tries },
-                lives: if lives > 3 { 3 } else { lives },
-                score: RocJson.get_number_u64_or(obj, "score", 0),
-                streak: RocJson.get_number_u64_or(obj, "streak", 0),
-                hints: RocJson.get_number_u64_or(obj, "hints", 0),
-                solved: if solved > challenge_total_rounds { challenge_total_rounds } else { solved },
+                tries: tries,
+                lives: lives,
+                score: score,
+                streak: streak,
+                hints: hints,
+                solved: solved,
+                debt: debt,
+                hint_round: hint_round,
             }
+        } else {
+            challenge_off
         }
     }
 }
@@ -777,7 +1144,12 @@ json_answer_text = |doc| {
         a
     } else {
         b = json_text_or_number(doc, "value")
-        if b != "" { b } else { json_text_or_number(doc, "guess") }
+        if b != "" {
+            b
+        } else {
+            c = json_text_or_number(doc, "guess")
+            if c != "" { c } else { json_text_or_number(doc, "text") }
+        }
     }
 }
 
@@ -1887,15 +2259,70 @@ layout = |model, width, height| {
         ])
     })
     grid_table = Ui.table("Spreadsheet", List.concat([header_row], data_rows))
-    formula_form = Ui.form("set_cell", [
-        Ui.field("text", "Cell (A1..Z99)", "cell", "A1"),
-        Ui.field("text", "Formula or Value", "expr", "=sum(A1:A3)"),
-        Ui.button("SET", "Set Cell"),
-    ])
+    formula_panel = if sheet_frozen(model) {
+        Ui.panel("Formula Bar", [
+            Ui.heading(3, "Sheet frozen during the challenge -- setup preserved, no formula oracle. QUIT exits the challenge to edit."),
+        ])
+    } else {
+        Ui.panel("Formula Bar", [
+            Ui.form("set_cell", [
+                Ui.field("text", "Cell (A1..Z99)", "cell", "A1"),
+                Ui.field("text", "Formula or Value", "expr", "=sum(A1:A3)"),
+                Ui.button("SET", "Set Cell"),
+            ]),
+        ])
+    }
     challenge_panel = Ui.panel("Challenge", [
         Ui.heading(2, challenge_view_text(model)),
-        Ui.heading(3, challenge_buttons),
+        Ui.heading(3, challenge_buttons(model.challenge)),
     ])
+    # Semantic actions mirror the declared Buttons row for this state,
+    # so the default-controls deck never offers a dead button.
+    actions = if model.challenge.phase == 1 {
+        if model.challenge.hint_round == model.challenge.round_no {
+            [
+                Ui.action("answer", "ANSWER", "Answer"),
+                Ui.action("status", "STATUS", "Status"),
+                Ui.action("restart", "RESTART", "Restart"),
+                Ui.action("quit", "QUIT", "Quit"),
+            ]
+        } else {
+            [
+                Ui.action("answer", "ANSWER", "Answer"),
+                Ui.action("hint", "HINT", "Hint"),
+                Ui.action("status", "STATUS", "Status"),
+                Ui.action("restart", "RESTART", "Restart"),
+                Ui.action("quit", "QUIT", "Quit"),
+            ]
+        }
+    } else if model.challenge.phase == 2 {
+        [
+            Ui.action("next", "NEXT", "Next"),
+            Ui.action("status", "STATUS", "Status"),
+            Ui.action("restart", "RESTART", "Restart"),
+            Ui.action("quit", "QUIT", "Quit"),
+        ]
+    } else if model.challenge.phase == 5 {
+        [
+            Ui.action("retry", "RETRY", "Retry"),
+            Ui.action("status", "STATUS", "Status"),
+            Ui.action("restart", "RESTART", "Restart"),
+            Ui.action("quit", "QUIT", "Quit"),
+        ]
+    } else if model.challenge.phase == 3 or model.challenge.phase == 4 {
+        [
+            Ui.action("play_again", "PLAY AGAIN", "Play Again"),
+            Ui.action("status", "STATUS", "Status"),
+            Ui.action("quit", "QUIT", "Quit"),
+        ]
+    } else {
+        [
+            Ui.action("play", "PLAY", "Play"),
+            Ui.action("help", "HELP", "Help"),
+            Ui.action("list", "LIST", "List"),
+            Ui.action("eval", "EVAL", "Recalculate"),
+        ]
+    }
     status = Ui.status_bar_text(
         "Sheets",
         "cells=${U64.to_str(List.len(model.cells))} order=${Str.join_with(model.eval_order, ",")} vp=${U64.to_str(width)}x${U64.to_str(height)} | ${model.last_reply}",
@@ -1906,21 +2333,12 @@ layout = |model, width, height| {
             Ui.page("Sheets", [
                 Ui.heading(1, "Sheets (Excel-but-Python)"),
                 Ui.panel("Grid", [grid_table]),
-                Ui.panel("Formula Bar", [formula_form]),
+                formula_panel,
                 challenge_panel,
                 status,
             ]),
         ]),
-        [
-            Ui.action("eval", "EVAL", "Recalculate"),
-            Ui.action("list", "LIST", "List Cells"),
-            Ui.action("clear", "CLEAR", "Clear Sheet"),
-            Ui.action("play", "PLAY", "Play"),
-            Ui.action("answer", "ANSWER", "Answer"),
-            Ui.action("hint", "HINT", "Hint"),
-            Ui.action("next", "NEXT", "Next"),
-            Ui.action("quit", "QUIT", "Quit"),
-        ],
+        actions,
     )
     Ui.render_json(doc)
 }
@@ -1989,28 +2407,54 @@ restore = |raw| {
             if RocJson.get_string_or(doc, "v", "") != "SH1" {
                 init(0)
             } else {
+                # Forgery bounds: at most one entry per grid cell, a
+                # capped step counter, and a capped transcript.
                 raw_cells = List.fold(json_arr_or(doc, "cells"), [], |acc, item| {
                     cid = normalize_cell_id(RocJson.get_string_or(item, "id", ""))
-                    if cid == "" {
+                    if cid == "" or List.len(acc) >= 2574 {
                         acc
                     } else {
                         upsert_raw_pair(acc, cid, RocJson.get_string_or(item, "expr", ""))
                     }
                 })
                 evaled = evaluate_sheet(raw_cells)
-                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
-                lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
-                    Ok(s) => s
-                    Err(_) => ""
+                restored_challenge = restore_challenge(doc)
+                had_challenge = match RocJson.get(doc, "challenge") {
+                    Ok(_) => Bool.True
+                    Err(_) => Bool.False
+                }
+                saved_reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
+                reply = if had_challenge and restored_challenge.phase == 0 {
+                    "RESTORED: invalid challenge snapshot discarded; sheet restored, challenge off. Type PLAY to start."
+                } else {
+                    saved_reply
+                }
+                lines = List.fold(json_arr_or(doc, "stdio_lines"), [], |acc, it| {
+                    if List.len(acc) >= 50 {
+                        acc
+                    } else {
+                        text = match RocJson.as_string(it) {
+                            Ok(s) => s
+                            Err(_) => ""
+                        }
+                        List.append(acc, text)
+                    }
                 })
-                stdio_lines = if List.is_empty(lines) { [reply] } else { lines }
+                stdio_lines = if had_challenge and restored_challenge.phase == 0 {
+                    [reply, challenge_buttons(challenge_off)]
+                } else if List.is_empty(lines) {
+                    [reply]
+                } else {
+                    lines
+                }
+                raw_steps = RocJson.get_number_u64_or(doc, "steps", 0)
                 {
                     cells: evaled.cells,
                     eval_order: evaled.order,
-                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
+                    steps: if raw_steps > 1000000 { 1000000 } else { raw_steps },
                     last_reply: reply,
                     stdio_lines: stdio_lines,
-                    challenge: restore_challenge(doc),
+                    challenge: restored_challenge,
                 }
             }
     }
@@ -2241,7 +2685,7 @@ expect {
     and val_to_str(lookup_val(removed.cells, "B2")) == "1"
     and replay.cells == removed.cells and replay.eval_order == removed.eval_order
     and !List.any(trimmed.cells, |c| c.id == "B2")
-    and invalid.last_reply == "ERR: invalid_cell" and invalid.cells == trimmed.cells
+    and Str.contains(invalid.last_reply, "ERR: invalid_cell") and invalid.cells == trimmed.cells
     and records(resumed) == records(trimmed)
 }
 
@@ -2250,7 +2694,7 @@ expect {
     # replies, one paid HINT, NEXT between rounds, grade S at 2280 points.
     # Scoring: base 100..400, +25 per unused try, +10 x streak, hint -30.
     m0 = update(init(0), 1, "PLAY")
-    m1 = update(m0, 1, "60")
+    m1 = update(m0, 1, "68")
     m2 = update(m1, 1, "NEXT")
     m3 = update(m2, 1, "HINT")
     m4 = update(m3, 1, "ANSWER 48")
@@ -2265,7 +2709,8 @@ expect {
     m13 = update(m12, 1, "NEXT")
     m14 = update(m13, 1, "ANSWER 105")
     m0.challenge.phase == 1 and Str.contains(m0.last_reply, "SHEETS CHALLENGE")
-        and Str.contains(m0.last_reply, "[Play] [Answer] [Hint] [Next] [Quit]")
+        and Str.contains(m0.last_reply, "Buttons: [Answer] [Hint] [Status] [Restart] [Quit]")
+        and Str.contains(m0.last_reply, "GOAL: solve all 7")
         and m1.challenge.score == 150 and m1.challenge.phase == 2
         and m3.challenge.score == 120 and m3.challenge.hints == 1
         and Str.contains(m3.last_reply, "HINT (costs 30 points)")
@@ -2276,7 +2721,8 @@ expect {
         and m14.challenge.solved == 7 and m14.challenge.lives == 3
         and Str.contains(m14.last_reply, "*** YOU WIN! ***")
         and Str.contains(m14.last_reply, "CHALLENGE WIN score=2280 grade=S")
-        and Str.contains(view(m14), "[Play] [Answer] [Hint] [Next] [Quit]")
+        and Str.contains(view(m14), "Buttons: [Play Again] [Status] [Quit]")
+        and Str.contains(view(init(0)), "Buttons: [Play] [Help] [List]")
 }
 
 expect {
@@ -2284,8 +2730,8 @@ expect {
     # DANGER on the last try and last life, life loss, NEXT retries the
     # round, third failure ends the campaign with the lose banner.
     m0 = update(init(0), 1, "PLAY")
-    m1 = update(m0, 1, "ANSWER 61")
-    m2 = update(m1, 1, "ANSWER 59")
+    m1 = update(m0, 1, "ANSWER 69")
+    m2 = update(m1, 1, "ANSWER 67")
     m3 = update(m2, 1, "ANSWER 0")
     m4 = update(m3, 1, "NEXT")
     m5 = update(m4, 1, "ANSWER 1")
@@ -2307,7 +2753,9 @@ expect {
         and m11.challenge.solved == 0
         and Str.contains(m11.last_reply, "*** GAME OVER ***")
         and Str.contains(m11.last_reply, "CHALLENGE LOSE")
-        and Str.contains(m11.last_reply, "The answer was 60.")
+        and Str.contains(m11.last_reply, "The answer was 68.")
+        and Str.contains(m11.last_reply, "grade=D")
+        and Str.contains(m3.last_reply, "Buttons: [Retry] [Status] [Restart] [Quit]")
 }
 
 expect {
@@ -2321,15 +2769,15 @@ expect {
     snap = snapshot(m1)
     resumed = restore(snap)
     m2 = update(m1, 1, "SET A1 5")
-    m3 = update(m2, 1, "ANSWER 60")
+    m3 = update(m2, 1, "ANSWER 68")
     m4 = update(m3, 1, "NEXT")
     m5 = update(m4, 1, "HINT")
     m6 = update(m5, 1, "QUIT")
     m7 = update(m6, 1, "QUIT")
     m8 = update(init(0), 1, "42")
-    m9 = update(init(0), 1, "ANSWER 60")
+    m9 = update(init(0), 1, "ANSWER 68")
     json_play = update(init(0), 1, "{\"cmd\":\"PLAY\"}")
-    json_answer = update(json_play, 1, "{\"cmd\":\"ANSWER\",\"answer\":\"60\"}")
+    json_answer = update(json_play, 1, "{\"cmd\":\"ANSWER\",\"answer\":\"68\"}")
     restored_legacy.challenge.phase == 0
         and val_to_str(lookup_val(restored_legacy.cells, "A1")) == "10"
         and !Str.contains(snapshot(restored_legacy), "challenge")
@@ -2340,7 +2788,8 @@ expect {
         and snapshot(resumed) == snap
         and records(resumed) == records(m1)
         and view(resumed) == view(m1)
-        and m2.last_reply == "SET_OK A1=5" and m2.challenge.phase == 1
+        and Str.contains(m2.last_reply, "sheet_frozen") and m2.challenge.phase == 1
+        and val_to_str(lookup_val(m2.cells, "A1")) == "10"
         and m2.challenge.tries == 2
         and m3.challenge.score == 125
         and m5.challenge.score == 95 and m5.challenge.hints == 1
@@ -2348,9 +2797,168 @@ expect {
         and Str.contains(m6.last_reply, "CHALLENGE QUIT")
         and !Str.contains(snapshot(m6), "challenge")
         and m7.last_reply == "BYE"
-        and m8.last_reply == "ERR: unknown_command"
+        and Str.contains(m8.last_reply, "no challenge running")
+        and Str.contains(m8.last_reply, "Buttons: [Play] [Help] [List]")
         and Str.contains(m9.last_reply, "no challenge running")
         and json_play.challenge.phase == 1
         and json_answer.challenge.phase == 2
         and json_answer.challenge.score == 150
+}
+
+expect {
+    # Button-only path to a win: every declared Buttons label is typed
+    # verbatim (Play / Answer / Next / Hint / Play Again / Quit), the
+    # Answer button prompts without using a try, buttons are state-aware
+    # (no Next while answering, no Hint after it is used, no Answer once
+    # solved), and the pre-challenge sheet setup survives the campaign.
+    setup = update(init(0), 1, "SET A9 123")
+    b0 = update(setup, 1, "Play")
+    b1 = update(b0, 1, "Answer")
+    b2 = update(b1, 1, "68")
+    b3 = update(b2, 1, "Next")
+    b4 = update(b3, 1, "Hint")
+    b5 = update(b4, 1, "48")
+    b6 = update(b5, 1, "Next")
+    b7 = update(b6, 1, "49.95")
+    b8 = update(b7, 1, "Next")
+    b9 = update(b8, 1, "43")
+    b10 = update(b9, 1, "Next")
+    b11 = update(b10, 1, "47")
+    b12 = update(b11, 1, "Next")
+    b13 = update(b12, 1, "63")
+    b14 = update(b13, 1, "Next")
+    b15 = update(b14, 1, "105")
+    b16 = update(b15, 1, "Play Again")
+    b17 = update(b16, 1, "Quit")
+    Str.contains(view(setup), "Buttons: [Play] [Help] [List]")
+        and Str.contains(view(setup), "GOAL: solve all 7")
+        and b0.challenge.phase == 1
+        and Str.contains(b0.last_reply, "Buttons: [Answer] [Hint] [Status] [Restart] [Quit]")
+        and !Str.contains(b0.last_reply, "[Next]")
+        and b1.challenge.tries == 3 and Str.contains(b1.last_reply, "ANSWER: type the exact value")
+        and b2.challenge.phase == 2
+        and Str.contains(b2.last_reply, "Buttons: [Next] [Status] [Restart] [Quit]")
+        and !Str.contains(b2.last_reply, "[Answer]")
+        and Str.contains(b4.last_reply, "Buttons: [Answer] [Status] [Restart] [Quit]")
+        and !Str.contains(b4.last_reply, "[Hint]")
+        and Str.contains(b3.last_reply, "harder")
+        and b15.challenge.phase == 3 and b15.challenge.score == 2280
+        and Str.contains(b15.last_reply, "*** YOU WIN! ***")
+        and Str.contains(b15.last_reply, "Buttons: [Play Again] [Status] [Quit]")
+        and b16.challenge.phase == 1 and b16.challenge.round_no == 1 and b16.challenge.score == 0
+        and val_to_str(lookup_val(b16.cells, "A9")) == "123"
+        and b17.challenge.phase == 0
+        and val_to_str(lookup_val(b17.cells, "A9")) == "123"
+        and !Str.contains(snapshot(b17), "challenge")
+}
+
+expect {
+    # Hint debt and cap, frozen sheet, and a campaign lost to completion:
+    # a hint at score 0 becomes debt (never free), a second hint in the
+    # same round is refused without charge, SET/CLEAR cannot oracle or
+    # destroy the setup mid-round, debt is repaid from the next award,
+    # and three failed rounds (Retry button verbatim) end in GAME OVER.
+    d0 = update(init(0), 1, "play")
+    d1 = update(d0, 1, "HINT")
+    d2 = update(d1, 1, "HINT")
+    d3 = update(d2, 1, "SET Z9 =SUM(A1:A3)")
+    d4 = update(d3, 1, "CLEAR")
+    d5 = update(d4, 1, "ANSWER 1")
+    d6 = update(d5, 1, "ANSWER 68")
+    d7 = update(d6, 1, "NEXT")
+    d8 = update(d7, 1, "ANSWER 1")
+    d9 = update(d8, 1, "ANSWER 2")
+    d10 = update(d9, 1, "ANSWER 3")
+    d11 = update(d10, 1, "Retry")
+    d12 = update(d11, 1, "ANSWER 1")
+    d13 = update(d12, 1, "ANSWER 2")
+    d14 = update(d13, 1, "ANSWER 3")
+    d15 = update(d14, 1, "Retry")
+    d16 = update(d15, 1, "ANSWER 1")
+    d17 = update(d16, 1, "ANSWER 2")
+    d18 = update(d17, 1, "ANSWER 3")
+    d19 = update(d18, 1, "Play Again")
+    d20 = update(d19, 1, "Quit")
+    d1.challenge.score == 0 and d1.challenge.debt == 30 and d1.challenge.hints == 1
+        and Str.contains(d1.last_reply, "added to hint debt")
+        and d2.challenge.debt == 30 and d2.challenge.hints == 1
+        and Str.contains(d2.last_reply, "hint already used this round")
+        and Str.contains(d3.last_reply, "sheet_frozen")
+        and !List.any(d3.cells, |c| c.id == "Z9")
+        and Str.contains(d4.last_reply, "sheet_frozen") and List.len(d4.cells) == 5
+        and Str.contains(d5.last_reply, "WRONG - TOO LOW")
+        and d6.challenge.score == 95 and d6.challenge.debt == 0 and d6.challenge.phase == 2
+        and Str.contains(d6.last_reply, "Hint debt repaid: 30")
+        and d10.challenge.phase == 5 and d10.challenge.lives == 2
+        and d11.challenge.phase == 1 and d11.challenge.round_no == 2 and d11.challenge.tries == 3
+        and d14.challenge.lives == 1 and Str.contains(d14.last_reply, "DANGER: last life!")
+        and d18.challenge.phase == 4 and d18.challenge.lives == 0 and d18.challenge.solved == 1
+        and Str.contains(d18.last_reply, "*** GAME OVER ***")
+        and Str.contains(d18.last_reply, "CHALLENGE LOSE score=95 grade=D")
+        and Str.contains(d18.last_reply, "Buttons: [Play Again] [Status] [Quit]")
+        and d19.challenge.phase == 1 and d19.challenge.score == 0 and d19.challenge.debt == 0
+        and d20.challenge.phase == 0 and List.len(d20.cells) == 5
+}
+
+expect {
+    # Canonical aliases, feedback for every refusal (empty, unknown,
+    # extra arguments, unknown/missing JSON commands), PLAY refusing to
+    # wipe a live campaign, setup-preserving RESET, bounded snapshot
+    # forgery, additive debt/hint_round snapshot fields, and a
+    # pre-debt challenge snapshot restoring byte-identically.
+    e0 = update(init(0), 1, "")
+    u0 = update(init(0), 1, "FROBNICATE")
+    x0 = update(init(0), 1, "PLAY junk")
+    j0 = update(init(0), 1, "{\"cmd\":\"FROB\"}")
+    j1 = update(init(0), 1, "{\"cmd\":\"quit\"}")
+    j2 = update(init(0), 1, "{\"cmd\":\"help\"}")
+    j3 = update(init(0), 1, "{\"cmd\":\"play_again\"}")
+    a0 = update(init(0), 1, "start")
+    a1 = update(a0, 1, "clue")
+    a2 = update(a1, 1, "submit 68")
+    a3 = update(a2, 1, "48")
+    a4 = update(a2, 1, "continue")
+    a5 = update(a4, 1, "score")
+    a6 = update(a4, 1, "PLAY")
+    a7 = update(a4, 1, "reset")
+    a8 = update(a7, 1, "exit")
+    precise = update(a0, 1, "ANSWER 68.0000001")
+    forged_win = restore("{\"v\":\"SH1\",\"cells\":[{\"id\":\"A1\",\"expr\":\"10\"}],\"steps\":99999999,\"last_reply\":\"WIN\",\"stdio_lines\":[\"WIN\"],\"challenge\":{\"phase\":3,\"round_no\":1,\"tries\":3,\"lives\":3,\"score\":999999,\"streak\":7,\"hints\":0,\"solved\":0}}")
+    forged_score = restore("{\"v\":\"SH1\",\"cells\":[],\"steps\":1,\"last_reply\":\"X\",\"stdio_lines\":[\"X\"],\"challenge\":{\"phase\":1,\"round_no\":1,\"tries\":3,\"lives\":3,\"score\":151,\"streak\":0,\"hints\":0,\"solved\":0}}")
+    legacy_challenge = "{\"v\":\"SH1\",\"cells\":[{\"id\":\"A1\",\"expr\":\"10\"}],\"steps\":2,\"last_reply\":\"X\",\"stdio_lines\":[\"X\"],\"challenge\":{\"phase\":1,\"round_no\":1,\"tries\":2,\"lives\":3,\"score\":0,\"streak\":0,\"hints\":0,\"solved\":0}}"
+    resumed_legacy = restore(legacy_challenge)
+    debt_snap = snapshot(a1)
+    resumed_debt = restore(debt_snap)
+    Str.contains(e0.last_reply, "empty_command")
+        and Str.contains(e0.last_reply, "Buttons: [Play] [Help] [List]")
+        and Str.contains(u0.last_reply, "unknown_command")
+        and x0.challenge.phase == 0 and Str.contains(x0.last_reply, "takes no arguments")
+        and Str.contains(j0.last_reply, "unknown_command")
+        and j1.last_reply == "BYE"
+        and Str.contains(j2.last_reply, "GOAL: solve all 7")
+        and j3.challenge.phase == 1
+        and a0.challenge.phase == 1 and a1.challenge.debt == 30
+        and a2.challenge.phase == 2 and a2.challenge.score == 120 and a2.challenge.debt == 0
+        and Str.contains(a3.last_reply, "round already solved")
+        and a4.challenge.round_no == 2 and a4.challenge.phase == 1
+        and Str.contains(a5.last_reply, "STATUS:")
+        and Str.contains(a5.last_reply, "Buttons: [Answer] [Hint]")
+        and a6.challenge.round_no == 2 and a6.challenge.score == 120
+        and Str.contains(a6.last_reply, "already running")
+        and a7.challenge.phase == 1 and a7.challenge.round_no == 1 and a7.challenge.score == 0
+        and val_to_str(lookup_val(a7.cells, "B1")) == "60"
+        and a8.challenge.phase == 0 and Str.contains(a8.last_reply, "CHALLENGE QUIT")
+        and precise.challenge.tries == 3
+        and Str.contains(precise.last_reply, "at most 6 decimals")
+        and forged_win.challenge.phase == 0
+        and Str.contains(forged_win.last_reply, "invalid challenge snapshot discarded")
+        and forged_win.steps == 1000000
+        and val_to_str(lookup_val(forged_win.cells, "A1")) == "10"
+        and forged_score.challenge.phase == 0
+        and resumed_legacy.challenge.phase == 1 and resumed_legacy.challenge.debt == 0
+        and snapshot(resumed_legacy) == legacy_challenge
+        and Str.contains(debt_snap, "\"debt\":30")
+        and Str.contains(debt_snap, "\"hint_round\":1")
+        and resumed_debt.challenge == a1.challenge
+        and snapshot(resumed_debt) == debt_snap
 }

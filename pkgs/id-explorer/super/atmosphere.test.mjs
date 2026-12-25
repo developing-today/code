@@ -141,7 +141,7 @@ test('render oracle • gentle atrium and occupied floor preserve caller state a
     fillRect(...args){assert.ok(args.every(Number.isFinite));draws++},
     createRadialGradient(){return {addColorStop(){}}}
   },{get:(o,key)=>o[key]??(()=>{})})
-  env.effects(c,0,0,320,500)
+  env.effects(c,0,-100,320,500)
   assert.equal(draws,0)
   env.draw(c,-710,2240,390,844)
   env.effects(c,-710,2240,390,844)
@@ -307,8 +307,11 @@ test('Warehouse ball draw oracle (#27723) • atmo.draw renders loose ball north
     read:(k,d)=>k==='ball0'?{x:0,y:120,z:0,vx:0,vy:0,vz:0,t:0}:d,
   })
   env.step()
-  env.effects(c,0,0,320,500)
+  env.effects(c,0,-100,320,500)
   assert.equal(draws,0)
+  env.effects(c,0,100,320,500)
+  assert.ok(draws>0,'overlapping viewport with y+h/2>=220 must keep hotel effects active')
+  draws=0
   env.draw(c,0,120,320,240)
   assert.ok(draws>0)
 })
@@ -986,5 +989,122 @@ test('regression (r3): savedAndroidMute syncs setPrefs while muted, detach reset
 
   env.detachAndroidPort()
   env.dispose()
+})
+
+
+test('Alarm, steady-state dim-out, adminFlags, and hideBackroom oracle',()=>{
+  const state=new Map([['arcade',false],['arcadeAlarm',false],['den',true]])
+  const confirmed=new Map([['arcade',false],['den',true]])
+  const player={x:-304,y:1880}
+  const occupants=[{id:'occ',x:-700,y:1000}]
+  const h=floor({catalog:[],read:(k,f)=>state.has(k)?state.get(k):f})
+  const reloaded=[]
+  const api={
+    player,objects:h.objects,room:h.room,palette:{},
+    people:()=>occupants,
+    online:()=>false,
+    read:(k,f)=>state.has(k)?state.get(k):f,
+    confirmed:(k,f)=>confirmed.has(k)?confirmed.get(k):f,
+    write:(k,v)=>{state.set(k,v);return true},
+    local:(_k,f)=>f,save:()=>{},
+    say:()=>{},
+    onRoomEmptyReload:r=>reloaded.push(r),
+  }
+  const atmo=atmosphere(api)
+  // Step 1: already-locked empty Den dims smoothly to 0 even with no triggerAlarm call.
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Den'),0,'locked empty Den must dim out to 0')
+  assert.ok(reloaded.includes('Den'))
+  // Unlocking Den restores lights to 1.
+  state.set('den',false)
+  for(let i=0;i<15;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Den'),1)
+
+  // Step 2: offline alarm closes Arcade even though api.confirmed('arcade') stays false.
+  const shutterBtn=h.objects.find(o=>o.kind==='button'&&o.key==='arcade')
+  atmo.act(shutterBtn)
+  assert.equal(atmo.alarmState().active,true)
+  assert.match(atmo.alarmState().banner,/Arcade closing/)
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().active,true,'warning stays active while user is inside')
+  // Occupant leaves Arcade -> offline auto-close fires immediately and clears alarm.
+  occupants.length=0
+  atmo.step(0.1)
+  assert.equal(state.get('arcade'),true,'offline Arcade shutter must close when room empties')
+  assert.equal(atmo.alarmState().active,false)
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Arcade'),0)
+
+  // Step 3: adminFlags overrides weather/time and hotel lighting.
+  state.set('adminFlags',{timeOverride:'night',weatherOverride:'storm',lightsOff:{hotel:'off',arcade:'on'}})
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.weather().night,true)
+  assert.equal(atmo.weather().storm,true)
+  assert.equal(atmo.roomLightLevel('Reception'),0)
+  assert.equal(atmo.roomLightLevel('Arcade'),1)
+
+  // Step 4: effects() with hideBackroom skips Backroom pool glows and uses evenodd clip.
+  const clips=[],poolGrads=[]
+  const ctx=new Proxy({
+    fillStyle:'',globalCompositeOperation:'source-over',globalAlpha:1,
+    clip(rule){clips.push(rule)},
+    createRadialGradient(x,y){poolGrads.push([x,y]);return {addColorStop(){}}},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  atmo.setHideBackroom(true)
+  atmo.effects(ctx,538,1200,1200,900)
+  assert.ok(clips.includes('evenodd'),'hideBackroom must clip out Backroom with evenodd')
+  assert.ok(!poolGrads.some(([x,y])=>x===538&&y===1170),'Backroom pool lamp must not glow through shroud')
+})
+
+test('Alarm clear, shrouded Backroom ball culling, and hotel blackout blending oracle',()=>{
+  const state=new Map([['arcade',false],['arcadeAlarm',true]])
+  const occupants=[{id:'p1',x:-764,y:1200}]
+  const atmo=atmosphere({
+    player:occupants[0],
+    people:()=>occupants,
+    online:()=>true,
+    objects:[
+      {kind:'shutter',key:'arcade',x:-764,y:1840,w:832,h:20,solid:false},
+      {kind:'button',key:'arcade',x:-304,y:1880,w:32,h:24},
+    ],
+    room:(x,y)=>x>=-1460&&x<-72&&y>=220&&y<1840?'Arcade':'Atrium',
+    read:(k,d)=>k==='ball0'?{x:400,y:1200,z:0,vx:0,vy:0,vz:0,t:0}:(state.has(k)?state.get(k):d),
+    confirmed:(k,d)=>state.has(k)?state.get(k):d,
+    write:(k,v)=>state.set(k,v),
+    local:(_k,d)=>d,
+  })
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().active,true)
+  // Server clears arcadeAlarm back to false -> client clears local alarm cleanly.
+  state.set('arcadeAlarm',false)
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().active,false)
+
+  // Shrouded Backroom hides soccer balls inside (-72..840, 220..1840).
+  let ballDraws=0
+  const drawCtx=new Proxy({
+    fillRect(){ballDraws++},
+    createRadialGradient(){return {addColorStop(){}}},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  atmo.setHideBackroom(true)
+  atmo.draw(drawCtx,400,1200,800,600)
+  assert.equal(ballDraws,0,'soccer ball inside shrouded Backroom must not render')
+
+  // Hotel blackout blends smoothly and honors explicit arcade='on' override.
+  occupants[0].x=-550; occupants[0].y=2240
+  occupants.length=0
+  state.set('arcade',true)
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Arcade'),0)
+  state.set('adminFlags',{lightsOff:{hotel:'off',arcade:'on'}})
+  atmo.step(0.1)
+  const fills=[]
+  const fxCtx=new Proxy({
+    fillStyle:'',globalCompositeOperation:'source-over',globalAlpha:1,
+    fillRect(x,y,w,h){fills.push({x,y,w,h,style:this.fillStyle})},
+    createRadialGradient(){return {addColorStop(){}}},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  atmo.effects(fxCtx,0,1600,2400,2000)
+  assert.ok(fills.some(f=>typeof f.style==='string'&&f.style.startsWith('rgba(0,0,0,')),'hotel blackout draws dimming overlay')
 })
 

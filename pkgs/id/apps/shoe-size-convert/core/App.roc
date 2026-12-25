@@ -16,7 +16,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -60,7 +60,7 @@ app_id = "shoe-size-convert"
 history_cap = 32
 max_ascii_cols = 78
 help = "Enter shoe men 9 or shoe women 8 for shoe sizes, or clothing M for a letter size."
-ch_help = "Challenge arcade: challenge starts a 6-round size campaign (3 tries/round, 100/60/30 pts + streak), answer <size> plays, hint costs 30 pts, next advances / starts the harder set. WIN 4+ rounds."
+ch_help = "Challenge arcade: challenge/play starts 6 rounds (3 tries, 100/60/30 + streak), answer/guess <size>, hint/clue costs 30 pts (once/round, refused under 30 pts), next/continue advances or starts the harder set, restart restarts the set, reset clears the run keeping setup. WIN 4+ rounds."
 ws_help = "Workspace: preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph, chart shoe men|women | chart clothing."
 
 wants : Model -> Str
@@ -108,8 +108,8 @@ reset_fields = |model| { ..model, words: [] }
 
 example : Model -> Model
 example = |model|
-    if model.ch_phase == Playing {
-        { ..model, ok: Bool.False, message: "DANGER: converter locked during round ${model.ch_round.to_str()} - answer from memory or buy a hint." }
+    if is_active(model) {
+        locked_model(model)
     } else {
         apply(model, ["shoe", "men", "9"])
     }
@@ -117,24 +117,30 @@ example = |model|
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     head = normalize_head(Str.trim(raw))
-    canonical = if head == "help" or head == "?" {
-        "help"
-    } else if head == "reset" {
-        "reset"
-    } else if head == "example" {
-        "example"
+    if head == "reset" {
+        reset_model(model)
     } else {
-        raw
+        canonical = if head == "help" or head == "?" {
+            "help"
+        } else if head == "example" {
+            "example"
+        } else {
+            raw
+        }
+        Commands.dispatch(model, canonical, 400, "Use shoe for shoe sizes or clothing for letter sizes. ${help} ${ch_help} ${ws_help}", { reset: init, example, apply: run_words })
     }
-    Commands.dispatch(model, canonical, 400, "Use shoe for shoe sizes or clothing for letter sizes. ${help} ${ch_help} ${ws_help}", { reset: init, example, apply: run_words })
 }
 
-## Case-insensitive command keywords (buttons, text box, terminal):
-## [Challenge], CHALLENGE and challenge are the same command. Only
-## keyword positions are lowercased, so preset names and the exact
-## uppercase clothing letter keep their documented behaviour.
+## Case-insensitive command keywords and aliases (buttons, text box,
+## terminal): [Challenge], CHALLENGE, play and challenge are the same
+## command, canonicalised before dispatch. Only keyword positions are
+## lowercased, so preset names keep their case; the clothing letter is
+## canonicalised to uppercase (clothing xl stores as clothing XL).
 lower_ascii : Str -> Str
 lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+upper_ascii : Str -> Str
+upper_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 normalize_head : Str -> Str
 normalize_head = |word| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(lower_ascii(word)), |b| b != 91 and b != 93))
@@ -144,10 +150,20 @@ normalize_words = |words| {
     if List.is_empty(words) {
         words
     } else {
-        head = normalize_head(Commands.arg(words, 0))
+        head_raw = normalize_head(Commands.arg(words, 0))
+        head = match head_raw {
+            "play" => "challenge"
+            "start" => "challenge"
+            "guess" => "answer"
+            "clue" => "hint"
+            "continue" => "next"
+            _ => head_raw
+        }
         rest = List.drop_first(words, 1)
         lowered = if head == "shoe" or head == "chart" {
             List.map(rest, lower_ascii)
+        } else if head == "clothing" {
+            List.map(rest, upper_ascii)
         } else if List.contains(["preset", "pin", "export", "history"], head) and !List.is_empty(rest) {
             List.concat([lower_ascii(Commands.arg(rest, 0))], List.drop_first(rest, 1))
         } else {
@@ -719,15 +735,44 @@ is_escape_free_ascii_78 = |text| {
 ## per round. WIN the campaign by winning 4+ of 6 rounds (grade
 ## S/A/B/C/D for 6/5/4/3/fewer wins); otherwise LOSE. `next` after the
 ## finish starts the next harder set (fresh sizes from the same
-## tables); `challenge` restarts set 1. The converter, charts and
-## workspace lookups are locked while a round is Playing so the answer
-## cannot just be looked up.
+## tables); `challenge` restarts set 1 from idle/finished and is
+## refused mid-run, `restart` replays the current set and `reset`
+## clears the run, both keeping the calculator/workspace setup. A
+## hint is refused (no charge) below its 30-pt cost, so it is never
+## free. The converter, charts, workspace lookups and the previous
+## conversion output are locked/hidden for the whole active run,
+## between rounds included, so no answer can be looked up.
 
 challenge_rounds = 6
 win_rounds = 4
 hint_cost = 30
 wrong_cost = 50
-button_row = "[Challenge] [Hint] [Next] [Help] [Reset]"
+## A run is active from the first round until the finish verdict,
+## including between rounds: the converter stays locked the whole time
+## so the next round cannot be pre-answered during the pause.
+is_active : Model -> Bool
+is_active = |model| model.ch_phase == Playing or model.ch_phase == RoundWon or model.ch_phase == RoundLost
+
+next_set : U64 -> U64
+next_set = |set| if set >= 999 { 1 } else { set + 1 }
+
+## State-aware declared buttons: every label shown works verbatim
+## (typed, text box or terminal) in the state that shows it. Hint is
+## only offered when it can actually be bought; Next only when it
+## advances; Challenge only when it starts a fresh set 1.
+button_row : Model -> Str
+button_row = |model| match model.ch_phase {
+    Idle => "Buttons: [Challenge] [Example] [Help] [Reset]"
+    Playing =>
+        if !model.ch_hint_used and model.ch_score >= hint_cost {
+            "Buttons: [Hint] [Restart] [Help] [Reset]"
+        } else {
+            "Buttons: [Restart] [Help] [Reset]"
+        }
+    RoundWon => "Buttons: [Next] [Restart] [Help] [Reset]"
+    RoundLost => "Buttons: [Next] [Restart] [Help] [Reset]"
+    Finished => "Buttons: [Next] [Challenge] [Restart] [Help] [Reset]"
+}
 
 ## US size (tenths) posed by a round, shifted per set so each harder
 ## set poses fresh sizes inside the converter's valid ranges.
@@ -825,31 +870,38 @@ try_points = |tries| if tries == 0 { 100 } else if tries == 1 { 60 } else { 30 }
 score_line : Model -> Str
 score_line = |model|
     if model.ch_phase == Idle {
-        "Goal: WIN ${win_rounds.to_str()}+ of ${challenge_rounds.to_str()} size rounds (100/60/30, 3 tries) - challenge"
+        "GOAL: WIN ${win_rounds.to_str()}+ of ${challenge_rounds.to_str()} size rounds (100/60/30, 3 tries) - challenge"
     } else if model.ch_phase == Finished {
-        "Final set ${model.ch_set.to_str()}: score ${model.ch_score.to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()} | grade ${grade_for(model.ch_wins)}"
+        "GOAL: WIN ${win_rounds.to_str()}+/${challenge_rounds.to_str()} | Final set ${model.ch_set.to_str()}: score ${model.ch_score.to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()} | grade ${grade_for(model.ch_wins)}"
     } else {
-        "Set ${model.ch_set.to_str()} Round ${model.ch_round.to_str()}/${challenge_rounds.to_str()} | Score ${model.ch_score.to_str()} | Streak ${model.ch_streak.to_str()} | Tries ${(3 - model.ch_tries).to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()}"
+        "GOAL: WIN ${win_rounds.to_str()}+/${challenge_rounds.to_str()} | Set ${model.ch_set.to_str()} Round ${model.ch_round.to_str()}/${challenge_rounds.to_str()} | Score ${model.ch_score.to_str()} | Streak ${model.ch_streak.to_str()} | Tries ${(3 - model.ch_tries).to_str()} | W ${model.ch_wins.to_str()} L ${model.ch_losses.to_str()}"
     }
 
-## View-only lines: goal/score, the live scenario or verdict, a danger
-## warning when tries or the streak are at risk, and the button row the
-## default-controls deck / text box / terminal can drive. `lines` (the
-## calculator and workspace output) is deliberately left untouched.
+## View-only lines: GOAL/score, the live scenario or verdict, a
+## DANGER warning, and the state-aware Buttons row the
+## default-controls deck / text box / terminal can drive.
 panel_lines : Model -> List(Str)
 panel_lines = |model| {
     extra = match model.ch_phase {
-        Idle => [score_line(model)]
+        Idle => [
+            score_line(model),
+            "DANGER: 3 wrong tries lose a round (-50 pts); converter locks mid-run.",
+        ]
         Playing => [
             score_line(model),
             round_scenario(model.ch_set, model.ch_round),
             "DANGER: converter locked. Wrong tries drop 100 to 60 to 30.",
         ]
-        RoundWon => [score_line(model), "Round won! Type next."]
-        RoundLost => [score_line(model), "DANGER: round lost, streak broken. Type next."]
-        Finished => [score_line(model), "${verdict(model)} grade ${grade_for(model.ch_wins)} - next = harder set ${(model.ch_set + 1).to_str()}."]
+        RoundWon => [score_line(model), "Round won! DANGER: converter locked between rounds - type next."]
+        RoundLost => [score_line(model), "DANGER: round lost, streak broken, converter locked - type next."]
+        Finished => [score_line(model), "${verdict(model)} grade ${grade_for(model.ch_wins)} - next = harder set ${next_set(model.ch_set).to_str()}."]
     }
-    List.concat(lines(model), List.append(extra, button_row))
+    ## Calculator/workspace output is suppressed while a run is active:
+    ## a conversion done before starting (or a preset summary) would
+    ## otherwise sit in the view leaking the live or next answer. The
+    ## setup itself is preserved and reappears at the finish or reset.
+    shown = if is_active(model) { [] } else { lines(model) }
+    List.concat(shown, List.append(extra, button_row(model)))
 }
 
 start_set : Model, U64 -> Model
@@ -870,14 +922,53 @@ start_set = |model, set| {
     message: "Challenge set ${set.to_str()} started! ${round_scenario(set, 1)} Answer: answer <size>",
 }
 
+## Challenge starts set 1 from idle or after a finish; mid-run it is
+## refused (with a notice) instead of silently abandoning the run -
+## restart/reset are the explicit ways out, and both keep the setup.
 start_challenge : Model -> Model
-start_challenge = |model| start_set(model, 1)
+start_challenge = |model|
+    if is_active(model) {
+        { ..model, ok: Bool.False, message: "Warning: set ${model.ch_set.to_str()} round ${model.ch_round.to_str()} is live - answer <size>, restart the set, or reset the run." }
+    } else {
+        start_set(model, 1)
+    }
+
+## Setup-preserving reset: the run is cleared, the calculator words
+## and the whole workspace (presets, history, pins) survive.
+reset_model : Model -> Model
+reset_model = |model| {
+    ..model,
+    workspace_view: Calc,
+    ch_round: 0,
+    ch_score: 0,
+    ch_streak: 0,
+    ch_wins: 0,
+    ch_losses: 0,
+    ch_hints: 0,
+    ch_hint_used: Bool.False,
+    ch_tries: 0,
+    ch_set: 0,
+    ch_phase: Idle,
+    ok: Bool.True,
+    message: "Reset done: run cleared, calculator + workspace setup kept. ${help}",
+}
+
+## Setup-preserving restart: replay the current set from round 1
+## (set 1 from idle), keeping calculator words and workspace.
+restart_model : Model -> Model
+restart_model = |model|
+    if model.ch_phase == Idle {
+        start_set(model, 1)
+    } else {
+        started = start_set(model, model.ch_set)
+        { ..started, message: "Restarted set ${model.ch_set.to_str()} (setup kept). ${round_scenario(model.ch_set, 1)} Answer: answer <size>" }
+    }
 
 next_round : Model -> Model
 next_round = |model| match model.ch_phase {
     Idle => start_challenge(model)
     Playing => { ..model, ok: Bool.False, message: "Warning: finish round ${model.ch_round.to_str()} first - answer <size> or hint." }
-    Finished => start_set(model, model.ch_set + 1)
+    Finished => start_set(model, next_set(model.ch_set))
     RoundWon => advance_round(model)
     RoundLost => advance_round(model)
 }
@@ -890,7 +981,7 @@ advance_round = |model|
             workspace_view: Calc,
             ch_phase: Finished,
             ok: Bool.True,
-            message: "${verdict(model)} Score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()} wins, grade ${grade_for(model.ch_wins)}. Next = harder set ${(model.ch_set + 1).to_str()}.",
+            message: "${verdict(model)} Score ${model.ch_score.to_str()}, ${model.ch_wins.to_str()} wins, grade ${grade_for(model.ch_wins)}. Next = harder set ${next_set(model.ch_set).to_str()}.",
         }
     } else {
         round = model.ch_round + 1
@@ -912,8 +1003,10 @@ use_hint = |model|
         { ..model, ok: Bool.False, message: "No live round. Type challenge to start, next to advance." }
     } else if model.ch_hint_used {
         { ..model, ok: Bool.False, message: "Warning: hint already used this round - no extra charge." }
+    } else if model.ch_score < hint_cost {
+        { ..model, ok: Bool.False, message: "Warning: hint costs ${hint_cost.to_str()} pts and you have ${model.ch_score.to_str()} - win a round first. No charge, hint not used." }
     } else {
-        score = if model.ch_score > hint_cost { model.ch_score - hint_cost } else { 0 }
+        score = model.ch_score - hint_cost
         {
             ..model,
             workspace_view: Calc,
@@ -946,7 +1039,8 @@ answer_round = |model, words| {
             message: "Correct! +${gained.to_str()} pts (streak bonus ${bonus.to_str()}). Type next.",
         }
     } else if model.ch_tries + 1 >= 3 {
-        score = if model.ch_score > wrong_cost { model.ch_score - wrong_cost } else { 0 }
+        deducted = if model.ch_score > wrong_cost { wrong_cost } else { model.ch_score }
+        score = model.ch_score - deducted
         {
             ..model,
             workspace_view: Calc,
@@ -956,7 +1050,7 @@ answer_round = |model, words| {
             ch_tries: 3,
             ch_phase: RoundLost,
             ok: Bool.True,
-            message: "DANGER: wrong - correct answer was ${decimal1(round_answer(model.ch_set, model.ch_round))}. -${wrong_cost.to_str()} pts, streak lost. Type next.",
+            message: "DANGER: wrong - correct answer was ${decimal1(round_answer(model.ch_set, model.ch_round))}. -${deducted.to_str()} pts, streak lost. Type next.",
         }
     } else {
         tries = model.ch_tries + 1
@@ -972,16 +1066,33 @@ answer_round = |model, words| {
 }
 
 locked_model : Model -> Model
-locked_model = |model| { ..model, ok: Bool.False, message: "DANGER: converter locked during round ${model.ch_round.to_str()} - answer from memory or buy a hint." }
+locked_model = |model|
+    if model.ch_phase == Playing {
+        { ..model, ok: Bool.False, message: "DANGER: converter locked during round ${model.ch_round.to_str()} - answer <size> from memory, hint/clue, restart or reset." }
+    } else {
+        { ..model, ok: Bool.False, message: "DANGER: converter locked until the run finishes - type next, restart or reset." }
+    }
 
+## Every refusal carries a notice: extra words after a verb, a verb in
+## the wrong phase, and any other command while a run is active (the
+## converter, charts, workspace lookups and unknown words alike, so a
+## typo mid-round is told the live verbs instead of a shoe example).
 handle_challenge : Model, List(Str) -> [Handled(Model), NotWorkspace]
 handle_challenge = |model, words| match words {
     ["challenge"] => Handled(start_challenge(model))
-    ["challenge", ..] => Handled({ ..model, ok: Bool.False, message: "Use: challenge | answer <size> | hint | next" })
+    ["challenge", ..] => Handled({ ..model, ok: Bool.False, message: "Use: challenge | answer <size> | hint | next | restart | reset" })
+    ["restart"] => Handled(restart_model(model))
+    ["restart", ..] => Handled({ ..model, ok: Bool.False, message: "Use: restart (replay the current set, setup kept)" })
+    ["reset"] => Handled(reset_model(model))
+    ["reset", ..] => Handled({ ..model, ok: Bool.False, message: "Use: reset (clear the run, setup kept)" })
     ["next"] => Handled(next_round(model))
+    ["next", ..] => Handled({ ..model, ok: Bool.False, message: "Use: next (advance after a verdict, or start the harder set)" })
     ["hint"] => Handled(use_hint(model))
+    ["hint", ..] => Handled({ ..model, ok: Bool.False, message: "Use: hint (formula for the live round, ${hint_cost.to_str()} pts)" })
     ["answer", ..] => Handled(answer_round(model, words))
-    [head, ..] if model.ch_phase == Playing and List.contains(["shoe", "clothing", "chart", "preset", "presets", "history", "pin", "compare", "undo", "redo", "export"], head) => Handled(locked_model(model))
+    ["help", ..] => Handled({ ..model, ok: Bool.False, message: "Use: help" })
+    ["example", ..] => Handled({ ..model, ok: Bool.False, message: "Use: example" })
+    [_, ..] if is_active(model) => Handled(locked_model(model))
     _ => NotWorkspace
 }
 
@@ -1041,6 +1152,12 @@ restore = |text| {
     }
 }
 
+## Best score bankable with a given win count: 100/60/30 base plus
+## the 25-pt streak ladder, wins taken back to back from round 1.
+max_score_for_wins : U64 -> U64
+max_score_for_wins = |wins|
+    if wins == 0 { 0 } else if wins == 1 { 100 } else if wins == 2 { 225 } else if wins == 3 { 375 } else if wins == 4 { 550 } else if wins == 5 { 750 } else { 975 }
+
 restore_challenge : Str -> Model
 restore_challenge = |text| {
     parts = Str.split_on(text, " ~")
@@ -1070,12 +1187,25 @@ restore_challenge = |text| {
         set = if tape == 12 { num_or(Commands.arg(tokens, base_at + 11), 999) } else { 1 }
         words = List.take_first(tokens, base_at)
         base = if List.is_empty(words) { init(0) } else { update(init(0), 1, Str.join_with(words, " ")) }
-        valid = round >= 1 and round <= challenge_rounds and score <= 100000
-            and streak <= challenge_rounds and wins <= challenge_rounds
-            and losses <= challenge_rounds and wins + losses <= challenge_rounds
-            and hints <= challenge_rounds and phase >= 1 and phase <= 4
+        msg = join_tilde(List.drop_first(parts, 1))
+        completed = if wins <= challenge_rounds and losses <= challenge_rounds { wins + losses } else { 999 }
+        hint_cap = if hint_used == 1 { round } else if phase == 1 { completed } else if completed == 0 { 0 } else { completed - 1 }
+        ## Forgery is bounded to states the game can actually reach:
+        ## completed rounds must match round/phase, tries must match
+        ## the verdict, the streak cannot exceed wins, hints cannot
+        ## exceed rounds that could have bought one, and the score
+        ## cannot exceed the best bankable for the win count (975).
+        phase_consistent = (phase == 1 and completed + 1 == round and tries <= 2)
+            or (phase == 2 and completed == round and tries <= 2 and wins >= 1)
+            or (phase == 3 and completed == round and tries == 3 and losses >= 1 and streak == 0)
+            or (phase == 4 and round == challenge_rounds and completed == challenge_rounds)
+        valid = round >= 1 and round <= challenge_rounds and score <= max_score_for_wins(wins)
+            and streak <= wins and wins <= challenge_rounds
+            and losses <= challenge_rounds and completed <= challenge_rounds
+            and hints <= hint_cap and phase >= 1 and phase <= 4 and phase_consistent
             and hint_used <= 1 and ok_flag <= 1 and tries <= 3
             and set >= 1 and set <= 999 and base.ok
+            and List.len(Str.to_utf8(msg)) <= 800 and !Str.contains(msg, "\n")
             and (List.is_empty(words) or base.words == words)
         if !valid {
             init(0)
@@ -1094,7 +1224,7 @@ restore_challenge = |text| {
                 ch_set: set,
                 ch_phase: phase_of(phase),
                 ok: ok_flag == 1,
-                message: join_tilde(List.drop_first(parts, 1)),
+                message: msg,
             }
         }
     }
@@ -1248,20 +1378,23 @@ expect {
     and m.ch_round == 1
     and m.ch_set == 1
     and m.ch_phase == Playing
-    and Str.contains(view(m), "[Challenge] [Hint] [Next] [Help] [Reset]")
-    and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
+    and Str.contains(view(m), "Buttons: [Restart] [Help] [Reset]")
+    and Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help] [Reset]")
     and Str.contains(view(m), "US men's 9")
     and Str.contains(view(m), "Score 0")
-    and Str.contains(view(init(0)), "Goal: WIN 4+ of 6")
+    and Str.contains(view(init(0)), "GOAL: WIN 4+ of 6")
+    and Str.contains(view(init(0)), "DANGER:")
     and !locked.ok
     and Str.contains(locked.message, "DANGER")
     and !chart_locked.ok
     and lines(m) == []
     and update(init(0), 1, "SHOE MEN 9").ok
     and update(init(0), 1, "Clothing M").ok
-    and !update(init(0), 1, "clothing m").ok
+    and snapshot(update(init(0), 1, "clothing m")) == "clothing M"
+    and update(init(0), 1, "clothing xl").ok
     and Str.contains(update(m, 1, "[Help]").message, "Challenge arcade")
-    and update(m, 1, "[Reset]") == init(0)
+    and update(m, 1, "[Reset]").ch_phase == Idle
+    and Str.contains(update(m, 1, "[Reset]").message, "setup kept")
 }
 
 ## Challenge: a correct first try pays 100 plus the streak bonus; next
@@ -1415,4 +1548,125 @@ expect {
     and !update(init(0), 1, "hint").ok
     and is_escape_free_ascii_78(stdio_view(m))
     and is_escape_free_ascii_78(stdio_view(init(0)))
+}
+
+## Second pass, win to completion: a conversion done before starting
+## (and its preset) never leaks into the active view, the hint is
+## refused free at score 0, challenge/next cannot abandon or skip a
+## live round, the converter stays locked between rounds, buttons are
+## state-aware, aliases (play/guess/continue/clue) canonicalise, and
+## reset/restart keep the calculator + workspace setup. Exact answers
+## 42.5, 6, 48, 28.5, 40.5, 10.5 score 975, grade S, YOU WIN.
+expect {
+    setup = update(update(init(0), 1, "shoe men 9"), 1, "preset save daily")
+    m1 = update(setup, 1, "play")
+    hint0 = update(m1, 1, "[Hint]")
+    abandon = update(m1, 1, "challenge")
+    w1 = update(m1, 1, "guess 42.5")
+    between = update(w1, 1, "shoe women 8")
+    between_chart = update(w1, 1, "preset defaults")
+    reset_branch = update(w1, 1, "[Reset]")
+    restart_branch = update(w1, 1, "[Restart]")
+    m2 = update(w1, 1, "continue")
+    clue_branch = update(m2, 1, "clue")
+    m3 = update(update(m2, 1, "guess 6"), 1, "continue")
+    m4 = update(update(m3, 1, "guess 48"), 1, "continue")
+    m5 = update(update(m4, 1, "guess 28.5"), 1, "continue")
+    m6 = update(update(m5, 1, "guess 40.5"), 1, "continue")
+    m7 = update(update(m6, 1, "guess 10.5"), 1, "continue")
+    m1.ch_phase == Playing
+    and !Str.contains(view(m1), "EU 42.5")
+    and Str.contains(view(m1), "Buttons: [Restart] [Help] [Reset]")
+    and !hint0.ok
+    and hint0.ch_score == 0
+    and !hint0.ch_hint_used
+    and hint0.ch_hints == 0
+    and Str.contains(hint0.message, "No charge")
+    and !abandon.ok
+    and abandon.ch_round == 1
+    and w1.ch_score == 100
+    and Str.contains(view(w1), "Buttons: [Next] [Restart] [Help] [Reset]")
+    and !Str.contains(view(w1), "EU 42.5")
+    and !between.ok
+    and Str.contains(between.message, "DANGER")
+    and !between_chart.ok
+    and reset_branch.ch_phase == Idle
+    and reset_branch.words == ["shoe", "men", "9"]
+    and Str.contains(Str.join_with(lines(update(reset_branch, 1, "presets")), "\n"), "daily")
+    and Str.contains(view(reset_branch), "EU 42.5")
+    and restart_branch.ch_round == 1
+    and restart_branch.ch_score == 0
+    and restart_branch.words == ["shoe", "men", "9"]
+    and Str.contains(view(m2), "Buttons: [Hint] [Restart] [Help] [Reset]")
+    and clue_branch.ch_score == 70
+    and m7.ch_phase == Finished
+    and m7.ch_wins == 6
+    and m7.ch_score == 975
+    and Str.contains(view(m7), "YOU WIN!")
+    and Str.contains(view(m7), "grade S")
+    and Str.contains(view(m7), "Buttons: [Next] [Challenge] [Restart] [Help] [Reset]")
+    and restore(snapshot(m7)).ch_score == 975
+    and restore(snapshot(m7)).ch_phase == Finished
+    and restore(snapshot(m7)).words == ["shoe", "men", "9"]
+}
+
+## Second pass, lose to completion: three wrong guesses every round
+## (aliases included) grade D, YOU LOSE, score 0; the pre-start
+## conversion never leaks, next then escalates to the harder set 2,
+## and reset/restart from there keep the setup.
+expect {
+    setup = update(init(0), 1, "shoe women 8")
+    m1 = update(setup, 1, "start")
+    w1 = update(m1, 1, "guess 1")
+    abandon = update(w1, 1, "challenge")
+    m2 = update(update(update(w1, 1, "guess 1"), 1, "guess 1"), 1, "continue")
+    m3 = update(update(update(update(m2, 1, "guess 1"), 1, "guess 1"), 1, "guess 1"), 1, "continue")
+    m4 = update(update(update(update(m3, 1, "guess 1"), 1, "guess 1"), 1, "guess 1"), 1, "continue")
+    m5 = update(update(update(update(m4, 1, "guess 1"), 1, "guess 1"), 1, "guess 1"), 1, "continue")
+    m6 = update(update(update(update(m5, 1, "guess 1"), 1, "guess 1"), 1, "guess 1"), 1, "continue")
+    m7 = update(update(update(update(m6, 1, "guess 1"), 1, "guess 1"), 1, "guess 1"), 1, "continue")
+    harder = update(m7, 1, "next")
+    reset_branch = update(harder, 1, "reset")
+    restart_branch = update(harder, 1, "restart")
+    !Str.contains(view(m1), "EU 39.0")
+    and !Str.contains(view(m1), "UK 6.0")
+    and !abandon.ok
+    and abandon.ch_tries == 1
+    and m7.ch_phase == Finished
+    and m7.ch_losses == 6
+    and m7.ch_wins == 0
+    and m7.ch_score == 0
+    and Str.contains(view(m7), "YOU LOSE")
+    and Str.contains(view(m7), "grade D")
+    and harder.ch_set == 2
+    and harder.ch_round == 1
+    and harder.ch_score == 0
+    and Str.contains(view(harder), "US men's 11.5")
+    and !Str.contains(view(harder), "EU 39.0")
+    and reset_branch.ch_phase == Idle
+    and reset_branch.words == ["shoe", "women", "8"]
+    and restart_branch.ch_set == 2
+    and restart_branch.ch_round == 1
+    and restart_branch.words == ["shoe", "women", "8"]
+}
+
+## Second pass: extra words after any verb are refused with a notice
+## (never a silent or misleading fall-through), and forged snapshots
+## outside the reachable state space restore to init - inflated
+## score, wins ahead of the round, a finish that never played, a
+## lost round without three tries, and a newline-smuggled message.
+expect {
+    !update(init(0), 1, "next please").ok
+    and !update(init(0), 1, "hint please").ok
+    and !update(init(0), 1, "restart please").ok
+    and !update(init(0), 1, "reset please").ok
+    and !update(init(0), 1, "help please").ok
+    and !update(init(0), 1, "example please").ok
+    and !update(update(init(0), 1, "challenge"), 1, "answr 42.5").ok
+    and restore("#ch 6 100000 6 6 0 0 4 0 1 0 1 ~fake") == init(0)
+    and restore("#ch 1 975 6 6 0 0 1 0 1 0 1 ~fake") == init(0)
+    and restore("#ch 1 975 6 6 0 0 4 0 1 0 1 ~fake") == init(0)
+    and restore("#ch 2 0 0 0 1 0 3 0 1 1 1 ~fake") == init(0)
+    and restore("#ch 1 0 0 0 0 0 1 0 1 0 1 ~a\nb") == init(0)
+    and restore("#ch 6 975 6 6 0 0 4 0 1 0 1 ~real shape").ch_phase == Finished
 }
