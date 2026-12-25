@@ -435,7 +435,10 @@ export function rally(api,watch=false,deal) {
     }
     mode='done'
     paused=false
+    stopPointer()
     clearSteer()
+    keys.clear()
+    input={}
     p.view=''
     dirty=true
     update()
@@ -468,6 +471,7 @@ export function rally(api,watch=false,deal) {
       run=sdk.createRun(rallyGame,{seed,settings:{hz:60,duration,mode:!shared&&deal?'deal-'+deal:mode},online:api.online})
     }
     s=run.state
+    stopPointer()
     keys.clear()
     clearSteer()
     input={}
@@ -636,9 +640,9 @@ export function rally(api,watch=false,deal) {
   }
   let activePointer=null
   function steer(e) {
-    if (!playing() || !e.isPrimary) return
+    if (closed || !playing() || paused || !e.isPrimary) return
     const rect=canvas.getBoundingClientRect()
-    if (!rect.width) return
+    if (!rect.width || !Number.isFinite(e.clientX) || !Number.isFinite(rect.left) || !Number.isFinite(rect.width)) return
     input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
   }
   function stopPointer(e) {
@@ -650,7 +654,7 @@ export function rally(api,watch=false,deal) {
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
-    if (!playing() || !e.isPrimary || e.button!==0) return
+    if (closed || !playing() || paused || !e.isPrimary || e.button!==0) return
     stopPointer()
     activePointer=e.pointerId
     window.addEventListener('pointerup',stopPointer)
@@ -667,14 +671,20 @@ export function rally(api,watch=false,deal) {
   canvas.onpointerup=stopPointer
   canvas.onpointercancel=stopPointer
   const key=e=>{
-    if (!playing()||e.ctrlKey||e.metaKey||e.altKey||!['ArrowLeft','ArrowRight','KeyA','KeyD','Space'].includes(e.code)) return
+    if (closed || !playing()||e.ctrlKey||e.metaKey||e.altKey||!['ArrowLeft','ArrowRight','KeyA','KeyD','Space'].includes(e.code)) return
     if (e.code==='Space' && e.target!==canvas) return
-    e.preventDefault()
-    e.stopPropagation()
     if (e.code==='Space') {
+      e.preventDefault()
+      e.stopPropagation()
       if (e.type==='keydown'&&!e.repeat) setPaused(!paused)
       return
     }
+    if (paused) {
+      if (e.type==='keyup') keys.delete(e.code)
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
     if (e.type==='keydown') keys.add(e.code)
     else keys.delete(e.code)
     syncSteer()

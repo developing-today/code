@@ -512,4 +512,56 @@ test('oracle: window blur, pagehide, and document visibilitychange(hidden) end a
   dispatchWin('pointerup', { isPrimary: true, pointerId: 63 });
 });
 
+test('oracle: Ctrl+Z (restore) and Clear (edit) mid-drag abort active drag, remove window fallbacks, and prevent subsequent pointermove corruption', async () => {
+  const draw = getEl('draw');
+  const clearBtn = getEl('clear');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+  draw.hasPointerCapture = () => false;
+
+  // Start from a clean canvas state
+  await clearBtn.onclick();
+  const blankSnapshot = new Uint8ClampedArray(draw._getLastImageData().data);
+
+  // 1. Ctrl+Z (undo / restore) mid-drag aborts drag, removes window fallbacks, and blocks subsequent pointermove
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 70, clientX: 5, clientY: 5, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'pointerdown attaches pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1, 'pointerdown attaches pointercancel fallback');
+
+  assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'Ctrl+Z mid-drag must remove window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'Ctrl+Z mid-drag must remove window pointercancel fallback');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), blankSnapshot, 'Ctrl+Z mid-drag must restore pre-stroke pixels');
+
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 70, clientX: 60, clientY: 60 });
+  assert.equal(draw._getPutCount(), 0, 'subsequent pointermove after mid-drag Ctrl+Z must not paint onto restored canvas');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), blankSnapshot, 'restored canvas pixels must remain uncorrupted');
+
+  // 2. Clear (edit) mid-drag aborts drag, removes window fallbacks, and blocks subsequent pointermove
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 71, clientX: 15, clientY: 15, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+
+  await clearBtn.onclick();
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'Clear (edit) mid-drag must remove window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'Clear (edit) mid-drag must remove window pointercancel fallback');
+  const clearedSnapshot = new Uint8ClampedArray(draw._getLastImageData().data);
+
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 71, clientX: 80, clientY: 80 });
+  assert.equal(draw._getPutCount(), 0, 'subsequent pointermove after mid-drag Clear must not paint onto cleared canvas');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), clearedSnapshot);
+
+  // 3. New stroke right after works cleanly
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 72, clientX: 25, clientY: 25, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'new stroke after mid-drag abort must paint normally');
+  dispatchWin('pointerup', { isPrimary: true, pointerId: 72 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0);
+});
+
 

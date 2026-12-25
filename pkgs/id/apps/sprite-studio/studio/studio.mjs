@@ -438,7 +438,7 @@ function checkpoint(){
 }
 function restore(from,to){
   if(!from.length)return;
-  stop();to.push(snapshot());({sprite,sources,frame}=from.pop());invalidate();refresh();say('Edit restored');
+  abortDrag();stop();to.push(snapshot());({sprite,sources,frame}=from.pop());invalidate();refresh();say('Edit restored');
 }
 function updatePixelCursor(){
   if(!sprite)return;
@@ -500,7 +500,7 @@ on('play',()=>{
   $('play').textContent='Ⅱ Pause';view();
 });
 function edit(fn){
-  stop();checkpoint();fn();refresh();say('Editing');
+  abortDrag();stop();checkpoint();fn();refresh();say('Editing');
 }
 function insert(blank){
   if(sprite.frames.length>=120 || sprite.width*sprite.height*(sprite.frames.length+1)>600000)

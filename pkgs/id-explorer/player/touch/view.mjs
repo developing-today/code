@@ -140,11 +140,13 @@ const picture = text => String(text).replace(/([⚔🛡🕳🏙🛥🏚⛴❤☄
 const shown = (ch, look) => look?.[ch] ?? ink[ch] ?? (/[a-z]/.test(ch) ? { icon: ch, color: "#ff9d8a" } : { icon: ch, color: "#d8ecff" });
 
 /** The square under a point on a tile board. */
-export function tileAt({ rows }, box, x, y) {
+export function tileAt(board, box, x, y) {
+  const rows = board?.rows;
   if (!Array.isArray(rows) || !rows.length) return null;
-  const width = Math.max(1, ...rows.map(row => row.length));
-  const column = Math.floor((x - box.left) / box.width * width), line = Math.floor((y - box.top) / box.height * rows.length);
-  return column >= 0 && line >= 0 && column < width && line < rows.length ? [column, line] : null;
+  const safeRows = Array.from(rows, row => (typeof row === "string" ? row : ""));
+  const width = Math.max(1, ...safeRows.map(row => row.length));
+  const column = Math.floor((x - box.left) / box.width * width), line = Math.floor((y - box.top) / box.height * safeRows.length);
+  return column >= 0 && line >= 0 && column < width && line < safeRows.length ? [column, line] : null;
 }
 
 const PURE_FILL_TILE_GAMES = new Set(["tangram", "orb-merge", "falling-sand-lab", "wireworld-lab"]);
@@ -154,9 +156,10 @@ const CUSTOM_FILL_WALL_GAMES = new Set([
 ]);
 
 function drawTiles(canvas, tiles, id = "") {
-  const { rows, look, marks = [], aspect = 1 } = tiles;
+  const { rows, look, marks = [], aspect = 1 } = tiles ?? {};
   if (!Array.isArray(rows) || !rows.length) return;
-  const width = Math.max(1, ...rows.map(row => row.length)), height = rows.length;
+  const safeRows = Array.from(rows, row => (typeof row === "string" ? row : ""));
+  const width = Math.max(1, ...safeRows.map(row => row.length)), height = safeRows.length;
   canvas.style.setProperty("--ratio", String(width * aspect / height));
   const scale = Math.min(3, globalThis.devicePixelRatio || 1);
   const box = canvas.clientWidth || 360;
@@ -168,7 +171,7 @@ function drawTiles(canvas, tiles, id = "") {
   c.textAlign = "center";
   c.textBaseline = "middle";
   const small = w / scale < 11, gap = small ? 0 : Math.max(1, Math.round(w * 0.05));
-  const gameType = tiles.gameType ?? resolveCliGameType(id, rows);
+  const gameType = tiles.gameType ?? resolveCliGameType(id, safeRows);
   const pureFillGame = PURE_FILL_TILE_GAMES.has(id);
   const customFillWall = CUSTOM_FILL_WALL_GAMES.has(id);
   const preserveDigits = id === "vector-tank" || id === "orb-merge" || id === "tangram";
@@ -176,7 +179,7 @@ function drawTiles(canvas, tiles, id = "") {
   const cellH = Math.max(1, h - 2 * gap);
   const spritePad = small ? 0 : Math.max(1, Math.round(Math.min(w, h) * 0.08));
 
-  rows.forEach((row, y) => [...row.padEnd(width)].forEach((ch, x) => {
+  safeRows.forEach((row, y) => [...row.padEnd(width)].forEach((ch, x) => {
     const entry = shown(ch, look);
     const { icon, fill = "#14233a", color = "#d8ecff" } = entry;
     c.fillStyle = fill;
@@ -257,7 +260,7 @@ export function createTouch(id, { send, active = () => true }) {
   root.className = "touch-puzzle touch-screen";
   root.dataset.puzzle = id;
   const state = {};
-  let screen = null, last = null, held = null, painted = "", looping = null, checking = null, refused = false;
+  let screen = null, last = null, held = null, holdEpoch = 0, painted = "", looping = null, checking = null, refused = false;
   let padStyle = getPadStyle();
   const sticks = new Map();
 
@@ -356,6 +359,7 @@ export function createTouch(id, { send, active = () => true }) {
   function act(item) {
     if (!item || item.off || item.do === undefined) return;
     if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__togglePadStyle) {
+      release();
       for (const entry of [...sticks.values()]) entry.ctrl.reset();
       padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
       redraw();
@@ -383,25 +387,29 @@ export function createTouch(id, { send, active = () => true }) {
       stopLoop();
       looping = { command: item.do, timer: setInterval(() => {
         if (!root.isConnected) return stopLoop();
-        if (active() && !document.hidden) send([item.do]);
+        if (isActive() && (typeof document === "undefined" || !document.hidden)) send([item.do]);
       }, item.loop) };
     }
     redraw();
   }
-  function release() { clearTimeout(held?.timer); clearInterval(held?.timer); held = null; }
+  function release() { holdEpoch++; clearTimeout(held?.timer); clearInterval(held?.timer); held = null; }
   const itemOf = event => { const node = event.target.closest?.("button"); return node && root.contains(node) ? live.get(node) : null; };
 
   root.addEventListener("pointerdown", event => {
     const item = itemOf(event);
-    if (!item?.repeat || event.button > 0) return;
+    if (!item?.repeat || item.off || event.button > 0) return;
     release();
+    const epoch = holdEpoch;
     act(item);
     const node = event.target.closest("button");
+    if (epoch !== holdEpoch || !node?.isConnected) return;
     held = { swallow: true, timer: setTimeout(() => {
+      if (epoch !== holdEpoch || !held) return;
       held.timer = setInterval(() => {
+        if (epoch !== holdEpoch || !held) return;
         const now = live.get(node);
         if (!node.isConnected || !now?.repeat || now.off) release();
-        else if (active() && (typeof document === "undefined" || !document.hidden)) act(now);
+        else if (isActive() && (typeof document === "undefined" || !document.hidden)) act(now);
       }, item.repeat);
     }, 260) };
   });
@@ -469,7 +477,7 @@ export function createTouch(id, { send, active = () => true }) {
     else delete root.dataset.padStyle;
     patch(root, [
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
-      ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", board.rows?.length && board.rows[0]?.length && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
+      ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", Array.isArray(board.rows) && board.rows.length && typeof board.rows[0] === "string" && board.rows[0].length && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
         part: `board${i}`, attributes: { role: "img", "aria-label": "Game board. Choose Text in Options to read it." },
         ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board, id); else drawLoop(canvas, board); },
       })),

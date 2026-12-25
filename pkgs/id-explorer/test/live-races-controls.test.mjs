@@ -262,4 +262,33 @@ test("oracle: live/races/race.mjs cleans up uncaptured pointers on window pointe
   win.dispatchEvent({ type: "pointerup", pointerId: 106 });
   stepFrame();
   assert.equal(dialog.open, false);
+
+  // 6. Secondary (button: 2) and middle (button: 1) mouse buttons must NOT engage brake/left/right/action/canvas
+  for (const btn of [brakeBtn, leftBtn, rightBtn, actionBtn]) {
+    btn.onpointerdown({ button: 2, pointerId: 201, clientX: 50, clientY: 50, preventDefault() {} });
+    btn.onpointerdown({ button: 1, pointerId: 202, clientX: 50, clientY: 50, preventDefault() {} });
+  }
+  canvas.onpointerdown({ button: 2, pointerId: 203, clientX: 100, clientY: 100, preventDefault() {} });
+  canvas.onpointerdown({ button: 1, pointerId: 204, clientX: 100, clientY: 100, preventDefault() {} });
+  stepFrame();
+  for (const btn of [brakeBtn, leftBtn, rightBtn, actionBtn]) {
+    assert.equal(btn.classList.contains("down"), false, `non-primary click must not engage #${btn.id}`);
+  }
+
+  // 7. Non-finite clientX on canvas pointerdown or pointermove must never corrupt race physics with NaN
+  const speedEl = elements.get("#speed");
+  const progressEl = elements.get("#progress");
+  canvas.onpointerdown({ button: 0, pointerId: 205, clientX: Number.NaN, clientY: 100, preventDefault() {} });
+  canvas.onpointermove({ pointerId: 205, clientX: Number.POSITIVE_INFINITY, clientY: 100 });
+  stepFrame();
+  assert.ok(!speedEl.textContent.includes("NaN"), `non-finite pointerdown clientX must not produce NaN speed (got ${speedEl.textContent})`);
+  assert.ok(!progressEl.textContent.includes("NaN"), `non-finite pointerdown clientX must not produce NaN progress (got ${progressEl.textContent})`);
+  win.dispatchEvent({ type: "pointerup", pointerId: 205 });
+
+  canvas.onpointerdown({ button: 0, pointerId: 206, clientX: 100, clientY: 100, preventDefault() {} });
+  canvas.onpointermove({ pointerId: 206, clientX: Number.NaN, clientY: 100 });
+  stepFrame();
+  assert.ok(!speedEl.textContent.includes("NaN"), `non-finite pointermove clientX must not produce NaN speed (got ${speedEl.textContent})`);
+  assert.ok(!progressEl.textContent.includes("NaN"), `non-finite pointermove clientX must not produce NaN progress (got ${progressEl.textContent})`);
+  win.dispatchEvent({ type: "pointerup", pointerId: 206 });
 });

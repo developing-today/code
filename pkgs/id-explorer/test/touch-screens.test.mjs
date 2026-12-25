@@ -680,6 +680,177 @@ test("oracle: touch.stop() invalidates painted so re-painting identical state re
     assert.equal(intervals.size, 0);
     surface.remove();
   }
+
+  // 4. Sparse arrays, null/non-string row entries, and null board in tileAt/drawTiles never throw or produce NaN
+  {
+    const squareBox = { left: 0, top: 0, width: 100, height: 100 };
+    assert.equal(tileAt(null, squareBox, 25, 75), null);
+    assert.equal(tileAt(undefined, squareBox, 25, 75), null);
+    assert.deepEqual(tileAt({ rows: [, "##"] }, squareBox, 25, 75), [0, 1]);
+    assert.deepEqual(tileAt({ rows: [null, "##"] }, squareBox, 25, 75), [0, 1]);
+    assert.deepEqual(tileAt({ rows: [123, undefined, "##"] }, squareBox, 75, 80), [1, 2]);
+
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("horde-survival", { send() {}, active: () => true });
+    const baseRecords = {
+      phase: "in_progress", beat: 1, level: 1, kills: 0, hp: 10, max_hp: 10,
+      xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+    };
+    for (const board of [[, "@#"], [null, "@#"], [42, undefined, "@#"]]) {
+      assert.doesNotThrow(() => touch.paint(surface, { ...baseRecords, board }, ""));
+      const canvas = surface.querySelectorAll("canvas")[0];
+      assert.ok(canvas && Number.isFinite(canvas.width) && canvas.width > 0 && Number.isFinite(canvas.height) && canvas.height > 0);
+    }
+    touch.stop();
+    surface.remove();
+  }
+
+  // 5. Re-entrant touch.stop() inside send() during pointerdown must NOT arm a leaked repeat timer
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    let touch;
+    touch = createTouch("horde-survival", {
+      send: c => {
+        sent.push(c);
+        touch.stop();
+      },
+      active: () => true,
+    });
+    const records = {
+      phase: "in_progress", beat: 1, level: 1, kills: 0, board: ["@."], hp: 10, max_hp: 10,
+      xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+    };
+    touch.paint(surface, records, "");
+    const root = surface.childNodes[0];
+    const upBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Up" || b.textContent.includes("↑"));
+    assert.ok(upBtn);
+
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: upBtn }));
+    assert.equal(sent.length, 1);
+    for (const fn of [...timeouts.values()]) fn();
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(intervals.size, 0, "re-entrant stop() during pointerdown must not arm held repeat interval");
+    assert.equal(sent.length, 1, "stopped touch screen must not emit repeated commands");
+    surface.remove();
+  }
+
+  // 6. Toggling padStyle (dpad -> stick) via keyboard click mid-hold immediately cancels active D-pad repeat
+  {
+    setPadStyle("dpad");
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("horde-survival", { send: c => sent.push(c), active: () => true });
+    const records = {
+      phase: "in_progress", beat: 1, level: 1, kills: 0, board: ["@."], hp: 10, max_hp: 10,
+      xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+    };
+    touch.paint(surface, records, "");
+    const root = surface.childNodes[0];
+    assert.equal(root.dataset.padStyle, "dpad");
+    const upBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Up" || b.textContent.includes("↑"));
+    const toggleBtn = surface.querySelectorAll(".touch-pad-toggle")[0];
+    assert.ok(upBtn && toggleBtn);
+
+    timeouts.clear();
+    intervals.clear();
+    doc.hidden = false;
+    root.dispatchEvent(ptr("pointerdown", { target: upBtn }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1);
+    assert.equal(sent.length, 1);
+
+    // Switch dpad -> stick via keyboard click (detail: 0) while D-pad repeat interval is active
+    root.dispatchEvent({ type: "click", detail: 0, target: toggleBtn });
+    assert.equal(root.dataset.padStyle, "stick");
+    assert.equal(intervals.size, 0, "switching dpad -> stick must immediately cancel active D-pad hold interval");
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(sent.length, 1, "hidden D-pad must not emit repeats after switching to stick mode");
+    touch.stop();
+    surface.remove();
+  }
+
+  // 7. pointerdown on a disabled (item.off) repeat button must not arm repeat timers
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("orb-merge", { send: c => sent.push(c), active: () => true });
+    const overRecords = { phase: "lost", over: true, score: 10, target_tier: 5, next: [1, 2] };
+    const text = "|" + ".".repeat(40) + "|";
+    touch.paint(surface, overRecords, text);
+    const root = surface.childNodes[0];
+    const leftBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Left");
+    assert.ok(leftBtn && leftBtn.getAttribute("aria-disabled") === "true");
+
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn }));
+    assert.equal(sent.length, 0, "disabled repeat button must not send commands");
+    assert.equal(timeouts.size, 0, "disabled repeat button must not arm repeat timeout");
+    assert.equal(intervals.size, 0);
+    touch.stop();
+    surface.remove();
+  }
+
+  // 8. Throwing active() inside D-pad repeat interval and toggleLoop interval is safely caught via isActive()
+  {
+    let boom = false;
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("horde-survival", {
+      send: c => sent.push(c),
+      active: () => { if (boom) throw new Error("active-boom"); return true; },
+    });
+    const records = {
+      phase: "in_progress", beat: 1, level: 1, kills: 0, board: ["@."], hp: 10, max_hp: 10,
+      xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+    };
+    touch.paint(surface, records, "");
+    const root = surface.childNodes[0];
+    const upBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Up" || b.textContent.includes("↑"));
+    timeouts.clear();
+    intervals.clear();
+    root.dispatchEvent(ptr("pointerdown", { target: upBtn }));
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    boom = true;
+    assert.doesNotThrow(() => {
+      for (const fn of [...intervals.values()]) fn();
+    }, "throwing active() must be caught inside D-pad repeat interval");
+    assert.equal(sent.length, 1);
+    touch.stop();
+    surface.remove();
+
+    // Also test toggleLoop interval (sand-factory Run button) with throwing active()
+    const loopSent = [];
+    const loopSurface = doc.createElement("div");
+    body.append(loopSurface);
+    const loopTouch = createTouch("sand-factory", {
+      send: c => loopSent.push(c),
+      active: () => { throw new Error("loop-active-boom"); },
+    });
+    loopTouch.paint(loopSurface, { mode: "sandbox", tick: 0, budget_left: 50 }, "#" + ".".repeat(22) + "#");
+    const loopRoot = loopSurface.childNodes[0];
+    const runBtn = loopSurface.querySelectorAll("button").find(b => b.textContent === "Run" || b.childNodes.some(c => c.textContent === "Run"));
+    assert.ok(runBtn, "sand-factory Run loop button exists");
+    intervals.clear();
+    loopRoot.dispatchEvent({ type: "click", detail: 1, target: runBtn });
+    assert.equal(intervals.size, 1);
+    assert.doesNotThrow(() => {
+      for (const fn of [...intervals.values()]) fn();
+    }, "throwing active() must be caught inside toggleLoop interval");
+    assert.equal(loopSent.length, 0);
+    loopTouch.stop();
+    loopSurface.remove();
+  }
 });
 
 

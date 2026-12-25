@@ -53,3 +53,34 @@ test("the staging check notices a module the script forgets to copy", () => {
   try { assert.deepEqual(missing(staged), ["player/player.mjs -> player/default-controls.mjs"]); }
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
+
+test("oracle: test/midway-browser.sh stages all static imports of player/player.mjs plus community/audio.css and community/people.mjs", () => {
+  const midwayScript = readFileSync(join(root, "test/midway-browser.sh"), "utf8");
+  const dir = mkdtempSync(join(tmpdir(), "staged-midway-"));
+  try {
+    const copies = midwayScript.split("\n").map(line => line.trim()).filter(line =>
+      /^(?:mkdir -p "\$dest\/|cp -r community\/|cp (?:community|tables|starter|player)\/|cp "\$web\/web\/")/.test(line));
+    execFileSync("bash", ["-euo", "pipefail", "-c",
+      'dest="$1"; web=../id/examples/roc-web-wasm; mkdir -p "$dest"\n' + copies.join("\n"),
+      "stage-midway", dir], { cwd: root });
+
+    const out = [];
+    const walk = folder => readdirSync(folder, { withFileTypes: true }).flatMap(entry =>
+      entry.isDirectory() ? walk(join(folder, entry.name)) : [join(folder, entry.name)]);
+    for (const file of walk(join(dir, "player")).filter(name => name.endsWith(".mjs"))) {
+      const text = readFileSync(file, "utf8");
+      for (const [, spec] of text.matchAll(/^\s*(?:import|export)\b(?!\s*\()[^;'"()]*?(?:\bfrom\s*)?["'](\.{1,2}\/[^"'?]+)(?:\?[^"']*)?["']/gm)) {
+        const target = relative(dir, resolve(dirname(file), spec));
+        if (!target.startsWith("player/") && !target.startsWith("community/")) continue;
+        if (!existsSync(join(dir, target))) out.push(relative(dir, file) + " -> " + target);
+      }
+    }
+    assert.deepEqual([...new Set(out)].sort(), [], "midway-browser.sh must stage every static import reachable from player/");
+    assert.equal(existsSync(join(dir, "community/audio.css")), true, "midway-browser.sh must stage community/audio.css for midway-release.mjs");
+    assert.equal(existsSync(join(dir, "community/audio.mjs")), true, "midway-browser.sh must stage community/audio.mjs");
+    assert.equal(existsSync(join(dir, "community/people.mjs")), true, "midway-browser.sh must stage community/people.mjs");
+    assert.equal(existsSync(join(dir, "player/club/competition.mjs")), true, "midway-browser.sh must stage player/club/competition.mjs");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

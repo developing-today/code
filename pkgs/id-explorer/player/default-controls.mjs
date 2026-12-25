@@ -230,10 +230,13 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
 export function composeDeckCancelHold(cancelDeckHold, virtualStick = null, arcadeControls = null) {
   const cancel = () => {
     try { arcadeControls?.cancel?.(); } catch {}
-    try { cancelDeckHold?.(); } finally { virtualStick?.reset?.(); }
+    try { cancelDeckHold?.(); } catch {}
+    try { virtualStick?.reset?.(); } catch {}
   };
   cancel.destroy = () => {
-    try { cancelDeckHold?.destroy?.(); } finally { virtualStick?.destroy?.(); }
+    try { arcadeControls?.destroy?.(); } catch {}
+    try { cancelDeckHold?.destroy?.(); } catch {}
+    try { virtualStick?.destroy?.(); } catch {}
   };
   return cancel;
 }
