@@ -1,0 +1,1001 @@
+// Clean-room bounded MicroW8 adapter (Contract #3, Epic #31813, #31700).
+//
+// Implements the public MicroW8 specification (https://exoticorn.github.io/microw8/docs/) with:
+// - Raw .wasm and .uw8 container validation with strict anti-decompression-bomb guards
+//   checked BEFORE any decoding or allocation (<= 256 KiB uncompressed, <= 16:1 ratio)
+// - Pure-JS pre-compile W3C WASM binary validator (allowlisted env imports only,
+//   no start section, no duplicate memory, <= 4 pages / 256 KiB linear memory)
+// - Defense-in-depth WebAssembly.Module.imports() check
+// - 320x240 8bpp indexed framebuffer @ 0x00078, 256-color RGBA palette @ 0x13000
+// - Deterministic TIME_MS @ 0x40, BUTTONS @ 0x44, MOUSE_X/Y @ 0x48/0x4a
+// - Safe allowlisted env math/graphics helpers only (zero fs/net/eval/console/clock escapes)
+
+import { sha256Hex } from "../sha256.mjs";
+import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
+import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+
+export const MW8_WIDTH = 320;
+export const MW8_HEIGHT = 240;
+export const MW8_PAGE_BYTES = 65536;
+export const MW8_MAX_PAGES = 4;
+export const MW8_MAX_MEMORY_BYTES = MW8_PAGE_BYTES * MW8_MAX_PAGES; // 262144
+export const MW8_MAX_ROM_BYTES = 262_144;
+export const MW8_MAX_COMPRESSION_RATIO = 16;
+
+export const MW8_TIME_MS_ADDR = 0x00040;
+export const MW8_BUTTONS_ADDR = 0x00044;
+export const MW8_MOUSE_X_ADDR = 0x00048;
+export const MW8_MOUSE_Y_ADDR = 0x0004a;
+export const MW8_MOUSE_BUTTONS_ADDR = 0x0004c;
+export const MW8_FB_ADDR = 0x00078;
+export const MW8_FB_BYTES = MW8_WIDTH * MW8_HEIGHT; // 76800
+export const MW8_PALETTE_ADDR = 0x13000;
+export const MW8_PALETTE_BYTES = 256 * 4; // 1024
+const BUDGET_MS = 1000 / 60;
+
+export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
+  systemId: "microw8",
+  profileId: "microw8-v1",
+  displayName: "MicroW8",
+  runtimeId: "microw8",
+  declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
+  adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
+  status: "active",
+  extensions: [".wasm", ".uw8"],
+  limits: {
+    maxRomBytes: MW8_MAX_ROM_BYTES,
+    maxMemoryBytes: MW8_MAX_MEMORY_BYTES,
+    maxFuelPerFrame: 1_000_000,
+    targetHz: 60,
+    width: MW8_WIDTH,
+    height: MW8_HEIGHT,
+  },
+  capabilities: {
+    display: "framebuffer",
+    displayFormat: "8bpp-256color",
+    input: ["gamepad-8", "mouse"],
+    stepMode: "frame",
+    audio: "none",
+    save: true,
+    resetSameRom: true,
+  },
+  license: {
+    spdx: "MIT",
+    upstreamUrl: "https://exoticorn.github.io/microw8/docs/",
+    revision: "clean-room-spec-v1",
+    noticesPath: "pkgs/id-explorer/platforms/notices/microw8.json",
+  },
+  cabinetRoute: "/try/system/microw8/",
+});
+
+export const MW8_BUTTON = Object.freeze({
+  UP: 1 << 0,
+  DOWN: 1 << 1,
+  LEFT: 1 << 2,
+  RIGHT: 1 << 3,
+  A: 1 << 4,
+  B: 1 << 5,
+  X: 1 << 6,
+  Y: 1 << 7,
+});
+
+const KEY_TO_BUTTON = Object.freeze({
+  ArrowUp: MW8_BUTTON.UP,
+  ArrowDown: MW8_BUTTON.DOWN,
+  ArrowLeft: MW8_BUTTON.LEFT,
+  ArrowRight: MW8_BUTTON.RIGHT,
+  z: MW8_BUTTON.A,
+  Z: MW8_BUTTON.A,
+  x: MW8_BUTTON.B,
+  X: MW8_BUTTON.B,
+  a: MW8_BUTTON.X,
+  A: MW8_BUTTON.X,
+  s: MW8_BUTTON.Y,
+  S: MW8_BUTTON.Y,
+});
+
+export const MICROW8_ALLOWED_FUNC_IMPORTS = Object.freeze(
+  new Set([
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "sqrt",
+    "pow",
+    "exp",
+    "log",
+    "floor",
+    "ceil",
+    "fmod",
+    "cls",
+    "setPixel",
+    "getPixel",
+    "hline",
+    "line",
+    "rectangle",
+    "rectangleOutline",
+    "circle",
+    "circleOutline",
+  ])
+);
+
+// Clean-room deterministic 256-color palette (16 primary + 6x6x6 cube + 24 grayscale).
+function buildDefaultPalette() {
+  const pal = new Uint8Array(MW8_PALETTE_BYTES);
+  const set = (idx, r, g, b) => {
+    const o = idx * 4;
+    pal[o] = r & 0xff;
+    pal[o + 1] = g & 0xff;
+    pal[o + 2] = b & 0xff;
+    pal[o + 3] = 0xff;
+  };
+  const base16 = [
+    [0x0f, 0x17, 0x2a], [0xf8, 0xfa, 0xfc], [0xef, 0x44, 0x44], [0xf9, 0x73, 0x16],
+    [0xfb, 0xbf, 0x24], [0x84, 0xcc, 0x16], [0x22, 0xc5, 0x5e], [0x14, 0xb8, 0xa6],
+    [0x38, 0xbd, 0xf8], [0x3b, 0x82, 0xf6], [0x63, 0x66, 0xf1], [0xa8, 0x55, 0xf7],
+    [0xec, 0x48, 0x99], [0x64, 0x74, 0x8b], [0x33, 0x41, 0x55], [0x1e, 0x29, 0x3b],
+  ];
+  for (let i = 0; i < 16; i++) set(i, base16[i][0], base16[i][1], base16[i][2]);
+  let idx = 16;
+  for (let r = 0; r < 6; r++) {
+    for (let g = 0; g < 6; g++) {
+      for (let b = 0; b < 6; b++) {
+        set(idx++, r * 51, g * 51, b * 51);
+      }
+    }
+  }
+  for (let i = 0; i < 24; i++) {
+    const v = Math.round((i / 23) * 255);
+    set(idx++, v, v, v);
+  }
+  return pal;
+}
+
+const DEFAULT_PALETTE = buildDefaultPalette();
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function readLebU32(bytes, state, end) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (state.pos >= end) {
+      return { ok: false, code: "truncated_leb128", reason: "unexpected EOF in LEB128 integer" };
+    }
+    const byte = bytes[state.pos++];
+    if (i === 4 && (byte & 0xf0) !== 0) {
+      return { ok: false, code: "overflow_leb128", reason: "u32 LEB128 overflow" };
+    }
+    result |= (byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) return { ok: true, value: result >>> 0 };
+    shift += 7;
+  }
+  return { ok: false, code: "overflow_leb128", reason: "u32 LEB128 too long" };
+}
+
+function readUtf8Name(bytes, state, end, decoder) {
+  const lenRes = readLebU32(bytes, state, end);
+  if (!lenRes.ok) return lenRes;
+  if (state.pos + lenRes.value > end) {
+    return { ok: false, code: "truncated_name", reason: "UTF-8 name exceeds section bounds" };
+  }
+  const slice = bytes.subarray(state.pos, state.pos + lenRes.value);
+  state.pos += lenRes.value;
+  try {
+    return { ok: true, value: decoder.decode(slice) };
+  } catch {
+    return { ok: false, code: "invalid_utf8", reason: "invalid UTF-8 in WASM name" };
+  }
+}
+
+function unwrapUw8IfNeeded(bytes, maxRomBytes) {
+  if (bytes.length < 4) {
+    return { ok: false, code: "truncated_header", reason: "binary shorter than 4-byte magic" };
+  }
+  // Raw WASM: \0asm
+  if (bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) {
+    return { ok: true, wasm: bytes, format: "wasm" };
+  }
+  // MicroW8 .uw8 container: "UW8\0" + u32 LE uncompressedSize + u8 compression + 3 reserved + payload
+  if (bytes[0] === 0x55 && bytes[1] === 0x57 && bytes[2] === 0x38 && bytes[3] === 0x00) {
+    if (bytes.length < 12) {
+      return { ok: false, code: "truncated_header", reason: ".uw8 container shorter than 12-byte header" };
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const uncompressedSize = view.getUint32(4, true);
+    const compression = bytes[8];
+    const payload = bytes.subarray(12);
+    if (uncompressedSize === 0 || uncompressedSize > maxRomBytes) {
+      return {
+        ok: false,
+        code: "oversized_rom",
+        reason: `.uw8 declared uncompressed size ${uncompressedSize} exceeds limit ${maxRomBytes}`,
+      };
+    }
+    if (payload.length === 0) {
+      return { ok: false, code: "corrupt_container", reason: ".uw8 container payload is empty" };
+    }
+    if (uncompressedSize / payload.length > MW8_MAX_COMPRESSION_RATIO) {
+      return {
+        ok: false,
+        code: "decompression_bomb",
+        reason: `.uw8 compression ratio exceeds ${MW8_MAX_COMPRESSION_RATIO}:1 safety guard`,
+      };
+    }
+    if (compression !== 0) {
+      return {
+        ok: false,
+        code: "unsupported_compression",
+        reason: `.uw8 compression mode ${compression} is not supported`,
+      };
+    }
+    if (payload.length !== uncompressedSize) {
+      return {
+        ok: false,
+        code: "corrupt_container",
+        reason: `.uw8 uncompressed payload length ${payload.length} != declared ${uncompressedSize}`,
+      };
+    }
+    return { ok: true, wasm: payload, format: "uw8" };
+  }
+  return { ok: false, code: "bad_magic", reason: "expected WASM (\\0asm) or MicroW8 (UW8\\0) magic" };
+}
+
+/**
+ * Pure-JS pre-compile validator for MicroW8 .wasm and .uw8 cartridges.
+ * Enforces anti-decompression-bomb guards, import allowlist, memory cap (<= 4 pages),
+ * no duplicate memory, and no start section.
+ */
+export function validateMicrow8Binary(
+  input,
+  {
+    maxRomBytes = MW8_MAX_ROM_BYTES,
+    maxMemoryBytes = MW8_MAX_MEMORY_BYTES,
+    profileId = MICROW8_SYSTEM_DESCRIPTOR.profileId,
+  } = {}
+) {
+  let raw;
+  if (input instanceof Uint8Array) {
+    raw = input;
+  } else if (input instanceof ArrayBuffer) {
+    raw = new Uint8Array(input);
+  } else {
+    return { ok: false, code: "invalid_input", reason: "ROM bytes must be Uint8Array or ArrayBuffer" };
+  }
+  if (raw.length > maxRomBytes) {
+    return {
+      ok: false,
+      code: "rom_too_large",
+      reason: `ROM size ${raw.length} exceeds limit ${maxRomBytes}`,
+    };
+  }
+
+  const unwrap = unwrapUw8IfNeeded(raw, maxRomBytes);
+  if (!unwrap.ok) return unwrap;
+  const bytes = unwrap.wasm;
+
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
+
+  const maxPages = Math.floor(maxMemoryBytes / MW8_PAGE_BYTES);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const state = { pos: 8 };
+  let importedMemory = false;
+  let definedMemory = false;
+  let declaredPages = 0;
+
+  while (state.pos < bytes.length) {
+    const secId = bytes[state.pos++];
+    const sizeRes = readLebU32(bytes, state, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = state.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+
+    if (secId === 2) {
+      // Import section.
+      const countRes = readLebU32(bytes, state, secEnd);
+      if (!countRes.ok) return countRes;
+      for (let i = 0; i < countRes.value; i++) {
+        const modRes = readUtf8Name(bytes, state, secEnd, decoder);
+        if (!modRes.ok) return modRes;
+        const nameRes = readUtf8Name(bytes, state, secEnd, decoder);
+        if (!nameRes.ok) return nameRes;
+        if (state.pos >= secEnd) {
+          return { ok: false, code: "truncated_import", reason: "truncated import descriptor" };
+        }
+        const kind = bytes[state.pos++];
+        if (modRes.value !== "env") {
+          return {
+            ok: false,
+            code: "disallowed_import",
+            reason: `disallowed import module '${modRes.value}'`,
+          };
+        }
+        if (kind === 0) {
+          // Function import.
+          if (!MICROW8_ALLOWED_FUNC_IMPORTS.has(nameRes.value)) {
+            return {
+              ok: false,
+              code: "disallowed_import",
+              reason: `disallowed env import '${nameRes.value}'`,
+            };
+          }
+          const idxRes = readLebU32(bytes, state, secEnd);
+          if (!idxRes.ok) return idxRes;
+        } else if (kind === 2) {
+          // Memory import.
+          if (nameRes.value !== "memory") {
+            return { ok: false, code: "disallowed_import", reason: `disallowed memory import '${nameRes.value}'` };
+          }
+          if (importedMemory || definedMemory) {
+            return { ok: false, code: "duplicate_memory", reason: "multiple memory declarations forbidden" };
+          }
+          if (state.pos >= secEnd) {
+            return { ok: false, code: "truncated_import", reason: "truncated memory limits" };
+          }
+          const flags = bytes[state.pos++];
+          const minRes = readLebU32(bytes, state, secEnd);
+          if (!minRes.ok) return minRes;
+          let maxVal = minRes.value;
+          if ((flags & 0x01) !== 0) {
+            const maxRes = readLebU32(bytes, state, secEnd);
+            if (!maxRes.ok) return maxRes;
+            maxVal = maxRes.value;
+          }
+          if (minRes.value > maxPages || maxVal > maxPages || minRes.value > maxVal) {
+            return {
+              ok: false,
+              code: "memory_too_large",
+              reason: `imported memory limits (${minRes.value}..${maxVal} pages) exceed ${maxPages} pages`,
+            };
+          }
+          importedMemory = true;
+          declaredPages = Math.max(declaredPages, minRes.value);
+        } else {
+          return { ok: false, code: "disallowed_import", reason: `disallowed import kind ${kind}` };
+        }
+      }
+      if (state.pos !== secEnd) {
+        return { ok: false, code: "corrupt_section", reason: "import section trailing bytes" };
+      }
+    } else if (secId === 5) {
+      // Memory section.
+      const countRes = readLebU32(bytes, state, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value > 1 || (countRes.value === 1 && importedMemory) || definedMemory) {
+        return { ok: false, code: "duplicate_memory", reason: "multiple memory declarations forbidden" };
+      }
+      for (let i = 0; i < countRes.value; i++) {
+        if (state.pos >= secEnd) {
+          return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+        }
+        const flags = bytes[state.pos++];
+        const minRes = readLebU32(bytes, state, secEnd);
+        if (!minRes.ok) return minRes;
+        let maxVal = minRes.value;
+        if ((flags & 0x01) !== 0) {
+          const maxRes = readLebU32(bytes, state, secEnd);
+          if (!maxRes.ok) return maxRes;
+          maxVal = maxRes.value;
+        }
+        if (minRes.value > maxPages || maxVal > maxPages || minRes.value > maxVal) {
+          return {
+            ok: false,
+            code: "memory_too_large",
+            reason: `guest memory limits (${minRes.value}..${maxVal} pages) exceed ${maxPages} pages`,
+          };
+        }
+        definedMemory = true;
+        declaredPages = Math.max(declaredPages, minRes.value);
+      }
+      if (state.pos !== secEnd) {
+        return { ok: false, code: "corrupt_section", reason: "memory section trailing bytes" };
+      }
+    }
+
+    state.pos = secEnd;
+  }
+
+  return {
+    ok: true,
+    format: unwrap.format,
+    importedMemory,
+    definedMemory,
+    declaredPages,
+    wasmOffset: bytes.byteOffset - raw.byteOffset,
+    wasmLength: bytes.length,
+    digest: sha256Hex(raw),
+    sizeBytes: raw.length,
+    profileId,
+  };
+}
+
+export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTOR) {
+  const descRes = validateSystemDescriptor(systemDescriptor);
+  if (!descRes.ok) {
+    throw new Error(`Invalid MicroW8 system descriptor: ${descRes.errors.join("; ")}`);
+  }
+  const descriptor = descRes.value;
+  const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
+
+  let active = null;
+  let pinnedRomBytes = null;
+  let loadedSha256 = null;
+  let loadedCartId = null;
+  let loaded = false;
+  let paused = false;
+  let loadMs = 0;
+  let frameMs = 0;
+  let guestMs = 0;
+  let abiMs = 0;
+  let budgetMisses = 0;
+  let frameDirty = false;
+  let lastErrorCode = null;
+
+  function ensurePalette(memBytes) {
+    if (memBytes.length < MW8_PALETTE_ADDR + MW8_PALETTE_BYTES) return;
+    let any = false;
+    for (let i = 0; i < MW8_PALETTE_BYTES; i++) {
+      if (memBytes[MW8_PALETTE_ADDR + i] !== 0) {
+        any = true;
+        break;
+      }
+    }
+    if (!any) {
+      memBytes.set(DEFAULT_PALETTE, MW8_PALETTE_ADDR);
+    }
+  }
+
+  function makeSafeImports(memoryRef) {
+    const getMem = () => new Uint8Array(memoryRef.current.buffer);
+    const setPx = (x, y, c) => {
+      const xi = x | 0;
+      const yi = y | 0;
+      if (xi < 0 || xi >= MW8_WIDTH || yi < 0 || yi >= MW8_HEIGHT) return;
+      const mem = getMem();
+      const addr = MW8_FB_ADDR + yi * MW8_WIDTH + xi;
+      if (addr < mem.length) mem[addr] = c & 0xff;
+    };
+    const drawHline = (x0, x1, y, c) => {
+      const yi = y | 0;
+      if (yi < 0 || yi >= MW8_HEIGHT) return;
+      const mem = getMem();
+      let a = Math.max(0, Math.min(x0 | 0, x1 | 0));
+      let b = Math.min(MW8_WIDTH - 1, Math.max(x0 | 0, x1 | 0));
+      const row = MW8_FB_ADDR + yi * MW8_WIDTH;
+      for (let x = a; x <= b; x++) {
+        if (row + x < mem.length) mem[row + x] = c & 0xff;
+      }
+    };
+
+    const env = {
+      sin: Math.sin,
+      cos: Math.cos,
+      tan: Math.tan,
+      asin: Math.asin,
+      acos: Math.acos,
+      atan: Math.atan,
+      atan2: Math.atan2,
+      sqrt: Math.sqrt,
+      pow: Math.pow,
+      exp: Math.exp,
+      log: Math.log,
+      floor: Math.floor,
+      ceil: Math.ceil,
+      fmod: (a, b) => (b === 0 ? 0 : a % b),
+      cls(color) {
+        const mem = getMem();
+        const end = Math.min(mem.length, MW8_FB_ADDR + MW8_FB_BYTES);
+        mem.fill(color & 0xff, MW8_FB_ADDR, end);
+      },
+      setPixel: setPx,
+      getPixel(x, y) {
+        const xi = x | 0;
+        const yi = y | 0;
+        if (xi < 0 || xi >= MW8_WIDTH || yi < 0 || yi >= MW8_HEIGHT) return 0;
+        const mem = getMem();
+        const addr = MW8_FB_ADDR + yi * MW8_WIDTH + xi;
+        return addr < mem.length ? mem[addr] : 0;
+      },
+      hline: drawHline,
+      line(x0, y0, x1, y1, color) {
+        let ax = Math.trunc(x0);
+        let ay = Math.trunc(y0);
+        const bx = Math.trunc(x1);
+        const by = Math.trunc(y1);
+        const dx = Math.abs(bx - ax);
+        const sx = ax < bx ? 1 : -1;
+        const dy = -Math.abs(by - ay);
+        const sy = ay < by ? 1 : -1;
+        let err = dx + dy;
+        let guard = 0;
+        while (guard++ < 1024) {
+          setPx(ax, ay, color);
+          if (ax === bx && ay === by) break;
+          const e2 = err * 2;
+          if (e2 >= dy) { err += dy; ax += sx; }
+          if (e2 <= dx) { err += dx; ay += sy; }
+        }
+      },
+      rectangle(x, y, w, h, color) {
+        const x0 = Math.max(0, Math.trunc(x));
+        const y0 = Math.max(0, Math.trunc(y));
+        const x1 = Math.min(MW8_WIDTH, Math.trunc(x + w));
+        const y1 = Math.min(MW8_HEIGHT, Math.trunc(y + h));
+        const mem = getMem();
+        const col = color & 0xff;
+        for (let py = y0; py < y1; py++) {
+          const row = MW8_FB_ADDR + py * MW8_WIDTH;
+          for (let px = x0; px < x1; px++) {
+            if (row + px < mem.length) mem[row + px] = col;
+          }
+        }
+      },
+      rectangleOutline(x, y, w, h, color) {
+        const x0 = Math.trunc(x);
+        const y0 = Math.trunc(y);
+        const x1 = Math.trunc(x + w) - 1;
+        const y1 = Math.trunc(y + h) - 1;
+        drawHline(x0, x1, y0, color);
+        drawHline(x0, x1, y1, color);
+        for (let py = y0; py <= y1; py++) {
+          setPx(x0, py, color);
+          setPx(x1, py, color);
+        }
+      },
+      circle(cx, cy, r, color) {
+        const ri = Math.trunc(r);
+        if (ri <= 0) return;
+        const cxi = Math.trunc(cx);
+        const cyi = Math.trunc(cy);
+        const r2 = ri * ri;
+        for (let dy = -ri; dy <= ri; dy++) {
+          const dx = Math.floor(Math.sqrt(Math.max(0, r2 - dy * dy)));
+          drawHline(cxi - dx, cxi + dx, cyi + dy, color);
+        }
+      },
+      circleOutline(cx, cy, r, color) {
+        const ri = Math.trunc(r);
+        if (ri < 0) return;
+        const cxi = Math.trunc(cx);
+        const cyi = Math.trunc(cy);
+        let x = ri;
+        let y = 0;
+        let err = 1 - x;
+        while (x >= y) {
+          setPx(cxi + x, cyi + y, color);
+          setPx(cxi + y, cyi + x, color);
+          setPx(cxi - y, cyi + x, color);
+          setPx(cxi - x, cyi + y, color);
+          setPx(cxi - x, cyi - y, color);
+          setPx(cxi - y, cyi - x, color);
+          setPx(cxi + y, cyi - x, color);
+          setPx(cxi + x, cyi - y, color);
+          y += 1;
+          if (err < 0) err += 2 * y + 1;
+          else { x -= 1; err += 2 * (y - x + 1); }
+        }
+      },
+    };
+    return env;
+  }
+
+  function compileAndInstantiate(bytes) {
+    const startMs = performance.now();
+    const validation = validateMicrow8Binary(bytes, {
+      maxRomBytes: descriptor.limits.maxRomBytes,
+      maxMemoryBytes: descriptor.limits.maxMemoryBytes,
+      profileId: descriptor.profileId,
+    });
+    if (!validation.ok) {
+      lastErrorCode = validation.code;
+      return validation;
+    }
+
+    const clonedRaw =
+      bytes instanceof ArrayBuffer ? new Uint8Array(bytes.slice(0)) : new Uint8Array(bytes);
+    const wasmBytes = clonedRaw.subarray(
+      validation.wasmOffset,
+      validation.wasmOffset + validation.wasmLength
+    );
+
+    let mod;
+    try {
+      mod = new WebAssembly.Module(wasmBytes);
+    } catch {
+      lastErrorCode = "wasm_compile_error";
+      return { ok: false, code: "wasm_compile_error", reason: "WebAssembly.Module compilation failed" };
+    }
+
+    // Defense-in-depth import inspection.
+    for (const imp of WebAssembly.Module.imports(mod)) {
+      if (imp.module !== "env") {
+        lastErrorCode = "disallowed_import";
+        return { ok: false, code: "disallowed_import", reason: `disallowed module '${imp.module}'` };
+      }
+      if (imp.kind === "function" && !MICROW8_ALLOWED_FUNC_IMPORTS.has(imp.name)) {
+        lastErrorCode = "disallowed_import";
+        return { ok: false, code: "disallowed_import", reason: `disallowed function '${imp.name}'` };
+      }
+      if (imp.kind === "memory" && imp.name !== "memory") {
+        lastErrorCode = "disallowed_import";
+        return { ok: false, code: "disallowed_import", reason: `disallowed memory '${imp.name}'` };
+      }
+    }
+
+    const memoryRef = { current: null };
+    const env = makeSafeImports(memoryRef);
+    let hostMemory = null;
+    if (validation.importedMemory) {
+      hostMemory = new WebAssembly.Memory({ initial: MW8_MAX_PAGES, maximum: MW8_MAX_PAGES });
+      memoryRef.current = hostMemory;
+      env.memory = hostMemory;
+    }
+
+    let instance;
+    try {
+      instance = new WebAssembly.Instance(mod, { env });
+    } catch {
+      lastErrorCode = "wasm_instantiate_error";
+      return { ok: false, code: "wasm_instantiate_error", reason: "WebAssembly.Instance creation failed" };
+    }
+
+    const guestMemory = hostMemory || instance.exports.memory || null;
+    if (!guestMemory || !(guestMemory instanceof WebAssembly.Memory)) {
+      lastErrorCode = "missing_memory";
+      return { ok: false, code: "missing_memory", reason: "MicroW8 cartridge provides no linear memory" };
+    }
+    if (guestMemory.buffer.byteLength > descriptor.limits.maxMemoryBytes) {
+      lastErrorCode = "memory_too_large";
+      return { ok: false, code: "memory_too_large", reason: "guest memory exceeds 256 KiB cap" };
+    }
+    memoryRef.current = guestMemory;
+
+    const memBytes = new Uint8Array(guestMemory.buffer);
+    ensurePalette(memBytes);
+
+    if (typeof instance.exports.start === "function") {
+      try {
+        instance.exports.start();
+      } catch {
+        lastErrorCode = "wasm_trap";
+        return { ok: false, code: "wasm_trap", reason: "MicroW8 start() trapped" };
+      }
+    }
+
+    active = {
+      instance,
+      memory: guestMemory,
+      memBytes,
+      memView: new DataView(guestMemory.buffer),
+      prevFb: new Uint8Array(MW8_FB_BYTES),
+      buttons: 0,
+      mouseX: 0,
+      mouseY: 0,
+      mouseButtons: 0,
+      frameCount: 0,
+    };
+    pinnedRomBytes = clonedRaw;
+    loadedSha256 = validation.digest;
+    loaded = true;
+    paused = false;
+    frameDirty = true;
+    frameMs = 0;
+    guestMs = 0;
+    abiMs = 0;
+    budgetMisses = 0;
+    lastErrorCode = null;
+    loadMs = performance.now() - startMs;
+    return {
+      ok: true,
+      digest: loadedSha256,
+      sizeBytes: validation.sizeBytes,
+      format: validation.format,
+    };
+  }
+
+  function executeOneFrame() {
+    if (!loaded || !active) {
+      return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+    }
+    const t0 = performance.now();
+    // Write deterministic input/time registers before calling upd().
+    const timeMs = Math.round((active.frameCount * 1000) / 60);
+    active.memView.setUint32(MW8_TIME_MS_ADDR, timeMs >>> 0, true);
+    active.memView.setUint32(MW8_BUTTONS_ADDR, active.buttons >>> 0, true);
+    active.memView.setInt16(MW8_MOUSE_X_ADDR, active.mouseX | 0, true);
+    active.memView.setInt16(MW8_MOUSE_Y_ADDR, active.mouseY | 0, true);
+    active.memView.setUint32(MW8_MOUSE_BUTTONS_ADDR, active.mouseButtons >>> 0, true);
+
+    const tg0 = performance.now();
+    try {
+      if (typeof active.instance.exports.upd === "function") {
+        active.instance.exports.upd();
+      }
+    } catch {
+      paused = true;
+      lastErrorCode = "wasm_trap";
+      return { ok: false, ran: false, code: "wasm_trap", frameCount: active.frameCount, frameDirty: false };
+    }
+    const tg1 = performance.now();
+
+    // Refresh view in case guest grew memory within max pages.
+    if (active.memory.buffer.byteLength !== active.memBytes.length) {
+      active.memBytes = new Uint8Array(active.memory.buffer);
+      active.memView = new DataView(active.memory.buffer);
+    }
+
+    let dirty = false;
+    const fbEnd = Math.min(active.memBytes.length, MW8_FB_ADDR + MW8_FB_BYTES);
+    for (let i = MW8_FB_ADDR, j = 0; i < fbEnd; i++, j++) {
+      const b = active.memBytes[i];
+      if (b !== active.prevFb[j]) {
+        dirty = true;
+        active.prevFb[j] = b;
+      }
+    }
+
+    active.frameCount += 1;
+    frameDirty = dirty;
+    const tEnd = performance.now();
+    guestMs = tg1 - tg0;
+    frameMs = tEnd - t0;
+    abiMs = Math.max(0, frameMs - guestMs);
+    if (frameMs > BUDGET_MS) budgetMisses += 1;
+
+    return { ok: true, ran: true, frameCount: active.frameCount, frameDirty, guestMs, abiMs, frameMs };
+  }
+
+  return Object.freeze({
+    describe: () => descriptor,
+    validate: (bytes) =>
+      validateMicrow8Binary(bytes, {
+        maxRomBytes: descriptor.limits.maxRomBytes,
+        maxMemoryBytes: descriptor.limits.maxMemoryBytes,
+        profileId: descriptor.profileId,
+      }),
+    load(bytes, meta = {}) {
+      const res = compileAndInstantiate(bytes);
+      if (res.ok) {
+        loadedCartId =
+          typeof meta.cartId === "string" && meta.cartId.trim()
+            ? meta.cartId.trim()
+            : `${descriptor.systemId}/custom`;
+      }
+      return res;
+    },
+    runFrame() {
+      if (!loaded || !active) {
+        return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      }
+      if (paused) {
+        return { ok: true, ran: false, frameCount: active.frameCount, frameDirty: false };
+      }
+      return executeOneFrame();
+    },
+    step() {
+      // Honest stepMode: "frame".
+      return executeOneFrame();
+    },
+    tickTimer() {
+      if (!loaded || !active) return { ok: false, frameCount: 0 };
+      return { ok: true, frameCount: active.frameCount };
+    },
+    setInput(input = {}) {
+      if (!loaded || !active) return;
+      if (typeof input.buttons === "number") active.buttons = input.buttons & 0xff;
+      if (typeof input.mouseX === "number") active.mouseX = input.mouseX | 0;
+      if (typeof input.mouseY === "number") active.mouseY = input.mouseY | 0;
+      if (typeof input.mouseButtons === "number") active.mouseButtons = input.mouseButtons | 0;
+    },
+    keyDown(key) {
+      if (!loaded || !active) return false;
+      const mask = KEY_TO_BUTTON[key];
+      if (!mask) return false;
+      active.buttons |= mask;
+      return true;
+    },
+    keyUp(key) {
+      if (!loaded || !active) return false;
+      const mask = KEY_TO_BUTTON[key];
+      if (!mask) return false;
+      active.buttons &= ~mask;
+      return true;
+    },
+    sendText() {
+      return { ok: false, reason: "microw8 does not accept text stream input" };
+    },
+    getFrame() {
+      if (!loaded || !active) {
+        return {
+          width: MW8_WIDTH,
+          height: MW8_HEIGHT,
+          rgba: new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4),
+          dirty: false,
+        };
+      }
+      const { memBytes } = active;
+      let outIdx = 0;
+      const total = MW8_WIDTH * MW8_HEIGHT;
+      for (let i = 0; i < total; i++) {
+        const fbAddr = MW8_FB_ADDR + i;
+        const ci = fbAddr < memBytes.length ? memBytes[fbAddr] : 0;
+        const po = MW8_PALETTE_ADDR + ci * 4;
+        if (po + 3 < memBytes.length) {
+          rgbaOut[outIdx++] = memBytes[po];
+          rgbaOut[outIdx++] = memBytes[po + 1];
+          rgbaOut[outIdx++] = memBytes[po + 2];
+          rgbaOut[outIdx++] = 255;
+        } else {
+          rgbaOut[outIdx++] = 0;
+          rgbaOut[outIdx++] = 0;
+          rgbaOut[outIdx++] = 0;
+          rgbaOut[outIdx++] = 255;
+        }
+      }
+      return { width: MW8_WIDTH, height: MW8_HEIGHT, rgba: rgbaOut, dirty: frameDirty };
+    },
+    pause() {
+      paused = true;
+    },
+    resume() {
+      paused = false;
+    },
+    resetSameRom() {
+      if (!pinnedRomBytes) {
+        return { ok: false, code: "not_loaded", reason: "no ROM pinned to reset" };
+      }
+      return compileAndInstantiate(pinnedRomBytes);
+    },
+    eject() {
+      active = null;
+      pinnedRomBytes = null;
+      loadedSha256 = null;
+      loadedCartId = null;
+      rgbaOut.fill(0);
+      frameDirty = false;
+      paused = false;
+      loaded = false;
+      lastErrorCode = null;
+    },
+    snapshot() {
+      if (!loaded || !active || !loadedSha256) {
+        return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
+      }
+      const envelope = createSaveEnvelope({
+        systemId: descriptor.systemId,
+        profileId: descriptor.profileId,
+        cartId: loadedCartId,
+        sha256: loadedSha256,
+        stateVersion: 1,
+        payload: {
+          memoryBase64: bytesToBase64(active.memBytes),
+          buttons: active.buttons,
+          mouseX: active.mouseX,
+          mouseY: active.mouseY,
+          mouseButtons: active.mouseButtons,
+          frameCount: active.frameCount,
+          paused,
+        },
+      });
+      return { ok: true, envelope };
+    },
+    restore(envelope) {
+      if (!loaded || !active || !loadedSha256) {
+        return { ok: false, code: "not_loaded", reason: "load matching cartridge before restoring" };
+      }
+      const check = validateSaveEnvelope(envelope, {
+        systemId: descriptor.systemId,
+        profileId: descriptor.profileId,
+        sha256: loadedSha256,
+      });
+      if (!check.ok) {
+        lastErrorCode = check.code;
+        return check;
+      }
+      if (envelope.stateVersion !== 1) {
+        lastErrorCode = "unsupported_state_version";
+        return { ok: false, code: "unsupported_state_version", reason: "unsupported MicroW8 save version" };
+      }
+      const p = envelope.payload;
+      if (
+        !p ||
+        typeof p.memoryBase64 !== "string" ||
+        !Number.isInteger(p.frameCount) ||
+        p.frameCount < 0 ||
+        typeof p.paused !== "boolean"
+      ) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "MicroW8 save payload invalid" };
+      }
+      let nextMem;
+      try {
+        nextMem = base64ToBytes(p.memoryBase64);
+      } catch {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "corrupt base64 in MicroW8 save payload" };
+      }
+      if (nextMem.length !== active.memBytes.length) {
+        lastErrorCode = "invalid_payload_size";
+        return { ok: false, code: "invalid_payload_size", reason: "MicroW8 save memory length mismatch" };
+      }
+      active.memBytes.set(nextMem);
+      active.buttons = Number.isInteger(p.buttons) ? p.buttons & 0xff : 0;
+      active.mouseX = Number.isInteger(p.mouseX) ? p.mouseX | 0 : 0;
+      active.mouseY = Number.isInteger(p.mouseY) ? p.mouseY | 0 : 0;
+      active.mouseButtons = Number.isInteger(p.mouseButtons) ? p.mouseButtons | 0 : 0;
+      active.frameCount = p.frameCount;
+      paused = p.paused;
+      frameDirty = true;
+      lastErrorCode = null;
+      return { ok: true };
+    },
+    getDiagnostics() {
+      return Object.freeze({
+        runtimeId: descriptor.runtimeId,
+        systemId: descriptor.systemId,
+        profileId: descriptor.profileId,
+        guestHash: loaded ? loadedSha256 : null,
+        executionTier: "browser-wasm-sync",
+        frameCount: active ? active.frameCount : 0,
+        loadMs,
+        frameMs,
+        guestMs,
+        abiMs,
+        renderMs: 0,
+        budgetMs: BUDGET_MS,
+        budgetMisses,
+        fuelUsed: 0,
+        memBytes: active ? active.memory.buffer.byteLength : 0,
+        cycles: 0,
+        pc: 0,
+        timers: 0,
+        audioUnderruns: 0,
+        halted: !loaded || paused,
+        frameDirty,
+        audioEvents: 0,
+        paused,
+        loaded,
+        stepMode: "frame",
+        instructionStep: false,
+        lastErrorCode,
+      });
+    },
+  });
+}
