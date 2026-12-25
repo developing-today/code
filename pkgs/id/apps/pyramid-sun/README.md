@@ -22,3 +22,8 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Word/button aliases (`left`, `right`, `pin`, `sun`, `rotate`) canonicalise
+to the tape keys; `next` deals the next puzzle after a result, and the
+view shows cleared/score, a last-daylight DANGER warning, and a declared
+button row.
