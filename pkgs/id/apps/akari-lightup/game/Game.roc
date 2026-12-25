@@ -27,6 +27,7 @@ Command : [
     SetMark(U64, U8),
     Toggle(U64),
     UndoLast,
+    Hint,
     Invalid,
 ]
 
@@ -76,7 +77,7 @@ no_cell : U64
 no_cell = 49
 
 help_line : Str
-help_line = "bulb B3, mark B3 or clear B3 sets a cell, B3 alone toggles a bulb, undo, new, reset"
+help_line = "bulb B3, mark B3 or clear B3 sets a cell, B3 alone toggles a bulb, hint, undo, new, reset\n[<] [^] [v] [>] [Hint] [Undo] [Next] [Reset]"
 
 intro : Str
 intro = "Light every white cell: bulbs shine along rows and columns to the walls, never on another bulb, and each wall's number counts its bulbs."
@@ -306,6 +307,23 @@ update = |model, _player, raw| {
     }
 }
 
+## Live score: lit cells pay, moves and hints cost, solving banks a bonus.
+score : Model -> U64
+score = |model| {
+    hints = List.count_if(model.history, |step| step == "hint")
+    earned = lit_count(model) * 10 + walls_right(model) * 15 + (if model.won { 500 } else { 0 })
+    spent = model.moves * 2 + hints * 50 + glare_count(model) * 25
+    if earned > spent { earned - spent } else { 0 }
+}
+
+## First cell where the player's mark disagrees with the unique answer:
+## a missing bulb, or a bulb that should not be there. Naming it costs score.
+hint_cell : Model -> U64
+hint_cell = |model| {
+    wrong = List.keep_if(all_cells, |c| !is_wall(model, c) and is_bulb(model, c) != (List.get(model.bulbs, c) ?? Bool.False))
+    List.first(wrong) ?? no_cell
+}
+
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
@@ -330,6 +348,19 @@ apply = |model, command| match command {
                 Err(_) => model
             }
         }
+    Hint =>
+        if model.won {
+            model
+        } else {
+            cell = hint_cell(model)
+            if cell == no_cell {
+                { ..model, message: "Every bulb is right — check the no-bulb marks." }
+            } else if List.get(model.bulbs, cell) ?? Bool.False {
+                { ..model, message: "Hint (-50): ${cell_name(cell)} wants a bulb." }
+            } else {
+                { ..model, message: "Hint (-50): the bulb at ${cell_name(cell)} is wrong." }
+            }
+        }
     Invalid => model
 }
 
@@ -344,7 +375,7 @@ set_mark = |model, cell, mark| {
         marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(marked) {
-            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
+            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves — score ${score({ ..marked, won: Bool.True }).to_str()}. Press Next for a fresh puzzle." }
         } else if mark == 1 and glares(marked, cell) {
             { ..marked, message: "The bulb at ${name} shines on another bulb." }
         } else if mark == 1 {
@@ -367,6 +398,7 @@ canonical = |next, command| match command {
     SetMark(cell, _mark) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     Toggle(cell) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     UndoLast => "undo"
+    Hint => "hint"
     Invalid => ""
 }
 
@@ -399,7 +431,7 @@ view : Model -> Str
 view = |model| {
     state = if model.won { "solved" } else { "solving" }
     title = "AKARI 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    status = "Lit ${lit_count(model).to_str()}/${white_count(model).to_str()} · Glare ${glare_count(model).to_str()} · Walls right ${walls_right(model).to_str()}/${List.len(wall_cells(model)).to_str()} · Moves ${model.moves.to_str()}"
+    status = "Lit ${lit_count(model).to_str()}/${white_count(model).to_str()} · Glare ${glare_count(model).to_str()} · Walls right ${walls_right(model).to_str()}/${List.len(wall_cells(model)).to_str()} · Moves ${model.moves.to_str()} · Score ${score(model).to_str()}"
     "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status}\n${model.message}\n${help_line}"
 }
 
@@ -433,6 +465,7 @@ records = |model| {
         { key: "glare", value: RocJson.Number(glare_count(model).to_str()) },
         { key: "walls_right", value: RocJson.Number(walls_right(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
@@ -485,6 +518,10 @@ parse_command = |raw| {
             NewPuzzle
         } else if text == "undo" {
             UndoLast
+        } else if text == "hint" {
+            Hint
+        } else if text == "next" {
+            NewPuzzle
         } else if count == 1 and parse_cell(first) != no_cell {
             Toggle(parse_cell(first))
         } else if count == 2 and mark_code(first) <= 2 and parse_cell(second) != no_cell {
@@ -615,4 +652,21 @@ expect {
 expect {
     m = init(0)
     List.all(["", "h1", "a8", "a2", "bulb a2", "clear a1", "bulb", "lamp a1", "bulb a1 b1", "undo", "reset", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":3,\"y\":1}"], |bad| update(m, 0, bad) == m)
+}
+
+# Lane RF: hint names a wrong cell and costs score; score is live; Next deals
+# a fresh puzzle; button row declared for the default-controls deck.
+expect {
+    m0 = init(3)
+    hinted = update(m0, 0, "hint")
+    cell = hint_cell(m0)
+    cell != no_cell and Str.contains(hinted.message, "Hint (-50)") and
+        Str.contains(view(m0), "[Hint]") and Str.contains(view(m0), "Score 0")
+}
+expect {
+    m0 = init(3)
+    cell = hint_cell(m0)
+    placed = update(m0, 0, "bulb ${cell_name(cell)}")
+    score(placed) > 0 and update(placed, 0, "next").moves == 0 and
+        restore(snapshot(update(m0, 0, "hint"))) == update(m0, 0, "hint")
 }

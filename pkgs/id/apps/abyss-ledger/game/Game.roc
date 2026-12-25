@@ -1820,6 +1820,14 @@ update_core = |m, raw_line| {
         advance_turn(try_step(m, -1, 0))
     } else if cmd.verb == "d" or cmd.verb == "right" or cmd.verb == "east" {
         advance_turn(try_step(m, 1, 0))
+    } else if cmd.verb == "y" {
+        advance_turn(try_step(m, -1, -1))
+    } else if cmd.verb == "u" {
+        advance_turn(try_step(m, 1, -1))
+    } else if cmd.verb == "b" {
+        advance_turn(try_step(m, -1, 1))
+    } else if cmd.verb == "n" {
+        advance_turn(try_step(m, 1, 1))
     } else if cmd.verb == "x" or cmd.verb == "wait" {
         advance_turn({ ..m, panel: Map, notice: "You wait a turn." })
     } else if cmd.verb == "f" or cmd.verb == "skill" {
@@ -2032,7 +2040,7 @@ render_panel = |m| match m.panel {
         "RUN HISTORY: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
     }
     Help =>
-        "WASD move & attack | X wait | F skill | Z tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk>\ninv/i | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id>\nquests/q | ghosts | ledger/stats/perks | abandon | reset"
+        "WASD move & attack, y/u/b/n diagonals | X wait | F skill | Z tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk>\ninv/i | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id>\nquests/q | ghosts | ledger/stats/perks | abandon | reset"
 }
 
 view : Model -> Str
@@ -2040,8 +2048,9 @@ view = |m| {
     header = "ABYSS LEDGER  F${m.floor.to_str()}/${max_floor.to_str()} (${m.biome})  ${class_label(m.class_id)}  H${m.heat_level.to_str()}  Run#${m.run_number.to_str()}"
     vitals = "HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}  SHD ${m.health.shield.to_str()}  MP ${m.health.mana.to_str()}  ST ${m.health.stamina.to_str()}  ATK ${effective_attack(m).to_str()}  DEF ${effective_defense(m).to_str()}  G ${m.gold.to_str()}  Pts ${score(m).to_str()}"
     body = render_panel(m)
-    footer = "WASD/X/F/Z | inv shop quests ghosts ledger help | reset"
-    "${header}\n${vitals}\n${body}\n${m.notice}\n${footer}"
+    goal = "Goal: descend to F${max_floor.to_str()} and clear it · ward kills ${sat_sub(m.kills, m.kills_at_floor_start).to_str()}/2 · stairs > at (${stairs_x.to_str()},${stairs_y.to_str()})${if m.health.hp * 4 <= m.health.max_hp and m.phase == "in_progress" { " · LOW HP — Z tonic or retreat" } else { "" }}"
+    footer = "[<] [^] [v] [>] [Skill] [Wait] [Tonic] [Inv] [Shop] [Quests] [Help] [Reset]  (WASD + y/u/b/n diagonals, text box for class/heat/buy)"
+    "${header}\n${vitals}\n${goal}\n${body}\n${m.notice}\n${footer}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -2280,4 +2289,13 @@ expect {
     m0 = { ..init(7), px: stairs_x - 1, py: stairs_y }
     blocked = update(m0, 1, "d")
     blocked.floor == 1 and Str.contains(blocked.notice, "ward")
+}
+
+# Lane RF: diagonals move, goal/ward line and button row declared in view.
+expect {
+    m0 = init(77)
+    diag = update(m0, 1, "n")
+    Str.contains(view(m0), "[Skill]") and Str.contains(view(m0), "Goal: descend") and
+        Str.contains(view(m0), "ward kills") and
+        (diag.px != m0.px or diag.py != m0.py or diag.total_ticks != m0.total_ticks)
 }
