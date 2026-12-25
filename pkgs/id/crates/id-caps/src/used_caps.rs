@@ -1469,7 +1469,7 @@ impl<'c> Scanner<'c> {
                                 match cap_expr(arg) {
                                     Some(Some(lit)) => use_name(&mut facts, lit)?,
                                     Some(None) => {}
-                                    None if matches!(arg, [Token { tok: Tok::Lit, .. }]) => {}
+                                    None if self.is_numeric_cap_arg(node.0, def, arg) => {}
                                     None => facts.dynamic = true,
                                 }
                             }
@@ -1499,6 +1499,38 @@ impl<'c> Scanner<'c> {
             }
         }
         Ok(facts)
+    }
+
+    /// Whether `arg` is a numeric/character literal or an unshadowed
+    /// zero-parameter constant whose body is a single numeric/character literal.
+    fn is_numeric_cap_arg(&self, caller_mod: usize, caller_def: &Def, arg: &[Token]) -> bool {
+        match arg {
+            [Token { tok: Tok::Lit, .. }] => true,
+            [
+                Token {
+                    tok: Tok::Ident(name),
+                    ..
+                },
+            ] => {
+                if let Some((head, rest)) = name.split_once('.') {
+                    if !is_upper_ident(head) || rest.contains('.') {
+                        return false;
+                    }
+                } else if is_locally_bound(caller_def, name) {
+                    return false;
+                }
+                matches!(
+                    self.resolve(caller_mod, name),
+                    Ok(Some((m, def_name)))
+                        if {
+                            let d = &self.closure.modules[m].defs[&def_name];
+                            d.params.is_empty()
+                                && matches!(d.body.as_slice(), [Token { tok: Tok::Lit, .. }])
+                        }
+                )
+            }
+            _ => false,
+        }
     }
 
     fn method_edges(&self, method: &str, facts: &mut Facts) {
@@ -1625,6 +1657,88 @@ impl<'c> Scanner<'c> {
         }
         Ok(())
     }
+}
+
+/// Conservatively checks whether `name` could be shadowed by a parameter,
+/// local binding, lambda parameter, or match-arm pattern inside `def`.
+fn is_locally_bound(def: &Def, name: &str) -> bool {
+    if def.params.iter().any(|p| p == name) {
+        return true;
+    }
+    let body = &def.body;
+    // 1. Any lambda parameter list `|...|` inside `body` (catches both bare
+    //    names and destructuring patterns like `|{ hint_cap }|`).
+    let mut i = 0;
+    while i < body.len() {
+        let can_open_lambda = i == 0
+            || body[i].line_start
+            || matches!(
+                body[i - 1].tok,
+                Tok::Op("(" | "[" | "{" | "," | "=" | "=>" | ":" | "|>" | "|")
+            );
+        if body[i].tok == Tok::Op("|") && can_open_lambda {
+            let mut depth = 0isize;
+            let mut j = i + 1;
+            let mut found_name = false;
+            let mut closed = false;
+            while j < body.len() {
+                match &body[j].tok {
+                    Tok::Op("(" | "[" | "{") => depth += 1,
+                    Tok::Op(")" | "]" | "}") => {
+                        depth -= 1;
+                        if depth < 0 {
+                            break;
+                        }
+                    }
+                    Tok::Op("|") if depth == 0 => {
+                        closed = true;
+                        break;
+                    }
+                    Tok::Op("=" | "=>") if depth == 0 => break,
+                    Tok::Ident(id) if id == name => found_name = true,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if closed {
+                if found_name {
+                    return true;
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // 2. Any local binding `pattern = expr` or match arm `pattern => expr`.
+    for (eq_idx, tok) in body.iter().enumerate() {
+        if !matches!(tok.tok, Tok::Op("=" | "=>")) {
+            continue;
+        }
+        let mut depth = 0isize;
+        let mut j = eq_idx;
+        while j > 0 {
+            j -= 1;
+            let t = &body[j];
+            match &t.tok {
+                Tok::Op(")" | "]" | "}") => depth += 1,
+                Tok::Op("(" | "[" | "{") => {
+                    depth -= 1;
+                    if depth < 0 {
+                        break;
+                    }
+                }
+                Tok::Op("=" | "=>") if depth == 0 => break,
+                Tok::Ident(id) if depth == 0 && id == "match" => break,
+                Tok::Ident(id) if id == name => return true,
+                _ => {}
+            }
+            if depth == 0 && t.line_start && t.tok != Tok::Op("|") {
+                break;
+            }
+        }
+    }
+    false
 }
 
 /// A token slice that is exactly one dotted reference (`Game.program`,
@@ -1852,7 +1966,10 @@ pub fn derive_used_caps(
         let facts = scanner.facts(&node)?;
         #[cfg(test)]
         if facts.dynamic {
-            eprintln!("reachable dynamic capability position: {}", scanner.label(&node));
+            eprintln!(
+                "reachable dynamic capability position: {}",
+                scanner.label(&node)
+            );
         }
         used.extend(facts.names);
         dynamic |= facts.dynamic;
@@ -2146,6 +2263,57 @@ Cap := { next : U64 }.{
         .unwrap();
         assert!(used.used().is_empty());
         assert!(used.certified());
+    }
+
+    #[test]
+    fn numeric_constant_argument_to_a_numeric_cap_parameter_is_not_dynamic() {
+        let used = scan(
+            "hint_cap : U64\nhint_cap = 3\n\ninit = |_seed| clamp_u64(500, hint_cap)\n\nclamp_u64 : U64, U64 -> U64\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
+        )
+        .unwrap();
+        assert!(used.used().is_empty());
+        assert!(used.certified());
+    }
+
+    #[test]
+    fn locally_shadowed_numeric_constant_name_fails_closed_as_dynamic() {
+        // Local let-binding shadows top-level numeric constant `hint_cap = 3`.
+        let shadowed_let = scan(
+            "hint_cap = 3\n\ninit = |seed| {\n\thint_cap = pick(seed)\n\tCap.issue(Cap.empty, hint_cap)\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+        )
+        .unwrap();
+        assert!(shadowed_let.used().contains(UNKNOWN_CAP_USAGE_KEY));
+        assert!(!shadowed_let.certified());
+
+        // Lambda parameter shadows top-level numeric constant `hint_cap = 3`.
+        let shadowed_param =
+            scan("hint_cap = 3\n\ninit = |hint_cap| Cap.issue(Cap.empty, hint_cap)\n").unwrap();
+        assert!(shadowed_param.used().contains(UNKNOWN_CAP_USAGE_KEY));
+        assert!(!shadowed_param.certified());
+
+        // Match arm binding (with guard) shadows top-level numeric constant.
+        let shadowed_match = scan(
+            "hint_cap = 3\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap) if seed == 0 => Cap.issue(Cap.empty, hint_cap)\n\t_ => Cap.empty\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+        )
+        .unwrap();
+        assert!(shadowed_match.used().contains(UNKNOWN_CAP_USAGE_KEY));
+        assert!(!shadowed_match.certified());
+
+        // Lowercase record field access sharing the constant's name fails closed.
+        let field_access = scan(
+            "hint_cap = 3\n\ninit = |seed| {\n\tx = { name: pick(seed) }\n\tCap.issue(Cap.empty, hint_cap.name)\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+        )
+        .unwrap();
+        assert!(field_access.used().contains(UNKNOWN_CAP_USAGE_KEY));
+        assert!(!field_access.certified());
+
+        // Non-numeric top-level constant fails closed.
+        let non_numeric = scan(
+            "hint_cap = pick(0)\n\ninit = |_seed| Cap.issue(Cap.empty, hint_cap)\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+        )
+        .unwrap();
+        assert!(non_numeric.used().contains(UNKNOWN_CAP_USAGE_KEY));
+        assert!(!non_numeric.certified());
     }
 
     #[test]
