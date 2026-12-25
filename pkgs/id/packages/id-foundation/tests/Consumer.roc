@@ -13,6 +13,8 @@ import foundation.Ascii
 import foundation.JsonString
 import foundation.Sat
 import foundation.Quota
+import foundation.RangeWindow
+import foundation.RateScale
 
 Consumer := {}.{}
 
@@ -158,3 +160,7 @@ expect Sat.add(Sat.u64_max, 1) == Sat.u64_max and Sat.sub(1, 2) == 0 and Sat.max
 
 ## Quota: one public behaviour each, through the package.
 expect Quota.init(0, 7_500, 9_000) == Err(InvalidLimit)
+
+## RangeWindow, RateScale: one public behaviour each, through the package.
+expect RangeWindow.init(10, 5) == Err(InvertedRange)
+expect RateScale.per_second_to_per_minute(25) == 1_500
