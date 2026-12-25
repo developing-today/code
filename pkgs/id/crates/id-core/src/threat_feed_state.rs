@@ -294,7 +294,7 @@ impl FeedState {
         match &result {
             Ok(Applied::Advanced(_) | Applied::Rotated | Applied::Revoked) => self.failures = 0,
             Err(error) if error.counts_against_feed() => {
-                self.failures = self.failures.saturating_add(1)
+                self.failures = self.failures.saturating_add(1);
             }
             Ok(_) | Err(_) => {}
         }
