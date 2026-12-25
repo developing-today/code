@@ -34,12 +34,12 @@ This route earns 583 points. Version N1 saves contain the pontoon offset, one qu
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `night-ferryman` (web adapter route `/night-ferryman`):
+`app.toml` declares the runtime contract for `night-ferryman` (`id = "night-ferryman"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/night-ferryman"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
-- **WebAssembly bundle:** `web/night-ferryman-web.wasm`
+- **WebAssembly bundle:** `wasm_bundle = "web/night-ferryman-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise.
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (19 inline `expect` checks in `game/Game.roc`).
 
 Build each target from `pkgs/id` using `bash apps/night-ferryman/program/build.sh`, `bash apps/night-ferryman/web/build.sh`, and `bash apps/night-ferryman/stdio/build.sh`.
