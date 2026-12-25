@@ -25,6 +25,7 @@ import {
   loadNotices,
   renderNoticesDom,
 } from "../platforms/notices-panel.mjs";
+import { sha256Hex } from "../platforms/sha256.mjs";
 
 const FIXTURE_FILES = Object.freeze({
   wasm4: [
@@ -172,6 +173,62 @@ export function verifyShaPrefix(digest, requestedShaPrefix) {
     };
   }
   return { ok: true };
+}
+
+export function verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix = null) {
+  const cartLabel = entry?.cartridgeId || entry?.slug || "cartridge";
+  const actual =
+    typeof validatedDigest === "string" && SHA256_RE.test(validatedDigest.toLowerCase())
+      ? validatedDigest.toLowerCase()
+      : null;
+
+  let pinned = null;
+  if (entry && entry.sha256 !== null && entry.sha256 !== undefined && entry.sha256 !== "") {
+    if (typeof entry.sha256 !== "string" || !SHA256_RE.test(entry.sha256.toLowerCase())) {
+      return {
+        ok: false,
+        reason: `invalid pinned sha256 metadata for '${cartLabel}'`,
+      };
+    }
+    pinned = entry.sha256.toLowerCase();
+  }
+
+  if (expectedShaPrefix && (!pinned || String(expectedShaPrefix).toLowerCase() !== pinned)) {
+    const shaCheck = verifyShaPrefix(actual, expectedShaPrefix);
+    if (!shaCheck.ok) {
+      return {
+        ok: false,
+        reason: `deep-link sha256 '${expectedShaPrefix}' does not match '${cartLabel}'`,
+      };
+    }
+  }
+
+  if (pinned) {
+    if (!actual) {
+      return {
+        ok: false,
+        reason: `cannot verify pinned sha256 for '${cartLabel}': cartridge digest unavailable`,
+      };
+    }
+    if (actual !== pinned) {
+      return {
+        ok: false,
+        reason: `pinned sha256 mismatch for '${cartLabel}': expected ${pinned.slice(0, 12)}…, got ${actual.slice(0, 12)}…`,
+      };
+    }
+  }
+
+  if (expectedShaPrefix) {
+    const shaCheck = verifyShaPrefix(actual, expectedShaPrefix);
+    if (!shaCheck.ok) {
+      return {
+        ok: false,
+        reason: `deep-link sha256 '${expectedShaPrefix}' does not match '${cartLabel}'`,
+      };
+    }
+  }
+
+  return { ok: true, digest: actual };
 }
 
 export function resolveSaveLookupIdentity({
@@ -759,20 +816,24 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       return;
     }
 
-    const validatedDigest =
+    const rawValDigest =
       typeof val.digest === "string" && SHA256_RE.test(val.digest.toLowerCase())
         ? val.digest.toLowerCase()
         : null;
-    if (expectedShaPrefix) {
-      const shaCheck = verifyShaPrefix(validatedDigest, expectedShaPrefix);
-      if (!shaCheck.ok) {
-        supportMode = "degraded";
-        degradedReason = `deep-link sha256 '${expectedShaPrefix}' does not match '${entry.cartridgeId}'`;
-        setStatus(degradedReason, "degraded");
-        renderFrameToDom();
-        renderDiagnostics();
-        return;
-      }
+    const bytesDigest = sha256Hex(romBytes);
+    const validatedDigest = rawValDigest
+      ? rawValDigest === bytesDigest
+        ? rawValDigest
+        : null
+      : bytesDigest;
+    const pinCheck = verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix);
+    if (!pinCheck.ok) {
+      supportMode = "degraded";
+      degradedReason = pinCheck.reason;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
     }
 
     const loadRes = adapter.load(romBytes, {
@@ -820,7 +881,9 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     renderDiagnostics();
   };
 
-  renderCartridgeList(sys, displayedCarts, framingParams, (entry) => loadChip8Cart(entry, null));
+  renderCartridgeList(sys, displayedCarts, framingParams, (entry) =>
+    loadChip8Cart(entry, entry?.sha256 || null),
+  );
 
   if (notFound) {
     activeCartEntry = null;
@@ -945,20 +1008,24 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       renderDiagnostics();
       return;
     }
-    const validatedDigest =
+    const rawValDigest =
       typeof val?.digest === "string" && SHA256_RE.test(val.digest.toLowerCase())
         ? val.digest.toLowerCase()
         : null;
-    if (expectedShaPrefix) {
-      const shaCheck = verifyShaPrefix(validatedDigest, expectedShaPrefix);
-      if (!shaCheck.ok) {
-        supportMode = "degraded";
-        degradedReason = `deep-link sha256 '${expectedShaPrefix}' does not match '${entry.cartridgeId}'`;
-        setStatus(degradedReason, "degraded");
-        renderFrameToDom();
-        renderDiagnostics();
-        return;
-      }
+    const bytesDigest = sha256Hex(romBytes);
+    const validatedDigest = rawValDigest
+      ? rawValDigest === bytesDigest
+        ? rawValDigest
+        : null
+      : bytesDigest;
+    const pinCheck = verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix);
+    if (!pinCheck.ok) {
+      supportMode = "degraded";
+      degradedReason = pinCheck.reason;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
     }
     const loadRes = await adapter.load(romBytes, {
       cartId: entry.cartridgeId,
@@ -1004,7 +1071,9 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     renderDiagnostics();
   };
 
-  renderCartridgeList(sys, cartEntries, framingParams, (entry) => loadCart(entry, null));
+  renderCartridgeList(sys, cartEntries, framingParams, (entry) =>
+    loadCart(entry, entry?.sha256 || null),
+  );
 
   const { matched: initialCart, notFound } = selectStandardCartEntry(cartEntries, requestedSlug);
   if (notFound) {
@@ -1157,6 +1226,9 @@ function wireControls() {
       if (res && res.ok === false) {
         stopRunLoop();
         setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
+      } else if (res && (res.halted === true || res.records?.halted === true)) {
+        stopRunLoop();
+        setStatus(`Execution halted on ${activeSystem?.displayName || "console"}.`, supportMode);
       }
       renderDiagnostics();
     }, Math.round(1000 / hz));

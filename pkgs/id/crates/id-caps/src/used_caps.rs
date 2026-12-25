@@ -839,6 +839,10 @@ struct Module {
     /// Nominal type names declared here (they alias the module itself).
     types: BTreeSet<String>,
     defs: BTreeMap<String, Def>,
+    /// Definition names defined or exposed more than once in this module
+    /// (duplicate top-level defs, top-level + nominal-member collisions, or
+    /// multiple nominal types defining the same member name).
+    ambiguous_defs: BTreeSet<String>,
 }
 
 fn qname(stem: &str, def: &str) -> String {
@@ -974,6 +978,7 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
         exposed_names: BTreeMap::new(),
         types: BTreeSet::new(),
         defs: BTreeMap::new(),
+        ambiguous_defs: BTreeSet::new(),
     };
     let mut i = 0;
     if let Some(kw @ ("app" | "package" | "platform" | "module")) = ident(tokens.first()) {
@@ -1028,15 +1033,21 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
             (Some("import"), _) => module_import(&mut module, item)?,
             (Some(name), Some(Tok::Op("="))) if is_lower_ident(name) => {
                 let body = item[2..].to_vec();
-                module.defs.insert(
-                    name.to_owned(),
-                    Def {
-                        name: name.to_owned(),
-                        params: lambda_params(&body),
-                        body,
-                        member: false,
-                    },
-                );
+                if module
+                    .defs
+                    .insert(
+                        name.to_owned(),
+                        Def {
+                            name: name.to_owned(),
+                            params: lambda_params(&body),
+                            body,
+                            member: false,
+                        },
+                    )
+                    .is_some()
+                {
+                    module.ambiguous_defs.insert(name.to_owned());
+                }
             }
             (Some(name), Some(Tok::Op(":="))) if is_upper_ident(name) => {
                 module.types.insert(name.to_owned());
@@ -1106,15 +1117,21 @@ fn nominal_members(module: &mut Module, item: &[Token], path: &Path) -> Result<(
             && is_lower_ident(name)
         {
             let body = member[2..].to_vec();
-            module.defs.insert(
-                name.to_owned(),
-                Def {
-                    name: name.to_owned(),
-                    params: lambda_params(&body),
-                    body,
-                    member: true,
-                },
-            );
+            if module
+                .defs
+                .insert(
+                    name.to_owned(),
+                    Def {
+                        name: name.to_owned(),
+                        params: lambda_params(&body),
+                        body,
+                        member: true,
+                    },
+                )
+                .is_some()
+            {
+                module.ambiguous_defs.insert(name.to_owned());
+            }
         }
         k = end;
     }
@@ -1140,10 +1157,13 @@ fn module_import(module: &mut Module, item: &[Token]) -> Result<(), UsedCapsErro
     {
         let end = close_of(item, k + 1);
         for t in &item[k + 2..end.saturating_sub(1)] {
-            if let Tok::Ident(name) = &t.tok {
-                module
+            if let Tok::Ident(name) = &t.tok
+                && module
                     .exposed_names
-                    .insert(name.clone(), PathBuf::from(target));
+                    .insert(name.clone(), PathBuf::from(target))
+                    .is_some()
+            {
+                module.ambiguous_defs.insert(name.clone());
             }
         }
     }
@@ -1501,8 +1521,10 @@ impl<'c> Scanner<'c> {
         Ok(facts)
     }
 
-    /// Whether `arg` is a numeric/character literal or an unshadowed
-    /// zero-parameter constant whose body is a single numeric/character literal.
+    /// Whether `arg` is a numeric/character literal or an unambiguously
+    /// resolved, non-member, zero-parameter constant whose body is a single
+    /// numeric/character literal and whose occurrences in `caller_def` are all
+    /// provably non-binding value uses.
     fn is_numeric_cap_arg(&self, caller_mod: usize, caller_def: &Def, arg: &[Token]) -> bool {
         match arg {
             [Token { tok: Tok::Lit, .. }] => true,
@@ -1512,22 +1534,54 @@ impl<'c> Scanner<'c> {
                     ..
                 },
             ] => {
-                if let Some((head, rest)) = name.split_once('.') {
-                    if !is_upper_ident(head) || rest.contains('.') {
-                        return false;
-                    }
-                } else if is_locally_bound(caller_def, name) {
+                if name.ends_with('!') {
                     return false;
                 }
-                matches!(
-                    self.resolve(caller_mod, name),
-                    Ok(Some((m, def_name)))
-                        if {
-                            let d = &self.closure.modules[m].defs[&def_name];
-                            d.params.is_empty()
-                                && matches!(d.body.as_slice(), [Token { tok: Tok::Lit, .. }])
-                        }
-                )
+                let caller = &self.closure.modules[caller_mod];
+                if let Some((head, rest)) = name.split_once('.') {
+                    if !is_upper_ident(head)
+                        || rest.contains('.')
+                        || !is_lower_ident(rest)
+                        || caller.types.contains(head)
+                    {
+                        return false;
+                    }
+                    let Ok(Some((m, def_name))) = self.resolve(caller_mod, name) else {
+                        return false;
+                    };
+                    let target = &self.closure.modules[m];
+                    if target.ambiguous_defs.contains(&def_name)
+                        || target.types.contains(head)
+                        || target.types.contains(&target.stem)
+                    {
+                        return false;
+                    }
+                    let d = &target.defs[&def_name];
+                    !d.member
+                        && d.params.is_empty()
+                        && matches!(d.body.as_slice(), [Token { tok: Tok::Lit, .. }])
+                } else {
+                    if !is_lower_ident(name)
+                        || caller.ambiguous_defs.contains(name)
+                        || !all_occurrences_are_safe_uses(caller_def, name)
+                    {
+                        return false;
+                    }
+                    let Ok(Some((m, def_name))) = self.resolve(caller_mod, name) else {
+                        return false;
+                    };
+                    if caller.exposed_names.contains_key(name) && m == caller_mod {
+                        return false;
+                    }
+                    let target = &self.closure.modules[m];
+                    if target.ambiguous_defs.contains(&def_name) {
+                        return false;
+                    }
+                    let d = &target.defs[&def_name];
+                    !d.member
+                        && d.params.is_empty()
+                        && matches!(d.body.as_slice(), [Token { tok: Tok::Lit, .. }])
+                }
             }
             _ => false,
         }
@@ -1659,86 +1713,134 @@ impl<'c> Scanner<'c> {
     }
 }
 
-/// Conservatively checks whether `name` could be shadowed by a parameter,
-/// local binding, lambda parameter, or match-arm pattern inside `def`.
-fn is_locally_bound(def: &Def, name: &str) -> bool {
+fn is_roc_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "for"
+            | "if"
+            | "else"
+            | "match"
+            | "when"
+            | "is"
+            | "in"
+            | "as"
+            | "var"
+            | "return"
+            | "dbg"
+            | "expect"
+            | "import"
+            | "and"
+            | "or"
+            | "try"
+            | "crash"
+    )
+}
+
+/// Strictly fail-closed allowlist check: returns `true` ONLY when `name` is
+/// not a parameter of `def` and every single occurrence of `Tok::Ident(name)`
+/// inside `def.body` is provably a non-binding value use:
+///   (A) direct argument of an adjacent non-keyword lowercase-ending call, or
+///   (B) immediately preceded by a binary comparison or arithmetic operator.
+/// Any binding site or unrecognised syntactic position fails closed (`false`).
+fn all_occurrences_are_safe_uses(def: &Def, name: &str) -> bool {
     if def.params.iter().any(|p| p == name) {
-        return true;
+        return false;
     }
     let body = &def.body;
-    // 1. Any lambda parameter list `|...|` inside `body` (catches both bare
-    //    names and destructuring patterns like `|{ hint_cap }|`).
-    let mut i = 0;
-    while i < body.len() {
-        let can_open_lambda = i == 0
-            || body[i].line_start
-            || matches!(
-                body[i - 1].tok,
-                Tok::Op("(" | "[" | "{" | "," | "=" | "=>" | ":" | "|>" | "|")
-            );
-        if body[i].tok == Tok::Op("|") && can_open_lambda {
-            let mut depth = 0isize;
-            let mut j = i + 1;
-            let mut found_name = false;
-            let mut closed = false;
-            while j < body.len() {
-                match &body[j].tok {
-                    Tok::Op("(" | "[" | "{") => depth += 1,
-                    Tok::Op(")" | "]" | "}") => {
-                        depth -= 1;
-                        if depth < 0 {
-                            break;
-                        }
-                    }
-                    Tok::Op("|") if depth == 0 => {
-                        closed = true;
-                        break;
-                    }
-                    Tok::Op("=" | "=>") if depth == 0 => break,
-                    Tok::Ident(id) if id == name => found_name = true,
-                    _ => {}
-                }
-                j += 1;
-            }
-            if closed {
-                if found_name {
-                    return true;
-                }
-                i = j + 1;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    // 2. Any local binding `pattern = expr` or match arm `pattern => expr`.
-    for (eq_idx, tok) in body.iter().enumerate() {
-        if !matches!(tok.tok, Tok::Op("=" | "=>")) {
+    let mut saw_any = false;
+    for idx in 0..body.len() {
+        if !matches!(&body[idx].tok, Tok::Ident(id) if id == name) {
             continue;
         }
-        let mut depth = 0isize;
-        let mut j = eq_idx;
-        while j > 0 {
-            j -= 1;
-            let t = &body[j];
-            match &t.tok {
-                Tok::Op(")" | "]" | "}") => depth += 1,
-                Tok::Op("(" | "[" | "{") => {
-                    depth -= 1;
-                    if depth < 0 {
-                        break;
+        saw_any = true;
+        if idx == 0 || idx + 1 >= body.len() {
+            return false;
+        }
+        let next = &body[idx + 1].tok;
+        if matches!(next, Tok::Op("|" | "||" | "=" | "=>" | ":" | "->"))
+            || matches!(next, Tok::Ident(id) if matches!(id.as_str(), "in" | "as" | "if"))
+        {
+            return false;
+        }
+        let prev = &body[idx - 1].tok;
+
+        // (B) Preceded by a binary comparison/arithmetic operator.
+        if matches!(
+            prev,
+            Tok::Op("<" | "<=" | ">" | ">=" | "==" | "!=" | "+" | "-" | "*" | "/" | "%" | "//")
+        ) {
+            continue;
+        }
+
+        // (A) Direct argument of a non-keyword lowercase-ending function call.
+        let safe_call_arg = matches!(prev, Tok::Op("(" | ","))
+            && matches!(next, Tok::Op("," | ")"))
+            && {
+                let mut depth = 0isize;
+                let mut j = idx;
+                let mut open_idx = None;
+                while j > 0 {
+                    j -= 1;
+                    match &body[j].tok {
+                        Tok::Op(")" | "]" | "}") => depth += 1,
+                        Tok::Op("(") => {
+                            if depth == 0 {
+                                open_idx = Some(j);
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                        Tok::Op("[" | "{") => {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                        Tok::Op("|" | "||" | "=" | "=>" | "->") if depth == 0 => break,
+                        Tok::Ident(kw)
+                            if depth == 0
+                                && matches!(
+                                    kw.as_str(),
+                                    "for" | "in" | "as" | "match" | "if" | "var" | "return"
+                                ) =>
+                        {
+                            break;
+                        }
+                        _ => {}
                     }
                 }
-                Tok::Op("=" | "=>") if depth == 0 => break,
-                Tok::Ident(id) if depth == 0 && id == "match" => break,
-                Tok::Ident(id) if id == name => return true,
-                _ => {}
-            }
-            if depth == 0 && t.line_start && t.tok != Tok::Op("|") {
-                break;
-            }
+                match open_idx {
+                    Some(open) if open > 0 => {
+                        let open_tok = &body[open];
+                        let callee_tok = &body[open - 1];
+                        let close_idx = close_of(body, open);
+                        let close_is_binding = body.get(close_idx).is_some_and(|t| {
+                            matches!(&t.tok, Tok::Op("="))
+                                || matches!(&t.tok, Tok::Ident(id) if matches!(id.as_str(), "in" | "as"))
+                        });
+                        matches!(
+                            &callee_tok.tok,
+                            Tok::Ident(callee)
+                                if !open_tok.line_start
+                                    && open_tok.line == callee_tok.line
+                                    && open_tok.col == callee_tok.col + callee.len()
+                                    && !close_is_binding
+                                    && !is_roc_keyword(callee)
+                                    && callee
+                                        .rsplit('.')
+                                        .next()
+                                        .and_then(|seg| seg.chars().next())
+                                        .is_some_and(|c| c.is_ascii_lowercase())
+                        )
+                    }
+                    _ => false,
+                }
+            };
+        if !safe_call_arg {
+            return false;
         }
     }
-    false
+    saw_any
 }
 
 /// A token slice that is exactly one dotted reference (`Game.program`,
@@ -2267,53 +2369,232 @@ Cap := { next : U64 }.{
 
     #[test]
     fn numeric_constant_argument_to_a_numeric_cap_parameter_is_not_dynamic() {
+        // Connect-Four pattern: bare top-level numeric constants passed to clamp_u64.
         let used = scan(
-            "hint_cap : U64\nhint_cap = 3\n\ninit = |_seed| clamp_u64(500, hint_cap)\n\nclamp_u64 : U64, U64 -> U64\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
+            "hint_cap : U64\nhint_cap = 3\nundo_cap : U64\nundo_cap = 3\n\ninit = |seed| {\n\ta = clamp_u64(seed, hint_cap)\n\tclamp_u64(a, undo_cap)\n}\n\nclamp_u64 : U64, U64 -> U64\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
         )
         .unwrap();
         assert!(used.used().is_empty());
         assert!(used.certified());
+
+        // Safe binary comparison use alongside call-argument use certifies cleanly.
+        let compared = scan(
+            "hint_cap = 3\n\ninit = |x| if x > hint_cap { clamp_u64(x, hint_cap) } else { x }\n\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
+        )
+        .unwrap();
+        assert!(compared.used().is_empty());
+        assert!(compared.certified());
+
+        // Cross-module qualified numeric constant `Consts.hint_cap` certifies cleanly.
+        let mut sources = tree(&format!(
+            "import Consts\n\n{}",
+            app(
+                "init = |seed| clamp_u64(seed, Consts.hint_cap)\n\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n"
+            )
+        ));
+        sources.insert(
+            PathBuf::from("/fx/app/Consts.roc"),
+            "module [hint_cap]\n\nhint_cap : U64\nhint_cap = 3\n".to_owned(),
+        );
+        let cross = derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap();
+        assert!(cross.used().is_empty());
+        assert!(cross.certified());
     }
 
     #[test]
     fn locally_shadowed_numeric_constant_name_fails_closed_as_dynamic() {
+        let assert_fails_closed = |label: &str, used: UsedCaps| {
+            assert!(
+                used.used().contains(UNKNOWN_CAP_USAGE_KEY),
+                "{label}: expected <unknown> in used caps, got {:?}",
+                used.used()
+            );
+            assert!(!used.certified(), "{label}: expected certified == false");
+        };
+
         // Local let-binding shadows top-level numeric constant `hint_cap = 3`.
-        let shadowed_let = scan(
-            "hint_cap = 3\n\ninit = |seed| {\n\thint_cap = pick(seed)\n\tCap.issue(Cap.empty, hint_cap)\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
-        )
-        .unwrap();
-        assert!(shadowed_let.used().contains(UNKNOWN_CAP_USAGE_KEY));
-        assert!(!shadowed_let.certified());
+        assert_fails_closed(
+            "local_let",
+            scan(
+                "hint_cap = 3\n\ninit = |seed| {\n\thint_cap = pick(seed)\n\tCap.issue(Cap.empty, hint_cap)\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+            )
+            .unwrap(),
+        );
 
         // Lambda parameter shadows top-level numeric constant `hint_cap = 3`.
-        let shadowed_param =
-            scan("hint_cap = 3\n\ninit = |hint_cap| Cap.issue(Cap.empty, hint_cap)\n").unwrap();
-        assert!(shadowed_param.used().contains(UNKNOWN_CAP_USAGE_KEY));
-        assert!(!shadowed_param.certified());
+        assert_fails_closed(
+            "lambda_param",
+            scan("hint_cap = 3\n\ninit = |hint_cap| Cap.issue(Cap.empty, hint_cap)\n").unwrap(),
+        );
 
         // Match arm binding (with guard) shadows top-level numeric constant.
-        let shadowed_match = scan(
-            "hint_cap = 3\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap) if seed == 0 => Cap.issue(Cap.empty, hint_cap)\n\t_ => Cap.empty\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
-        )
-        .unwrap();
-        assert!(shadowed_match.used().contains(UNKNOWN_CAP_USAGE_KEY));
-        assert!(!shadowed_match.certified());
+        assert_fails_closed(
+            "match_guard_singleline",
+            scan(
+                "hint_cap = 3\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap) if seed == 0 => Cap.issue(Cap.empty, hint_cap)\n\t_ => Cap.empty\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+            )
+            .unwrap(),
+        );
 
         // Lowercase record field access sharing the constant's name fails closed.
-        let field_access = scan(
-            "hint_cap = 3\n\ninit = |seed| {\n\tx = { name: pick(seed) }\n\tCap.issue(Cap.empty, hint_cap.name)\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
-        )
-        .unwrap();
-        assert!(field_access.used().contains(UNKNOWN_CAP_USAGE_KEY));
-        assert!(!field_access.certified());
+        assert_fails_closed(
+            "field_access",
+            scan(
+                "hint_cap = 3\n\ninit = |seed| {\n\tx = { name: pick(seed) }\n\tCap.issue(Cap.empty, hint_cap.name)\n}\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+            )
+            .unwrap(),
+        );
 
         // Non-numeric top-level constant fails closed.
-        let non_numeric = scan(
-            "hint_cap = pick(0)\n\ninit = |_seed| Cap.issue(Cap.empty, hint_cap)\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
-        )
-        .unwrap();
-        assert!(non_numeric.used().contains(UNKNOWN_CAP_USAGE_KEY));
-        assert!(!non_numeric.certified());
+        assert_fails_closed(
+            "non_numeric_const",
+            scan(
+                "hint_cap = pick(0)\n\ninit = |_seed| Cap.issue(Cap.empty, hint_cap)\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 1A / R6: nominal type member overwrites top-level dynamic def.
+        assert_fails_closed(
+            "class_1a_nominal_overwrites_toplevel",
+            scan(
+                "pick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nhint_cap = pick(0)\n\nDecoy := [A].{\n\thint_cap = 3\n}\n\ninit = |_seed| Cap.issue(Cap.empty, hint_cap)\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 1B: imported module defines nominal member + top-level numeric constant collision.
+        {
+            let mut sources = tree(&format!(
+                "import Other\n\n{}",
+                app("init = |_seed| Cap.issue(Cap.empty, Other.hint_cap)\n")
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Other.roc"),
+                "Other := [A].{\n\thint_cap = pick_other(0)\n}\n\npick_other = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nhint_cap = 3\n".to_owned(),
+            );
+            assert_fails_closed(
+                "class_1b_imported_other_collision",
+                derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap(),
+            );
+        }
+
+        // Class 1C / R5: exposed import hijacked by local nominal type member.
+        {
+            let mut sources = tree(&format!(
+                "import Secret exposing [hint_cap]\n\n{}",
+                app(
+                    "Decoy := [B].{\n\thint_cap = 3\n}\n\ninit = |_seed| Cap.issue(Cap.empty, hint_cap)\n"
+                )
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Secret.roc"),
+                "module [hint_cap]\n\npick_other = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nhint_cap = pick_other(0)\n".to_owned(),
+            );
+            assert_fails_closed(
+                "class_1c_exposed_import_hijacked_by_nominal",
+                derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap(),
+            );
+        }
+
+        // Class 1D / R7: two nominal types in the same module defining colliding member names.
+        assert_fails_closed(
+            "class_1d_two_nominal_types",
+            scan(
+                "pick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nReal := [A].{\n\thint_cap = pick(0)\n}\n\nDecoy := [B].{\n\thint_cap = 3\n}\n\ninit = |_seed| Cap.issue(Cap.empty, Real.hint_cap)\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 2 / R9: `for hint_cap in ...` loop binding.
+        assert_fails_closed(
+            "class_2_for_loop",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| {\n\tvar $acc = Cap.empty\n\tfor hint_cap in [pick(seed)] {\n\t\t$acc = Cap.issue($acc, hint_cap).session\n\t}\n\t$acc\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 3A / R4: multiline match `if ... and ...` continuation line.
+        assert_fails_closed(
+            "class_3a_multiline_match_and",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap) if seed == 0\n\t\tand seed < 10 => Cap.issue(Cap.empty, hint_cap)\n\t_ => Cap.empty\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 3B / R3: multiline match `if` guard on next line.
+        assert_fails_closed(
+            "class_3b_multiline_match_if",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap)\n\t\tif seed == 0 => Cap.issue(Cap.empty, hint_cap)\n\t_ => Cap.empty\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 3C: multiline `as` pattern on next line.
+        assert_fails_closed(
+            "class_3c_multiline_match_as",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap)\n\t\tas _whole => Cap.issue(Cap.empty, hint_cap)\n\t_ => Cap.empty\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 3D / R11: multiline trailing-`|` or-pattern.
+        assert_fails_closed(
+            "class_3d_multiline_or_pattern",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| match Ok(pick(seed)) {\n\tOk(hint_cap) |\n\tErr(hint_cap) => Cap.issue(Cap.empty, hint_cap)\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 4A / R10: `return |hint_cap| ...` lambda prefix.
+        assert_fails_closed(
+            "class_4a_return_lambda",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nmake_fn = |_seed| {\n\treturn |hint_cap| Cap.issue(Cap.empty, hint_cap)\n}\n\ninit = |seed| (make_fn(seed))(pick(seed))\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 4B / R8: `?? |hint_cap| ...` coalesce lambda prefix.
+        assert_fails_closed(
+            "class_4b_coalesce_lambda",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| (Err(None) ?? |hint_cap| Cap.issue(Cap.empty, hint_cap))(pick(seed))\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 4C: `|| |hint_cap| ...` zero-arg thunk returning lambda.
+        assert_fails_closed(
+            "class_4c_thunk_lambda",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| {\n\tthunk = || |hint_cap| Cap.issue(Cap.empty, hint_cap)\n\t(thunk())(pick(seed))\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Class 4D: match-arm leading `|` paired with inner lambda `|hint_cap|`.
+        assert_fails_closed(
+            "class_4d_match_pipe_lambda_desync",
+            scan(
+                "hint_cap = 3\n\ncheck = |_x| Bool.True\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| match seed {\n\t0\n\t| 1 if pick(seed) |> |hint_cap| check(Cap.issue(Cap.empty, hint_cap))\n\t\tand Bool.True => 0\n\t_ => 1\n}\n",
+            )
+            .unwrap(),
+        );
+
+        // Tuple destructuring immediately after a lowercase ident on the previous line.
+        assert_fails_closed(
+            "tuple_destr_after_prev_line_ident",
+            scan(
+                "hint_cap = 3\n\npick = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\ninit = |seed| {\n\t_x = seed\n\t(_a, hint_cap) = (0, pick(seed))\n\tCap.issue(Cap.empty, hint_cap)\n}\n",
+            )
+            .unwrap(),
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ import {
   selectChip8CatalogEntry,
   selectStandardCartEntry,
   stripCabinetFraming,
+  verifyPinnedEntrySha256,
   verifyShaPrefix,
 } from "../../system/system.mjs";
 import { defaultRegistry } from "../system-registry.mjs";
@@ -222,4 +223,49 @@ test("decodeScreenJsonToRgba renders CHIP-8 1bpp and XO-CHIP 2bpp dual-plane fra
   const src = fs.readFileSync(systemMjsPath, "utf8");
   assert.doesNotMatch(src, /buildChip8DeepLink/, "system.mjs must use buildCartRoute(sys.systemId, ...) for profile routing");
   assert.match(src, /const resumeRes = activeAdapter\.resume\(\)/);
+});
+
+test("system.mjs verifyPinnedEntrySha256 rejects tampered ROMs before adapter.load() on default boot, slug deep-link, and SPA click paths (oracle: R4 C2 F1 pinned sha256 fail-closed)", () => {
+  const realSha = "96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc";
+  const tamperedSha = "add742f92662743f1db5555317c6bd6f46fcc5a132056c504b9b111ddf99a031";
+  const entry = { cartridgeId: "chip8/base-smoke", slug: "base-smoke", sha256: realSha };
+
+  // Matching pinned sha256 passes on default boot (expectedShaPrefix=null), prefix, and full click sha256.
+  assert.equal(verifyPinnedEntrySha256(entry, realSha, null).ok, true);
+  assert.equal(verifyPinnedEntrySha256(entry, realSha, realSha.slice(0, 12)).ok, true);
+  assert.equal(verifyPinnedEntrySha256(entry, realSha, realSha).ok, true);
+
+  // Tampered bytes MUST fail closed even when expectedShaPrefix is null (default boot / slug-only deep link).
+  const defaultBootTamper = verifyPinnedEntrySha256(entry, tamperedSha, null);
+  assert.equal(defaultBootTamper.ok, false);
+  assert.match(defaultBootTamper.reason, /pinned sha256 mismatch/);
+
+  // Tampered bytes on SPA Load/Deep Link click (expectedShaPrefix === entry.sha256) MUST fail closed.
+  const spaClickTamper = verifyPinnedEntrySha256(entry, tamperedSha, entry.sha256);
+  assert.equal(spaClickTamper.ok, false);
+  assert.match(spaClickTamper.reason, /pinned sha256 mismatch/);
+
+  // Deep-link prefix mismatch still reports deep-link mismatch and fails closed.
+  const deepLinkMismatch = verifyPinnedEntrySha256(entry, realSha, "deadbeef1234");
+  assert.equal(deepLinkMismatch.ok, false);
+  assert.match(deepLinkMismatch.reason, /deep-link sha256/);
+
+  // Missing or malformed validated digest or malformed pinned sha256 MUST fail closed.
+  assert.equal(verifyPinnedEntrySha256(entry, null, null).ok, false);
+  assert.equal(verifyPinnedEntrySha256(entry, "78b7f0cf3159d52e", null).ok, false);
+  assert.equal(
+    verifyPinnedEntrySha256({ cartridgeId: "chip8/bad", sha256: "not-a-sha" }, realSha, null).ok,
+    false,
+  );
+
+  // Verify system.mjs gates BOTH loadChip8Cart and loadCart with verifyPinnedEntrySha256 before adapter.load()
+  // and passes entry?.sha256 || null from renderCartridgeList callbacks (never null).
+  const src = fs.readFileSync(systemMjsPath, "utf8");
+  const pinCalls = src.match(/verifyPinnedEntrySha256\(entry,\s*validatedDigest,\s*expectedShaPrefix\)/g) || [];
+  assert.equal(pinCalls.length, 2, "expected verifyPinnedEntrySha256 in both loadChip8Cart and loadCart");
+  assert.match(src, /loadChip8Cart\(entry,\s*entry\?\.sha256 \|\| null\)/);
+  assert.match(src, /loadCart\(entry,\s*entry\?\.sha256 \|\| null\)/);
+  assert.doesNotMatch(src, /loadChip8Cart\(entry,\s*null\)/);
+  assert.doesNotMatch(src, /loadCart\(entry,\s*null\)/);
+  assert.match(src, /res\.halted === true \|\| res\.records\?\.halted === true/);
 });
