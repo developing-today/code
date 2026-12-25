@@ -1060,7 +1060,82 @@ function mirrorMarket(scene, lines) {
   return [1, 5];
 }
 
-function defaultBoard(scene, id, lines) {
+export function computePlayhouseBoardLayout({
+  cols = 1,
+  rows = 1,
+  rightPad = 0,
+  frameWidth = 480,
+  frameHeight = 288,
+  containerWidth,
+  viewportWidth,
+  viewportHeight,
+  deckPadX = 8,
+  headerHeight = 24,
+  bottomPad = 8,
+  outerPad = 12,
+} = {}) {
+  const colCount = Math.max(1, Math.floor(Number.isFinite(cols) && cols > 0 ? cols : 1));
+  const rowCount = Math.max(1, Math.floor(Number.isFinite(rows) && rows > 0 ? rows : 1));
+  const safeRight = Number.isFinite(rightPad) && rightPad > 0 ? Math.floor(rightPad) : 0;
+  const safeDeckX = Number.isFinite(deckPadX) && deckPadX >= 0 ? Math.floor(deckPadX) : 8;
+  const safeHdr = Number.isFinite(headerHeight) && headerHeight >= 0 ? Math.floor(headerHeight) : 24;
+  const safeBottom = Number.isFinite(bottomPad) && bottomPad >= 0 ? Math.floor(bottomPad) : 8;
+  const safeOuter = Number.isFinite(outerPad) && outerPad >= 0 ? Math.floor(outerPad) : 12;
+
+  const logicalW = Number.isFinite(frameWidth) && frameWidth > 0 ? Math.floor(frameWidth) : 480;
+  const logicalH = Number.isFinite(frameHeight) && frameHeight > 0 ? Math.floor(frameHeight) : 288;
+  const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : logicalW;
+  const vh = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 768;
+  const cw = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : vw;
+
+  // Responsive display target matching grid-canvas.mjs (narrow phones + soft keyboard).
+  const vwCap = vw < logicalW ? Math.max(120, vw - 16) : vw;
+  const displayW = Math.max(120, Math.min(logicalW, Math.floor(Math.min(logicalW, cw, vwCap))));
+  const displayH = vh < 520
+    ? Math.max(120, Math.min(logicalH, Math.floor(vh * 0.45)))
+    : logicalH;
+
+  // In the drawing coordinate box (frameW x frameH), keep the deck + right gutter strictly in-bounds.
+  const minLeft = safeDeckX;
+  const minTop = safeHdr;
+  const padX = Math.max(safeDeckX, safeOuter);
+  const padBottom = Math.max(safeBottom, 8);
+  const maxW = Math.max(1, logicalW - padX * 2 - safeRight);
+  const maxH = Math.max(1, logicalH - safeHdr - padBottom);
+  const fitCell = Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount));
+  const cell = Math.max(1, fitCell);
+  const boardW = cell * colCount;
+  const boardH = cell * rowCount;
+  const overflowX = boardW > maxW;
+  const overflowY = boardH > maxH;
+  const frameW = overflowX ? boardW + safeRight + padX * 2 : logicalW;
+  const frameH = overflowY ? boardH + safeHdr + padBottom : logicalH;
+  const left = Math.max(minLeft, Math.round((frameW - boardW - safeRight) / 2));
+  const top = Math.max(minTop, Math.round(safeHdr + (frameH - safeHdr - padBottom - boardH) / 2));
+  return {
+    frameW,
+    frameH,
+    displayW,
+    displayH,
+    maxW,
+    maxH,
+    cell,
+    boardW,
+    boardH,
+    left,
+    top,
+    rightPad: safeRight,
+    deckX: left - safeDeckX,
+    deckY: top - safeHdr,
+    deckW: boardW + safeDeckX * 2 + safeRight,
+    deckH: boardH + safeHdr + safeBottom,
+    overflowX,
+    overflowY,
+    overflow: overflowX || overflowY,
+  };
+}
+
+function defaultBoard(scene, id, lines, style) {
   if (!Array.isArray(lines) || lines.length < 4) return null;
 
   const isBinairoRow = raw => /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(raw);
@@ -1181,12 +1256,20 @@ function defaultBoard(scene, id, lines) {
   const {c, t} = scene;
   sky(scene);
   const rightPad = waitNotes.some(Boolean) ? 26 : 0;
-  const maxW = 440 - rightPad, maxH = 236;
-  const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
-  const boardW = cell * colCount, boardH = cell * rowCount;
-  const left = Math.round((480 - boardW - rightPad) / 2);
-  const top = Math.round((288 - boardH) / 2) + 8;
-  deck(scene, left - 8, top - 24, boardW + 16 + rightPad, boardH + 32);
+  const win = typeof globalThis !== "undefined" ? globalThis.window : null;
+  const vv = win?.visualViewport;
+  const layout = computePlayhouseBoardLayout({
+    cols: colCount,
+    rows: rowCount,
+    rightPad,
+    frameWidth: 480,
+    frameHeight: 288,
+    containerWidth: style?.containerWidth,
+    viewportWidth: style?.viewportWidth ?? vv?.width ?? win?.innerWidth,
+    viewportHeight: style?.viewportHeight ?? vv?.height ?? win?.innerHeight,
+  });
+  const { cell, boardW, boardH, left, top, deckX, deckY, deckW, deckH } = layout;
+  deck(scene, deckX, deckY, deckW, deckH);
   label(c, String(id || "").replaceAll("-", " ").toUpperCase(), left + boardW / 2, top - 12, 11, t.light, boardW);
 
   for (let r = 0; r < rowCount; r++) {
@@ -1195,13 +1278,13 @@ function defaultBoard(scene, id, lines) {
       const token = String(cellObj.token ?? "").trim();
       const x = left + col * cell + cell / 2;
       const y = top + r * cell + cell / 2;
-      const gap = mode === "binairo" ? Math.min(4, Math.max(2, cell * 0.12)) : 2;
-      const w = Math.max(4, cell - gap);
-      const h = Math.max(4, cell - gap);
-      const corner = Math.min(t.corner, Math.max(2, Math.floor(cell * 0.2)));
+      const gap = cell <= 4 ? 0 : (mode === "binairo" ? Math.min(4, Math.max(1, cell * 0.12)) : Math.min(2, Math.max(1, cell * 0.12)));
+      const w = Math.max(1, cell - gap);
+      const h = Math.max(1, cell - gap);
+      const corner = cell <= 4 ? 0 : Math.min(t.corner, Math.max(1, Math.floor(cell * 0.2)));
       figure(c, "cell", `${col},${r}`, x, y, w, h, !!cellObj.selected);
       if (cellObj.selected) {
-        box(c, x - cell / 2 + 0.5, y - cell / 2 + 0.5, cell - 1, cell - 1, corner, gold);
+        box(c, x - cell / 2 + 0.5, y - cell / 2 + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1), corner, gold);
       }
       if (!token || token === ".") {
         box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
@@ -1239,7 +1322,7 @@ function defaultBoard(scene, id, lines) {
           box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
         }
         box(c, x - w / 2, y - h / 2, w, h, corner, fill);
-        label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, w - 2);
+        label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, Math.max(1, w - 2));
       }
     }
     if (waitNotes[r]) {
@@ -1278,6 +1361,6 @@ export function draw(c,id,lines,style) {
     case "summit-bluff": return bluff(scene,lines);
     case "harbor-auction": return harbor(scene,lines);
     case "mirror-market": return mirrorMarket(scene,lines);
-    default: return defaultBoard(scene,id,lines);
+    default: return defaultBoard(scene,id,lines,style);
   }
 }

@@ -2316,12 +2316,33 @@ body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
   align-items: stretch;
   gap: 4px;
 }
-body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, #surface, #controls, #audio-caption),
-body[data-cabinet="play"] #controls > :not(#keys, #line),
+body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, .tool-form, #surface, #controls, #audio-caption),
+body[data-cabinet="play"] #controls > :not(#keys, #hold-mode-toggle, #line),
 body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys > button) #line,
 body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
 body[data-cabinet="play"] #keys button::before {
   display: none;
+}
+body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form) {
+  grid-template-areas: "bar" "tool" "field" "pad";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, auto) minmax(120px, 1fr) auto;
+  overflow: auto;
+}
+body[data-cabinet="play"] main:not(.bc) > .tool-form {
+  grid-area: tool;
+  min-width: 0;
+  min-height: 0;
+  max-height: 46dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border, #314054);
+  border-radius: 10px;
+  background: var(--surface, #151e2c);
+  color: var(--text, #edf4ff);
 }
 body[data-cabinet="play"] main:not(.bc) > header {
   grid-area: bar;
@@ -2393,6 +2414,15 @@ body[data-cabinet="play"] #controls #keys .direction-pad button {
     grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
     grid-template-rows: auto minmax(0, 1fr);
     gap: 4px 8px;
+  }
+  body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form) {
+    grid-template-areas: "bar bar" "tool field" "tool pad";
+    grid-template-columns: clamp(280px, 38vw, 460px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  body[data-cabinet="play"] main:not(.bc) > .tool-form {
+    max-height: none;
   }
   body[data-cabinet="play"] main > #controls {
     max-height: none;
@@ -2584,9 +2614,15 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   color: #edf4ff;
   font-size: 14px;
 }
-.vault-ac button[aria-selected="true"], .vault-ac button:hover {
+.vault-ac button[aria-selected="true"] {
   background: #332f56;
   border-color: #968ace;
+}
+@media (hover: hover) {
+  .vault-ac button:hover {
+    background: #332f56;
+    border-color: #968ace;
+  }
 }
 .vault-ac small {
   color: #b4c1d6;

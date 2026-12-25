@@ -10,7 +10,8 @@
 //      Blocked open-PR files are explicitly listed and skipped until merged:
 //      - player/player.mjs (#30796, #31012)
 //      - store/account.mjs (#30915)
-//   4. CSS mobile/a11y oracle across all 20 M4-owned stylesheets:
+//   4. CSS mobile/a11y oracle across all 44 active stylesheets (plus dedicated
+//      M7 checks on super/hotel.css and crew/style.css = 46/46 total):
 //      - zero font-size declarations below 11px
 //      - at least one :focus-visible selector rule
 //      - every :hover selector sits inside an @media (...) block matching hover: hover
@@ -68,26 +69,50 @@ export const BLOCKED_JS_BUTTON_FILES = {
 };
 
 const OWNED_CSS_FILES = [
+  "community/activity.css",
   "community/appearance.css",
-  "store/store.css",
-  "pages/pages.css",
-  "pages/editor.css",
-  "community/panel.css",
   "community/audio.css",
   "community/circles.css",
   "community/dock.css",
   "community/follow.css",
   "community/id-open.css",
   "community/palette.css",
+  "community/panel.css",
+  "community/people.css",
   "community/private-saves.css",
+  "community/shell.css",
   "graph/graph.css",
+  "graph/picker.css",
+  "haven/style.css",
   "live/cabinet.css",
   "live/races/race.css",
+  "pages/editor.css",
+  "pages/pages.css",
+  "platforms/platform.css",
+  "player/boards.css",
+  "player/checklist.css",
   "player/club/garden.css",
   "player/club/pair.css",
+  "player/player.css",
+  "player/replay.css",
+  "player/replays/library.css",
+  "player/vault.css",
+  "reach/reach.css",
+  "realms/hollow.css",
   "realms/journeys.css",
   "realms/party.css",
+  "realms/style.css",
+  "realms/town-panel.css",
+  "realms/trail.css",
   "realms/vale-look.css",
+  "realms/vale.css",
+  "services/atlas-notes/theme.css",
+  "signal/style.css",
+  "starter/style.css",
+  "store/publish.css",
+  "store/store.css",
+  "super/fixtures.css",
+  "tables/workshop.css",
 ];
 
 function discoverHtmlFiles(dir, prefix = "") {
@@ -460,5 +485,34 @@ test("super/hotel.css and crew/style.css guard base/themed link rules against #i
     crewCss,
     /(^|\n)a:where\(:not\(#id-appearance\s+\*\)\)\s*\{[^}]*color:\s*var\(--teal\)/s,
     "crew/style.css base `a` rule must use :where(:not(#id-appearance *))",
+  );
+});
+
+test("boards.css and player.css keep .tool-form and #hold-mode-toggle visible in cabinet play mode (Pass 5 M1 oracle)", () => {
+  const boardsCss = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "player/boards.css"), "utf8"),
+  );
+  const playerCss = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "player/player.css"), "utf8"),
+  );
+  assert.doesNotMatch(
+    boardsCss,
+    /body\[data-cabinet="play"\]\s+\.tool-form\s*\{[^}]*display\s*:\s*none/i,
+    "player/boards.css must not hide .tool-form in data-cabinet=play",
+  );
+  assert.match(
+    playerCss,
+    /main:not\(\.bc\)\s*>\s*:not\([^)]*\.tool-form[^)]*\)/,
+    "player/player.css must exempt .tool-form from cabinet play hiding rule",
+  );
+  assert.match(
+    playerCss,
+    /#controls\s*>\s*:not\([^)]*#hold-mode-toggle[^)]*\)/,
+    "player/player.css must exempt #hold-mode-toggle from cabinet play hiding rule",
+  );
+  assert.match(
+    playerCss,
+    /main:not\(\.bc\):has\(>\s*\.tool-form\)/,
+    "player/player.css must assign a dedicated grid area when .tool-form is mounted",
   );
 });
