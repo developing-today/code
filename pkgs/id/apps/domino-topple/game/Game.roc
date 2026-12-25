@@ -267,6 +267,20 @@ cycle = |m| {
     }
 }
 
+## Direct piece keys 1-5 lay that piece in one press (F cycling took five).
+set_piece : Model, U64, Str -> Model
+set_piece = |m, code, key| {
+    c = m.cursor
+    f = field_at(m, c)
+    if c == m.starter or !(f == open_square or standing(f)) { m }
+    else if f == open_square and placed(m) >= budget(m.difficulty) { m }
+    else if f == code { m }
+    else {
+        laid = put(m, c, code)
+        { ..laid, path: "${m.path}${key}" }
+    }
+}
+
 clear : Model -> Model
 clear = |m|
     if m.cursor == m.starter or !standing(field_at(m, m.cursor)) { m }
@@ -314,6 +328,11 @@ update = |m, _pid, raw_key| {
     else if key == "f" { cycle(m) }
     else if key == "c" { clear(m) }
     else if key == "z" { clear_all(m) }
+    else if key == "1" { set_piece(m, domino, key) }
+    else if key == "2" { set_piece(m, slash, key) }
+    else if key == "3" { set_piece(m, backslash, key) }
+    else if key == "4" { set_piece(m, fork, key) }
+    else if key == "5" { set_piece(m, ball, key) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
     else { m }
 }
@@ -379,7 +398,7 @@ view = |m| {
         else if m.running { "Watch the chain" }
         else if m.path == "" { "WASD/arrows move  F place  C clear  Z clear-all  X tip  V level" }
         else { "WASD/arrows move  F place  C clear  Z clear-all  X tip" }
-    buttons = "[up][down][left][right] [place f] [clear c] [all z] [tip x] [next n]"
+    buttons = "[up][down][left][right] [1 D][2 /][3 \\] [4 Y][5 o] [place f] [clear c] [all z] [tip x] [next n]"
     "DOMINO TOPPLE  ${level(m)}  course ${(m.seed + 1).to_str()}/${seed_count.to_str()}  tick ${m.clock.to_str()}  Score ${points(m).to_str()} pts\n${status}\n${board(m)}\n${notice(m)}\n${hint}\n${buttons}"
 }
 
@@ -487,3 +506,7 @@ expect update(play(init(0), route_zero), 1, "next") == start(1, 2)
 expect Str.contains(view(init(0)), "Score 0 pts") and Str.contains(view(init(0)), "[place f]") and Str.contains(view(init(0)), "[next n]")
 expect Str.contains(view(play(init(0), route_zero)), "YOU WIN!") and Str.contains(view(play(init(0), route_zero)), "[next] next course")
 expect Str.contains(view(play(init(0), "x..")), "3 flag(s) still standing") and Str.contains(view(play(init(0), "x..")), "[retry/reset]")
+
+## Lane RN: direct 1-5 piece keys lay in one press and replay on the tape.
+expect field_at(play(init(0), "s4"), 136) == fork and field_at(play(init(0), "s5"), 136) == ball
+expect restore(snapshot(play(init(0), "s4d5"))) == play(init(0), "s4d5")

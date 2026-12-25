@@ -9,16 +9,14 @@ pins, discovered checks, and moving into check are all handled by
 the one filter. Checkmate and stalemate end the game; a side to move
 with no legal move loses if it is in check and draws if it is not.
 
-The AI is weak on purpose — that is the acceptance bar, not a bug.
-It looks exactly one ply ahead and scores a move only by the
-material it captures this turn, plus the promotion bonus and a
-whisper for advancing a pawn. Uniform jitter of 0..40 rides on
-every score, and one draw in four ignores the scores entirely and
-plays a uniformly random legal move. It never checks whether the
-piece it just moved can be recaptured, never looks at the
-opponent's threats, and has no opening book. A beginner is
-genuinely hampered; anyone good at chess — plenty of children —
-beats it easily.
+The default AI (level 1) is weak on purpose — that is the acceptance bar,
+not a bug. At level 1 it looks one ply ahead and scores a move only by
+captured material, promotion bonus, and pawn advancement, with uniform
+jitter of 0..40 and a 1-in-4 uniformly random blunder draw. `game/Game.roc`
+also supports level 2 (halves the opponent's best reply capture, jitter
+0..15, 1-in-10 blunder draw) and level 3 (subtracts the opponent's best
+reply capture in full, jitter 0..5, no blunder draw); none of the levels
+uses an opening book.
 
 Everything is a pure function of the model and the event:
 keystrokes are journaled like any other world input, the AI replies
@@ -47,9 +45,11 @@ negotiated — alternate, primary (cursor moves, erase/rewrite), or
 the low-write text mode from the #14861 harness slices. The game
 never changes when the mode does.
 
-Records are published as JSON: `{"white": 16, "black": 15,
-"phase": "playing", "plies": 7, "turn": "black", "white_player": "ann",
-"black_player": "AI"}`, so `id world records` and
+Records are published as a 16-field JSON object (`choices`, `check`,
+`white`, `black`, `phase`, `plies`, `turn`, `board`, `level`, `score`,
+`last_move`, `material_white`, `material_black`, `white_player`,
+`black_player`, and `app_result` containing `app_id`, `result_kind`,
+`players`, `outcome`, and `summary`), so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object —
 board, castling rights, and en-passant target included — and
@@ -114,7 +114,7 @@ and the Actions/Blacksmith/laptop game remain outstanding under #15112.
 ## Build and test
 
 ```sh
-# Run the 77 inline `expect` tests in game/Game.roc
+# Run the 126 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 
 cd program
@@ -149,10 +149,12 @@ command. It omits the bearer invitation and uses mode `0600` on Unix.
 
 ## Platforms, stdio, and browser WASM (`app.toml`)
 
-`app.toml` declares `id = "chess"` (`version = "0.1.0"`), `[interfaces.web]`
-with `mode = "adapter"` and `route = "/chess"`, and all 8 supported platforms
-(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
-`roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "screen"`,
+`app.toml` declares `[app]` (`id = "chess"`, `name = "Chess"`,
+`version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`),
+`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]`
+(`mode = "adapter"`, `route = "/chess"`), and `[platforms]` with all 8 supported
+platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "screen"`,
 `line_mode = true`, `wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`,
 and `permissions = ["players"]`.
 

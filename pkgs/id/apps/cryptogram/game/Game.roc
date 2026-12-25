@@ -9,7 +9,7 @@ import rng.Rng
 
 Quote : { text : Str, author : Str }
 
-Command : [Reset, New, Hint, Map(U8, U8), Clear(U8), Invalid]
+Command : [Reset, New, Hint, Undo, Map(U8, U8), Clear(U8), Invalid]
 
 Model : {
     seed : U64,
@@ -60,7 +60,7 @@ quotes = [
 ]
 
 help_line : Str
-help_line = "Type X=Y to read cipher X as Y, X=. to clear it, hint, reset, or new"
+help_line = "Type X=Y to read cipher X as Y, X=. to clear it  [hint] [undo] [new] [reset]"
 
 init : U64 -> Model
 init = |seed| deal(seed)
@@ -84,6 +84,7 @@ update = |model, _player, raw| match parse_command(raw) {
     Reset => deal(model.seed)
     New => deal(if model.seed == 18446744073709551615 { 0 } else { model.seed + 1 })
     Hint => hint(model)
+    Undo => undo(model)
     Map(c, p) => map_letter(model, c, p)
     Clear(c) => clear_letter(model, c)
     Invalid => model
@@ -105,6 +106,8 @@ parse_command = |raw| {
             New
         } else if text == "HINT" {
             Hint
+        } else if text == "UNDO" {
+            Undo
         } else if List.len(bytes) == 3 and byte_at(bytes, 1) == 61 {
             pair_command(byte_at(bytes, 0), byte_at(bytes, 2))
         } else if head == "MAP" and List.len(args) == 3 {
@@ -181,6 +184,27 @@ hint = |model| {
             Err(_) => model
         }
     }
+}
+
+## Undo replays the accepted history minus its last move.
+undo : Model -> Model
+undo = |model|
+    if List.is_empty(model.history) {
+        model
+    } else {
+        List.fold(List.drop_last(model.history, 1), deal(model.seed), |m, step| update(m, 0, step))
+    }
+
+correct_count : Model -> U64
+correct_count = |model| List.count_if(cipher_letters(model), |c| guess_for(model, c) == plain_for(model, c))
+
+## Live score: right letters pay, hints and conflicts cost, solving banks
+## a bonus. Never below zero.
+points : Model -> U64
+points = |model| {
+    earned = correct_count(model) * 50 + if model.won { 500 } else { 0 }
+    costs = model.hints * 30 + List.len(conflicts(model)) * 20
+    if earned > costs { earned - costs } else { 0 }
 }
 
 finish : Model -> Model
@@ -301,9 +325,9 @@ view = |model| {
     total = List.len(cipher_letters(model))
     clash_note = if List.len(clashes) == 0 { "" } else { " · Conflict on ${letters_str(clashes)}" }
     status = if model.won {
-        "SOLVED in ${List.len(model.history).to_str()} moves with ${model.hints.to_str()} hints — ${quote_of(model).author}"
+        "SOLVED in ${List.len(model.history).to_str()} moves with ${model.hints.to_str()} hints · ${points(model).to_str()} pts — ${quote_of(model).author}"
     } else {
-        "Mapped ${mapped_count(model).to_str()}/${total.to_str()} · Hints ${model.hints.to_str()}${clash_note}"
+        "Mapped ${mapped_count(model).to_str()}/${total.to_str()} · Right ${correct_count(model).to_str()}/${total.to_str()} · Hints ${model.hints.to_str()} · ${points(model).to_str()} pts${clash_note}"
     }
     "CRYPTOGRAM  seed=${model.seed.to_str()}\n${cipher_text(model)}\n${decoded_text(model)}\nKey ${Str.join_with(entries, " ")}\n${status}\n${help_line}"
 }
@@ -340,6 +364,8 @@ records = |model| {
         { key: "mapped_letters", value: RocJson.Number(mapped_count(model).to_str()) },
         { key: "total_letters", value: RocJson.Number(total.to_str()) },
         { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "score", value: RocJson.Number(points(model).to_str()) },
+        { key: "correct_letters", value: RocJson.Number(correct_count(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "author", value: RocJson.String(if model.won { quote_of(model).author } else { "" }) },
         { key: "won", value: RocJson.Bool(model.won) },
@@ -348,6 +374,7 @@ records = |model| {
             { key: "result_kind", value: RocJson.String("completion") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
             { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+            { key: "score", value: RocJson.Number(points(model).to_str()) },
             { key: "summary", value: RocJson.String("${mapped_count(model).to_str()}/${total.to_str()} letters mapped, ${model.hints.to_str()} hints") },
         ]) },
     ]), "{}")
@@ -532,6 +559,14 @@ expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\".........
 expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":true}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"hint\"],\"guesses\":\"..........................\",\"hints\":1,\"won\":false}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"reset\"],\"guesses\":\"..........................\",\"hints\":0,\"won\":false}") == init(0)
+## Lane RN: undo, live right-count and score, button row.
+expect update(update(fixture, 0, "hint"), 0, "undo") == fixture
+expect update(fixture, 0, "undo") == fixture
+expect {
+    hinted = update(fixture, 0, "hint")
+    correct_count(hinted) == 1 and points(hinted) == 20 and Str.contains(view(hinted), "Right 1/") and Str.contains(view(hinted), "[undo]")
+}
+expect points(solve_by_map(fixture)) == correct_count(solve_by_map(fixture)) * 50 + 500
 
 # Hidden information: the quote and its author stay out of the records.
 expect {

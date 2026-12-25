@@ -24,10 +24,14 @@ Model : {
     halted : Bool,
     error : Str,
     rng : U64,
+    demo : U64,
 }
 
 Game := {}.{
     State : Model
+
+    help_text : Str
+    help_text = help_guide
 
     program : {
         init : U64 -> Model,
@@ -41,6 +45,9 @@ Game := {}.{
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
+
+help_guide : Str
+help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | step (1 instr) | tick (timers) | key <0-f> / keyup <0-f> | load <hex> | reset | JSON: LoadHex, Step, Tick, KeyDown, KeyUp, Reset, Help"
 
 mem_size : U64
 mem_size = 4096
@@ -103,6 +110,7 @@ init = |seed| {
         halted: Bool.False,
         error: "",
         rng: rng,
+        demo: 0,
     }
 }
 
@@ -136,16 +144,60 @@ apply_json = |model, cmd| {
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 0) } } else { model }
     } else if kind == "Reset" {
         init(model.rng)
+    } else if kind == "Help" {
+        model
     } else {
         model
     }
 }
 
+# Built-in cartridges, so the cabinet plays with no ROM file to hand.
+# 1 keypad digit (press a hex key), 2 counting digit, 3 bouncing block.
+demo_hex : U64 -> Str
+demo_hex = |n|
+    if n == 1 { "F00AF029620A630A00E0D2351200" }
+    else if n == 2 { "6000620A630A640F00E0F029D2357001804270001208" }
+    else { "60006110643F00E0A212D015700280421206F0909090F0" }
+
+demo_name : U64 -> Str
+demo_name = |n|
+    if n == 1 { "keypad-digit" }
+    else if n == 2 { "counting-digit" }
+    else if n == 3 { "bouncing-block" }
+    else { "none" }
+
+load_demo : Model, U64 -> Model
+load_demo = |model, n| {
+    loaded = load_hex_rom(model, demo_hex(n))
+    { ..loaded, demo: n }
+}
+
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
     trimmed = trim_ascii(ev)
-    if trimmed == "step" {
+    if trimmed == "help" or trimmed == "?" {
+        model
+    } else if trimmed == "step" {
         step_one(model)
+    } else if trimmed == "run" {
+        # One arcade frame burst: 60 instructions and one 60 Hz tick.
+        tick_timers(step_n(model, 60), 1)
+    } else if trimmed == "demo" {
+        load_demo(model, 1)
+    } else if trimmed == "demo 1" or trimmed == "demo 2" or trimmed == "demo 3" {
+        load_demo(model, if trimmed == "demo 1" { 1 } else if trimmed == "demo 2" { 2 } else { 3 })
+    } else if trimmed == "next" {
+        load_demo(model, model.demo % 3 + 1)
+    } else if Str.starts_with(trimmed, "key ") and List.len(Str.to_utf8(trimmed)) == 5 {
+        match hex_val(get_u8(Str.to_utf8(trimmed), 4)) {
+            Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 1) }
+            Err(_) => model
+        }
+    } else if Str.starts_with(trimmed, "keyup ") and List.len(Str.to_utf8(trimmed)) == 7 {
+        match hex_val(get_u8(Str.to_utf8(trimmed), 6)) {
+            Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 0) }
+            Err(_) => model
+        }
     } else if trimmed == "tick" {
         tick_timers(model, 1)
     } else if trimmed == "reset" {
@@ -519,6 +571,12 @@ records = |model| {
             { key: "st", value: RocJson.Number(model.st.to_str()) },
             { key: "lit_pixels", value: RocJson.Number(lit.to_str()) },
             { key: "cycles", value: RocJson.Number(model.cycles.to_str()) },
+            { key: "demo", value: RocJson.Number(model.demo.to_str()) },
+            { key: "demo_name", value: RocJson.String(demo_name(model.demo)) },
+            { key: "arcade_score", value: RocJson.Number((lit * 10 + model.cycles).to_str()) },
+            { key: "goal", value: RocJson.String("demo 1|2|3 or next, run frames, key <hex> on the keypad, load <hex> for your own ROM") },
+            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset] [Help help/?] key <0-f> keyup <0-f>") },
+            { key: "help", value: RocJson.String(help_guide) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -554,6 +612,7 @@ snapshot = |model| encode_or_crash(
         { key: "halted", value: RocJson.Bool(model.halted) },
         { key: "error", value: RocJson.String(model.error) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
+        { key: "demo", value: RocJson.Number(model.demo.to_str()) },
     ]),
 )
 
@@ -589,6 +648,7 @@ restore = |text|
                     halted: RocJson.get_bool_or(doc, "halted", Bool.False),
                     error: RocJson.get_string_or(doc, "error", ""),
                     rng: u64_field(doc, "rng", 2685821657736338717),
+                    demo: u64_field(doc, "demo", 0) % 4,
                 }
             }
     }
@@ -810,4 +870,37 @@ expect {
     and resumed == ticked
     and get_u8(read_delay.v, 1) == 2
     and expired == { ..read_delay, dt: 0, st: 0 }
+}
+
+# Arcade pass: built-in cartridges play end to end with text only.
+expect {
+    keypad = update(init(1), 1, "demo 1")
+    pressed = update(update(keypad, 1, "key a"), 1, "run")
+    counting = update(update(init(1), 1, "demo 2"), 1, "run")
+    block = update(update(init(1), 1, "next"), 1, "run")
+    cycled = update(update(block, 1, "next"), 1, "next")
+    keypad.demo == 1 and pressed.halted == Bool.False
+    and get_u8(pressed.v, 0) == 10 and lit_pixels_count(pressed.fb) > 0
+    and counting.demo == 2 and counting.cycles == 60 and lit_pixels_count(counting.fb) > 0
+    and block.demo == 1 and cycled.demo == 3
+    and restore(snapshot(counting)) == counting
+    and Str.contains(records(counting), "counting-digit")
+    and update(counting, 1, "keyup a").keys == counting.keys
+}
+
+# Oracle: help, ?, and JSON Help are non-mutating (including while halted)
+# and records exposes accurate guidance alongside the untouched 64x32 view.
+expect {
+    fresh = init(1)
+    running = update(update(fresh, 1, "demo 2"), 1, "step")
+    update(fresh, 1, "help") == fresh
+    and update(fresh, 1, "?") == fresh
+    and update(fresh, 1, "{\"kind\":\"Help\"}") == fresh
+    and update(running, 1, "help") == running
+    and update(running, 1, "?") == running
+    and update(c8_bad, 1, "help") == c8_bad
+    and snapshot(update(running, 1, "help")) == snapshot(running)
+    and Str.contains(records(fresh), "[Help help/?]")
+    and Str.contains(records(fresh), "Help (?/help):")
+    and Str.contains(records(fresh), "load <hex>")
 }

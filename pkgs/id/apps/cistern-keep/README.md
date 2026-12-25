@@ -45,10 +45,10 @@ A C1 save contains the festival offset, cursor, two decimal digits per night's g
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, web route `/cistern-keep`):
+Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cistern-keep"`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/cistern-keep-web.wasm`), `roc-stdio` (`stdio/main.roc`), plus gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/cistern-keep-web.wasm"`), `roc-stdio` (`stdio/main.roc`), plus gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface, execution & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; in `game/Game.roc`, `wants` returns `{"v":1,"subscribe":[],"requests":[]}` and 25 inline `expect` checks verify rules and replay
 
 ## Build and test
 

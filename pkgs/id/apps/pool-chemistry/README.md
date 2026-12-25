@@ -13,13 +13,19 @@ A target at or below the current level reports `0.0 ppm` and `0 g` with no dose 
 
 `snapshot` saves the space-joined `dose ...` command words in plain text. `restore` replays snapshot strings starting with `dose ` and falls back to the initial empty state for anything else.
 
+## Pool Rescue challenge mode
+
+`challenge` starts Pool Rescue, an arcade dosing drill: clear 8 of 10 rounds before 3 lives run out. Each round shows a pool volume and a free-chlorine rise (shock rounds 4, 8 and 10 need a much bigger rise); `answer <grams>` — or a bare number while a round is live — guesses the grams of 65% calcium hypochlorite, checked against the same dose formula as the calculator within a tolerance that tightens as rounds and levels escalate. Three tries per round: a failed or skipped round costs a life, and a wild overdose (at least twice the exact dose) costs an extra life on the spot, with `DANGER` warnings on the last life, the last try and the overdose risk. Correct answers score for spare tries, streaks and shock rounds; `hint` narrows the answer range for 40 points (taken from the score, or from the next award if the score cannot cover it). Winning or losing grades the run S/A/B/C, `next` then starts a harder level (during a round it skips that round for a life), `challenge` restarts the current level, and `quit` (or `quit challenge`) returns to the calculator, which keeps working throughout. While a run is on screen the view shows the live score, lives, streak, tries and cleared count above a `[Challenge] [Hint] [Next] [Quit] [Help]` button row.
+
+Rounds derive deterministically from the program seed, level and round number. Snapshots stay additive: the legacy calculator snapshot (empty, a `dose ...` command, or a `ws1` workspace block) is written exactly as before, with Pool Rescue state appended as one extra `pool-rescue-v1` tab-separated line only when a run, level or best score needs remembering. Legacy snapshots without that line restore exactly as they always did.
+
 ## Platforms and manifest
 
 Declared in `app.toml` (`id = "pool-chemistry"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/pool-chemistry`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pool-chemistry-web.wasm"`
-- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 21 inline `expect` checks)
+- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 38 inline `expect` checks)
 
 ## Checks
 

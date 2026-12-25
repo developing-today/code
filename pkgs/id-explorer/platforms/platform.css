@@ -107,8 +107,10 @@ button:first-child {
   background: #8bf4ca;
   color: #112f30;
 }
-button:hover {
-  border-color: #f6cc7f;
+@media (hover: hover) {
+  button:hover {
+    border-color: #f6cc7f;
+  }
 }
 button:disabled {
   opacity: 0.55;

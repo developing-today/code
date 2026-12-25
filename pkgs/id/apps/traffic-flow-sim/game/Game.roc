@@ -25,6 +25,17 @@ import lib.RocList
 ## possible in 400 ticks. Score: 10 per car through, minus 5 per arrival
 ## turned away, minus one per 10 ticks that the cars through spent
 ## waiting. All randomness comes from the seed and the tick.
+##
+## Goal: the four roads' demand sums to D arrivals per 100 ticks, so a
+## 400-tick run expects 4*D arrivals. The target is 8.5 points per
+## expected arrival, 34*D in all: the default 8/8 plans land near it, so
+## beating it takes real timing work. At tick 400 the run is graded
+## against the target: S at 105% or more, A (a win) at 100%, B at 90%,
+## otherwise C. `next` deals the seed+1 city keeping the current plans
+## (and the campaign best/total, banked when a run finishes); `hint`
+## names the intersection whose green split worst matches its demand and
+## a plan command to copy. `reset` reruns the same seed with the current
+## plans and never banks a second time for the same city.
 
 Car : { id : U64, x : U64, y : U64, dir : U64, turn : U64, wait : U64 }
 
@@ -39,6 +50,14 @@ Model : {
     exited_wait : U64,
     turned : U64,
     plans : List(Plan),
+    ## Campaign across `next` cities: best and total banked score, how
+    ## many cities finished, whether this city already banked, and the
+    ## last hint shown.
+    best : U64,
+    total : U64,
+    cities : U64,
+    counted : Bool,
+    message : Str,
 }
 
 Game := {}.{
@@ -165,13 +184,24 @@ green_ns = |plans, k, t| {
 ## ---- the tick ------------------------------------------------------------------
 
 init : U64 -> Model
-init = |seed| { seed: seed, tick: 0, cars: [], next_id: 0, exited: 0, exited_wait: 0, turned: 0, plans: List.repeat(default_plan, 4) }
+init = |seed| { seed: seed, tick: 0, cars: [], next_id: 0, exited: 0, exited_wait: 0, turned: 0, plans: List.repeat(default_plan, 4), best: 0, total: 0, cities: 0, counted: Bool.False, message: "" }
 
-## The run with the same seed and plans, from tick 0.
+## The run with the same seed and plans, from tick 0. The campaign and
+## the counted flag carry over, so a city banks at most once however
+## often it is reset and rerun.
 rerun : Model -> Model
 rerun = |m| {
     fresh = init(m.seed)
-    { ..fresh, plans: m.plans }
+    { ..fresh, plans: m.plans, best: m.best, total: m.total, cities: m.cities, counted: m.counted }
+}
+
+## The next city: seed+1 with the current plans kept, so a timing
+## strategy carries into new demand. A finished run has already banked
+## its score; leaving mid-run banks nothing.
+next_city : Model -> Model
+next_city = |m| {
+    fresh = init(m.seed + 1)
+    { ..fresh, plans: m.plans, best: m.best, total: m.total, cities: m.cities }
 }
 
 occupancy : List(Car) -> List(Bool)
@@ -226,7 +256,14 @@ step = |m| {
     t = m.tick
     moved = List.fold(m.cars, { cars: [], occ: occupancy(m.cars), exited: m.exited, exited_wait: m.exited_wait }, |acc, car| move_car(m.plans, t, acc, car))
     came = List.fold(RocList.range(0, 4), { cars: moved.cars, occ: moved.occ, next_id: m.next_id, turned: m.turned }, |acc, lane| arrive(m.seed, t, acc, lane))
-    { ..m, tick: t + 1, cars: came.cars, next_id: came.next_id, exited: moved.exited, exited_wait: moved.exited_wait, turned: came.turned }
+    stepped = { ..m, tick: t + 1, cars: came.cars, next_id: came.next_id, exited: moved.exited, exited_wait: moved.exited_wait, turned: came.turned }
+    ## Reaching the horizon banks the run into the campaign, once.
+    if stepped.tick >= horizon and m.counted == Bool.False {
+        final = score(stepped)
+        { ..stepped, best: if final > m.best { final } else { m.best }, total: m.total + final, cities: m.cities + 1, counted: Bool.True, message: "" }
+    } else {
+        stepped
+    }
 }
 
 ## Advance up to n ticks, stopping at the horizon.
@@ -242,7 +279,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = RocText.lowercase(List.get(args, 0) ?? "")
+        command = canonical(RocText.lowercase(List.get(args, 0) ?? ""))
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
@@ -255,6 +292,12 @@ update = |model, _player, raw| {
             advance(model, horizon)
         } else if command == "plan" and count == 5 and running and arg(0) < 4 and arg(1) >= 1 and arg(1) <= 30 and arg(2) >= 1 and arg(2) <= 30 and arg(3) < arg(1) + arg(2) {
             set_plan(model, arg(0), { ns: arg(1), ew: arg(2), offset: arg(3) })
+        } else if command == "hint" and count == 1 {
+            { ..model, message: hint_text(model) }
+        } else if command == "help" and count == 1 {
+            { ..model, message: help_text }
+        } else if command == "next" and count == 1 {
+            next_city(model)
         } else if command == "reset" and count == 1 and model.tick > 0 {
             rerun(model)
         } else if command == "new" and count == 2 and arg(0) < 1000000 {
@@ -262,6 +305,32 @@ update = |model, _player, raw| {
         } else {
             model
         }
+    }
+}
+
+help_text : Str
+help_text = "help (?/help): tick [n] | run (to 400) | plan <0-3> <ns 1-30> <ew 1-30> <offset> | click intersection (left +ns, right +ew) | hint | next (city+1) | reset (same seed/plans) | new <seed>"
+
+## Word aliases and the view's button labels, canonicalised to the one
+## command each stands for. The typed `plan ...` command is unchanged.
+canonical : Str -> Str
+canonical = |word| {
+    if word == "t" or word == "step" or word == "[tick]" {
+        "tick"
+    } else if word == "finish" or word == "[run]" {
+        "run"
+    } else if word == "h" or word == "[hint]" {
+        "hint"
+    } else if word == "?" or word == "[help]" {
+        "help"
+    } else if word == "n" or word == "next-city" or word == "[next]" {
+        "next"
+    } else if word == "restart" or word == "retry" or word == "[reset]" {
+        "reset"
+    } else if word == "p" {
+        "plan"
+    } else {
+        word
     }
 }
 
@@ -274,7 +343,7 @@ set_plan = |model, k, plan| {
             Ok(next) => next
             Err(_) => model.plans
         }
-        { ..model, plans: changed }
+        { ..model, plans: changed, message: "" }
     }
 }
 
@@ -315,6 +384,137 @@ score = |m| {
     gained = 10 * m.exited
     lost = 5 * m.turned + m.exited_wait / 10
     if gained > lost { gained - lost } else { 0 }
+}
+
+## ---- goal, grade, hint and congestion ------------------------------------------
+
+## Total demand: arrivals per 100 ticks over the four roads.
+demand_total : U64 -> U64
+demand_total = |seed| List.fold(RocList.range(0, 4), 0, |acc, lane| acc + demand(seed, lane))
+
+## Arrivals expected over the 400-tick horizon.
+expected_arrivals : U64 -> U64
+expected_arrivals = |seed| demand_total(seed) * horizon / 100
+
+## The target score: 8.5 points per expected arrival (34 per unit of
+## demand). A car through is worth 10 before wait and turn-away losses,
+## so this asks for most of the demand moved with short waits.
+goal_target : U64 -> U64
+goal_target = |seed| demand_total(seed) * 34
+
+won : Model -> Bool
+won = |m| m.tick >= horizon and score(m) >= goal_target(m.seed)
+
+## S at 105% of target, A (a win) at 100%, B at 90%, else C. "-" while
+## the run is still going.
+grade : Model -> Str
+grade = |m| {
+    target = goal_target(m.seed)
+    points = score(m)
+    if m.tick < horizon {
+        "-"
+    } else if points * 100 >= target * 105 {
+        "S"
+    } else if points >= target {
+        "A"
+    } else if points * 100 >= target * 90 {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+progress_percent : Model -> U64
+progress_percent = |m| m.tick * 100 / horizon
+
+progress_bar : Model -> Str
+progress_bar = |m| {
+    filled = m.tick * 20 / horizon
+    "${Str.join_with(List.repeat("#", filled), "")}${Str.join_with(List.repeat("-", 20 - filled), "")}"
+}
+
+## The demand-split plan for an intersection: a 16-tick cycle shared in
+## proportion to the street and avenue demand crossing there, clamped
+## to 3..13 a side, keeping the current offset. If that is already the
+## plan, the offset shifts by 4 instead so the hint stays actionable.
+hint_plan : Model, U64 -> Plan
+hint_plan = |m, k| {
+    avenue_lane = if k < 2 { 0 } else { 1 }
+    street_lane = if k % 2 == 0 { 2 } else { 3 }
+    avenue = demand(m.seed, avenue_lane)
+    street = demand(m.seed, street_lane)
+    raw = (16 * street + (avenue + street) / 2) / (avenue + street)
+    ns = if raw < 3 { 3 } else if raw > 13 { 13 } else { raw }
+    current = plan_of(m.plans, k)
+    suggested = { ns, ew: 16 - ns, offset: current.offset % 16 }
+    if suggested == current { { ..suggested, offset: (current.offset + 4) % 16 } } else { suggested }
+}
+
+## How far an intersection's street green sits from its demand split.
+hint_mismatch : Model, U64 -> U64
+hint_mismatch = |m, k| {
+    current = plan_of(m.plans, k).ns
+    suggested = hint_plan(m, k).ns
+    if current > suggested { current - suggested } else { suggested - current }
+}
+
+## The worst-matched intersection; ties go to the lowest number.
+hint_crossing : Model -> U64
+hint_crossing = |m| List.fold(RocList.range(1, 4), 0, |best_k, k| if hint_mismatch(m, k) > hint_mismatch(m, best_k) { k } else { best_k })
+
+## A concrete, copyable suggestion, e.g.
+## "hint: #0 street 11 vs avenue 20/100 - try plan 0 6 10 0".
+hint_text : Model -> Str
+hint_text = |m| {
+    k = hint_crossing(m)
+    avenue_lane = if k < 2 { 0 } else { 1 }
+    street_lane = if k % 2 == 0 { 2 } else { 3 }
+    p = hint_plan(m, k)
+    "hint: #${k.to_str()} street ${demand(m.seed, street_lane).to_str()} vs avenue ${demand(m.seed, avenue_lane).to_str()}/100 - try plan ${k.to_str()} ${p.ns.to_str()} ${p.ew.to_str()} ${p.offset.to_str()}"
+}
+
+## The direction a car will actually travel next, turning included.
+travel_dir : Car -> U64
+travel_dir = |car| {
+    k = crossing_at(car.x, car.y)
+    if k < 4 and k == car.turn { cross_dir(car.dir, car.x, car.y) } else { car.dir }
+}
+
+## A car is blocked when the cell ahead is occupied, or is an
+## intersection showing red for its axis.
+car_blocked : Model, Car -> Bool
+car_blocked = |m, car| {
+    dir = travel_dir(car)
+    match ahead(car.x, car.y, dir) {
+        Err(_) => Bool.False
+        Ok(pos) => {
+            occupied = List.len(List.keep_if(m.cars, |other| other.x == pos.x and other.y == pos.y)) > 0
+            nk = crossing_at(pos.x, pos.y)
+            vertical = dir == south or dir == north
+            occupied or (nk < 4 and green_ns(m.plans, nk, m.tick) != vertical)
+        }
+    }
+}
+
+blocked_count : Model -> U64
+blocked_count = |m| List.len(List.keep_if(m.cars, |car| car_blocked(m, car)))
+
+## Entry cells currently occupied, where arrivals get turned away.
+entries_blocked : Model -> U64
+entries_blocked = |m| List.len(List.keep_if(entries, |entry| List.len(List.keep_if(m.cars, |car| car.x == entry.x and car.y == entry.y)) > 0))
+
+## Congestion danger: arrivals are being turned away at a blocked entry,
+## or ten or more cars are blocked at once (a gridlock forming).
+danger : Model -> Bool
+danger = |m| (m.turned > 0 and entries_blocked(m) > 0) or blocked_count(m) >= 10
+
+danger_text : Model -> Str
+danger_text = |m| {
+    if m.turned > 0 and entries_blocked(m) > 0 {
+        "DANGER: entries blocked, ${m.turned.to_str()} turned away - try hint, then plan"
+    } else {
+        "DANGER: ${blocked_count(m).to_str()} cars blocked (gridlock) - try hint, then plan"
+    }
 }
 
 ## A 32-bit FNV-1a hash of the counters, plans and cars, for replay checks.
@@ -361,11 +561,25 @@ plan_text = |p| "${p.ns.to_str()}/${p.ew.to_str()}+${p.offset.to_str()}"
 view : Model -> Str
 view = |m| {
     tenths = average_wait_tenths(m)
+    target = goal_target(m.seed)
     head = "TRAFFIC FLOW seed=${m.seed.to_str()} tick=${m.tick.to_str()}/${horizon.to_str()} (${status(m)})"
+    goal_line = "goal ${target.to_str()}  score ${score(m).to_str()} (${(score(m) * 100 / target).to_str()}%)  [${progress_bar(m)}] ${progress_percent(m).to_str()}%"
+    banner = if m.tick < horizon {
+        []
+    } else if won(m) {
+        ["*** WIN grade ${grade(m)} - score ${score(m).to_str()} beats goal ${target.to_str()} - next city? ***"]
+    } else {
+        ["*** SHORT grade ${grade(m)} - score ${score(m).to_str()} of goal ${target.to_str()} - hint + reset, or next ***"]
+    }
+    warning = if danger(m) { [danger_text(m)] } else { [] }
+    note = if m.message == "" { [] } else { [m.message] }
+    campaign = if m.cities == 0 { [] } else { ["campaign: ${m.cities.to_str()} cities  best ${m.best.to_str()}  total ${m.total.to_str()}"] }
     stats = "through ${m.exited.to_str()}  on the road ${List.len(m.cars).to_str()}  turned away ${m.turned.to_str()}  average wait ${(tenths / 10).to_str()}.${(tenths % 10).to_str()}  score ${score(m).to_str()}"
     plans = "plans (street/avenue+offset): ${Str.join_with(List.map_with_index(m.plans, |p, k| "#${k.to_str()} ${plan_text(p)}"), "  ")}"
-    help = "tick [n], run, plan <0-3> <street 1-30> <avenue 1-30> <offset>, reset, new <seed>"
-    Str.join_with(List.concat(List.concat([head], rows_text(m)), [stats, plans, help]), "\n")
+    buttons = "[Tick] [Run] [Hint] [Next] [Reset] [Help]"
+    help = "tick [n] run hint next reset new <seed> help/?; plan <0-3> <street> <avenue> <offset>"
+    lines = List.concat(List.concat(List.concat([head, goal_line], rows_text(m)), banner), List.concat(warning, note))
+    Str.join_with(List.concat(lines, List.concat(campaign, [stats, plans, buttons, help])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -384,6 +598,28 @@ plans_json = |plans| RocJson.Array(List.map(plans, |p| numbers_json([p.ns, p.ew,
 cars_json : List(Car) -> RocJson
 cars_json = |cars| RocJson.Array(List.map(cars, |c| numbers_json(car_list(c))))
 
+## Declared actions for the host: buttons for the default-controls deck,
+## a text action for the plan command (text box / Quake terminal). The
+## typed commands and aliases stay canonical either way.
+action_json : Str, Str, Str, Str -> RocJson
+action_json = |id, label, command, kind| RocJson.Object([
+    { key: "id", value: RocJson.String(id) },
+    { key: "label", value: RocJson.String(label) },
+    { key: "command", value: RocJson.String(command) },
+    { key: "kind", value: RocJson.String(kind) },
+])
+
+actions_json : RocJson
+actions_json = RocJson.Array([
+    action_json("tick", "Tick", "tick", "button"),
+    action_json("run", "Run", "run", "button"),
+    action_json("hint", "Hint", "hint", "button"),
+    action_json("next", "Next", "next", "button"),
+    action_json("reset", "Reset", "reset", "button"),
+    action_json("help", "Help", "help", "button"),
+    action_json("plan", "Plan", "plan ", "text"),
+])
+
 records : Model -> Str
 records = |m| RocJson.encode_or(
     RocJson.Object([
@@ -401,6 +637,20 @@ records = |m| RocJson.encode_or(
         { key: "wait_total", value: RocJson.Number(m.exited_wait.to_str()) },
         { key: "average_wait_tenths", value: RocJson.Number(average_wait_tenths(m).to_str()) },
         { key: "score", value: RocJson.Number(score(m).to_str()) },
+        { key: "goal_target", value: RocJson.Number(goal_target(m.seed).to_str()) },
+        { key: "expected_arrivals", value: RocJson.Number(expected_arrivals(m.seed).to_str()) },
+        { key: "progress_percent", value: RocJson.Number(progress_percent(m).to_str()) },
+        { key: "grade", value: RocJson.String(grade(m)) },
+        { key: "win", value: RocJson.Bool(won(m)) },
+        { key: "best_score", value: RocJson.Number(m.best.to_str()) },
+        { key: "total_score", value: RocJson.Number(m.total.to_str()) },
+        { key: "cities_finished", value: RocJson.Number(m.cities.to_str()) },
+        { key: "hint", value: RocJson.String(hint_text(m)) },
+        { key: "message", value: RocJson.String(m.message) },
+        { key: "danger", value: RocJson.Bool(danger(m)) },
+        { key: "blocked_cars", value: RocJson.Number(blocked_count(m).to_str()) },
+        { key: "entries_blocked", value: RocJson.Number(entries_blocked(m).to_str()) },
+        { key: "actions", value: actions_json },
         { key: "hash", value: RocJson.Number(state_hash(m).to_str()) },
         { key: "rows", value: RocJson.from_strings(rows_text(m)) },
         {
@@ -410,8 +660,11 @@ records = |m| RocJson.encode_or(
                 { key: "result_kind", value: RocJson.String("score") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "score", value: RocJson.Number(score(m).to_str()) },
+                { key: "goal_target", value: RocJson.Number(goal_target(m.seed).to_str()) },
+                { key: "grade", value: RocJson.String(grade(m)) },
+                { key: "win", value: RocJson.Bool(won(m)) },
                 { key: "outcome", value: RocJson.String(if m.tick >= horizon { "finished" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("tick ${m.tick.to_str()}: ${m.exited.to_str()} cars through, ${m.turned.to_str()} turned away, score ${score(m).to_str()}") },
+                { key: "summary", value: RocJson.String("tick ${m.tick.to_str()}: ${m.exited.to_str()} cars through, ${m.turned.to_str()} turned away, score ${score(m).to_str()} of goal ${goal_target(m.seed).to_str()}") },
             ]),
         },
     ]),
@@ -420,14 +673,19 @@ records = |m| RocJson.encode_or(
 
 ## ---- snapshot and restore ------------------------------------------------------
 
+## Version 2 adds the campaign and hint message. Version 1 snapshots
+## still restore (campaign empty, no message); the state hash is
+## unchanged, so a legacy hash still validates.
 snapshot : Model -> Str
 snapshot = |m| RocJson.encode_or(
     RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
+        { key: "version", value: RocJson.Number("2") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
         { key: "counters", value: numbers_json([m.tick, m.next_id, m.exited, m.exited_wait, m.turned]) },
         { key: "plans", value: plans_json(m.plans) },
         { key: "cars", value: cars_json(m.cars) },
+        { key: "campaign", value: numbers_json([m.best, m.total, m.cities, if m.counted { 1 } else { 0 }]) },
+        { key: "message", value: RocJson.String(m.message) },
         { key: "hash", value: RocJson.Number(state_hash(m).to_str()) },
     ]),
     "{}",
@@ -466,19 +724,30 @@ valid_car = |ns| {
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
+        version = RocJson.get_number_u64_or(doc, "version", 0)
         counters = numbers_of(RocJson.get_or_null(doc, "counters"))
         plan_lists = lists_of(RocJson.get_or_null(doc, "plans"))
         car_lists = lists_of(RocJson.get_or_null(doc, "cars"))
-        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and List.len(counters) == 5 and List.len(plan_lists) == 4 and List.all(plan_lists, valid_plan) and List.all(car_lists, valid_car)
+        campaign = numbers_of(RocJson.get_or_null(doc, "campaign"))
+        campaign_ok = (version == 1 and List.len(campaign) == 0) or (version == 2 and List.len(campaign) == 4 and (List.get(campaign, 3) ?? 9) <= 1)
+        well_formed = campaign_ok and RocJson.has_number_u64(doc, "seed") and List.len(counters) == 5 and List.len(plan_lists) == 4 and List.all(plan_lists, valid_plan) and List.all(car_lists, valid_car)
+        tick = List.get(counters, 0) ?? 0
         m = {
             seed: RocJson.get_number_u64_or(doc, "seed", 0),
-            tick: List.get(counters, 0) ?? 0,
+            tick,
             cars: List.map(car_lists, car_from),
             next_id: List.get(counters, 1) ?? 0,
             exited: List.get(counters, 2) ?? 0,
             exited_wait: List.get(counters, 3) ?? 0,
             turned: List.get(counters, 4) ?? 0,
             plans: List.map(plan_lists, plan_from),
+            best: List.get(campaign, 0) ?? 0,
+            total: List.get(campaign, 1) ?? 0,
+            cities: List.get(campaign, 2) ?? 0,
+            ## A legacy finished run counts as already banked (its score
+            ## is lost to the campaign, but it cannot bank twice).
+            counted: if version == 2 { (List.get(campaign, 3) ?? 0) == 1 } else { tick >= horizon },
+            message: RocJson.get_string_or(doc, "message", ""),
         }
         if well_formed and m.tick <= horizon and state_hash(m) == RocJson.get_number_u64_or(doc, "hash", 0) { m } else { init(0) }
     }
@@ -605,4 +874,98 @@ expect {
 expect {
     v = view(init(0))
     Str.contains(v, "TRAFFIC FLOW seed=0 tick=0/400 (running)") and Str.contains(v, "....|.....|....") and Str.contains(v, "#0 8/8+0") and Str.contains(v, "score 0")
+}
+
+## The goal derives from seed demand: seed 0 demands 61 per 100 ticks,
+## expects 244 arrivals, and targets 34*61 = 2074. Running to the
+## horizon reaches a graded result (the default plans score 2085, a
+## narrow A win) and banks it into the campaign.
+expect demand_total(0) == 61 and expected_arrivals(0) == 244 and goal_target(0) == 2074 and grade(init(0)) == "-"
+expect {
+    m = play(init(0), ["run"])
+    m.tick == horizon and won(m) and grade(m) == "A" and m.best == 2085 and m.total == 2085 and m.cities == 1 and Str.contains(view(m), "WIN grade A") and Str.contains(view(m), "goal 2074")
+}
+expect {
+    base = init(0)
+    grade({ ..base, tick: horizon, exited: 230 }) == "S" and grade({ ..base, tick: horizon, exited: 200 }) == "B" and grade({ ..base, tick: horizon, exited: 150 }) == "C"
+}
+
+## Next deals the seed+1 city, anytime, keeping plans and campaign;
+## a mid-run exit banks nothing, and reset never banks a city twice.
+expect {
+    m = play(init(0), ["run", "next"])
+    m.seed == 1 and m.tick == 0 and m.cars == [] and m.total == 2085 and m.best == 2085 and m.cities == 1 and goal_target(m.seed) == 1768
+}
+expect {
+    m = play(init(0), ["plan 0 6 10 0", "tick 10", "next"])
+    m.seed == 1 and plan_of(m.plans, 0) == { ns: 6, ew: 10, offset: 0 } and m.total == 0 and m.cities == 0
+}
+expect {
+    m = play(init(0), ["run", "reset", "run"])
+    m.cities == 1 and m.total == 2085
+}
+
+## The hint names the worst demand-matched intersection and a plan
+## command the player can copy verbatim.
+expect {
+    m = play(init(0), ["hint"])
+    m.message == "hint: #0 street 11 vs avenue 20/100 - try plan 0 6 10 0" and Str.contains(view(m), "plan 0 6 10 0") and plan_of(play(m, ["plan 0 6 10 0"]).plans, 0) == { ns: 6, ew: 10, offset: 0 }
+}
+
+## Aliases and button labels canonicalise to the same commands.
+expect play(init(0), ["t 5"]) == play(init(0), ["tick 5"]) and play(init(0), ["step"]) == play(init(0), ["tick"])
+expect play(init(0), ["[hint]"]) == play(init(0), ["hint"]) and play(init(0), ["h"]) == play(init(0), ["hint"])
+expect play(init(0), ["n"]) == play(init(0), ["next"]) and play(init(0), ["[next]"]) == play(init(0), ["next"])
+expect play(init(0), ["tick 5", "restart"]) == play(init(0), ["tick 5", "reset"]) and play(init(0), ["finish"]) == play(init(0), ["run"])
+expect Str.contains(view(init(0)), "[Tick] [Run] [Hint] [Next] [Reset]")
+
+## Congestion danger: a blocked entry with cars already turned away,
+## or ten blocked cars, warns; a fresh city does not.
+expect danger(init(0)) == Bool.False
+expect {
+    base = init(0)
+    m = { ..base, turned: 2, cars: [{ id: 0, x: 0, y: 4, dir: east, turn: 4, wait: 0 }], next_id: 1 }
+    danger(m) and entries_blocked(m) == 1 and Str.contains(view(m), "DANGER")
+}
+expect {
+    base = init(0)
+    queue = List.map(RocList.range(0, 11), |x| { id: x, x, y: 4, dir: east, turn: 4, wait: 0 })
+    m = { ..base, cars: queue, next_id: 11 }
+    blocked_count(m) >= 10 and danger(m)
+}
+
+## Snapshot version 2 round-trips the campaign and message; the
+## version 1 document above (no campaign/message) still restores.
+expect {
+    m = play(init(0), ["hint", "tick 5"])
+    restore(snapshot(m)) == m
+}
+expect {
+    m = play(init(0), ["run", "next", "hint"])
+    back = restore(snapshot(m))
+    back == m and back.total == 2085 and back.cities == 1
+}
+
+# Oracle: help, ?, and [help] display accurate guidance without mutating
+# simulation state or state_hash (mid-run and post-horizon), and round-trip.
+expect {
+    mid = play(init(0), ["plan 0 6 10 0", "tick 12"])
+    h1 = update(mid, 1, "help")
+    h2 = update(mid, 1, "?")
+    h3 = update(mid, 1, "[help]")
+    done = play(init(0), ["run"])
+    hd = update(done, 1, "help")
+    h1 == h2
+    and h2 == h3
+    and h1.message == help_text
+    and state_hash(h1) == state_hash(mid)
+    and h1.tick == mid.tick
+    and h1.cars == mid.cars
+    and h1.plans == mid.plans
+    and restore(snapshot(h1)) == h1
+    and hd.message == help_text
+    and state_hash(hd) == state_hash(done)
+    and Str.contains(view(h1), "help (?/help):")
+    and Str.contains(view(h1), "[Help]")
+    and Str.contains(records(init(0)), "\"id\":\"help\"")
 }

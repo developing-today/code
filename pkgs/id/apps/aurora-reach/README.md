@@ -64,3 +64,7 @@ bash apps/aurora-reach/stdio/build.sh
 node apps/aurora-reach/test-web.mjs
 node apps/aurora-reach/test-rescue.mjs
 ```
+
+## Free Sail controls
+
+Word and arrow aliases canonicalise to `w a s d` (`north`/`up`/`^`/`W`, `east`/`right`/`>`/`D`, `south`/`down`/`v`/`S`, `west`/`left`/`<`/`A`). `go` sails one step on the shortest wrapped course to the light (a normal step — par and the chain still judge it). The view shows the goal, distance, grade and button row `[^ w] [< a] [v s] [> d] [Go go] [Reset reset] [Rescue rescue]`. Wake Rush screens now carry Dash, upgrade, Next lap, Last Rescue and Free sail actions.

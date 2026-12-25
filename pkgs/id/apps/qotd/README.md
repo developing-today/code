@@ -48,3 +48,13 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Who-said-it quiz (game)
+
+`play` starts a 10-round quiz: a quote is shown without its author and
+four author choices are offered as `[1]`-`[4]` buttons (guess by number
+or by author name). Correct pays 100 + streak bonus, `hint` (-25) reveals
+the author's initials, `skip` passes. Score 600+ wins (S/A/B/C/D grade);
+`play` again rematches. Authors are masked in the corpus list and banner
+while a quiz is live so the answer cannot leak. Quiz state is in
+records/snapshot (legacy snapshots restore with the quiz off).

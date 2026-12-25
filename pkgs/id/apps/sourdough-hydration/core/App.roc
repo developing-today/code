@@ -58,6 +58,22 @@ Model : {
     mode : ViewMode,
     message : Str,
     ok : Bool,
+    ch_active : Bool,
+    ch_set : U64,
+    ch_round : U64,
+    ch_score : U64,
+    ch_banked : U64,
+    ch_lives : U64,
+    ch_done : Bool,
+    ch_won : Bool,
+    ch_hinted : Bool,
+    ch_correct : U64,
+}
+
+ChRound : {
+    flour : U64,
+    starter : U64,
+    pct : U64,
 }
 
 title = "Sourdough Hydration"
@@ -72,10 +88,10 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(lines(model), arcade_lines(model)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example or help (presets, history, compare, undo/redo, export)")
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example, challenge or help (presets, history, compare, undo/redo, export)")
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -84,7 +100,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help} Arcade: challenge starts 5 rounds; answer <water grams> (within 5 g), hint (-25), next after a win/lose.", { reset: init, example, apply })
 
 hundredths : U64 -> Str
 hundredths = |n| {
@@ -103,15 +119,200 @@ init = |_seed| {
     mode: Calc,
     message: help,
     ok: Bool.True,
+    ch_active: Bool.False,
+    ch_set: 0,
+    ch_round: 0,
+    ch_score: 0,
+    ch_banked: 0,
+    ch_lives: 0,
+    ch_done: Bool.False,
+    ch_won: Bool.False,
+    ch_hinted: Bool.False,
+    ch_correct: 0,
 }
 
 example : Model -> Model
 example = |model| apply(model, ["dough", "500", "350", "100", "100", "1000"])
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match try_workspace(model, words) {
-    Ok(next) => next
-    Err(NotWorkspace) => apply_calc(model, words)
+apply = |model, words| {
+    cmd = Commands.arg(words, 0)
+    if cmd == "challenge" or cmd == "answer" or cmd == "hint" or cmd == "next" {
+        apply_challenge(model, words)
+    } else {
+        match try_workspace(model, words) {
+            Ok(next) => next
+            Err(NotWorkspace) => apply_calc(model, words)
+        }
+    }
+}
+
+## Arcade challenge: given flour + starter + a target total hydration,
+## find the water. Reuses the calculator's own convention that the starter
+## counts in both totals: hydration = (water + starter) / (flour + starter),
+## so water = pct% of (flour + starter) - starter. Later sets scale the
+## flour up by 100 g per set (cycling every 3 sets) for bigger batches.
+ch_params : U64, U64 -> ChRound
+ch_params = |set, round| {
+    off = if set == 0 { 0 } else { ((set - 1) % 3) * 100 }
+    match round {
+        0 => { flour: 400 + off, starter: 0, pct: 70 }
+        1 => { flour: 500 + off, starter: 100, pct: 75 }
+        2 => { flour: 600 + off, starter: 100, pct: 80 }
+        3 => { flour: 450 + off, starter: 150, pct: 72 }
+        _ => { flour: 800 + off, starter: 200, pct: 78 }
+    }
+}
+
+ch_needed_total : ChRound -> U64
+ch_needed_total = |r| (r.flour + r.starter) * r.pct / 100
+
+ch_answer_for : ChRound -> U64
+ch_answer_for = |r| ch_needed_total(r) - r.starter
+
+ch_grade : U64 -> Str
+ch_grade = |score|
+    if score >= 700 { "S" } else if score >= 600 { "A" } else if score >= 500 { "B" } else { "C" }
+
+ch_prompt : Model -> Str
+ch_prompt = |m|
+    if m.ch_done and m.ch_won {
+        "YOU WIN! All 5 rounds cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next for a harder set (score banks)."
+    } else if m.ch_done {
+        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()}. Type next for a new set (score banks)."
+    } else {
+        r = ch_params(m.ch_set, m.ch_round)
+        "Round ${(m.ch_round + 1).to_str()}/5: flour ${r.flour.to_str()} g + starter ${r.starter.to_str()} g, target hydration ${r.pct.to_str()}%. Enter answer <water grams> (within 5 g)."
+    }
+
+arcade_lines : Model -> List(Str)
+arcade_lines = |m| {
+    goal = "Goal: clear 5 rounds - find the water grams for the target hydration (within 5 g). 3 lives; exact answers earn a +50 bonus."
+    buttons = "[Challenge] [Hint] [Next] [Example] [Help] [Reset]"
+    if m.ch_active {
+        status = "Challenge set ${m.ch_set.to_str()} - Round ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}"
+        danger = if !m.ch_done and m.ch_lives == 1 { ["DANGER: 1 life left!"] } else { [] }
+        List.concat([goal, status, ch_prompt(m)], List.concat(danger, [buttons]))
+    } else {
+        [goal, buttons]
+    }
+}
+
+ch_start : Model, U64, U64 -> Model
+ch_start = |model, set, banked| {
+    started = {
+        ..model,
+        mode: Calc,
+        ok: Bool.True,
+        ch_active: Bool.True,
+        ch_set: set,
+        ch_round: 0,
+        ch_score: 0,
+        ch_banked: banked,
+        ch_lives: 3,
+        ch_done: Bool.False,
+        ch_won: Bool.False,
+        ch_hinted: Bool.False,
+        ch_correct: 0,
+        message: "",
+    }
+    { ..started, message: "Challenge started! ${ch_prompt(started)}" }
+}
+
+apply_challenge : Model, List(Str) -> Model
+apply_challenge = |model, words| {
+    cmd = Commands.arg(words, 0)
+    if cmd == "challenge" {
+        ch_start(model, 1, model.ch_banked)
+    } else if cmd == "next" {
+        if model.ch_active and model.ch_done {
+            ch_start(model, model.ch_set + 1, model.ch_banked + model.ch_score)
+        } else {
+            { ..model, ok: Bool.False, message: "Finish the current challenge first (or type challenge to start one)." }
+        }
+    } else if !model.ch_active or model.ch_done {
+        { ..model, ok: Bool.False, message: "No challenge round in play. Type challenge to start, or next after a win/lose." }
+    } else if cmd == "hint" {
+        ch_hint(model)
+    } else {
+        ch_answer(model, words)
+    }
+}
+
+ch_hint : Model -> Model
+ch_hint = |model|
+    if model.ch_hinted {
+        { ..model, ok: Bool.True, message: "Hint already used this round (no extra charge). ${ch_prompt(model)}" }
+    } else {
+        r = ch_params(model.ch_set, model.ch_round)
+        score = if model.ch_score >= 25 { model.ch_score - 25 } else { 0 }
+        {
+            ..model,
+            ok: Bool.True,
+            ch_score: score,
+            ch_hinted: Bool.True,
+            message: "Hint (-25): total flour basis is ${(r.flour + r.starter).to_str()} g, so water + starter should total ${ch_needed_total(r).to_str()} g. Score: ${score.to_str()}. ${ch_prompt(model)}",
+        }
+    }
+
+ch_answer : Model, List(Str) -> Model
+ch_answer = |model, words| {
+    guess = Portions.amount(Commands.arg(words, 1), 0)
+    if List.len(words) != 2 or guess == 0 or guess > 99999 {
+        { ..model, ok: Bool.False, message: "Enter answer <water grams>, e.g. answer 280. ${ch_prompt(model)}" }
+    } else {
+        r = ch_params(model.ch_set, model.ch_round)
+        want = ch_answer_for(r)
+        diff = if guess > want { guess - want } else { want - guess }
+        if diff <= 5 {
+            points = if guess == want { 150 } else { 100 }
+            score = model.ch_score + points
+            bonus = if guess == want { " (exact +50 bonus)" } else { "" }
+            if model.ch_round >= 4 {
+                won_model = {
+                    ..model,
+                    ok: Bool.True,
+                    ch_round: 5,
+                    ch_score: score,
+                    ch_done: Bool.True,
+                    ch_won: Bool.True,
+                    ch_hinted: Bool.False,
+                    ch_correct: model.ch_correct + 1,
+                    message: "",
+                }
+                { ..won_model, message: "Correct! +${points.to_str()} points${bonus}. ${ch_prompt(won_model)}" }
+            } else {
+                advanced = {
+                    ..model,
+                    ok: Bool.True,
+                    ch_round: model.ch_round + 1,
+                    ch_score: score,
+                    ch_hinted: Bool.False,
+                    ch_correct: model.ch_correct + 1,
+                    message: "",
+                }
+                { ..advanced, message: "Correct! +${points.to_str()} points${bonus}. Score: ${score.to_str()}. ${ch_prompt(advanced)}" }
+            }
+        } else {
+            lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
+            direction = if guess > want { "too high" } else { "too low" }
+            if lives == 0 {
+                lost = {
+                    ..model,
+                    ok: Bool.False,
+                    ch_lives: 0,
+                    ch_done: Bool.True,
+                    ch_won: Bool.False,
+                    message: "",
+                }
+                { ..lost, message: "Wrong - ${direction}. The water was ${want.to_str()} g. ${ch_prompt(lost)}" }
+            } else if lives == 1 {
+                { ..model, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. DANGER: 1 life left! ${ch_prompt(model)}" }
+            } else {
+                { ..model, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. Lives left: ${lives.to_str()}. ${ch_prompt(model)}" }
+            }
+        }
+    }
 }
 
 parse_dough : List(Str) -> Try(DoughParams, Str)
@@ -147,6 +348,7 @@ apply_calc = |model, words| match parse_dough(words) {
         ws1 = Workspace.commit(model.workspace, { input, summary })
         ws2 = Workspace.record_entry(ws1, "dough", input, summary)
         {
+            ..model,
             flour: d.flour,
             water: d.water,
             starter: d.starter,
@@ -167,6 +369,7 @@ load_active_fields = |model, ws, msg| {
     } else {
         match parse_dough(Str.split_on(ws.active.input, " ")) {
             Ok(d) => {
+                ..model,
                 flour: d.flour,
                 water: d.water,
                 starter: d.starter,
@@ -293,13 +496,66 @@ lines = |m| match m.mode {
     }
 }
 
+bool_num : Bool -> U64
+bool_num = |b| if b { 1 } else { 0 }
+
+ch_snapshot : Model -> Str
+ch_snapshot = |m|
+    "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()}"
+
 snapshot : Model -> Str
-snapshot = |m| if m.flour == 0 { "" } else {
-    format_dough_cmd({ flour: m.flour, water: m.water, starter: m.starter, starter_hydration: m.starter_hydration, target: m.target })
+snapshot = |m| {
+    legacy = if m.flour == 0 { "" } else {
+        format_dough_cmd({ flour: m.flour, water: m.water, starter: m.starter, starter_hydration: m.starter_hydration, target: m.target })
+    }
+    if !m.ch_active {
+        legacy
+    } else if Str.is_empty(legacy) {
+        ch_snapshot(m)
+    } else {
+        "${legacy};${ch_snapshot(m)}"
+    }
+}
+
+apply_ch_snapshot : Model, Str -> Model
+apply_ch_snapshot = |base, text| {
+    words = Str.split_on(text, " ")
+    if Commands.arg(words, 0) != "ch1" or List.len(words) != 10 {
+        base
+    } else {
+        restored = {
+            ..base,
+            mode: Calc,
+            ok: Bool.True,
+            ch_active: Bool.True,
+            ch_set: Portions.amount(Commands.arg(words, 1), 0),
+            ch_round: Portions.amount(Commands.arg(words, 2), 0),
+            ch_score: Portions.amount(Commands.arg(words, 3), 0),
+            ch_banked: Portions.amount(Commands.arg(words, 4), 0),
+            ch_lives: Portions.amount(Commands.arg(words, 5), 0),
+            ch_done: Portions.amount(Commands.arg(words, 6), 0) == 1,
+            ch_won: Portions.amount(Commands.arg(words, 7), 0) == 1,
+            ch_hinted: Portions.amount(Commands.arg(words, 8), 0) == 1,
+            ch_correct: Portions.amount(Commands.arg(words, 9), 0),
+            message: "",
+        }
+        { ..restored, message: ch_prompt(restored) }
+    }
 }
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "dough ") { update(init(0), 1, text) } else { init(0) }
+restore = |text| {
+    parts = Str.split_on(text, ";")
+    first = List.get(parts, 0) ?? ""
+    base = if Str.starts_with(first, "dough ") { update(init(0), 1, first) } else { init(0) }
+    if List.len(parts) >= 2 {
+        apply_ch_snapshot(base, List.get(parts, 1) ?? "")
+    } else if Str.starts_with(text, "ch1 ") {
+        apply_ch_snapshot(init(0), text)
+    } else {
+        base
+    }
+}
 
 ## Oracles: the filed worked example (500 g flour, 350 g water, 100 g starter
 ## at 100% hydration -> 75.0% total hydration; the formula scaled to a 1,000 g
@@ -404,4 +660,168 @@ expect {
 expect {
     legacy = restore("dough 500 350 100 100 1000")
     legacy.ok and legacy == example(init(0))
+}
+
+## Arcade oracle: challenge start prompt (round 1: 400 g flour, no starter,
+## 70% target -> 280 g water), buttons and goal line in the view.
+expect {
+    m = update(init(0), 1, "challenge")
+    m.ok and
+        m.ch_active and
+        m.ch_round == 0 and
+        m.ch_lives == 3 and
+        m.ch_score == 0 and
+        Str.contains(m.message, "Round 1/5") and
+        Str.contains(m.message, "flour 400 g + starter 0 g") and
+        Str.contains(m.message, "target hydration 70%") and
+        Str.contains(view(m), "Goal: clear 5 rounds") and
+        Str.contains(view(m), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]") and
+        Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]")
+}
+
+## Arcade oracle: exact answer earns +100 and the +50 exact bonus; an answer
+## within the 5 g tolerance (354 vs the round-2 answer 350) earns +100.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 280")
+    m2 = update(m1, 1, "answer 354")
+    m1.ok and
+        m1.ch_score == 150 and
+        m1.ch_round == 1 and
+        Str.contains(m1.message, "flour 500 g + starter 100 g") and
+        m2.ok and
+        m2.ch_score == 250 and
+        m2.ch_round == 2 and
+        m2.ch_lives == 3
+}
+
+## Arcade oracle: wrong answers cost a life with too-high/too-low feedback,
+## and DANGER shows at 1 life.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer 400")
+    m2 = update(m1, 1, "answer 100")
+    !m1.ok and
+        m1.ch_lives == 2 and
+        m1.ch_round == 0 and
+        Str.contains(m1.message, "too high") and
+        !m2.ok and
+        m2.ch_lives == 1 and
+        Str.contains(m2.message, "too low") and
+        Str.contains(m2.message, "DANGER: 1 life left") and
+        Str.contains(view(m2), "DANGER: 1 life left")
+}
+
+## Arcade oracle: hint costs 25 once per round and reveals the intermediate
+## totals (round 2: basis 600 g, water + starter must total 450 g).
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 280")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "hint")
+    m2.ok and
+        m2.ch_score == 125 and
+        Str.contains(m2.message, "total flour basis is 600 g") and
+        Str.contains(m2.message, "water + starter should total 450 g") and
+        m3.ch_score == 125
+}
+
+## Arcade oracle: full win path. Answers from (flour + starter) * pct - starter:
+## 400*70% = 280; 600*75% - 100 = 350; 700*80% - 100 = 460;
+## 600*72% - 150 = 282; 1000*78% - 200 = 580. All exact: 5 * 150 = 750, grade S.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "answer 280")
+    m3 = update(m2, 1, "answer 350")
+    m4 = update(m3, 1, "answer 460")
+    m5 = update(m4, 1, "answer 282")
+    m6 = update(m5, 1, "answer 580")
+    m6.ok and
+        m6.ch_done and
+        m6.ch_won and
+        m6.ch_correct == 5 and
+        m6.ch_score == 750 and
+        Str.contains(m6.message, "YOU WIN") and
+        Str.contains(m6.message, "Grade: S") and
+        Str.contains(view(m6), "YOU WIN")
+}
+
+## Arcade oracle: lose path - three wrong answers end the game at 0 lives.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "answer 999")
+    m3 = update(m2, 1, "answer 999")
+    m4 = update(m3, 1, "answer 999")
+    !m4.ok and
+        m4.ch_lives == 0 and
+        m4.ch_done and
+        !m4.ch_won and
+        Str.contains(m4.message, "GAME OVER") and
+        Str.contains(m4.message, "The water was 280 g") and
+        Str.contains(view(m4), "GAME OVER")
+}
+
+## Arcade oracle: next after a win banks the score and starts a harder set
+## (set 2 round 1: 500 g flour at 70% -> 350 g water); next mid-game refuses.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    refused = update(m1, 1, "next")
+    m2 = update(m1, 1, "answer 280")
+    m3 = update(m2, 1, "answer 350")
+    m4 = update(m3, 1, "answer 460")
+    m5 = update(m4, 1, "answer 282")
+    m6 = update(m5, 1, "answer 580")
+    m7 = update(m6, 1, "next")
+    m8 = update(m7, 1, "answer 350")
+    !refused.ok and
+        refused.ch_round == 0 and
+        m7.ok and
+        m7.ch_set == 2 and
+        m7.ch_banked == 750 and
+        m7.ch_score == 0 and
+        m7.ch_lives == 3 and
+        m7.ch_round == 0 and
+        Str.contains(m7.message, "flour 500 g + starter 0 g") and
+        m8.ok and
+        m8.ch_score == 150
+}
+
+## Arcade oracle: snapshot round-trips mid-challenge, with and without a
+## dough calculation underneath; legacy snapshots stay byte-identical.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 280")
+    m2 = update(m1, 1, "hint")
+    back = restore(snapshot(m2))
+    with_dough = update(update(example(init(0)), 1, "challenge"), 1, "answer 280")
+    back2 = restore(snapshot(with_dough))
+    snapshot(m2) == "ch1 1 1 125 0 3 0 0 1 1" and
+        back.ch_active and
+        back.ch_round == 1 and
+        back.ch_score == 125 and
+        back.ch_hinted and
+        snapshot(back) == snapshot(m2) and
+        snapshot(with_dough) == "dough 500 350 100 100 1000;ch1 1 1 150 0 3 0 0 0 1" and
+        back2.flour == 500 and
+        back2.ch_score == 150 and
+        snapshot(back2) == snapshot(with_dough) and
+        snapshot(example(init(0))) == "dough 500 350 100 100 1000" and
+        snapshot(init(0)) == "" and
+        !restore("dough 500 350 100 100 1000").ch_active
+}
+
+## Arcade oracle: challenge commands never touch workspace history, and
+## workspace/calculator paths keep working mid-challenge.
+expect {
+    m1 = update(example(init(0)), 1, "challenge")
+    m2 = update(m1, 1, "answer 280")
+    m3 = update(m2, 1, "hint")
+    m4 = update(m3, 1, "preset save arcade")
+    m5 = update(m4, 1, "dough 400 320 80 100 800")
+    m6 = update(m5, 1, "undo")
+    List.len(Workspace.recent_entries(m3.workspace)) == 1 and
+        m4.ok and
+        List.len(Workspace.list_presets(m4.workspace)) == 1 and
+        m5.ch_active and
+        m5.ch_score == 125 and
+        m6.ok and
+        m6.ch_active and
+        snapshot(m6) == "dough 500 350 100 100 1000;ch1 1 1 125 0 3 0 0 1 1"
 }

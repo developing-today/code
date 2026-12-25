@@ -75,3 +75,7 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/koi-koi-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 26 inline `expect` tests)
 - **Build & test:** `roc test apps/koi-koi/core/main.roc`, `program/build.sh` (`program/koi-koi.wasm`), `web/build.sh` (`web/koi-koi-web.wasm`), and `stdio/build.sh` (`stdio/koi-koi-stdio`)
+
+## Solo play (2026-12-24)
+
+`cpu` plays the seat on turn (own hand + public info only), `hint` advises the seat on turn privately, `next`/`rematch` starts a new match after the end. A declared button row in the view drives the default-controls deck, text box, and Quake terminal.

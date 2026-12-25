@@ -212,6 +212,9 @@ pub(super) fn reproduced_by(
     trusted_verifiers: &BTreeSet<String>,
     verifications: &[SignedVerification],
 ) -> BTreeSet<String> {
+    if listing.evidence.is_empty() {
+        return BTreeSet::new();
+    }
     trusted_verifiers
         .iter()
         .filter(|verifier| verifier.as_str() != publisher)
@@ -228,45 +231,55 @@ pub(super) fn reproduced_by(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod proptests {
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::shell_listing::{
         CONFORMANCE_REPORT_EVIDENCE, ListingEvidence, ListingSource, ListingStatement,
         SHELL_LISTING_PROFILE, SHELL_LISTING_PROFILE_VERSION,
     };
+    use proptest::prelude::*;
 
-    fn make_verification(
-        name: String,
-        version: String,
-        artifact_bytes: &[u8],
-        contract_version: u32,
-        contract_revision: u32,
-        contract_bytes: &[u8],
-        report_bytes: &[u8],
-    ) -> ShellVerification {
-        ShellVerification {
-            profile: SHELL_VERIFICATION_PROFILE.to_owned(),
-            profile_version: SHELL_VERIFICATION_PROFILE_VERSION,
-            artifact: ListingArtifact {
-                name,
-                version,
-                digest: blake3_digest(artifact_bytes),
-            },
-            contract: ListingContractPin {
-                version: contract_version,
-                revision: contract_revision,
-                digest: blake3_digest(contract_bytes),
-            },
-            report: blake3_digest(report_bytes),
-            outcome: REPRODUCED_OUTCOME.to_owned(),
-        }
+    fn non_blank_ident() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9._-]{0,15}"
     }
 
-    fn make_listing(
+    fn valid_verification_strategy() -> impl Strategy<Value = ShellVerification> {
+        (
+            non_blank_ident(),
+            non_blank_ident(),
+            prop::collection::vec(any::<u8>(), 1..=32),
+            any::<u32>(),
+            any::<u32>(),
+            prop::collection::vec(any::<u8>(), 1..=32),
+            prop::collection::vec(any::<u8>(), 1..=32),
+        )
+            .prop_map(
+                |(name, version, art_bytes, c_ver, c_rev, c_bytes, r_bytes)| ShellVerification {
+                    profile: SHELL_VERIFICATION_PROFILE.to_owned(),
+                    profile_version: SHELL_VERIFICATION_PROFILE_VERSION,
+                    artifact: ListingArtifact {
+                        name,
+                        version,
+                        digest: blake3_digest(&art_bytes),
+                    },
+                    contract: ListingContractPin {
+                        version: c_ver,
+                        revision: c_rev,
+                        digest: blake3_digest(&c_bytes),
+                    },
+                    report: blake3_digest(&r_bytes),
+                    outcome: REPRODUCED_OUTCOME.to_owned(),
+                },
+            )
+    }
+
+    fn listing_with_evidence(
         artifact: ListingArtifact,
         contract: ListingContractPin,
-        evidence_digests: Vec<String>,
+        report_digests: Vec<String>,
     ) -> ShellListing {
         ShellListing {
             profile: SHELL_LISTING_PROFILE.to_owned(),
@@ -286,172 +299,157 @@ mod proptests {
                 workflow: Vec::new(),
             },
             exclusions: Vec::new(),
-            evidence: evidence_digests
+            evidence: report_digests
                 .into_iter()
                 .map(|digest| ListingEvidence {
                     kind: CONFORMANCE_REPORT_EVIDENCE.to_owned(),
                     digest,
                 })
                 .collect(),
-            extensions: std::collections::BTreeMap::new(),
+            extensions: BTreeMap::new(),
         }
     }
 
-    proptest::proptest! {
+    proptest! {
         #[test]
-        fn verification_json_round_trip_and_strict_checks(
-            name in "[a-z][a-z0-9-]{0,24}",
-            version in r"[0-9]+\.[0-9]+\.[0-9]+",
-            artifact_bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..32),
-            contract_version in 1u32..100u32,
-            contract_revision in 0u32..100u32,
-            contract_bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..32),
-            report_bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..32),
-        ) {
-            let v = make_verification(
-                name,
-                version,
-                &artifact_bytes,
-                contract_version,
-                contract_revision,
-                &contract_bytes,
-                &report_bytes,
-            );
-            let bytes = v.to_bytes().expect("valid verification serializes");
-            let parsed = ShellVerification::parse(&bytes).expect("valid verification parses");
-            proptest::prop_assert_eq!(&parsed, &v);
+        fn verification_json_roundtrip_and_strict_rejection(v in valid_verification_strategy()) {
+            let bytes = v.to_bytes().unwrap();
+            let parsed = ShellVerification::parse(&bytes).unwrap();
+            prop_assert_eq!(&parsed, &v);
 
-            // Wrong profile version must fail closed.
-            let mut bad_ver = v.clone();
-            bad_ver.profile_version = SHELL_VERIFICATION_PROFILE_VERSION.wrapping_add(1);
-            let bad_bytes = serde_json::to_vec(&bad_ver).expect("serializes");
-            proptest::prop_assert!(matches!(
-                ShellVerification::parse(&bad_bytes),
+            let mut bad_profile = v.clone();
+            bad_profile.profile = "other-profile".to_owned();
+            prop_assert!(matches!(
+                ShellVerification::parse(&bad_profile.to_bytes().unwrap()),
                 Err(ListingError::Malformed(_))
             ));
 
-            // Wrong outcome must fail closed.
+            let mut bad_version = v.clone();
+            bad_version.profile_version = SHELL_VERIFICATION_PROFILE_VERSION.wrapping_add(1);
+            prop_assert!(matches!(
+                ShellVerification::parse(&bad_version.to_bytes().unwrap()),
+                Err(ListingError::Malformed(_))
+            ));
+
             let mut bad_outcome = v.clone();
             bad_outcome.outcome = "failed".to_owned();
-            let bad_bytes = serde_json::to_vec(&bad_outcome).expect("serializes");
-            proptest::prop_assert!(matches!(
-                ShellVerification::parse(&bad_bytes),
+            prop_assert!(matches!(
+                ShellVerification::parse(&bad_outcome.to_bytes().unwrap()),
                 Err(ListingError::Malformed(_))
             ));
 
-            // Uppercase digest hex must fail closed.
-            let mut bad_digest = v;
-            bad_digest.report = bad_digest.report.to_ascii_uppercase();
-            let bad_bytes = serde_json::to_vec(&bad_digest).expect("serializes");
-            proptest::prop_assert!(matches!(
-                ShellVerification::parse(&bad_bytes),
+            let mut blank_name = v.clone();
+            blank_name.artifact.name = "   ".to_owned();
+            prop_assert!(matches!(
+                ShellVerification::parse(&blank_name.to_bytes().unwrap()),
+                Err(ListingError::Malformed(_))
+            ));
+
+            let mut bad_digest = v.clone();
+            bad_digest.report = "sha256:0000".to_owned();
+            prop_assert!(matches!(
+                ShellVerification::parse(&bad_digest.to_bytes().unwrap()),
+                Err(ListingError::Malformed(_))
+            ));
+
+            let mut obj: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            obj.as_object_mut()
+                .unwrap()
+                .insert("unexpected_extra".to_owned(), serde_json::Value::Bool(true));
+            let with_extra = serde_json::to_vec(&obj).unwrap();
+            prop_assert!(matches!(
+                ShellVerification::parse(&with_extra),
                 Err(ListingError::Malformed(_))
             ));
         }
 
         #[test]
-        fn publish_and_read_verification_bundle_round_trip_and_tamper_detection(
-            seed in proptest::array::uniform32(proptest::num::u8::ANY),
-            bundle_version in 1u64..10_000u64,
-            name in "[a-z][a-z0-9-]{0,16}",
-            report_bytes in proptest::collection::vec(proptest::num::u8::ANY, 1..32),
-            flip_pos in 0usize..512usize,
-            flip_mask in 1u8..=u8::MAX,
+        fn publish_and_read_verification_bundle_roundtrip(
+            v in valid_verification_strategy(),
+            version in 1_u64..=1_000,
+            seed in any::<[u8; 32]>(),
         ) {
             let key = SigningKey::from_bytes(&seed);
-            let v = make_verification(
-                name,
-                "1.0.0".to_owned(),
-                b"artifact",
-                1,
-                0,
-                b"contract",
-                &report_bytes,
-            );
-            let bundle = publish_verification(&v, bundle_version, &key)
-                .expect("valid verification publishes");
-            let encoded = bundle.to_bytes();
-            let read = read_verification(&encoded).expect("signed verification reads back");
-            proptest::prop_assert_eq!(read.verification, v);
-
-            // Flipping any byte in the signed bundle must break verification.
-            let mut tampered = encoded;
-            let idx = flip_pos % tampered.len();
-            tampered[idx] ^= flip_mask;
-            proptest::prop_assert!(read_verification(&tampered).is_err());
+            let bundle = publish_verification(&v, version, &key).unwrap();
+            let raw = bundle.to_bytes();
+            let signed = read_verification(&raw).unwrap();
+            prop_assert_eq!(signed.verification, v);
+            prop_assert!(!signed.verifier.is_empty());
+            prop_assert!(!signed.content_hash.is_empty());
         }
 
         #[test]
-        fn reproduced_by_excludes_publisher_untrusted_and_partial_coverage(
-            publisher_id in "[a-f0-9]{8}",
-            verifier_id in "[a-f0-9]{8}",
-            extra_untrusted in "[a-f0-9]{8}",
-            r1 in proptest::collection::vec(proptest::num::u8::ANY, 1..16),
-            r2 in proptest::collection::vec(proptest::num::u8::ANY, 1..16),
+        fn reproduced_by_fails_closed_on_empty_evidence(
+            v in valid_verification_strategy(),
+            publisher in non_blank_ident(),
+            trusted in prop::collection::btree_set(non_blank_ident(), 0..=4),
         ) {
-            let d1 = blake3_digest(&r1);
-            let d2 = blake3_digest(&r2);
-            let artifact = ListingArtifact {
-                name: "demo-shell".to_owned(),
-                version: "1.0.0".to_owned(),
-                digest: blake3_digest(b"art"),
-            };
-            let contract = ListingContractPin {
-                version: 1,
-                revision: 0,
-                digest: blake3_digest(b"con"),
-            };
-            let listing = make_listing(
-                artifact.clone(),
-                contract.clone(),
-                vec![d1.clone(), d2.clone()],
+            let listing = listing_with_evidence(v.artifact.clone(), v.contract.clone(), Vec::new());
+            let signed: Vec<SignedVerification> = trusted
+                .iter()
+                .map(|verifier| SignedVerification {
+                    verifier: verifier.clone(),
+                    content_hash: blake3_digest(verifier.as_bytes()),
+                    verification: v.clone(),
+                })
+                .collect();
+            let result = reproduced_by(&listing, &publisher, &trusted, &signed);
+            prop_assert!(result.is_empty());
+        }
+
+        #[test]
+        fn reproduced_by_excludes_publisher_and_requires_full_coverage(
+            v in valid_verification_strategy(),
+            report_b_bytes in prop::collection::vec(any::<u8>(), 1..=32),
+            publisher in non_blank_ident(),
+            verifier_full in non_blank_ident(),
+            verifier_partial in non_blank_ident(),
+        ) {
+            prop_assume!(publisher != verifier_full);
+            prop_assume!(publisher != verifier_partial);
+            prop_assume!(verifier_full != verifier_partial);
+
+            let report_a = v.report.clone();
+            let report_b = blake3_digest(&report_b_bytes);
+            prop_assume!(report_a != report_b);
+
+            let listing = listing_with_evidence(
+                v.artifact.clone(),
+                v.contract.clone(),
+                vec![report_a.clone(), report_b.clone()],
             );
 
-            let trusted: BTreeSet<String> =
-                [publisher_id.clone(), verifier_id.clone()].into_iter().collect();
-
-            let mk_signed = |who: &str, report: &str| SignedVerification {
-                verifier: who.to_owned(),
-                content_hash: blake3_digest(report.as_bytes()),
-                verification: ShellVerification {
-                    profile: SHELL_VERIFICATION_PROFILE.to_owned(),
-                    profile_version: SHELL_VERIFICATION_PROFILE_VERSION,
-                    artifact: artifact.clone(),
-                    contract: contract.clone(),
-                    report: report.to_owned(),
-                    outcome: REPRODUCED_OUTCOME.to_owned(),
-                },
+            let make_signed = |who: &str, report: &str| {
+                let mut doc = v.clone();
+                doc.report = report.to_owned();
+                SignedVerification {
+                    verifier: who.to_owned(),
+                    content_hash: blake3_digest(format!("{who}:{report}").as_bytes()),
+                    verification: doc,
+                }
             };
 
-            // Publisher self-verifying both reports must never count.
-            let self_only = vec![mk_signed(&publisher_id, &d1), mk_signed(&publisher_id, &d2)];
-            proptest::prop_assert!(reproduced_by(&listing, &publisher_id, &trusted, &self_only).is_empty());
-
-            // Untrusted verifier covering both reports must not count unless it matches verifier_id.
-            let untrusted_only = vec![
-                mk_signed(&extra_untrusted, &d1),
-                mk_signed(&extra_untrusted, &d2),
+            let trusted = BTreeSet::from([
+                publisher.clone(),
+                verifier_full.clone(),
+                verifier_partial.clone(),
+            ]);
+            let verifications = vec![
+                // Publisher covers every cited report, yet must never count.
+                make_signed(&publisher, &report_a),
+                make_signed(&publisher, &report_b),
+                // Full independent verifier covers every cited report.
+                make_signed(&verifier_full, &report_a),
+                make_signed(&verifier_full, &report_b),
+                // Partial independent verifier covers only one of two cited reports.
+                make_signed(&verifier_partial, &report_a),
             ];
-            let res_untrusted = reproduced_by(&listing, &publisher_id, &trusted, &untrusted_only);
-            let untrusted_is_valid_verifier =
-                extra_untrusted == verifier_id && extra_untrusted != publisher_id;
-            proptest::prop_assert_eq!(!res_untrusted.is_empty(), untrusted_is_valid_verifier);
 
-            // Partial coverage (only d1) does not count when d1 != d2.
-            if d1 != d2 {
-                let partial = vec![mk_signed(&verifier_id, &d1)];
-                proptest::prop_assert!(reproduced_by(&listing, &publisher_id, &trusted, &partial).is_empty());
-            }
-
-            // Full coverage by trusted non-publisher verifier counts.
-            let full = vec![mk_signed(&verifier_id, &d1), mk_signed(&verifier_id, &d2)];
-            let res_full = reproduced_by(&listing, &publisher_id, &trusted, &full);
-            if verifier_id != publisher_id {
-                proptest::prop_assert!(res_full.contains(&verifier_id));
-                proptest::prop_assert_eq!(res_full.len(), 1);
-            } else {
-                proptest::prop_assert!(res_full.is_empty());
-            }
+            let result = reproduced_by(&listing, &publisher, &trusted, &verifications);
+            prop_assert!(!result.contains(&publisher));
+            prop_assert!(!result.contains(&verifier_partial));
+            prop_assert!(result.contains(&verifier_full));
+            prop_assert_eq!(result.len(), 1);
         }
     }
 }

@@ -10,12 +10,12 @@ Each broken block earns 10 points and catching the rival adds 500. The first key
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `bomber-arena` (web adapter route `/bomber-arena`):
+`app.toml` declares the runtime contract for `bomber-arena` (`id = "bomber-arena"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/bomber-arena"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
-- **WebAssembly bundle:** `web/bomber-arena-web.wasm`
+- **WebAssembly bundle:** `wasm_bundle = "web/bomber-arena-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"`.
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !(paused(m)), 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"` and not paused (22 inline `expect` checks in `game/Game.roc`).
 
 Build each target from `pkgs/id` using `bash apps/bomber-arena/program/build.sh`, `bash apps/bomber-arena/web/build.sh`, and `bash apps/bomber-arena/stdio/build.sh`.

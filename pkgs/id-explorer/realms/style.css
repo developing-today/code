@@ -919,11 +919,17 @@ html[data-id-theme][data-id-theme] body a.logo {
   color: #132335;
   text-shadow: none;
 }
-html[data-id-theme][data-id-theme] body button.primary,
-html[data-id-theme][data-id-theme] body button.primary:hover {
+html[data-id-theme][data-id-theme] body button.primary {
   background: #80f1c6;
   border-color: transparent;
   color: #0f2025;
+}
+@media (hover: hover) {
+  html[data-id-theme][data-id-theme] body button.primary:hover {
+    background: #80f1c6;
+    border-color: transparent;
+    color: #0f2025;
+  }
 }
 html[data-id-theme][data-id-theme] body :focus-visible {
   outline: 2px solid #ffce7f;

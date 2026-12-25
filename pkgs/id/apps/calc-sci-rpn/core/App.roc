@@ -44,6 +44,7 @@ Model : {
     undone : List(Snap),
     next_id : U64,
     steps : U64,
+    game : Str,
     last_msg : Str,
 }
 
@@ -115,13 +116,16 @@ empty_state : State
 empty_state = { stack: [], vars: [], angle: "rad", mode: "rpn" }
 
 init : U64 -> Model
-init = |_seed| { base: empty_state, journal: [], undone: [], next_id: 1, steps: 0, last_msg: "READY calc-sci-rpn" }
+init = |_seed| { base: empty_state, journal: [], undone: [], next_id: 1, steps: 0, game: "", last_msg: "READY calc-sci-rpn" }
 
 current : Model -> State
 current = |model| match List.last(model.journal) {
     Ok(snap) => snap.state
     Err(_) => model.base
 }
+
+help_text : Str
+help_text = "Commands: RPN (<nums> + - * / ^ hypot swap neg inv sqrt sq abs sin cos tan asin acos atan ln log exp dup drop sum mean sd pi e sto <n> rcl <n>) | rpn | alg | deg | rad | eval <expr> | undo | redo | journal | clear | challenge | check | hint | next | reset | help"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -133,6 +137,11 @@ update = |model, _pid, raw_ev| {
     } else {
         match cmd.command {
             "" => model
+            "challenge" => challenge_cmd(model, "challenge")
+            "check" => challenge_cmd(model, "check")
+            "hint" => challenge_cmd(model, "hint")
+            "next" => challenge_cmd(model, "next")
+            "help" | "usage" => fail(model, help_text)
             "undo" => undo(model)
             "redo" => redo(model)
             "journal" => fail(model, "JOURNAL ${U64.to_str(List.len(model.journal))} entries, ${U64.to_str(List.len(model.undone))} to redo")
@@ -164,7 +173,7 @@ fail = |model, msg| {
     undone: model.undone,
     next_id: model.next_id,
     steps: model.steps + 1,
-    last_msg: msg,
+    game: model.game, last_msg: msg,
 }
 
 ## Append one journal entry; past the cap the oldest entry folds into base.
@@ -181,7 +190,7 @@ commit = |model, line, st, msg| {
         model.base
     }
     journal = if over { List.drop_first(appended, 1) } else { appended }
-    { base, journal, undone: [], next_id: model.next_id + 1, steps: model.steps + 1, last_msg: msg }
+    { base, journal, undone: [], next_id: model.next_id + 1, steps: model.steps + 1, game: model.game, last_msg: msg }
 }
 
 undo : Model -> Model
@@ -189,7 +198,7 @@ undo = |model| match List.last(model.journal) {
     Err(_) => fail(model, "ERROR nothing to undo")
     Ok(snap) => {
         journal = List.drop_last(model.journal, 1)
-        next = { base: model.base, journal, undone: List.append(model.undone, snap), next_id: model.next_id, steps: model.steps + 1, last_msg: "" }
+        next = { base: model.base, journal, undone: List.append(model.undone, snap), next_id: model.next_id, steps: model.steps + 1, game: model.game, last_msg: "" }
         fail(next, "UNDO #${U64.to_str(snap.id)} ${snap.line}; ${stack_text(current(next).stack)}")
     }
 }
@@ -204,7 +213,7 @@ redo = |model| match List.last(model.undone) {
             undone: List.drop_last(model.undone, 1),
             next_id: model.next_id,
             steps: model.steps,
-            last_msg: "",
+            game: model.game, last_msg: "",
         }
         fail(next, "REDO #${U64.to_str(snap.id)} ${snap.line}; ${stack_text(snap.state.stack)}")
     }
@@ -992,6 +1001,119 @@ drop_trailing_fraction = |bytes| {
 
 ## ---- views -----------------------------------------------------------------
 
+with_game : Model, Str, Str -> Model
+with_game = |model, game, msg| { base: model.base, journal: model.journal, undone: model.undone, next_id: model.next_id, steps: model.steps + 1, game, last_msg: msg }
+
+## ---- challenge mode (lane TR) -------------------------------------------
+## `game` encodes "round:score:lives:state" (state 0 playing, 1 won,
+## 2 lost; empty = calculator only). Use the calculator freely, then
+## `check` submits the current display for judging: a wrong check costs
+## a life, `hint` costs 25 points, `next` escalates after a win.
+game_num : Str, U64 -> U64
+game_num = |g, idx| U64.from_str(List.get(Str.split_on(g, ":"), idx) ?? "0") ?? 0
+
+game_round : Model -> U64
+game_round = |model| game_num(model.game, 0)
+
+game_score : Model -> U64
+game_score = |model| game_num(model.game, 1)
+
+game_lives : Model -> U64
+game_lives = |model| game_num(model.game, 2)
+
+game_state : Model -> U64
+game_state = |model| game_num(model.game, 3)
+
+make_game : U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}"
+
+challenge_line : Model -> Str
+challenge_line = |model| if model.game == "" {
+    "GOAL: press [Challenge] for a scored target round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 1 {
+    "GOAL round ${game_round(model).to_str()} WON score ${game_score(model).to_str()} - [Next] for a harder round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 2 {
+    "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} - [Next] to retry. [Challenge] [Check] [Hint] [Next] [Help]"
+} else {
+    "GOAL round ${game_round(model).to_str()}: ${challenge_prompt(game_round(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()}${if game_lives(model) == 1 { " DANGER last life" } else { "" }} [Challenge] [Check] [Hint] [Next] [Help]"
+}
+
+challenge_cmd : Model, Str -> Model
+challenge_cmd = |model, cmd| match cmd {
+    "challenge" => with_game(model, make_game(1, 0, 3, 0), "CHALLENGE round 1: ${challenge_prompt(1)} Then check.")
+    "next" => if model.game == "" or game_state(model) == 2 {
+        round = if model.game == "" { 1 } else { game_round(model) }
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else if game_state(model) == 1 {
+        round = game_round(model) + 1
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else {
+        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model))} Use check to submit.")
+    }
+    "hint" => if model.game != "" and game_state(model) == 0 {
+        score = if game_score(model) >= 25 { game_score(model) - 25 } else { 0 }
+        with_game(model, make_game(game_round(model), score, game_lives(model), 0), "HINT (-25): ${challenge_hint(game_round(model))}")
+    } else {
+        with_game(model, model.game, "HINT: start with challenge first.")
+    }
+    _ => if model.game == "" or game_state(model) != 0 {
+        with_game(model, model.game, "CHECK: no open challenge - start with challenge or next.")
+    } else if challenge_met(model) {
+        score = game_score(model) + 100 + 25 * game_lives(model)
+        with_game(model, make_game(game_round(model), score, game_lives(model), 1), "CHALLENGE WON round ${game_round(model).to_str()} score ${score.to_str()} - next for a harder round.")
+    } else if game_lives(model) <= 1 {
+        with_game(model, make_game(game_round(model), game_score(model), 0, 2), "CHALLENGE LOST round ${game_round(model).to_str()} score ${game_score(model).to_str()} - next to retry.")
+    } else {
+        lives = game_lives(model) - 1
+        with_game(model, make_game(game_round(model), game_score(model), lives, 0), "CHECK wrong - ${lives.to_str()} lives left. ${challenge_prompt(game_round(model))}")
+    }
+}
+
+challenge_prompt : U64 -> Str
+challenge_prompt = |round| match (round - 1) % 5 {
+    0 => "leave exactly one stack value, 5, finishing with hypot."
+    1 => "leave exactly one stack value, sqrt(2), finishing with sqrt."
+    2 => "in deg mode leave exactly one stack value, 0.5, finishing with sin."
+    3 => "leave exactly one stack value, 1024, finishing with ^ or pow."
+    _ => "leave exactly one stack value, 3, finishing with log."
+}
+
+challenge_hint : U64 -> Str
+challenge_hint = |round| match (round - 1) % 5 {
+    0 => "3 4 hypot."
+    1 => "2 sqrt."
+    2 => "deg, then 30 sin."
+    3 => "2 10 ^."
+    _ => "1000 log."
+}
+
+last_line : Model -> Str
+last_line = |model| match List.last(model.journal) {
+    Ok(snap) => snap.line
+    Err(_) => ""
+}
+
+top_is : Model, Dec -> Bool
+top_is = |model, target| {
+    st = current(model)
+    match List.last(st.stack) {
+        Ok(top) => List.len(st.stack) == 1 and abs_dec(top - target) < 0.0000001
+        Err(_) => Bool.False
+    }
+}
+
+challenge_met : Model -> Bool
+challenge_met = |model| {
+    line = last_line(model)
+    match (game_round(model) - 1) % 5 {
+        0 => top_is(model, 5.0) and Str.contains(line, "hypot")
+        1 => top_is(model, 1.4142135624) and Str.contains(line, "sqrt")
+        2 => current(model).angle == "deg" and top_is(model, 0.5) and Str.contains(line, "sin")
+        3 => top_is(model, 1024.0) and (Str.contains(line, "^") or Str.contains(line, "pow"))
+        _ => top_is(model, 3.0) and Str.contains(line, "log")
+    }
+}
+
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
@@ -1012,7 +1134,9 @@ layout = |model, _w, _h| {
             Ui.card("Stack (top first)", [Ui.list("ordered", stack_items)]),
             Ui.card("Variables", if List.is_empty(var_items) { [Ui.text("(none)")] } else { [Ui.list("unordered", var_items)] }),
             Ui.card("Journal", if List.is_empty(journal_items) { [Ui.text("(empty)")] } else { [Ui.list("unordered", journal_items)] }),
+            Ui.text(challenge_line(model)),
             Ui.text("Status: ${model.last_msg}"),
+            Ui.text(help_text),
         ]),
     ])
     Ui.render_json(
@@ -1024,6 +1148,12 @@ layout = |model, _w, _h| {
             Ui.action("rad", "rad", "Angles in radians"),
             Ui.action("alg", "alg", "Algebraic mode"),
             Ui.action("rpn", "rpn", "RPN mode"),
+            Ui.action("challenge", "challenge", "Start a scored challenge"),
+            Ui.action("check", "check", "Submit stack for judging"),
+            Ui.action("hint", "hint", "Hint for 25 points"),
+            Ui.action("next", "next", "Next challenge round"),
+            Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -1038,7 +1168,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     st = current(model)
     header = "SCI ${st.mode} ${st.angle} ${stack_text(st.stack)}"
-    Line.format_lines([header, model.last_msg])
+    Line.format_lines([header, challenge_line(model), model.last_msg])
 }
 
 state_json : State -> RocJson
@@ -1065,6 +1195,8 @@ records = |model| {
             { key: "journal_len", value: RocJson.Number(U64.to_str(List.len(model.journal))) },
             { key: "mode", value: RocJson.String(st.mode) },
             { key: "angle", value: RocJson.String(st.angle) },
+            { key: "challenge_round", value: RocJson.Number(game_round(model).to_str()) },
+            { key: "challenge_score", value: RocJson.Number(game_score(model).to_str()) },
         ]),
     )
 }
@@ -1082,6 +1214,7 @@ snapshot = |model| encode_or_empty(
         { key: "first_id", value: RocJson.Number(U64.to_str(first_id(model))) },
         { key: "base", value: state_json(model.base) },
         { key: "lines", value: RocJson.Array(List.map(model.journal, |s| RocJson.String(s.line))) },
+        { key: "game", value: RocJson.String(model.game) },
     ]),
 )
 
@@ -1099,7 +1232,7 @@ restore = |text| match RocJson.decode(text) {
             Ok(b) => decode_state(b)
             Err(_) => empty_state
         }
-        start = { base, journal: [], undone: [], next_id: RocJson.get_number_u64_or(doc, "first_id", 0), steps: 0, last_msg: "" }
+        start = { base, journal: [], undone: [], next_id: RocJson.get_number_u64_or(doc, "first_id", 0), steps: 0, game: "", last_msg: "" }
         replayed = List.fold(RocJson.get_array_or(doc, "lines", []), start, |m, v| update(m, 1, str_field_value(v)))
         {
             base: replayed.base,
@@ -1107,7 +1240,7 @@ restore = |text| match RocJson.decode(text) {
             undone: [],
             next_id: replayed.next_id,
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
-            last_msg: "RESTORED",
+            game: str_field(doc, "game"), last_msg: "RESTORED",
         }
     }
 }
@@ -1234,3 +1367,40 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect reverse_dec([1.0, 2.0, 3.0], []) == [3.0, 2.0, 1.0]
 expect !Line.has_escape(stdio_view(run(["3\u(001b)[31m"])))
 expect Str.contains(records(run(["3 4 hypot"])), "\"stack\":[\"5\"]")
+
+# Challenge mode (lane TR): scored target rounds over the stack.
+expect msg_of(["challenge", "3 4 hypot", "check"]) == "CHALLENGE WON round 1 score 175 - next for a harder round."
+expect run(["challenge", "5", "check"]).game == "1:0:2:0"
+expect {
+    m = run(["challenge", "check", "check", "check"])
+    game_state(m) == 2 and Str.contains(m.last_msg, "CHALLENGE LOST")
+}
+expect {
+    m = run(["challenge", "3 4 hypot", "check", "next", "clear", "2 sqrt", "check"])
+    game_round(m) == 2 and game_state(m) == 1 and game_score(m) == 350
+}
+expect {
+    m = run(["challenge", "3 4 hypot", "check"])
+    r = restore(snapshot(m))
+    r.game == m.game and current(r) == current(m)
+}
+expect Str.contains(view(init(0)), "[Challenge] [Check] [Hint] [Next]")
+expect Str.contains(records(run(["challenge"])), "\"challenge_round\":1")
+
+## UX conformance oracle (sibling, unioned): help/usage preserve state.
+expect {
+    m_calc = run(["deg", "5 sto r", "3 4 hypot"])
+    m_help = update(m_calc, 1, "help")
+    m_usage = update(m_calc, 1, "usage")
+    m_after = update(m_help, 1, "1 2 +")
+    m_reset = update(m_calc, 1, "reset")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and current(m_help) == current(m_calc)
+    and List.len(m_help.journal) == List.len(m_calc.journal)
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and current(m_reset).stack == []
+    and current(m_reset).vars == []
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
+}

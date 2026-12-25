@@ -500,3 +500,234 @@ test("oracle: tool-form handles rejecting/resolving async send(), restores initi
     restore();
   }
 });
+
+test("oracle: tool-form survives Object.create(null), throwing toString(), and throwing .message errors without unhandled rejections", async () => {
+  const restore = createFakeDom();
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const nullProto = Object.create(null);
+    const throwingToString = { toString() { throw new Error("boom toString"); } };
+    const throwingMessageObj = {};
+    Object.defineProperty(throwingMessageObj, "message", { get() { throw new Error("boom getter"); } });
+    const throwingMessageErr = new Error("hidden");
+    Object.defineProperty(throwingMessageErr, "message", { get() { throw new Error("boom error getter"); } });
+    const bombMessageErr = { message: throwingToString };
+
+    const evils = [nullProto, throwingToString, throwingMessageObj, throwingMessageErr, bombMessageErr, undefined, null];
+
+    for (const mode of ["sync", "async"]) {
+      let currentErr;
+      const root = createToolForm("coffee-brew-ratio", () => {
+        if (mode === "sync") throw currentErr;
+        return Promise.reject(currentErr);
+      });
+      const form = root.querySelector("form");
+      const errorBox = root.querySelector(".tool-form-error");
+
+      for (const evil of evils) {
+        currentErr = evil;
+        form.dispatch("submit");
+        if (mode === "async") await new Promise(resolve => setTimeout(resolve, 5));
+        assert.equal(unhandled.length, 0, `${mode}: unexpected unhandledRejection`);
+        assert.equal(errorBox.hidden, false, `${mode}: error box must show fallback message`);
+        assert.ok(errorBox.textContent.trim().length > 0, `${mode}: error message must be non-empty`);
+        assert.doesNotMatch(errorBox.textContent, /\[object Object\]/);
+      }
+    }
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    restore();
+  }
+});
+
+test("oracle: submitSeq cancels stale in-flight async send() results on Reset, tab switch, and newer submit", async () => {
+  const restore = createFakeDom();
+  try {
+    const pending = [];
+    const root = createToolForm(
+      "aquarium-stocking",
+      () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+      { initialOutput: "Initial" },
+    );
+    const form = root.querySelector("form");
+    const tabs = root.querySelector(".tool-jobs").children;
+    const outputBox = root.querySelector(".tool-form-output");
+    const errorBox = root.querySelector(".tool-form-error");
+
+    // 1. Stale resolve/reject after Reset must NOT overwrite cleared UI.
+    form.dispatch("submit");
+    assert.equal(pending.length, 1);
+    root.querySelector(".tool-reset").dispatch("click");
+    assert.equal(outputBox.textContent, "Initial");
+    assert.equal(errorBox.hidden, true);
+    pending[0].resolve("STALE OUTPUT");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(outputBox.textContent, "Initial");
+
+    form.dispatch("submit");
+    assert.equal(pending.length, 2);
+    root.querySelector(".tool-reset").dispatch("click");
+    pending[1].reject(new Error("STALE ERROR"));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(errorBox.hidden, true);
+    assert.equal(errorBox.textContent, "");
+
+    // 2. Stale resolve/reject after tab switch show(i) must NOT leak onto the new tab.
+    form.dispatch("submit");
+    assert.equal(pending.length, 3);
+    tabs[1].dispatch("click");
+    pending[2].resolve("STALE TAB OUTPUT");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(outputBox.textContent, "Initial");
+
+    form.dispatch("submit");
+    assert.equal(pending.length, 4);
+    tabs[0].dispatch("click");
+    pending[3].reject(new Error("STALE TAB ERROR"));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(errorBox.hidden, true);
+
+    // 3. Out-of-order concurrent submits: newer response wins.
+    form.dispatch("submit");
+    form.dispatch("submit");
+    assert.equal(pending.length, 6);
+    pending[5].resolve("NEW");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(outputBox.textContent, "NEW");
+    pending[4].resolve("OLD");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(outputBox.textContent, "NEW");
+  } finally {
+    restore();
+  }
+});
+
+test("oracle: fieldType, control, validateJob, and jobCommands survive bombs, Object.create(null), and throwing getters", () => {
+  const bomb = () => ({ toString() { throw new Error("bomb"); } });
+  const nullProto = Object.create(null);
+  const throwingStart = {};
+  Object.defineProperty(throwingStart, "start", { get() { throw new Error("getter bomb"); } });
+  const throwingLarge = {};
+  Object.defineProperty(throwingLarge, "large", { get() { throw new Error("large getter bomb"); } });
+
+  assert.equal(fieldType({ start: bomb() }), "text");
+  assert.equal(fieldType({ start: nullProto }), "text");
+  assert.equal(fieldType(throwingStart), "text");
+  assert.equal(fieldType(throwingLarge), "text");
+
+  const job = normalizeJobDescriptor("Pack: pack {Volts|3.7} {Rate?|}");
+  assert.deepEqual(jobCommands(job, [bomb(), nullProto]), ["pack"]);
+  const throwingArr = [];
+  Object.defineProperty(throwingArr, 0, { get() { throw new Error("index bomb"); } });
+  assert.deepEqual(jobCommands(job, throwingArr), ["pack"]);
+
+  const restore = createFakeDom();
+  try {
+    const root = createToolForm(
+      "bomb-custom",
+      cmds => cmds.join("|"),
+      {
+        initialOutput: bomb(),
+        schema: {
+          name: "Bomb",
+          fields: [{ label: "A", start: bomb() }, { label: "B", start: nullProto, large: true }],
+        },
+      },
+    );
+    assert.ok(root);
+    assert.equal(root.querySelector(".tool-form-output").textContent, "");
+    root.setOutput(bomb());
+    assert.equal(root.querySelector(".tool-form-output").textContent, "");
+  } finally {
+    restore();
+  }
+});
+
+test("oracle: normalizeJobDescriptor skips non-string non-array entry.commands items instead of coercing to [object Object]", () => {
+  const bomb = { toString() { throw new Error("bomb"); } };
+  const normalized = normalizeJobDescriptor({
+    name: "Mixed",
+    fields: [{ label: "A", start: "1" }],
+    commands: [{}, 123, true, false, null, undefined, bomb, "help", Object.create(null)],
+  });
+  assert.ok(normalized);
+  assert.deepEqual(normalized.commands, [["help"]]);
+  assert.deepEqual(jobCommands(normalized), ["help"]);
+
+  const allBad = normalizeJobDescriptor({
+    name: "AllBad",
+    fields: [{ label: "A", start: "1" }],
+    commands: [{}, 123, true, null, undefined, bomb, Object.create(null)],
+  });
+  assert.equal(allBad, null);
+
+  // Inner command arrays reject non-string/non-number pieces and empty/all-bomb commands.
+  assert.equal(normalizeJobDescriptor({
+    name: "BadInner",
+    fields: [{ label: "A", start: "1" }],
+    commands: [[0, {}, null, true, "ok"]],
+  }), null);
+  assert.equal(normalizeJobDescriptor({
+    name: "EmptyInner",
+    fields: [{ label: "A", start: "1" }],
+    commands: [[bomb], [""], ["   "]],
+  }), null);
+
+  // normalizeOptions safely skips Object.create(null) values via safeString sentinel (matching line 415).
+  const optJob = normalizeJobDescriptor({
+    name: "Opt",
+    fields: [{ label: "Pick", options: [{ value: Object.create(null), label: "BadVal" }] }],
+  });
+  assert.ok(optJob);
+  assert.equal(optJob.fields[0].options, null);
+});
+
+test("oracle: safeErrorMessage filters { message: {} } and validation increments submitSeq before async settle", async () => {
+  const restore = createFakeDom();
+  try {
+    let rejectFirst;
+    let callCount = 0;
+    const root = createToolForm(
+      "validation-race",
+      () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise((_, reject) => { rejectFirst = reject; });
+        }
+        throw { message: {} };
+      },
+      {
+        schema: {
+          name: "Race",
+          fields: [{ label: "Count", start: "5", optional: false }],
+        },
+      },
+    );
+    const form = root.querySelector("form");
+    const input = form.querySelector("input");
+    const errorBox = root.querySelector(".tool-form-error");
+
+    // First submit is in-flight.
+    form.dispatch("submit");
+    // Second submit fails local validation.
+    input.value = "";
+    input.dispatch("input");
+    form.dispatch("submit");
+    assert.match(errorBox.textContent, /Enter Count/i);
+
+    // First async rejection arrives late and must NOT overwrite the validation error.
+    rejectFirst(new Error("STALE ASYNC ERROR"));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(errorBox.textContent, /Enter Count/i);
+
+    // Object with non-descriptive object `.message` must fall back instead of "[object Object]".
+    input.value = "7";
+    input.dispatch("input");
+    form.dispatch("submit");
+    assert.equal(errorBox.textContent, "Command failed.");
+  } finally {
+    restore();
+  }
+});

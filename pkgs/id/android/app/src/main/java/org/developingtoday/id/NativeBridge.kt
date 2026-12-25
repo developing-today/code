@@ -149,6 +149,13 @@ class NativeBridge {
     /** Send one chat line to the joined world (#30232); false when refused (the snapshot notice says why). */
     external fun nativeChat(sessionId: Long, text: String): Boolean
 
+    /**
+     * Ask the joined world for a page of its records (#30665): keys starting
+     * with [prefix], after the cursor [after] (blank for none). The reply
+     * lands in the snapshot's `records`; false when refused (the notice says why).
+     */
+    external fun nativeRecords(sessionId: Long, prefix: String, after: String): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,

@@ -54,7 +54,8 @@ entrypoints only expose that shared implementation.
 
 ## Manifest metadata (`app.toml`)
 
-- **App:** `anagram-arena` (`Anagram Arena`, `0.1.0`), web adapter route `/anagram-arena`
+- **App:** `id = "anagram-arena"`, `name = "Anagram Arena"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/anagram-arena"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/anagram-arena-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 22 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 24 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)

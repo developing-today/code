@@ -204,6 +204,9 @@ update = |model, _pid, raw| {
         "bid" => handle_bid(model, arg(cmd.args, 0))
         "play" => handle_play(model, arg(cmd.args, 0))
         "new" => handle_new(model, cmd.args)
+        "cpu" => handle_cpu(model)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE spades" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
@@ -212,7 +215,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as n|e|s|w|spectator | bid 1-13|nil | play <card> | new <seed> [target] | quit. Cards are rank then suit: 2C, 10D or TD, QS, AH"
+help_text = "COMMANDS: as n|e|s|w|spectator | bid 1-13|nil | play <card> | cpu | hint | next | new <seed> [target] | quit. Cards are rank then suit: 2C, 10D or TD, QS, AH"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -234,6 +237,77 @@ handle_new = |model, args| {
     } else {
         fresh = new_match(seed % 1000000007, target, model.viewer)
         { ..fresh, last_msg: "NEW match target=${U64.to_str(target)} ${fresh.last_msg}" }
+    }
+}
+
+## Estimated tricks: spades and side aces/kings. Never nil by CPU.
+cpu_bid : Model, U64 -> U64
+cpu_bid = |model, seat| {
+    points = List.fold(hand_of(model, seat), 0, |acc, c| acc + (if suit(c) == spade_suit and rank(c) >= 9 { 2 } else if rank(c) == 12 { 2 } else if rank(c) == 11 { 1 } else if suit(c) == spade_suit { 1 } else { 0 }))
+    est = (points + 1) / 2
+    if est < 1 { 1 } else if est > 13 { 13 } else { est }
+}
+
+## CPU card: duck when its side has its contract (or it bid nil), else the
+## cheapest current winner, else shed low; lead high when hunting tricks.
+cpu_card : Model, U64 -> U64
+cpu_card = |model, seat| {
+    legal = legal_cards(model, seat)
+    low = List.fold(legal, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    high = List.fold(legal, 52, |acc, c| if acc == 52 or rank(c) > rank(acc) { c } else { acc })
+    partner = (seat + 2) % 4
+    contract = at(model.bids, seat) + at(model.bids, partner)
+    taken = at(model.won, seat) + at(model.won, partner)
+    duck = at(model.bids, seat) == 0 or taken >= contract
+    winners = List.keep_if(legal, |c| trick_winner(List.append(model.trick, { seat: seat, card: c })).seat == seat)
+    cheap_win = List.fold(winners, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    partner_winning = !List.is_empty(model.trick) and trick_winner(model.trick).seat == partner
+    if duck or partner_winning {
+        low
+    } else if List.is_empty(model.trick) {
+        high
+    } else if cheap_win != 52 {
+        cheap_win
+    } else {
+        low
+    }
+}
+
+## Play the current seat by CPU, so one human can play solo (partner and
+## both opponents via `cpu`). Viewer is restored.
+handle_cpu : Model -> Model
+handle_cpu = |model| {
+    if model.phase == "over" {
+        { ..model, last_msg: "ERROR: match_over next starts a new match" }
+    } else {
+        seat = model.turn
+        acting = { ..model, viewer: seat_name(seat) }
+        result = if model.phase == "bid" { handle_bid(acting, U64.to_str(cpu_bid(model, seat))) } else { handle_play(acting, card_name(cpu_card(model, seat))) }
+        { ..result, viewer: model.viewer, last_msg: "CPU ${result.last_msg}" }
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    seat = acting_seat(model)
+    if model.phase == "over" {
+        { ..model, last_msg: "HINT match over: next starts a new match" }
+    } else if seat != model.turn {
+        { ..model, last_msg: "ERROR: hint_only_on_your_turn ${seat_name(model.turn)}" }
+    } else if model.phase == "bid" {
+        { ..model, last_msg: "HINT bid ${U64.to_str(cpu_bid(model, seat))} (nil pays 100 only if you take nothing)" }
+    } else {
+        { ..model, last_msg: "HINT play ${card_name(cpu_card(model, seat))}" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "over" {
+        { ..model, last_msg: "ERROR: match_in_progress" }
+    } else {
+        fresh = new_match((model.seed + 1) % 1000000007, model.target, model.viewer)
+        { ..fresh, steps: model.steps, last_msg: "NEXT match ${fresh.last_msg}" }
     }
 }
 
@@ -451,7 +525,7 @@ projection = |model, viewer| {
     } else {
         ["last trick: ${Str.join_with(List.map(model.last_trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ")} -> ${seat_name(model.last_winner)}"]
     }
-    public = List.concat(["scores: ${scores_text(model.scores, model.bags)}", "bids: ${bids}", "tricks won: ${won}", "cards held: ${counts}", "trick: ${trick}"], last)
+    public = List.concat(["scores: ${scores_text(model.scores, model.bags)}", "goal: first to ${U64.to_str(model.target)} and ahead; bags at 9 are DANGER (10th bag -100)", "bids: ${bids}", "tricks won: ${won}", "cards held: ${counts}", "trick: ${trick}", "[Cpu] [Hint] [Next] [Help]"], last)
     if idx >= 4 {
         public
     } else {
@@ -908,4 +982,20 @@ expect {
     and back.scores == [-40, 120]
     and snapshot(restore(bad)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
+}
+
+# Solo CPU + hint + next (lane SK): cpu bids all four seats and plays the
+# hand out, hint only answers the seat on turn, next rematches.
+expect {
+    bid = List.fold(RocList.indices(4), init(7), |acc, _| update(acc, 1, "cpu"))
+    m = List.fold(RocList.indices(60), init(7), |acc, _| update(acc, 1, "cpu"))
+    turn_seat = seat_name(init(7).turn)
+    hinted = run(init(7), ["as ${turn_seat}", "hint"])
+    over = { ..init(7), phase: "over", winner: 0 }
+    nxt = run(over, ["next"])
+    bid.phase == "play"
+    and (m.hand_no >= 2 or m.phase == "over")
+    and Str.starts_with(hinted.last_msg, "HINT bid ")
+    and nxt.seed == 8 and nxt.phase == "bid"
+    and Str.contains(Str.join_with(projection(init(7), "n"), "\n"), "[Cpu] [Hint] [Next]")
 }

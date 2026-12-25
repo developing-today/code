@@ -48,6 +48,8 @@ Model : {
     phase : Str,
     log : List(U64),
     round : U64,
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -161,7 +163,7 @@ init : U64 -> Model
 init = |seed| {
     tanks = List.map_with_index(spawns, |s, i| { id: i, x: s.x, y: s.y, h: s.h, hp: if i == 0 { 3 } else { 1 }, reload: if i == 0 { 0 } else { 2 + 4 * i }, attack: Bool.False })
     player = List.first(tanks) ?? { id: 0, x: 2000, y: 3600, h: 24, hp: 3, reload: 0, attack: Bool.False }
-    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1 }
+    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1, paused: Bool.False, show_help: Bool.False }
 }
 
 ## ---- geometry ------------------------------------------------------------------
@@ -261,13 +263,15 @@ next_round = |m0| {
         shells: [],
         phase: "play",
         log: List.append(m0.log, continue_round),
+        paused: Bool.False,
+        show_help: Bool.False,
     }
 }
 
 act : Model, U64 -> Model
 act = |m0, action| {
     t = m0.tick
-    m1 = { ..m0, log: List.append(m0.log, action) }
+    m1 = { ..m0, log: List.append(m0.log, action), show_help: Bool.False }
     p = m1.player
     m2 =
         if action == turn_left {
@@ -388,7 +392,7 @@ action_of = |word| {
         turn_left
     } else if word == "d" or word == "r" or word == "right" or word == "\u(1b)[c" {
         turn_right
-    } else if word == "x" or word == "fire" or word == "p" {
+    } else if word == "x" or word == "fire" {
         fire_shell
     } else if word == "q" or word == "snap-left" {
         snap_left
@@ -403,7 +407,7 @@ action_of = |word| {
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
-    if raw == " " and model.phase == "play" {
+    if raw == " " and model.phase == "play" and !model.paused {
         act(model, fire_shell)
     } else {
         text = Str.trim(raw)
@@ -414,11 +418,19 @@ update = |model, _player, raw| {
             command = RocText.lowercase(List.get(args, 0) ?? "")
             count = List.len(args)
             action = action_of(command)
-            if count == 1 and (command == "c" or command == "continue") and model.phase == "won" {
+            if count == 1 and (command == "help" or command == "?") {
+                { ..model, show_help: !model.show_help }
+            } else if count == 1 and command == "pause" and model.phase == "play" {
+                { ..model, paused: Bool.True, show_help: Bool.False }
+            } else if count == 1 and command == "resume" and model.phase == "play" {
+                { ..model, paused: Bool.False, show_help: Bool.False }
+            } else if count == 1 and command == "p" and model.phase == "play" {
+                { ..model, paused: !model.paused, show_help: Bool.False }
+            } else if count == 1 and (command == "c" or command == "continue") and model.phase == "won" {
                 next_round(model)
-            } else if count == 1 and action != 99 and model.phase == "play" {
+            } else if count == 1 and action != 99 and model.phase == "play" and !model.paused {
                 act(model, action)
-            } else if count == 1 and command == "restart" and model.tick > 0 {
+            } else if count == 1 and command == "restart" and (model.tick > 0 or model.paused) {
                 init(model.seed)
             } else if count == 2 and command == "new" {
                 match U64.from_str(List.get(args, 1) ?? "") {
@@ -438,7 +450,7 @@ update = |model, _player, raw| {
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if model.phase != "play" {
+        if model.phase != "play" or model.paused {
             model
         } else if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             act(model, wait)
@@ -603,9 +615,15 @@ radar = |m| {
 view : Model -> Str
 view = |m| {
     p = m.player
-    head = "VECTOR TANK seed=${m.seed.to_str()} round ${m.round.to_str()} - ${m.phase}, score ${m.score.to_str()}, hits left ${p.hp.to_str()}, enemies ${List.len(m.enemies).to_str()}, tick ${m.tick.to_str()}, heading ${p.h.to_str()}/32, reload ${p.reload.to_str()}"
+    paused_tag = if m.paused { "  PAUSED" } else { "" }
+    head = "VECTOR TANK seed=${m.seed.to_str()} round ${m.round.to_str()} - ${m.phase}${paused_tag}, score ${m.score.to_str()}, hits left ${p.hp.to_str()}, enemies ${List.len(m.enemies).to_str()}, tick ${m.tick.to_str()}, heading ${p.h.to_str()}/32, reload ${p.reload.to_str()}"
     edge = "+${Str.join_with(List.repeat("-", screen_width), "")}+"
-    help = if m.phase == "play" { "w forward, s back, a/d turn, q/e snap-turn 45deg, x fire, . wait, restart, new <seed>" } else if m.phase == "won" { "c continue to next round, restart, new <seed>" } else { "restart, new <seed>" }
+    help =
+        if m.show_help { "Controls: w/s drive, a/d turn, q/e snap-turn 45deg, x/space fire, p/pause freeze clock, . wait, restart, new <seed> (? closes help)" }
+        else if m.paused { "PAUSED - p/pause resume, restart, new <seed>, ? help" }
+        else if m.phase == "play" { "Controls: w forward, s back, a/d turn, q/e snap-turn 45deg, x fire, p pause, . wait, ? help, restart, new <seed>" }
+        else if m.phase == "won" { "Controls: c continue to next round, ? help, restart, new <seed>" }
+        else { "Controls: restart, new <seed>, ? help" }
     body = List.map(screen(m), |row| "|${row}|")
     Str.join_with(List.concat(List.concat(List.concat([head, edge], body), [edge, "radar:"]), List.append(radar(m), help)), "\n")
 }
@@ -614,7 +632,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.phase == "play" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
 
 ## ---- records, snapshot and restore ---------------------------------------------
 
@@ -637,6 +655,7 @@ records = |m| RocJson.encode_or(
         { key: "seed", value: unum(m.seed) },
         { key: "tick", value: unum(m.tick) },
         { key: "phase", value: RocJson.String(m.phase) },
+        { key: "paused", value: RocJson.Bool(m.paused) },
         { key: "score", value: unum(m.score) },
         { key: "round", value: unum(m.round) },
         { key: "tank", value: tank_json(m.player) },
@@ -662,24 +681,38 @@ records = |m| RocJson.encode_or(
 
 ## A snapshot is the seed and the actions as digits; restore replays them.
 snapshot : Model -> Str
-snapshot = |m| RocJson.encode_or(
-    RocJson.Object([
+snapshot = |m| {
+    base = [
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
         { key: "actions", value: RocJson.String(Str.join_with(List.map(m.log, |a| a.to_str()), "")) },
         { key: "tick", value: unum(m.tick) },
         { key: "score", value: unum(m.score) },
-    ]),
-    "{}",
-)
+    ]
+    fields = if m.paused { List.append(base, { key: "paused", value: RocJson.Bool(Bool.True) }) } else { base }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
+}
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed")
-        replayed = if ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
+        paused_ok = !RocJson.has_key(doc, "paused") or match RocJson.get_bool(doc, "paused") {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+        is_paused = RocJson.get_bool_or(doc, "paused", Bool.False)
+        replayed = if ok and paused_ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
         match replayed {
-            Ok(m) => if m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) { m } else { init(0) }
+            Ok(m) =>
+                if m.tick == RocJson.get_number_u64_or(doc, "tick", 0)
+                    and m.score == RocJson.get_number_u64_or(doc, "score", 0)
+                    and (!is_paused or m.phase == "play")
+                {
+                    { ..m, paused: is_paused }
+                } else {
+                    init(0)
+                }
             Err(_) => init(0)
         }
     }
@@ -847,4 +880,52 @@ expect {
     and cont.player.hp == won.player.hp + 1 and cont.score == won.score
     and restore(snapshot(cont)) == cont
     and Str.contains(view(won), "c continue")
+}
+
+# Oracle: pause freezes ticks, host time.tick, actions, and clicks; drops
+# time.tick subscription; resumes cleanly; persists in snapshot/restore.
+expect {
+    active = run(0, "00")
+    paused = update(active, 0, "pause")
+    resumed = update(paused, 0, "resume")
+    toggled = update(resumed, 0, "P")
+    untoggled = update(toggled, 0, "p")
+    over = run(1, "000000000000000000000000000000000002455555200000200022222455555554555")
+    paused_snap = snapshot(paused)
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 0, ".") == paused
+        and update(paused, 0, "{\"v\":1,\"cap\":\"time.tick\"}") == paused
+        and update(paused, 0, "x") == paused
+        and update(paused, 0, " ") == paused
+        and Str.contains(wants(paused), "[]")
+        and Str.contains(wants(active), "time.tick")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(records(paused), "\"paused\":true")
+        and restore(paused_snap) == paused
+        and update(paused, 0, "restart") == init(0)
+        and update(over, 0, "pause") == over
+        and restore(Str.replace_first(snapshot(over), "\"score\":100}", "\"score\":100,\"paused\":true}")) == init(0)
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":false")) == active
+        and restore(Str.replace_first(paused_snap, ",\"paused\":true", "")) == active
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":123")) == init(0)
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":\"true\"")) == init(0)
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":null")) == init(0)
+}
+
+# Oracle: help toggles without mutating duel state and clears on next action.
+expect {
+    active = run(0, "0")
+    helped = update(active, 0, "help")
+    closed = update(helped, 0, "?")
+    acted = update(helped, 0, "x")
+    helped.show_help
+        and helped.tick == active.tick
+        and closed == active
+        and !acted.show_help
+        and acted.tick == active.tick + 1
+        and Str.contains(view(helped), "(? closes help)")
+        and Str.contains(view(active), "Controls: w forward")
 }

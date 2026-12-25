@@ -157,7 +157,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "af02c87156944606b2b1d1cf92c5f4ae468ed1b0"
+      "lastDeployedCommit": "1aa08a43ade40e129baabcea83396f89e831cb78"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "f3cef1ae210d43d10e0525436c5c5d0dad1e8965"
+      "lastDeployedCommit": "9e01698de8d827edbb20eb604b0acf294ed78095"
     },
     {
       "name": "agent-inbox",
@@ -261,7 +261,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "53782a76988e1e1dc8fec6552f809a2d39aec115"
+      "lastDeployedCommit": "9e01698de8d827edbb20eb604b0acf294ed78095"
     },
     {
       "name": "cold-store-rehydrator",
@@ -415,7 +415,7 @@
       "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "e6cac0b39f470807d6f63528f23c380de7c81806"
+      "lastDeployedCommit": "863c7bf955ca947952580756f80217eb2aa0c037"
     },
     {
       "name": "bedside-and-away-backend",
