@@ -327,7 +327,7 @@
       "protected_environments": [],
       "health_url": "https://developing-today-backup.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "87962b02745f7d0ffa94972120e225b055868bb6",
+      "last_deployed_commit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c",
       "baseline_missing": false,
       "secrets_referenced": [
         "BACKUP_WEBHOOK_SECRET",
@@ -470,7 +470,7 @@
       "protected_environments": [],
       "health_url": "https://github-ci.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "87962b02745f7d0ffa94972120e225b055868bb6",
+      "last_deployed_commit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
