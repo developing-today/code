@@ -158,6 +158,39 @@ async fn record_live_session() -> String {
         matches!(&typed, id_android_remote::RemoteSessionUpdate::View(view) if view.data == answered.data),
         "the host answers with a view of the same board, got {typed:?}"
     );
+    // The phone chats (#30232) and asks for the world's records (#30665);
+    // the host's event and records reply are recorded.
+    session
+        .send_queued_frame(&id_android_remote::chat::chat_frame("hello from android").unwrap())
+        .await
+        .expect("chat relayed to the host");
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let id_android_remote::RemoteSessionUpdate::Event(frame) =
+                session.next_update().await.unwrap()
+                && frame["event"]["kind"]["kind"] == "chat"
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the chat line comes back as an event before the deadline");
+    session
+        .send_records_query(capability.expose(), None, None)
+        .await
+        .expect("records query relayed to the host");
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let id_android_remote::RemoteSessionUpdate::Records(_) =
+                session.next_update().await.unwrap()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the host answers the records query before the deadline");
     let recorded = session.recorded_session_jsonl();
     if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
         // Regenerate the committed session after a deliberate change.
