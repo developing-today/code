@@ -35,7 +35,7 @@ Pair : { fg : Color, bg : Color }
 Parsed : { ok : Bool, color : Color }
 
 ## `mode` is the last result shown: "", "contrast", "convert" or "palette".
-Model : { mode : Str, first : Color, second : Color, saved : List(Pair), message : Str, ok : Bool, gmode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : Str, prompt : Str, hinted : Bool }
+Model : { mode : Str, first : Color, second : Color, saved : List(Pair), message : Str, ok : Bool, gmode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : Str, prompt : Str, hinted : Bool, bank : U64, tier : U64, has_undo : Bool, undo_gmode : U64, undo_round : U64, undo_score : U64, undo_lives : U64, undo_streak : U64, undo_hinted : Bool }
 
 title = "Color Contrast & Palette Checker"
 app_id = "color-contrast-palette"
@@ -51,7 +51,7 @@ white : Color
 white = { r: 255, g: 255, b: 255 }
 
 init : U64 -> Model
-init = |_seed| { mode: "", first: black, second: white, saved: [], message: help, ok: Bool.True, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, target: "", prompt: "", hinted: Bool.False }
+init = |_seed| { mode: "", first: black, second: white, saved: [], message: help, ok: Bool.True, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, target: "", prompt: "", hinted: Bool.False, bank: 0, tier: 0, has_undo: Bool.False, undo_gmode: 0, undo_round: 0, undo_score: 0, undo_lives: 0, undo_streak: 0, undo_hinted: Bool.False }
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -98,6 +98,12 @@ apply = |model, words| {
         next_cmd(model)
     } else if verb == "restart" and count == 1 {
         restart_cmd(model)
+    } else if verb == "undo" and count == 1 {
+        undo_cmd(model)
+    } else if (verb == "quit" or verb == "off") and count == 1 {
+        quit_cmd(model)
+    } else if model.gmode == 1 and count == 1 and parse_nat(verb) != 999999999 {
+        answer_cmd(model, ["answer", verb])
     } else if verb == "challenge-state" {
         restore_challenge(model, words)
     } else if (verb == "contrast" or verb == "check") and count == 3 {
@@ -486,30 +492,35 @@ fail_msg = |model, text| fail(model, text)
 ## Questions use the same luminance/ratio helpers as contrast: level 1
 ## pick the better text colour, level 2 judge AA normal (4.5:1), level 3
 ## name the rating. Target is the canonical answer word(s).
-challenge_color : U64, U64, U64 -> Color
-challenge_color = |seed, round_no, salt| {
-    steps = [0, 51, 102, 153, 204, 255]
+## Tier 0 channels are the original 51-steps; harder tiers draw finer
+## channels (17, then 5, then any value), so ratios land nearer the
+## thresholds. Tier also decorrelates the seed.
+challenge_color : U64, U64, U64, U64 -> Color
+challenge_color = |seed, tier, round_no, salt| {
+    step = if tier == 0 { 51 } else if tier == 1 { 17 } else if tier == 2 { 5 } else { 1 }
+    span = if tier == 0 { 6 } else if tier == 1 { 16 } else if tier == 2 { 52 } else { 256 }
+    mixed = seed + tier * 7919
     {
-        r: List.get(steps, challenge_pick(seed, round_no, salt, 6)) ?? 0,
-        g: List.get(steps, challenge_pick(seed, round_no, salt + 1, 6)) ?? 0,
-        b: List.get(steps, challenge_pick(seed, round_no, salt + 2, 6)) ?? 0,
+        r: challenge_pick(mixed, round_no, salt, span) * step,
+        g: challenge_pick(mixed, round_no, salt + 1, span) * step,
+        b: challenge_pick(mixed, round_no, salt + 2, span) * step,
     }
 }
 
-challenge_question : U64, U64 -> { prompt : Str, target : Str }
-challenge_question = |seed, round_no| {
+challenge_question : U64, U64, U64 -> { prompt : Str, target : Str }
+challenge_question = |seed, tier, round_no| {
     level = challenge_level(round_no)
-    first = challenge_color(seed, round_no, 0)
-    raw_second = challenge_color(seed, round_no, 3)
+    first = challenge_color(seed, tier, round_no, 0)
+    raw_second = challenge_color(seed, tier, round_no, 3)
     second = if raw_second == first { { ..raw_second, r: (raw_second.r + 51) % 256 } } else { raw_second }
     if level == 1 {
         target = if hundredths(ratio(first, black)) >= hundredths(ratio(first, white)) { "black" } else { "white" }
-        { prompt: "Which text colour has more contrast on ${hex(first)} — answer black or white.", target }
+        { prompt: "Which text colour has more contrast on ${hex(first)} — answer 1=black or 2=white.", target }
     } else if level == 2 {
         target = if at_least(ratio(first, second), 9, 2) { "yes" } else { "no" }
-        { prompt: "Does ${hex(first)} on ${hex(second)} pass AA normal text (4.5:1)? Answer yes or no.", target }
+        { prompt: "Does ${hex(first)} on ${hex(second)} pass AA normal text (4.5:1)? Answer 1=yes or 2=no.", target }
     } else {
-        { prompt: "Rate ${hex(first)} on ${hex(second)} — answer aaa, aa, aa-large or fails.", target: rating(ratio(first, second)) }
+        { prompt: "Rate ${hex(first)} on ${hex(second)} — answer 1=aaa, 2=aa, 3=aa-large or 4=fails.", target: rating(ratio(first, second)) }
     }
 }
 
@@ -530,10 +541,38 @@ normalize_answer = |text| {
     }
 }
 
+## Numbered choices in prompt order; "" means no such choice at this level.
+choice_word : U64, U64 -> Str
+choice_word = |level, choice|
+    if level == 1 and choice == 1 { "black" }
+    else if level == 1 and choice == 2 { "white" }
+    else if level == 2 and choice == 1 { "yes" }
+    else if level == 2 and choice == 2 { "no" }
+    else if level == 3 and choice == 1 { "aaa" }
+    else if level == 3 and choice == 2 { "aa" }
+    else if level == 3 and choice == 3 { "aalargeonly" }
+    else if level == 3 and choice == 4 { "failsaa" }
+    else { "" }
+
+max_choice : Model -> U64
+max_choice = |model| if challenge_level(model.round_no) == 3 { 4 } else { 2 }
+
+## The choice number naming the current target (test driver / hints).
+perfect_number : Model -> Str
+perfect_number = |model| {
+    target = normalize_answer(model.target)
+    if choice_word(challenge_level(model.round_no), 1) == target { "1" }
+    else if choice_word(challenge_level(model.round_no), 2) == target { "2" }
+    else if choice_word(challenge_level(model.round_no), 3) == target { "3" }
+    else { "4" }
+}
+
 check_answer : Model, Str -> U64
 check_answer = |model, text| {
     guess = normalize_answer(text)
-    if guess == "" { 0 } else if guess == normalize_answer(model.target) { 1 } else { 2 }
+    numbered = choice_word(challenge_level(model.round_no), parse_nat(guess))
+    effective = if numbered == "" { guess } else { numbered }
+    if guess == "" { 0 } else if effective == normalize_answer(model.target) { 1 } else { 2 }
 }
 
 answer_display : Model -> Str
@@ -554,13 +593,44 @@ hint_text = |model, prefix| {
 
 ## Arcade-quarter challenge: 9 seeded rounds in 3 escalating levels,
 ## 3 lives, goal 600. Correct answers pay 50 + 50/level plus a streak
-## bonus; hint costs 25 points once per round; next skips a round (or,
-## after the end, starts the next seed); restart retries the seed.
+## bonus (plus 10/tier on harder runs); hint costs 25 points once per
+## round; next skips a round (or, after the end, banks the score into a
+## harder run); restart retries the seed at the same tier; undo takes
+## back one answer/hint/skip; quit/off returns to idle. Answers may be
+## the word, `answer <n>`, or a bare number.
 challenge_rounds : U64
 challenge_rounds = 9
 
 challenge_goal : U64
 challenge_goal = 600
+
+## Harder runs (tier 1, 2, ... from `next` after the end) raise the goal
+## by 150 and pay 10 extra points per correct answer, both capped at
+## tier 5 so a perfect run always still wins.
+difficulty : U64 -> U64
+difficulty = |tier| if tier > 5 { 5 } else { tier }
+
+goal_for : U64 -> U64
+goal_for = |tier| challenge_goal + difficulty(tier) * 150
+
+## Grade against the run goal: S at 200%, A 150%, B 125%, C 100% (a win),
+## D 50%, otherwise F.
+grade_for : U64, U64 -> Str
+grade_for = |score, tier| {
+    goal = goal_for(tier)
+    if score >= goal * 2 { "S" }
+    else if score * 2 >= goal * 3 { "A" }
+    else if score * 4 >= goal * 5 { "B" }
+    else if score >= goal { "C" }
+    else if score * 2 >= goal { "D" }
+    else { "F" }
+}
+
+## Remember the pre-move challenge state for one-step `undo`. Seed, bank
+## and tier never change mid-run, and prompt/target re-derive from
+## seed+tier+round, so only these fields need storing.
+mark_undo : Model -> Model
+mark_undo = |model| { ..model, has_undo: Bool.True, undo_gmode: model.gmode, undo_round: model.round_no, undo_score: model.score, undo_lives: model.lives, undo_streak: model.streak, undo_hinted: model.hinted }
 
 challenge_level : U64 -> U64
 challenge_level = |round_no| if round_no <= 3 { 1 } else if round_no <= 6 { 2 } else { 3 }
@@ -593,16 +663,16 @@ game_lines = |model| {
     if model.gmode == 0 {
         [buttons]
     } else {
-        status = "Score: ${model.score.to_str()} / Goal: ${challenge_goal.to_str()}  Streak: ${model.streak.to_str()}  Level: ${challenge_level(model.round_no).to_str()}  Round: ${model.round_no.to_str()}/${challenge_rounds.to_str()}  Lives: ${model.lives.to_str()}"
+        status = "Score: ${model.score.to_str()} / Goal: ${goal_for(model.tier).to_str()}  Streak: ${model.streak.to_str()}  Level: ${challenge_level(model.round_no).to_str()}  Round: ${model.round_no.to_str()}/${challenge_rounds.to_str()}  Lives: ${model.lives.to_str()}  Bank: ${model.bank.to_str()}  Run: ${(model.tier + 1).to_str()}"
         headline = if model.gmode == 1 {
             model.prompt
         } else if model.gmode == 2 {
-            "🏆 You win! Final score ${model.score.to_str()}."
+            "🏆 You win! Final score ${model.score.to_str()}. Grade ${grade_for(model.score, model.tier)}. Bank: ${model.bank.to_str()}."
         } else {
-            "Game over. Final score ${model.score.to_str()}."
+            "Game over. Final score ${model.score.to_str()}. Grade ${grade_for(model.score, model.tier)}. Bank: ${model.bank.to_str()}."
         }
         base = [status, headline]
-        warned = if model.gmode == 1 and model.lives == 1 { List.append(base, "⚠ Danger: 1 life left!") } else { base }
+        warned = if model.gmode == 1 and model.lives == 1 { List.append(base, "⚠ DANGER — Danger: 1 life left!") } else { base }
         List.append(warned, buttons)
     }
 }
@@ -610,22 +680,27 @@ game_lines = |model| {
 view_lines : Model -> List(Str)
 view_lines = |model| List.concat(lines(model), game_lines(model))
 
-start_challenge : Model, U64 -> Model
-start_challenge = |model, seed| {
-    question = challenge_question(seed, 1)
-    { ..model, gmode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "Challenge started (seed ${seed.to_str()})! ${question.prompt} Hint costs 25 points, next skips a round." }
+start_challenge : Model, U64, U64, U64 -> Model
+start_challenge = |model, seed, bank, tier| {
+    question = challenge_question(seed, tier, 1)
+    intro = if bank == 0 and tier == 0 {
+        "Challenge started (seed ${seed.to_str()})! ${question.prompt} Hint costs 25 points, next skips a round. A bare number answers too; undo takes back one move, quit turns it off."
+    } else {
+        "Harder run ${(tier + 1).to_str()} started (seed ${seed.to_str()}, goal ${goal_for(tier).to_str()}, bank ${bank.to_str()})! ${question.prompt} Hint costs 25 points, next skips a round. A bare number answers too; undo takes back one move, quit turns it off."
+    }
+    { ..model, gmode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, bank, tier, target: question.target, prompt: question.prompt, hinted: Bool.False, has_undo: Bool.False, undo_gmode: 0, undo_round: 0, undo_score: 0, undo_lives: 0, undo_streak: 0, undo_hinted: Bool.False, ok: Bool.True, message: intro }
 }
 
 challenge_cmd : Model, List(Str) -> Model
 challenge_cmd = |model, words| {
     if List.len(words) == 1 {
-        start_challenge(model, if model.seed == 0 { 1 } else { model.seed + 1 })
+        start_challenge(model, if model.seed == 0 { 1 } else { model.seed + 1 }, 0, 0)
     } else if List.len(words) == 2 {
         seed = parse_nat(Commands.arg(words, 1))
         if seed == 0 or seed > 100000000 {
             fail_msg(model, "Enter challenge or challenge <seed>, like challenge 42.")
         } else {
-            start_challenge(model, seed)
+            start_challenge(model, seed, 0, 0)
         }
     } else {
         fail_msg(model, "Enter challenge or challenge <seed>, like challenge 42.")
@@ -634,10 +709,10 @@ challenge_cmd = |model, words| {
 
 finish_challenge : Model, Str -> Model
 finish_challenge = |model, prefix| {
-    won = model.score >= challenge_goal
+    won = model.score >= goal_for(model.tier)
     gmode = if won { 2 } else { 3 }
     outcome = if won { "You win! 🏆" } else { "Game over." }
-    { ..model, gmode, target: "", prompt: "", ok: Bool.True, message: "${prefix} ${outcome} Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
+    { ..model, gmode, target: "", prompt: "", ok: Bool.True, message: "${prefix} ${outcome} Final score ${model.score.to_str()} / goal ${goal_for(model.tier).to_str()}. Grade ${grade_for(model.score, model.tier)}. Bank: ${model.bank.to_str()}. Type next for a harder run banking ${model.score.to_str()} points, restart to retry seed ${model.seed.to_str()}, or quit." }
 }
 
 advance_challenge : Model, Str -> Model
@@ -646,7 +721,7 @@ advance_challenge = |model, prefix| {
         finish_challenge(model, prefix)
     } else {
         round_no = model.round_no + 1
-        question = challenge_question(model.seed, round_no)
+        question = challenge_question(model.seed, model.tier, round_no)
         { ..model, round_no, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "${prefix} Round ${round_no.to_str()} of ${challenge_rounds.to_str()} (level ${challenge_level(round_no).to_str()}): ${question.prompt}" }
     }
 }
@@ -666,23 +741,25 @@ answer_cmd : Model, List(Str) -> Model
 answer_cmd = |model, words| {
     if model.gmode != 1 {
         fail_msg(model, "No challenge is running. Type challenge to start one.")
+    } else if parse_nat(answer_text_of(words)) != 999999999 and (parse_nat(answer_text_of(words)) < 1 or parse_nat(answer_text_of(words)) > max_choice(model)) {
+        fail_msg(model, "Answer 1 to ${max_choice(model).to_str()}, or the word itself. ${model.prompt}")
     } else {
         outcome = check_answer(model, answer_text_of(words))
         if outcome == 0 {
-            fail_msg(model, "Answer black or white, yes or no, or a rating like aa-large, depending on the question.")
+            fail_msg(model, "Answer 1 to ${max_choice(model).to_str()}, or black or white, yes or no, or a rating like aa-large, depending on the question.")
         } else if outcome == 1 {
             bonus = if model.streak > 5 { 50 } else { model.streak * 10 }
-            points = 50 + challenge_level(model.round_no) * 50 + bonus
-            scored = { ..model, score: model.score + points, streak: model.streak + 1 }
+            points = 50 + challenge_level(model.round_no) * 50 + bonus + difficulty(model.tier) * 10
+            scored = { ..mark_undo(model), score: model.score + points, streak: model.streak + 1 }
             advance_challenge(scored, "Correct! +${points.to_str()} points (score ${scored.score.to_str()}).")
         } else {
             lives = model.lives - 1
-            hurt = { ..model, lives, streak: 0 }
+            hurt = { ..mark_undo(model), lives, streak: 0 }
             if lives == 0 {
-                { ..hurt, gmode: 3, target: "", prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${answer_display(model)}. Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry, or next for a new seed." }
+                { ..hurt, gmode: 3, target: "", prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${answer_display(model)}. Final score ${model.score.to_str()} / goal ${goal_for(model.tier).to_str()}. Grade ${grade_for(model.score, model.tier)}. Bank: ${model.bank.to_str()}. Type next for a harder run banking ${model.score.to_str()} points, restart to retry, undo to take it back, or quit." }
             } else {
                 life_word = if lives == 1 { "life" } else { "lives" }
-                warning = if lives == 1 { " ⚠ Danger: 1 life left!" } else { "" }
+                warning = if lives == 1 { " ⚠ DANGER — Danger: 1 life left!" } else { "" }
                 fail_msg(hurt, "Wrong — ${lives.to_str()} ${life_word} left.${warning} ${model.prompt}")
             }
         }
@@ -697,7 +774,7 @@ hint_cmd = |model| {
         { ..model, ok: Bool.True, message: hint_text(model, "Hint already paid for:") }
     } else {
         score = if model.score >= 25 { model.score - 25 } else { 0 }
-        charged = { ..model, score, hinted: Bool.True }
+        charged = { ..mark_undo(model), score, hinted: Bool.True }
         { ..charged, ok: Bool.True, message: hint_text(charged, "Hint (-25 points, score ${score.to_str()}):") }
     }
 }
@@ -705,20 +782,55 @@ hint_cmd = |model| {
 next_cmd : Model -> Model
 next_cmd = |model| {
     if model.gmode == 1 {
-        advance_challenge({ ..model, streak: 0 }, "Skipped — the answer was ${answer_display(model)}.")
+        advance_challenge({ ..mark_undo(model), streak: 0 }, "Skipped — the answer was ${answer_display(model)}.")
     } else if model.gmode == 2 or model.gmode == 3 {
-        start_challenge(model, model.seed + 1)
+        start_challenge(model, model.seed + 1, model.bank + model.score, model.tier + 1)
     } else {
         fail_msg(model, "No challenge is running. Type challenge to start one.")
     }
 }
 
 restart_cmd : Model -> Model
-restart_cmd = |model| start_challenge(model, if model.seed == 0 { 1 } else { model.seed })
+restart_cmd = |model| start_challenge(model, if model.seed == 0 { 1 } else { model.seed }, model.bank, model.tier)
+
+## One-step undo of the last answer, hint or skip within a run (starting
+## a run, restart and next-after-the-end clear it). Undo itself is not
+## undoable.
+undo_cmd : Model -> Model
+undo_cmd = |model| {
+    if !model.has_undo {
+        fail_msg(model, "Nothing to undo.")
+    } else {
+        question = challenge_question(model.seed, model.tier, model.undo_round)
+        prompt = if model.undo_gmode == 1 { question.prompt } else { "" }
+        target = if model.undo_gmode == 1 { question.target } else { "" }
+        restored = { ..model, gmode: model.undo_gmode, round_no: model.undo_round, score: model.undo_score, lives: model.undo_lives, streak: model.undo_streak, hinted: model.undo_hinted, target, prompt, has_undo: Bool.False, ok: Bool.True }
+        { ..restored, message: "Undone. Score ${restored.score.to_str()}, lives ${restored.lives.to_str()}, round ${restored.round_no.to_str()} of ${challenge_rounds.to_str()}. ${prompt}" }
+    }
+}
+
+## quit/off returns to the exact idle state (bank and tier cleared), so
+## the snapshot is again the plain legacy form; the normal result and
+## saved pairs are kept.
+quit_cmd : Model -> Model
+quit_cmd = |model| {
+    if model.gmode == 0 {
+        fail_msg(model, "No challenge is running. Type challenge to start one.")
+    } else {
+        total = model.bank + model.score
+        { ..model, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, bank: 0, tier: 0, target: "", prompt: "", hinted: Bool.False, has_undo: Bool.False, undo_gmode: 0, undo_round: 0, undo_score: 0, undo_lives: 0, undo_streak: 0, undo_hinted: Bool.False, ok: Bool.True, message: "Challenge off. Banked ${model.bank.to_str()} plus ${model.score.to_str()} this run is ${total.to_str()} points in all. Type challenge to play again." }
+    }
+}
 
 ## Snapshot form for challenge state: numeric state, then the legacy
 ## snapshot text, replayed so the normal result matches. Prompt/target
-## are re-derived from seed+round_no, never stored.
+## are re-derived from seed+tier+round_no, never stored. The original
+## 7-field form (seed round score lives streak gmode hinted) still
+## restores, with bank/tier/undo defaulting off; the current form
+## appends bank tier has_undo undo_gmode undo_round undo_score
+## undo_lives undo_streak undo_hinted before the same legacy text. A
+## numeric 8th field marks the current form, since legacy text always
+## starts with a command word.
 restore_challenge : Model, List(Str) -> Model
 restore_challenge = |model, words| {
     seed = parse_nat(Commands.arg(words, 1))
@@ -728,8 +840,19 @@ restore_challenge = |model, words| {
     streak = parse_nat(Commands.arg(words, 5))
     gmode = parse_nat(Commands.arg(words, 6))
     hinted = parse_nat(Commands.arg(words, 7))
+    extended = parse_nat(Commands.arg(words, 8)) != 999999999
+    bank = if extended { parse_nat(Commands.arg(words, 8)) } else { 0 }
+    tier = if extended { parse_nat(Commands.arg(words, 9)) } else { 0 }
+    has_undo_num = if extended { parse_nat(Commands.arg(words, 10)) } else { 0 }
+    undo_gmode = if extended { parse_nat(Commands.arg(words, 11)) } else { 0 }
+    undo_round = if extended { parse_nat(Commands.arg(words, 12)) } else { 0 }
+    undo_score = if extended { parse_nat(Commands.arg(words, 13)) } else { 0 }
+    undo_lives = if extended { parse_nat(Commands.arg(words, 14)) } else { 0 }
+    undo_streak = if extended { parse_nat(Commands.arg(words, 15)) } else { 0 }
+    undo_hinted_num = if extended { parse_nat(Commands.arg(words, 16)) } else { 0 }
+    legacy_start = if extended { 17 } else { 8 }
     legacy = List.fold(words, { index: 0, text: "" }, |acc, word| {
-        if acc.index < 8 {
+        if acc.index < legacy_start {
             { index: acc.index + 1, text: "" }
         } else if acc.text == "" {
             { index: acc.index + 1, text: word }
@@ -737,7 +860,7 @@ restore_challenge = |model, words| {
             { index: acc.index + 1, text: "${acc.text} ${word}" }
         }
     }).text
-    valid = seed >= 1 and seed <= 100000000 and round_no >= 1 and round_no <= challenge_rounds and score <= 100000 and lives <= 3 and streak <= challenge_rounds and gmode >= 1 and gmode <= 3 and hinted <= 1 and (gmode != 1 or lives >= 1)
+    valid = seed >= 1 and seed <= 100000000 and round_no >= 1 and round_no <= challenge_rounds and score <= 100000 and lives <= 3 and streak <= challenge_rounds and gmode >= 1 and gmode <= 3 and hinted <= 1 and (gmode != 1 or lives >= 1) and (!extended or List.len(words) >= 17) and bank <= 10000000 and tier <= 1000 and has_undo_num <= 1 and undo_gmode <= 3 and undo_round <= challenge_rounds and undo_score <= 100000 and undo_lives <= 3 and undo_streak <= challenge_rounds and undo_hinted_num <= 1 and (has_undo_num == 0 or (undo_gmode == 1 and undo_round >= 1 and undo_lives >= 1))
     if !valid {
         fail_msg(model, "That challenge snapshot is not valid.")
     } else {
@@ -745,17 +868,17 @@ restore_challenge = |model, words| {
         if legacy != "" and legacy_snapshot(base) != legacy {
             fail_msg(model, "That challenge snapshot is not valid.")
         } else {
-            question = challenge_question(seed, round_no)
+            question = challenge_question(seed, tier, round_no)
             prompt = if gmode == 1 { question.prompt } else { "" }
             target = if gmode == 1 { question.target } else { "" }
             message = if gmode == 1 {
                 "Challenge restored. ${question.prompt}"
             } else if gmode == 2 {
-                "Challenge restored: you won with ${score.to_str()} points! Type restart or next."
+                "Challenge restored: you won with ${score.to_str()} points! Grade ${grade_for(score, tier)}. Type next, restart or quit."
             } else {
-                "Challenge restored: game over with ${score.to_str()} points. Type restart or next."
+                "Challenge restored: game over with ${score.to_str()} points. Grade ${grade_for(score, tier)}. Type next, restart or quit."
             }
-            { ..base, gmode, score, lives, streak, round_no, seed, target, prompt, hinted: hinted == 1, ok: Bool.True, message }
+            { ..base, gmode, score, lives, streak, round_no, seed, bank, tier, target, prompt, hinted: hinted == 1, has_undo: has_undo_num == 1, undo_gmode, undo_round, undo_score, undo_lives, undo_streak, undo_hinted: undo_hinted_num == 1, ok: Bool.True, message }
         }
     }
 }
@@ -763,6 +886,10 @@ restore_challenge = |model, words| {
 ## Test driver: answer every round exactly, through the public commands.
 challenge_play_perfect : U64 -> Model
 challenge_play_perfect = |seed| List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge ${seed.to_str()}"), |model, _round| update(model, 1, "answer ${perfect_answer(model)}"))
+
+## Same, answering only with bare choice numbers.
+challenge_play_numeric : U64 -> Model
+challenge_play_numeric = |seed| List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge ${seed.to_str()}"), |model, _round| update(model, 1, perfect_number(model)))
 
 ## With no challenge running the snapshot is exactly the legacy form, so
 ## old snapshots restore unchanged; a challenge adds its numeric state
@@ -773,7 +900,9 @@ snapshot = |model| {
         legacy_snapshot(model)
     } else {
         hinted = if model.hinted { "1" } else { "0" }
-        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.gmode.to_str()} ${hinted}"
+        has_undo = if model.has_undo { "1" } else { "0" }
+        undo_hinted = if model.undo_hinted { "1" } else { "0" }
+        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.gmode.to_str()} ${hinted} ${model.bank.to_str()} ${model.tier.to_str()} ${has_undo} ${model.undo_gmode.to_str()} ${model.undo_round.to_str()} ${model.undo_score.to_str()} ${model.undo_lives.to_str()} ${model.undo_streak.to_str()} ${undo_hinted}"
         legacy = legacy_snapshot(model)
         if legacy == "" { state } else { "${state} ${legacy}" }
     }
@@ -880,3 +1009,43 @@ expect !update(init(0), 1, "answer purple").ok and !update(init(0), 1, "hint").o
 expect normalize_answer("AA-large") == normalize_answer("AA large only") and normalize_answer("fails") == normalize_answer("fails AA")
 expect snapshot(update(init(0), 1, "contrast #000000 #FFFFFF")) == "contrast #000000 #FFFFFF"
 expect restore(snapshot(update(update(update(init(0), 1, "challenge 1"), 1, "contrast #000000 #FFFFFF"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)))).mode == "contrast"
+
+# Upgrade: numeric/bare answers, grades, DANGER, undo, quit/off, harder
+# banked runs, and old/new snapshot forms. Win and lose played through.
+challenge_one = update(init(0), 1, "challenge 1")
+expect challenge_play_numeric(1).gmode == 2 and challenge_play_numeric(1).score == 1650 and challenge_play_numeric(1).streak == 9
+expect update(challenge_one, 1, perfect_number(challenge_one)).round_no == 2 and update(challenge_one, 1, perfect_number(challenge_one)).score == 100
+expect update(challenge_one, 1, Str.concat("answer ", perfect_number(challenge_one))).score == 100
+expect !update(challenge_one, 1, "answer 9").ok and update(challenge_one, 1, "answer 9").lives == 3 and update(challenge_one, 1, "answer 0").round_no == 1
+expect !update(init(0), 1, "1").ok and update(init(0), 1, "1").gmode == 0
+expect Str.contains(challenge_play_perfect(1).message, "Grade S") and Str.contains(view(challenge_play_perfect(1)), "Grade S")
+expect grade_for(1200, 0) == "S" and grade_for(900, 0) == "A" and grade_for(750, 0) == "B" and grade_for(600, 0) == "C" and grade_for(300, 0) == "D" and grade_for(299, 0) == "F"
+expect goal_for(0) == 600 and goal_for(1) == 750 and goal_for(99) == 1350
+skipped_all = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], challenge_one, |model, _round| update(model, 1, "next"))
+expect skipped_all.gmode == 3 and skipped_all.score == 0 and Str.contains(skipped_all.message, "Grade F")
+expect Str.contains(view(update(update(challenge_one, 1, "answer purple"), 1, "answer purple")), "DANGER")
+expect update(update(update(challenge_one, 1, "answer purple"), 1, "answer purple"), 1, "answer purple").gmode == 3 and Str.contains(update(update(update(challenge_one, 1, "answer purple"), 1, "answer purple"), 1, "answer purple").message, "Grade F")
+expect update(update(challenge_one, 1, Str.concat("answer ", challenge_one.target)), 1, "undo").score == 0 and update(update(challenge_one, 1, Str.concat("answer ", challenge_one.target)), 1, "undo").round_no == 1
+expect update(update(challenge_one, 1, "answer purple"), 1, "undo").lives == 3
+expect update(update(update(challenge_one, 1, Str.concat("answer ", challenge_one.target)), 1, "hint"), 1, "undo").score == 100 and update(update(update(challenge_one, 1, Str.concat("answer ", challenge_one.target)), 1, "hint"), 1, "undo").hinted == Bool.False
+expect update(update(challenge_one, 1, "next"), 1, "undo").round_no == 1
+expect !update(challenge_one, 1, "undo").ok
+expect update(challenge_play_perfect(1), 1, "undo").gmode == 1 and update(challenge_play_perfect(1), 1, "undo").round_no == 9 and update(challenge_play_perfect(1), 1, "undo").score == 1400 and update(challenge_play_perfect(1), 1, "undo").streak == 8
+expect update(update(update(challenge_one, 1, "answer purple"), 1, "answer purple"), 1, "answer purple").has_undo and update(update(update(update(challenge_one, 1, "answer purple"), 1, "answer purple"), 1, "answer purple"), 1, "undo").lives == 1
+harder_run = update(challenge_play_perfect(1), 1, "next")
+expect harder_run.bank == 1650 and harder_run.tier == 1 and harder_run.seed == 2 and harder_run.score == 0 and harder_run.gmode == 1
+expect Str.contains(view(harder_run), "Score: 0 / Goal: 750") and Str.contains(view(harder_run), "Bank: 1650  Run: 2")
+harder_scored = update(harder_run, 1, Str.concat("answer ", perfect_number(harder_run)))
+expect harder_scored.score == 110 and harder_scored.round_no == 2
+expect update(harder_scored, 1, "restart").bank == 1650 and update(harder_scored, 1, "restart").tier == 1 and update(harder_scored, 1, "restart").seed == 2 and update(harder_scored, 1, "restart").score == 0
+expect update(harder_run, 1, "challenge 7").bank == 0 and update(harder_run, 1, "challenge 7").tier == 0 and update(harder_run, 1, "challenge 7").seed == 7
+expect update(challenge_one, 1, "quit").gmode == 0 and snapshot(update(challenge_one, 1, "quit")) == "" and update(challenge_one, 1, "off").gmode == 0
+expect snapshot(update(update(update(init(0), 1, "contrast #000000 #FFFFFF"), 1, "challenge 1"), 1, "quit")) == "contrast #000000 #FFFFFF"
+expect !update(init(0), 1, "quit").ok and !update(init(0), 1, "off").ok and !update(init(0), 1, "undo").ok
+expect restore(snapshot(harder_scored)).bank == 1650 and restore(snapshot(harder_scored)).tier == 1 and restore(snapshot(harder_scored)).score == 110
+expect snapshot(restore(snapshot(harder_scored))) == snapshot(harder_scored)
+expect update(restore(snapshot(harder_scored)), 1, "undo").score == 0 and update(restore(snapshot(harder_scored)), 1, "undo").round_no == 1
+expect restore("contrast #000000 #FFFFFF").gmode == 0 and restore("contrast #000000 #FFFFFF").bank == 0 and restore("contrast #000000 #FFFFFF").tier == 0 and restore("contrast #000000 #FFFFFF").has_undo == Bool.False
+expect restore("challenge-state 1 9 1650 3 9 2 0").gmode == 2 and restore("challenge-state 1 9 1650 3 9 2 0").score == 1650 and restore("challenge-state 1 9 1650 3 9 2 0").bank == 0 and restore("challenge-state 1 9 1650 3 9 2 0").tier == 0
+expect restore("challenge-state 1 1 0 3 0 1 0 contrast #000000 #FFFFFF").mode == "contrast" and restore("challenge-state 1 1 0 3 0 1 0 contrast #000000 #FFFFFF").gmode == 1
+expect restore("challenge-state 1 1 0 3 0 1 0 5") == init(0)

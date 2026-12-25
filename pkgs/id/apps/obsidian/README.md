@@ -9,6 +9,16 @@ Multi-platform Roc Zettelkasten vault and wiki app (`roc-world`, `roc-web-wasm`,
 - Composable 3-pane `id-layout` (`multi_side_panel`: vault files, editor, backlinks/graph) adapting to viewport breakpoints (`XL`/`LG`/`MD`/`SM`).
 - Lossless UTF-8 `snapshot`/`restore` totality and Semantic JSON v1 (`Ui.render_json`) rendering.
 - Escape-free line-oriented `roc-stdio` CLI (`note`, `get`, `backlinks`, `graph [export]`, `list`, `quit`).
+- Arcade challenge mode (below): deterministic vault-graph rounds with lives, streak scoring, paid hints, and a win/lose grade.
+
+## Arcade Challenge
+
+Type `challenge` (or `play`) to start a run of 5 deterministic, escalating rounds over a fixed puzzle vault (the run never reads or mutates your notes): link hunt → backlink count → frontmatter tag → two-hop trail → double link. Correct answers by round: **2, 4, 1, 3, 4**.
+
+- **Commands:** `challenge`/`play` start (or restart); `answer <n>` or a bare `1`–`4` answers; `hint` shows a hint for 40 points off that round's reward (repeat hints in the same attempt are free); `next` advances to a harder round after a win or retries the same round after a loss; `quit`/`lab` exits back to the vault; `help` lists commands (plus the HUD mid-run). The same words work as raw world text and as JSON actions (`{"kind":"challenge"}`, `{"kind":"answer","value":2}`, `{"kind":"action","action":"next"}`).
+- **Rules:** 3 lives — a wrong answer costs a life and the round (the correct answer is only revealed when the run ends). Scoring per cleared round is `100 × round + 25 × current streak − hint penalty`; a perfect run scores 1750. Grades: S ≥ 1600, A ≥ 1300, B ≥ 1000, C for any other win; D/F for a loss (D if at least 3 rounds were cleared).
+- **HUD:** goal, round, score, lives, and streak appear in the stdio reply and in the layout view's Arcade Challenge panel, with a `DANGER: last life` warning at 1 life. The panel declares a `[Challenge] [Hint] [Next] [Help]` button row (`Ui.button` nodes plus matching `Ui.action` declarations) so host default controls, the text box, and terminal surfaces all drive the game.
+- **Compatibility:** all existing commands and note behaviour are unchanged while idle (idle raw text, including a bare digit, still saves a note; idle stdio `quit` still replies `BYE`). Idle `records` and `snapshot` output are byte-identical to the pre-arcade forms; challenge state is stored only in additive `ch_*` snapshot fields (and an additive `challenge` records field) while a run is live or finished, and legacy snapshots without those fields restore as idle.
 
 ## ID Graph
 
@@ -39,4 +49,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 ```
 
-`core/App.roc` includes 10 inline `expect` checks covering frontmatter, wikilinks, backlinks, and graph triple export.
+`core/App.roc` includes 15 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, hint cost, `next` harder/retry, mid-run snapshot round-trip, legacy snapshot restore, idle snapshot/records identity, and world/JSON command routing).

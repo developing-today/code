@@ -230,15 +230,16 @@ fn policy_session_enforces_ordered_checks_parking_leave_bypass_and_audit_chain()
     match park_out {
         PolicyOutcome::Refused(PolicyRefusal {
             kind: RefusalKind::Quota,
-            park_event: Some(ParkEvent {
-                kind,
-                reason,
-                message,
-                world,
-                at,
-                replenishes_at,
-                ..
-            }),
+            park_event:
+                Some(ParkEvent {
+                    kind,
+                    reason,
+                    message,
+                    world,
+                    at,
+                    replenishes_at,
+                    ..
+                }),
             ..
         }) => {
             assert_eq!(kind, "agent_parked");
@@ -248,10 +249,7 @@ fn policy_session_enforces_ordered_checks_parking_leave_bypass_and_audit_chain()
             assert_eq!(at, TEST_NOW + 25);
             assert_eq!(replenishes_at, None);
         }
-        _ => assert!(matches!(
-            RefusalKind::Parked,
-            RefusalKind::Quota
-        )),
+        _ => assert!(matches!(RefusalKind::Parked, RefusalKind::Quota)),
     }
     assert!(session.is_parked());
 
@@ -370,7 +368,8 @@ fn stored_ledger_refuses_duplicate_live_checkout_and_persists_spend() {
         return;
     };
 
-    let s1_res = PolicySession::open_stored(grant.clone(), bridge1, host_key(), &mut store, TEST_NOW);
+    let s1_res =
+        PolicySession::open_stored(grant.clone(), bridge1, host_key(), &mut store, TEST_NOW);
     assert!(s1_res.is_ok());
     let Ok(mut s1) = s1_res else {
         return;

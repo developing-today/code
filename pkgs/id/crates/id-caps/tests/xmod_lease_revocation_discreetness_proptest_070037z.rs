@@ -15,9 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::factory_discreetness::{SenseKeyRefusal, sense_key_projection};
-use id_caps::lease_policy::{
-    LeasePolicyError, LeasePolicyTable, OwnershipScope,
-};
+use id_caps::lease_policy::{LeasePolicyError, LeasePolicyTable, OwnershipScope};
 use id_caps::revocation_freshness::{
     FreshnessContract, FreshnessDecision, NamespaceContracts, PolicyPosition, decide,
 };

@@ -36,18 +36,39 @@ fn build_signed_b04_envelope(
 ) -> Vec<u8> {
     let mut body_entries = vec![
         (Value::Text("suite".to_owned()), Value::UInt(suite)),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
-        (Value::Text("payload_digest".to_owned()), Value::Bytes(digest.to_vec())),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
+        (
+            Value::Text("payload_digest".to_owned()),
+            Value::Bytes(digest.to_vec()),
+        ),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
     ];
     let body_bytes = encode_canonical(&Value::Map(body_entries.clone())).expect("canonical body");
     let preimage = signing_preimage(&body_bytes);
     let sig = sk.sign(&preimage).to_bytes();
-    body_entries.push((Value::Text("signature".to_owned()), Value::Bytes(sig.to_vec())));
+    body_entries.push((
+        Value::Text("signature".to_owned()),
+        Value::Bytes(sig.to_vec()),
+    ));
     encode_canonical(&Value::Map(body_entries)).expect("canonical envelope")
 }
 

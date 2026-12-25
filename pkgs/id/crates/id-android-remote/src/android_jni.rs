@@ -29,6 +29,7 @@ use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::chat::{ChatLine, ChatLog, chat_frame};
+use crate::documents::{DocumentText, DocumentsPage, document_text, documents_page};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
 use crate::records::{RecordsPage, records_page};
 use crate::styled::{StyledRun, styled_rows};
@@ -66,6 +67,12 @@ struct SessionSnapshot {
     /// The last page of records the app asked for (#30665), or `None`
     /// before the first reply.
     records: Option<RecordsPage>,
+    /// The last page of document names the app asked for (#30953), or
+    /// `None` before the first reply.
+    documents: Option<DocumentsPage>,
+    /// The document the app last opened (#30953), or `None` before the
+    /// first reply.
+    document: Option<DocumentText>,
 }
 
 struct SessionControl {
@@ -86,6 +93,11 @@ struct SessionControl {
     /// key prefix and a page cursor, sent by the worker with the
     /// in-memory join capability.
     records_request: Mutex<Option<(Option<String>, Option<String>)>>,
+    /// The documents page the app asked for (`nativeDocuments`, #30953):
+    /// a name prefix and a page cursor.
+    documents_request: Mutex<Option<(Option<String>, Option<String>)>>,
+    /// The document the app asked to open (`nativeDocument`, #30953).
+    document_request: Mutex<Option<String>>,
 }
 
 impl SessionControl {
@@ -174,12 +186,16 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             form: None,
             chat: Vec::new(),
             records: None,
+            documents: None,
+            document: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
         outgoing: Mutex::new(VecDeque::new()),
         started: Instant::now(),
         records_request: Mutex::new(None),
+        documents_request: Mutex::new(None),
+        document_request: Mutex::new(None),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -333,6 +349,8 @@ async fn drive_session(
     let mut chat = ChatLog::default();
     // The prefix of the records page last asked for (#30665).
     let mut records_prefix: Option<String> = None;
+    // The prefix of the documents page last asked for (#30953).
+    let mut documents_prefix: Option<String> = None;
     for entry in session.recorded_frames() {
         if entry["from"] == "server" {
             chat.fold(&entry["frame"]);
@@ -391,6 +409,41 @@ async fn drive_session(
                         }
                     }
                 }
+                let listing = control
+                    .documents_request
+                    .lock()
+                    .ok()
+                    .and_then(|mut request| request.take());
+                if let Some((prefix, after)) = listing {
+                    match session
+                        .send_documents_query(capability, prefix.as_deref(), after.as_deref())
+                        .await
+                    {
+                        Ok(()) => documents_prefix = prefix,
+                        Err(error) if is_session_drop(&error) => return Err(error),
+                        Err(error) => {
+                            if let Ok(mut snapshot) = control.snapshot.lock() {
+                                snapshot.notice = Some(format!("documents not listed: {error:#}"));
+                            }
+                        }
+                    }
+                }
+                let opening = control
+                    .document_request
+                    .lock()
+                    .ok()
+                    .and_then(|mut request| request.take());
+                if let Some(name) = opening {
+                    match session.send_document_read(capability, &name).await {
+                        Ok(()) => {}
+                        Err(error) if is_session_drop(&error) => return Err(error),
+                        Err(error) => {
+                            if let Ok(mut snapshot) = control.snapshot.lock() {
+                                snapshot.notice = Some(format!("document not opened: {error:#}"));
+                            }
+                        }
+                    }
+                }
                 for frame in &typed {
                     if session.send_queued_frame(frame).await? == "form_result"
                         && let Ok(mut snapshot) = control.snapshot.lock()
@@ -421,6 +474,28 @@ async fn drive_session(
                         }
                     }
                 }
+                RemoteSessionUpdate::Documents(frame) => {
+                    let page = documents_page(&frame, documents_prefix.as_deref());
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        match page {
+                            Ok(page) => snapshot.documents = Some(page),
+                            Err(error) => {
+                                snapshot.notice = Some(format!("documents unreadable: {error:#}"));
+                            }
+                        }
+                    }
+                }
+                RemoteSessionUpdate::Document(frame) => {
+                    let text = document_text(&frame);
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        match text {
+                            Ok(text) => snapshot.document = Some(text),
+                            Err(error) => {
+                                snapshot.notice = Some(format!("document unreadable: {error:#}"));
+                            }
+                        }
+                    }
+                }
                 RemoteSessionUpdate::Event(frame) => {
                     if chat.fold(&frame)
                         && let Ok(mut snapshot) = control.snapshot.lock()
@@ -438,7 +513,11 @@ async fn drive_session(
                 }
                 RemoteSessionUpdate::InputRefused(refusal) => {
                     if let Ok(mut snapshot) = control.snapshot.lock() {
-                        snapshot.notice = Some(refusal.to_string());
+                        snapshot.notice = Some(match refusal.event.as_str() {
+                            "documents" => format!("documents not listed: {}", refusal.reason),
+                            "document" => format!("document not opened: {}", refusal.reason),
+                            _ => refusal.to_string(),
+                        });
                     }
                 }
             }
@@ -502,6 +581,8 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 form: None,
                 chat: Vec::new(),
                 records: None,
+                documents: None,
+                document: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -809,6 +890,88 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeRecords<'l
             return 0;
         };
         *request = Some((blank(prefix), blank(after)));
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// The live session's control block, when the app's id names one.
+fn session_control(id: jlong) -> Option<Arc<SessionControl>> {
+    SESSIONS
+        .lock()
+        .ok()
+        .and_then(|sessions| sessions.get(&id).cloned())
+}
+
+/// Show a request the app could not send, with its reason.
+fn refuse_locally(control: &SessionControl, error: &anyhow::Error) {
+    if let Ok(mut snapshot) = control.snapshot.lock() {
+        snapshot.notice = Some(format!("not sent: {error:#}"));
+    }
+}
+
+/// List the joined world's public documents (#30953): names that start
+/// with `prefix`, after the cursor `after` (a reply's `next_after`);
+/// blank means none. The worker sends the listing with the in-memory
+/// join capability; the reply lands in the snapshot's `documents`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDocuments<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    prefix: JString<'local>,
+    after: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(prefix) = java_string(&mut env, &prefix) else {
+            return 0;
+        };
+        let Some(after) = java_string(&mut env, &after) else {
+            return 0;
+        };
+        let Some(control) = session_control(id) else {
+            return 0;
+        };
+        if let Err(error) = crate::documents::documents_frame("check", Some(&prefix), Some(&after))
+        {
+            refuse_locally(&control, &error);
+            return 0;
+        }
+        let blank = |text: String| (!text.trim().is_empty()).then_some(text);
+        let Ok(mut request) = control.documents_request.lock() else {
+            return 0;
+        };
+        *request = Some((blank(prefix), blank(after)));
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Open one of the joined world's documents by name (#30953). The reply
+/// lands in the snapshot's `document`; a refusal ("document not found")
+/// in its `notice`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDocument<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    name: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(name) = java_string(&mut env, &name) else {
+            return 0;
+        };
+        let Some(control) = session_control(id) else {
+            return 0;
+        };
+        if let Err(error) = crate::documents::document_frame("check", &name) {
+            refuse_locally(&control, &error);
+            return 0;
+        }
+        let Ok(mut request) = control.document_request.lock() else {
+            return 0;
+        };
+        *request = Some(name.trim().to_owned());
         1
     }))
     .unwrap_or(0)

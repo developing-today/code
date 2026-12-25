@@ -53,7 +53,10 @@ fn find_matches_distinguishes_strong_identifiers_from_weak_names() {
         ],
     );
 
-    assert_eq!(find_matches(&lv, Some("US"), &BTreeSet::new(), &BTreeSet::new()), [] as [id_core::sanctions::SubjectMatch; 0]);
+    assert_eq!(
+        find_matches(&lv, Some("US"), &BTreeSet::new(), &BTreeSet::new()),
+        [] as [id_core::sanctions::SubjectMatch; 0]
+    );
 
     let weak = find_matches(
         &lv,

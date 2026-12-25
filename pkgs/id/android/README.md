@@ -225,6 +225,13 @@ the next page when the host has one. Values that are not text show as compact
 JSON. A failed records fetch shows its reason and the session stays connected,
 and so does any refusal the host marks retryable.
 
+The Documents button lists the world's public text documents (`.md`,
+`.markdown`, `.txt`) as one button per name, and its own box narrows the list to
+names that start with a prefix (#30953, `documents.rs`). Tapping a name opens
+the document's text below the list, and More asks for the next page of names. A
+missing or unreadable document shows the host's reason, such as "document not
+found", and the session stays connected.
+
 The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.

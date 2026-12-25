@@ -366,9 +366,8 @@ mod tests {
         let req_err = serde_json::from_value::<HistoryRequest>(value).unwrap_err();
         assert!(req_err.to_string().contains("unknown field"), "{req_err}");
 
-        let ans_err =
-            serde_json::from_str::<HistoryAnswer>(r#"{"injected_secret_override":true}"#)
-                .unwrap_err();
+        let ans_err = serde_json::from_str::<HistoryAnswer>(r#"{"injected_secret_override":true}"#)
+            .unwrap_err();
         assert!(ans_err.to_string().contains("unknown field"), "{ans_err}");
     }
 }

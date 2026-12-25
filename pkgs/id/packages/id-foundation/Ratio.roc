@@ -227,6 +227,55 @@ Ratio := {}.{
         Ok(Greater) => Ok(Bool.True)
         Ok(_) => Ok(Bool.False)
     }
+
+    ## True when `left <= right` without overflowing cross products.
+    is_less_or_equal : Fraction, Fraction -> Try(Bool, [ZeroDenominator])
+    is_less_or_equal = |left, right| match compare_fractions(left, right) {
+        Err(ZeroDenominator) => Err(ZeroDenominator)
+        Ok(Greater) => Ok(Bool.False)
+        Ok(_) => Ok(Bool.True)
+    }
+
+    ## True when `left >= right` without overflowing cross products.
+    is_greater_or_equal : Fraction, Fraction -> Try(Bool, [ZeroDenominator])
+    is_greater_or_equal = |left, right| match compare_fractions(left, right) {
+        Err(ZeroDenominator) => Err(ZeroDenominator)
+        Ok(Less) => Ok(Bool.False)
+        Ok(_) => Ok(Bool.True)
+    }
+
+    ## Compute `ceil(numerator * factor / denominator)` without overflowing intermediate products.
+    scale_ceil : Fraction, U64 -> Try(U64, [ZeroDenominator, Overflow])
+    scale_ceil = |fraction, factor| {
+        if fraction.denominator == 0 {
+            Err(ZeroDenominator)
+        } else {
+            q0 = fraction.numerator / fraction.denominator
+            r0 = fraction.numerator % fraction.denominator
+            if factor > 0 and q0 > 18446744073709551615 / factor {
+                Err(Overflow)
+            } else {
+                base_q = q0 * factor
+                rem = mul_div_rem_pair(fraction.denominator, factor, 0, r0, 0, 0)
+                if rem.q > 18446744073709551615 - base_q {
+                    Err(Overflow)
+                } else {
+                    floored = base_q + rem.q
+                    if rem.r == 0 {
+                        Ok(floored)
+                    } else if floored == 18446744073709551615 {
+                        Err(Overflow)
+                    } else {
+                        Ok(floored + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    ## Compute the ceiling percentage `ceil(100 * numerator / denominator)` without intermediate overflow.
+    percent_ceil : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    percent_ceil = |fraction| scale_ceil(fraction, 100)
 }
 
 gcd : U64, U64 -> U64
@@ -274,6 +323,34 @@ mul_div_rem_loop = |denom, factor, cur_q, cur_r, acc_q, acc_r| {
             next_cur_r = if cur_r >= denom - cur_r { cur_r - (denom - cur_r) } else { cur_r + cur_r }
             next_cur_q = cur_q + cur_q + dcarry
             mul_div_rem_loop(denom, next_factor, next_cur_q, next_cur_r, next_acc_q, next_acc_r)
+        }
+    }
+}
+
+mul_div_rem_pair : U64, U64, U64, U64, U64, U64 -> { q : U64, r : U64 }
+mul_div_rem_pair = |denom, factor, cur_q, cur_r, acc_q, acc_r| {
+    if factor == 0 {
+        { q: acc_q, r: acc_r }
+    } else {
+        next_acc_r = if factor % 2 == 1 {
+            if cur_r >= denom - acc_r { cur_r - (denom - acc_r) } else { acc_r + cur_r }
+        } else {
+            acc_r
+        }
+        next_acc_q = if factor % 2 == 1 {
+            carry = if cur_r >= denom - acc_r { 1 } else { 0 }
+            acc_q + cur_q + carry
+        } else {
+            acc_q
+        }
+        next_factor = factor / 2
+        if next_factor == 0 {
+            { q: next_acc_q, r: next_acc_r }
+        } else {
+            dcarry = if cur_r >= denom - cur_r { 1 } else { 0 }
+            next_cur_r = if cur_r >= denom - cur_r { cur_r - (denom - cur_r) } else { cur_r + cur_r }
+            next_cur_q = cur_q + cur_q + dcarry
+            mul_div_rem_pair(denom, next_factor, next_cur_q, next_cur_r, next_acc_q, next_acc_r)
         }
     }
 }
@@ -409,3 +486,21 @@ expect Ratio.is_less({ numerator: 1, denominator: 3 }, { numerator: 2, denominat
 expect Ratio.is_less({ numerator: 2, denominator: 4 }, { numerator: 1, denominator: 2 }) == Ok(Bool.False)
 expect Ratio.is_greater({ numerator: 2, denominator: 3 }, { numerator: 3, denominator: 5 }) == Ok(Bool.True)
 expect Ratio.is_greater({ numerator: 1, denominator: 0 }, { numerator: 1, denominator: 2 }) == Err(ZeroDenominator)
+
+expect Ratio.is_less_or_equal({ numerator: 1, denominator: 3 }, { numerator: 2, denominator: 5 }) == Ok(Bool.True)
+expect Ratio.is_less_or_equal({ numerator: 2, denominator: 4 }, { numerator: 1, denominator: 2 }) == Ok(Bool.True)
+expect Ratio.is_less_or_equal({ numerator: 2, denominator: 3 }, { numerator: 3, denominator: 5 }) == Ok(Bool.False)
+expect Ratio.is_less_or_equal({ numerator: 1, denominator: 0 }, { numerator: 1, denominator: 2 }) == Err(ZeroDenominator)
+expect Ratio.is_greater_or_equal({ numerator: 2, denominator: 3 }, { numerator: 3, denominator: 5 }) == Ok(Bool.True)
+expect Ratio.is_greater_or_equal({ numerator: 2, denominator: 4 }, { numerator: 1, denominator: 2 }) == Ok(Bool.True)
+expect Ratio.is_greater_or_equal({ numerator: 1, denominator: 3 }, { numerator: 2, denominator: 5 }) == Ok(Bool.False)
+expect Ratio.is_greater_or_equal({ numerator: 1, denominator: 2 }, { numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.scale_ceil({ numerator: 2, denominator: 3 }, 100) == Ok(67)
+expect Ratio.scale_ceil({ numerator: 3, denominator: 4 }, 100) == Ok(75)
+expect Ratio.scale_ceil({ numerator: 1, denominator: 3 }, 0) == Ok(0)
+expect Ratio.scale_ceil({ numerator: 18446744073709551614, denominator: 18446744073709551615 }, 100) == Ok(100)
+expect Ratio.scale_ceil({ numerator: 18446744073709551615, denominator: 1 }, 2) == Err(Overflow)
+expect Ratio.scale_ceil({ numerator: 1, denominator: 0 }, 10) == Err(ZeroDenominator)
+expect Ratio.percent_ceil({ numerator: 2, denominator: 3 }) == Ok(67)
+expect Ratio.percent_ceil({ numerator: 3, denominator: 4 }) == Ok(75)
+expect Ratio.percent_ceil({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)

@@ -43,9 +43,9 @@ shared development checkout happens to sit on (#6581).
    Drive `db-backups/d1/`.
 2. `pkgs/cold-store-reaper/scripts/export-d1-gateway.sh` — exports the active
    `fleet-platform` D1 Gateway snapshot (`wrangler d1 export --remote`),
-   rebuilds and verifies it with `sqlite3` (`PRAGMA integrity_check = ok` and
-   at least one user table), compresses with `gzip -6`, and files it via
-   `cold-store put-backup d1`.
+   rebuilds and verifies it with `sqlite3` (`PRAGMA integrity_check = ok`,
+   at least one user table), compresses with deterministic `gzip -6 -n`, and
+   files it via `cold-store put-backup d1`.
 3. `pkgs/cold-store-reaper/scripts/export-turso.sh` — discovers databases via
    the Turso Platform API (skipped cleanly when `TURSO_PLATFORM_API_TOKEN` is
    unset), downloads each `/dump` with `--compressed`, pipes it through
@@ -55,14 +55,16 @@ shared development checkout happens to sit on (#6581).
    libsql vector `CREATE INDEX` statements recorded while leaving shadow-table
    data intact, #12000), requires a trailing `COMMIT;`, streams through
    `sqlite3` for constant-memory rebuild and `PRAGMA integrity_check = ok`,
-   compresses with `gzip -6`, and files into `db-backups/turso/` via
+   compresses with deterministic `gzip -6 -n`, and files into `db-backups/turso/` via
    `cold-store put-backup turso`. When `TURSO_PAGED_FALLBACK=1`, download
    failures fall back to `paged_dump.py` (#19455) for non-virtual, non-vector
    databases.
 4. `cold-store prune-backups --apply` — enforces 30 daily / 12 weekly / 12
    monthly retention across all DBs by trashing (never deleting).
 5. `cold-store sync-manifest` — pushes the local manifest ledger to D1.
-6. `cold-store status` — prints a 20-line status summary.
+6. `cold-store status` — prints a status summary including backup freshness
+   counts (backed by the `cold-store backup-health` payload freshness guard
+   for empty, sparse-collapse, frozen, and overdue anomalies).
 
 ## Status
 

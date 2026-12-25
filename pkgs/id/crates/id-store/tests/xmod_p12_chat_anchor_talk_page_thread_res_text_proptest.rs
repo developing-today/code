@@ -7,9 +7,7 @@ use id_store::chat::{
     CHAT_MESSAGE_KIND, ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig,
     MAX_HINT_BYTES, MAX_TEXT_BYTES, SendRate, is_chat_message_kind,
 };
-use id_store::chat_anchor::{
-    CHAT_ANCHOR_KIND, PartAnchor, PartSelector, is_chat_anchor_kind,
-};
+use id_store::chat_anchor::{CHAT_ANCHOR_KIND, PartAnchor, PartSelector, is_chat_anchor_kind};
 use id_store::talk_page::{
     ChangeKind, MAX_BODY_BYTES, MAX_OBJECT_ID_BYTES, MAX_REFS, MAX_SUMMARY_BYTES, RedactionReason,
     TALK_POST_KIND,

@@ -2538,3 +2538,19 @@ html[data-id-theme][data-id-theme] body #surf :is(button, a):focus-visible {
   outline: 3px solid var(--ice);
   outline-offset: 3px;
 }
+
+/* The hosted site adds community/appearance.css. Offline and Android copies
+   do not, so keep the skip link off screen until it has keyboard focus. */
+.skip-link:not(:focus) {
+  position: fixed;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+.skip-link:focus {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 14px;
+}

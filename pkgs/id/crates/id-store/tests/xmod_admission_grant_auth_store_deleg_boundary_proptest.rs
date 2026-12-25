@@ -12,8 +12,8 @@ use id_store::device_delegations::{
 };
 use id_store::grant_authority::{identity_key, may_read_with_grants, requester_for};
 use id_store::grant_store::{GRANT_STORE_FILE_NAME, GrantStore};
-use id_store::note_checkpoints::NoteCheckpoints;
 use id_store::note_checkpoints::GroupRoles;
+use id_store::note_checkpoints::NoteCheckpoints;
 use id_store::read_authority::ReadDefaults;
 use p2panda_core::Hash;
 use proptest::prelude::*;
