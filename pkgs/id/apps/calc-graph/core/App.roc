@@ -109,6 +109,9 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| { expr: "", win: default_window, steps: 0, last_msg: "READY calc-graph" }
 
+help_text : Str
+help_text = "Commands: plot <expr> | view <xmin> <xmax> <ymin> <ymax> | zoom in|out | pan left|right|up|down | reset | clear | help"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
@@ -118,6 +121,7 @@ update = |model, _pid, raw_ev| {
         "plot" => plot(model, Str.trim(rest_after_command(line)))
         "clear" => { expr: "", win: model.win, steps: model.steps + 1, last_msg: "CLEARED" }
         "reset" => set_window(model, default_window, "VIEW")
+        "help" | "usage" => with_msg(model, help_text)
         "view" => match parse_window(cmd.args) {
             Ok(w) => set_window(model, w, "VIEW")
             Err(_) => fail(model, "ERROR view needs xmin xmax ymin ymax")
@@ -149,6 +153,9 @@ update = |model, _pid, raw_ev| {
         _ => fail(model, "ERROR unknown command")
     }
 }
+
+with_msg : Model, Str -> Model
+with_msg = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, last_msg: msg }
 
 ## Exactly four decimal arguments: xmin xmax ymin ymax.
 parse_window : List(Str) -> Try(Window, Str)
@@ -851,6 +858,7 @@ layout = |model, _w, _h| {
             Ui.list("unordered", List.map(analysis_lines(model), |l| Ui.item_text(l))),
             Ui.table("Samples", List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
             Ui.text("Status: ${model.last_msg}"),
+            Ui.text(help_text),
         ]),
     ])
     Ui.render_json(
@@ -861,6 +869,8 @@ layout = |model, _w, _h| {
             Ui.action("pan-left", "pan left", "Pan left"),
             Ui.action("pan-right", "pan right", "Pan right"),
             Ui.action("reset", "reset", "Reset the window"),
+            Ui.action("clear", "clear", "Clear the function"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -1049,3 +1059,19 @@ expect Str.contains(view(run(["plot x^2 - 4"])), "roots: -2, 2")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["plot x\u(001b)[31m"])))
 expect Str.contains(records(run(["plot x - 3"])), "\"roots\":[\"3\"]")
+
+## UX conformance oracle: help/usage preserve expr/win without leaking across mutations; semantic view exposes help, clear, and reset.
+expect {
+    m_plot = run(["plot x^2 - 2", "zoom in"])
+    m_help = update(m_plot, 1, "help")
+    m_usage = update(m_plot, 1, "usage")
+    m_after = update(m_help, 1, "plot x + 1")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.expr == m_plot.expr
+    and m_help.win == m_plot.win
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"clear\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
+}
