@@ -11,6 +11,15 @@ Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-g
 
 ## Controls
 
+The tactical view declares a button row for the default-controls deck —
+`Buttons: [1] [2] [3] [Move-North] … [Fire-East] … [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]`
+while a sector is live, narrowing to `[Next] [Retry] [Hint] [Help]` on a
+sector clear and `[Retry] [Hint] [Help]` on a win/loss. Every label is a
+command verbatim: the deck sends the bracketed label, and the Quake
+terminal accepts the same text typed (`[Fire-East]`, or unbracketed
+`fire-east`). Typed `move <x> <y>` / `fire <dir>` / `push <dir>` are
+unchanged.
+
 | Command                   | Action                                                                                                                                                            |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `select <1-3>`            | Select active squad mech (`1` Vanguard, `2` Rammer, `3` Mortar)                                                                                                   |
@@ -20,6 +29,8 @@ Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-g
 | `wait`                    | Hold position and brace (`-1` incoming enemy damage)                                                                                                              |
 | `seal`                    | Seal an active `Bastion` valve (`+`) under the selected mech (`+50` pts, `+1` Grid Power up to max)                                                               |
 | `route`                   | Display `Bastion.route` shortest flood-lock evacuation hint                                                                                                       |
+| `hint`                    | Tactical hint: a killing shot if one exists, else a hazard push, a ready seal, or the sector clock                                                                |
+| `move-<dir>` / `fire-<dir>` / `push-<dir>` | Directional forms (`north`/`east`/`south`/`west`); `move-<dir>` advances up to move range, stopping before obstacles — the button-deck forms of move/fire/push |
 | `end`                     | Resolve all enemy telegraphed intents, tick `Bastion` flood-lock forecast, check clear/defeat                                                                     |
 | `undo`                    | Reset the current turn to its turn-start backup (1 per turn)                                                                                                      |
 | `next`                    | Advance to the next sector after clearing the current sector                                                                                                      |
@@ -69,6 +80,33 @@ Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-g
 
 Clearing Sector 4 records a `Cleared` attempt in `RunHistory`, advances `max_ascension`, and awards victory meta-currency shards via `Progression.compute_meta_reward`.
 
+### Sector clock, scoring, and feedback
+
+Each sector runs against an arcade clock shown in the goal line. **Par**
+is turn `3 + sector` (Sector 1: turn 4, Sector 4: turn 7, counted in
+elapsed end-turns); clearing at or under par adds a **speed bonus** of
+`+10` pts per turn under par on top of the clear bonus
+(`100 + 20×Grid Power + 15×structures saved`). From the **lock breach**
+turn (`6 + sector`; Sector 1: turn 7) every `end` while enemies remain
+costs `1` Grid Power, so a sector cannot be stalled forever behind
+parked enemies — valves are finite, breach pressure is not. A sector
+already emptied by the flood surge still clears; breach never steals a
+finished clear. Victory reports the final score with a grade
+(`S` ≥ 1100, `A` ≥ 900, `B` ≥ 700, else `C`); defeat reports final and
+best score. Fire/push notices carry the points just earned (`+25 pts`).
+
+The `DANGER:` line fires only on real pressure: Grid Power ≤ 2, a mech
+at half HP or less, a building/core targeted while Grid Power is
+already ≤ 3, or lock breach within 2 turns. A targeted building at full
+Grid Power is the normal opening position and does not cry wolf.
+
+Terminal states resolve the moment a player action creates them, not
+only at `end`: pushing an enemy through a building at Grid Power 1
+collapses the grid immediately (it cannot be sealed back above 0), a
+pyrrhic clear at Grid Power 0 is a loss, and if the selected mech dies
+selection hands over to the first living mech. A mech that has already
+acted cannot also `wait`-brace or `seal` in the same turn.
+
 ## Export Schemas
 
 ### `records` JSON
@@ -113,6 +151,7 @@ Initial board (turn 0):
 ```
 === BASTION TURN  S1/4 Canal Break  W1  T0  [in_progress] ===
 Grid: [#####] (5/5)  Score: 0  Best: 0  Shards: 0  Runs: 0 (W0 L0)
+Goal: clear Sector 1/4 (Canal Break) - defeat all enemies, keep Grid Power above 0  |  Score: 0  |  Grid Power: 5/5  |  Enemies left: 2  |  Par turn 4 (+10/turn speed bonus)  |  Lock breach from turn 7 (-1 Grid/end-turn)
 Lock [Canal]: flood->(2,1)  valves:0/2  turn:0/14
 
    0  1  2  3  4  5
@@ -131,14 +170,16 @@ Enemies (telegraphed intents):
   E< Raider#1 (3,2) HP 2/2 -> (2,2) 1dmg
   V< Spitter#2 (5,3) HP 2/2 -> (3,3) 1dmg
 Notice: Sector 1/4: Canal Break. Stop enemy intents before Grid Power hits 0.
-Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo | help
+Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | seal | hint | end | undo | next | retry | help
+Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]
 ```
 
 After `select 3`, `move 1 2`, `push east` (Mortar arcs over `B!` at `(2,2)` and drowns `Raider#1` in flood `~` at `(4,2)`), `end` (Spitter#2 damages Core `C!` -> `c!`), and `route`:
 
 ```
 === BASTION TURN  S1/4 Canal Break  W1  T1  [in_progress] ===
-Grid: [####-] (4/5)  Score: 35  Best: 0  Shards: 0  Runs: 0 (W0 L0)
+Grid: [####-] (4/5)  Score: 35  Best: 35  Shards: 0  Runs: 0 (W0 L0)
+Goal: clear Sector 1/4 (Canal Break) - defeat all enemies, keep Grid Power above 0  |  Score: 35  |  Grid Power: 4/5  |  Enemies left: 1  |  Par turn 4 (+10/turn speed bonus)  |  Lock breach from turn 7 (-1 Grid/end-turn)
 Lock [Canal]: flood->none  valves:0/2  turn:1/14
 
    0  1  2  3  4  5
@@ -156,7 +197,8 @@ Squad:
 Enemies (telegraphed intents):
   V< Spitter#2 (5,3) HP 2/2 -> (3,3) 1dmg
 Notice: Bastion.route (11 steps): E->Wait->E->S->Seal->N->W->W->S->Seal->N
-Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo | help
+Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | seal | hint | end | undo | next | retry | help
+Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]
 ```
 
 `records` JSON excerpt (validated via `python3 -m json.tool`):
@@ -191,7 +233,7 @@ Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo |
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 32 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 39 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
 
 ```bash
 roc test pkgs/id/apps/bastion-turn/game/main.roc
