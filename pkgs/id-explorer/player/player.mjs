@@ -644,7 +644,9 @@ function flushRunToServer({ keepalive = false } = {}) {
       let inlineVerify = null;
       if (!alreadySynced) {
         if (!runStartedRemote) {
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (!startRes.ok) {
             const stats = await runStore?.stats?.().catch(() => null);
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -653,7 +655,9 @@ function flushRunToServer({ keepalive = false } = {}) {
           runStartedRemote = true;
         }
         if (pending.length) {
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const res = await runSync.flushFrames(runId, pending, { keepalive });
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (!res.ok) {
             const stats = await runStore?.stats?.().catch(() => null);
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -698,7 +702,9 @@ function flushRunToServer({ keepalive = false } = {}) {
           verificationStatus = inlineVerify.verificationStatus;
         } else if (needsVerify) {
           if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const vr = await runSync.verifyRun(runId).catch(() => null);
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
             verifyBackoff.delete(runId);
             if (vr.data.verified === true) {
@@ -1009,7 +1015,9 @@ function archiveDetachedSession(prevSession, reason) {
         try {
           let started = prevStarted;
           if (!started) {
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             const sr = await runSync.startRun({ ...bundle.header, consent });
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             if (!sr.ok) {
               const stats = await runStore?.stats?.().catch(() => null);
               emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -1019,7 +1027,9 @@ function archiveDetachedSession(prevSession, reason) {
           }
           const pending = bundle.frames.filter((f) => f.seq > prevAcked);
           if (!pending.length) return;
+          if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const fr = await runSync.flushFrames(runId, pending);
+          if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (!fr.ok) {
             const stats = await runStore?.stats?.().catch(() => null);
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -1074,7 +1084,9 @@ function archiveDetachedSession(prevSession, reason) {
             verificationStatus = inlineVerify.verificationStatus;
           } else if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
             if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
               if (vr.data.verified === true) {
