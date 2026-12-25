@@ -87,9 +87,9 @@ stair-stringer 851968 # measured 718279 bytes, 2026-12-25
 star-sector-bbs 3801088 # measured 3407562 bytes, 2026-12-25
 street-brawler 1048576 # measured 925067 bytes, 2026-12-23
 telnet-viewer 458752 # measured 414633 bytes, 2026-12-25
-tile-grout-calc 655360 # measured 579158 bytes, 2026-12-25
+tile-grout-calc 655360 # measured 593305 bytes, 2026-12-25
 timers 524288 # measured 449367 bytes, 2026-12-23
-trip-cost 655360 # measured 545274 bytes, 2026-12-25
+trip-cost 655360 # measured 555180 bytes, 2026-12-25
 tyre-size-compare 589824 # measured 520852 bytes, 2026-12-25
 ups-runtime 655360 # measured 539444 bytes, 2026-12-25
 vaultbreak 851968 # measured 735511 bytes, 2026-12-25
