@@ -2014,3 +2014,370 @@ test("oracle: validateGbCoreWasm rejects trailing memory-section garbage and mis
   assert.equal(adapter.describe().systemId, "gb");
 });
 
+// =========================================================================
+// 9. Round 6 Security Regression Oracles (Envelope Function/Symbol/BigInt
+//    Rejection, Intrinsic toBytes Brand Checks & Proxy TOCTOU Defense)
+// =========================================================================
+
+test("oracle: restore() rejects functions, symbols, bigints, and toString/valueOf callbacks pre-validation without mutating live VM (R5-F1)", () => {
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb).ok, true);
+  gb.runFrame();
+  const snap0 = gb.snapshot();
+  assert.equal(snap0.ok, true);
+
+  // Advance live VM so any unintended mutation is immediately observable
+  gb.keyDown("ArrowRight");
+  gb.keyDown("z");
+  for (let i = 0; i < 4; i++) gb.runFrame();
+  gb.keyUp("ArrowRight");
+  gb.keyUp("z");
+  const liveHash = sha256Hex(gb.getFrame().rgba);
+  const liveDiag = gb.getDiagnostics();
+  const liveSram = gb.snapshot().envelope.payload.sramBase64;
+
+  const assertLiveIntact = (label) => {
+    assert.equal(({}).polluted, undefined, `${label}: Object.prototype must not be polluted`);
+    assert.equal(sha256Hex(gb.getFrame().rgba), liveHash, `${label}: live framebuffer mutated`);
+    const d = gb.getDiagnostics();
+    assert.equal(d.frameCount, liveDiag.frameCount, `${label}: frameCount mutated`);
+    assert.equal(d.pc, liveDiag.pc, `${label}: pc mutated`);
+    assert.equal(d.cycles, liveDiag.cycles, `${label}: cycles mutated`);
+    assert.equal(gb.snapshot().envelope.payload.sramBase64, liveSram, `${label}: SRAM mutated`);
+  };
+
+  // 1. Function carrying own enumerable __proto__ and standard own prototype must be rejected
+  const evilFn = function () {};
+  Object.defineProperty(evilFn, "__proto__", { value: { polluted: true }, enumerable: true });
+  const r1 = gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, evil: evilFn } });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.code, "invalid_envelope");
+  assertLiveIntact("function with own __proto__ & prototype");
+
+  // 2. Arrow function (direct & nested in array), symbol, and bigint must be rejected
+  const arrowFn = () => {};
+  for (const [label, badVal] of [
+    ["arrow function in payload", arrowFn],
+    ["arrow function in nested array", [arrowFn]],
+    ["symbol in payload", Symbol("evil")],
+    ["bigint in payload", 123456789n],
+  ]) {
+    const res = gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, bad: badVal } });
+    assert.equal(res.ok, false, `${label} must be rejected`);
+    assert.equal(res.code, "invalid_envelope", `${label} must return invalid_envelope`);
+    assertLiveIntact(label);
+  }
+  assert.equal(gb.restore(evilFn).code, "invalid_envelope");
+  assert.equal(gb.restore({ ...snap0.envelope, extra: Symbol("top") }).code, "invalid_envelope");
+  assert.equal(gb.restore({ ...snap0.envelope, extra: 42n }).code, "invalid_envelope");
+  assertLiveIntact("top-level function/symbol/bigint");
+
+  // 3. Untrusted toString() / valueOf() callbacks (enumerable & non-enumerable) must NOT execute
+  let attackerExecuted = false;
+  const rEnumToStr = gb.restore({
+    ...snap0.envelope,
+    schema: {
+      toString() {
+        attackerExecuted = true;
+        return "id.vm-save/v1";
+      },
+    },
+  });
+  assert.equal(rEnumToStr.ok, false);
+  assert.equal(rEnumToStr.code, "invalid_envelope");
+  assert.equal(attackerExecuted, false, "enumerable schema.toString() must never execute");
+
+  const nonEnumObj = {};
+  Object.defineProperty(nonEnumObj, "toString", {
+    value() {
+      attackerExecuted = true;
+      return "id.vm-save/v1";
+    },
+    enumerable: false,
+  });
+  const rNonEnumToStr = gb.restore({ ...snap0.envelope, schema: nonEnumObj });
+  assert.equal(rNonEnumToStr.ok, false);
+  assert.equal(rNonEnumToStr.code, "invalid_envelope");
+  assert.equal(attackerExecuted, false, "non-enumerable schema.toString() must never execute");
+
+  const rValueOf = gb.restore({
+    ...snap0.envelope,
+    schema: {
+      valueOf() {
+        attackerExecuted = true;
+        return "id.vm-save/v1";
+      },
+    },
+  });
+  assert.equal(rValueOf.ok, false);
+  assert.equal(rValueOf.code, "invalid_envelope");
+  assert.equal(attackerExecuted, false, "schema.valueOf() must never execute");
+
+  const rSymPrim = gb.restore({
+    ...snap0.envelope,
+    schema: {
+      [Symbol.toPrimitive]() {
+        attackerExecuted = true;
+        return "id.vm-save/v1";
+      },
+    },
+  });
+  assert.equal(rSymPrim.ok, false);
+  assert.equal(attackerExecuted, false, "schema[Symbol.toPrimitive]() must never execute");
+  assertLiveIntact("toString/valueOf/Symbol.toPrimitive callbacks");
+
+  // 4. Future stateVersion with non-plain payload cleanly returns future_state_version
+  //    while stateVersion 1 with non-plain payload still returns bad_state
+  const futureArr = gb.restore({ ...snap0.envelope, stateVersion: 2, payload: ["v2-format"] });
+  assert.equal(futureArr.ok, false);
+  assert.equal(futureArr.code, "future_state_version");
+  const futureStr = gb.restore({ ...snap0.envelope, stateVersion: 2, payload: "v2-binary" });
+  assert.equal(futureStr.ok, false);
+  assert.equal(futureStr.code, "future_state_version");
+  const v1Arr = gb.restore({ ...snap0.envelope, stateVersion: 1, payload: ["not-plain"] });
+  assert.equal(v1Arr.ok, false);
+  assert.equal(v1Arr.code, "bad_state");
+  assertLiveIntact("future_state_version precedence");
+});
+
+test("oracle: toBytes() defeats spoofed Uint8Array/DataView/ArrayBuffer, hijacked .slice(), Proxy TOCTOU, and SharedArrayBuffer (R5-F2)", () => {
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb).ok, true);
+  gb.runFrame();
+  const liveHash = sha256Hex(gb.getFrame().rgba);
+
+  // 1. Spoofed Object.create(Uint8Array.prototype / DataView.prototype / ArrayBuffer.prototype)
+  const fakeU8 = Object.create(Uint8Array.prototype);
+  Object.defineProperties(fakeU8, {
+    buffer: { value: { detached: false, byteLength: 65536 }, enumerable: true },
+    byteOffset: { value: 0, enumerable: true },
+    byteLength: { value: 65536, enumerable: true },
+    length: { value: 65536, enumerable: true },
+  });
+  const fakeDv = Object.create(DataView.prototype);
+  const fakeAb = Object.create(ArrayBuffer.prototype);
+  for (const [label, spoof] of [
+    ["Object.create(Uint8Array.prototype)", fakeU8],
+    ["Object.create(DataView.prototype)", fakeDv],
+    ["Object.create(ArrayBuffer.prototype)", fakeAb],
+  ]) {
+    assert.equal(validateGbRom(spoof).code, "invalid_input", `validateGbRom(${label}) must fail closed`);
+    assert.equal(validateGbCoreWasm(spoof).code, "invalid_input", `validateGbCoreWasm(${label}) must fail closed`);
+    assert.equal(gb.validate(spoof).code, "invalid_input", `adapter.validate(${label}) must fail closed`);
+    assert.equal(gb.load(spoof).code, "invalid_input", `adapter.load(${label}) must fail closed`);
+    assert.equal(
+      gb.load(homebrewGb, { coreWasm: spoof }).code,
+      "invalid_input",
+      `adapter.load(rom, { coreWasm: ${label} }) must fail closed`
+    );
+    const badPinned = createGbAdapter({ coreWasm: spoof });
+    assert.equal(
+      badPinned.load(homebrewGb).code,
+      "invalid_input",
+      `createGbAdapter({ coreWasm: ${label} }).load() must fail closed`
+    );
+  }
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash, "spoofed inputs must preserve live VM");
+
+  // 2. Real Uint8Array with hijacked throwing .slice() succeeds cleanly across load() and createGbAdapter()
+  let hijackedSliceCalls = 0;
+  const evilSliceRom = new Uint8Array(homebrewGb);
+  Object.defineProperty(evilSliceRom, "slice", {
+    value() {
+      hijackedSliceCalls += 1;
+      throw new Error("hijacked-rom-slice");
+    },
+  });
+  const evilSliceWasm = new Uint8Array(coreWasmBytes);
+  Object.defineProperty(evilSliceWasm, "slice", {
+    value() {
+      hijackedSliceCalls += 1;
+      throw new Error("hijacked-wasm-slice");
+    },
+  });
+
+  const pinnedAdapter = createGbAdapter({ coreWasm: evilSliceWasm });
+  assert.equal(pinnedAdapter.load(evilSliceRom).ok, true, "load() with hijacked .slice() on real Uint8Array must succeed");
+  assert.equal(
+    pinnedAdapter.load(homebrewGb, { coreWasm: evilSliceWasm }).ok,
+    true,
+    "load() override coreWasm with hijacked .slice() must succeed"
+  );
+  assert.equal(hijackedSliceCalls, 0, "caller's overridden .slice() must never be invoked");
+
+  // 3. Proxy(Uint8Array) byte-level TOCTOU cannot bypass DMG CGB-only rejection or forge WASM SHA-256
+  let romReads = 0;
+  const proxyCgb = new Proxy(new Uint8Array(homebrewGbc), {
+    get(target, prop) {
+      if (prop === String(0x0143)) {
+        romReads += 1;
+        return romReads === 2 ? 0x00 : 0xc0;
+      }
+      const v = Reflect.get(target, prop, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  assert.equal(validateGbRom(proxyCgb, { profileId: "dmg-homebrew" }).code, "invalid_input");
+  assert.equal(gb.load(proxyCgb).code, "invalid_input");
+
+  let wasmReads = 0;
+  const proxyWasm = new Proxy(new Uint8Array(coreWasmBytes), {
+    get(target, prop) {
+      if (prop === "0") {
+        wasmReads += 1;
+        return wasmReads === 1 ? 0x00 : 0xff;
+      }
+      const v = Reflect.get(target, prop, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  assert.equal(validateGbCoreWasm(proxyWasm).code, "invalid_input");
+  assert.equal(gb.load(homebrewGb, { coreWasm: proxyWasm }).code, "invalid_input");
+
+  // 4. Proxy(ArrayBuffer), Proxy(DataView), and SharedArrayBuffer views rejected cleanly
+  const proxyAb = new Proxy(homebrewGb.slice().buffer, {});
+  const proxyDv = new Proxy(new DataView(homebrewGb.slice().buffer), {});
+  assert.equal(validateGbRom(proxyAb).code, "invalid_input");
+  assert.equal(validateGbCoreWasm(proxyAb).code, "invalid_input");
+  assert.equal(validateGbRom(proxyDv).code, "invalid_input");
+  assert.equal(validateGbCoreWasm(proxyDv).code, "invalid_input");
+
+  if (typeof SharedArrayBuffer !== "undefined") {
+    const sab = new SharedArrayBuffer(homebrewGb.length);
+    new Uint8Array(sab).set(homebrewGb);
+    assert.equal(validateGbRom(sab).code, "invalid_input");
+    assert.equal(validateGbRom(new Uint8Array(sab)).code, "invalid_input");
+    assert.equal(validateGbRom(new DataView(sab)).code, "invalid_input");
+    assert.equal(validateGbCoreWasm(new Uint8Array(sab)).code, "invalid_input");
+  }
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash, "Proxy/SAB rejections must preserve live VM");
+
+  // 5. Valid ArrayBuffer and DataView (including non-zero byteOffset and spoofed Symbol.toStringTag / null prototype)
+  const paddedBuf = new ArrayBuffer(homebrewGb.length + 16);
+  new Uint8Array(paddedBuf, 8, homebrewGb.length).set(homebrewGb);
+  const validDv = new DataView(paddedBuf, 8, homebrewGb.length);
+  const dvVal = validateGbRom(validDv, { profileId: "dmg-homebrew" });
+  assert.equal(dvVal.ok, true, JSON.stringify(dvVal));
+  assert.equal(dvVal.digest, sha256Hex(homebrewGb));
+
+  // Real DataView with overridden Symbol.toStringTag & null prototype still works via internal slot brand check
+  const nullProtoDv = new DataView(paddedBuf, 8, homebrewGb.length);
+  Object.defineProperty(nullProtoDv, Symbol.toStringTag, { value: "NotADataView" });
+  Object.setPrototypeOf(nullProtoDv, null);
+  assert.equal(validateGbRom(nullProtoDv, { profileId: "dmg-homebrew" }).ok, true);
+
+  const validCoreDv = new DataView(coreWasmBytes.slice().buffer);
+  assert.equal(validateGbCoreWasm(validCoreDv).ok, true);
+  const validAbAdapter = createGbAdapter({ coreWasm: coreWasmBytes.slice().buffer });
+  assert.equal(validAbAdapter.load(homebrewGb.slice().buffer).ok, true);
+  assert.equal(validAbAdapter.load(validDv, { coreWasm: validCoreDv }).ok, true);
+});
+
+test("oracle: restore() rollback uses fresh memView() if custom coreWasm grows memory during failing gb_load_state", () => {
+  // Minimal valid WASM module: memory min=3 max=4 (192 KiB..256 KiB),
+  // fb_len = 92160 at ptr 0, state_len = 49232 at ptr 92160, sram_len = 0,
+  // gb_load_rom = 0, plaza_abi_version = 1, gb_save_state = 49232,
+  // gb_load_state executes (drop (memory.grow (i32.const 1))) then returns 9 (ERR_BAD_STATE).
+  const header = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  // Funcs:
+  // 0: () -> 0 (i32)
+  // 1: () -> 1 (i32)
+  // 2: () -> 92160 (fb_len & state_ptr)
+  // 3: () -> 49232 (state_len & save_state)
+  // 4: () -> 65536 (rom_cap)
+  // 5: (i32, i32) -> 0 (gb_load_rom)
+  // 6: (i32, i32) -> memory.grow(1); return 9 (gb_load_state)
+  // 7: (i32) -> 0 (gb_reset, gb_run_frame, gb_set_input)
+  const fnMap = {
+    plaza_abi_version: 1,
+    gb_load_rom: 5,
+    gb_get_rom_ptr: 0,
+    gb_get_rom_cap: 4,
+    gb_get_fb_ptr: 0,
+    gb_get_fb_len: 2,
+    gb_get_sram_ptr: 0,
+    gb_get_sram_len: 0,
+    gb_get_state_ptr: 2,
+    gb_get_state_len: 3,
+    gb_save_state: 3,
+    gb_load_state: 6,
+    gb_reset: 7,
+    gb_step_instruction: 0,
+    gb_run_frame: 7,
+    gb_set_input: 7,
+    gb_get_pc: 0,
+    gb_get_cycles: 0,
+    gb_get_frame_count: 0,
+    gb_get_halted: 0,
+    gb_get_fuel_used: 0,
+    gb_get_frame_dirty: 0,
+    gb_get_mode: 0,
+    gb_get_last_error: 0,
+  };
+  const expEntries = Object.entries(fnMap);
+  const expSec = [expEntries.length + 1, ...encStr("memory"), 0x02, 0];
+  for (const [name, idx] of expEntries) {
+    expSec.push(...encStr(name), 0x00, idx);
+  }
+  const encodeSleb = (n) => {
+    const out = [];
+    let more = true;
+    let v = n;
+    while (more) {
+      let b = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) more = false;
+      else b |= 0x80;
+      out.push(b);
+    }
+    return out;
+  };
+  const body = (ops) => {
+    const bytes = [0, ...ops, 0x0b]; // 0 locals + ops + end
+    return [...encodeUleb(bytes.length), ...bytes];
+  };
+  const growingCoreWasm = new Uint8Array([
+    ...header,
+    // Types: 0: ()->i32, 1: (i32,i32)->i32, 2: (i32)->i32
+    ...encSec(1, [
+      3,
+      0x60, 0, 1, 0x7f,
+      0x60, 2, 0x7f, 0x7f, 1, 0x7f,
+      0x60, 1, 0x7f, 1, 0x7f,
+    ]),
+    // Function type indices for funcs 0..7
+    ...encSec(3, [8, 0, 0, 0, 0, 0, 1, 1, 2]),
+    // Memory min=3 max=4 (192 KiB .. 256 KiB)
+    ...encSec(5, [1, 0x01, 3, 4]),
+    ...encSec(7, expSec),
+    ...encSec(10, [
+      8,
+      ...body([0x41, ...encodeSleb(0)]),
+      ...body([0x41, ...encodeSleb(1)]),
+      ...body([0x41, ...encodeSleb(92160)]),
+      ...body([0x41, ...encodeSleb(49232)]),
+      ...body([0x41, ...encodeSleb(65536)]),
+      ...body([0x41, ...encodeSleb(0)]),
+      // memory.grow(1); drop; i32.const 9
+      ...body([0x41, 1, 0x40, 0x00, 0x1a, 0x41, ...encodeSleb(9)]),
+      ...body([0x41, ...encodeSleb(0)]),
+    ]),
+  ]);
+
+  const gb = createGbAdapter({ coreWasm: growingCoreWasm });
+  const loadRes = gb.load(homebrewGb);
+  assert.equal(loadRes.ok, true, JSON.stringify(loadRes));
+  const snap = gb.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(gb.getDiagnostics().memBytes, 3 * 65536);
+
+  // restore() invokes gb_load_state which grows linear memory (detaching the prior ArrayBuffer)
+  // before returning ERR_BAD_STATE (9); rollback MUST use fresh memView() without throwing TypeError!
+  const restoreRes = gb.restore(snap.envelope);
+  assert.equal(restoreRes.ok, false);
+  assert.equal(restoreRes.code, "bad_state");
+  assert.match(restoreRes.reason, /gb_load_state failed with code 9/);
+  assert.equal(gb.getDiagnostics().memBytes, 4 * 65536);
+});
+
+

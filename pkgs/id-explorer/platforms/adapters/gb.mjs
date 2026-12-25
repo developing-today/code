@@ -252,25 +252,53 @@ const RAM_SIZE_BYTES = Object.freeze({
   0x03: 32768,
 });
 
-function toBytes(input) {
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TA_GET_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "buffer").get;
+const TA_GET_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "byteOffset").get;
+const TA_GET_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "byteLength").get;
+const TA_GET_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "length").get;
+const DV_GET_BUFFER = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer").get;
+const DV_GET_OFFSET = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset").get;
+const DV_GET_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+const AB_GET_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+const AB_GET_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
+const UINT8_SLICE = Uint8Array.prototype.slice;
+
+function getIntrinsicViewParts(input) {
+  let buf;
+  let off;
+  let len;
+  let elemLen = 0;
   try {
-    if (input instanceof Uint8Array) {
-      if (input.buffer.detached === true) return null;
-      return input.buffer.byteLength >= input.byteOffset + input.byteLength ? input : null;
-    }
-    if (input instanceof ArrayBuffer) {
-      if (input.detached === true) return null;
-      return new Uint8Array(input);
-    }
+    buf = TA_GET_BUFFER.call(input);
+    off = TA_GET_OFFSET.call(input);
+    len = TA_GET_BYTE_LENGTH.call(input);
+    elemLen = TA_GET_LENGTH.call(input);
+  } catch {
+    buf = DV_GET_BUFFER.call(input);
+    off = DV_GET_OFFSET.call(input);
+    len = DV_GET_BYTE_LENGTH.call(input);
+    elemLen = 0;
+  }
+  return { buf, off, len, elemLen };
+}
+
+function toBytes(input) {
+  if (input === null || typeof input !== "object") return null;
+  try {
     if (ArrayBuffer.isView(input)) {
-      if (input.buffer.detached === true) return null;
-      if (input.buffer.byteLength < input.byteOffset + input.byteLength) return null;
-      return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+      const { buf, off, len } = getIntrinsicViewParts(input);
+      if (AB_GET_DETACHED && AB_GET_DETACHED.call(buf) === true) return null;
+      const bufLen = AB_GET_BYTE_LENGTH.call(buf);
+      if (off < 0 || len < 0 || off > bufLen || len > bufLen - off) return null;
+      return new Uint8Array(buf, off, len);
     }
+    if (AB_GET_DETACHED && AB_GET_DETACHED.call(input) === true) return null;
+    const len = AB_GET_BYTE_LENGTH.call(input);
+    return new Uint8Array(input, 0, len);
   } catch {
     return null;
   }
-  return null;
 }
 
 const FORBIDDEN_ENVELOPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -321,6 +349,13 @@ function sanitizeUntrustedEnvelope(raw) {
   const state = { nodes: 0, props: 0 };
 
   function walk(value, depth) {
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+      return {
+        ok: false,
+        code: "invalid_envelope",
+        reason: `save envelope may not contain ${typeof value} values`,
+      };
+    }
     if (value === null || typeof value !== "object") {
       return { ok: true, value };
     }
@@ -352,10 +387,16 @@ function sanitizeUntrustedEnvelope(raw) {
       }
 
       if (ArrayBuffer.isView(value)) {
-        if (value.buffer.detached === true) {
-          return { ok: false, code: "invalid_envelope", reason: "save envelope contains detached buffer view" };
+        let viewLen = 0;
+        try {
+          const { buf, elemLen } = getIntrinsicViewParts(value);
+          if (AB_GET_DETACHED && AB_GET_DETACHED.call(buf) === true) {
+            return { ok: false, code: "invalid_envelope", reason: "save envelope contains detached buffer view" };
+          }
+          viewLen = elemLen;
+        } catch {
+          return { ok: false, code: "invalid_envelope", reason: "save envelope contains detached or unsupported buffer view" };
         }
-        const viewLen = typeof value.length === "number" ? value.length : 0;
         if (viewLen >= 0 && viewLen <= MAX_ENVELOPE_PROPERTIES) {
           const ownKeys = Object.getOwnPropertyNames(value);
           if (ownKeys.length > MAX_ENVELOPE_PROPERTIES + viewLen) {
@@ -489,15 +530,7 @@ function sanitizeUntrustedEnvelope(raw) {
 
   const res = walk(raw, 0);
   if (!res.ok) return res;
-  const cleanEnv = res.value;
-  if (Object.hasOwn(cleanEnv, "payload") && !isPlainObject(cleanEnv.payload)) {
-    return {
-      ok: false,
-      code: "bad_state",
-      reason: "snapshot payload must be a plain object",
-    };
-  }
-  return { ok: true, value: cleanEnv };
+  return { ok: true, value: res.value };
 }
 
 function checkMemBounds(memObj, ptr, len) {
@@ -1001,7 +1034,12 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
   const pinnedCoreWasm = (() => {
     if (!hasPinnedCore) return null;
     const b = toBytes(pinnedCoreWasmOpt);
-    return b ? b.slice() : null;
+    if (!b) return null;
+    try {
+      return UINT8_SLICE.call(b);
+    } catch {
+      return null;
+    }
   })();
   let cachedModule = null;
 
@@ -1036,7 +1074,11 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       if (!raw) {
         return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
       }
-      src = raw.slice();
+      try {
+        src = UINT8_SLICE.call(raw);
+      } catch {
+        return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+      }
     } else if (hasPinnedCore) {
       if (!pinnedCoreWasm) {
         return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
@@ -1085,7 +1127,13 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
           reason: `ROM size ${rawRom.length} bytes exceeds limit ${descriptor.limits.maxRomBytes} bytes`,
         };
       }
-      const romBytes = rawRom.slice();
+      let romBytes;
+      try {
+        romBytes = UINT8_SLICE.call(rawRom);
+      } catch {
+        lastErrorCode = "invalid_input";
+        return { ok: false, code: "invalid_input", reason: "ROM bytes could not be copied" };
+      }
       const val = validateGbRom(romBytes, {
         profileId: descriptor.profileId,
         maxRomBytes: descriptor.limits.maxRomBytes,
@@ -1615,7 +1663,9 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       mem.set(decoded, statePtr);
       const rc = exports.gb_load_state(decoded.length, hardwareMode) >>> 0;
       if (rc !== 0) {
-        mem.set(backup, statePtr);
+        if (checkMemBounds(exports.memory, statePtr, expectedLen)) {
+          memView().set(backup, statePtr);
+        }
         const code = ERROR_CODE_NAMES[rc] || "bad_state";
         lastErrorCode = code;
         return { ok: false, code, reason: `gb_load_state failed with code ${rc} (${code})` };
