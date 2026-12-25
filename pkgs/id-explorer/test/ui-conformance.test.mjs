@@ -1,0 +1,322 @@
+// Static HTML/CSS/JS UI, accessibility, and mobile conformance guard.
+// Oracles (doc/agents/testing-doctrine.md):
+//   1. HTML button oracle: every <button> in all 20 pkgs/id-explorer/**/*.html
+//      entrypoints declares an explicit type in {"button", "submit", "reset"}.
+//   2. HTML landmark/nav/icon oracle: every entrypoint defines <link rel="icon">,
+//      <main>, <h1>, and a first-in-body .skip-link whose #fragment resolves to
+//      an existing id in the same document (specifically the <main> landmark).
+//   3. JS button oracle: every document.createElement("button") in the 12
+//      M4-owned modules assigns .type within the following 8 lines.
+//      Blocked open-PR files are explicitly listed and skipped until merged:
+//      - player/player.mjs (#30796, #31012)
+//      - store/account.mjs (#30915)
+//   4. CSS mobile/a11y oracle across all 20 M4-owned stylesheets:
+//      - zero font-size declarations below 11px
+//      - at least one :focus-visible selector rule
+//      - every :hover selector sits inside an @media (...) block matching hover: hover
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const EXPECTED_HTML_FILES = [
+  "community/index.html",
+  "crew/index.html",
+  "graph/index.html",
+  "haven/index.html",
+  "live/races/index.html",
+  "pages/index.html",
+  "platforms/index.html",
+  "player/index.html",
+  "player/replays/index.html",
+  "reach/index.html",
+  "realms/expedition.html",
+  "realms/hollow.html",
+  "realms/index.html",
+  "services/atlas-notes/index.html",
+  "services/meeting-planner/index.html",
+  "signal/index.html",
+  "starter/index.html",
+  "store/index.html",
+  "super/index.html",
+  "tables/index.html",
+];
+
+const OWNED_JS_BUTTON_FILES = [
+  "super/controls.mjs",
+  "super/touch.mjs",
+  "super/backroom.mjs",
+  "super/cabinet.mjs",
+  "super/tube.mjs",
+  "community/profile.mjs",
+  "platforms/platform.mjs",
+  "player/progress.mjs",
+  "reach/rescue.mjs",
+  "reach/surf.mjs",
+  "services/atlas-notes/notes.mjs",
+  "signal/app.mjs",
+];
+
+// Documented exclusions for files claimed by open PRs during Pass 4.
+export const BLOCKED_JS_BUTTON_FILES = {
+  "player/player.mjs": ["#30796", "#31012"],
+  "store/account.mjs": ["#30915"],
+};
+
+const OWNED_CSS_FILES = [
+  "community/appearance.css",
+  "store/store.css",
+  "pages/pages.css",
+  "pages/editor.css",
+  "community/panel.css",
+  "community/audio.css",
+  "community/circles.css",
+  "community/dock.css",
+  "community/follow.css",
+  "community/id-open.css",
+  "community/palette.css",
+  "community/private-saves.css",
+  "graph/graph.css",
+  "live/cabinet.css",
+  "live/races/race.css",
+  "player/club/garden.css",
+  "player/club/pair.css",
+  "realms/journeys.css",
+  "realms/party.css",
+  "realms/vale-look.css",
+];
+
+function discoverHtmlFiles(dir, prefix = "") {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...discoverHtmlFiles(full, rel));
+    } else if (entry.name.endsWith(".html")) {
+      out.push(rel);
+    }
+  }
+  return out.sort();
+}
+
+function stripHtmlNonMarkup(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, (m) =>
+      m.replace(/[^\n]/g, " "),
+    );
+}
+
+function parseAttributes(rawAttrs) {
+  const attrs = {};
+  const attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = attrRe.exec(rawAttrs)) !== null) {
+    const key = m[1].toLowerCase();
+    attrs[key] = m[2] ?? m[3] ?? m[4] ?? "";
+  }
+  return attrs;
+}
+
+function parseStartTags(html) {
+  const cleaned = stripHtmlNonMarkup(html);
+  const tags = [];
+  const tagRe = /<([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*?)?\/?>/g;
+  let m;
+  while ((m = tagRe.exec(cleaned)) !== null) {
+    const before = cleaned.slice(0, m.index);
+    const line = before.split("\n").length;
+    tags.push({
+      tag: m[1].toLowerCase(),
+      attrs: parseAttributes(m[2] ?? ""),
+      index: m.index,
+      end: m.index + m[0].length,
+      line,
+    });
+  }
+  return { cleaned, tags };
+}
+
+function stripCssComments(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+}
+
+function findUnguardedHoverSelectors(css) {
+  const cleaned = stripCssComments(css);
+  const violations = [];
+  const stack = []; // entries: { isMedia: boolean, hoverGuarded: boolean }
+  let prelude = "";
+  let line = 1;
+  let preludeLine = 1;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (ch === "\n") {
+      line++;
+      prelude += ch;
+      continue;
+    }
+    if (ch === "{") {
+      const header = prelude.trim();
+      const isMedia = /^@media\b/i.test(header);
+      const isKeyframes = /^@(?:-webkit-)?keyframes\b/i.test(header);
+      const hoverGuarded = isMedia && /\(\s*hover\s*:\s*hover\s*\)/i.test(header);
+      const inHoverGuard = stack.some((s) => s.hoverGuarded);
+      const inKeyframes = stack.some((s) => s.isKeyframes);
+      if (!isMedia && !isKeyframes && !inKeyframes && header.includes(":hover")) {
+        if (!hoverGuarded && !inHoverGuard) {
+          violations.push({ line: preludeLine, selector: header.replace(/\s+/g, " ") });
+        }
+      }
+      stack.push({ isMedia, isKeyframes, hoverGuarded });
+      prelude = "";
+      preludeLine = line;
+    } else if (ch === "}") {
+      stack.pop();
+      prelude = "";
+      preludeLine = line;
+    } else if (ch === ";" && !/^@/.test(prelude.trimStart())) {
+      prelude = "";
+      preludeLine = line;
+    } else {
+      if (prelude.trim() === "" && !/\s/.test(ch)) {
+        preludeLine = line;
+      }
+      prelude += ch;
+    }
+  }
+  return violations;
+}
+
+test("HTML inventory matches all 20 pkgs/id-explorer entrypoints", () => {
+  const found = discoverHtmlFiles(ROOT);
+  assert.deepEqual(found, EXPECTED_HTML_FILES);
+});
+
+for (const rel of EXPECTED_HTML_FILES) {
+  test(`HTML conformance oracle: ${rel}`, () => {
+    const full = path.join(ROOT, rel);
+    const html = fs.readFileSync(full, "utf8");
+    const { cleaned, tags } = parseStartTags(html);
+
+    // 1. Every <button> must declare explicit valid type.
+    const validTypes = new Set(["button", "submit", "reset"]);
+    const badButtons = tags
+      .filter((t) => t.tag === "button" && !validTypes.has((t.attrs.type ?? "").toLowerCase()))
+      .map((t) => `line ${t.line}: type=${JSON.stringify(t.attrs.type ?? null)}`);
+    assert.deepEqual(
+      badButtons,
+      [],
+      `${rel} has untyped or invalid <button> tags: ${badButtons.join(", ")}`,
+    );
+
+    // 2. Favicon <link rel="icon" href="...">
+    const hasIcon = tags.some(
+      (t) =>
+        t.tag === "link" &&
+        /\bicon\b/i.test(t.attrs.rel ?? "") &&
+        Boolean((t.attrs.href ?? "").trim()),
+    );
+    assert.ok(hasIcon, `${rel} is missing <link rel="icon"> with a non-empty href`);
+
+    // 3. <main> landmark and <h1> heading
+    const mainTags = tags.filter((t) => t.tag === "main");
+    assert.equal(mainTags.length, 1, `${rel} should have exactly one <main> landmark`);
+    const hasH1 = tags.some((t) => t.tag === "h1");
+    assert.ok(hasH1, `${rel} is missing an <h1> heading`);
+
+    // 4. First element inside <body> is .skip-link pointing to existing #id on <main>
+    const bodyTag = tags.find((t) => t.tag === "body");
+    assert.ok(bodyTag, `${rel} is missing <body>`);
+    const firstBodyChild = tags.find((t) => t.index > bodyTag.index);
+    assert.ok(firstBodyChild, `${rel} has an empty <body>`);
+    assert.equal(
+      firstBodyChild.tag,
+      "a",
+      `${rel} first <body> element must be the skip-link <a>, got <${firstBodyChild.tag}>`,
+    );
+    assert.match(
+      firstBodyChild.attrs.class ?? "",
+      /\bskip-link\b/,
+      `${rel} first <body> element must have class="skip-link"`,
+    );
+    const href = firstBodyChild.attrs.href ?? "";
+    assert.match(href, /^#[a-zA-Z0-9_-]+$/, `${rel} skip-link href must be an #id fragment`);
+    const targetId = href.slice(1);
+    const targetExists = tags.some((t) => t.attrs.id === targetId);
+    assert.ok(targetExists, `${rel} skip-link target #${targetId} does not exist in document`);
+    assert.equal(
+      mainTags[0].attrs.id,
+      targetId,
+      `${rel} skip-link should target <main id="${mainTags[0].attrs.id ?? ""}">, got #${targetId}`,
+    );
+
+    // Ensure no raw unclosed tags accidentally ate markup.
+    assert.ok(cleaned.length === html.length, `${rel} internal length mismatch after stripping`);
+  });
+}
+
+test("JS button oracle: createElement('button') sets explicit .type in 12 M4-owned modules", () => {
+  const missing = [];
+  for (const rel of OWNED_JS_BUTTON_FILES) {
+    assert.ok(!(rel in BLOCKED_JS_BUTTON_FILES), `${rel} is listed as PR-blocked`);
+    const full = path.join(ROOT, rel);
+    const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (!/createElement\s*\(\s*['"]button['"]\s*\)/.test(lines[i])) continue;
+      const window = lines.slice(i, Math.min(lines.length, i + 8)).join("\n");
+      const hasType =
+        /\.type\s*=\s*['"](?:button|submit|reset)['"]/.test(window) ||
+        /setAttribute\s*\(\s*['"]type['"]\s*,\s*['"](?:button|submit|reset)['"]\s*\)/.test(window);
+      if (!hasType) {
+        missing.push(`${rel}:${i + 1}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `Missing explicit button .type assignment near: ${missing.join(", ")}`,
+  );
+});
+
+for (const rel of OWNED_CSS_FILES) {
+  test(`CSS mobile/a11y oracle: ${rel}`, () => {
+    const full = path.join(ROOT, rel);
+    const css = fs.readFileSync(full, "utf8");
+    const cleaned = stripCssComments(css);
+
+    // 1. No sub-11px font-size
+    const sub11 = [];
+    const lines = cleaned.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const re = /font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px\b/gi;
+      let m;
+      while ((m = re.exec(lines[i])) !== null) {
+        if (Number(m[1]) < 11) {
+          sub11.push(`line ${i + 1}: ${m[0]}`);
+        }
+      }
+    }
+    assert.deepEqual(sub11, [], `${rel} has sub-11px font-size: ${sub11.join(", ")}`);
+
+    // 2. :focus-visible present
+    assert.match(cleaned, /:focus-visible\b/, `${rel} is missing a :focus-visible rule`);
+
+    // 3. Every :hover rule sits inside @media (hover: hover)
+    const unguarded = findUnguardedHoverSelectors(css);
+    assert.deepEqual(
+      unguarded,
+      [],
+      `${rel} has unguarded :hover selectors: ${unguarded
+        .map((v) => `line ${v.line} (${v.selector})`)
+        .join(", ")}`,
+    );
+  });
+}

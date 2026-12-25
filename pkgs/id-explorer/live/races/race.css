@@ -212,3 +212,7 @@ main dialog #id-save-status {
     margin: 6px 0;
   }
 }
+:is(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

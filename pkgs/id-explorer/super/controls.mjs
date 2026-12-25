@@ -53,13 +53,16 @@ export function settings(api,prefs,update){
   root.append(form)
   form.className='control-prefs'
   const editor=document.createElement('button')
+  editor.type='button'
   editor.textContent='Edit touch layout'
   editor.onclick=()=>api.layout.edit()
   form.append(editor)
   const selects=new Map()
   const info=document.createElement('small')
   const reset=document.createElement('button')
+  reset.type='button'
   const done=document.createElement('button')
+  done.type='button'
   function sync(){
     for(const [key,select] of selects)select.value=String(prefs[key])
     info.textContent=prefs.tapWalk?'Tap a clear spot to walk there, or tap an object to approach and use it. Hold and drag to steer continuously.':'Use the pad, arrow keys, or drag to move. Tap an object within reach to use it.'

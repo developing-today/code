@@ -274,6 +274,7 @@ export function mountSurf(game,freshGuest) {
     const box=dialog.querySelector(".wakePaint");
     colors.forEach((name,i)=>{
       const b=document.createElement("button"),c=document.createElement("canvas");
+      b.type="button";
       b.setAttribute("aria-label",name);b.setAttribute("aria-pressed",String(i===paint));
       c.width=c.height=64;
       drawSprite(c.getContext("2d"),"boat",32,32,64,0,{c:i});
