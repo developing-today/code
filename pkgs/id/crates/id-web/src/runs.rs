@@ -1513,6 +1513,15 @@ mod tests {
 
     #[cfg(unix)]
     fn process_exists(pid: u32) -> bool {
+        // A killed orphan can briefly remain as a zombie until the container's
+        // init reaps it. It is no longer running, so only treat non-zombies as
+        // present when Linux exposes the process state.
+        #[cfg(target_os = "linux")]
+        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            if stat.split_whitespace().nth(2) == Some("Z") {
+                return false;
+            }
+        }
         // SAFETY: kill with signal 0 probes a process id and sends no signal.
         let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
         result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
