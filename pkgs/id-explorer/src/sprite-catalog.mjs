@@ -3,7 +3,7 @@
 import { sheet } from './tiny-town.mjs';
 import { decodePNG } from '../graph/kenney/png.mjs';
 import { isKenney,kenneySprite } from '../graph/kenney/worker.mjs';
-export const catalogVersion='id-sprites-2026-12-13-v1';
+export const catalogVersion='id-sprites-2026-12-25-v2';
 let local;
 let town;
 export async function catalogSprite(name,env){

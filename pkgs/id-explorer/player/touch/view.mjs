@@ -15,6 +15,7 @@
 //   loop   an on/off switch that sends its command every so many milliseconds
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "../club/cli-sprites.mjs";
 
 export const usesTouchScreen = id => Object.hasOwn(screens, id);
 
@@ -144,7 +145,13 @@ export function tileAt({ rows }, box, x, y) {
   return column >= 0 && line >= 0 && column < width && line < rows.length ? [column, line] : null;
 }
 
-function drawTiles(canvas, tiles) {
+const PURE_FILL_TILE_GAMES = new Set(["tangram", "orb-merge", "falling-sand-lab", "wireworld-lab"]);
+const CUSTOM_FILL_WALL_GAMES = new Set([
+  "sand-factory", "stix-slice", "stunt-bike-trials", "vector-tank", "arc-sling",
+  "tangram", "orb-merge", "falling-sand-lab", "wireworld-lab",
+]);
+
+function drawTiles(canvas, tiles, id = "") {
   const { rows, look, marks = [], aspect = 1 } = tiles;
   const width = Math.max(...rows.map(row => row.length)), height = rows.length;
   canvas.style.setProperty("--ratio", String(width * aspect / height));
@@ -158,11 +165,35 @@ function drawTiles(canvas, tiles) {
   c.textAlign = "center";
   c.textBaseline = "middle";
   const small = w / scale < 11, gap = small ? 0 : Math.max(1, Math.round(w * 0.05));
+  const gameType = tiles.gameType ?? resolveCliGameType(id, rows);
+  const pureFillGame = PURE_FILL_TILE_GAMES.has(id);
+  const customFillWall = CUSTOM_FILL_WALL_GAMES.has(id);
+  const preserveDigits = id === "vector-tank" || id === "orb-merge" || id === "tangram";
+  const cellW = Math.max(1, w - 2 * gap);
+  const cellH = Math.max(1, h - 2 * gap);
+  const spritePad = small ? 0 : Math.max(1, Math.round(Math.min(w, h) * 0.08));
+
   rows.forEach((row, y) => [...row.padEnd(width)].forEach((ch, x) => {
-    const { icon, fill = "#14233a", color = "#d8ecff" } = shown(ch, look);
+    const entry = shown(ch, look);
+    const { icon, fill = "#14233a", color = "#d8ecff" } = entry;
     c.fillStyle = fill;
     if (gap) { c.beginPath(); c.roundRect(x * w + gap, y * h + gap, w - 2 * gap, h - 2 * gap, w * 0.14); c.fill(); }
     else if (fill !== "#14233a") c.fillRect(x * w, y * h, w, h);
+
+    const isTetrominoBlock = id === "tetromino-well" && (ch === "@" || ch === "#");
+    const isDefaultWallOrWater = !customFillWall && !look?.[ch]?.fill && (ch === "#" || ch === "~");
+    const allowSprite = Math.min(w, h) >= 4 && ch !== " " && (ch !== "." || Boolean(look?.[ch]?.icon)) && (
+      isTetrominoBlock ||
+      (!pureFillGame && (Boolean(icon) || isDefaultWallOrWater)) ||
+      (pureFillGame && Boolean(icon))
+    );
+    if (allowSprite) {
+      const sprite = resolveCliSprite(gameType, ch, { id, preserveDigits });
+      if (sprite && drawPixelSprite(c, sprite, x * w + gap, y * h + gap, cellW, cellH, { pad: spritePad })) {
+        return;
+      }
+    }
+
     if (!icon) return;
     c.fillStyle = color;
     if (small && icon.length === 1 && !/\w/.test(icon)) { c.beginPath(); c.arc((x + 0.5) * w, (y + 0.5) * h, w * 0.42, 0, 7); c.fill(); return; }
@@ -336,7 +367,7 @@ export function createTouch(id, { send, active = () => true }) {
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
       ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", board.rows && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
         part: `board${i}`, attributes: { role: "img", "aria-label": "Game board. Choose Text in Options to read it." },
-        ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board); else drawLoop(canvas, board); },
+        ready: canvas => { boards.set(canvas, board); watch(canvas); if (board.rows) drawTiles(canvas, board, id); else drawLoop(canvas, board); },
       })),
       cells && el("div", "touch-cells " + (cells.look ?? ""), {
         part: "cells", style: { "--side": String(cells.columns), "--ratio": String(cells.columns / Math.ceil(cells.items.length / cells.columns)) },

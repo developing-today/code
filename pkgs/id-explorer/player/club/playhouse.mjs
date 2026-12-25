@@ -1,4 +1,5 @@
 import { figure } from "./motion.mjs";
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "./cli-sprites.mjs";
 
 // Only draw what Roc made public in view(). No model or snapshot access.
 // Return the contiguous range illustrated in place. Keep the surrounding
@@ -1148,13 +1149,16 @@ function defaultBoard(scene, id, lines, style) {
 
   const isBinairoRow = raw => /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(raw);
   const isMinesweeperRow = raw => raw.length >= 6 && raw.length % 2 === 0 && /^(?:[ >][#F?.1-8*@x])+$/.test(raw);
+  const isBracketGame = id === "pipe-puzzle" || id === "tents-and-trees" || id === "shikaku" ||
+    id === "window-tax" || id === "lantern-logic";
+  const isBracketRow = raw => isBracketGame && /^(?:\[[^\s]\]|\([^\s][)!]| [^\s] )+/.test(raw);
   const stripWaiting = raw => raw.replace(/\s+\d+\s+waiting$/, "");
   const isRow = raw => {
     const cleaned = stripWaiting(String(raw || "").trimEnd());
     if (cleaned.length < 4 || cleaned.length > 64) return false;
     if (/^[A-Za-z][A-Za-z0-9 _-]{1,24}:\s/.test(cleaned)) return false;
     if (/[a-z]{3,}/i.test(cleaned)) return false;
-    return /^[0-9A-Za-z.*#@$%+!~?=<>^v\-_|[\]/\\(){} ]+$/.test(cleaned);
+    return /^[0-9A-Za-z.*#@$%+!~?=<>^v\-_|[\]/\\(){},";│─└┌┐┘┼┃━┗┏┓┛╋ ]+$/.test(cleaned);
   };
 
   let bestStart = -1, bestLen = 0, mode = "generic";
@@ -1197,6 +1201,7 @@ function defaultBoard(scene, id, lines, style) {
       let rowMode = null;
       if (isBinairoRow(untrimmed)) rowMode = "binairo";
       else if (isMinesweeperRow(raw)) rowMode = "minesweeper";
+      else if (isBracketRow(untrimmed)) rowMode = "bracket";
       else if (isRow(raw)) rowMode = "generic";
       const ok = rowMode !== null;
       const comparableLen = rowMode === "binairo" ? untrimmed.replace(/ !$/, "").length : cleaned.length;
@@ -1242,6 +1247,15 @@ function defaultBoard(scene, id, lines, style) {
       }
       return cells;
     }
+    if (mode === "bracket") {
+      const cells = [];
+      for (let i = 0; i + 2 < str.length; i += 3) {
+        const seg = str.slice(i, i + 3);
+        if (!/^[\[( ]/.test(seg[0])) break;
+        cells.push({ token: seg[1] ?? " ", selected: seg[0] === "[", fixed: seg[0] === "(" });
+      }
+      return cells;
+    }
     const waitMatch = /\s+(\d+)\s+waiting$/.exec(str.trimEnd());
     if (waitMatch) waitNotes[rIdx] = waitMatch[1];
     const stripped = stripWaiting(str.trimEnd()).replace(/^\s*\|/, "").replace(/\|\s*$/, "");
@@ -1280,6 +1294,11 @@ function defaultBoard(scene, id, lines, style) {
   deck(scene, deckX, deckY, deckW, deckH);
   label(c, String(id || "").replaceAll("-", " ").toUpperCase(), left + boardW / 2, top - 12, 11, t.light, boardW);
 
+  const gameType = resolveCliGameType(id, rows.map(row => row.map(cellObj => cellObj.token).join("")));
+  const preserveDigits = id === "binairo" || id === "shikaku" || id === "minesweeper" ||
+    id === "window-tax" || id === "lantern-logic" || id === "marble-roll" || id === "reef-rush";
+  const spriteWallGames = id === "minesweeper" || id === "window-tax" || id === "river-crossing" || id === "reef-rush";
+
   for (let r = 0; r < rowCount; r++) {
     for (let col = 0; col < rows[r].length; col++) {
       const cellObj = rows[r][col];
@@ -1294,43 +1313,59 @@ function defaultBoard(scene, id, lines, style) {
       if (cellObj.selected) {
         box(c, x - cell / 2 + 0.5, y - cell / 2 + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1), corner, gold);
       }
-      if (!token || token === ".") {
+      if (!token || (token === "." && id !== "epidemic-grid")) {
         box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
         if (token === ".") oval(c, x, y, Math.max(1.2, cell * 0.08), Math.max(1.2, cell * 0.08), t.rim + "88");
-      } else if (token === "#" || token === "█") {
+      } else if ((token === "#" || token === "█") && !spriteWallGames) {
         tintTile(scene, x, y, w, h);
-      } else if (token === "~") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, "#185789");
-        line(c, x - w * 0.3, y, x + w * 0.3, y, Math.max(1.5, cell * 0.1), "#77def7");
-      } else if (token === "@" || token === "H" || token === "P") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
-        medallion(scene, 0, x, y, Math.max(5, cell * 0.42));
-      } else if (token === "C") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, "#7c2d3e");
-        label(c, "C", x, y + 0.5, Math.max(8, Math.round(cell * 0.5)), "#ff9b85");
-      } else if (token === "*" || token === "$" || token === "+" || token === "G") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
-        if (token === "*") star(c, x, y, Math.max(4, cell * 0.38), gold);
-        else {
-          box(c, x - w * 0.36, y - h * 0.36, w * 0.72, h * 0.72, corner, token === "+" ? "#68ffcd" : gold);
-          label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), ink);
-        }
-      } else if (token === "!" || token === "X" || token === "F") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, token === "F" ? "#ff9d42" : "#ff4864");
-        label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), white);
       } else {
-        const num = /^\d+$/.test(token) ? Number(token) : -1;
-        const fill = num === 0
-          ? (cellObj.fixed ? "#284472" : "#1f3258")
-          : num === 1
-            ? (cellObj.fixed ? "#49c9ea" : "#68dffa")
-            : num > 1 ? t.haze : t.rim + "44";
-        const fg = num === 1 ? ink : white;
-        if (cellObj.fixed && !cellObj.selected) {
-          box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+        const lookupToken = (id === "elevator-dispatch" && token.length > 1 && /^[A-Z]\d/.test(token)) ? "E" : token;
+        const sprite = (w >= 4 && h >= 4)
+          ? resolveCliSprite(gameType, lookupToken, { id, theme: t, preserveDigits })
+          : null;
+        if (sprite) {
+          if (cellObj.fixed && !cellObj.selected && w >= 6 && h >= 6) {
+            box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+          }
+          box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
+          drawPixelSprite(c, sprite, x - w / 2, y - h / 2, w, h, {
+            pad: Math.max(0.5, Math.min(2, cell * 0.08)),
+          });
+        } else if (token === "#" || token === "█") {
+          tintTile(scene, x, y, w, h);
+        } else if (token === "~") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, "#185789");
+          line(c, x - w * 0.3, y, x + w * 0.3, y, Math.max(1.5, cell * 0.1), "#77def7");
+        } else if (token === "@" || token === "H" || token === "P") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+          medallion(scene, 0, x, y, Math.max(5, cell * 0.42));
+        } else if (token === "C") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, "#7c2d3e");
+          label(c, "C", x, y + 0.5, Math.max(8, Math.round(cell * 0.5)), "#ff9b85");
+        } else if (token === "*" || token === "$" || token === "+" || token === "G") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+          if (token === "*") star(c, x, y, Math.max(4, cell * 0.38), gold);
+          else {
+            box(c, x - w * 0.36, y - h * 0.36, w * 0.72, h * 0.72, corner, token === "+" ? "#68ffcd" : gold);
+            label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), ink);
+          }
+        } else if (token === "!" || token === "X" || token === "F") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, token === "F" ? "#ff9d42" : "#ff4864");
+          label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), white);
+        } else {
+          const num = /^\d+$/.test(token) ? Number(token) : -1;
+          const fill = num === 0
+            ? (cellObj.fixed ? "#284472" : "#1f3258")
+            : num === 1
+              ? (cellObj.fixed ? "#49c9ea" : "#68dffa")
+              : num > 1 ? t.haze : t.rim + "44";
+          const fg = num === 1 ? ink : white;
+          if (cellObj.fixed && !cellObj.selected) {
+            box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+          }
+          box(c, x - w / 2, y - h / 2, w, h, corner, fill);
+          label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, Math.max(1, w - 2));
         }
-        box(c, x - w / 2, y - h / 2, w, h, corner, fill);
-        label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, Math.max(1, w - 2));
       }
     }
     if (waitNotes[r]) {
