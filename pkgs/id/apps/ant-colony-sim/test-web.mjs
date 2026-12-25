@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the last outcome; the body is the app state.
+const snapshotBody = (text) => text.split("\n#outcome ")[0];
 const file = new URL("./web/ant-colony-sim-web.wasm", import.meta.url);
 const bytes = await readFile(file);
 
@@ -84,7 +86,7 @@ for (const seed of [0, 1, 42]) {
     assert.equal(r.food_left + r.carrying + r.stored, SOURCES * PER);
     if (model.ticks === 300) {
       const snap = app.snapshot();
-      assert.equal(snap, `ant-colony v1 seed ${seed} tick 300`);
+      assert.equal(snapshotBody(snap), `ant-colony v3 seed ${seed} season 1 tick 300 wins 0 campaign 0 scents none`);
       const before = app.recordsRaw();
       app.reset(7n);
       app.restore(snap);

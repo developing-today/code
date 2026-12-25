@@ -7,7 +7,7 @@ import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const file = new URL("./web/pastebin-snippet-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const { createHash } = await import("node:crypto");
-const HELP = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example.";
+const HELP = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example. Or challenge for the arcade game.";
 const MORE = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>.";
 const LIVE_MAX = 20, DRAFT_MAX = 50, TTL_MAX = 10080, WAIT_MAX = 1000000;
 const VIEW = new Set(["get", "raw", "diff", "list", "draft"]);
@@ -160,7 +160,19 @@ const EXAMPLE = ["line fn main() {", 'line     println!("hello");', "line }", "p
 function example() { return EXAMPLE.reduce(update, init()); }
 const snapshot = m => m.log.join("\n");
 const KNOWN = new Set(["line", "paste", "get", "raw", "diff", "list", "wait", "clear", "draft"]);
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0 || !/^[01] /.test(status)) return m;
+  const message = status
+    .slice(2)
+    .split("\\\\")
+    .map((piece) => piece.split("\\n").join("\n"))
+    .join("\\");
+  return snapshot(m) === body ? { ...m, message, ok: status[0] === "1" } : m;
+}
+function restoreBody(text) {
   if (text === "") return init();
   let m = init();
   for (const l of text.split("\n")) {
@@ -223,7 +235,7 @@ for (let round = 0; round < 6; round++) {
     send(cmd, `round ${round} step ${step}`);
     if (step % 25 === 24) {
       const saved = app.snapshot();
-      assert.equal(saved, snapshot(ref), `round ${round} step ${step} snapshot`);
+      assert.equal(saved.split("\n#status ")[0], snapshot(ref), `round ${round} step ${step} snapshot`);
       app.update(1, "reset");
       app.restore(saved);
       ref = restore(saved);
