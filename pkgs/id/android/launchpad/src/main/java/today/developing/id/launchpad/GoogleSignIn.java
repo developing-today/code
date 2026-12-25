@@ -66,7 +66,6 @@ final class GoogleSignIn {
     static String formatFailureDialogMessage(String reason, String fallback) {
         String safeReason = normalizeFailureReason(reason, fallback);
         return safeReason + "\n\nYour device ID and saves are still here.";
-        return fallback != null ? fallback : "Google sign-in failed.";
     }
 
     boolean isPending() { return pending != null; }
