@@ -1,16 +1,17 @@
 # The Workers, as one platform
 
-This repository holds thirty-two Cloudflare Workers (registry counts
-verified 2026-12-22 at `b1c2bdd`). The registry records thirty in
+This repository holds thirty-three Cloudflare Workers (registry counts
+verified 2026-12-25 at `f6cf815`). The registry records thirty-one in
 service and two not deployed (`id-worker-poc` and `id-d1-journal-poc`).
-Twenty-six in-service entries use Actions release workflows (including
-`atlas-search` via `atlas-search-worker-deploy.yml` and `pkarr` via
-`pkarr-worker-auto-release.yml`); four in-service entries still use
+Twenty-seven in-service entries use Actions release workflows (including
+`atlas-search` via `atlas-search-worker-deploy.yml`, `pkarr` via
+`pkarr-worker-auto-release.yml`, and `bedside-and-away-backend` via
+`bedside-and-away-release.yml`); four in-service entries still use
 by-hand release paths (`agent-inbox`, `webhook-gateway`,
 `webhook-gateway-sink`, and `ledger-svc`). By-hand release paths do not
 automatically refresh `lastDeployedCommit` in the registry.
 
-[`workers.json`](workers.json) lists all thirty-two: where each lives,
+[`workers.json`](workers.json) lists all thirty-three: where each lives,
 what it does, whether it is in service, how it gets there, and what
 joining the platform means for it. The PM app's Platform screen (More,
 Platform) is drawn from that file, read from the repository by the
