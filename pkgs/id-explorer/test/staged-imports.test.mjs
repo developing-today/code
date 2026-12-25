@@ -32,7 +32,7 @@ function missing({ dir, generated }) {
       entry.isDirectory() ? walk(join(folder, entry.name)) : [join(folder, entry.name)]);
     for (const file of walk(join(dir, page)).filter(name => name.endsWith(".mjs"))) {
       const text = readFileSync(file, "utf8");
-      for (const [, spec] of text.matchAll(/^\s*(?:import|export)\b[^;'"]*?(?:\bfrom\s*)?["'](\.{1,2}\/[^"']+)["']/gm)) {
+      for (const [, spec] of text.matchAll(/^\s*(?:import|export)\b(?!\s*\()[^;'"()]*?(?:\bfrom\s*)?["'](\.{1,2}\/[^"'?]+)(?:\?[^"']*)?["']/gm)) {
         const target = relative(dir, resolve(dirname(file), spec));
         if (!PAGES.includes(target.split("/")[0]) && !target.startsWith("community/")) continue;
         if (!generated.has(target) && !existsSync(join(dir, target))) out.push(relative(dir, file) + " -> " + target);
