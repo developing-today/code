@@ -10,6 +10,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 - Each writer owns the events they create and grants others one level on their own calendar: `none`, `freebusy`, `details` or `edit`. A viewer sees, per owner, nothing, a busy block, or the event. Conflict reports in the command output and records expose event identifiers only to viewers with detail or edit access and to the owner. Only the owner and people with `edit` can move, rename or delete an owner's event. Grants are read from the merged log, so revoking `edit` also withdraws the edits made under it.
 - `freebusy` prints the viewer's projection as an RFC 5545 `VFREEBUSY`. Overlapping busy blocks are merged, so the output does not reveal how many events sit behind a block.
 - Pure and deterministic (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`). Snapshot and restore carry every replica's log.
+- Arcade challenge mode (`play`/`challenge`): six escalating multiple-choice rounds over grant levels, sync union, Lamport order, conflict heads, free/busy merging, and revocation, with score/streak, 3 lives, 3 tries per round, staged hints, one-step undo, and a win/lose grade. Challenge prompts are fixed hypotheticals that never name a live event, uid, or title, so a `freebusy`/`none` viewer's campaign leaks nothing the projection would not show. While the challenge is inactive, every legacy command, view, record, and snapshot is byte-identical to the pre-challenge app; the HUD, `[Play] [Hint] [Next] [Quit] [Help]` button row, and `challenge` records/snapshot key appear only during or after a campaign, and legacy snapshots restore with the challenge off.
 
 ## Manifest Contract (`app.toml`)
 
@@ -22,7 +23,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Build & Verification
 
-- Pure tests (`13` inline `expect` assertions in `core/App.roc`): `roc test core/main.roc`
+- Pure tests (`17` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, hint/undo/quit, privacy, and snapshot round-trips): `roc test core/main.roc`
 - Build targets:
   - `bash program/build.sh` → `program/cal-shared.wasm`
   - `bash web/build.sh` → `web/cal-shared-web.wasm`
@@ -45,4 +46,14 @@ All replicas live in one app instance, and `sync` stands in for the network. Tim
 - `range <YYYY-MM-DD> [days]`
 - `freebusy [viewer]`
 - `conflicts`
-- `quit`
+- `quit` (legacy `BYE cal-shared` while inactive; exits the challenge during/after a campaign)
+- `help` (legacy text while inactive; challenge commands listed during/after a campaign)
+
+## Challenge Mode
+
+Type `play` (or `challenge`) to start six deterministic rounds. Each round asks a multiple-choice question (options `1`-`4`): what a `freebusy` grant reveals, how many ops a two-way sync union holds, which op wins a Lamport-clock tie, what concurrent moves leave in a register, how overlapping busy blocks merge in a `VFREEBUSY`, and what revoking `edit` does to edits made under it. Prompts are fixed hypotheticals, so changing replicas, grants, or viewer mid-campaign never moves the answers, and legacy calendar commands keep working (still grant-filtered, log untouched by the campaign itself) during a campaign.
+
+- `answer <n>` or bare `1`-`4` answers; a right answer banks `50 + 50*round + 10*streak - 15*hints` points and advances to the harder next round, a wrong answer says whether the option was too low/high, costs 10 points and the streak, and uses one of 3 tries. Losing all 3 tries costs one of 3 lives and retries the round; losing the last life ends the campaign. `DANGER` warnings appear on the last try and/or last life.
+- `hint` gives up to 3 staged hints per round, each shaving 15 points off that round's award. `undo` takes back one answer/hint move, `score` shows the HUD, `next` (or `play`/`restart`) restarts after a win/loss (clearing all 6 rounds wins), and `quit` exits to the legacy surface.
+- Grades: `S` ≥1400, `A` ≥1100, `B` ≥800, `C` ≥500, otherwise `D` (a perfect no-hint run scores 1500).
+- During/after a campaign the semantic view and stdio output show the HUD (goal/score/round/lives/tries/streak), the question and options or win/lose banner, and the declared `[Play] [Hint] [Next] [Quit] [Help]` button row (also declared as view actions for default controls / text box / terminal); `records` gains a `challenge` object and snapshots gain a `challenge` key that round-trips the full campaign including undo state.
