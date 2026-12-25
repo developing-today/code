@@ -1183,12 +1183,12 @@ unblocks = "scale hardening design line"
 [[idea]]
 id = "IDEA-0082"
 title = "Shared world-terminal module for the SSH and iroh adapters"
-statement = "Local terminal capability detection is client-side scaffolding that the SSH and iroh adapters will share in later phases."
+statement = "SSH and iroh share client-side terminal detection seams. Scripted tests cover fragmented explicit and legacy Kitty replies and preserve adjacent keystrokes across both seams (#31180); this does not verify live SSH or iroh endpoints."
 area = "capabilities"
 kind = "todo"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/crates/id-worlds/src/world_terminal.rs:3"]
 depends_on = "SSH adapter (partly landed), iroh adapter"
 unblocks = "consistent terminal profiles across transports"
