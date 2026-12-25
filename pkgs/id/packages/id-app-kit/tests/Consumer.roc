@@ -496,8 +496,8 @@ expect Campaign.restore("posts 12 game 9", |base| { ..campaign_blank, note: base
 ## does not restore exactly keeps the app's own restore result.
 expect {
     plain = {
-        snapshot: |m| Num.to_str(m.n),
-        restore: |t| match Str.to_u64(t) {
+        snapshot: |m| U64.to_str(m.n),
+        restore: |t| match U64.from_str(t) {
             Ok(n) => { n, message: "Restored", ok: Bool.True }
             Err(_) => { n: 0, message: "Bad", ok: Bool.False }
         },
