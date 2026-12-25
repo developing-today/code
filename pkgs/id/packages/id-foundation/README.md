@@ -64,13 +64,15 @@ expect Duration.format(3661) == "1:01:01"
   `TooManyArguments`, `EmptyCommand`). Sanitize platform input before calling.
   `lines`, `non_empty_lines`, `line_count`, and `non_empty_line_count` handle
   and count CR, LF, and CRLF lines; `is_blank` and `first_word` (`Empty`)
-  inspect whitespace-delimited text; `join_words`, `format_command`,
-  `arg_count`, and `has_arg` format or inspect tokenized commands.
+  inspect whitespace-delimited text alongside `word_count`, `last_word`
+  (`Empty`), and `normalize_whitespace`; `join_words`, `format_command`,
+  `arg_count`, `has_arg`, and `with_arg` format, inspect, or extend tokenized commands.
 - **Summary** collects unsigned samples into a nonempty `Stats` (`count`,
   `total`, `low`, `high`). Use `collect` for a `List(U64)` (`Empty` / `Overflow`),
   `one`, `push`, and `combine` for incremental or partitioned input, `mean`
-  for rounded averages, and `span`, `midpoint`, `is_uniform`, and `contains`
-  for range queries. Count and sum overflow return errors.
+  for rounded averages, `mean_floor` (`ZeroDenominator`) for floor integer
+  averages, and `span`, `midpoint`, `is_single`, `is_uniform`, `contains`,
+  and `overlaps` for range queries. Count and sum overflow return errors.
 
 Run `roc test tests/package.roc` from this directory for the external consumer.
 
