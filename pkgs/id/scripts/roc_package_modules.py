@@ -29,7 +29,9 @@ def first_code(text):
 
 def orphans(root):
     found = []
-    for manifest in sorted(root.glob("packages/*/package.roc")) + sorted(root.glob("examples/*/package.roc")):
+    for manifest in sorted(root.glob("packages/*/package.roc")) + sorted(
+        root.glob("examples/*/package.roc")
+    ):
         match = HEADER.search(manifest.read_text(encoding="utf-8"))
         if not match:
             continue
@@ -39,7 +41,9 @@ def orphans(root):
         for path in sorted(directory.glob("*.roc")):
             text = path.read_text(encoding="utf-8")
             imported.update(IMPORT.findall(text))
-            if path.name in ("package.roc", "main.roc") or NOT_A_MODULE.match(first_code(text)):
+            if path.name in ("package.roc", "main.roc") or NOT_A_MODULE.match(
+                first_code(text)
+            ):
                 continue
             modules[path.stem] = path
         for name, path in modules.items():
@@ -49,18 +53,28 @@ def orphans(root):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
+    )
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("files", nargs="*", help="only report these module files (paths relative to the root or to pkgs/id's parent)")
+    parser.add_argument(
+        "files",
+        nargs="*",
+        help="only report these module files (paths relative to the root or to pkgs/id's parent)",
+    )
     args = parser.parse_args(argv)
     found = orphans(args.root)
     if args.files:
         wanted = {name.removeprefix("pkgs/id/") for name in args.files}
         found = [rel for rel in found if rel in wanted]
     for rel in found:
-        print(f"{rel}: not exported by its package.roc and not imported by a sibling, so nothing compiles it")
+        print(
+            f"{rel}: not exported by its package.roc and not imported by a sibling, so nothing compiles it"
+        )
     if found:
-        print(f"{len(found)} uncompiled package module(s); export each one or import it from a sibling")
+        print(
+            f"{len(found)} uncompiled package module(s); export each one or import it from a sibling"
+        )
         return 1
     print("every shared package module is exported or imported by a sibling")
     return 0
