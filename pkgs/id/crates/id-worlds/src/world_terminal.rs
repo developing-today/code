@@ -2031,6 +2031,37 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_kitty_feature_reply_matches_across_terminal_transports() {
+        for (reply, expected) in [
+            (b"\x1b_Gi=45,e=T,U=1;OK\x1b\\".as_slice(), true),
+            (b"\x1b_Gi=45;OK\x1b\\".as_slice(), false),
+        ] {
+            let prefix = [KITTY_GRAPHICS_REPLY, b"x"].concat();
+            let (first, last) = reply.split_at(reply.len() - 1);
+            let suffix = [last, b"y"].concat();
+            let mut io = TranscriptIo::new(
+                Duration::from_millis(5),
+                [prefix.as_slice(), first, suffix.as_slice()],
+            );
+            let iroh = TerminalNegotiator::probe(&mut io).expect("scripted I/O succeeds");
+
+            let mut demux = ProbeDemux::new();
+            let mut replay = demux.push(&prefix);
+            replay.extend(demux.push(first));
+            replay.extend(demux.push(&suffix));
+            replay.extend(demux.expire());
+            let ssh = demux.outcome();
+
+            assert_eq!(iroh.profile, ssh.profile);
+            assert_eq!(iroh.profile.kitty_unicode_placeholders, expected);
+            assert!(!iroh.conflicted);
+            assert!(!ssh.conflicted);
+            assert_eq!(iroh.replay, b"xy");
+            assert_eq!(replay, b"xy");
+        }
+    }
+
+    #[test]
     fn demux_streams_plain_input_and_holds_only_a_possible_reply_prefix() {
         let mut demux = ProbeDemux::new();
 
