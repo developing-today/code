@@ -45,4 +45,4 @@ sprite-studio 1179648 # measured 1018008 bytes, 2026-12-23
 star-sector-bbs 3342336 # measured 3022031 bytes, 2026-12-24
 street-brawler 1048576 # measured 925067 bytes, 2026-12-23
 timers 524288 # measured 449367 bytes, 2026-12-23
-vaultbreak 655360 # measured 586634 bytes, 2026-12-23
+vaultbreak 851968 # measured 735511 bytes, 2026-12-25
