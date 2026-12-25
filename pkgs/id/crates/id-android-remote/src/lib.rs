@@ -13,6 +13,8 @@
 //!   (`#29663`).
 //! - [`form`]: answering presented forms from the Android shell
 //!   (`#29878`).
+//! - [`chat`]: world chatroom panel frames and recent chat log for the
+//!   Android shell (`#30232`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
