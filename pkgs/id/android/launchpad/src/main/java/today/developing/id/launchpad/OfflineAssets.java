@@ -86,33 +86,4 @@ final class OfflineAssets {
         if (path.endsWith(".json")) return "application/json";
         return "application/octet-stream";
     }
-
-    /** Maximum decimal seed supported by the offline page URL grammar (16 digits). */
-    static final long MAX_SEED = 9_999_999_999_999_999L;
-
-    /** Builds a validated offline player URL with a deterministic seed parameter. */
-    static String pageWithSeed(String id, long seed) {
-        if (!isValidId(id)) throw new IllegalArgumentException("Invalid offline app ID");
-        if (seed < 0 || seed > MAX_SEED) throw new IllegalArgumentException("Seed out of range");
-        return page(id) + "&seed=" + seed;
-    }
-
-    /** Returns the APK asset path for an offline Roc/Wasm app module. */
-    static String modulePath(String id) {
-        if (!isValidId(id)) throw new IllegalArgumentException("Invalid offline app ID");
-        return PATH + "apps/" + id + "-web.wasm";
-    }
-
-    /** True when a URL matches one of the bundled offline community module assets. */
-    static boolean isCommunityAssetUrl(String url) {
-        return url != null && COMMUNITY.containsKey(url);
-    }
-
-    static int communityAssetCount() {
-        return COMMUNITY.size();
-    }
-
-    static int staticFileCount() {
-        return STATIC_FILES.size();
-    }
 }

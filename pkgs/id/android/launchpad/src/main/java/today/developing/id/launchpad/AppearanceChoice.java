@@ -120,79 +120,8 @@ final class AppearanceChoice {
         return equals(DEFAULT);
     }
 
-    /** Decodes {@code raw} or returns {@link #DEFAULT} when missing or invalid. */
-    static AppearanceChoice decodeOrDefault(String raw) {
-        AppearanceChoice decoded = decode(raw);
-        return decoded != null ? decoded : DEFAULT;
-    }
-
-    /** Returns true when the resolved palette for {@code dark} is a light theme. */
-    boolean isLight(boolean dark) {
-        Palette p = palette(dark);
-        return p != null && p.light;
-    }
-
-    /** Returns true when the resolved palette for {@code dark} uses terminal styling. */
-    boolean isTerminal(boolean dark) {
-        Palette p = palette(dark);
-        return p != null && p.terminal;
-    }
-
-    /** Returns true when any font face or size/scale differs from {@link #DEFAULT}. */
-    boolean hasCustomTypography() {
-        return !DEFAULT.body.equals(body)
-                || !DEFAULT.title.equals(title)
-                || !DEFAULT.code.equals(code)
-                || size != DEFAULT.size
-                || titleScale != DEFAULT.titleScale
-                || codeScale != DEFAULT.codeScale;
-    }
-
     Palette palette(boolean dark) {
         return PALETTES.get(resolvedTheme(dark));
-    }
-
-    /** Returns true when the resolved palette for {@code dark} is a light theme. */
-    boolean isLightTheme(boolean dark) {
-        Palette resolved = palette(dark);
-        return resolved != null && resolved.light;
-    }
-
-    /** Returns true when the resolved palette for {@code dark} uses terminal typography. */
-    boolean isTerminalTheme(boolean dark) {
-        Palette resolved = palette(dark);
-        return resolved != null && resolved.terminal;
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    /** Return a copy with {@code nextTheme} if valid, or {@code this} if invalid/unchanged. */
-    AppearanceChoice withTheme(String nextTheme) {
-        if (!isValidTheme(nextTheme) || nextTheme.equals(theme)) return this;
-        return new AppearanceChoice(nextTheme, body, title, code, size, titleScale, codeScale);
-    }
-
-    /** Return a copy with base font size clamped to [{@link #MIN_SIZE}, {@link #MAX_SIZE}]. */
-    AppearanceChoice withSize(int nextSize) {
-        int clamped = clamp(nextSize, MIN_SIZE, MAX_SIZE);
-        if (clamped == size) return this;
-        return new AppearanceChoice(theme, body, title, code, clamped, titleScale, codeScale);
-    }
-
-    /** Return a copy with title scale clamped to [{@link #MIN_TITLE_SCALE}, {@link #MAX_TITLE_SCALE}]. */
-    AppearanceChoice withTitleScale(int nextScale) {
-        int clamped = clamp(nextScale, MIN_TITLE_SCALE, MAX_TITLE_SCALE);
-        if (clamped == titleScale) return this;
-        return new AppearanceChoice(theme, body, title, code, size, clamped, codeScale);
-    }
-
-    /** Return a copy with code scale clamped to [{@link #MIN_CODE_SCALE}, {@link #MAX_CODE_SCALE}]. */
-    AppearanceChoice withCodeScale(int nextScale) {
-        int clamped = clamp(nextScale, MIN_CODE_SCALE, MAX_CODE_SCALE);
-        if (clamped == codeScale) return this;
-        return new AppearanceChoice(theme, body, title, code, size, titleScale, clamped);
     }
 
     enum Role { BODY, TITLE, CODE }
@@ -205,15 +134,10 @@ final class AppearanceChoice {
         return role == Role.TITLE ? palette.title : palette.body;
     }
 
-    int scalePercent(Role role) {
-        if (role == Role.TITLE) return titleScale;
-        if (role == Role.CODE) return codeScale;
-        return 100;
-    }
-
     float scaleSp(float original, Role role) {
         if (!Float.isFinite(original) || original <= 0f) return 0f;
-        return original * (size / 16f) * (scalePercent(role) / 100f);
+        int percent = role == Role.TITLE ? titleScale : role == Role.CODE ? codeScale : 100;
+        return original * (size / 16f) * (percent / 100f);
     }
 
     private static String face(JSONObject data, String key) throws JSONException {
@@ -250,31 +174,6 @@ final class AppearanceChoice {
         } catch (JSONException invalid) {
             return null;
         }
-    }
-
-    /** Decode raw storage JSON, falling back to {@link #DEFAULT} when missing or invalid. */
-    static AppearanceChoice decodeOrDefault(String raw) {
-        AppearanceChoice decoded = decode(raw);
-        return decoded != null ? decoded : DEFAULT;
-    }
-
-    /** Return a copy with {@code nextTheme} if valid, or {@code this} when invalid or unchanged. */
-    AppearanceChoice withTheme(String nextTheme) {
-        if (!isValidTheme(nextTheme) || nextTheme.equals(theme)) return this;
-        return new AppearanceChoice(nextTheme, body, title, code, size, titleScale, codeScale);
-    }
-
-    /** Return a copy with {@code nextSize} clamped to [{@link #MIN_SIZE}, {@link #MAX_SIZE}]. */
-    AppearanceChoice withSize(int nextSize) {
-        int clamped = Math.max(MIN_SIZE, Math.min(MAX_SIZE, nextSize));
-        if (clamped == size) return this;
-        return new AppearanceChoice(theme, body, title, code, clamped, titleScale, codeScale);
-    }
-
-    /** Report whether the resolved palette for the current system mode is a light theme. */
-    boolean isLight(boolean dark) {
-        Palette resolved = palette(dark);
-        return resolved != null && resolved.light;
     }
 
     /** Rebuild from validated values. Never forward raw WebView input, even for local playback. */

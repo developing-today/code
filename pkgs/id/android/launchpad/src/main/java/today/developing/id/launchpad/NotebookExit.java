@@ -12,8 +12,6 @@ final class NotebookExit {
 
     boolean isChecking() { return checking; }
 
-    boolean isIdle() { return !checking; }
-
     long generation() { return generation; }
 
     long begin() {
@@ -25,26 +23,14 @@ final class NotebookExit {
         return checking && token > 0 && token == generation;
     }
 
-    boolean isStaleToken(long token) {
-        return !isCurrentToken(token);
-    }
-
     static boolean isCleanValue(String value) {
         return "true".equals(value);
-    }
-
-    static boolean isExplicitDirtyValue(String value) {
-        return "false".equals(value);
-    }
-
-    static Decision classifyValue(String value) {
-        return isCleanValue(value) ? Decision.LEAVE : Decision.CONFIRM;
     }
 
     Decision result(long token, String value) {
         if (!isCurrentToken(token)) return Decision.IGNORE;
         checking = false;
-        return classifyValue(value);
+        return isCleanValue(value) ? Decision.LEAVE : Decision.CONFIRM;
     }
 
     Decision timeout(long token) {

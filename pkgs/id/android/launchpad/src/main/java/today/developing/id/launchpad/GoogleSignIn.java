@@ -66,7 +66,6 @@ final class GoogleSignIn {
     static String formatFailureDialogMessage(String reason, String fallback) {
         String safeReason = normalizeFailureReason(reason, fallback);
         return safeReason + "\n\nYour device ID and saves are still here.";
-        return fallback != null ? fallback : "Google sign-in failed.";
     }
 
     boolean isPending() { return pending != null; }
@@ -223,13 +222,11 @@ final class GoogleSignIn {
     private void failed(CancellationSignal signal, String reason) {
         if (closed || activity == null) return;
         String dialogMessage = formatFailureDialogMessage(reason, "Google sign-in couldn’t be completed.");
-        String safeReason = normalizeFailureReason(reason, "Google sign-in couldn’t be completed.");
         activity.runOnUiThread(() -> {
             if (!active(signal)) return;
             cancel();
             new AlertDialog.Builder(activity).setTitle("Google sign-in")
                     .setMessage(dialogMessage)
-                    .setMessage(safeReason + "\n\nYour device ID and saves are still here.")
                     .setPositiveButton("Use browser", (d, w) -> {
                         if (browser != null) browser.run();
                     })

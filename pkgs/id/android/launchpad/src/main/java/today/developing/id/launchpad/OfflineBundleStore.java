@@ -40,36 +40,14 @@ final class OfflineBundleStore {
         final long usableBytes;
 
         Inventory(Map<String, Long> appBytes, long usableBytes) {
-            Map<String, Long> copy = new TreeMap<String, Long>();
+            this.appBytes = Collections.unmodifiableMap(new TreeMap<String, Long>(appBytes));
             long total = 0;
-            if (appBytes != null) {
-                for (Map.Entry<String, Long> entry : appBytes.entrySet()) {
-                    Long value = entry.getValue();
-                    if (entry.getKey() != null && value != null && value >= 0L) {
-                        copy.put(entry.getKey(), value);
-                        total += value;
-                    }
-                }
-            }
-            this.appBytes = Collections.unmodifiableMap(copy);
+            for (long bytes : appBytes.values()) total += bytes;
             this.totalBytes = total;
-            this.usableBytes = Math.max(0L, usableBytes);
+            this.usableBytes = usableBytes;
         }
 
         boolean isEmpty() { return appBytes.isEmpty(); }
-
-        int count() { return appBytes.size(); }
-
-        boolean contains(String id) { return id != null && appBytes.containsKey(id); }
-
-        long sizeOf(String id) {
-            Long value = id == null ? null : appBytes.get(id);
-            return value == null ? 0L : value;
-        }
-
-        boolean hasSufficientSpace(long requiredBytes) {
-            return requiredBytes <= 0L || usableBytes >= requiredBytes;
-        }
     }
 
     private final File directory;
@@ -82,32 +60,14 @@ final class OfflineBundleStore {
         return id != null && id.matches("[a-z0-9][a-z0-9-]{0,79}");
     }
 
-    static String moduleFileName(String id) {
-        if (!validId(id)) throw new IllegalArgumentException("Invalid offline module ID");
-        return id + "-web.wasm";
-    }
-
-    static boolean hasWasmHeader(byte[] bytes) {
-        if (bytes == null || bytes.length < WASM_V1.length) return false;
-        for (int i = 0; i < WASM_V1.length; i++) {
-            if (bytes[i] != WASM_V1[i]) return false;
-        }
-        return true;
-    }
-
-    static String extractModuleIdFromAssetPath(String path) {
-        String prefix = OfflineAssets.PATH + "apps/";
-        if (path == null || !path.startsWith(prefix) || !path.endsWith("-web.wasm")) return null;
-        String id = path.substring(prefix.length(), path.length() - "-web.wasm".length());
-        return validId(id) ? id : null;
-    }
-
     static URL downloadUrl(String id) throws IOException {
-        return new URL(Catalog.ORIGIN + "/" + OfflineAssets.PATH + "apps/" + moduleFileName(id));
+        if (!validId(id)) throw new IllegalArgumentException("Invalid offline module ID");
+        return new URL(Catalog.ORIGIN + "/" + OfflineAssets.PATH + "apps/" + id + "-web.wasm");
     }
 
     private File module(String id) {
-        return new File(directory, moduleFileName(id));
+        if (!validId(id)) throw new IllegalArgumentException("Invalid offline module ID");
+        return new File(directory, id + "-web.wasm");
     }
 
     private File manifestFile() {
@@ -201,8 +161,10 @@ final class OfflineBundleStore {
     }
 
     synchronized InputStream openAssetPath(String path) throws IOException {
-        String id = extractModuleIdFromAssetPath(path);
-        return id == null ? null : open(id);
+        String prefix = OfflineAssets.PATH + "apps/";
+        if (path == null || !path.startsWith(prefix) || !path.endsWith("-web.wasm")) return null;
+        String id = path.substring(prefix.length(), path.length() - "-web.wasm".length());
+        return open(id);
     }
 
     synchronized void install(String id, InputStream source) throws IOException {
@@ -353,19 +315,5 @@ final class OfflineBundleStore {
         }
         File volume = directory.exists() ? directory : directory.getParentFile();
         return new Inventory(bytes, volume == null ? 0L : volume.getUsableSpace());
-    }
-
-    synchronized int cleanupStaleTempFiles() {
-        File[] files = directory.listFiles();
-        if (files == null) return 0;
-        int removed = 0;
-        for (File file : files) {
-            if (!file.isFile()) continue;
-            String name = file.getName();
-            if ((name.endsWith(".wasm.part") || name.endsWith(".tsv.part")) && file.delete()) {
-                removed++;
-            }
-        }
-        return removed;
     }
 }
