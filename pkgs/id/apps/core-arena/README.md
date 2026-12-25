@@ -108,6 +108,16 @@ roc test game/main.roc
 bash web/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
+## Manifest contract (`app.toml`)
+- **ID / Version**: `core-arena` (`0.1.0`) — *Core Arena*
+- **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
+- **Web interface**: `mode = "adapter"`, `route = "/core-arena"`, `wasm_bundle = "web/core-arena-web.wasm"`
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- **Surface & mode**: `default_surface = "text"`, `line_mode = true`
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns empty subscriptions and requests; graph overlay/record labels are serialized purely in `records`)
+## Build and test
+From `pkgs/id/apps/core-arena` inside `nix develop ./pkgs/id`:
+Note: `program/main.roc` and `stdio/main.roc` are present, while only `web/build.sh` is currently checked in (`program/build.sh` and `stdio/build.sh` are not yet present).
 
 ## Engine Limits, Wants & Manifest
 

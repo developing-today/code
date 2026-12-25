@@ -247,4 +247,39 @@ done
 > quit
 ```
 
+| Flag                                                          | `find` / `search`             | `show` / `view`            | `peek`           |
+| ------------------------------------------------------------- | ----------------------------- | -------------------------- | ---------------- |
+| `--name`                                                      | yes                           | yes                        | yes              |
+| `--all` (`--out` / `--export` / `--save` / `--full` in `parse_find_args`) | yes               | yes                        | yes (`--all` only) |
+| `--first [N]`                                                 | yes                           | yes                        | yes              |
+| `--last [N]`                                                  | yes                           | yes                        | yes              |
+| `--count`                                                     | yes                           | parsed, ignored            | —                |
+| `--exclude <PAT>`                                             | yes                           | yes                        | yes              |
+| `--dir <DIR>`                                                 | yes (`find` output directory) | parsed, ignored            | —                |
+| `--format <tag\|group\|union>` / `--tag` / `--group` / `--union` | yes                        | parsed/validated, ignored  | —                |
+| `--file`                                                      | yes                           | parsed, ignored            | —                |
+| `>FILE` redirect token                                        | yes                           | yes                        | yes              |
+| `-o <FILE>` / `--output <FILE>`                               | yes                           | yes                        | yes              |
+| `--lines <N>` / `-n <N>`                                      | —                             | —                          | yes; default `5` |
+| `--head-only` (`--head`) / `--tail-only` (`--tail`)           | —                             | —                          | yes              |
+| `--chars` / `--words`                                         | —                             | —                          | yes              |
+| `--quiet` / `-q`                                              | —                             | —                          | yes              |
+`find`, `search`, and `show`/`view` share one hand parser (`parse_find_args` in `runner.rs`, though `show`/`view` only acts on `--name`, `--all` aliases, `--first`, `--last`, `--exclude`, `-o`/`--output`, and `>FILE`, while still validating `--format`); `peek` has its own hand parser (`parse_peek_args`).
+| Flag                                                    | `find` / `search`                                      | `show` / `view`                                        | `peek`           |
+| ------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ | ---------------- |
+| `--name`                                                | yes                                                    | yes                                                    | yes              |
+| `--all` (`--out`, `--export`, `--save`, `--full`)       | yes (all five spellings)                               | yes (all five spellings)                               | yes (`--all`)    |
+| `--first [N]`                                           | yes                                                    | yes                                                    | yes              |
+| `--last [N]`                                            | yes                                                    | yes                                                    | yes              |
+| `--count`                                               | yes                                                    | parsed, ignored                                        | —                |
+| `--exclude <PAT>`                                       | yes                                                    | yes                                                    | yes              |
+| `--dir <DIR>`                                           | yes (`find` output directory; parsed/ignored on `search`) | parsed, ignored                                     | —                |
+| `--format <tag\|group\|union>` / `--tag` / `--group` / `--union` | yes                                           | validated, ignored                                     | —                |
+| `--file`                                                | yes                                                    | parsed, ignored                                        | —                |
+| `>FILE` redirect token                                  | yes                                                    | yes                                                    | yes              |
+| `-o <FILE>` / `--output <FILE>`                         | yes                                                    | yes                                                    | yes              |
+| `--lines <N>` / `-n <N>`                                | —                                                      | —                                                      | yes; default `5` |
+| `--head-only` / `--head`, `--tail-only` / `--tail`      | —                                                      | —                                                      | yes              |
+| `--chars` / `--words`                                   | —                                                      | —                                                      | yes              |
+| `--quiet` / `-q`                                        | —                                                      | —                                                      | yes              |
 In a local-serve (`Remote`) session, the delete line could instead be aimed at another node as `delete @NODE_ID slogan-copy.txt`; in the `Local` session shown, that spelling would be reported as unsupported for remote targeting.
