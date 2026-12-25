@@ -46,17 +46,17 @@ describe("production enablement fail-closed authority and edge cases", () => {
 
     assert.throws(
       () => createProductionEnablement({ jurisdiction: "us" }, ["signup"]),
-      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.reason === "unvalidated_plan",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "unvalidated_plan",
     );
 
     assert.throws(
       () => createProductionEnablement(plan, []),
-      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.reason === "no_enablement_mode",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "no_enablement_mode",
     );
 
     assert.throws(
       () => createProductionEnablement(plan, ["signup", "canary"]),
-      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.reason === "unknown_enablement_mode",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "unknown_enablement_mode",
     );
   });
 
@@ -95,7 +95,7 @@ describe("production enablement fail-closed authority and edge cases", () => {
 
     assert.throws(
       () => requireProductionEnablement(forged, "signup"),
-      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.reason === "production_disabled",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "production_disabled",
     );
   });
 
@@ -106,11 +106,11 @@ describe("production enablement fail-closed authority and edge cases", () => {
     assert.equal(requireProductionEnablement(signupOnly, "signup"), signupOnly);
     assert.throws(
       () => requireProductionEnablement(signupOnly, "migration"),
-      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.reason === "mode_not_enabled",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "mode_not_enabled",
     );
     assert.throws(
       () => requireAllProductionModes(signupOnly, ["signup", "migration"]),
-      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.reason === "mode_not_enabled",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "mode_not_enabled",
     );
 
     assert.deepEqual(evaluateProductionMode(signupOnly, "signup"), {

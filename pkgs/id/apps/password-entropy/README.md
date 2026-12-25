@@ -10,9 +10,10 @@ Inputs are single-line and limited to 200 UTF-8 bytes (multiline input is reject
 - `estimate <length> <classes...>` sizes a password of `1` to `200` characters drawn from the named classes (`lower`/`lowercase`, `upper`/`uppercase`, `digits`/`digit`, `symbols`/`symbol`, `space`, or `all`, where `all` means lower, upper, digits, and symbols = 94 symbols, excluding space).
 - `phrase [3-12]` draws `3` to `12` words (default `5` when omitted) from a deterministic 64-bit xorshift generator (seed `0` uses internal state `88172645463325252`). `seed <n>` restarts the generator from a non-negative integer of 1 to 16 digits (`0` to `9999999999999999`), so anyone with the seed can draw the same words. Roll real dice for a passphrase nobody can reproduce: `dice 16655` looks up the word for five dice (`1`–`6`).
 - `rate <n>` adds a custom guess rate (`1` to `1,000,000,000,000,000` guesses per second) to the two baseline rates the app always shows: `1,000` guesses a second (online) and `10,000,000,000` guesses a second (offline).
-- `example` loads `estimate 12 all`, `reset` clears the current view while keeping the current `seed`, and `help` prints command usage.
+- `example` loads `estimate 12 all`, `stronger` levels up the current result (+4 characters, +1 passphrase word, dice to a 5-word passphrase, blank to 16 all-class characters), and `help` prints command usage. Commands are case-insensitive, with aliases `play`/`start` (challenge), `continue` (next), `clue` (hint), `passphrase`, `up`/`level` (stronger), `est` (estimate) and `restart`/`clear` (reset). Extra words are refused with a reason and change nothing — `reset now` does not wipe anything — and unknown commands are named, not silently ignored.
+- `reset` clears the current result and any live round, but keeps the setup: seed, custom rate, generator position, score, best and round all survive, so the next passphrase continues the sequence instead of replaying an identical one. Forfeiting a live round costs the same penalty as losing it.
 
-`snapshot` emits newline-separated commands starting with `seed <n>`, followed by any custom `rate <n>`, each `phrase <k>` drawn since seeding, and the active `estimate` or `dice` state (never a raw password). `restore` replays valid snapshots beginning with `seed ` (accepting `rate`, `phrase`, `estimate`, and `dice` lines) and falls back to `init(0)` otherwise.
+`snapshot` emits newline-separated commands starting with `seed <n>`, followed by any custom `rate <n>`, each `phrase <k>` drawn since seeding, and the active `estimate` or `dice` state (never a raw password). Legacy tool-mode snapshots are byte-identical to before and restore exactly as before, with no score invented. Two additive lines exist: `clear` when a reset kept the generator history but cleared the result, and a trailing checksummed `game <score> <best> <round> <phase> <moves> <check>` line once a challenge has been played; a hand-edited game line fails its checksum and the whole snapshot falls back to `init(0)`, as does any other invalid snapshot.
 
 Entropy assumes every character or word was picked at random, so a password a person makes up is usually much weaker than its figure. Times are for trying every guess, in Julian years of 365.25 days. The app computes in whole numbers with 30 fractional bits, so every host gives the same figures.
 
@@ -38,10 +39,28 @@ bash stdio/build.sh
 node test-web.mjs
 ```
 
-## Arcade pass (2026-12-24, lane TE)
+## Arcade pass (2026-12-24, lanes TE + WN/FJ)
 
-Every result now carries a grade verdict against an 80-bit goal
-(DANGER weak / fair / strong / excellent), `stronger` levels up the
-current result (+4 characters, +1 passphrase word, dice -> 5-word
-passphrase, blank -> 16 all-class characters), and the view declares
-`[Example] [Phrase] [Stronger] [Help] [Reset]` buttons.
+Every tool result carries a grade verdict against an 80-bit goal
+(DANGER weak / fair / strong / excellent), and the view declares a
+state-valid `Buttons: [...]` row whose lowercase labels are exactly the
+commands they send — the same commands the text box and terminal accept,
+case-insensitively, with the aliases listed above. The stdio view shows
+the same verdict and buttons.
+
+`challenge` starts a scored round: land a result inside a bit window
+before the move budget runs out. The window climbs 15 bits a round,
+narrows as rounds rise, and the budget shrinks, so later rounds are not
+the first replayed. `estimate`, `check`, `phrase`, `dice`, `example` and
+`stronger` each spend a move; invalid input spends nothing and says why.
+Exact entropy and crack times are hidden during a live round (only
+below/above the window is shown) and revealed when the round ends, so
+overshooting the window is a wasted move rather than a free win. Winning
+scores for the round, moves to spare and closeness to the top of the
+window, and advances to the next round; losing costs points (floored at
+zero) and `next` retries the same round — neither ending is a dead end,
+and result commands are refused until `next` or `reset`. `hint` costs
+15 points and is refused when the score cannot pay it, so it is never
+free and there is no undo to refund it. `seed` is locked during a round
+so a passphrase cannot be rerolled, and reset keeps score, round and
+generator position, so neither reset nor reseeding can farm a round.

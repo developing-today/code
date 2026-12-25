@@ -15,9 +15,7 @@ use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 use id_sync::dht::DhtPolicy;
-use id_sync::world_dht::{
-    AnnounceSink, Network, RegisterRefusal, WorldAnnouncer, world_infohash,
-};
+use id_sync::world_dht::{AnnounceSink, Network, RegisterRefusal, WorldAnnouncer, world_infohash};
 use n0_mainline::Id;
 use proptest::prelude::*;
 
