@@ -17,6 +17,7 @@
  */
 
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
@@ -934,6 +935,9 @@ function frameBytesFromAdapter(frame) {
   if (ArrayBuffer.isView(frame)) {
     return new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength);
   }
+  if (frame && frame.rgba && ArrayBuffer.isView(frame.rgba)) {
+    return new Uint8Array(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength);
+  }
   if (frame && frame.data && ArrayBuffer.isView(frame.data)) {
     return new Uint8Array(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength);
   }
@@ -949,6 +953,118 @@ function serializeSnapshot(blob) {
   return Buffer.from(JSON.stringify(blob ?? null), "utf8");
 }
 
+function unwrapSnapshotResult(snap, systemId, phase) {
+  if (snap && typeof snap === "object" && snap.ok === false) {
+    throw new Error(
+      `adapter ${systemId} ${phase} snapshot failed: ${snap.code || "snapshot_failed"} ${snap.reason || ""}`,
+    );
+  }
+  if (snap && typeof snap === "object" && !ArrayBuffer.isView(snap) && "envelope" in snap) {
+    return snap.envelope;
+  }
+  return snap;
+}
+
+function resolveRepoFixtureAndCore(absAdapterPath, systemId) {
+  const adapterDir = path.dirname(absAdapterPath);
+  if (path.basename(adapterDir) !== "adapters") {
+    return null;
+  }
+  const fixturesRoot = path.resolve(adapterDir, "..", "fixtures");
+  const dirName = systemId === "gbc" ? "gb" : systemId;
+  const dir = path.join(fixturesRoot, dirName);
+  const manifestPath = path.join(dir, "manifest.json");
+  if (!fs.existsSync(manifestPath)) {
+    return null;
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(manifest)) {
+    return null;
+  }
+
+  const positiveEntries = manifest.filter(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      entry.quirks?.negativeFixture !== true &&
+      entry.systemId === systemId &&
+      typeof entry.sha256 === "string" &&
+      /^[0-9a-f]{64}$/i.test(entry.sha256),
+  );
+  if (positiveEntries.length === 0) {
+    return null;
+  }
+
+  const fileHashMap = new Map();
+  for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!dirent.isFile()) continue;
+    if (
+      dirent.name === "manifest.json" ||
+      dirent.name.endsWith(".mjs") ||
+      dirent.name.endsWith(".md") ||
+      dirent.name.endsWith(".json")
+    ) {
+      continue;
+    }
+    const fullPath = path.join(dir, dirent.name);
+    const bytes = new Uint8Array(fs.readFileSync(fullPath));
+    const digest = crypto.createHash("sha256").update(bytes).digest("hex");
+    if (!fileHashMap.has(digest)) {
+      fileHashMap.set(digest, bytes);
+    }
+  }
+
+  let matchedBytes = null;
+  let matchedEntry = null;
+  for (const entry of positiveEntries) {
+    const candidate = fileHashMap.get(entry.sha256.toLowerCase());
+    if (candidate) {
+      matchedBytes = candidate;
+      matchedEntry = entry;
+      break;
+    }
+  }
+  if (!matchedBytes || !matchedEntry) {
+    return null;
+  }
+
+  let coreFactoryOptions = null;
+  if (systemId === "nes") {
+    const corePath = path.join(dir, "core", "nes_core.wasm");
+    if (fs.existsSync(corePath)) {
+      coreFactoryOptions = { wasmBytes: new Uint8Array(fs.readFileSync(corePath)) };
+    }
+  } else if (systemId === "gb" || systemId === "gbc") {
+    const corePath = path.join(dir, "core", "gb_core.wasm");
+    if (fs.existsSync(corePath)) {
+      coreFactoryOptions =
+        systemId === "gbc"
+          ? { systemId: "gbc", coreWasm: new Uint8Array(fs.readFileSync(corePath)) }
+          : { coreWasm: new Uint8Array(fs.readFileSync(corePath)) };
+    }
+  } else if (systemId === "gba") {
+    const corePath = path.join(dir, "core", "gba_core.wasm");
+    if (fs.existsSync(corePath)) {
+      coreFactoryOptions = { coreWasmBytes: new Uint8Array(fs.readFileSync(corePath)) };
+    }
+  }
+
+  return {
+    fixtureBytes: matchedBytes,
+    cartId:
+      typeof matchedEntry.cartridgeId === "string" && matchedEntry.cartridgeId
+        ? matchedEntry.cartridgeId
+        : `${systemId}/fixture`,
+    coreFactoryOptions,
+  };
+}
+
 export async function loadAdapterWorkload(adapterPath) {
   const absPath = path.resolve(adapterPath);
   const mod = await import(pathToFileURL(absPath).href);
@@ -956,7 +1072,12 @@ export async function loadAdapterWorkload(adapterPath) {
   if (typeof factory !== "function") {
     throw new Error(`adapter module ${adapterPath} does not export createAdapter(options)`);
   }
-  const probe = factory({});
+  let probe;
+  try {
+    probe = factory();
+  } catch {
+    probe = factory({});
+  }
   for (const method of REQUIRED_ADAPTER_METHODS) {
     if (typeof probe?.[method] !== "function") {
       throw new Error(`adapter module ${adapterPath} is missing Contract #3 method: ${method}`);
@@ -966,12 +1087,18 @@ export async function loadAdapterWorkload(adapterPath) {
   const systemId = String(desc.systemId || "external-adapter");
   const profileId = String(desc.profileId || "default");
   const runtimeId = String(desc.runtimeId || systemId);
+  const repoResolved = resolveRepoFixtureAndCore(absPath, systemId);
+  const isRepoAdapter = repoResolved !== null;
   const fixtureBytes =
     probe.fixtureBytes instanceof Uint8Array
       ? probe.fixtureBytes
       : mod.fixtureBytes instanceof Uint8Array
         ? mod.fixtureBytes
-        : new Uint8Array(0);
+        : repoResolved
+          ? repoResolved.fixtureBytes
+          : new Uint8Array(0);
+  const cartId = repoResolved?.cartId ?? null;
+  const coreFactoryOptions = repoResolved?.coreFactoryOptions ?? null;
   const fixtureDigest = sha256Hex(fixtureBytes);
   const budgetClass =
     desc.capabilities?.stepMode === "turn"
@@ -979,6 +1106,10 @@ export async function loadAdapterWorkload(adapterPath) {
       : desc.limits?.targetHz === 30
         ? "30hz"
         : "60hz";
+  const fuelLimit =
+    Number.isInteger(desc.limits?.maxFuelPerFrame) && desc.limits.maxFuelPerFrame > 0
+      ? desc.limits.maxFuelPerFrame
+      : MAX_FUEL_PER_FRAME;
 
   return {
     id: `adapter-${systemId}`,
@@ -988,20 +1119,39 @@ export async function loadAdapterWorkload(adapterPath) {
     runtimeVersion: String(desc.runtimeVersion || "adapter-v1"),
     buildId: String(desc.buildId || "external"),
     budgetClass,
+    fuelLimit,
     seed: DEFAULT_SEED_WASM4,
     fixtureBytes,
     fixtureDigest,
     guestHash: fixtureDigest,
     async runIteration(seed, inputs) {
-      const adapter = factory({ seed });
+      const adapter = coreFactoryOptions
+        ? factory(coreFactoryOptions)
+        : isRepoAdapter
+          ? factory()
+          : factory({ seed });
+      const loadMeta = isRepoAdapter ? { cartId, profileId } : { systemId, profileId, seed };
       const tLaunchStart = performance.now();
       const tValStart = performance.now();
-      const val = adapter.validate(fixtureBytes, { systemId, profileId, seed });
+      const val = adapter.validate(fixtureBytes, loadMeta);
       const validateMs = performance.now() - tValStart;
       if (val && val.ok === false) {
         throw new Error(`adapter validate failed: ${val.code || "invalid"} ${val.reason || ""}`);
       }
-      await adapter.load(fixtureBytes, { systemId, profileId, seed });
+      const loadRes = await adapter.load(fixtureBytes, loadMeta);
+      if (loadRes && loadRes.ok === false) {
+        throw new Error(`adapter load failed: ${loadRes.code || "load_failed"} ${loadRes.reason || ""}`);
+      }
+      if (isRepoAdapter && (systemId === "gb" || systemId === "gbc")) {
+        // Cold-boot LCD-off VRAM upload frame (e.g., homebrew.gb Frame 1) warms
+        // into steady-state VBlank cadence before the measured loop.
+        const warmRes = adapter.runFrame();
+        if (warmRes && warmRes.ok === false) {
+          throw new Error(
+            `adapter warmup failed: ${warmRes.code || "warmup_failed"} ${warmRes.reason || ""}`,
+          );
+        }
+      }
       const coldLaunchMs = performance.now() - tLaunchStart;
 
       const frameTimes = [];
@@ -1019,14 +1169,32 @@ export async function loadAdapterWorkload(adapterPath) {
       for (let f = 0; f < inputs.length; f += 1) {
         const tFrameStart = performance.now();
         const tAbiStart = performance.now();
-        adapter.setInput(inputs[f]);
+        const bits = inputs[f] & 0xff;
+        const inputVal = isRepoAdapter ? { gamepad1: bits, buttons: bits, joyMask: bits } : bits;
+        adapter.setInput(inputVal);
         const tAbiEnd = performance.now();
 
         const tGuestStart = performance.now();
-        const res = adapter.runFrame();
+        let res = adapter.runFrame();
+        if (
+          res &&
+          res.ok === true &&
+          res.code === "waiting_for_input" &&
+          typeof adapter.sendText === "function"
+        ) {
+          const turnRes = adapter.sendText("look");
+          if (turnRes && turnRes.ok === false) {
+            res = turnRes;
+          } else if (turnRes && Number.isInteger(turnRes.fuelUsed)) {
+            res = turnRes;
+          }
+        }
         const tGuestEnd = performance.now();
         if (res && res.ok === false) {
           ticksSkipped += 1;
+        }
+        if (res && Number.isInteger(res.fuelUsed)) {
+          fuelUsed = Math.max(fuelUsed, res.fuelUsed);
         }
 
         const tRenderStart = performance.now();
@@ -1046,18 +1214,27 @@ export async function loadAdapterWorkload(adapterPath) {
 
       const diag = adapter.getDiagnostics() ?? {};
       audioUnderruns = Number.isInteger(diag.audioUnderruns) ? Math.max(0, diag.audioUnderruns) : 0;
-      fuelUsed = Number.isInteger(diag.fuelUsed) ? Math.max(0, diag.fuelUsed) : 0;
+      if (Number.isInteger(diag.fuelUsed)) {
+        fuelUsed = Math.max(fuelUsed, diag.fuelUsed);
+      }
       memBytes = Number.isInteger(diag.memBytes) ? Math.max(0, diag.memBytes) : 0;
 
       const tSnapStart = performance.now();
       const snap = adapter.snapshot();
       const snapshotMs = performance.now() - tSnapStart;
-      const preRestoreDigest = sha256Hex(serializeSnapshot(snap));
+      const snapBlob = unwrapSnapshotResult(snap, systemId, "pre-restore");
+      const preRestoreDigest = sha256Hex(serializeSnapshot(snapBlob));
       const tRestoreStart = performance.now();
-      adapter.restore(snap);
+      const restoreRes = adapter.restore(snapBlob);
       const restoreMs = performance.now() - tRestoreStart;
+      if (restoreRes && typeof restoreRes === "object" && restoreRes.ok === false) {
+        throw new Error(
+          `adapter ${systemId} restore failed: ${restoreRes.code || "restore_failed"} ${restoreRes.reason || ""}`,
+        );
+      }
 
-      const finalDigest = sha256Hex(serializeSnapshot(adapter.snapshot()));
+      const afterSnap = unwrapSnapshotResult(adapter.snapshot(), systemId, "post-restore");
+      const finalDigest = sha256Hex(serializeSnapshot(afterSnap));
       if (finalDigest !== preRestoreDigest) {
         throw new Error(`adapter ${systemId} snapshot/restore digest mismatch`);
       }
@@ -1081,7 +1258,11 @@ export async function loadAdapterWorkload(adapterPath) {
         fuelUsedMaxPerFrame: fuelUsed,
         artifactBytes: fixtureBytes.byteLength,
         lastFrameIsTypedArray:
-          lastFrame instanceof Uint8Array || lastFrame instanceof Uint32Array || ArrayBuffer.isView(lastFrame),
+          lastFrame instanceof Uint8Array ||
+          lastFrame instanceof Uint32Array ||
+          ArrayBuffer.isView(lastFrame) ||
+          ArrayBuffer.isView(lastFrame?.rgba) ||
+          ArrayBuffer.isView(lastFrame?.data),
         audioUnderruns,
       };
     },
@@ -1136,7 +1317,7 @@ export function getBuiltinWorkloads() {
   ];
 }
 
-export function summarizeIterations(iterations, budgetProfile) {
+export function summarizeIterations(iterations, budgetProfile, fuelLimit = MAX_FUEL_PER_FRAME) {
   const allWarm = [];
   const allGuest = [];
   const p95SamplesMs = [];
@@ -1211,7 +1392,7 @@ export function summarizeIterations(iterations, budgetProfile) {
       frameDeadlineMisses: deadlineMisses,
       peakMemoryBytes: Math.max(...iterations.map((it) => it.peakMemoryBytes)),
       fuelUsed: Math.max(...iterations.map((it) => it.fuelUsedMaxPerFrame)),
-      fuelLimit: MAX_FUEL_PER_FRAME,
+      fuelLimit,
       artifactBytes: first.artifactBytes,
       firstPlayableMs,
       cpuWallRatio: null,

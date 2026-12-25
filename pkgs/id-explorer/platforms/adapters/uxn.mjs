@@ -1336,3 +1336,19 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
     },
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createUxnAdapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createUxnAdapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createUxnAdapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createUxnAdapter(options);
+  }
+  return createUxnAdapter();
+}

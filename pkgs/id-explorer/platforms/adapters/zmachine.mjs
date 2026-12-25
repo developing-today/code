@@ -1680,3 +1680,19 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     isWaitingForInput: () => Boolean(state && state.waitingForInput),
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createZmachineAdapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createZmachineAdapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createZmachineAdapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createZmachineAdapter(options);
+  }
+  return createZmachineAdapter();
+}

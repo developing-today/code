@@ -3469,3 +3469,19 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     getTraceEntries: () => Object.freeze(state ? [...state.traceEntries] : []),
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createPico8Adapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createPico8Adapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createPico8Adapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createPico8Adapter(options);
+  }
+  return createPico8Adapter();
+}

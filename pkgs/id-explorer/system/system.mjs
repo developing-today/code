@@ -1,0 +1,875 @@
+// Shared System Console Shell SPA (/try/system/<systemId>/[cart/<slug>/]).
+//
+// Integrates all 20 registered systems from system-registry.mjs, real positive
+// fixtures & Zig WASM cores under /try/platforms/fixtures/, console-switcher.mjs
+// routing & save isolation, chip8-console.mjs catalog/profiles, live privacy-safe
+// diagnostics-panel.mjs, and structured commercial-safe notices-panel.mjs.
+
+import { defaultRegistry } from "../platforms/system-registry.mjs";
+import {
+  buildCartRoute,
+  buildSystemRoute,
+  parseConsoleRoute,
+} from "../platforms/console-switcher.mjs";
+import { createMemorySaveStore } from "../platforms/save-envelope.mjs";
+import {
+  CHIP8_PROFILES,
+  buildChip8DeepLink,
+  extractCartridgeSlug,
+} from "../platforms/chip8-console.mjs";
+import {
+  buildDiagnosticSnapshot,
+  renderDiagnosticsDom,
+} from "../platforms/diagnostics-panel.mjs";
+import {
+  buildRegistryFallbackNotices,
+  loadNotices,
+  renderNoticesDom,
+} from "../platforms/notices-panel.mjs";
+
+const FIXTURE_FILES = Object.freeze({
+  wasm4: [
+    { slug: "beacon", cartridgeId: "wasm4/beacon", title: "Beacon", file: "beacon.wasm" },
+    { slug: "counter-save", cartridgeId: "wasm4/counter-save", title: "Counter Save", file: "counter-save.wasm" },
+  ],
+  tic80: [{ slug: "beacon", cartridgeId: "tic80/beacon", title: "Beacon", file: "beacon.tic" }],
+  uxn: [{ slug: "beacon", cartridgeId: "uxn/beacon", title: "Beacon", file: "beacon.rom" }],
+  zmachine: [
+    { slug: "beacon-z3", cartridgeId: "zmachine/beacon-z3", title: "Beacon Station (v3)", file: "beacon.z3" },
+    { slug: "beacon-z5", cartridgeId: "zmachine/beacon-z5", title: "Beacon Station (v5)", file: "beacon.z5" },
+  ],
+  glulx: [
+    { slug: "beacon-ulx", cartridgeId: "glulx/beacon-ulx", title: "Beacon Observatory (.ulx)", file: "beacon.ulx" },
+    { slug: "beacon-gblorb", cartridgeId: "glulx/beacon-gblorb", title: "Beacon Observatory (.gblorb)", file: "beacon.gblorb" },
+  ],
+  pico8: [{ slug: "beacon", cartridgeId: "pico8/beacon", title: "Beacon", file: "beacon.p8" }],
+  microw8: [
+    { slug: "beacon-wasm", cartridgeId: "microw8/beacon-wasm", title: "Beacon (.wasm)", file: "beacon.wasm" },
+    { slug: "beacon-uw8", cartridgeId: "microw8/beacon-uw8", title: "Beacon (.uw8)", file: "beacon.uw8" },
+  ],
+  pyxel: [{ slug: "beacon", cartridgeId: "pyxel/beacon", title: "Beacon", file: "beacon.pyxapp" }],
+  vircon32: [{ slug: "beacon", cartridgeId: "vircon32/beacon", title: "Beacon", file: "beacon.v32" }],
+  liko12: [{ slug: "scout", cartridgeId: "liko12/scout", title: "Scout", file: "scout.lk12" }],
+  zzt: [{ slug: "beacon-hall", cartridgeId: "zzt/beacon-hall", title: "Beacon Hall", file: "beacon_hall.zzt" }],
+  "makecode-arcade": [
+    { slug: "sprite-dash", cartridgeId: "makecode-arcade/sprite-dash", title: "Sprite Dash", file: "sprite_dash.mkcd" },
+  ],
+  "lowres-nx": [{ slug: "starbox", cartridgeId: "lowres-nx/starbox", title: "Starbox", file: "starbox.nx" }],
+  nes: [{ slug: "homebrew", cartridgeId: "nes/homebrew", title: "Beacon NES", file: "homebrew.nes" }],
+  gb: [{ slug: "homebrew-beacon", cartridgeId: "gb/homebrew-beacon", title: "Homebrew Beacon (DMG)", file: "homebrew.gb" }],
+  gbc: [{ slug: "homebrew-prism", cartridgeId: "gbc/homebrew-prism", title: "Homebrew Prism (CGB)", file: "homebrew.gbc" }],
+  gba: [{ slug: "homebrew-beacon", cartridgeId: "gba/homebrew-beacon", title: "Homebrew Beacon (GBA)", file: "homebrew.gba" }],
+});
+
+const CORE_WASM_PATHS = Object.freeze({
+  nes: { url: "/try/platforms/fixtures/nes/core/nes_core.wasm", optionKey: "wasmBytes" },
+  gb: { url: "/try/platforms/fixtures/gb/core/gb_core.wasm", optionKey: "coreWasm" },
+  gbc: { url: "/try/platforms/fixtures/gb/core/gb_core.wasm", optionKey: "coreWasm", extra: { systemId: "gbc" } },
+  gba: { url: "/try/platforms/fixtures/gba/core/gba_core.wasm", optionKey: "coreWasmBytes" },
+});
+
+const CHIP8_SYSTEMS = new Set(["chip8", "superchip", "xochip"]);
+const adapterModuleCache = new Map();
+const coreBytesCache = new Map();
+const saveStore = createMemorySaveStore({ maxEntries: 128 });
+
+let activeSystem = null;
+let activeAdapter = null;
+let activeCartEntry = null;
+let runningTimer = null;
+let supportMode = "supported";
+let degradedReason = null;
+let lastColdLaunchMs = null;
+let lastFrameMs = null;
+let lastGuestMs = null;
+let lastRenderMs = null;
+let lastSaveMs = null;
+let switchSeq = 0;
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+/**
+ * Extract Super cabinet framing params (`return`, `cabinet`) before invoking
+ * strict `parseConsoleRoute` (which only accepts `sha256`).
+ */
+function stripCabinetFraming(search) {
+  if (!search) return { cleanSearch: "", framingParams: new URLSearchParams() };
+  const raw = search.startsWith("?") ? search.slice(1) : search;
+  const params = new URLSearchParams(raw);
+  const framingParams = new URLSearchParams();
+  for (const key of ["return", "cabinet"]) {
+    if (params.has(key)) {
+      framingParams.set(key, params.get(key) || "");
+      params.delete(key);
+    }
+  }
+  const rest = params.toString();
+  return { cleanSearch: rest ? `?${rest}` : "", framingParams };
+}
+
+function appendFraming(route, framingParams) {
+  if (!framingParams || [...framingParams.keys()].length === 0) return route;
+  const u = new URL(route, location.origin);
+  for (const [k, v] of framingParams.entries()) {
+    u.searchParams.set(k, v);
+  }
+  return u.pathname + u.search;
+}
+
+function resolveRouteFromLocation() {
+  const { cleanSearch, framingParams } = stripCabinetFraming(location.search);
+  if (location.pathname === "/try/system/" || location.pathname === "/try/system/index.html") {
+    return {
+      ok: true,
+      value: { kind: "system", systemId: "wasm4", slug: null, sha256Prefix: null },
+      framingParams,
+    };
+  }
+  const parsed = parseConsoleRoute(location.pathname, cleanSearch);
+  if (!parsed.ok) {
+    return { ok: false, reason: parsed.reason, framingParams };
+  }
+  return { ok: true, value: parsed.value, framingParams };
+}
+
+function setStatus(message, mode = "supported") {
+  const el = $("console-status");
+  if (!el) return;
+  el.textContent = message;
+  el.setAttribute("data-mode", mode);
+}
+
+function budgetClassForSystem(sys) {
+  if (!sys) return "60hz";
+  if (sys.capabilities?.stepMode === "turn") return "turn";
+  if (sys.limits?.targetHz === 30) return "30hz";
+  return "60hz";
+}
+
+function targetFrameMsForClass(budgetClass) {
+  if (budgetClass === "turn") return 250.0;
+  if (budgetClass === "30hz") return 33.3;
+  return 16.7;
+}
+
+function renderDiagnostics() {
+  const mount = $("diagnostics-mount");
+  if (!mount) return;
+  const diag = activeAdapter && typeof activeAdapter.getDiagnostics === "function"
+    ? activeAdapter.getDiagnostics() || {}
+    : {};
+  const budgetClass = budgetClassForSystem(activeSystem);
+  const snapshot = buildDiagnosticSnapshot({
+    buildId: "id-explorer-system-m7",
+    runtimeId: diag.runtimeId || activeSystem?.runtimeId || null,
+    runtimeVersion: activeSystem?.license?.revision || "v1",
+    systemId: activeSystem?.systemId || diag.systemId || null,
+    profileId: activeSystem?.profileId || diag.profileId || null,
+    guestHash: diag.guestHash || activeCartEntry?.sha256 || null,
+    fps: lastFrameMs && lastFrameMs > 0 ? Math.min(activeSystem?.limits?.targetHz || 60, 1000 / lastFrameMs) : null,
+    budgetClass,
+    targetFrameMs: targetFrameMsForClass(budgetClass),
+    frameMs: lastFrameMs,
+    frameBudgetMisses: Number.isInteger(diag.budgetMisses) ? diag.budgetMisses : 0,
+    guestMs: lastGuestMs,
+    abiMs: 0,
+    renderMs: lastRenderMs,
+    memBytes: Number.isInteger(diag.memBytes) ? diag.memBytes : null,
+    memLimitBytes: activeSystem?.limits?.maxMemoryBytes ?? null,
+    fuelUsed: Number.isInteger(diag.fuelUsed) ? diag.fuelUsed : null,
+    fuelLimit: activeSystem?.limits?.maxFuelPerFrame ?? null,
+    fuelRefused: false,
+    audioUnderruns: Number.isInteger(diag.audioUnderruns) ? diag.audioUnderruns : 0,
+    coldLaunchMs: lastColdLaunchMs,
+    saveMs: lastSaveMs,
+    supportMode,
+    degradedReason,
+    remotePhases: { state: "unknown" },
+  });
+  mount.replaceChildren(renderDiagnosticsDom(snapshot, document));
+}
+
+function renderFrameToDom() {
+  const canvas = $("vm-screen");
+  const textEl = $("vm-text");
+  if (!canvas || !textEl) return;
+
+  const t0 = performance.now();
+  const frame = activeAdapter && typeof activeAdapter.getFrame === "function"
+    ? activeAdapter.getFrame()
+    : null;
+
+  if (frame && frame.rgba && ArrayBuffer.isView(frame.rgba) && frame.width > 0 && frame.height > 0) {
+    canvas.hidden = false;
+    if (canvas.width !== frame.width) canvas.width = frame.width;
+    if (canvas.height !== frame.height) canvas.height = frame.height;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const clamped = new Uint8ClampedArray(
+        frame.rgba.buffer,
+        frame.rgba.byteOffset,
+        frame.rgba.byteLength,
+      );
+      if (clamped.byteLength === frame.width * frame.height * 4) {
+        const img = new ImageData(clamped, frame.width, frame.height);
+        ctx.putImageData(img, 0, 0);
+      }
+    }
+  } else if (activeSystem) {
+    canvas.hidden = activeSystem.capabilities.display === "text-stream";
+    if (!canvas.hidden) {
+      const w = activeSystem.limits.width || 160;
+      const h = activeSystem.limits.height || 160;
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#0b1118";
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
+  }
+
+  const textOutput =
+    activeAdapter && typeof activeAdapter.getTextOutput === "function"
+      ? activeAdapter.getTextOutput()
+      : frame && typeof frame.text === "string"
+        ? frame.text
+        : "";
+  if (textOutput) {
+    textEl.hidden = false;
+    textEl.textContent = textOutput;
+  } else {
+    textEl.hidden = true;
+    textEl.textContent = "";
+  }
+  lastRenderMs = performance.now() - t0;
+}
+
+function stopRunLoop() {
+  if (runningTimer !== null) {
+    clearInterval(runningTimer);
+    runningTimer = null;
+  }
+}
+
+function updateSwitcherSelection(systemId) {
+  const select = $("system-select");
+  if (select && select.value !== systemId) {
+    select.value = systemId;
+  }
+  const nav = document.querySelector("[data-system-switcher]");
+  if (!nav) return;
+  for (const a of nav.querySelectorAll("a[data-system-id]")) {
+    if (a.getAttribute("data-system-id") === systemId) {
+      a.setAttribute("aria-current", "page");
+    } else {
+      a.removeAttribute("aria-current");
+    }
+  }
+}
+
+function mountSwitcher(framingParams) {
+  const nav = document.querySelector("[data-system-switcher]");
+  const select = $("system-select");
+  if (!nav || !select) return;
+
+  const systems = defaultRegistry.list();
+  nav.replaceChildren();
+  select.replaceChildren();
+
+  for (const sys of systems) {
+    const href = appendFraming(buildSystemRoute(sys.systemId), framingParams);
+    const link = document.createElement("a");
+    link.className = "switcher-link";
+    link.setAttribute("href", href);
+    link.setAttribute("data-system-id", sys.systemId);
+    link.textContent = sys.displayName;
+    link.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+      ev.preventDefault();
+      history.pushState(null, "", href);
+      void activateSystem(sys.systemId, null, null, framingParams);
+    });
+    nav.appendChild(link);
+
+    const opt = document.createElement("option");
+    opt.value = sys.systemId;
+    opt.textContent = `${sys.displayName} (${sys.systemId})`;
+    select.appendChild(opt);
+  }
+
+  select.addEventListener("change", () => {
+    const targetId = select.value;
+    if (!defaultRegistry.has(targetId)) return;
+    const href = appendFraming(buildSystemRoute(targetId), framingParams);
+    history.pushState(null, "", href);
+    void activateSystem(targetId, null, null, framingParams);
+  });
+}
+
+async function importAdapterModule(sys) {
+  const rel = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../platforms/");
+  if (!adapterModuleCache.has(rel)) {
+    adapterModuleCache.set(rel, await import(rel));
+  }
+  return adapterModuleCache.get(rel);
+}
+
+async function fetchCoreBytes(systemId) {
+  const spec = CORE_WASM_PATHS[systemId];
+  if (!spec) return null;
+  if (!coreBytesCache.has(spec.url)) {
+    const resp = await fetch(spec.url);
+    if (!resp.ok) {
+      throw new Error(`core WASM ${spec.url} returned HTTP ${resp.status}`);
+    }
+    coreBytesCache.set(spec.url, new Uint8Array(await resp.arrayBuffer()));
+  }
+  const bytes = coreBytesCache.get(spec.url);
+  return { ...(spec.extra || {}), [spec.optionKey]: bytes };
+}
+
+function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
+  const listEl = $("cartridge-list");
+  if (!listEl) return;
+  listEl.replaceChildren();
+
+  if (!entries || entries.length === 0) {
+    const li = document.createElement("li");
+    li.className = "cart-item";
+    li.textContent = "No verified cartridges bundled for this console yet.";
+    listEl.appendChild(li);
+    return;
+  }
+
+  for (const entry of entries) {
+    const li = document.createElement("li");
+    li.className = "cart-item";
+
+    const label = document.createElement("span");
+    label.textContent = `${entry.title} (${entry.cartridgeId})`;
+    li.appendChild(label);
+
+    const actions = document.createElement("div");
+    actions.className = "cart-actions";
+
+    const slug = entry.slug || extractCartridgeSlug(entry.cartridgeId);
+    const shaPrefix = typeof entry.sha256 === "string" && entry.sha256.length >= 8
+      ? entry.sha256.slice(0, 12)
+      : null;
+    const deepLink = CHIP8_SYSTEMS.has(sys.systemId) && entry.sha256
+      ? appendFraming(buildChip8DeepLink(entry, 12), framingParams)
+      : appendFraming(buildCartRoute(sys.systemId, slug, shaPrefix), framingParams);
+
+    const a = document.createElement("a");
+    a.className = "cart-link";
+    a.setAttribute("href", deepLink);
+    a.textContent = "Deep Link";
+    a.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+      ev.preventDefault();
+      history.pushState(null, "", deepLink);
+      if (onLoadEntry) void onLoadEntry(entry);
+    });
+    actions.appendChild(a);
+
+    if (onLoadEntry) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Load";
+      btn.addEventListener("click", () => {
+        history.pushState(null, "", deepLink);
+        void onLoadEntry(entry);
+      });
+      actions.appendChild(btn);
+    }
+
+    li.appendChild(actions);
+    listEl.appendChild(li);
+  }
+}
+
+async function tryInitChip8Host() {
+  try {
+    const resp = await fetch("/try/player/apps/chip8-web.wasm");
+    if (!resp.ok) {
+      return {
+        ok: false,
+        reason: `chip8-web.wasm unavailable (HTTP ${resp.status}) in static preview`,
+      };
+    }
+    const wasmBytes = new Uint8Array(await resp.arrayBuffer());
+    const runtimeMod = await import("/try/player/runtime.mjs");
+    const app = await runtimeMod.WebWasmApp.instantiate(wasmBytes, 1n);
+    const host = {
+      executionTier: "roc-wasm",
+      dispatch(cmd) {
+        app.update(1n, cmd);
+        return app.records();
+      },
+      records: () => app.records(),
+      snapshot: () => app.snapshot(),
+      restore: (snap) => app.restore(snap),
+      view: () => app.view(),
+    };
+    return { ok: true, host };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : "chip8-web.wasm unavailable",
+    };
+  }
+}
+
+async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+  const mod = await importAdapterModule(sys);
+  let archiveCarts = [];
+  try {
+    const resp = await fetch("/try/platforms/notices/chip8-archive.json");
+    if (resp.ok) {
+      const json = await resp.json();
+      if (Array.isArray(json.cartridges)) {
+        archiveCarts = json.cartridges.slice(0, 12);
+      }
+    }
+  } catch {
+    archiveCarts = [];
+  }
+
+  if (seq !== switchSeq) return;
+
+  const hostRes = await tryInitChip8Host();
+  if (seq !== switchSeq) return;
+
+  const profileSpec = CHIP8_PROFILES.find((p) => p.id === sys.profileId) || CHIP8_PROFILES[0];
+  activeAdapter = mod.createAdapter({
+    profileId: profileSpec.id,
+    host: hostRes.ok ? hostRes.host : null,
+    executionTier: hostRes.ok ? "roc-wasm" : "degraded-preview",
+  });
+
+  if (!hostRes.ok) {
+    supportMode = "degraded";
+    degradedReason = hostRes.reason;
+    setStatus(
+      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${archiveCarts.length} shown of 40 CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
+      "degraded",
+    );
+  } else {
+    supportMode = "supported";
+    degradedReason = null;
+    setStatus(
+      `${sys.displayName} Roc WASM runtime ready (${profileSpec.width}x${profileSpec.height}, ${archiveCarts.length} preview cartridges).`,
+      "supported",
+    );
+  }
+
+  activeCartEntry = requestedSlug
+    ? archiveCarts.find((c) => extractCartridgeSlug(c.cartridgeId) === requestedSlug) || archiveCarts[0] || null
+    : archiveCarts[0] || null;
+  if (
+    requestedShaPrefix &&
+    activeCartEntry?.sha256 &&
+    !activeCartEntry.sha256.toLowerCase().startsWith(requestedShaPrefix.toLowerCase())
+  ) {
+    supportMode = "degraded";
+    degradedReason = `deep-link sha256 '${requestedShaPrefix}' does not match '${activeCartEntry.cartridgeId}'`;
+    setStatus(degradedReason, "degraded");
+  }
+
+  renderCartridgeList(sys, archiveCarts, framingParams, async (entry) => {
+    activeCartEntry = entry;
+    setStatus(
+      hostRes.ok
+        ? `Selected ${entry.title} (${entry.spdx}) on ${sys.displayName}.`
+        : `Selected ${entry.title} (${entry.spdx}) — degraded preview (open /try/player/?app=chip8 for Roc debugger).`,
+      hostRes.ok ? "supported" : "degraded",
+    );
+    renderDiagnostics();
+  });
+  renderFrameToDom();
+  renderDiagnostics();
+}
+
+async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+  const tStart = performance.now();
+  const dirName = sys.systemId === "gbc" ? "gb" : sys.systemId;
+  const fixtureSpecs = FIXTURE_FILES[sys.systemId] || [];
+
+  let manifestEntries = [];
+  try {
+    const mResp = await fetch(`/try/platforms/fixtures/${dirName}/manifest.json`);
+    if (mResp.ok) {
+      const parsed = await mResp.json();
+      if (Array.isArray(parsed)) {
+        manifestEntries = parsed.filter(
+          (e) => e && e.quirks?.negativeFixture !== true && e.systemId === sys.systemId,
+        );
+      }
+    }
+  } catch {
+    manifestEntries = [];
+  }
+
+  const cartEntries = fixtureSpecs.map((spec) => {
+    const match = manifestEntries.find((m) => m.cartridgeId === spec.cartridgeId);
+    return {
+      ...spec,
+      title: match?.title || spec.title,
+      sha256: match?.sha256 || null,
+      spdx: match?.spdx || sys.license.spdx,
+      url: `/try/platforms/fixtures/${dirName}/${spec.file}`,
+    };
+  });
+
+  if (seq !== switchSeq) return;
+
+  const mod = await importAdapterModule(sys);
+  const coreOpts = await fetchCoreBytes(sys.systemId);
+  if (seq !== switchSeq) return;
+
+  const adapter = coreOpts ? mod.createAdapter(coreOpts) : mod.createAdapter();
+  activeAdapter = adapter;
+
+  const loadCart = async (entry) => {
+    stopRunLoop();
+    const loadStart = performance.now();
+    const romResp = await fetch(entry.url);
+    if (!romResp.ok) {
+      supportMode = "degraded";
+      degradedReason = `fixture ${entry.url} returned HTTP ${romResp.status}`;
+      setStatus(`Failed to fetch fixture ${entry.title}: HTTP ${romResp.status}`, "degraded");
+      renderDiagnostics();
+      return;
+    }
+    const romBytes = new Uint8Array(await romResp.arrayBuffer());
+    const val = adapter.validate(romBytes, { cartId: entry.cartridgeId, profileId: sys.profileId });
+    if (val && val.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `validate failed: ${val.code}`;
+      setStatus(`Fixture validation failed: ${val.reason || val.code}`, "degraded");
+      renderDiagnostics();
+      return;
+    }
+    const loadRes = await adapter.load(romBytes, {
+      cartId: entry.cartridgeId,
+      profileId: sys.profileId,
+    });
+    if (loadRes && loadRes.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `load failed: ${loadRes.code}`;
+      setStatus(`Fixture load failed: ${loadRes.reason || loadRes.code}`, "degraded");
+      renderDiagnostics();
+      return;
+    }
+
+    // Warm up cold-boot LCD-off frame on GB/GBC if Frame 0 reports completed === false.
+    const tGuest0 = performance.now();
+    let frameRes = adapter.runFrame();
+    if (frameRes && frameRes.ok === true && frameRes.completed === false) {
+      frameRes = adapter.runFrame();
+    }
+    lastGuestMs = performance.now() - tGuest0;
+    lastColdLaunchMs = performance.now() - loadStart;
+    lastFrameMs = lastGuestMs;
+    activeCartEntry = entry;
+    supportMode = "supported";
+    degradedReason = null;
+
+    renderFrameToDom();
+    lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
+    setStatus(
+      `Loaded ${entry.title} on ${sys.displayName} (${sys.limits.width}x${sys.limits.height} · ${sys.capabilities.stepMode}).`,
+      "supported",
+    );
+    renderDiagnostics();
+  };
+
+  renderCartridgeList(sys, cartEntries, framingParams, loadCart);
+
+  const initialCart = requestedSlug
+    ? cartEntries.find((c) => c.slug === requestedSlug) || cartEntries[0]
+    : cartEntries[0];
+
+  if (initialCart) {
+    if (
+      requestedShaPrefix &&
+      initialCart.sha256 &&
+      !initialCart.sha256.toLowerCase().startsWith(requestedShaPrefix.toLowerCase())
+    ) {
+      supportMode = "degraded";
+      degradedReason = `deep-link sha256 '${requestedShaPrefix}' does not match '${initialCart.cartridgeId}'`;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+    await loadCart(initialCart);
+    lastColdLaunchMs = performance.now() - tStart;
+    renderDiagnostics();
+  } else {
+    supportMode = "degraded";
+    degradedReason = "no bundled fixture configured";
+    setStatus(`${sys.displayName} ready (no default fixture configured).`, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+  }
+}
+
+async function activateSystem(systemId, requestedSlug, requestedShaPrefix, framingParams) {
+  stopRunLoop();
+  const seq = (switchSeq += 1);
+  const sys = defaultRegistry.get(systemId);
+  if (!sys) {
+    supportMode = "degraded";
+    degradedReason = `unknown system '${systemId}'`;
+    setStatus(`Unknown system console '${systemId}'. Select one of the 20 registered consoles above.`, "degraded");
+    renderDiagnostics();
+    return;
+  }
+
+  // Persist save for outgoing console before tearing down.
+  if (activeAdapter && activeSystem?.capabilities?.save) {
+    try {
+      const snap = activeAdapter.snapshot();
+      if (snap && snap.ok && snap.envelope) {
+        saveStore.put(snap.envelope);
+      }
+      activeAdapter.pause();
+      activeAdapter.eject();
+    } catch {
+      // Ignore teardown errors when switching consoles.
+    }
+  }
+
+  activeSystem = sys;
+  activeAdapter = null;
+  activeCartEntry = null;
+  supportMode = "supported";
+  degradedReason = null;
+  lastColdLaunchMs = null;
+  lastFrameMs = null;
+  lastGuestMs = null;
+  lastRenderMs = null;
+
+  document.title = `${sys.displayName} — System Console`;
+  const heading = $("system-heading");
+  if (heading) heading.textContent = sys.displayName;
+  const sub = $("system-subtitle");
+  if (sub) {
+    sub.textContent = `${sys.systemId} · profile ${sys.profileId} · ${sys.status} · ${sys.capabilities.display} (${sys.capabilities.stepMode}) · ${sys.license.spdx}`;
+  }
+  const textForm = $("text-input-form");
+  if (textForm) {
+    textForm.hidden = sys.capabilities.stepMode !== "turn" || sys.capabilities.display !== "text-stream";
+  }
+
+  updateSwitcherSelection(sys.systemId);
+  setStatus(`Loading ${sys.displayName}…`, "supported");
+  renderDiagnostics();
+
+  try {
+    if (CHIP8_SYSTEMS.has(sys.systemId)) {
+      await activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq);
+    } else {
+      await activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq);
+    }
+  } catch (err) {
+    if (seq !== switchSeq) return;
+    supportMode = "degraded";
+    degradedReason = err instanceof Error ? err.message : "console initialization error";
+    setStatus(`${sys.displayName} degraded mode: ${degradedReason}`, "degraded");
+    renderFrameToDom();
+    renderDiagnostics();
+  }
+}
+
+function stepOnce() {
+  if (!activeAdapter) return;
+  const t0 = performance.now();
+  const res =
+    activeSystem?.capabilities?.stepMode === "instruction" && typeof activeAdapter.step === "function"
+      ? activeAdapter.step()
+      : activeAdapter.runFrame();
+  lastGuestMs = performance.now() - t0;
+  renderFrameToDom();
+  lastFrameMs = lastGuestMs + (lastRenderMs || 0);
+  if (res && res.ok === false) {
+    setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
+    stopRunLoop();
+  }
+  renderDiagnostics();
+}
+
+function wireControls() {
+  $("btn-run")?.addEventListener("click", () => {
+    if (!activeAdapter) return;
+    if (typeof activeAdapter.resume === "function") activeAdapter.resume();
+    stopRunLoop();
+    const hz = Math.max(1, Math.min(60, activeSystem?.limits?.targetHz || 60));
+    runningTimer = setInterval(() => {
+      if (!activeAdapter || document.hidden) return;
+      const t0 = performance.now();
+      const res = activeAdapter.runFrame();
+      lastGuestMs = performance.now() - t0;
+      renderFrameToDom();
+      lastFrameMs = lastGuestMs + (lastRenderMs || 0);
+      if (res && res.ok === false) {
+        stopRunLoop();
+      }
+      renderDiagnostics();
+    }, Math.round(1000 / hz));
+    setStatus(`Running ${activeSystem?.displayName || "console"} at ${hz} Hz.`, supportMode);
+  });
+
+  $("btn-pause")?.addEventListener("click", () => {
+    stopRunLoop();
+    if (activeAdapter && typeof activeAdapter.pause === "function") {
+      activeAdapter.pause();
+    }
+    setStatus(`Paused ${activeSystem?.displayName || "console"}.`, supportMode);
+    renderDiagnostics();
+  });
+
+  $("btn-step")?.addEventListener("click", () => {
+    stopRunLoop();
+    stepOnce();
+  });
+
+  $("btn-reset")?.addEventListener("click", () => {
+    stopRunLoop();
+    if (!activeAdapter || typeof activeAdapter.resetSameRom !== "function") return;
+    const res = activeAdapter.resetSameRom();
+    if (res && res.ok === false) {
+      setStatus(`Reset refused: ${res.reason || res.code}`, "degraded");
+    } else {
+      activeAdapter.runFrame();
+      renderFrameToDom();
+      setStatus(`Reset ${activeCartEntry?.title || activeSystem?.displayName} (same ROM).`, supportMode);
+    }
+    renderDiagnostics();
+  });
+
+  $("btn-save")?.addEventListener("click", () => {
+    if (!activeAdapter || typeof activeAdapter.snapshot !== "function") return;
+    const t0 = performance.now();
+    const snap = activeAdapter.snapshot();
+    if (!snap || snap.ok === false || !snap.envelope) {
+      setStatus(`Snapshot unavailable: ${snap?.reason || snap?.code || "not loaded"}`, "degraded");
+      return;
+    }
+    const put = saveStore.put(snap.envelope);
+    lastSaveMs = performance.now() - t0;
+    if (put.ok) {
+      setStatus(`Saved state (${put.key}).`, supportMode);
+    } else {
+      setStatus(`Save rejected: ${put.reason || put.code}`, "degraded");
+    }
+    renderDiagnostics();
+  });
+
+  $("btn-restore")?.addEventListener("click", () => {
+    if (!activeAdapter || !activeSystem || typeof activeAdapter.restore !== "function") return;
+    const diag = activeAdapter.getDiagnostics?.() || {};
+    const sha = diag.guestHash || activeCartEntry?.sha256;
+    if (!sha) {
+      setStatus("No active cartridge digest to restore.", "degraded");
+      return;
+    }
+    const stored = saveStore.get(activeSystem.systemId, activeSystem.profileId, sha);
+    if (!stored) {
+      setStatus("No saved state stored for this cartridge yet.", supportMode);
+      return;
+    }
+    const res = activeAdapter.restore(stored);
+    if (res && res.ok === false) {
+      setStatus(`Restore failed: ${res.reason || res.code}`, "degraded");
+    } else {
+      renderFrameToDom();
+      setStatus("Restored saved state.", supportMode);
+    }
+    renderDiagnostics();
+  });
+
+  $("btn-eject")?.addEventListener("click", () => {
+    stopRunLoop();
+    if (activeAdapter && typeof activeAdapter.eject === "function") {
+      activeAdapter.eject();
+    }
+    activeCartEntry = null;
+    renderFrameToDom();
+    setStatus(`Ejected cartridge from ${activeSystem?.displayName || "console"}.`, supportMode);
+    renderDiagnostics();
+  });
+
+  $("text-input-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const input = $("text-command");
+    const cmd = input ? input.value.trim() : "";
+    if (!cmd || !activeAdapter || typeof activeAdapter.sendText !== "function") return;
+    const t0 = performance.now();
+    const res = activeAdapter.sendText(cmd);
+    lastGuestMs = performance.now() - t0;
+    if (input) input.value = "";
+    renderFrameToDom();
+    lastFrameMs = lastGuestMs + (lastRenderMs || 0);
+    if (res && res.ok === false) {
+      setStatus(`Command failed: ${res.reason || res.code}`, "degraded");
+    }
+    renderDiagnostics();
+  });
+}
+
+async function boot() {
+  const parsed = resolveRouteFromLocation();
+  mountSwitcher(parsed.framingParams);
+  wireControls();
+
+  // Render immediate privacy-safe diagnostics & fallback notices synchronously
+  // before async network fetches resolve.
+  renderDiagnostics();
+  const noticesMount = $("notices-mount");
+  if (noticesMount) {
+    noticesMount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document));
+  }
+
+  const noticesPromise = loadNotices("/try/platforms/notices/").then((entries) => {
+    if (noticesMount) {
+      noticesMount.replaceChildren(renderNoticesDom(entries, document));
+    }
+  });
+
+  if (!parsed.ok) {
+    supportMode = "degraded";
+    degradedReason = parsed.reason;
+    setStatus(`Invalid console route: ${parsed.reason}`, "degraded");
+    renderDiagnostics();
+  } else {
+    await activateSystem(
+      parsed.value.systemId,
+      parsed.value.slug,
+      parsed.value.sha256Prefix,
+      parsed.framingParams,
+    );
+  }
+
+  await noticesPromise;
+  document.body.dataset.state = "ready";
+
+  window.addEventListener("popstate", () => {
+    const next = resolveRouteFromLocation();
+    if (next.ok) {
+      void activateSystem(
+        next.value.systemId,
+        next.value.slug,
+        next.value.sha256Prefix,
+        next.framingParams,
+      );
+    }
+  });
+}
+
+void boot();

@@ -1050,3 +1050,19 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     },
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createMicrow8Adapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createMicrow8Adapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createMicrow8Adapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createMicrow8Adapter(options);
+  }
+  return createMicrow8Adapter();
+}

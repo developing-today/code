@@ -1267,3 +1267,19 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
     },
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createVircon32Adapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createVircon32Adapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createVircon32Adapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createVircon32Adapter(options);
+  }
+  return createVircon32Adapter();
+}

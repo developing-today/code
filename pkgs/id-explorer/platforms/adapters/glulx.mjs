@@ -1548,3 +1548,19 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         : Object.freeze({ total: 0, bySelector: Object.freeze({}) }),
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createGlulxAdapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createGlulxAdapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createGlulxAdapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createGlulxAdapter(options);
+  }
+  return createGlulxAdapter();
+}

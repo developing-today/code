@@ -2532,3 +2532,9 @@ export function createLiko12Adapter(options = {}) {
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
   });
 }
+
+export function createAdapter(options) {
+  return createLiko12Adapter(
+    options && typeof options === "object" && !Array.isArray(options) ? options : {}
+  );
+}

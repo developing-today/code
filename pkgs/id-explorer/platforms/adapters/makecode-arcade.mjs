@@ -1229,3 +1229,19 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
     },
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createMakeCodeArcadeAdapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createMakeCodeArcadeAdapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createMakeCodeArcadeAdapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createMakeCodeArcadeAdapter(options);
+  }
+  return createMakeCodeArcadeAdapter();
+}

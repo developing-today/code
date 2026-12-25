@@ -1213,3 +1213,19 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createWasm4Adapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createWasm4Adapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createWasm4Adapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createWasm4Adapter(options);
+  }
+  return createWasm4Adapter();
+}

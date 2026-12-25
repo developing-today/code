@@ -915,3 +915,23 @@ export function createChip8Adapter({
     getRecords: () => cachedRecords,
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createChip8Adapter();
+  }
+  const normalized = {};
+  if ("host" in options) normalized.host = options.host;
+  if ("executionTier" in options) normalized.executionTier = options.executionTier;
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    normalized.descriptor = options.descriptor;
+  } else if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    normalized.descriptor = options.systemDescriptor;
+  }
+  if ("profileId" in options && options.profileId !== undefined) {
+    normalized.profileId = options.profileId;
+  } else if (typeof options.systemId === "string" && SUPPORTED_PROFILE_SET.has(options.systemId)) {
+    normalized.profileId = options.systemId;
+  }
+  return createChip8Adapter(normalized);
+}

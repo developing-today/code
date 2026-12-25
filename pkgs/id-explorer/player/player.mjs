@@ -43,6 +43,8 @@ import {
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
+import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
+import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
@@ -2684,6 +2686,26 @@ function paint(preserve = false, steering = false) {
     } else if (pad?.hint) {
       $("hint").textContent = pad.hint;
     }
+    const diagMount = $("vm-diagnostics-mount");
+    if (diagMount) {
+      const snap = buildDiagnosticSnapshot({
+        buildId: "id-explorer-player",
+        runtimeId: "chip8-roc",
+        runtimeVersion: String(meta?.version || "v1"),
+        systemId: "chip8",
+        profileId: typeof state?.profile === "string" && state.profile ? state.profile : "chip8",
+        budgetClass: "60hz",
+        targetFrameMs: 16.7,
+        memBytes: 4096,
+        memLimitBytes: 65536,
+        fuelUsed: typeof state?.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : null,
+        fuelLimit: 1000,
+        audioUnderruns: 0,
+        supportMode: "supported",
+        remotePhases: { state: "unknown" },
+      });
+      diagMount.replaceChildren(renderDiagnosticsDom(snap, document));
+    }
   }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
@@ -4054,6 +4076,33 @@ async function start() {
         }
       } catch {}
     })();
+  }
+  const diagMount = $("vm-diagnostics-mount");
+  if (diagMount && !diagMount.firstElementChild) {
+    const initSnap = buildDiagnosticSnapshot({
+      buildId: "id-explorer-player",
+      runtimeId: id === "chip8" ? "chip8-roc" : "roc-web-wasm",
+      runtimeVersion: String(meta?.version || "v1"),
+      systemId: id || null,
+      profileId: id === "chip8" ? "chip8" : "default",
+      budgetClass: "60hz",
+      targetFrameMs: 16.7,
+      audioUnderruns: 0,
+      supportMode: "supported",
+      remotePhases: { state: "unknown" },
+    });
+    diagMount.replaceChildren(renderDiagnosticsDom(initSnap, document));
+  }
+  const noticesMount = $("third-party-notices-mount");
+  if (noticesMount) {
+    noticesMount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document));
+    void loadNotices("/try/platforms/notices/")
+      .then((entries) => {
+        if (noticesMount.isConnected) {
+          noticesMount.replaceChildren(renderNoticesDom(entries, document));
+        }
+      })
+      .catch(() => {});
   }
   document.body.dataset.state = "ready";
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {

@@ -3574,3 +3574,19 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
     getTraceEntries: () => Object.freeze(state ? [...state.traceEntries] : []),
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createTic80Adapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createTic80Adapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createTic80Adapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createTic80Adapter(options);
+  }
+  return createTic80Adapter();
+}

@@ -1783,3 +1783,19 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
     },
   });
 }
+
+export function createAdapter(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    return createZztAdapter();
+  }
+  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
+    return createZztAdapter(options.systemDescriptor);
+  }
+  if ("descriptor" in options && options.descriptor !== undefined) {
+    return createZztAdapter(options.descriptor);
+  }
+  if ("systemId" in options) {
+    return createZztAdapter(options);
+  }
+  return createZztAdapter();
+}

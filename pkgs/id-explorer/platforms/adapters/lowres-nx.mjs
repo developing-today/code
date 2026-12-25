@@ -2255,3 +2255,9 @@ export function createLowresNxAdapter(options = {}) {
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
   });
 }
+
+export function createAdapter(options) {
+  return createLowresNxAdapter(
+    options && typeof options === "object" && !Array.isArray(options) ? options : {}
+  );
+}

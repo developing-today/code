@@ -4090,3 +4090,9 @@ export function createPyxelAdapter(options = {}) {
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
   });
 }
+
+export function createAdapter(options) {
+  return createPyxelAdapter(
+    options && typeof options === "object" && !Array.isArray(options) ? options : {}
+  );
+}

@@ -13,59 +13,375 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const MAX_CLONE_NODES = 10_000;
+const MAX_CLONE_SLOTS = 262_144;
+const MAX_VIEW_OWN_NAME_SCAN = 65_536;
 
-function assertNoDangerousKeys(value, activeStack = new Set(), safeVisited = new Set()) {
-  if (value === null || typeof value !== "object") return { ok: true };
-  if (activeStack.has(value)) {
-    return { ok: false, code: "circular_payload", reason: "payload contains circular reference" };
-  }
-  if (safeVisited.has(value)) return { ok: true };
-  activeStack.add(value);
-  try {
-    if (ArrayBuffer.isView(value)) {
-      for (const key of DANGEROUS_KEYS) {
-        if (Object.prototype.hasOwnProperty.call(value, key)) {
-          return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
-        }
-      }
-      safeVisited.add(value);
-      return { ok: true };
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const res = assertNoDangerousKeys(item, activeStack, safeVisited);
-        if (!res.ok) return res;
-      }
-      safeVisited.add(value);
-      return { ok: true };
-    }
-    for (const key of Object.getOwnPropertyNames(value)) {
-      if (DANGEROUS_KEYS.has(key)) {
-        return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
-      }
-      const res = assertNoDangerousKeys(value[key], activeStack, safeVisited);
-      if (!res.ok) return res;
-    }
-    safeVisited.add(value);
-    return { ok: true };
-  } finally {
-    activeStack.delete(value);
-  }
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TA_GET_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "buffer").get;
+const TA_GET_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "byteOffset").get;
+const TA_GET_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "byteLength").get;
+const TA_GET_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, "length").get;
+const TA_GET_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag).get;
+const DV_GET_BUFFER = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer").get;
+const DV_GET_OFFSET = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset").get;
+const DV_GET_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
+const AB_GET_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+const AB_GET_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
+
+const TYPED_ARRAY_CTORS = Object.freeze({
+  Int8Array,
+  Uint8Array,
+  Uint8ClampedArray,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+  Uint32Array,
+  Float32Array,
+  Float64Array,
+  BigInt64Array,
+  BigUint64Array,
+  ...(typeof Float16Array === "function" ? { Float16Array } : {}),
+});
+
+function formatSafeValue(value) {
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  const t = typeof value;
+  if (t === "string" || t === "number" || t === "boolean") return String(value);
+  if (t === "object") return Array.isArray(value) ? "[array]" : "[object]";
+  return `[${t}]`;
 }
 
-function safeClone(value, state = { count: 0 }) {
-  if (value === null || typeof value !== "object") return value;
-  state.count += 1;
-  if (state.count > MAX_CLONE_NODES) {
-    throw new RangeError(`payload exceeds max clone nodes (${MAX_CLONE_NODES})`);
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) {
+    return false;
   }
-  if (value instanceof Uint8Array) return new Uint8Array(value);
-  if (Array.isArray(value)) return value.map((item) => safeClone(item, state));
-  const out = {};
-  for (const key of Object.keys(value)) {
-    out[key] = safeClone(value[key], state);
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+function isCanonicalArrayIndex(key, length) {
+  if (key === "length") return true;
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) return false;
+  const idx = Number(key);
+  return Number.isInteger(idx) && idx >= 0 && idx < length;
+}
+
+function cloneBinaryView(view) {
+  for (const key of DANGEROUS_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(view, key)) {
+      return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+    }
   }
-  return out;
+  if (Object.getOwnPropertySymbols(view).length > 0) {
+    return { ok: false, code: "invalid_envelope", reason: "binary view must not have symbol properties" };
+  }
+
+  let isDataView = false;
+  let tag = null;
+  let buf;
+  let byteOffset;
+  let byteLength;
+  let elemLen = 0;
+
+  try {
+    tag = TA_GET_TAG.call(view);
+  } catch {
+    tag = null;
+  }
+
+  if (typeof tag === "string" && Object.hasOwn(TYPED_ARRAY_CTORS, tag)) {
+    try {
+      buf = TA_GET_BUFFER.call(view);
+      byteOffset = TA_GET_OFFSET.call(view);
+      byteLength = TA_GET_BYTE_LENGTH.call(view);
+      elemLen = TA_GET_LENGTH.call(view);
+    } catch {
+      return { ok: false, code: "invalid_envelope", reason: "invalid typed array view in save envelope" };
+    }
+    if (elemLen <= MAX_VIEW_OWN_NAME_SCAN) {
+      const ownNames = Object.getOwnPropertyNames(view);
+      if (ownNames.length > elemLen) {
+        for (let i = 0; i < ownNames.length; i += 1) {
+          const name = ownNames[i];
+          if (DANGEROUS_KEYS.has(name)) {
+            return { ok: false, code: "forbidden_key", reason: `forbidden key '${name}' in save envelope` };
+          }
+          if (!/^(?:0|[1-9]\d*)$/.test(name) || Number(name) >= elemLen) {
+            return {
+              ok: false,
+              code: "invalid_envelope",
+              reason: `unexpected own property '${name}' on typed array`,
+            };
+          }
+        }
+      }
+    }
+  } else {
+    isDataView = true;
+    try {
+      buf = DV_GET_BUFFER.call(view);
+      byteOffset = DV_GET_OFFSET.call(view);
+      byteLength = DV_GET_BYTE_LENGTH.call(view);
+    } catch {
+      return { ok: false, code: "invalid_envelope", reason: "unsupported binary view in save envelope" };
+    }
+    const ownNames = Object.getOwnPropertyNames(view);
+    for (let i = 0; i < ownNames.length; i += 1) {
+      const name = ownNames[i];
+      if (DANGEROUS_KEYS.has(name)) {
+        return { ok: false, code: "forbidden_key", reason: `forbidden key '${name}' in save envelope` };
+      }
+      return {
+        ok: false,
+        code: "invalid_envelope",
+        reason: `unexpected own property '${name}' on DataView`,
+      };
+    }
+  }
+
+  let bufLen;
+  try {
+    if (AB_GET_DETACHED && AB_GET_DETACHED.call(buf) === true) {
+      return { ok: false, code: "invalid_envelope", reason: "detached ArrayBuffer in save envelope" };
+    }
+    bufLen = AB_GET_BYTE_LENGTH.call(buf);
+  } catch {
+    return { ok: false, code: "invalid_envelope", reason: "unsupported buffer backing binary view" };
+  }
+
+  if (
+    !Number.isInteger(byteOffset) ||
+    !Number.isInteger(byteLength) ||
+    byteOffset < 0 ||
+    byteLength < 0 ||
+    byteOffset > bufLen ||
+    byteLength > bufLen - byteOffset
+  ) {
+    return { ok: false, code: "invalid_envelope", reason: "out-of-bounds binary view in save envelope" };
+  }
+
+  const copied = new Uint8Array(byteLength);
+  copied.set(new Uint8Array(buf, byteOffset, byteLength));
+  if (isDataView) {
+    return { ok: true, value: new DataView(copied.buffer) };
+  }
+  const Ctor = TYPED_ARRAY_CTORS[tag];
+  return { ok: true, value: new Ctor(copied.buffer) };
+}
+
+/**
+ * Single-read iterative plain-data snapshotting with cycle detection,
+ * dangerous-key rejection, non-data primitive rejection, and node/slot bounds.
+ */
+function snapshotSaveValue(root) {
+  const rootType = typeof root;
+  if (rootType === "function" || rootType === "symbol" || rootType === "bigint") {
+    return {
+      ok: false,
+      code: "invalid_envelope",
+      reason: `save envelope contains unsupported value type '${rootType}'`,
+    };
+  }
+  if (root === null || rootType !== "object") {
+    return { ok: true, value: root };
+  }
+
+  try {
+    if (ArrayBuffer.isView(root)) {
+      return cloneBinaryView(root);
+    }
+
+    const rootIsArray = Array.isArray(root);
+    if (!rootIsArray && !isPlainRecord(root)) {
+      return {
+        ok: false,
+        code: "invalid_envelope",
+        reason: "save envelope contains non-plain object",
+      };
+    }
+
+    let nodeCount = 1;
+    let slotCount = 0;
+
+    const inspectContainer = (obj, isArray) => {
+      if (Object.getOwnPropertySymbols(obj).length > 0) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope must not contain symbol properties",
+        };
+      }
+      const ownNames = Object.getOwnPropertyNames(obj);
+      if (isArray) {
+        const len = obj.length;
+        if (!Number.isInteger(len) || len < 0 || slotCount + len > MAX_CLONE_SLOTS) {
+          return {
+            ok: false,
+            code: "payload_too_complex",
+            reason: `payload exceeds max clone slots (${MAX_CLONE_SLOTS})`,
+          };
+        }
+        slotCount += len;
+        for (let i = 0; i < ownNames.length; i += 1) {
+          const name = ownNames[i];
+          if (DANGEROUS_KEYS.has(name)) {
+            return {
+              ok: false,
+              code: "forbidden_key",
+              reason: `forbidden key '${name}' in save envelope`,
+            };
+          }
+          if (!isCanonicalArrayIndex(name, len)) {
+            return {
+              ok: false,
+              code: "invalid_envelope",
+              reason: `unexpected own property '${name}' on array in save envelope`,
+            };
+          }
+        }
+        const indices = new Array(len);
+        for (let i = 0; i < len; i += 1) indices[i] = i;
+        return { ok: true, keys: indices, dst: new Array(len) };
+      }
+      if (slotCount + ownNames.length > MAX_CLONE_SLOTS) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: `payload exceeds max clone slots (${MAX_CLONE_SLOTS})`,
+        };
+      }
+      slotCount += ownNames.length;
+      const copyKeys = [];
+      for (let i = 0; i < ownNames.length; i += 1) {
+        const name = ownNames[i];
+        if (DANGEROUS_KEYS.has(name)) {
+          return {
+            ok: false,
+            code: "forbidden_key",
+            reason: `forbidden key '${name}' in save envelope`,
+          };
+        }
+        if (Object.prototype.propertyIsEnumerable.call(obj, name)) {
+          copyKeys.push(name);
+        }
+      }
+      return { ok: true, keys: copyKeys, dst: {} };
+    };
+
+    const rootInfo = inspectContainer(root, rootIsArray);
+    if (!rootInfo.ok) return rootInfo;
+
+    const ancestors = new Set([root]);
+    const stack = [
+      { src: root, dst: rootInfo.dst, keys: rootInfo.keys, index: 0, isArray: rootIsArray },
+    ];
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.keys.length) {
+        ancestors.delete(frame.src);
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index];
+      frame.index += 1;
+
+      const val = frame.src[key];
+      const t = typeof val;
+      if (t === "function" || t === "symbol" || t === "bigint") {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: `save envelope contains unsupported value type '${t}'`,
+        };
+      }
+
+      if (val === null || t !== "object") {
+        if (frame.isArray) {
+          frame.dst[key] = val;
+        } else {
+          Object.defineProperty(frame.dst, key, {
+            value: val,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+        continue;
+      }
+
+      if (ancestors.has(val)) {
+        return {
+          ok: false,
+          code: "circular_payload",
+          reason: "payload contains circular reference",
+        };
+      }
+
+      nodeCount += 1;
+      if (nodeCount > MAX_CLONE_NODES) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: `payload exceeds max clone nodes (${MAX_CLONE_NODES})`,
+        };
+      }
+
+      if (ArrayBuffer.isView(val)) {
+        const clonedView = cloneBinaryView(val);
+        if (!clonedView.ok) return clonedView;
+        if (frame.isArray) {
+          frame.dst[key] = clonedView.value;
+        } else {
+          Object.defineProperty(frame.dst, key, {
+            value: clonedView.value,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+        continue;
+      }
+
+      const childIsArray = Array.isArray(val);
+      if (!childIsArray && !isPlainRecord(val)) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope contains non-plain object",
+        };
+      }
+      const childInfo = inspectContainer(val, childIsArray);
+      if (!childInfo.ok) return childInfo;
+
+      if (frame.isArray) {
+        frame.dst[key] = childInfo.dst;
+      } else {
+        Object.defineProperty(frame.dst, key, {
+          value: childInfo.dst,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      ancestors.add(val);
+      stack.push({
+        src: val,
+        dst: childInfo.dst,
+        keys: childInfo.keys,
+        index: 0,
+        isArray: childIsArray,
+      });
+    }
+
+    return { ok: true, value: rootInfo.dst };
+  } catch (err) {
+    if (err instanceof RangeError) {
+      return { ok: false, code: "payload_too_complex", reason: err.message };
+    }
+    return { ok: false, code: "invalid_envelope", reason: "failed reading save envelope property" };
+  }
 }
 
 /**
@@ -75,13 +391,13 @@ function safeClone(value, state = { count: 0 }) {
  */
 export function buildSaveKey(systemId, profileId, cartDigestSha256) {
   if (typeof systemId !== "string" || !KEBAB_RE.test(systemId)) {
-    throw new Error(`Invalid systemId for save key: ${String(systemId)}`);
+    throw new Error(`Invalid systemId for save key: ${formatSafeValue(systemId)}`);
   }
   if (typeof profileId !== "string" || !KEBAB_RE.test(profileId)) {
-    throw new Error(`Invalid profileId for save key: ${String(profileId)}`);
+    throw new Error(`Invalid profileId for save key: ${formatSafeValue(profileId)}`);
   }
   if (typeof cartDigestSha256 !== "string" || !SHA256_RE.test(cartDigestSha256)) {
-    throw new Error(`Invalid sha256 digest for save key: ${String(cartDigestSha256)}`);
+    throw new Error(`Invalid sha256 digest for save key: ${formatSafeValue(cartDigestSha256)}`);
   }
   return `id:vm:v1:${systemId}:${profileId}:${cartDigestSha256}`;
 }
@@ -104,9 +420,12 @@ export function createSaveEnvelope({
   if (!Number.isInteger(stateVersion) || stateVersion < 0) {
     throw new Error("stateVersion must be a non-negative integer");
   }
-  const keyCheck = assertNoDangerousKeys(payload);
-  if (!keyCheck.ok) {
-    throw new Error(keyCheck.reason);
+  const snap = snapshotSaveValue(payload);
+  if (!snap.ok) {
+    if (snap.code === "payload_too_complex") {
+      throw new RangeError(snap.reason);
+    }
+    throw new Error(snap.reason);
   }
   return deepFreeze({
     schema: SAVE_SCHEMA,
@@ -115,117 +434,136 @@ export function createSaveEnvelope({
     cartId,
     sha256,
     stateVersion,
-    payload: safeClone(payload),
+    payload: snap.value,
   });
 }
 
 /**
  * Strictly validate an envelope against expected cartridge identity.
+ * Reads every property of `blob` at most once (TOCTOU-safe).
  * @param {unknown} blob
  * @param {{ systemId?: string, profileId?: string, sha256?: string, cartId?: string }} [expected]
  * @returns {{ ok: true, value: object } | { ok: false, code: string, reason: string }}
  */
 export function validateSaveEnvelope(blob, expected = {}) {
-  if (!blob || typeof blob !== "object" || Array.isArray(blob)) {
+  if (!blob || typeof blob !== "object" || Array.isArray(blob) || ArrayBuffer.isView(blob)) {
     return { ok: false, code: "invalid_envelope", reason: "save envelope must be an object" };
   }
-  const danger = assertNoDangerousKeys(blob);
-  if (!danger.ok) return danger;
+  let expSystemId;
+  let expProfileId;
+  let expSha256;
+  let expCartId;
+  try {
+    if (expected && typeof expected === "object") {
+      expSystemId = expected.systemId;
+      expProfileId = expected.profileId;
+      expSha256 = expected.sha256;
+      expCartId = expected.cartId;
+    }
+  } catch {
+    return { ok: false, code: "invalid_envelope", reason: "failed reading expected identity" };
+  }
 
-  if (blob.schema !== SAVE_SCHEMA) {
+  const snapRes = snapshotSaveValue(blob);
+  if (!snapRes.ok) return snapRes;
+  const snap = snapRes.value;
+
+  if (snap.schema !== SAVE_SCHEMA) {
     return {
       ok: false,
       code: "schema_mismatch",
-      reason: `expected schema '${SAVE_SCHEMA}', got '${String(blob.schema)}'`,
+      reason: `expected schema '${SAVE_SCHEMA}', got '${formatSafeValue(snap.schema)}'`,
     };
   }
-  if (typeof blob.systemId !== "string" || !KEBAB_RE.test(blob.systemId)) {
+  if (typeof snap.systemId !== "string" || !KEBAB_RE.test(snap.systemId)) {
     return { ok: false, code: "invalid_system_id", reason: "envelope systemId is invalid" };
   }
-  if (typeof blob.profileId !== "string" || !KEBAB_RE.test(blob.profileId)) {
+  if (typeof snap.profileId !== "string" || !KEBAB_RE.test(snap.profileId)) {
     return { ok: false, code: "invalid_profile_id", reason: "envelope profileId is invalid" };
   }
-  if (typeof blob.sha256 !== "string" || !SHA256_RE.test(blob.sha256)) {
+  if (typeof snap.sha256 !== "string" || !SHA256_RE.test(snap.sha256)) {
     return { ok: false, code: "invalid_sha256", reason: "envelope sha256 must be 64 lowercase hex chars" };
   }
-  if (typeof blob.cartId !== "string" || !blob.cartId.trim()) {
+  if (typeof snap.cartId !== "string" || !snap.cartId.trim()) {
     return { ok: false, code: "invalid_cart_id", reason: "envelope cartId must be a non-empty string" };
   }
-  if (!Number.isInteger(blob.stateVersion) || blob.stateVersion < 0) {
+  if (!Number.isInteger(snap.stateVersion) || snap.stateVersion < 0) {
     return {
       ok: false,
       code: "invalid_state_version",
       reason: "stateVersion must be a non-negative integer",
     };
   }
-  if (!("payload" in blob)) {
+  if (!Object.hasOwn(snap, "payload")) {
     return { ok: false, code: "missing_payload", reason: "save envelope missing payload" };
   }
 
-  if (expected.systemId !== undefined && blob.systemId !== expected.systemId) {
+  if (expSystemId !== undefined && snap.systemId !== expSystemId) {
     return {
       ok: false,
       code: "system_mismatch",
-      reason: `save systemId '${blob.systemId}' does not match '${expected.systemId}'`,
+      reason: `save systemId '${snap.systemId}' does not match '${formatSafeValue(expSystemId)}'`,
     };
   }
-  if (expected.profileId !== undefined && blob.profileId !== expected.profileId) {
+  if (expProfileId !== undefined && snap.profileId !== expProfileId) {
     return {
       ok: false,
       code: "profile_mismatch",
-      reason: `save profileId '${blob.profileId}' does not match '${expected.profileId}'`,
+      reason: `save profileId '${snap.profileId}' does not match '${formatSafeValue(expProfileId)}'`,
     };
   }
-  if (expected.sha256 !== undefined && blob.sha256 !== expected.sha256) {
+  if (expSha256 !== undefined && snap.sha256 !== expSha256) {
     return {
       ok: false,
       code: "digest_mismatch",
-      reason: `save sha256 '${blob.sha256}' does not match '${expected.sha256}'`,
+      reason: `save sha256 '${snap.sha256}' does not match '${formatSafeValue(expSha256)}'`,
     };
   }
-  if (expected.cartId !== undefined && blob.cartId !== expected.cartId) {
+  if (expCartId !== undefined && snap.cartId !== expCartId) {
     return {
       ok: false,
       code: "cart_mismatch",
-      reason: `save cartId '${blob.cartId}' does not match '${expected.cartId}'`,
+      reason: `save cartId '${snap.cartId}' does not match '${formatSafeValue(expCartId)}'`,
     };
   }
 
-  try {
-    return { ok: true, value: deepFreeze(safeClone(blob)) };
-  } catch (err) {
-    if (err instanceof RangeError) {
-      return { ok: false, code: "payload_too_complex", reason: err.message };
-    }
-    throw err;
-  }
+  return { ok: true, value: deepFreeze(snap) };
 }
 
 /**
  * Pure step-by-step migration of an id.vm-save/v1 envelope.
  * Refuses unknown future stateVersion > currentVersion WITHOUT mutating input.
+ * Reads exclusively from the validated snapshot (TOCTOU-safe).
  * @param {object} blob
  * @param {{ currentVersion: number, migrations?: Record<number, (payload: any) => any> }} opts
  */
 export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = {}) {
   const valid = validateSaveEnvelope(blob);
   if (!valid.ok) return valid;
+  const snap = valid.value;
+
   if (!Number.isInteger(currentVersion) || currentVersion < 0) {
     return { ok: false, code: "invalid_target_version", reason: "currentVersion must be a non-negative integer" };
   }
 
-  if (blob.stateVersion > currentVersion) {
+  if (snap.stateVersion > currentVersion) {
     return {
       ok: false,
       code: "future_state_version",
-      reason: `save stateVersion ${blob.stateVersion} is newer than supported ${currentVersion}; preserved unmodified`,
+      reason: `save stateVersion ${snap.stateVersion} is newer than supported ${currentVersion}; preserved unmodified`,
     };
   }
 
-  let version = blob.stateVersion;
-  let payload = safeClone(blob.payload);
+  const initialPayload = snapshotSaveValue(snap.payload);
+  if (!initialPayload.ok) return initialPayload;
+
+  let version = snap.stateVersion;
+  let payload = initialPayload.value;
   while (version < currentVersion) {
-    const migrateFn = migrations[version];
+    const migrateFn =
+      migrations && typeof migrations === "object" && Object.hasOwn(migrations, String(version))
+        ? migrations[version]
+        : null;
     if (typeof migrateFn !== "function") {
       return {
         ok: false,
@@ -233,10 +571,24 @@ export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = 
         reason: `no migration defined from stateVersion ${version} to ${version + 1}`,
       };
     }
-    const nextPayload = migrateFn(safeClone(payload));
-    const check = assertNoDangerousKeys(nextPayload);
-    if (!check.ok) return check;
-    payload = nextPayload;
+    const argClone = snapshotSaveValue(payload);
+    if (!argClone.ok) return argClone;
+    let nextPayload;
+    try {
+      nextPayload = migrateFn(argClone.value);
+    } catch (err) {
+      if (err instanceof RangeError) {
+        return { ok: false, code: "payload_too_complex", reason: err.message };
+      }
+      return {
+        ok: false,
+        code: "migration_failed",
+        reason: err && typeof err.message === "string" ? err.message : "migration threw an error",
+      };
+    }
+    const nextSnap = snapshotSaveValue(nextPayload);
+    if (!nextSnap.ok) return nextSnap;
+    payload = nextSnap.value;
     version += 1;
   }
 
@@ -244,12 +596,12 @@ export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = 
     ok: true,
     value: deepFreeze({
       schema: SAVE_SCHEMA,
-      systemId: blob.systemId,
-      profileId: blob.profileId,
-      cartId: blob.cartId,
-      sha256: blob.sha256,
+      systemId: snap.systemId,
+      profileId: snap.profileId,
+      cartId: snap.cartId,
+      sha256: snap.sha256,
       stateVersion: version,
-      payload: safeClone(payload),
+      payload,
     }),
   };
 }
@@ -267,11 +619,12 @@ export function createMemorySaveStore({ maxEntries = 128 } = {}) {
     put(envelope) {
       const valid = validateSaveEnvelope(envelope);
       if (!valid.ok) return valid;
-      const key = buildSaveKey(envelope.systemId, envelope.profileId, envelope.sha256);
+      const snap = valid.value;
+      const key = buildSaveKey(snap.systemId, snap.profileId, snap.sha256);
       if (!map.has(key) && map.size >= maxEntries) {
         return { ok: false, code: "store_full", reason: `save store reached limit (${maxEntries})` };
       }
-      map.set(key, deepFreeze(safeClone(envelope)));
+      map.set(key, snap);
       return { ok: true, key };
     },
     get(systemId, profileId, sha256) {

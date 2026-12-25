@@ -343,7 +343,7 @@ export async function runBenchmarkSuite(opts) {
     }
 
     const budgetProfile = BUDGET_PROFILES[workload.budgetClass] ?? BUDGET_PROFILES["60hz"];
-    const summary = summarizeIterations(iterations, budgetProfile);
+    const summary = summarizeIterations(iterations, budgetProfile, workload.fuelLimit);
 
     const pinnedDigest = workload.pinnedExpectedDigests?.[opts.frames] ?? null;
     const expectedFinalDigest = pinnedDigest ?? summary.expectedFinalDigest;
