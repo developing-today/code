@@ -481,7 +481,10 @@ mod tests {
         };
         let response = resolve(&two_hop(), &store);
         assert!(response.consistent);
-        assert_eq!(response.as_of_seq, 6, "the retry reads the state after the write");
+        assert_eq!(
+            response.as_of_seq, 6,
+            "the retry reads the state after the write"
+        );
         assert_eq!(response.lookups, 4, "both attempts are counted");
         assert_eq!(store.calls.get(), 4);
     }
