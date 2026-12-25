@@ -550,7 +550,7 @@ test("oracle: installHold has zero global listener leak across repeated mount+ca
   }
 });
 
-test("MBT oracle: installHold lostpointercapture parity clears handled on thrust and repeat buttons across 300 seeded sequences", () => {
+test("MBT oracle: installHold lostpointercapture parity clears handled on thrust and repeat buttons across 400 seeded sequences", () => {
   // Oracle: on both thrust ("cave-copter") and repeat ("prism-quay") buttons,
   // lostpointercapture followed by pointercancel/pointerleave/global-cancel MUST
   // clear handled so the next detail=1 click passes through, while
@@ -602,7 +602,7 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
     }
 
     // Randomized MBT trials against exact pointer-ownership state model.
-    for (let trial = 0; trial < 150; trial++) {
+    for (let trial = 0; trial < 200; trial++) {
       const pending = new Map();
       const win = trackedTarget({
         setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
@@ -610,57 +610,147 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
       });
       const doc = trackedTarget({ defaultView: win, hidden: false });
       const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
+      let mode = "hold";
+      let isActive = true;
+      let throwCapture = false;
+      btn.setPointerCapture = () => {
+        if (throwCapture) throw new Error("capture failed");
+      };
       const sent = [];
       let clicksPassed = 0;
-      const cancel = installHold({ ownerDocument: doc, querySelectorAll: () => [btn] }, id, k => sent.push(k), () => true, { mode: "hold" });
+      const cancel = installHold(
+        { ownerDocument: doc, querySelectorAll: () => [btn] },
+        id,
+        k => sent.push(k),
+        () => isActive,
+        { mode: () => mode },
+      );
       btn.addEventListener("click", () => { clicksPassed++; });
 
-      let modelPtr = null, modelLast = null, modelHandled = false, modelClicks = 0;
-      const modelClear = () => { modelHandled = false; modelLast = null; };
-      const modelRelease = (clear, remember) => {
-        if (modelPtr === null) return;
-        const ended = modelPtr;
-        modelPtr = null;
-        if (clear) modelClear();
-        else if (remember) modelLast = ended;
-      };
+      const thrustOps = [
+        ...ops,
+        ["flush", 0], ["down_throw", 1], ["down_throw", 2],
+        ["mode_tap", 0], ["mode_hold", 0],
+        ["active_false", 0], ["active_true", 0],
+        ["doc_hidden_true", 0], ["doc_hidden_false", 0],
+      ];
+      const activeOps = isThrust ? thrustOps : [...ops, ["flush", 0], ["down_throw", 1], ["mode_tap", 0], ["mode_hold", 0]];
 
-      const steps = 1 + nextInt(20);
+      let modelPtr = null, modelLast = null, modelHandled = false, modelClicks = 0;
+      let modelSentLen = 0;
       const modelActivePtrs = new Set();
+      // Independent insertion-ordered lost-pointer set (max 2) matching spec.
       const modelLostPtrs = new Set();
+      let modelAwaiting = 0;
       let modelSuppress = 0;
+      const modelClear = () => { modelHandled = false; modelLast = null; };
       const modelClearAll = () => {
         modelHandled = false;
         modelLast = null;
         modelActivePtrs.clear();
         modelLostPtrs.clear();
+        modelAwaiting = 0;
         modelSuppress = 0;
       };
+      const modelRelease = (clear, remember) => {
+        if (modelPtr === null) return;
+        const ended = modelPtr;
+        modelPtr = null;
+        if (isThrust && !doc.hidden && isActive) modelSentLen++;
+        if (clear) modelClear();
+        else if (remember) modelLast = ended;
+      };
+      const modelAddLost = (pid) => {
+        if (modelLostPtrs.has(pid)) return;
+        modelLostPtrs.add(pid);
+        while (modelLostPtrs.size > 2) {
+          const oldest = modelLostPtrs.values().next().value;
+          modelLostPtrs.delete(oldest);
+          if (modelSuppress > 0) modelSuppress--;
+        }
+      };
+      const modelFinishIfIdle = () => {
+        if (modelPtr === null && modelActivePtrs.size === 0 && modelSuppress === 0) modelClearAll();
+      };
+
+      const steps = 1 + nextInt(28);
       for (let s = 0; s < steps; s++) {
-        const [op, pid] = ops[nextInt(ops.length)];
-        if (op === "pointerdown") {
-          btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
+        const [op, pid] = activeOps[nextInt(activeOps.length)];
+        if (op === "mode_tap") {
+          mode = "tap";
+        } else if (op === "mode_hold") {
+          mode = "hold";
+        } else if (op === "active_false") {
+          isActive = false;
+        } else if (op === "active_true") {
+          isActive = true;
+        } else if (op === "doc_hidden_true") {
+          doc.hidden = true;
+        } else if (op === "doc_hidden_false") {
+          doc.hidden = false;
+        } else if (op === "flush") {
+          const fns = [...pending.keys()];
+          pending.clear();
+          for (const fn of fns) fn();
           if (isThrust) {
-            if (modelPtr === null && modelActivePtrs.size === 0 && modelLostPtrs.size === 0) modelClearAll();
-            modelLostPtrs.delete(pid);
-            if (!modelActivePtrs.has(pid)) {
-              modelActivePtrs.add(pid);
-              modelSuppress++;
-            }
-            if (modelPtr === null) modelPtr = pid;
+            if (modelPtr === null && modelActivePtrs.size === 0) modelClearAll();
           } else {
-            // Repeat replaces current owner and clears previous handled.
-            modelRelease(true, false);
-            modelHandled = true;
-            modelLast = null;
-            modelPtr = pid;
+            if (modelPtr === null) modelClear();
+            else if (mode !== "hold" || doc.hidden || !isActive) modelRelease(true, false);
+          }
+        } else if (op === "pointerdown" || op === "down_throw") {
+          throwCapture = op === "down_throw";
+          btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
+          throwCapture = false;
+          const canHold = mode === "hold" && !doc.hidden && isActive;
+          if (isThrust) {
+            const keepingActive = modelPtr !== null;
+            if (!keepingActive && !(canHold && (modelActivePtrs.size > 0 || modelLostPtrs.size > 0))) {
+              modelClearAll();
+            }
+            if (!canHold) {
+              // early return cleans up globals when idle
+            } else if (op === "down_throw") {
+              if (!keepingActive && modelActivePtrs.size === 0) modelClearAll();
+            } else {
+              if (modelLostPtrs.has(pid)) {
+                modelLostPtrs.delete(pid);
+                if (modelSuppress > 0) modelSuppress--;
+              }
+              if (modelActivePtrs.size === 0 && modelAwaiting > 0) {
+                modelSuppress = Math.min(modelSuppress, modelLostPtrs.size);
+                modelAwaiting = 0;
+              }
+              if (!modelActivePtrs.has(pid)) {
+                modelActivePtrs.add(pid);
+                modelSuppress++;
+              }
+              if (modelPtr === null) {
+                modelPtr = pid;
+                modelSentLen++;
+              }
+            }
+          } else {
+            // Repeat clears prior handled state before early returns.
+            modelClear();
+            if (canHold && op !== "down_throw") {
+              modelRelease(true, false);
+              modelHandled = true;
+              modelLast = null;
+              modelPtr = pid;
+            }
           }
         } else if (op === "click") {
           btn.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { button: 0, detail: pid }));
           if (isThrust) {
             if (modelSuppress > 0 && pid > 0) {
               modelSuppress--;
-              if (modelSuppress === 0 && modelPtr === null && modelActivePtrs.size === 0) modelClearAll();
+              if (modelAwaiting > 0) modelAwaiting--;
+              else if (modelActivePtrs.size === 0 && modelLostPtrs.size > modelSuppress) {
+                const oldest = modelLostPtrs.values().next().value;
+                modelLostPtrs.delete(oldest);
+              }
+              modelFinishIfIdle();
             } else {
               modelClicks++;
             }
@@ -677,29 +767,33 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
           btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid }));
           const clear = op === "pointercancel" || op === "pointerleave";
           if (isThrust) {
-            const modelFinishIfIdle = () => {
-              if (modelPtr === null && modelActivePtrs.size === 0 && modelSuppress === 0) modelClearAll();
-            };
             if (pid === modelPtr) {
               if (clear || op === "pointerup") {
                 modelActivePtrs.delete(pid);
                 modelLostPtrs.delete(pid);
+                if (clear && modelSuppress > 0) modelSuppress--;
+                if (op === "pointerup" && modelSuppress > 0) modelAwaiting++;
               }
-              if (clear && modelSuppress > 0) modelSuppress--;
               if (op === "lostpointercapture") {
                 modelActivePtrs.delete(pid);
-                modelLostPtrs.add(pid);
+                modelAddLost(pid);
               }
               modelPtr = null;
+              if (!doc.hidden && isActive) modelSentLen++;
               modelFinishIfIdle();
             } else if (modelLostPtrs.has(pid)) {
-              modelLostPtrs.delete(pid);
-              if (clear && modelSuppress > 0) modelSuppress--;
-              modelFinishIfIdle();
+              // Duplicate lostpointercapture is strictly idempotent.
+              if (op !== "lostpointercapture") {
+                modelLostPtrs.delete(pid);
+                if (clear && modelSuppress > 0) modelSuppress--;
+                else if (op === "pointerup" && modelSuppress > 0) modelAwaiting++;
+                modelFinishIfIdle();
+              }
             } else if (modelActivePtrs.has(pid)) {
               modelActivePtrs.delete(pid);
               if (clear && modelSuppress > 0) modelSuppress--;
-              else if (op === "lostpointercapture") modelLostPtrs.add(pid);
+              else if (op === "lostpointercapture") modelAddLost(pid);
+              else if (op === "pointerup" && modelSuppress > 0) modelAwaiting++;
               modelFinishIfIdle();
             }
           } else {
@@ -713,13 +807,20 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
         assert.equal(clicksPassed, modelClicks, `${id} trial ${trial} step ${s} (${op}:${pid})`);
         assert.equal(btn.dataset.held === "", modelPtr !== null, `${id} trial ${trial} step ${s} held`);
         if (isThrust) {
-          assert.equal(sent.length % 2, modelPtr !== null ? 1 : 0, `${id} trial ${trial} step ${s} thrust parity`);
+          assert.equal(sent.length, modelSentLen, `${id} trial ${trial} step ${s} thrust send count`);
+          assert.ok(modelLostPtrs.size <= 2, `${id} trial ${trial} step ${s} bounded lostPointers`);
           if (modelPtr !== null || modelActivePtrs.size > 0) {
             assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} timer armed while pointer held`);
+            assert.equal(win.listenerCount("blur"), 1, `${id} trial ${trial} step ${s} dropped blur while held`);
+            assert.equal(win.listenerCount("pagehide"), 1, `${id} trial ${trial} step ${s} dropped pagehide while held`);
+            assert.equal(doc.listenerCount("visibilitychange"), 1, `${id} trial ${trial} step ${s} dropped visibilitychange while held`);
           } else if (modelSuppress === 0) {
             assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} stale timer when idle`);
             assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} step ${s} leaked blur when idle`);
+            assert.equal(win.listenerCount("pagehide"), 0, `${id} trial ${trial} step ${s} leaked pagehide when idle`);
             assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} step ${s} leaked visibilitychange when idle`);
+          } else {
+            assert.equal(pending.size, 1, `${id} trial ${trial} step ${s} expected fallback timer when idle with suppress=${modelSuppress}`);
           }
         }
       }
@@ -961,7 +1062,7 @@ test("oracle: early clicks while second thrust finger is held preserve activePoi
   r.ev("pointerup", 1);
   assert.equal(r.click(1), false);
   assert.equal(r.click(2), false);
-  assert.equal(r.counts().timers, 0);
+  assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 2, dl: 1, timers: 0 });
   r.ev("pointerup", 2);
   assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
   assert.equal(r.click(3), true);
@@ -980,4 +1081,202 @@ test("oracle: thrust fresh pointerdown after completed tap clears stale suppress
   assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
   assert.equal(r.click(3), true);
   r.cancel.destroy();
+});
+
+test("oracle: duplicate lostpointercapture is idempotent and never leaks globals (R2 Probes A, A2, F)", () => {
+  // Probe A: down(1)->lpc(1)->lpc(1)->cancel(1)->click(1)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("lostpointercapture", 1);
+    assert.equal(r.counts().timers, 1, "Probe A: idle lpc arms fallback timer");
+    r.ev("lostpointercapture", 1);
+    assert.equal(r.counts().timers, 1, "Probe A: duplicate lpc keeps timer armed");
+    r.ev("pointercancel", 1);
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(1), true, "Probe A: genuine click must pass through");
+    r.cancel.destroy();
+  }
+  // Probe A2: down(1)->lpc(1)->lpc(1)->up(1)->flush->click(1)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("lostpointercapture", 1);
+    r.ev("lostpointercapture", 1);
+    r.ev("pointerup", 1);
+    assert.equal(r.counts().timers, 1, "Probe A2: up(1) arms fallback timer");
+    r.flushTimers();
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(1), true, "Probe A2: genuine click after flush must pass through");
+    r.cancel.destroy();
+  }
+  // Probe F: dup secondary lpc(2)->cancel(2)->up(1)->click(1)->click(2)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev("lostpointercapture", 2);
+    r.ev("lostpointercapture", 2);
+    r.ev("pointercancel", 2);
+    r.ev("pointerup", 1);
+    assert.equal(r.counts().timers, 1);
+    assert.equal(r.click(1), false, "Probe F: trailing click(1) suppressed");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(2), true, "Probe F: genuine click(2) passes");
+    r.cancel.destroy();
+  }
+});
+
+test("oracle: lostPointers is bounded, expires on idle timer/TTL, retires same pointerId reuse, and drops stale awaitingClicks (R2 Probes B, B2, B3, B4, E)", () => {
+  // Probe B: 5x lpc with swallowed ups -> bounded suppression (<=2) and armed timer
+  {
+    const r = trackedThrustRig();
+    for (let i = 1; i <= 5; i++) {
+      r.ev("pointerdown", i);
+      r.ev("lostpointercapture", i);
+    }
+    assert.equal(r.counts().timers, 1, "Probe B: fallback timer must be armed");
+    const passed = [1, 2, 3, 4, 5, 6].map(i => r.click(i));
+    assert.deepEqual(passed, [false, false, true, true, true, true], "Probe B: lostPointers capped at 2");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    r.cancel.destroy();
+  }
+  // Probe B2: 3x lpc swallowed up -> normal tap(4) -> bounded suppression
+  {
+    const r = trackedThrustRig();
+    for (let i = 1; i <= 3; i++) {
+      r.ev("pointerdown", i);
+      r.ev("lostpointercapture", i);
+    }
+    r.ev("pointerdown", 4);
+    r.ev("pointerup", 4);
+    assert.deepEqual([r.click(4), r.click(5), r.click(6), r.click(7)], [false, false, false, true], "Probe B2: bounded to 3");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    r.cancel.destroy();
+  }
+  // Probe B3: desktop mouse reusing pointerId=1 before prior up does not double-count suppressClicks
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("lostpointercapture", 1);
+    r.ev("pointerdown", 1);
+    r.ev("pointerup", 1);
+    assert.equal(r.click(1), false, "Probe B3: trailing click(1) suppressed");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(2), true, "Probe B3: genuine click(2) passes");
+    r.cancel.destroy();
+  }
+  // Probe B4: lpc(1) -> fast tap(2) -> fast tap(3) drops stale awaitingClicks from tap(2)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("lostpointercapture", 1);
+    r.ev("pointerdown", 2);
+    r.ev("pointerup", 2);
+    r.ev("pointerdown", 3);
+    r.ev("pointerup", 3);
+    assert.deepEqual([r.click(3), r.click(4), r.click(5)], [false, false, true], "Probe B4: stale awaitingClicks dropped");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    r.cancel.destroy();
+  }
+  // Probe E: down(1)->down(2)->up(1)->lpc(2) arms fallback timer and clears globals on flush
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev("pointerup", 1);
+    r.ev("lostpointercapture", 2);
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 2, dl: 1, timers: 1 }, "Probe E: timer armed");
+    r.flushTimers();
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, "Probe E: flush releases globals");
+    r.cancel.destroy();
+  }
+  // TTL expiry when Date.now() advances past 400ms even if setTimeout was throttled
+  {
+    const origNow = Date.now;
+    let now = 1000;
+    Date.now = () => now;
+    try {
+      const r = trackedThrustRig();
+      r.ev("pointerdown", 1);
+      r.ev("lostpointercapture", 1);
+      now += 401;
+      r.ev("pointerdown", 2);
+      r.ev("pointerup", 2);
+      assert.equal(r.click(2), false, "TTL: trailing click(2) suppressed");
+      assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+      assert.equal(r.click(3), true, "TTL: expired lpc(1) must not suppress click(3)");
+      r.cancel.destroy();
+    } finally {
+      Date.now = origNow;
+    }
+  }
+});
+
+test("oracle: pointerdown early returns release global listeners and preserve uncaptured fallback clicks (R2 Probes C & D)", () => {
+  const mkRig = (id, key) => {
+    const pending = new Map();
+    const win = trackedTarget({
+      setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
+      clearTimeout(fn) { pending.delete(fn); },
+    });
+    const doc = trackedTarget({ defaultView: win, hidden: false });
+    let shouldThrow = false;
+    let mode = "hold";
+    let isActive = true;
+    const btn = Object.assign(new EventTarget(), {
+      dataset: { key },
+      isConnected: true,
+      setPointerCapture() { if (shouldThrow) throw new Error("nope"); },
+    });
+    let clicks = 0;
+    const cancel = installHold({ ownerDocument: doc, querySelectorAll: () => [btn] }, id, () => {}, () => isActive, { mode: () => mode });
+    btn.addEventListener("click", () => { clicks++; });
+    const ev = (type, pointerId = 1, detail = 1) =>
+      btn.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { button: 0, pointerId, detail }));
+    const click = (pointerId = 1) => {
+      const before = clicks;
+      ev("click", pointerId, 1);
+      return clicks > before;
+    };
+    const counts = () => ({ wl: win.listenerCount("blur") + win.listenerCount("pagehide"), dl: doc.listenerCount("visibilitychange"), timers: pending.size });
+    return {
+      ev, click, counts, cancel,
+      setMode: m => { mode = m; },
+      setHidden: h => { doc.hidden = h; },
+      setActive: a => { isActive = a; },
+      setThrow: t => { shouldThrow = t; },
+    };
+  };
+
+  // Probe C: all 6 variants across thrust and repeat release wl=0, dl=0, timers=0
+  for (const [label, id, key, trigger] of [
+    ["thrust mode->tap", "cave-copter", "x", r => r.setMode("tap")],
+    ["thrust doc.hidden", "cave-copter", "x", r => r.setHidden(true)],
+    ["thrust active->false", "cave-copter", "x", r => r.setActive(false)],
+    ["thrust capture throws", "cave-copter", "x", r => r.setThrow(true)],
+    ["repeat mode->tap", "prism-quay", "d", r => r.setMode("tap")],
+    ["repeat capture throws", "prism-quay", "d", r => r.setThrow(true)],
+  ]) {
+    const r = mkRig(id, key);
+    r.ev("pointerdown", 1);
+    r.ev("lostpointercapture", 1);
+    r.ev("pointerup", 1);
+    trigger(r);
+    r.ev("pointerdown", 2);
+    assert.deepEqual(r.counts(), { wl: 0, dl: 0, timers: 0 }, `Probe C (${label})`);
+    r.cancel.destroy();
+  }
+
+  // Probe D: lpc(1) -> throwing down(2) -> click(2) lets uncaptured fallback click pass
+  {
+    const r = mkRig("cave-copter", "x");
+    r.ev("pointerdown", 1);
+    r.ev("lostpointercapture", 1);
+    r.setThrow(true);
+    r.ev("pointerdown", 2);
+    assert.deepEqual(r.counts(), { wl: 0, dl: 0, timers: 0 }, "Probe D: globals released");
+    assert.equal(r.click(2), true, "Probe D: uncaptured fallback click(2) must pass");
+    r.cancel.destroy();
+  }
 });
