@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "pico8",
+  "component": "clean-room-pico8-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://www.lexaloffle.com/dl/docs/pico-8_manual.html",
+  "revision": "original",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room PICO-8-compatible host adapter (pkgs/id-explorer/platforms/adapters/pico8.mjs), bounded sandboxed PICO-8 Lua-subset interpreter, clean-room midpoint ellipse rasterizer, clean-room 4x5/4x6 bitmap font, and original .p8 fixtures (pkgs/id-explorer/platforms/fixtures/pico8/) written from public format documentation. Zero official PICO-8 runtime, zero BBS scraper, zero fake-08 ao.{c,h}, and zero CC-BY-SA oval code.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

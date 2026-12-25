@@ -1,0 +1,288 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
+import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
+import { sha256Hex } from "../sha256.mjs";
+import { validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  PICO8_SYSTEM_DESCRIPTOR,
+  createPico8Adapter,
+  parseP8Cartridge,
+} from "../adapters/pico8.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixturesDir = path.resolve(here, "../fixtures/pico8");
+const adapterPath = path.resolve(here, "../adapters/pico8.mjs");
+
+const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const beaconBytes = readFixture("beacon.p8");
+const multicartBytes = readFixture("multicart.p8");
+const badHeaderBytes = readFixture("bad-header.p8");
+const infiniteLoopBytes = readFixture("infinite-loop.p8");
+const sandboxEscapeBytes = readFixture("sandbox-escape.p8");
+const fakeBombPngBytes = readFixture("fake-bomb.p8.png");
+const validContainerPngBytes = readFixture("valid-container.p8.png");
+const badPngBytes = readFixture("bad-png.p8.png");
+
+const encodeP8 = (lua, extra = "") =>
+  new TextEncoder().encode(`pico-8 cartridge\nversion 41\n__lua__\n${lua}\n${extra}`);
+
+function pixelRgba(rgba, x, y) {
+  const idx = (y * 128 + x) * 4;
+  return [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+}
+
+test("PICO-8 descriptor and adapter satisfy Contracts #1 and #3 (oracle: system-registry.mjs & adapter-contract.mjs)", () => {
+  const descRes = validateSystemDescriptor(PICO8_SYSTEM_DESCRIPTOR);
+  assert.equal(descRes.ok, true, descRes.ok ? "" : descRes.errors.join("; "));
+  assert.equal(descRes.value.cabinetRoute, "/try/system/pico8/");
+  assert.equal(descRes.value.capabilities.stepMode, "frame");
+
+  const adapter = createPico8Adapter();
+  assertAdapterContract(adapter);
+  const diag = adapter.getDiagnostics();
+  assert.equal(validateDiagnostics(diag).ok, true);
+  assert.equal(diag.stepMode, "frame");
+  assert.equal(diag.instructionStep, false);
+  assert.equal(diag.loaded, false);
+  assert.equal(diag.guestHash, null);
+});
+
+test("PICO-8 fixture manifest validates cleanly and matches beacon.p8 digest (oracle: cartridge-manifest.schema.json)", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(fixturesDir, "manifest.json"), "utf8"));
+  assert.equal(manifest.length, 1);
+  const res = validateCartridgeManifest(manifest[0]);
+  assert.equal(res.ok, true, res.ok ? "" : res.errors.join("; "));
+  assert.equal(manifest[0].sha256, sha256Hex(beaconBytes));
+  assert.equal(manifest[0].sizeBytes, beaconBytes.length);
+});
+
+test("PICO-8 adapter source contains no forbidden host APIs or third-party code (oracle: M0 licensing & sandbox policy)", () => {
+  const src = fs.readFileSync(adapterPath, "utf8");
+  for (const banned of [
+    /\bimport\s+.*["']node:/,
+    /\brequire\s*\(/,
+    /\beval\s*\(/,
+    /\bnew\s+Function\s*\(/,
+    /\bchild_process\b/,
+    /\bfetch\s*\(/,
+    /\bMath\.random\s*\(/,
+    /\bDate\.now\s*\(/,
+    /\bstackoverflow\b/i,
+    /\bao\.[ch]\b/,
+  ]) {
+    assert.equal(banned.test(src), false, `adapter matched banned pattern ${banned}`);
+  }
+});
+
+test("beacon.p8 parses sections, renders 128x128 primitives/sprites/map, handles btn/btnp, and persists cartdata (oracle: beacon.p8 coordinates & palette)", () => {
+  const parsed = parseP8Cartridge(beaconBytes);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.flags[1], 1);
+  assert.equal(parsed.map[0], 1);
+
+  const adapter = createPico8Adapter();
+  assert.equal(adapter.load(beaconBytes, { cartId: "pico8/beacon" }).ok, true);
+  assert.deepEqual(adapter.getTraceEntries(), ["pico8:beacon:init"]);
+
+  const f1 = adapter.runFrame();
+  assert.equal(f1.ok, true);
+  assert.equal(f1.ran, true);
+  assert.equal(f1.frameCount, 1);
+  assert.equal(f1.frameDirty, true);
+
+  const frame1 = adapter.getFrame();
+  assert.equal(frame1.width, 128);
+  assert.equal(frame1.height, 128);
+  assert.equal(frame1.rgba.length, 128 * 128 * 4);
+
+  // Background color 1 = #1d2b53
+  assert.deepEqual(pixelRgba(frame1.rgba, 120, 120), [0x1d, 0x2b, 0x53, 255]);
+  // rectfill(10,12,29,23,3) + rect(...,7): border white (#fff1e8), interior dark green (#008751)
+  assert.deepEqual(pixelRgba(frame1.rgba, 10, 12), [0xff, 0xf1, 0xe8, 255]);
+  assert.deepEqual(pixelRgba(frame1.rgba, 15, 17), [0x00, 0x87, 0x51, 255]);
+  // circfill(96,24,8,12): center blue (#29adff)
+  assert.deepEqual(pixelRgba(frame1.rgba, 96, 24), [0x29, 0xad, 0xff, 255]);
+  // ovalfill(56,72,100,96,8) + oval(...,7): center red (#ff004d), top/bottom/left/right white border
+  assert.deepEqual(pixelRgba(frame1.rgba, 78, 84), [0xff, 0x00, 0x4d, 255]);
+  assert.deepEqual(pixelRgba(frame1.rgba, 78, 72), [0xff, 0xf1, 0xe8, 255]);
+  assert.deepEqual(pixelRgba(frame1.rgba, 78, 96), [0xff, 0xf1, 0xe8, 255]);
+  assert.deepEqual(pixelRgba(frame1.rgba, 56, 84), [0xff, 0xf1, 0xe8, 255]);
+  assert.deepEqual(pixelRgba(frame1.rgba, 100, 84), [0xff, 0xf1, 0xe8, 255]);
+  // spr(1, 32, 40): diamond center (35,43) yellow (#ffec27)
+  assert.deepEqual(pixelRgba(frame1.rgba, 35, 43), [0xff, 0xec, 0x27, 255]);
+
+  // Move right + O button (z): updates x by +2, increments cartdata[0], records muted sfx.
+  assert.equal(adapter.keyDown("ArrowRight"), true);
+  assert.equal(adapter.keyDown("z"), true);
+  adapter.runFrame();
+  const frame2 = adapter.getFrame();
+  assert.deepEqual(pixelRgba(frame2.rgba, 37, 43), [0xff, 0xec, 0x27, 255]);
+  assert.equal(adapter.getCartdata()[0], 1);
+  assert.equal(adapter.getAudioEvents().length, 1);
+  assert.equal(adapter.getAudioEvents()[0].muted, true);
+
+  // Holding O does not re-trigger btnp(4).
+  adapter.runFrame();
+  assert.equal(adapter.getCartdata()[0], 1);
+
+  // resetSameRom preserves cartdata by default.
+  assert.equal(adapter.resetSameRom({ preserveCartData: true }).ok, true);
+  assert.equal(adapter.getCartdata()[0], 1);
+  assert.equal(adapter.resetSameRom({ preserveCartData: false }).ok, true);
+  assert.equal(adapter.getCartdata()[0], 0);
+});
+
+test("midpoint ellipse oval and ovalfill stay strictly inside bounding box and are symmetric (oracle: ellipse equation (x/a)^2 + (y/b)^2 <= 1)", () => {
+  const cart = encodeP8(`function _draw()
+ cls(0)
+ ovalfill(20, 30, 61, 55, 8)
+ oval(20, 30, 61, 55, 7)
+ oval(80, 10, 80, 10, 11)
+ oval(85, 10, 95, 10, 10)
+ oval(100, 10, 100, 20, 12)
+end`);
+  const adapter = createPico8Adapter();
+  assert.equal(adapter.load(cart).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const { rgba } = adapter.getFrame();
+
+  // Check bounding box extents are untouched outside [20..61] x [30..55] (except degenerate shapes at x>=80).
+  for (let y = 25; y <= 60; y++) {
+    for (let x = 15; x <= 66; x++) {
+      const [r, g, b] = pixelRgba(rgba, x, y);
+      const lit = r !== 0 || g !== 0 || b !== 0;
+      if (x < 20 || x > 61 || y < 30 || y > 55) {
+        assert.equal(lit, false, `pixel leaked outside ellipse bbox at (${x},${y})`);
+      }
+    }
+  }
+  // Check 4-way mirror symmetry inside [20..61] x [30..55].
+  for (let y = 30; y <= 55; y++) {
+    for (let x = 20; x <= 61; x++) {
+      const mx = 61 - (x - 20);
+      const my = 55 - (y - 30);
+      assert.deepEqual(pixelRgba(rgba, x, y), pixelRgba(rgba, mx, y), `horizontal asymmetry at (${x},${y})`);
+      assert.deepEqual(pixelRgba(rgba, x, y), pixelRgba(rgba, x, my), `vertical asymmetry at (${x},${y})`);
+    }
+  }
+  // Degenerate point, horizontal line, vertical line.
+  assert.deepEqual(pixelRgba(rgba, 80, 10), [0x00, 0xe4, 0x36, 255]);
+  assert.deepEqual(pixelRgba(rgba, 90, 10), [0xff, 0xec, 0x27, 255]);
+  assert.deepEqual(pixelRgba(rgba, 100, 15), [0x29, 0xad, 0xff, 255]);
+});
+
+test("PICO-8 negative fixtures and .p8.png anti-bomb checks fail closed (oracle: .p8 & PNG container specs)", () => {
+  const adapter = createPico8Adapter();
+  assert.equal(adapter.validate(new Uint8Array(0)).code, "empty_cartridge");
+  assert.equal(adapter.validate(new Uint8Array(262145)).code, "rom_too_large");
+  assert.equal(adapter.validate(multicartBytes).code, "unsupported_multicart");
+  assert.equal(adapter.validate(badHeaderBytes).code, "invalid_header");
+  assert.equal(adapter.validate(fakeBombPngBytes).code, "decompression_bomb");
+  assert.equal(adapter.validate(validContainerPngBytes).code, "unsupported_p8_png");
+  assert.equal(adapter.validate(badPngBytes).code, "invalid_png");
+
+  const badGfx = encodeP8("cls(0)", "__gfx__\nzzzz\n");
+  assert.equal(adapter.validate(badGfx).code, "malformed_section");
+  const badSyntax = encodeP8("function _draw(");
+  assert.equal(adapter.validate(badSyntax).code, "syntax_error");
+});
+
+test("PICO-8 Lua sandbox enforces bounds, blocks prototype escape, and implements PICO-8 syntax/API (oracle: PICO-8 manual)", () => {
+  const a1 = createPico8Adapter();
+  assert.equal(a1.load(infiniteLoopBytes).ok, true);
+  assert.equal(a1.runFrame().code, "fuel_exhausted");
+  assert.equal(a1.getDiagnostics().paused, true);
+
+  const a2 = createPico8Adapter();
+  assert.equal(a2.load(sandboxEscapeBytes).ok, true);
+  assert.equal(a2.runFrame().code, "runtime_error");
+
+  // Exercise PICO-8 extensions: // comments, !=, +=, \= floor div, single-line if, sin/cos/atan2 turns, pal/palt, add/del/all.
+  const extCart = encodeP8(`// header comment
+function _init()
+ local list = {}
+ add(list, 10)
+ add(list, 20)
+ add(list, 30)
+ del(list, 20)
+ local sum = 0
+ for v in all(list) do sum += v end
+ if (sum != 40) printh("bad_sum")
+ local q = 7 \\ 2
+ if (q == 3) printh("div_ok") else printh("div_bad")
+ // PICO-8 sin(0.25) == -1, cos(0.25) ~= 0, atan2(0, -1) == 0.25
+ if (abs(sin(0.25) - (-1)) < 0.001) printh("sin_ok")
+ if (abs(atan2(0, -1) - 0.25) < 0.001) printh("atan2_ok")
+ local t = {}
+ t["__proto__"] = 1
+ t.constructor = 2
+ if (globalThis == nil and process == nil and require == nil) printh("sandbox_ok")
+ srand(123)
+ color_idx = flr(rnd(15)) + 1
+end
+function _draw()
+ pal(1, 8, 0)
+ cls(2)
+ pset(0, 0, 1)
+ pal(2, 11, 1)
+end`);
+  const a3 = createPico8Adapter();
+  assert.equal(a3.load(extCart).ok, true);
+  assert.equal(a3.runFrame().ok, true);
+  assert.equal(({}).constructor === 2, false);
+  assert.deepEqual(a3.getTraceEntries(), ["div_ok", "sin_ok", "atan2_ok", "sandbox_ok"]);
+  // Draw palette pal(1, 8, 0) maps pset(0,0,1) -> color 8 (red #ff004d).
+  assert.deepEqual(pixelRgba(a3.getFrame().rgba, 0, 0), [0xff, 0x00, 0x4d, 255]);
+  // Screen palette pal(2, 11, 1) maps cls(2) -> color 11 (green #00e436).
+  assert.deepEqual(pixelRgba(a3.getFrame().rgba, 1, 0), [0x00, 0xe4, 0x36, 255]);
+});
+
+test("PICO-8 snapshot/restore round-trips through JSON and enforces Contract #4 isolation (oracle: save-envelope.mjs)", () => {
+  const adapter = createPico8Adapter();
+  adapter.load(beaconBytes, { cartId: "pico8/beacon" });
+  adapter.keyDown("ArrowRight");
+  adapter.keyDown("z");
+  adapter.runFrame();
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const savedHash = sha256Hex(adapter.getFrame().rgba);
+  const wire = JSON.parse(JSON.stringify(snap.envelope));
+
+  assert.equal(adapter.restore({ ...wire, systemId: "tic80" }).code, "system_mismatch");
+  assert.equal(adapter.restore({ ...wire, sha256: "f".repeat(64) }).code, "digest_mismatch");
+  assert.equal(adapter.restore({ ...wire, stateVersion: 4 }).code, "unsupported_state_version");
+
+  adapter.keyUp("z");
+  adapter.runFrame();
+  assert.equal(adapter.getDiagnostics().frameCount, 2);
+  assert.equal(adapter.restore(wire).ok, true);
+  assert.equal(adapter.getDiagnostics().frameCount, 1);
+  assert.equal(adapter.getCartdata()[0], 1);
+  assert.equal(sha256Hex(adapter.getFrame().rgba), savedHash);
+});
+
+test("PICO-8 execution is deterministic across fresh adapter instances (oracle: seeded PRNG & fixed step clock)", () => {
+  const cart = encodeP8(`function _init()
+ srand(99)
+end
+function _draw()
+ cls(0)
+ for i=1,16 do
+  pset(flr(rnd(128)), flr(rnd(128)), (i % 15) + 1)
+ end
+end`);
+  const a1 = createPico8Adapter();
+  const a2 = createPico8Adapter();
+  assert.equal(a1.load(cart).ok, true);
+  assert.equal(a2.load(cart).ok, true);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(a1.runFrame().ok, true);
+    assert.equal(a2.runFrame().ok, true);
+  }
+  assert.equal(sha256Hex(a1.getFrame().rgba), sha256Hex(a2.getFrame().rgba));
+});
