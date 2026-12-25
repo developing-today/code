@@ -46,8 +46,7 @@ const TEST_TRAIL_WASM = new Uint8Array([
   0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b,
 ]);
 
-// Minimal valid Plaza ABI v1 WASM module for /try/platforms/?id=roc-html when built/ is absent.
-// Exports: memory, plaza_alloc, plaza_free, plaza_init, plaza_update, plaza_view, plaza_records, plaza_out_len.
+// Lightweight WebWasmApp shim for /try/store/runtime.mjs and /try/runtime.mjs when built/ is absent.
 const TEST_STORE_RUNTIME_SHIM = `
 export class WebWasmApp {
   constructor(url) {
@@ -86,10 +85,28 @@ export class WebWasmApp {
     return this.items[this.idx] ?? "";
   }
   records() {
+    if (this.url.includes("study")) {
+      return { day: 1, due_today: 1, front: "kilo", answer: "10^3", cards: 3 };
+    }
     return { cycles: this.cycles, pc: 0x200 + this.cycles * 2, v: [this.v0], error: "" };
   }
 }
 `;
+
+function cspForPath(pathname) {
+  const isStore = pathname.startsWith("/try/store/");
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "connect-src 'self'",
+    isStore ? "img-src 'self' https:" : "img-src 'self'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    isStore ? "frame-src 'self'" : "frame-src 'none'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
 
 async function loadPlaywright() {
   for (const spec of ["playwright-core", "playwright"]) {
@@ -120,7 +137,7 @@ async function loadPlaywright() {
   return mod.chromium ? mod : mod.default;
 }
 
-async function startExplorerTestServer() {
+async function startExplorerTestServer({ publicStore = false, mountPalette = false } = {}) {
   const db = catalogDb();
   const actor = await storeActor(
     "issuer/subject",
@@ -151,6 +168,9 @@ async function startExplorerTestServer() {
         const apiRes = await storeResponse(webReq, db, actor);
         const resHeaders = {};
         for (const [k, v] of apiRes.headers.entries()) resHeaders[k] = v;
+        if (publicStore) {
+          resHeaders["x-launchpad-accounts"] = "passkeys";
+        }
         res.writeHead(apiRes.status, resHeaders);
         res.end(Buffer.from(await apiRes.arrayBuffer()));
         return;
@@ -166,6 +186,28 @@ async function startExplorerTestServer() {
         res.writeHead(200, { "Content-Type": "application/wasm" });
         res.end(TEST_TRAIL_WASM);
         return;
+      }
+
+      if (pathname === "/try/platforms/si-prefixes.json") {
+        const deckPath = path.join(REPO_ROOT, "pkgs/id/apps/study/examples/si-prefixes.json");
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(readFileSync(deckPath));
+        return;
+      }
+
+      for (const [wasmName, exampleDir] of [
+        ["roc-counter.wasm", "pkgs/id/examples/roc-counter/counter.wasm"],
+        ["rust-counter.wasm", "pkgs/id/examples/rust-counter/counter.wasm"],
+        ["zig-counter.wasm", "pkgs/id/examples/zig-counter/counter.wasm"],
+      ]) {
+        if (pathname === `/try/platforms/${wasmName}`) {
+          const full = path.join(REPO_ROOT, exampleDir);
+          if (existsSync(full)) {
+            res.writeHead(200, { "Content-Type": "application/wasm" });
+            res.end(readFileSync(full));
+            return;
+          }
+        }
       }
 
       if (!pathname.startsWith("/try/")) {
@@ -196,14 +238,36 @@ async function startExplorerTestServer() {
       const direct = path.resolve(EXPLORER_ROOT, relFile);
       if (direct.startsWith(EXPLORER_ROOT + path.sep) && existsSync(direct) && statSync(direct).isFile()) {
         const ext = path.extname(direct).toLowerCase();
-        res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
-        res.end(readFileSync(direct));
+        const extraHeaders = {};
+        if (ext === ".html") {
+          extraHeaders["Content-Security-Policy"] = cspForPath(pathname);
+        }
+        let payload = readFileSync(direct);
+        if (mountPalette && relFile === "store/index.html") {
+          payload = Buffer.from(
+            payload
+              .toString("utf8")
+              .replace(
+                "</head>",
+                '<link rel="stylesheet" href="../community/palette.css" /><script type="module" src="/try/community/palette.mjs"></script></head>',
+              )
+              .replace(
+                "</body>",
+                '<button type="button" data-palette-open>Command palette</button></body>',
+              ),
+          );
+        }
+        res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream", ...extraHeaders });
+        res.end(payload);
         return;
       }
 
       // SPA fallback for /try/system/<id>/[cart/<slug>/]
       if (/^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?\/$/.test(pathname)) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": cspForPath(pathname),
+        });
         res.end(readFileSync(path.join(EXPLORER_ROOT, "system/index.html")));
         return;
       }
@@ -229,7 +293,7 @@ async function startExplorerTestServer() {
 }
 
 test(
-  "live Chromium E2E: Store, Platforms preview, and System Console cleanly separate ID/Roc platforms from cartridge machines (oracle: #32083 live browser invariants)",
+  "live Chromium E2E: Store, Command Palette, Platforms preview, and System Console cleanly separate ID/Roc platforms from cartridge machines with zero CSP violations (oracle: #32083 live browser invariants)",
   { timeout: 60000 },
   async (t) => {
     const pw = await loadPlaywright();
@@ -238,7 +302,7 @@ test(
       process.env.CHROME_BIN ||
       (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined);
 
-    const server = await startExplorerTestServer();
+    const server = await startExplorerTestServer({ mountPalette: true });
     t.after(() => server.close());
 
     const browser = await pw.chromium.launch({
@@ -250,11 +314,45 @@ test(
 
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const pageErrors = [];
+    const cspViolations = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
+    await page.addInitScript(() => {
+      window.__cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (ev) => {
+        window.__cspViolations.push(`${ev.violatedDirective}:${ev.blockedURI}`);
+      });
+    });
 
-    // 1. Live /try/store/ verification
-    await page.goto(`${server.origin}/try/store/`, { waitUntil: "networkidle" });
+    const collectCsp = async (label) => {
+      const seen = await page.evaluate(() => window.__cspViolations || []);
+      for (const v of seen) cspViolations.push(`${label} -> ${v}`);
+    };
+
+    const nonPlatformIds = [
+      "chip-8",
+      "wasm-4",
+      "flock-roc",
+      "rust-world",
+      "zig-sdk",
+      "roc-egui",
+      "roc-iced",
+    ];
+    const expectedPlatformIds = [
+      "roc-gemini",
+      "roc-gopher",
+      "roc-html",
+      "roc-ssh",
+      "roc-stdio",
+      "roc-telnet",
+      "roc-world",
+      "roc-world-pure",
+      "web-wasm",
+    ];
+
+    // 1. Live /try/store/ verification (with destination propagation ?dns=target.example)
+    await page.goto(`${server.origin}/try/store/?dns=target.example`, { waitUntil: "networkidle" });
     await page.locator("#cards button").first().waitFor({ state: "visible", timeout: 15000 });
+    await collectCsp("/try/store/");
 
     // Keyboard tab order invariants (store-browser.mjs parity).
     const allTab = page.locator('[data-tab="all"]');
@@ -274,30 +372,71 @@ test(
     await page.keyboard.press("End");
     assert.equal(await savedTab.evaluate((el) => document.activeElement === el), true);
 
-    // Platforms optgroup must NOT list CHIP-8 or WASM-4.
+    // Platforms optgroup must NOT list CHIP-8, WASM-4, Desktop, or Simulation.
     const hostOptions = await page
       .locator('#platform optgroup[label="Platforms"] option')
       .allTextContents();
-    assert.equal(hostOptions.includes("CHIP-8"), false, "CHIP-8 leaked into Platforms optgroup");
-    assert.equal(hostOptions.includes("WASM-4"), false, "WASM-4 leaked into Platforms optgroup");
-
-    // Platforms tab lists ONLY actual ID/Roc platforms (no chip-8, wasm-4, flock-roc, rust-world, zig-sdk).
-    await platformTab.click();
-    const platformIds = await page
-      .locator("#cards button")
-      .evaluateAll((nodes) => nodes.map((n) => n.dataset.id));
-    assert.ok(platformIds.includes("web-wasm"), "expected web-wasm in Platforms tab");
-    assert.ok(platformIds.includes("roc-world"), "expected roc-world in Platforms tab");
-    assert.ok(platformIds.includes("roc-ssh"), "expected roc-ssh in Platforms tab");
-    for (const nonPlatformId of ["chip-8", "wasm-4", "flock-roc", "rust-world", "zig-sdk"]) {
+    for (const forbiddenOpt of ["CHIP-8", "WASM-4", "Desktop", "Simulation"]) {
       assert.equal(
-        platformIds.includes(nonPlatformId),
+        hostOptions.includes(forbiddenOpt),
         false,
-        `${nonPlatformId} must NOT appear under Platforms tab`,
+        `${forbiddenOpt} leaked into Platforms optgroup`,
       );
     }
 
-    // Cartridge machines tab lists chip-8 and wasm-4 with honest non-Roc-platform disclosures.
+    // Platforms tab lists ONLY the 9 genuine ID/Roc platforms (excluding chip-8, wasm-4, flock-roc, rust-world, zig-sdk, roc-egui, roc-iced).
+    await platformTab.click();
+    const platformIds = await page
+      .locator("#cards button")
+      .evaluateAll((nodes) => nodes.map((n) => n.dataset.id).sort());
+    assert.deepEqual(platformIds, expectedPlatformIds);
+
+    // @example filter also matches ONLY the 9 genuine ID/Roc platforms.
+    await allTab.click();
+    await page.selectOption("#platform", "@example");
+    const exampleIds = await page
+      .locator("#cards button")
+      .evaluateAll((nodes) => nodes.map((n) => n.dataset.id).sort());
+    assert.deepEqual(exampleIds, expectedPlatformIds);
+    await page.selectOption("#platform", "");
+
+    // Store search honesty: searching "roc platform" or "platform" does NOT return any cartridge machine or fixture preview.
+    for (const q of ["roc platform", "platform"]) {
+      await page.fill("#search", q);
+      const searchIds = await page
+        .locator("#cards button")
+        .evaluateAll((nodes) => nodes.map((n) => n.dataset.id));
+      assert.ok(searchIds.includes("roc-world"), `expected roc-world in '${q}' search`);
+      for (const nonPlat of nonPlatformIds) {
+        assert.equal(
+          searchIds.includes(nonPlat),
+          false,
+          `Store search '${q}' must NOT return ${nonPlat}`,
+        );
+      }
+    }
+
+    // Store search for "fixture preview" returns all 5 fixture-subset previews.
+    await page.fill("#search", "fixture preview");
+    const fixtureSearchIds = await page
+      .locator("#cards button")
+      .evaluateAll((nodes) => nodes.map((n) => n.dataset.id));
+    for (const expectedFixture of ["rust-world", "zig-sdk", "flock-roc", "roc-egui", "roc-iced"]) {
+      assert.ok(
+        fixtureSearchIds.includes(expectedFixture),
+        `Store search 'fixture preview' missing ${expectedFixture}: ${JSON.stringify(fixtureSearchIds)}`,
+      );
+    }
+
+    // Store search for "cartridge machine" returns chip-8 and wasm-4.
+    await page.fill("#search", "cartridge machine");
+    const cartSearchIds = await page
+      .locator("#cards button")
+      .evaluateAll((nodes) => nodes.map((n) => n.dataset.id).sort());
+    assert.deepEqual(cartSearchIds, ["chip-8", "wasm-4"]);
+    await page.fill("#search", "");
+
+    // Cartridge machines tab lists chip-8 and wasm-4 with honest non-Roc-platform disclosures and withTarget console link.
     await machineTab.click();
     const machineIds = await page
       .locator("#cards button")
@@ -312,34 +451,113 @@ test(
     assert.match(chip8DetailText, /Cartridge machine runtime/i);
     assert.match(chip8DetailText, /Not an ID\/Roc app platform/i);
     assert.match(chip8DetailText, /#21467/);
-    assert.equal(
-      await page.locator('#detail a[href="/try/system/chip8/"]').count(),
-      1,
-      "expected direct link to /try/system/chip8/",
+    const consoleHref = await page
+      .locator('#detail a.action-link[href*="/try/system/chip8/"]')
+      .getAttribute("href");
+    const consoleUrl = new URL(consoleHref, server.origin);
+    assert.equal(consoleUrl.pathname, "/try/system/chip8/");
+    assert.equal(consoleUrl.searchParams.get("dns"), "target.example");
+
+    // 2. Live Command Palette verification (on clean /try/store/ without ?dns= override)
+    await page.goto(`${server.origin}/try/store/`, { waitUntil: "networkidle" });
+    await page.locator("#cards button").first().waitFor({ state: "visible", timeout: 15000 });
+
+    // Open via [data-palette-open] button click (must not throw recents() TypeError).
+    await page.click("[data-palette-open]");
+    const paletteDialog = page.locator("dialog.id-palette[open]");
+    await paletteDialog.waitFor({ state: "visible", timeout: 5000 });
+    const paletteInput = page.locator("dialog.id-palette .id-palette-input");
+
+    // Wait for async catalog fetch to populate app items.
+    await paletteInput.fill("cartridge machine");
+    await page.waitForFunction(
+      () => document.querySelectorAll("dialog.id-palette .id-palette-item").length >= 2,
+      null,
+      { timeout: 10000 },
     );
+    const readPaletteRows = () =>
+      page.locator("dialog.id-palette .id-palette-item").evaluateAll((btns) =>
+        btns.map((b) => ({
+          title: b.querySelector(".id-palette-title")?.textContent || "",
+          meta: b.querySelector(".id-palette-meta")?.textContent || "",
+        })),
+      );
 
-    // 2. Live /try/platforms/?id=chip-8 & ?id=wasm-4 verification
-    await page.goto(`${server.origin}/try/platforms/?id=chip-8`, { waitUntil: "networkidle" });
-    await page.waitForFunction(() => document.body.dataset.ready === "chip-8", null, { timeout: 15000 });
-    assert.match(await page.locator("#target").innerText(), /Cartridge machine preview/i);
-    assert.equal(await page.locator("#classification").getAttribute("data-runtime-kind"), "cartridge-machine");
-    assert.equal(await page.locator("#classification").getAttribute("data-roc-app-platform"), "false");
-    assert.match(await page.locator("#classification").innerText(), /Not an ID\/Roc app platform.*#21467/i);
-    assert.equal(await page.locator('#actions a[href="/try/system/chip8/"]').count(), 1);
+    const cartRows = await readPaletteRows();
+    assert.ok(cartRows.some((r) => r.title === "CHIP-8" && r.meta === "Cartridge machine"));
+    assert.ok(cartRows.some((r) => r.title === "WASM-4" && r.meta === "Cartridge machine"));
 
-    await page.goto(`${server.origin}/try/platforms/?id=wasm-4`, { waitUntil: "networkidle" });
-    await page.waitForFunction(() => document.body.dataset.ready === "wasm-4", null, { timeout: 15000 });
-    assert.match(await page.locator("#target").innerText(), /Cartridge machine preview/i);
-    assert.equal(await page.locator("#classification").getAttribute("data-runtime-kind"), "cartridge-machine");
-    assert.equal(await page.locator("#classification").getAttribute("data-roc-app-platform"), "false");
-    assert.match(await page.locator("#classification").innerText(), /Not an ID\/Roc app platform.*#21467/i);
-    assert.equal(await page.locator('#actions a[href="/try/system/wasm4/"]').count(), 1);
+    // Close via Esc close button and re-open via Control+k keyboard shortcut.
+    await page.click("dialog.id-palette .id-palette-close");
+    await paletteDialog.waitFor({ state: "hidden", timeout: 5000 });
+    await page.keyboard.press("Control+k");
+    await paletteDialog.waitFor({ state: "visible", timeout: 5000 });
 
-    // 3. Live /try/system/<id>/ verification across runtime tiers
+    // Searching "fixture preview" matches rust-world, zig-sdk, roc-egui, roc-iced, flock-roc.
+    await paletteInput.fill("fixture preview");
+    const fixtureRows = await readPaletteRows();
+    for (const expectedTitle of ["Rust World SDK", "Zig Guest SDK", "egui", "Iced", "Flock Observatory"]) {
+      assert.ok(
+        fixtureRows.some((r) => r.title === expectedTitle && r.meta === "Fixture preview"),
+        `Palette 'fixture preview' missing ${expectedTitle}: ${JSON.stringify(fixtureRows)}`,
+      );
+    }
+
+    // Searching "roc platform" or "platform" in Palette returns genuine platforms and NEVER non-platforms.
+    for (const q of ["roc platform", "platform"]) {
+      await paletteInput.fill(q);
+      const palettePlatRows = await readPaletteRows();
+      assert.ok(
+        palettePlatRows.some((r) => r.title === "Roc World" && r.meta === "Platform"),
+        `Expected Roc World Platform in palette '${q}': ${JSON.stringify(palettePlatRows)}`,
+      );
+      for (const forbiddenTitle of ["CHIP-8", "WASM-4", "Rust World SDK", "Zig Guest SDK", "egui", "Iced", "Flock Observatory"]) {
+        assert.equal(
+          palettePlatRows.some((r) => r.title === forbiddenTitle),
+          false,
+          `Palette '${q}' must NOT return ${forbiddenTitle}`,
+        );
+      }
+    }
+
+    // App badge sanity check.
+    await paletteInput.fill("chess");
+    const chessRows = await readPaletteRows();
+    assert.ok(chessRows.some((r) => r.title === "Chess" && r.meta === "App"));
+    await page.keyboard.press("Escape");
+
+    // 3. Live /try/platforms/?id=... verification (cartridge machines, guest SDKs, desktop previews, real platform)
+    for (const [id, expectedTargetRe, expectedRuntimeKind, expectedRoc, expectedClsRe] of [
+      ["chip-8", /Cartridge machine preview/i, "cartridge-machine", "false", /Not an ID\/Roc app platform.*#21467/i],
+      ["wasm-4", /Cartridge machine preview/i, "cartridge-machine", "false", /Not an ID\/Roc app platform.*#21467/i],
+      ["rust-world", /Guest SDK preview/i, "fixture-subset", "false", /Plaza ABI v1 guest SDK.*Not an ID\/Roc app platform/i],
+      ["zig-sdk", /Guest SDK preview/i, "fixture-subset", "false", /Plaza ABI v1 guest SDK.*Not an ID\/Roc app platform/i],
+      ["roc-egui", /Desktop preview/i, "fixture-subset", "false", /Single-app desktop preview.*Not an ID\/Roc app platform/i],
+      ["roc-iced", /Desktop preview/i, "fixture-subset", "false", /Single-app desktop preview.*Not an ID\/Roc app platform/i],
+      ["roc-world", /Local session/i, "id-roc-platform", "true", /^ID\/Roc app platform/i],
+    ]) {
+      await page.goto(`${server.origin}/try/platforms/?id=${id}`, { waitUntil: "networkidle" });
+      await page.waitForFunction((expectedId) => document.body.dataset.ready === expectedId, id, {
+        timeout: 15000,
+      });
+      await collectCsp(`/try/platforms/?id=${id}`);
+      assert.match(await page.locator("#target").innerText(), expectedTargetRe, id);
+      assert.equal(await page.locator("#classification").getAttribute("data-runtime-kind"), expectedRuntimeKind, id);
+      assert.equal(await page.locator("#classification").getAttribute("data-roc-app-platform"), expectedRoc, id);
+      assert.match(await page.locator("#classification").innerText(), expectedClsRe, id);
+      if (id === "chip-8") {
+        assert.equal(await page.locator('#actions a[href="/try/system/chip8/"]').count(), 1);
+      } else if (id === "wasm-4") {
+        assert.equal(await page.locator('#actions a[href="/try/system/wasm4/"]').count(), 1);
+      }
+    }
+
+    // 4. Live /try/system/<id>/ verification across runtime tiers
     for (const sysId of ["wasm4", "vircon32", "tic80", "nes", "gb"]) {
       const sys = defaultRegistry.get(sysId);
       await page.goto(`${server.origin}/try/system/${sysId}/`, { waitUntil: "networkidle" });
       await page.waitForFunction(() => document.body.dataset.state === "ready", null, { timeout: 15000 });
+      await collectCsp(`/try/system/${sysId}/`);
 
       const clsCard = page.locator("#runtime-classification");
       assert.equal(await clsCard.getAttribute("data-runtime-kind"), "cartridge-machine", sysId);
@@ -359,11 +577,110 @@ test(
         scopeText.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
         `${sysId} missing #21467 disclosure`,
       );
+      assert.equal(
+        (scopeText.match(/not an id\/roc app/gi) || []).length,
+        1,
+        `${sysId} repeated non-platform wording: ${scopeText}`,
+      );
       if (sysId === "vircon32") {
         assert.match(scopeText, /NOT binary-compatible with upstream Vircon32/i);
       }
     }
 
+    assert.deepEqual(cspViolations, [], `unexpected CSP violations: ${cspViolations.join("; ")}`);
+    assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
+  },
+);
+
+test(
+  "live Chromium E2E: .public-store (X-Launchpad-Accounts: passkeys) 5-tab nav has zero overflow, zero clipping, single-line labels across 320..1280px, and single-row desktop layout (oracle: #32083 R2 + store-browser.mjs:128-132)",
+  { timeout: 60000 },
+  async (t) => {
+    const pw = await loadPlaywright();
+    assert.ok(pw, "Playwright driver must be available in this environment");
+    const chromeBin =
+      process.env.CHROME_BIN ||
+      (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined);
+
+    const server = await startExplorerTestServer({ publicStore: true });
+    t.after(() => server.close());
+
+    const browser = await pw.chromium.launch({
+      headless: true,
+      ...(chromeBin ? { executablePath: chromeBin } : {}),
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
+    t.after(() => browser.close());
+
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const pageErrors = [];
+    const cspViolations = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    await page.addInitScript(() => {
+      window.__cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (ev) => {
+        window.__cspViolations.push(`${ev.violatedDirective}:${ev.blockedURI}`);
+      });
+    });
+
+    await page.goto(`${server.origin}/try/store/`, { waitUntil: "networkidle" });
+    await page.locator("#cards button").first().waitFor({ state: "visible", timeout: 15000 });
+    await page.waitForFunction(() => document.body.classList.contains("public-store"), null, {
+      timeout: 10000,
+    });
+
+    for (const width of [320, 360, 375, 390, 540, 768, 1200, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const metrics = await page.evaluate(() => {
+        const docScrollW = document.documentElement.scrollWidth;
+        const innerW = window.innerWidth;
+        const hasPublicStore = document.body.classList.contains("public-store");
+        const buttons = Array.from(document.querySelectorAll(".tools nav button")).map((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const rect = button.getBoundingClientRect();
+          return {
+            tab: button.dataset.tab,
+            text: button.textContent.trim(),
+            scrollW: button.scrollWidth,
+            clientW: button.clientWidth,
+            rectCount: range.getClientRects().length,
+            top: Math.round(rect.top),
+            height: Math.round(rect.height),
+          };
+        });
+        return { docScrollW, innerW, hasPublicStore, buttons };
+      });
+
+      assert.equal(metrics.hasPublicStore, true, `expected .public-store at width=${width}`);
+      assert.equal(metrics.buttons.length, 5, `expected 5 browse tabs at width=${width}`);
+      assert.ok(
+        metrics.docScrollW <= metrics.innerW,
+        `Horizontal overflow at width=${width}: scrollWidth=${metrics.docScrollW} > innerWidth=${metrics.innerW}`,
+      );
+      for (const b of metrics.buttons) {
+        assert.ok(
+          b.scrollW <= b.clientW,
+          `Clipped button '${b.text}' at width=${width}: scrollW=${b.scrollW} > clientW=${b.clientW}`,
+        );
+        assert.equal(
+          b.rectCount,
+          1,
+          `Wrapped label '${b.text}' at width=${width}: getClientRects=${b.rectCount}`,
+        );
+      }
+      if (width >= 768) {
+        const tops = metrics.buttons.map((b) => b.top);
+        assert.ok(
+          Math.max(...tops) - Math.min(...tops) <= 2,
+          `Desktop width=${width} must keep all 5 tabs on a single row (got tops=${JSON.stringify(tops)})`,
+        );
+      }
+    }
+
+    const seenCsp = await page.evaluate(() => window.__cspViolations || []);
+    for (const v of seenCsp) cspViolations.push(v);
+    assert.deepEqual(cspViolations, [], `unexpected CSP violations: ${cspViolations.join("; ")}`);
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
   },
 );

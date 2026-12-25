@@ -131,7 +131,7 @@ def extract_roc_imports(game_src):
     return sorted(imports)
 
 
-def check_compatibility(decl, label):
+def check_compatibility(decl, label, claims_roc_platform=None):
     compat = decl.get("compatibility")
     if not isinstance(compat, dict):
         check(False, f"{label}: [compatibility] table is required (#32083)")
@@ -141,10 +141,27 @@ def check_compatibility(decl, label):
         f"{label}: compatibility.upstream_name must be a non-empty string",
     )
     tier = compat.get("tier")
+    tier_ok = isinstance(tier, str) and tier in ALLOWED_COMPATIBILITY_TIERS
     check(
-        isinstance(tier, str) and tier in ALLOWED_COMPATIBILITY_TIERS,
+        tier_ok,
         f"{label}: compatibility.tier must be one of {list(ALLOWED_COMPATIBILITY_TIERS)}",
     )
+    if tier_ok:
+        if claims_roc_platform is None:
+            claims_roc_platform = (
+                decl.get("kind") == "roc-app-platform"
+                or decl.get("roc_app_platform") is True
+            )
+        if claims_roc_platform:
+            check(
+                tier == "id-roc-catalog",
+                f"{label}: roc-app-platform requires compatibility.tier = 'id-roc-catalog' (#32083)",
+            )
+        else:
+            check(
+                tier != "id-roc-catalog",
+                f"{label}: non-platform declaration must not use compatibility.tier = 'id-roc-catalog' (#32083)",
+            )
     check(
         is_non_empty_str(compat.get("guest_format")),
         f"{label}: compatibility.guest_format must be a non-empty string",
@@ -230,13 +247,14 @@ def check_conformance_gate(decl, label):
                 f"eligible_count - runnable_count ({expected_excluded})",
             )
     evidence_ref = conf.get("evidence_ref")
+    evidence_lower = evidence_ref.strip().lower() if isinstance(evidence_ref, str) else ""
     check(
         is_non_empty_str(evidence_ref)
+        and evidence_lower not in {"none", "todo", "tbd", "n/a", "pending", "unknown", "placeholder"}
         and (
-            f"#{CONFORMANCE_GATE_ISSUE}" in evidence_ref
-            or str(CONFORMANCE_GATE_ISSUE) in evidence_ref
-            or CONFORMANCE_GATE_NAME in evidence_ref
-            or "platform_conformance" in evidence_ref
+            bool(re.search(rf"(?:^|[^0-9]){CONFORMANCE_GATE_ISSUE}(?:$|[^0-9])", evidence_lower))
+            or CONFORMANCE_GATE_NAME in evidence_lower
+            or "platform_conformance" in evidence_lower
         ),
         f"{label}: conformance.evidence_ref must be a non-empty string referencing "
         f"#{CONFORMANCE_GATE_ISSUE} conformance evidence",
@@ -282,10 +300,11 @@ def check_format(decl, label):
                 "conformance" not in decl,
                 f"{label}: kind '{kind}' must not carry a [conformance] promotion claim",
             )
-    if kind == "roc-app-platform" or roc_app_platform is True:
+    claims_roc_platform = kind == "roc-app-platform" or roc_app_platform is True
+    if claims_roc_platform:
         check_conformance_gate(decl, label)
 
-    check_compatibility(decl, label)
+    check_compatibility(decl, label, claims_roc_platform=claims_roc_platform)
 
     check(
         decl.get("provenance") == "host-attested-catalogue",
@@ -311,51 +330,77 @@ def check_format(decl, label):
         isinstance(decl.get("components"), dict) and len(decl["components"]) >= 3,
         f"{label}: at least three components must be declared",
     )
-    caps = decl.get("capabilities", {})
-    req_caps = caps.get("required")
-    opt_caps = caps.get("optional")
-    check(
-        isinstance(req_caps, list) and len(req_caps) >= 1,
-        f"{label}: capabilities.required must be a non-empty list",
-    )
-    check(
-        isinstance(opt_caps, list),
-        f"{label}: capabilities.optional must be a list",
-    )
-    if isinstance(req_caps, list) and isinstance(opt_caps, list):
+    caps = decl.get("capabilities")
+    if not isinstance(caps, dict):
+        check(False, f"{label}: [capabilities] table is required")
+        req_caps = None
+        opt_caps = None
+    else:
+        req_caps = caps.get("required")
+        opt_caps = caps.get("optional")
         check(
-            len(req_caps) == len(set(req_caps)),
-            f"{label}: capabilities.required must not contain duplicates",
+            isinstance(req_caps, list) and len(req_caps) >= 1,
+            f"{label}: capabilities.required must be a non-empty list",
         )
         check(
-            len(opt_caps) == len(set(opt_caps)),
-            f"{label}: capabilities.optional must not contain duplicates",
+            isinstance(opt_caps, list),
+            f"{label}: capabilities.optional must be a list",
         )
-        check(
-            set(req_caps).isdisjoint(opt_caps),
-            f"{label}: capabilities.required and capabilities.optional must be disjoint",
-        )
-        for cap in req_caps + opt_caps:
-            check(
-                isinstance(cap, str)
-                and not any(cap.startswith(prefix) for prefix in FORBIDDEN_PREFIXES),
-                f"{label}: capability {cap!r} uses a forbidden ambient prefix",
-            )
+        if isinstance(req_caps, list) and isinstance(opt_caps, list):
+            hashable_req = all(isinstance(c, str) for c in req_caps)
+            hashable_opt = all(isinstance(c, str) for c in opt_caps)
+            if hashable_req:
+                check(
+                    len(req_caps) == len(set(req_caps)),
+                    f"{label}: capabilities.required must not contain duplicates",
+                )
+            if hashable_opt:
+                check(
+                    len(opt_caps) == len(set(opt_caps)),
+                    f"{label}: capabilities.optional must not contain duplicates",
+                )
+            if hashable_req and hashable_opt:
+                check(
+                    set(req_caps).isdisjoint(opt_caps),
+                    f"{label}: capabilities.required and capabilities.optional must be disjoint",
+                )
+            for cap in req_caps + opt_caps:
+                check(
+                    isinstance(cap, str)
+                    and not any(cap.startswith(prefix) for prefix in FORBIDDEN_PREFIXES),
+                    f"{label}: capability {cap!r} uses a forbidden ambient prefix",
+                )
     check(
         isinstance(decl.get("companions"), list),
         f"{label}: companions must be a list (empty when the shape has none)",
     )
-    perf = decl.get("performance", {})
-    check(
-        isinstance(perf.get("class"), str) and perf["class"].startswith("ecs-"),
-        f"{label}: performance.class must name an ECS performance class",
-    )
+    perf = decl.get("performance")
+    if not isinstance(perf, dict):
+        check(False, f"{label}: [performance] table is required")
+    else:
+        check(
+            isinstance(perf.get("class"), str) and perf["class"].startswith("ecs-"),
+            f"{label}: performance.class must name an ECS performance class",
+        )
     # Every optional specialization must be an optional capability.
-    spec_optional = set(decl.get("specializations", {}).get("optional", []))
-    check(
-        spec_optional <= set(opt_caps if isinstance(opt_caps, list) else []),
-        f"{label}: specializations.optional must be a subset of capabilities.optional",
-    )
+    specs = decl.get("specializations")
+    if specs is not None:
+        if not isinstance(specs, dict):
+            check(False, f"{label}: [specializations] must be a table")
+        else:
+            raw_spec_opt = specs.get("optional", [])
+            if not isinstance(raw_spec_opt, list) or not all(
+                isinstance(item, str) for item in raw_spec_opt
+            ):
+                check(False, f"{label}: specializations.optional must be a list of strings")
+            else:
+                opt_set = set(opt_caps) if isinstance(opt_caps, list) and all(
+                    isinstance(c, str) for c in opt_caps
+                ) else set()
+                check(
+                    set(raw_spec_opt) <= opt_set,
+                    f"{label}: specializations.optional must be a subset of capabilities.optional",
+                )
 
 
 def check_profile(profile):
@@ -366,28 +411,38 @@ def check_profile(profile):
         is_int(profile.get("version")) and profile["version"] >= 1,
         "profile: version must be a positive integer (forward-only)",
     )
-    caps = profile.get("capabilities", {})
+    caps = profile.get("capabilities")
+    if not isinstance(caps, dict):
+        check(False, "profile: [capabilities] table is required")
+    else:
+        check(
+            caps.get("required") == PROFILE_CAPS,
+            f"profile: required capabilities must be exactly {PROFILE_CAPS}",
+        )
+        check(
+            caps.get("optional") == [],
+            "profile: a minimal profile has no optional capabilities",
+        )
+    step = profile.get("step")
+    if not isinstance(step, dict):
+        check(False, "profile: [step] table is required")
+    else:
+        step_hz = step.get("hz")
+        check(is_int(step_hz) and step_hz == 60, "profile: the step clock must be 60 Hz")
+        check(
+            step.get("wall_clock_visible") is False,
+            "profile: the cartridge must never see a wall clock",
+        )
+    snap = profile.get("snapshot")
     check(
-        caps.get("required") == PROFILE_CAPS,
-        f"profile: required capabilities must be exactly {PROFILE_CAPS}",
-    )
-    check(
-        caps.get("optional") == [],
-        "profile: a minimal profile has no optional capabilities",
-    )
-    step = profile.get("step", {})
-    step_hz = step.get("hz")
-    check(is_int(step_hz) and step_hz == 60, "profile: the step clock must be 60 Hz")
-    check(
-        step.get("wall_clock_visible") is False,
-        "profile: the cartridge must never see a wall clock",
-    )
-    snap = profile.get("snapshot", {})
-    check(
-        snap.get("required") is True,
+        isinstance(snap, dict) and snap.get("required") is True,
         "profile: whole-machine snapshots must be required",
     )
-    prefixes = profile.get("forbidden", {}).get("capability_prefixes", [])
+    forbidden = profile.get("forbidden")
+    prefixes = forbidden.get("capability_prefixes", []) if isinstance(forbidden, dict) else []
+    if not isinstance(prefixes, list) or not all(isinstance(p, str) for p in prefixes):
+        check(False, "profile: forbidden.capability_prefixes must be a list of strings")
+        prefixes = []
     for family in ("fs.", "net.", "http.", "time.", "random."):
         check(
             family in prefixes,
@@ -398,7 +453,8 @@ def check_profile(profile):
             not any(cap.startswith(p) for p in prefixes),
             f"profile: required capability {cap} falls in a forbidden family",
         )
-    fallback = profile.get("presentation", {}).get("terminal_fallback")
+    pres = profile.get("presentation")
+    fallback = pres.get("terminal_fallback") if isinstance(pres, dict) else None
     check(
         isinstance(fallback, list) and len(fallback) >= 1 and fallback[-1] == "braille",
         "profile: the last terminal fallback must be braille (works in any Unicode terminal)",
@@ -408,20 +464,28 @@ def check_profile(profile):
 def profile_gaps(profile, decl):
     """Return the reasons decl does not satisfy profile; empty when it does."""
     gaps = []
-    caps = decl.get("capabilities", {})
-    offered = set(caps.get("required", [])) | set(caps.get("optional", []))
+    caps = decl.get("capabilities")
+    if not isinstance(caps, dict):
+        caps = {}
+    req_list = caps.get("required") if isinstance(caps.get("required"), list) else []
+    opt_list = caps.get("optional") if isinstance(caps.get("optional"), list) else []
+    offered = {c for c in req_list + opt_list if isinstance(c, str)}
     missing = sorted(set(profile["capabilities"]["required"]) - offered)
     if missing:
         gaps.append(f"missing {missing}")
     prefixes = profile["forbidden"]["capability_prefixes"]
     ambient = sorted(
-        c for c in caps.get("required", []) if any(c.startswith(p) for p in prefixes)
+        c for c in req_list if isinstance(c, str) and any(c.startswith(p) for p in prefixes)
     )
     if ambient:
         gaps.append(f"requires forbidden {ambient}")
-    comps = decl.get("components", {})
+    comps = decl.get("components")
+    if not isinstance(comps, dict):
+        comps = {}
     b = profile["bounds"]
-    disp = comps.get("display", {})
+    disp = comps.get("display")
+    if not isinstance(disp, dict):
+        disp = {}
     w, h, colors = disp.get("width"), disp.get("height"), disp.get("palette_colors")
     if disp.get("kind") != "framebuffer" or not (
         is_int(w)
@@ -435,23 +499,30 @@ def profile_gaps(profile, decl):
     frame_rate_hz = disp.get("frame_rate_hz")
     if not is_int(frame_rate_hz) or frame_rate_hz != profile["step"]["hz"]:
         gaps.append("display frame rate is not the profile step rate")
-    pad = comps.get("input", {})
+    pad = comps.get("input")
+    if not isinstance(pad, dict):
+        pad = {}
     players = pad.get("players", 0)
     if pad.get("kind") != "gamepad" or not (
         is_int(players) and b["gamepads_min"] <= players <= b["gamepads_max"]
     ):
         gaps.append("gamepads outside the bounds")
-    audio = comps.get("audio", {})
+    audio = comps.get("audio")
+    if not isinstance(audio, dict):
+        audio = {}
     channels = audio.get("channels")
     if audio.get("kind") != "tone" or not (is_int(channels) and channels == b["tone_channels"]):
         gaps.append("no tone synth with the profile's channel count")
-    store = comps.get("storage", {})
+    store = comps.get("storage")
+    if not isinstance(store, dict):
+        store = {}
     store_bytes = store.get("bytes")
     if store.get("kind") != "disk" or not (
         is_int(store_bytes) and 0 <= store_bytes <= b["save_slot_max_bytes"]
     ):
         gaps.append("save slot missing or larger than the bound")
-    mem_bytes = comps.get("memory", {}).get("bytes", 0)
+    mem = comps.get("memory")
+    mem_bytes = mem.get("bytes", 0) if isinstance(mem, dict) else 0
     mem_store_bytes = store.get("bytes", 0)
     if not (
         is_int(mem_bytes) and is_int(mem_store_bytes) and mem_bytes >= 0 and mem_store_bytes >= 0
@@ -503,32 +574,52 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
     wasm4 = decls.get("wasm4")
     check(wasm4 is not None, "wasm4.toml must be present")
     if wasm4 is not None:
-        d = wasm4["components"]["display"]
-        check(
-            (d["width"], d["height"], d["palette_colors"]) == (160, 160, 4),
-            "wasm4: display must be 160x160 with a 4-colour palette",
-        )
-        check(
-            wasm4["components"]["memory"]["bytes"] == 65536,
-            "wasm4: linear memory must be 64 KiB",
-        )
-        check(
-            wasm4["components"]["cartridge"]["max_bytes"] == 65536,
-            "wasm4: cartridge cap must be 64 KiB",
-        )
-        check(
-            wasm4["components"]["storage"]["bytes"] == 1024,
-            "wasm4: disk storage must be 1024 bytes",
-        )
-        inp = wasm4["components"]["input"]
-        check(
-            inp["players"] == 4 and inp["buttons_per_pad"] == 6,
-            "wasm4: four gamepads of six buttons (d-pad + two actions)",
-        )
-        check(
-            wasm4["components"]["netplay"]["max_players"] == 4,
-            "wasm4: netplay must seat the same four players",
-        )
+        w_comps = wasm4.get("components")
+        if not isinstance(w_comps, dict):
+            check(False, "wasm4: [components] table is required")
+        else:
+            d = w_comps.get("display")
+            check(
+                isinstance(d, dict)
+                and is_int(d.get("width"))
+                and is_int(d.get("height"))
+                and is_int(d.get("palette_colors"))
+                and (d["width"], d["height"], d["palette_colors"]) == (160, 160, 4),
+                "wasm4: display must be 160x160 with a 4-colour palette",
+            )
+            w_mem = w_comps.get("memory")
+            check(
+                isinstance(w_mem, dict) and is_int(w_mem.get("bytes")) and w_mem["bytes"] == 65536,
+                "wasm4: linear memory must be 64 KiB",
+            )
+            w_cart = w_comps.get("cartridge")
+            check(
+                isinstance(w_cart, dict)
+                and is_int(w_cart.get("max_bytes"))
+                and w_cart["max_bytes"] == 65536,
+                "wasm4: cartridge cap must be 64 KiB",
+            )
+            w_stor = w_comps.get("storage")
+            check(
+                isinstance(w_stor, dict) and is_int(w_stor.get("bytes")) and w_stor["bytes"] == 1024,
+                "wasm4: disk storage must be 1024 bytes",
+            )
+            inp = w_comps.get("input")
+            check(
+                isinstance(inp, dict)
+                and is_int(inp.get("players"))
+                and is_int(inp.get("buttons_per_pad"))
+                and inp["players"] == 4
+                and inp["buttons_per_pad"] == 6,
+                "wasm4: four gamepads of six buttons (d-pad + two actions)",
+            )
+            w_net = w_comps.get("netplay")
+            check(
+                isinstance(w_net, dict)
+                and is_int(w_net.get("max_players"))
+                and w_net["max_players"] == 4,
+                "wasm4: netplay must seat the same four players",
+            )
 
     # CHIP-8's caps must equal the constants the app itself runs
     # with, re-derived from apps/chip8/game/Game.roc.
@@ -543,30 +634,46 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
             m = re.search(rf"^{name} = (\d+)(?:\s|#|$)", game_src, re.MULTILINE)
             return int(m.group(1)) if m else None
 
-        mem = chip8["components"]["memory"]
-        check(
-            mem["bytes"] == roc_const("mem_size") == 4096,
-            "chip8: RAM must match Game.roc mem_size (4096)",
-        )
-        check(
-            mem["rom_base"] == roc_const("rom_base") == 512,
-            "chip8: rom_base must match Game.roc (0x200)",
-        )
-        check(
-            mem["font_base"] == roc_const("font_base") == 80,
-            "chip8: font_base must match Game.roc (0x050)",
-        )
-        disp = chip8["components"]["display"]
-        check(
-            (disp["width"], disp["height"])
-            == (roc_const("fb_w"), roc_const("fb_h"))
-            == (64, 32),
-            "chip8: framebuffer must match Game.roc fb_w/fb_h (64x32)",
-        )
-        check(
-            roc_const("fb_len") == disp["width"] * disp["height"],
-            "chip8: Game.roc fb_len must be width*height",
-        )
+        c_comps = chip8.get("components")
+        if not isinstance(c_comps, dict):
+            check(False, "chip8: [components] table is required")
+        else:
+            mem = c_comps.get("memory")
+            check(
+                isinstance(mem, dict)
+                and is_int(mem.get("bytes"))
+                and mem["bytes"] == roc_const("mem_size") == 4096,
+                "chip8: RAM must match Game.roc mem_size (4096)",
+            )
+            check(
+                isinstance(mem, dict)
+                and is_int(mem.get("rom_base"))
+                and mem["rom_base"] == roc_const("rom_base") == 512,
+                "chip8: rom_base must match Game.roc (0x200)",
+            )
+            check(
+                isinstance(mem, dict)
+                and is_int(mem.get("font_base"))
+                and mem["font_base"] == roc_const("font_base") == 80,
+                "chip8: font_base must match Game.roc (0x050)",
+            )
+            disp = c_comps.get("display")
+            disp_ok = (
+                isinstance(disp, dict)
+                and is_int(disp.get("width"))
+                and is_int(disp.get("height"))
+            )
+            check(
+                disp_ok
+                and (disp["width"], disp["height"])
+                == (roc_const("fb_w"), roc_const("fb_h"))
+                == (64, 32),
+                "chip8: framebuffer must match Game.roc fb_w/fb_h (64x32)",
+            )
+            check(
+                disp_ok and roc_const("fb_len") == disp["width"] * disp["height"],
+                "chip8: Game.roc fb_len must be width*height",
+            )
 
         # The chip8 audit: the app's scanned footprint — its manifest
         # purity/permissions and the pure core's imports — must match
@@ -585,27 +692,32 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
             "timer.sound",
             "audio.beep",
         }
-        declared = set(chip8["capabilities"]["required"])
-        check(
-            used <= declared,
-            f"chip8: used capabilities not declared: {sorted(used - declared)}",
-        )
-        check(
-            declared <= used,
-            f"chip8: declared capabilities the app never uses: {sorted(declared - used)}",
-        )
-        check(
-            chip8["capabilities"]["optional"] == [],
-            "chip8: no optional capabilities — the contract is fixed",
-        )
+        c_caps = chip8.get("capabilities")
+        if not isinstance(c_caps, dict) or not isinstance(c_caps.get("required"), list):
+            check(False, "chip8: capabilities.required must be a list")
+        else:
+            declared = {c for c in c_caps["required"] if isinstance(c, str)}
+            check(
+                used <= declared,
+                f"chip8: used capabilities not declared: {sorted(used - declared)}",
+            )
+            check(
+                declared <= used,
+                f"chip8: declared capabilities the app never uses: {sorted(declared - used)}",
+            )
+            check(
+                c_caps.get("optional") == [],
+                "chip8: no optional capabilities — the contract is fixed",
+            )
 
     # Honesty guards: scripted/AST subsets are NOT fixed bytecode VMs.
     for machine_name, reason in NON_FIXED_BYTECODE_MACHINES:
         entry = decls.get(machine_name)
         if entry is not None:
-            cart = entry.get("components", {}).get("cartridge", {})
+            comps = entry.get("components")
+            cart = comps.get("cartridge") if isinstance(comps, dict) else None
             check(
-                cart.get("fixed_bytecode_vm") is False,
+                isinstance(cart, dict) and cart.get("fixed_bytecode_vm") is False,
                 f"{machine_name}: must declare fixed_bytecode_vm = false ({reason})",
             )
 

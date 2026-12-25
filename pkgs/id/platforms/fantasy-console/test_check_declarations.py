@@ -3,6 +3,7 @@
 
 import copy
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -373,6 +374,88 @@ class = "ecs-frame-locked"
                 any("profile: the step clock must be 60 Hz" in e for e in MOD.failures),
                 msg=f"expected step.hz failure for {bad_hz!r}",
             )
+
+    def test_bidirectional_compatibility_tier_id_roc_catalog_invariant(self):
+        # Oracle (#32083 R2): compatibility.tier == 'id-roc-catalog' is forbidden on
+        # cartridge-machine / fixture-subset, and required on roc-app-platform.
+        cm_catalog = copy.deepcopy(MOD.load("wasm4.toml"))
+        cm_catalog["compatibility"]["tier"] = "id-roc-catalog"
+        MOD.failures.clear()
+        MOD.check_format(cm_catalog, "cm-catalog")
+        self.assertTrue(
+            any("must not use compatibility.tier = 'id-roc-catalog'" in e for e in MOD.failures),
+            msg=MOD.failures,
+        )
+
+        fs_catalog = copy.deepcopy(MOD.load("wasm4.toml"))
+        fs_catalog["kind"] = "fixture-subset"
+        fs_catalog["roc_app_platform"] = False
+        fs_catalog["compatibility"]["tier"] = "id-roc-catalog"
+        MOD.failures.clear()
+        MOD.check_format(fs_catalog, "fs-catalog")
+        self.assertTrue(
+            any("must not use compatibility.tier = 'id-roc-catalog'" in e for e in MOD.failures),
+            msg=MOD.failures,
+        )
+
+        for bad_tier in ("fixture-preview", "cartridge-runtime", "clean-room-subset"):
+            rp_bad_tier = valid_roc_platform_decl()
+            rp_bad_tier["compatibility"]["tier"] = bad_tier
+            MOD.failures.clear()
+            MOD.check_format(rp_bad_tier, f"rp-{bad_tier}")
+            self.assertTrue(
+                any("requires compatibility.tier = 'id-roc-catalog'" in e for e in MOD.failures),
+                msg=f"expected tier failure for {bad_tier}, got {MOD.failures}",
+            )
+
+    def test_placeholder_evidence_ref_and_malformed_non_table_sections_fail_cleanly(self):
+        # Oracle (#32083 R2): placeholder evidence_ref tokens and malformed non-table
+        # TOML sections emit clean FAIL diagnostics without raising unhandled tracebacks.
+        for bad_ref in ("none", "TODO", "TBD", "N/A", "pending", "unknown", "placeholder", "214670"):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = bad_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "bad-ref")
+            self.assertTrue(
+                any("evidence_ref" in e for e in MOD.failures),
+                msg=f"expected reject for evidence_ref={bad_ref!r}",
+            )
+
+        for field in ("capabilities", "performance", "specializations"):
+            malformed = copy.deepcopy(MOD.load("wasm4.toml"))
+            malformed[field] = "not-a-table"
+            MOD.failures.clear()
+            MOD.check_format(malformed, f"malformed-{field}")
+            self.assertTrue(
+                any(field in e for e in MOD.failures),
+                msg=f"expected clean FAIL for {field}='not-a-table', got {MOD.failures}",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for name in ("chip8.toml", "minimal-profile.toml"):
+                shutil.copy2(HERE / name, tmp_path / name)
+            wasm4_text = (HERE / "wasm4.toml").read_text(encoding="utf-8")
+            # Remove [components.display] section completely from wasm4.toml.
+            broken_wasm4 = re.sub(
+                r"\[components\.display\][\s\S]*?(?=\[components\.)",
+                "",
+                wasm4_text,
+                count=1,
+            )
+            (tmp_path / "wasm4.toml").write_text(broken_wasm4, encoding="utf-8")
+            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+            self.assertTrue(
+                any("wasm4: display must be 160x160" in e for e in errs),
+                msg=f"expected clean wasm4 display FAIL, got {errs}",
+            )
+
+        tic80 = MOD.load("tic80.toml")
+        self.assertEqual(tic80["components"]["cartridge"]["supported_script_modes"], ["lua"])
+        self.assertEqual(
+            tic80["components"]["cartridge"]["unsupported_script_modes"],
+            ["wasm", "js", "wren", "fennel", "janet", "python"],
+        )
 
 
 if __name__ == "__main__":

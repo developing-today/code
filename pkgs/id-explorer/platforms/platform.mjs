@@ -220,14 +220,17 @@ async function main() {
   document.title = $("#title").textContent = profile.title;
   const isRocPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
   const isCartridgeMachine = profile.kind === "cartridge-machine";
-  const isGuestSdk = profile.runtimeKind === "guest-sdk";
+  const isGuestSdk = profile.previewRole === "guest-sdk";
+  const isDesktopPreview = profile.previewRole === "desktop-preview";
   $("#target").textContent = isCartridgeMachine
     ? profile.target+" · Cartridge machine preview"
     : isGuestSdk
       ? profile.target+" · Guest SDK preview"
-      : !isRocPlatform
-        ? profile.target+" · Fixture preview"
-        : profile.target+" · Local session";
+      : isDesktopPreview
+        ? profile.target+" · Desktop preview"
+        : !isRocPlatform
+          ? profile.target+" · Fixture preview"
+          : profile.target+" · Local session";
   const clsEl = $("#classification");
   if (clsEl) {
     clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
@@ -239,7 +242,7 @@ async function main() {
         (profile.compatibilityScope || "");
     } else if (!isRocPlatform) {
       clsEl.textContent =
-        (isGuestSdk ? "Plaza ABI v1 guest SDK" : "Fixture preview")+
+        (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Single-app desktop preview" : "Fixture preview")+
         " · Not an ID/Roc app platform. "+(profile.compatibilityScope || "");
     } else {
       clsEl.textContent = "ID/Roc app platform · "+(profile.compatibilityScope || "");

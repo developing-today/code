@@ -1185,13 +1185,24 @@ export function formatRuntimeClassification(sys) {
   const upstreamName = compat?.upstreamName || sys?.displayName || sys?.systemId || "Unknown";
   const guestFormat = compat?.guestFormat || (Array.isArray(sys?.extensions) ? sys.extensions.join(", ") : "cartridge");
   const meta = `Upstream: ${upstreamName} · Tier: ${tier} · Guest format: ${guestFormat}`;
-  const rawScope = compat?.scope || "";
+  const rawScope = (compat?.scope || "").trim();
   const nonPlatformNotice = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
-  const scope = rocAppPlatform
-    ? rawScope || "Verified ID/Roc app execution platform (#21467)."
-    : rawScope
-      ? `${rawScope} ${nonPlatformNotice}`
-      : nonPlatformNotice;
+  let scope;
+  if (rocAppPlatform) {
+    scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
+  } else if (rawScope) {
+    const trimmedScope = rawScope
+      .replace(/(?:[.;]\s*|\s+)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+      .trim();
+    const baseScope = trimmedScope
+      ? /[.!?]$/.test(trimmedScope)
+        ? trimmedScope
+        : `${trimmedScope}.`
+      : "";
+    scope = baseScope ? `${baseScope} ${nonPlatformNotice}` : nonPlatformNotice;
+  } else {
+    scope = nonPlatformNotice;
+  }
   return { runtimeKind, rocAppPlatform, tier, badge, upstreamName, guestFormat, meta, scope };
 }
 

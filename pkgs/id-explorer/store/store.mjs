@@ -550,7 +550,7 @@ function matches(x, query) {
     x.hasProgression ? "progression roguelike" : "",
     offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
     ...x.required,...x.optional,...x.platforms,...aliases(x),
-    x.runtimeKind,x.upstreamName,x.machineTarget,x.compatibilityTier,x.compatibilityScope,
+    x.runtimeKind,x.upstreamName,x.machineTarget,x.compatibilityTier,
     ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
   return query.split(/\s+/).every(word=>index.includes(word));
 }
@@ -2004,7 +2004,7 @@ function launchGuide(x) {
     if (x.compatibilityScope) panel.append(el("p",x.compatibilityScope));
     panel.append(el("p","Not an ID/Roc app platform — promotion requires #21467 conformance."));
     if (x.consoleRoute && /^\/try\/system\/[a-z0-9-]+\/$/.test(x.consoleRoute)) {
-      const consoleLink = link("Open full "+(x.upstreamName || x.title)+" console →",x.consoleRoute);
+      const consoleLink = link("Open full "+(x.upstreamName || x.title)+" console →",withTarget(x.consoleRoute));
       consoleLink.className = "action-link";
       panel.append(consoleLink);
     }

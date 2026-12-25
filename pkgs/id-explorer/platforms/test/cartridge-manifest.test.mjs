@@ -166,3 +166,143 @@ test("validateCartridgeManifest supports optional #32083 classification fields w
   assert.equal(reads, 1, "optional runtimeKind getter must be read strictly once");
   assert.equal(toctouRes.value.runtimeKind, "cartridge-machine");
 });
+
+test("validateCartridgeManifest defeats required-field TOCTOU flips, revoked Proxies, throwing getters, Symbol keys, non-plain objects, unsafe ints, and id-roc-platform systemDescriptor (oracle: #32083 R2 Contract #2 hardening)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  // JSON Schema whitespace-only parity for compatibilityScope.
+  assert.equal(schema.properties.compatibilityScope.pattern, "\\S");
+  assert.equal(new RegExp(schema.properties.compatibilityScope.pattern).test("   "), false);
+  assert.equal(new RegExp(schema.properties.compatibilityScope.pattern).test("ok"), true);
+
+  // 1. Single-read TOCTOU immunity across spdx, upstreamUrl, deepLink, sizeBytes, keyMap, quirks.
+  let spdxReads = 0;
+  const spdxFlip = {
+    ...base,
+    get spdx() {
+      spdxReads += 1;
+      return spdxReads === 1 ? "MIT" : "GPL-3.0-only";
+    },
+  };
+  const spdxRes = validateCartridgeManifest(spdxFlip, wasm4);
+  assert.equal(spdxRes.ok, true);
+  assert.equal(spdxReads, 1);
+  assert.equal(spdxRes.value.spdx, "MIT");
+
+  let urlReads = 0;
+  const urlFlip = {
+    ...base,
+    get upstreamUrl() {
+      urlReads += 1;
+      return urlReads === 1 ? base.upstreamUrl : "javascript:alert(1)";
+    },
+  };
+  const urlRes = validateCartridgeManifest(urlFlip, wasm4);
+  assert.equal(urlRes.ok, true);
+  assert.equal(urlReads, 1);
+  assert.equal(urlRes.value.upstreamUrl, base.upstreamUrl);
+
+  let linkReads = 0;
+  const linkFlip = {
+    ...base,
+    get deepLink() {
+      linkReads += 1;
+      return linkReads === 1 ? base.deepLink : "javascript:alert(1)";
+    },
+  };
+  const linkRes = validateCartridgeManifest(linkFlip, wasm4);
+  assert.equal(linkRes.ok, true);
+  assert.equal(linkReads, 1);
+  assert.equal(linkRes.value.deepLink, base.deepLink);
+
+  let sizeReads = 0;
+  const sizeFlip = {
+    ...base,
+    get sizeBytes() {
+      sizeReads += 1;
+      return sizeReads === 1 ? 1024 : 999_999_999;
+    },
+  };
+  const sizeRes = validateCartridgeManifest(sizeFlip, wasm4);
+  assert.equal(sizeRes.ok, true);
+  assert.equal(sizeReads, 1);
+  assert.equal(sizeRes.value.sizeBytes, 1024);
+
+  let keyMapReads = 0;
+  const keyMapFlip = {
+    ...base,
+    get keyMap() {
+      keyMapReads += 1;
+      return keyMapReads === 1 ? { ArrowUp: "Up" } : { ArrowUp: 1337, evil: { nested: true } };
+    },
+  };
+  const keyMapRes = validateCartridgeManifest(keyMapFlip, wasm4);
+  assert.equal(keyMapRes.ok, true);
+  assert.equal(keyMapReads, 1);
+  assert.deepEqual(keyMapRes.value.keyMap, { ArrowUp: "Up" });
+
+  let quirksReads = 0;
+  const circular = {};
+  circular.self = circular;
+  const quirksFlip = {
+    ...base,
+    get quirks() {
+      quirksReads += 1;
+      return quirksReads === 1 ? { ok: true } : circular;
+    },
+  };
+  const quirksRes = validateCartridgeManifest(quirksFlip, wasm4);
+  assert.equal(quirksRes.ok, true);
+  assert.equal(quirksReads, 1);
+  assert.deepEqual(quirksRes.value.quirks, { ok: true });
+
+  // 2. Revoked Proxy (root, quirks, systemDescriptor) and throwing getters fail closed (never throw).
+  const { proxy: revokedRoot, revoke: revokeRoot } = Proxy.revocable(base, {});
+  revokeRoot();
+  assert.equal(validateCartridgeManifest(revokedRoot, wasm4).ok, false);
+
+  const { proxy: revokedQuirks, revoke: revokeQuirks } = Proxy.revocable({}, {});
+  revokeQuirks();
+  assert.equal(validateCartridgeManifest({ ...base, quirks: revokedQuirks }, wasm4).ok, false);
+
+  const { proxy: revokedSys, revoke: revokeSys } = Proxy.revocable(wasm4, {});
+  revokeSys();
+  assert.equal(validateCartridgeManifest(base, revokedSys).ok, false);
+
+  const throwingSpdx = {
+    ...base,
+    get spdx() {
+      throw new Error("getter bomb");
+    },
+  };
+  assert.equal(validateCartridgeManifest(throwingSpdx, wasm4).ok, false);
+
+  // 3. Symbol keys, Date / RegExp / class instances, and unsafe integer sizeBytes fail closed.
+  const withSym = { ...base, [Symbol("hidden")]: 1 };
+  assert.equal(validateCartridgeManifest(withSym, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, quirks: { [Symbol("q")]: 1 } }, wasm4).ok,
+    false
+  );
+  assert.equal(validateCartridgeManifest(new Date(), wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, quirks: new Date() }, wasm4).ok, false);
+  class CustomBox {
+    constructor() {
+      this.note = "x";
+    }
+  }
+  assert.equal(validateCartridgeManifest({ ...base, quirks: new CustomBox() }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, sizeBytes: 1e21 }, null).ok, false);
+
+  // 4. Targeting an id-roc-platform systemDescriptor fails closed even when manifest omits optional fields.
+  const rocPlatformSys = {
+    ...wasm4,
+    runtimeKind: "id-roc-platform",
+    rocAppPlatform: true,
+    compatibility: { ...wasm4.compatibility, tier: "id-roc-catalog" },
+  };
+  const targetRes = validateCartridgeManifest(base, rocPlatformSys);
+  assert.equal(targetRes.ok, false);
+  assert.ok(targetRes.errors.some((e) => e.includes("id-roc-platform")));
+});

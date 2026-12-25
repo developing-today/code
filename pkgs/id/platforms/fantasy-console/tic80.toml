@@ -44,7 +44,8 @@ frame_rate_hz = 60
 kind = "program"
 format = "tic-cartridge"
 max_bytes = 524288
-supported_script_modes = ["lua", "wasm", "js", "wren", "fennel", "janet", "python"]
+supported_script_modes = ["lua"]
+unsupported_script_modes = ["wasm", "js", "wren", "fennel", "janet", "python"]
 
 [components.memory]
 kind = "ram"

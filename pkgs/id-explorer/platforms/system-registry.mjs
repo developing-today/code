@@ -58,6 +58,17 @@ const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
 const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
 const CONFORMANCE_GATE_NAME = "id-platform-conformance";
 const CONFORMANCE_GATE_ISSUE = 21467;
+const PLACEHOLDER_EVIDENCE_TOKEN_RE = /^(?:none|todo|tbd|n\/a|pending|unknown|placeholder)$/i;
+const CONFORMANCE_EVIDENCE_REF_RE =
+  /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
+
+function isValidConformanceEvidenceRef(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || value.length > 256) return false;
+  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(trimmed)) return false;
+  return CONFORMANCE_EVIDENCE_REF_RE.test(trimmed);
+}
 
 export const ALLOWED_SPDX_TOKENS = Object.freeze([
   "CC0-1.0",
@@ -545,8 +556,10 @@ export function validateSystemDescriptor(descriptor) {
           }
         }
       }
-      if (!isNonEmptyString(conf.evidenceRef) || conf.evidenceRef.length > 256) {
-        errors.push("rocPlatformConformance.evidenceRef must be a non-empty string (<= 256 chars)");
+      if (!isValidConformanceEvidenceRef(conf.evidenceRef)) {
+        errors.push(
+          `rocPlatformConformance.evidenceRef must be a non-empty string (<= 256 chars) referencing #${CONFORMANCE_GATE_ISSUE} (${CONFORMANCE_GATE_NAME})`
+        );
       }
     }
   } else if (d.rocPlatformConformance !== undefined) {
@@ -566,6 +579,14 @@ export function validateSystemDescriptor(descriptor) {
       if (!ALLOWED_COMPATIBILITY_TIER_SET.has(compat.tier)) {
         errors.push(
           `compatibility.tier must be one of: ${ALLOWED_COMPATIBILITY_TIERS.join(", ")}`
+        );
+      } else if (!claimsRocPlatform && compat.tier === "id-roc-catalog") {
+        errors.push(
+          `runtimeKind '${d.runtimeKind}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
+        );
+      } else if (claimsRocPlatform && compat.tier !== "id-roc-catalog") {
+        errors.push(
+          "runtimeKind 'id-roc-platform' requires compatibility.tier 'id-roc-catalog' (#32083)"
         );
       }
       if (!isNonEmptyString(compat.guestFormat) || compat.guestFormat.length > 256) {
@@ -598,6 +619,14 @@ export function assertDescriptorForSystem(rawDescriptor, allowedSystemIds, adapt
   if (!allowed.includes(descRes.value.systemId)) {
     throw new Error(
       `Unsupported systemId '${descRes.value.systemId}' for ${adapterName} adapter`,
+    );
+  }
+  if (
+    BUILTIN_CARTRIDGE_SYSTEM_IDS.has(descRes.value.systemId) &&
+    (descRes.value.runtimeKind === "id-roc-platform" || descRes.value.rocAppPlatform === true)
+  ) {
+    throw new Error(
+      `Built-in cartridge machine '${descRes.value.systemId}' cannot be promoted to id-roc-platform via ${adapterName} adapter override (#32083)`,
     );
   }
   return descRes.value;
@@ -1559,5 +1588,9 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     cabinetRoute: "/try/system/gba/",
   }),
 ]);
+
+const BUILTIN_CARTRIDGE_SYSTEM_IDS = new Set(
+  BUILTIN_SYSTEMS.filter((entry) => entry.rocAppPlatform === false).map((entry) => entry.systemId)
+);
 
 export const defaultRegistry = createSystemRegistry(BUILTIN_SYSTEMS);

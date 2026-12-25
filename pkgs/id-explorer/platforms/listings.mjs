@@ -26,7 +26,7 @@ export const platforms = profiles.map(p => {
     flock: "simulation",
     trail: "arcade",
     chip: "programming",
-    study: "productivity",
+    study: "programming",
     stdio: "dev-tool",
     world: "dev-tool",
     protocol: "dev-tool",
@@ -44,6 +44,7 @@ export const platforms = profiles.map(p => {
   return {
     id:p.id, namespace:"id", name:p.id, title:p.title, kind, version:"Bundled",
     runtimeKind:p.runtimeKind || (isRocPlatform ? "id-roc-platform" : kind),
+    ...(p.previewRole ? { previewRole:p.previewRole } : {}),
     rocAppPlatform:Boolean(isRocPlatform),
     upstreamName:p.upstreamName || p.title,
     compatibilityTier:p.compatibilityTier || (isRocPlatform ? "id-roc-catalog" : "fixture-preview"),

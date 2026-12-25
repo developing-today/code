@@ -32,6 +32,10 @@ machine and VM emulator adapters under `pkgs/id-explorer/platforms/`
    tiers (`cartridge-runtime`, `clean-room-subset`, `homebrew-subset`,
    `fixture-preview`, `id-roc-catalog`).
 
+*Cross-layer mapping:* JS `runtimeKind = "id-roc-platform"` corresponds to TOML
+`kind = "roc-app-platform"` in `pkgs/id/platforms/fantasy-console/`
+(`"cartridge-machine"` and `"fixture-subset"` use identical names in both layers).
+
 ## 1. Relationship to Plaza ABI v1
 
 Native ID world/app guests (`pkgs/id/examples/roc-world/ABI.md`) expose:

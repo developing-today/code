@@ -136,7 +136,7 @@ const courses = [
 //     -> 14 everyday tools are added directly below; the other 362 enter via bundled.mjs
 //   + 13 web-native app seeds (10 direct below + garden, driftline, super in bundled.mjs)
 //   + 16 platform/runtime showcase seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs:
-//     11 kind:"platform" ID/Roc platforms, 2 kind:"cartridge-machine" previews, 3 kind:"fixture-subset" SDK/fixture previews)
+//     9 kind:"platform" ID/Roc platforms, 2 kind:"cartridge-machine" previews, 5 kind:"fixture-subset" SDK/desktop/fixture previews)
 //   = 405 visible listings on /try/store/api.
 // Store UI (#all-apps) displays entries().length (all visible listings, not packaged.json alone).
 // discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (the default: 406; 405 with includeFixtures=false).
@@ -730,6 +730,7 @@ export function discoverApp(entry) {
     kind,
     programKind,
     ...(entry.runtimeKind !== undefined ? { runtimeKind: entry.runtimeKind } : {}),
+    ...(entry.previewRole ? { previewRole: entry.previewRole } : {}),
     ...(typeof entry.rocAppPlatform === "boolean" ? { rocAppPlatform: entry.rocAppPlatform } : {}),
     ...(entry.upstreamName ? { upstreamName: entry.upstreamName } : {}),
     ...(entry.compatibilityTier ? { compatibilityTier: entry.compatibilityTier } : {}),

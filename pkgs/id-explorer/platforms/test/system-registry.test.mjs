@@ -555,11 +555,14 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
     false
   );
 
-  // 3. Valid id-roc-platform with #21467 strict majority passes.
+  const catalogCompat = { ...BUILTIN_SYSTEMS[0].compatibility, tier: "id-roc-catalog" };
+
+  // 3. Valid id-roc-platform with #21467 strict majority and id-roc-catalog tier passes.
   const promoted = validateSystemDescriptor(
     sampleDescriptor({
       runtimeKind: "id-roc-platform",
       rocAppPlatform: true,
+      compatibility: catalogCompat,
       rocPlatformConformance: sampleConformance(),
     })
   );
@@ -575,6 +578,7 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
         sampleDescriptor({
           runtimeKind: "id-roc-platform",
           rocAppPlatform: true,
+          compatibility: catalogCompat,
           rocPlatformConformance: sampleConformance({
             eligibleCount: eligible,
             runnableCount: runnable,
@@ -590,7 +594,7 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
     }
   }
 
-  // 5. Missing/mismatched conformance fields fail closed.
+  // 5. Missing/mismatched conformance fields and placeholder/non-#21467 evidenceRef fail closed.
   for (const badConf of [
     undefined,
     sampleConformance({ gate: "other-gate" }),
@@ -600,27 +604,89 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
     sampleConformance({ exclusions: [{ reason: "", count: 49 }] }),
     sampleConformance({ exclusions: [{ reason: "zero", count: 0 }] }),
     sampleConformance({ evidenceRef: "" }),
+    sampleConformance({ evidenceRef: "none" }),
+    sampleConformance({ evidenceRef: "TODO" }),
+    sampleConformance({ evidenceRef: "TBD" }),
+    sampleConformance({ evidenceRef: "N/A" }),
+    sampleConformance({ evidenceRef: "pending" }),
+    sampleConformance({ evidenceRef: "unknown" }),
+    sampleConformance({ evidenceRef: "placeholder" }),
+    sampleConformance({ evidenceRef: "trust me bro" }),
+    sampleConformance({ evidenceRef: "x" }),
+    sampleConformance({ evidenceRef: "214670" }),
   ]) {
     const res = validateSystemDescriptor(
       sampleDescriptor({
         runtimeKind: "id-roc-platform",
         rocAppPlatform: true,
+        compatibility: catalogCompat,
         rocPlatformConformance: badConf,
       })
     );
     assert.equal(res.ok, false, `expected reject for conformance=${JSON.stringify(badConf)}`);
   }
 
-  // 6. Invalid compatibility fields fail closed.
+  // 6. Invalid compatibility fields and bidirectional id-roc-catalog tier contradictions fail closed.
   for (const badCompat of [
     null,
     [],
     { ...BUILTIN_SYSTEMS[0].compatibility, upstreamName: "" },
     { ...BUILTIN_SYSTEMS[0].compatibility, tier: "unknown-tier" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, tier: "id-roc-catalog" },
     { ...BUILTIN_SYSTEMS[0].compatibility, guestFormat: "" },
     { ...BUILTIN_SYSTEMS[0].compatibility, scope: "x".repeat(513) },
   ]) {
     const res = validateSystemDescriptor(sampleDescriptor({ compatibility: badCompat }));
     assert.equal(res.ok, false, `expected reject for compatibility=${JSON.stringify(badCompat)}`);
+  }
+
+  // fixture-subset claiming id-roc-catalog must also fail closed.
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "fixture-subset",
+        rocAppPlatform: false,
+        compatibility: catalogCompat,
+      })
+    ).ok,
+    false
+  );
+
+  // id-roc-platform claiming non-catalog tier must fail closed.
+  for (const nonCatalogTier of ["cartridge-runtime", "clean-room-subset", "fixture-preview"]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: { ...BUILTIN_SYSTEMS[0].compatibility, tier: nonCatalogTier },
+        rocPlatformConformance: sampleConformance(),
+      })
+    );
+    assert.equal(res.ok, false, `expected reject for id-roc-platform with tier=${nonCatalogTier}`);
+  }
+});
+
+test("built-in cartridge machine adapters reject forged id-roc-platform promotion overrides across all 20 systems (oracle: #32083 R2 anti-spoofing)", async () => {
+  for (const sys of defaultRegistry.list()) {
+    const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
+    const mod = await import(relMod);
+    const forged = {
+      ...sys,
+      runtimeKind: "id-roc-platform",
+      rocAppPlatform: true,
+      compatibility: { ...sys.compatibility, tier: "id-roc-catalog" },
+      rocPlatformConformance: sampleConformance(),
+    };
+    assert.equal(validateSystemDescriptor(forged).ok, true, `sanity: descriptor valid for ${sys.systemId}`);
+    assert.throws(
+      () => mod.createAdapter(forged),
+      /cannot be promoted to id-roc-platform/i,
+      `${sys.systemId} createAdapter(forged) must reject id-roc-platform promotion`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ descriptor: forged }),
+      /cannot be promoted to id-roc-platform/i,
+      `${sys.systemId} createAdapter({ descriptor: forged }) must reject id-roc-platform promotion`,
+    );
   }
 });

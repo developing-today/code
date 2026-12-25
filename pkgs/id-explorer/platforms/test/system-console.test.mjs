@@ -434,5 +434,11 @@ test("system.mjs formatRuntimeClassification renders honest cartridge-machine ba
       info.scope.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
       sys.systemId,
     );
+    const nonPlatHits = info.scope.match(/not an id\/roc app/gi) || [];
+    assert.equal(
+      nonPlatHits.length,
+      1,
+      `${sys.systemId}: duplicate non-platform phrasing in scope: ${info.scope}`,
+    );
   }
 });

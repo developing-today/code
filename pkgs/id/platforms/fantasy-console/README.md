@@ -41,6 +41,11 @@ classified separately from ID/Roc app execution platforms under
    clean-room subset:** Explicitly discloses reduced guest API/ISA
    compatibility separately from upstream proper names.
 
+*Cross-layer mapping:* TOML `kind = "roc-app-platform"` corresponds to JS
+`runtimeKind = "id-roc-platform"` in `pkgs/id-explorer/platforms/system-registry.mjs`
+and `pkgs/id-explorer/platforms/vm-abi-v1.md` (`"cartridge-machine"` and
+`"fixture-subset"` use identical names in both layers).
+
 ## Declaration format
 
 Each `*.toml` file (format version 1, `provenance =

@@ -10,7 +10,8 @@ const world = (lang,title,path) => {
   return {
     id:lang === "zig" ? "zig-sdk" : lang+"-world", title, type:"world",
     kind:isRoc ? "platform" : "fixture-subset",
-    runtimeKind:isRoc ? "id-roc-platform" : "guest-sdk",
+    runtimeKind:isRoc ? "id-roc-platform" : "fixture-subset",
+    ...(isRoc ? {} : { previewRole:"guest-sdk" }),
     rocAppPlatform:isRoc,
     upstreamName:title,
     compatibilityTier:isRoc ? "id-roc-catalog" : "fixture-preview",
@@ -33,12 +34,16 @@ const protocol = (name,title,target,description) => ({
 });
 const desktop = (name,title,args="") => ({
   id:"roc-"+name, title, type:"study", target:"Desktop", path:"examples/roc-"+name,
-  kind:"platform", runtimeKind:"id-roc-platform", rocAppPlatform:true,
-  upstreamName:"Roc "+title, compatibilityTier:"id-roc-catalog",
-  compatibilityScope:"ID/Roc native "+title+" desktop presenter running shared Roc WebAssembly modules.",
+  kind:"fixture-subset", runtimeKind:"fixture-subset", previewRole:"desktop-preview",
+  rocAppPlatform:false,
+  upstreamName:"Roc "+title, compatibilityTier:"fixture-preview",
+  compatibilityScope:
+    "Single-app native "+title+" desktop presenter preview scoped to Study Cards (study-web.wasm; rejects other catalog apps"+
+    (name === "iced" ? " and omits web_layout/web_wants/web_snapshot/web_restore" : "")+
+    "). Not an ID/Roc app execution platform.",
   file:"../player/apps/study-web.wasm",
-  description:"Study a practice deck using the same Roc WebAssembly module as the "+title+" desktop presenter.",
-  instructions:"Browser preview with local review progress. The native "+title+" window requires its own desktop binary.",
+  description:"Study a practice deck using the single-app "+title+" desktop presenter preview for Study Cards.",
+  instructions:"Browser preview with local review progress. The native "+title+" window requires its own desktop binary and runs Study Cards only.",
   command:"pkgs/id/examples/roc-"+name+"/target/debug/id-study-"+name+" pkgs/id/apps/study/web/study-web.wasm"+args,
 });
 export const profiles = [
