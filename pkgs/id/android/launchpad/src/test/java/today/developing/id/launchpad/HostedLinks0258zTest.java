@@ -56,7 +56,8 @@ public class HostedLinks0258zTest {
         assertEquals("chess", compactFlagged.targetApp);
         assertTrue(compactFlagged.summary.contains("non-GET"));
         assertTrue(compactFlagged.summary.contains("redirect"));
-        assertFalse(compactFlagged.canonicalUrl.contains("evil.example"));
+        assertTrue(compactFlagged.canonicalUrl.startsWith(Catalog.STORE + "#open="));
+        assertNull(java.net.URI.create(compactFlagged.canonicalUrl).getRawQuery());
 
         HostedLinks.LinkPreview external = HostedLinks.previewLinkString(
                 "https://example.org/docs/guide?secret=1#frag");
