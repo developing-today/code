@@ -736,10 +736,13 @@ mod tests {
                 match (override_acct, mode, creator, caller) {
                     (Some(acct), _, _, _) => prop_assert_eq!(res.unwrap(), acct),
                     (None, ChargeMode::Creator, Some(c), _) => prop_assert_eq!(res.unwrap(), c),
-                    (None, ChargeMode::Creator, None, _) => prop_assert!(matches!(
-                        res,
-                        Err(ChargeResolutionError::CreatorNotRecorded { world: w }) if w == world
-                    )),
+                    (None, ChargeMode::Creator, None, _) => {
+                        let is_creator_not_recorded = matches!(
+                            res,
+                            Err(ChargeResolutionError::CreatorNotRecorded { world: w }) if w == world
+                        );
+                        prop_assert!(is_creator_not_recorded);
+                    }
                     (None, ChargeMode::Caller, _, Some(c)) => prop_assert_eq!(res.unwrap(), c),
                     (None, ChargeMode::Caller, _, None) => prop_assert_eq!(res.unwrap(), world),
                 }

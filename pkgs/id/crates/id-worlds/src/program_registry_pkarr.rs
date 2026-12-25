@@ -814,7 +814,7 @@ mod tests {
                     3 => format!(";version={version}"),
                     _ => format!(";hash={content_hash}"),
                 };
-                prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded}{extra}")).is_err());
+                prop_assert!(GalleryPkarrPointer::decode(&format!("{}{}", encoded, extra)).is_err());
 
                 let bad_name_txt = format!(
                     "v=1;author={author};name={prefix}={suffix};version={version};hash={content_hash}"
