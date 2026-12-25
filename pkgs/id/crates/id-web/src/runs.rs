@@ -969,26 +969,37 @@ impl StartedRun {
             stream_cap,
             app,
         } = self;
+        let process_group_id = child.id();
         let (chunks, mut chunk_rx) = mpsc::channel(EVENT_BUFFER);
         let stdout_task = tokio::spawn(pump(stdout, stream_cap, chunks.clone(), RunEventData::Out));
         let stderr_task = tokio::spawn(pump(stderr, stream_cap, chunks, RunEventData::Err));
+        // The wait task owns the child and either observes it exit, or is
+        // told to cancel when the event receiver closes. Either way it
+        // kills the run's process group and reaps the child itself, so no
+        // descendant outlives the request (#31417).
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
         let wait_task = tokio::spawn(async move {
-            match tokio::time::timeout(timeout, child.wait()).await {
-                Ok(status) => Ok::<_, std::io::Error>((status?, false)),
-                Err(_elapsed) => {
-                    kill_run_tree(&child);
-                    child.kill().await?;
+            tokio::select! {
+                status = child.wait() => Ok::<_, std::io::Error>((status?, false)),
+                _ = cancel_rx => {
+                    kill_run_tree(process_group_id);
+                    let _ = child.kill().await;
+                    Ok((child.wait().await?, false))
+                }
+                () = tokio::time::sleep(timeout) => {
+                    kill_run_tree(process_group_id);
+                    let _ = child.kill().await;
                     Ok((child.wait().await?, true))
                 }
             }
         });
-        // Whatever way this returns, nothing of the run outlives it: the
-        // wait task owns the child, which is killed when it is dropped.
+        let mut cancel_tx = Some(cancel_tx);
+        // The pumps and stdin feed stop with the stream; the wait task is
+        // awaited below so it always reaps the child before this returns.
         let _guard = AbortOnDrop(
             [
                 Some(stdout_task.abort_handle()),
                 Some(stderr_task.abort_handle()),
-                Some(wait_task.abort_handle()),
                 stdin_task
                     .as_ref()
                     .map(tokio::task::JoinHandle::abort_handle),
@@ -1002,10 +1013,18 @@ impl StartedRun {
         if let Some(app) = app
             && !emit(&events, &mut seq, RunEventData::App(app)).await
         {
+            if let Some(tx) = cancel_tx.take() {
+                let _ = tx.send(());
+            }
+            let _ = wait_task.await;
             return Ok(());
         }
         while let Some(chunk) = chunk_rx.recv().await {
             if !emit(&events, &mut seq, chunk).await {
+                if let Some(tx) = cancel_tx.take() {
+                    let _ = tx.send(());
+                }
+                let _ = wait_task.await;
                 return Ok(());
             }
         }
@@ -1032,11 +1051,10 @@ impl StartedRun {
 /// the group. Best-effort: the caller kills the direct child
 /// separately, and a group that already exited is not an error here.
 #[cfg(unix)]
-fn kill_run_tree(child: &tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        // SAFETY: a negative pid targets the child's own process
-        // group; the pid came from the child this run spawned, and
-        // the call carries no pointer or lifetime requirements.
+fn kill_run_tree(process_group_id: Option<u32>) {
+    if let Some(pid) = process_group_id {
+        // SAFETY: a negative pid targets the process group led by this
+        // run's child, and the call carries no pointer or lifetime requirements.
         unsafe {
             libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
         }
@@ -1044,9 +1062,9 @@ fn kill_run_tree(child: &tokio::process::Child) {
 }
 
 /// Non-Unix runs have no process-group kill; the direct-child kill
-/// in the timeout path is the whole mechanism there.
+/// in the timeout and disconnect paths is the whole mechanism there.
 #[cfg(not(unix))]
-fn kill_run_tree(_child: &tokio::process::Child) {}
+fn kill_run_tree(_process_group_id: Option<u32>) {}
 
 /// Aborts its tasks when dropped.
 struct AbortOnDrop(Vec<tokio::task::AbortHandle>);
