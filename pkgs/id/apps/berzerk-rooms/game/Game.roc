@@ -90,7 +90,7 @@ max_beats : U64
 max_beats = 600
 
 max_path : U64
-max_path = 1000
+max_path = 2400
 
 seed_count : U64
 seed_count = 90
@@ -370,11 +370,11 @@ capped = |m| Tape.capped(m, max_path)
 
 canon : Str -> Str
 canon = |key|
-    if key == "up" { "w" }
-    else if key == "left" { "a" }
-    else if key == "down" { "s" }
-    else if key == "right" { "d" }
-    else if key == "fire" { "x" }
+    if key == "up" or key == "k" { "w" }
+    else if key == "left" or key == "h" { "a" }
+    else if key == "down" or key == "j" { "s" }
+    else if key == "right" or key == "l" { "d" }
+    else if key == "fire" or key == "enter" or key == "space" { "x" }
     else if key == "pause" { "p" }
     else { key }
 
@@ -382,9 +382,11 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canon(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" and m.phase == "won" {
-        fresh = start(m.seed, m.difficulty)
-        capped({ ..fresh, score: m.score, kills: m.kills, path: "${m.path}n" })
+    else if (key == "next" or key == "n") and m.phase == "won" {
+        ## Endless: room four and beyond, robots keep growing, score carries.
+        entry = opposite(m.entry)
+        fresh = build_room(m.seed, m.room, entry)
+        capped({ ..m, entry: entry, cells: fresh.cells, robots: fresh.robots, at: fresh.at, facing: 3 - entry, shots: [], otto: gone, rbeats: 0, phase: "in_progress", paused: Bool.False, path: "${m.path}n" })
     }
     else if m.phase != "in_progress" { m }
     else if key == "p" { capped({ ..m, paused: !m.paused, path: "${m.path}p" }) }
@@ -428,22 +430,25 @@ robots_left = |m| List.len(List.keep_if(m.robots, |r| r != gone))
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Out of the third room! Type 'next' to run it again keeping score, or reset." }
+    if m.phase == "won" { "Out of the third room! Press n / [next] for endless rooms, reset to play again." }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
     else if m.phase == "lost" { "Zapped. Reset to retry." }
     else if m.paused { "Paused. P or [Pause] to resume." }
+    else if List.any(m.robots, |r| r != gone and aim(m.cells, r, m.at) < 4) { "In a robot's sights - move or fire!" }
     else if m.path == "" { "WASD steps and X fires the way you face. Walls are live; leave by a door." }
     else if m.otto != gone { "Otto is in the room. Get out!" }
     else { "Shots turn back once off a wall. Robots that bump into walls are gone." }
 
 view : Model -> Str
 view = |m| {
-    shown = if m.room >= rooms_to_win { rooms_to_win } else { m.room + 1 }
+    shown = m.room + 1
+    room_label = if m.room >= rooms_to_win { "Room ${shown.to_str()} endless" } else { "Room ${shown.to_str()} of ${rooms_to_win.to_str()}" }
+    queued = if m.intent == "x" { "  Next: fire" } else if m.intent != "" { "  Next: step" } else { "" }
     otto = if m.otto != gone { "Otto is in" } else if m.rbeats >= budget(m.difficulty) { "Otto is due" } else { "Otto in ${(budget(m.difficulty) - m.rbeats).to_str()}" }
-    status = "Beat ${m.beats.to_str()}  Robots left ${robots_left(m).to_str()}  ${otto}"
-    hint = "[^ up] [< left] [v down] [> right] [FIRE fire] [Reset reset]"
-    "BERZERK ROOMS  ${level(m)}  Room ${shown.to_str()} of ${rooms_to_win.to_str()}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    status = "Beat ${m.beats.to_str()}  Robots left ${robots_left(m).to_str()}  ${otto}${queued}"
+    hint = "[^ up] [< left] [v down] [> right] [FIRE fire] [next] [Pause pause] [Reset reset]"
+    "BERZERK ROOMS  ${level(m)}  ${room_label}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -540,7 +545,7 @@ expect Str.contains(view(init(0)), "[FIRE fire]")
 expect {
     won = play(init(0), route_zero)
     again = update(won, 1, "next")
-    won.phase == "won" and again.phase == "in_progress" and again.room == 0 and again.score == won.score
+    won.phase == "won" and again.phase == "in_progress" and again.room == 3 and List.len(again.robots) == 6 and again.score == won.score
     and restore(snapshot(again)) == again
 }
 
