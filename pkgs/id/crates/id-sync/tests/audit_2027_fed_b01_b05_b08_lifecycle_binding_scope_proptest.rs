@@ -55,7 +55,7 @@ proptest! {
         seed in any::<[u8; 32]>(),
         t0 in 0_u64..=(u64::MAX - 10),
         step in 1_u64..=10_u64,
-        overlap in prop_oneof![0_u64..=100_u64, Just(u64::MAX)],
+        overlap in prop_oneof![Just(0_u64), 1_u64..=100_u64, Just(u64::MAX)],
         msg in prop::collection::vec(any::<u8>(), 0..96),
         flip_idx in 0_usize..64_usize,
     ) {
@@ -89,8 +89,15 @@ proptest! {
         let sig1: [u8; 64] = sk1.sign(&msg).to_bytes();
         let sig2: [u8; 64] = sk2.sign(&msg).to_bytes();
 
-        // Both generations verify during overlap at t1.
-        let attr1 = lineage.verify_at(&vk1, &msg, &sig1, t1)?;
+        // The outgoing window is half-open, even when its end saturates.
+        let end = t1.saturating_add(overlap);
+        let overlaps = t1 < end;
+        let old_at = if overlaps { t1 } else { t1 - 1 };
+        prop_assert_eq!(
+            lineage.verify_at(&vk1, &msg, &sig1, end),
+            Err(LifecycleError::KeyNotValidAtTime { generation: 1, at: end })
+        );
+        let attr1 = lineage.verify_at(&vk1, &msg, &sig1, old_at)?;
         let attr2 = lineage.verify_at(&vk2, &msg, &sig2, t1)?;
         prop_assert_eq!(attr1.generation, 1);
         prop_assert_eq!(attr2.generation, 2);
@@ -110,7 +117,7 @@ proptest! {
         let mut bad_sig = sig1;
         bad_sig[flip_idx] ^= 0x01;
         prop_assert_eq!(
-            lineage.verify_at(&vk1, &msg, &bad_sig, t1),
+            lineage.verify_at(&vk1, &msg, &bad_sig, old_at),
             Err(LifecycleError::BadSignature)
         );
         prop_assert_eq!(
@@ -122,8 +129,8 @@ proptest! {
         let snap = lineage.snapshot_at(t1);
         prop_assert_eq!(snap.total_generations, 2);
         prop_assert_eq!(snap.current_generation, Some(2));
-        prop_assert_eq!(snap.active_at_count, 2);
-        prop_assert!(snap.in_overlap_window);
+        prop_assert_eq!(snap.active_at_count, if overlaps { 2 } else { 1 });
+        prop_assert_eq!(snap.in_overlap_window, overlaps);
     }
 
     #[test]
