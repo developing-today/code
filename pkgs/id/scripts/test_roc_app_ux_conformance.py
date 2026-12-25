@@ -260,6 +260,120 @@ class TestUxScanAndRatchet(unittest.TestCase):
         self.assertEqual(scan["summary"]["non_games_missing_help"], 0)
         self.assertEqual(scan["summary"]["non_games_missing_reset"], 0)
 
+    def test_oracle_string_literal_kit_mention_does_not_grant_credit(self) -> None:
+        """Oracle: literal id-app-kit/id-utility-kit strings and body records grant zero credit."""
+        write_app(
+            self.root,
+            "literal-kit-help",
+            category="utility",
+            core_code=(
+                'about = "Powered by id-app-kit and id-utility-kit"\n'
+                'update = |m, _, _| m\n'
+            ),
+        )
+        write_app(
+            self.root,
+            "record-kit-fake",
+            category="utility",
+            core_code=(
+                'meta = {\n'
+                '    kit: "../../../packages/id-app-kit/package.roc",\n'
+                '}\n'
+                'update = |m, _, _| m\n'
+            ),
+        )
+        write_app(
+            self.root,
+            "multiline-import-spoof",
+            category="utility",
+            core_code=(
+                'doc = """\n'
+                'import "../../../packages/id-app-kit/package.roc"\n'
+                '"""\n'
+                'update = |m, _, _| m\n'
+            ),
+        )
+        write_app(
+            self.root,
+            "near-miss-pkg-path",
+            category="utility",
+            core_main=(
+                'packages {\n'
+                '    a: "../../../packages/id-app-kit-fork/package.roc",\n'
+                '    b: "../../../packages/not-id-utility-kit/package.roc",\n'
+                '    c: "see id-app-kit docs",\n'
+                '}\n'
+            ),
+            core_code="update = |m, _, _| m\n",
+        )
+        scan = ux.scan_repo(self.root)
+        self.assertEqual(scan["summary"]["kit_credited_apps"], 0)
+        expected_missing = [
+            "literal-kit-help",
+            "multiline-import-spoof",
+            "near-miss-pkg-path",
+            "record-kit-fake",
+        ]
+        self.assertEqual(scan["gaps"]["non_game_missing_help"], expected_missing)
+        self.assertEqual(scan["gaps"]["non_game_missing_reset"], expected_missing)
+
+    def test_oracle_genuine_roc_kit_declarations_are_credited(self) -> None:
+        """Oracle: app/package/packages headers and leading import statements grant kit credit."""
+        write_app(
+            self.root,
+            "pkg-header-kit",
+            category="utility",
+            core_main=(
+                "## Doc comment before header\n"
+                "package [App] {\n"
+                '    lib: "../../../examples/roc-world/package.roc",\n'
+                '    kit: "../../../packages/id-app-kit/package.roc",\n'
+                "}\n"
+            ),
+            core_code="update = |m, _, _| m\n",
+        )
+        write_app(
+            self.root,
+            "app-header-kit",
+            category="utility",
+            core_main=(
+                "app [main!] {\n"
+                '    pf: platform "../pf/main.roc",\n'
+                '    kit: "../../../packages/id-app-kit/package.roc",\n'
+                "}\n"
+            ),
+            core_code="update = |m, _, _| m\n",
+        )
+        write_app(
+            self.root,
+            "pkgs-alias-util-kit",
+            category="utility",
+            core_main='packages { pkgs: "../../../packages/id-utility-kit/package.roc" }\n',
+            core_code="update = |m, _, _| m\n",
+        )
+        write_app(
+            self.root,
+            "quoted-import-kit",
+            category="utility",
+            core_code=(
+                "import lib.Core exposing [\n"
+                "    Model,\n"
+                "]\n"
+                'import "../../../packages/id-app-kit/package.roc"\n'
+                "update = |m, _, _| m\n"
+            ),
+        )
+        write_app(
+            self.root,
+            "module-import-util-kit",
+            category="utility",
+            core_code="import id-utility-kit.Util\nupdate = |m, _, _| m\n",
+        )
+        scan = ux.scan_repo(self.root)
+        self.assertEqual(scan["summary"]["kit_credited_apps"], 5)
+        self.assertEqual(scan["gaps"]["non_game_missing_help"], [])
+        self.assertEqual(scan["gaps"]["non_game_missing_reset"], [])
+
     def test_oracle_duplicate_write_baseline_exits_2_without_writing(self) -> None:
         """Oracle (#3352): duplicate --write-baseline exits 2 and writes no file."""
         target = self.root / "out.json"

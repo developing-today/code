@@ -36,7 +36,7 @@ Model : {
     seed : U64, rng : U64, beat : U64, wave : U64, wave_beat : U64, spawned : U64, score : U64,
     cx : I64, cy : I64, cities : List(Bool), silos : List(Bool), ammo : List(U64),
     warheads : List(Warhead), shots : List(Shot), blasts : List(Blast), kills : U64,
-    phase : Str, path : Str, event : Str,
+    phase : Str, path : Str, event : Str, paused : Bool, show_help : Bool,
 }
 
 Game := {}.{
@@ -154,6 +154,7 @@ start = |seed| {
         seed: s, rng: Rng.initialize(s + 1), beat: 0, wave: 1, wave_beat: 0, spawned: 0, score: 0,
         cx: 12, cy: 6, cities: List.repeat(Bool.True, 6), silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
         warheads: [], shots: [], blasts: [], kills: 0, phase: "in_progress", path: "", event: "",
+        paused: Bool.False, show_help: Bool.False,
     }
 }
 
@@ -349,6 +350,10 @@ canon = |key|
     else if key == "restart" or key == "Restart" or key == "RESTART" or key == "r" or key == "R" { "reset" }
     else if key == "next" or key == "Next" or key == "NEXT" or key == "n" or key == "N" or key == "new" or key == "New" { "next" }
     else if key == "Tick" or key == "TICK" { "tick" }
+    else if key == "P" { "p" }
+    else if key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "Resume" or key == "RESUME" { "resume" }
+    else if key == "Help" or key == "HELP" or key == "?" { "help" }
     else { key }
 
 update : Model, U64, Str -> Model
@@ -356,26 +361,31 @@ update = |m, _pid, key| {
     k = canon(key)
     if k == "reset" { init(m.seed) }
     else if k == "next" { init(m.seed + 1) }
+    else if k == "help" { { ..m, show_help: !m.show_help } }
     else if m.phase != "in_progress" { m }
+    else if k == "p" { { ..m, paused: !m.paused } }
+    else if k == "pause" { { ..m, paused: Bool.True } }
+    else if k == "resume" { { ..m, paused: Bool.False } }
+    else if m.paused { m }
     else if RocCap.is_beat(k) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if k == "w" { keyed(aim(m, 0, -1), k) }
-    else if k == "s" { keyed(aim(m, 0, 1), k) }
-    else if k == "a" { keyed(aim(m, -1, 0), k) }
-    else if k == "d" { keyed(aim(m, 1, 0), k) }
-    else if k == "j" { launch(m, 0, k) }
-    else if k == "k" { launch(m, 1, k) }
-    else if k == "l" { launch(m, 2, k) }
-    else if k == "f" { launch(m, nearest(m), k) }
-    else if k == "g" { if track(m) == m { m } else { keyed(track(m), k) } }
-    else if k == "q" { keyed(aim(m, -5, -5), k) }
-    else if k == "e" { keyed(aim(m, 5, -5), k) }
-    else if k == "z" { keyed(aim(m, -5, 5), k) }
-    else if k == "c" { keyed(aim(m, 5, 5), k) }
+    else if k == "w" { keyed(aim({ ..m, show_help: Bool.False }, 0, -1), k) }
+    else if k == "s" { keyed(aim({ ..m, show_help: Bool.False }, 0, 1), k) }
+    else if k == "a" { keyed(aim({ ..m, show_help: Bool.False }, -1, 0), k) }
+    else if k == "d" { keyed(aim({ ..m, show_help: Bool.False }, 1, 0), k) }
+    else if k == "j" { launch({ ..m, show_help: Bool.False }, 0, k) }
+    else if k == "k" { launch({ ..m, show_help: Bool.False }, 1, k) }
+    else if k == "l" { launch({ ..m, show_help: Bool.False }, 2, k) }
+    else if k == "f" { launch({ ..m, show_help: Bool.False }, nearest(m), k) }
+    else if k == "g" { if track(m) == m { m } else { keyed(track({ ..m, show_help: Bool.False }), k) } }
+    else if k == "q" { keyed(aim({ ..m, show_help: Bool.False }, -5, -5), k) }
+    else if k == "e" { keyed(aim({ ..m, show_help: Bool.False }, 5, -5), k) }
+    else if k == "z" { keyed(aim({ ..m, show_help: Bool.False }, -5, 5), k) }
+    else if k == "c" { keyed(aim({ ..m, show_help: Bool.False }, 5, 5), k) }
     else { m }
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)
 
 ## ---- view ----------------------------------------------------------------------------
 
@@ -412,6 +422,7 @@ notice = |m| {
     mirv = List.any(m.warheads, |w| w.mirv)
     bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
     if m.phase != "in_progress" { "${m.event} [Next] for a new seed, [Restart] to replay this one." }
+    else if m.paused { "PAUSED  [Resume] P/resume  [Reset] restart  [Help] ?" }
     else if m.event != "" { m.event }
     else if low > 0 { "DANGER: ${low.to_str()} warhead(s) about to land — G tracks the lowest!" }
     else if total(m.ammo) == 0 { "No interceptors left in the silos — ride out the wave!" }
@@ -423,8 +434,10 @@ notice = |m| {
 view : Model -> Str
 view = |m| {
     stocks = Str.join_with(List.map(m.ammo, |a| a.to_str()), " ")
-    head = "MISSILE COMMAND  Wave ${m.wave.to_str()} of 5  Beat ${m.beat.to_str()}  Cities ${count_true(m.cities).to_str()}  Silos ${stocks}  Kills ${m.kills.to_str()}  Score ${m.score.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${notice(m)}\nGoal: keep a city alive through wave 5 — 25 per warhead, 100 per city and 5 per spare interceptor each wave.\n[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]\nW A S D / arrows aim  Q E Z C leap  G track lowest  J K L fire silo  F fire nearest  R restart  N next seed"
+    paused_note = if m.paused { "  PAUSED" } else { "" }
+    help_line = if m.show_help { "\nHelp: WASD/arrows aim, QEZC leap, G tracks lowest, JKL/F fire, P pause, ? help, R restart, N next seed." } else { "" }
+    head = "MISSILE COMMAND  Wave ${m.wave.to_str()} of 5  Beat ${m.beat.to_str()}  Cities ${count_true(m.cities).to_str()}  Silos ${stocks}  Kills ${m.kills.to_str()}  Score ${m.score.to_str()}${paused_note}"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${notice(m)}${help_line}\nGoal: keep a city alive through wave 5 — 25 per warhead, 100 per city and 5 per spare interceptor each wave.\n[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]\nW A S D / arrows aim  Q E Z C leap  G track lowest  J K L fire silo  F fire nearest  P pause  ? help  R restart  N next seed"
 }
 
 layout : Model, U64, U64 -> Str
@@ -439,10 +452,11 @@ flags = |xs| Str.join_with(List.map(xs, |b| if b { "true" } else { "false" }), "
 records : Model -> Str
 records = |m| {
     pts = m.score.to_str()
+    paused_json = if m.paused { "true" } else { "false" }
     result = "{\"app_id\":\"missile-command\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Missile Command ${m.phase} in wave ${m.wave.to_str()} at beat ${m.beat.to_str()} with ${count_true(m.cities).to_str()} cities\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
     ammo = Str.join_with(List.map(m.ammo, |a| a.to_str()), ",")
-    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"beat\":${m.beat.to_str()},\"cities\":[${flags(m.cities)}],\"silos\":[${flags(m.silos)}],\"ammo\":[${ammo}],\"warheads\":${List.len(m.warheads).to_str()},\"kills\":${m.kills.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"paused\":${paused_json},\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"beat\":${m.beat.to_str()},\"cities\":[${flags(m.cities)}],\"silos\":[${flags(m.silos)}],\"ammo\":[${ammo}],\"warheads\":${List.len(m.warheads).to_str()},\"kills\":${m.kills.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
 }
 
 ## ---- snapshot --------------------------------------------------------------------------
@@ -456,12 +470,20 @@ step_key : Model, Str -> Model
 step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
-# rebuilds the whole run.
+# rebuilds the whole run. MC2 preserves paused state without altering path.
 snapshot : Model -> Str
-snapshot = |m| Tape.write_seed("MC1", m.seed, m.path)
+snapshot = |m| Tape.write_seed(if m.paused { "MC2" } else { "MC1" }, m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay_seed(text, "MC1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+restore = |text|
+    if Str.starts_with(text, "MC2") {
+        match Tape.replay_seed(text, "MC2", { seeds: seed_count, budget: max_path }, start, step_key, |m| Tape.write_seed("MC2", m.seed, m.path)) {
+            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
+            Err(_) => init(0)
+        }
+    } else {
+        Tape.replay_seed(text, "MC1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+    }
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -627,4 +649,42 @@ expect {
 expect {
     Str.contains(view(init(0)), "Goal: keep a city alive through wave 5")
     and Str.contains(view(init(0)), "[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]")
+}
+
+# Oracle: pause freezes ticks/aim/fire and drops time.tick without altering path,
+# round-trips via MC2 snapshot, rejects forged won MC2, and help shows cleanly.
+expect {
+    running = play(init(0), "s.")
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    out = play(init(5), route_five)
+    forged_won = Tape.write_seed("MC2", out.seed, out.path)
+    paused.paused
+        and paused.path == running.path
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "f") == paused
+        and update(paused, 1, "a") == paused
+        and !Str.contains(wants(paused), "time.tick")
+        and Str.contains(wants(running), "time.tick:200")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(snapshot(paused)) == paused
+        and restore(forged_won) == init(0)
+        and restore("MC200Q") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(paused, 1, "next") == init(1)
+        and update(out, 1, "pause") == out
 }

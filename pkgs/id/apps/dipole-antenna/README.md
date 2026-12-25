@@ -59,3 +59,14 @@ bash apps/dipole-antenna/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
+## Challenge mode
+
+Type `play` for an 8-round challenge over this calculator's own maths:
+guess the exact whole-number answer (`guess <n>` or a bare number, or move
+the pick with `+`/`-` and commit with `guess`). Three tries a round, three
+lives a campaign; `hint` shaves the award, streaks raise it, `next`
+restarts after a win or loss, `quit` leaves. The calculator pauses while a
+round is live. Buttons for Play/Guess/Hint/Next are declared for the
+default-controls deck; text input and the Quake terminal drive the same
+commands.

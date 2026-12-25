@@ -5,13 +5,12 @@
 //   2. HTML landmark/nav/icon oracle: every entrypoint defines <link rel="icon">,
 //      <main>, <h1>, and a first-in-body .skip-link whose #fragment resolves to
 //      an existing id in the same document (specifically the <main> landmark).
-//   3. JS button oracle: every document.createElement("button") in the 12
-//      M4-owned modules assigns .type within the following 8 lines.
+//   3. JS button oracle: every document.createElement("button") in the 13
+//      owned modules assigns .type within the following 8 lines.
 //      Blocked open-PR files are explicitly listed and skipped until merged:
-//      - player/player.mjs (#30796, #31012)
-//      - store/account.mjs (#30915)
-//   4. CSS mobile/a11y oracle across all 44 active stylesheets (plus dedicated
-//      M7 checks on super/hotel.css and crew/style.css = 46/46 total):
+//      - player/player.mjs (#30796)
+//   4. CSS mobile/a11y oracle across all 46 active stylesheets (including
+//      super/hotel.css and crew/style.css = 46/46 total):
 //      - zero font-size declarations below 11px
 //      - at least one :focus-visible selector rule
 //      - every :hover selector sits inside an @media (...) block matching hover: hover
@@ -60,12 +59,12 @@ const OWNED_JS_BUTTON_FILES = [
   "reach/surf.mjs",
   "services/atlas-notes/notes.mjs",
   "signal/app.mjs",
+  "store/account.mjs",
 ];
 
-// Documented exclusions for files claimed by open PRs during Pass 4.
+// Documented exclusions for files claimed by open PRs.
 export const BLOCKED_JS_BUTTON_FILES = {
-  "player/player.mjs": ["#30796", "#31012"],
-  "store/account.mjs": ["#30915"],
+  "player/player.mjs": ["#30796"],
 };
 
 const OWNED_CSS_FILES = [
@@ -81,6 +80,7 @@ const OWNED_CSS_FILES = [
   "community/people.css",
   "community/private-saves.css",
   "community/shell.css",
+  "crew/style.css",
   "graph/graph.css",
   "graph/picker.css",
   "haven/style.css",
@@ -112,6 +112,7 @@ const OWNED_CSS_FILES = [
   "store/publish.css",
   "store/store.css",
   "super/fixtures.css",
+  "super/hotel.css",
   "tables/workshop.css",
 ];
 
@@ -172,10 +173,105 @@ function stripCssComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
 }
 
+function splitTopLevelKeyword(expr, keyword) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const kwLen = keyword.length;
+  const lower = expr.toLowerCase();
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0 && lower.startsWith(keyword, i)) {
+      const prevOk = i === 0 || /[\s)]/.test(expr[i - 1]);
+      const nextOk = i + kwLen === expr.length || /[\s(]/.test(expr[i + kwLen]);
+      if (prevOk && nextOk) {
+        parts.push(expr.slice(start, i).trim());
+        start = i + kwLen;
+        i += kwLen - 1;
+      }
+    }
+  }
+  parts.push(expr.slice(start).trim());
+  return parts;
+}
+
+function hasBalancedParens(str) {
+  let depth = 0;
+  for (const ch of str) {
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+// 3-valued evaluation assuming (hover: hover) is FALSE (non-hover device).
+// Returns "F" (definitely false), "T" (definitely true), or "U" (unknown).
+function evalMediaConditionWhenNoHover(expr) {
+  const s = expr.trim();
+  if (!s || !hasBalancedParens(s)) return "U";
+
+  const orParts = splitTopLevelKeyword(s, "or");
+  if (orParts.length > 1) {
+    if (orParts.some((p) => !p)) return "U";
+    const vals = orParts.map(evalMediaConditionWhenNoHover);
+    if (vals.every((v) => v === "F")) return "F";
+    if (vals.some((v) => v === "T")) return "T";
+    return "U";
+  }
+
+  const andParts = splitTopLevelKeyword(s, "and");
+  if (andParts.length > 1) {
+    if (andParts.some((p) => !p)) return "U";
+    const vals = andParts.map(evalMediaConditionWhenNoHover);
+    if (vals.some((v) => v === "F")) return "F";
+    if (vals.every((v) => v === "T")) return "T";
+    return "U";
+  }
+
+  const notMatch = /^not(?=\s|\()/i.exec(s);
+  if (notMatch) {
+    const inner = s.slice(notMatch[0].length).trim();
+    if (!inner) return "U";
+    const v = evalMediaConditionWhenNoHover(inner);
+    if (v === "F") return "T";
+    if (v === "T") return "F";
+    return "U";
+  }
+
+  if (s.startsWith("(") && s.endsWith(")")) {
+    let depth = 0;
+    let wrapsAll = true;
+    for (let i = 0; i < s.length - 1; i++) {
+      if (s[i] === "(") depth++;
+      else if (s[i] === ")") depth--;
+      if (depth === 0) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (!wrapsAll) return "U";
+    const inner = s.slice(1, -1).trim();
+    if (/^hover\s*:\s*hover$/i.test(inner)) return "F";
+    if (inner.includes("(") || /^not(?=\s|\()/i.test(inner)) {
+      return evalMediaConditionWhenNoHover(inner);
+    }
+    return "U";
+  }
+
+  return "U";
+}
+
 function isHoverGuardedMedia(header) {
   if (!/^@media\b/i.test(header)) return false;
   const query = header.replace(/^@media\b/i, "").trim();
-  if (!query) return false;
+  if (!query || !hasBalancedParens(query)) return false;
   const clauses = [];
   let depth = 0;
   let start = 0;
@@ -190,9 +286,10 @@ function isHoverGuardedMedia(header) {
   clauses.push(query.slice(start).trim());
   return clauses.every((clause) => {
     if (!clause) return false;
-    const parts = clause.split(/\(\s*hover\s*:\s*hover\s*\)/i);
-    if (parts.length < 2) return false;
-    return !/\bnot\b/i.test(parts[0]);
+    // Leading `not <media-type> ...` negates the entire query clause in CSS MQ.
+    if (/^not\s+[a-z-]/i.test(clause)) return false;
+    const normalized = clause.replace(/^only\s+(?=[a-z-]+\s+and\b)/i, "");
+    return evalMediaConditionWhenNoHover(normalized) === "F";
   });
 }
 
@@ -387,7 +484,7 @@ for (const rel of EXPECTED_HTML_FILES) {
   });
 }
 
-test("JS button oracle: createElement('button') sets explicit .type in 12 M4-owned modules", () => {
+test("JS button oracle: createElement('button') sets explicit .type in 13 owned modules", () => {
   const missing = [];
   for (const rel of OWNED_JS_BUTTON_FILES) {
     assert.ok(!(rel in BLOCKED_JS_BUTTON_FILES), `${rel} is listed as PR-blocked`);
@@ -592,13 +689,85 @@ function extractCssBlock(css, selectorRe) {
   return null;
 }
 
-test("findUnguardedHoverSelectors rejects OR-clause @media bypasses", () => {
-  const orBypass = "@media (hover: hover), (pointer: coarse) { .x:hover { color: red; } }";
-  assert.equal(findUnguardedHoverSelectors(orBypass).length, 1);
-  const negBypass = "@media not (hover: hover) { .x:hover { color: red; } }";
-  assert.equal(findUnguardedHoverSelectors(negBypass).length, 1);
-  const valid = "@media (hover: hover) and (min-width: 600px) { .x:hover { color: red; } }";
-  assert.equal(findUnguardedHoverSelectors(valid).length, 0);
+function findMediaBlocks(css) {
+  const cleaned = stripCssComments(css);
+  const blocks = [];
+  const re = /@media\b[^{]*/gi;
+  let m;
+  while ((m = re.exec(cleaned)) !== null) {
+    const braceStart = cleaned.indexOf("{", m.index + m[0].length);
+    if (braceStart === -1) break;
+    let depth = 0;
+    let braceEnd = -1;
+    for (let i = braceStart; i < cleaned.length; i++) {
+      if (cleaned[i] === "{") depth++;
+      else if (cleaned[i] === "}") {
+        depth--;
+        if (depth === 0) {
+          braceEnd = i;
+          break;
+        }
+      }
+    }
+    if (braceEnd === -1) break;
+    blocks.push({
+      header: m[0].replace(/\s+/g, " ").trim(),
+      body: cleaned.slice(braceStart + 1, braceEnd),
+      start: m.index,
+      end: braceEnd + 1,
+    });
+    re.lastIndex = braceEnd + 1;
+  }
+  return blocks;
+}
+
+function stripMediaBlocks(css) {
+  const cleaned = stripCssComments(css);
+  const blocks = findMediaBlocks(cleaned);
+  let out = "";
+  let pos = 0;
+  for (const b of blocks) {
+    out += cleaned.slice(pos, b.start);
+    pos = b.end;
+  }
+  return out + cleaned.slice(pos);
+}
+
+test("findUnguardedHoverSelectors rejects OR-clause and MQ4 combinator @media bypasses", () => {
+  const rejectedHeaders = [
+    "@media (hover: hover), (pointer: coarse)",
+    "@media not (hover: hover)",
+    "@media not screen and (hover: hover)",
+    "@media (hover: hover) or (pointer: fine)",
+    "@media (hover: hover) or (hover: none)",
+    "@media ((hover: hover) or (pointer: coarse))",
+    "@media (hover: hover)or(pointer: fine)",
+    "@media (min-width: 600px) and ((hover: hover) or (pointer: fine))",
+    "@media (hover: hover) or",
+  ];
+  for (const header of rejectedHeaders) {
+    assert.equal(isHoverGuardedMedia(header), false, `expected rejected: ${header}`);
+    assert.equal(
+      findUnguardedHoverSelectors(`${header} { .x:hover { color: red; } }`).length,
+      1,
+      `expected 1 violation for: ${header}`,
+    );
+  }
+  const acceptedHeaders = [
+    "@media (hover: hover)",
+    "@media (hover: hover) and (min-width: 600px)",
+    "@media (hover: hover)and(pointer: fine)",
+    "@media only screen and (hover: hover)",
+    "@media ((hover: hover) and (min-width: 600px)) or ((hover: hover) and (pointer: fine))",
+  ];
+  for (const header of acceptedHeaders) {
+    assert.equal(isHoverGuardedMedia(header), true, `expected accepted: ${header}`);
+    assert.equal(
+      findUnguardedHoverSelectors(`${header} { .x:hover { color: red; } }`).length,
+      0,
+      `expected 0 violations for: ${header}`,
+    );
+  }
 });
 
 test("boards.css and player.css keep .tool-form and #hold-mode-toggle visible in cabinet play mode (Pass 5 M1 oracle)", () => {
@@ -633,10 +802,38 @@ test("boards.css and player.css keep .tool-form and #hold-mode-toggle visible in
     /#controls\s*>\s*:not\([^)]*#hold-mode-toggle[^)]*\)/,
     "player/player.css must exempt #hold-mode-toggle from cabinet play hiding rule",
   );
+  const toolFormHasRe = /main:not\(\.bc\):has\(>\s*\.tool-form:not\(\[hidden\],\s*:empty\)\)/;
+  const portraitCss = stripMediaBlocks(playerCss);
+  const portraitBlock = extractCssBlock(portraitCss, toolFormHasRe);
+  assert.ok(
+    portraitBlock,
+    "player/player.css portrait rule (outside @media) must assign a grid area only for non-hidden, non-empty .tool-form",
+  );
   assert.match(
-    playerCss,
-    /main:not\(\.bc\):has\(>\s*\.tool-form:not\(\[hidden\],\s*:empty\)\)/,
-    "player/player.css must assign a dedicated grid area only for non-hidden, non-empty .tool-form",
+    portraitBlock,
+    /grid-template-areas\s*:\s*"bar"\s*"tool"\s*"field"\s*"pad"/,
+    "player/player.css portrait .tool-form rule must declare stacked tool grid areas",
+  );
+  const landscapeMediaBlocks = findMediaBlocks(playerCss).filter((b) =>
+    /^@media\s*\(\s*min-aspect-ratio\s*:\s*5\s*\/\s*4\s*\)\s*and\s*\(\s*min-width\s*:\s*480px\s*\)$/i.test(
+      b.header,
+    ),
+  );
+  assert.ok(
+    landscapeMediaBlocks.length > 0,
+    "player/player.css must define @media (min-aspect-ratio: 5 / 4) and (min-width: 480px)",
+  );
+  const landscapeBlock = landscapeMediaBlocks
+    .map((b) => extractCssBlock(b.body, toolFormHasRe))
+    .find(Boolean);
+  assert.ok(
+    landscapeBlock,
+    "player/player.css landscape @media block must independently scope .tool-form:not([hidden], :empty)",
+  );
+  assert.match(
+    landscapeBlock,
+    /grid-template-areas\s*:\s*"bar bar"\s*"tool field"\s*"tool pad"/,
+    "player/player.css landscape .tool-form rule must declare side-by-side tool grid areas",
   );
 });
 

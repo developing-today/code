@@ -41,8 +41,31 @@ interest.
 | `budget <amount>`                        | Sets the monthly amount for all debts.        |
 | `start <YYYY-MM>` / `start none`         | Dates the first payment.                      |
 | `schedule` / `debts`                     | Switches between the loan and the debts.      |
+| `challenge`                              | Starts, resumes, retries or restarts a level. |
+| `pay <amount>`                           | Pays one month of the challenge debt.         |
+| `hint` / `undo` / `next`                 | Hint (-50), take back a month, next level.    |
 
 Amounts go up to $5,000,000, APRs up to 99.999% with three decimals.
+
+## Challenge mode
+
+`challenge` starts a seeded level: level 1 owes $600 at 12% APR, and each
+`pay <amount>` is one month (interest first, at most the $150 monthly
+budget). Clear the debt within 6 months and $30 of interest to win.
+Score starts at 1000 and drops each month for time and interest; a win
+adds bonuses for months and interest to spare and banks the total.
+Dawdling loses: break the interest cap, run out of months, or reach a
+balance the full budget can no longer clear in time, and the level is
+lost (danger and last-chance warnings flag the approach). `hint` costs
+50 points and names the smallest monthly payment that still clears the
+level; `undo` takes back the last month or hint, even after a loss.
+`next` after a win raises the level — $100 more owed at 3 points more
+APR (capped at 36%) on a proportionally larger budget — with the banked
+score kept. The calculator keeps working mid-level, and `challenge`
+resumes the level from there. Aliases `play`, `payment`, `tip`, `back`
+and `retry` mean the same as `challenge`, `pay`, `hint`, `undo` and
+`challenge`. The view declares its buttons:
+`[Challenge] [Hint] [Undo] [Next] [Reset] [Help]`.
 
 ## Manifest and platforms
 
@@ -65,4 +88,4 @@ bash apps/loan-debt-amortizer/stdio/build.sh
 node apps/loan-debt-amortizer/test-web.mjs
 ```
 
-`core/App.roc` contains 27 `expect` checks.
+`core/App.roc` contains 51 `expect` checks.

@@ -294,6 +294,8 @@ update = |model, _player, raw| {
             set_plan(model, arg(0), { ns: arg(1), ew: arg(2), offset: arg(3) })
         } else if command == "hint" and count == 1 {
             { ..model, message: hint_text(model) }
+        } else if command == "help" and count == 1 {
+            { ..model, message: help_text }
         } else if command == "next" and count == 1 {
             next_city(model)
         } else if command == "reset" and count == 1 and model.tick > 0 {
@@ -306,6 +308,9 @@ update = |model, _player, raw| {
     }
 }
 
+help_text : Str
+help_text = "help (?/help): tick [n] | run (to 400) | plan <0-3> <ns 1-30> <ew 1-30> <offset> | click intersection (left +ns, right +ew) | hint | next (city+1) | reset (same seed/plans) | new <seed>"
+
 ## Word aliases and the view's button labels, canonicalised to the one
 ## command each stands for. The typed `plan ...` command is unchanged.
 canonical : Str -> Str
@@ -316,6 +321,8 @@ canonical = |word| {
         "run"
     } else if word == "h" or word == "[hint]" {
         "hint"
+    } else if word == "?" or word == "[help]" {
+        "help"
     } else if word == "n" or word == "next-city" or word == "[next]" {
         "next"
     } else if word == "restart" or word == "retry" or word == "[reset]" {
@@ -569,8 +576,8 @@ view = |m| {
     campaign = if m.cities == 0 { [] } else { ["campaign: ${m.cities.to_str()} cities  best ${m.best.to_str()}  total ${m.total.to_str()}"] }
     stats = "through ${m.exited.to_str()}  on the road ${List.len(m.cars).to_str()}  turned away ${m.turned.to_str()}  average wait ${(tenths / 10).to_str()}.${(tenths % 10).to_str()}  score ${score(m).to_str()}"
     plans = "plans (street/avenue+offset): ${Str.join_with(List.map_with_index(m.plans, |p, k| "#${k.to_str()} ${plan_text(p)}"), "  ")}"
-    buttons = "[Tick] [Run] [Hint] [Next] [Reset]"
-    help = "tick [n] run hint next reset new <seed>; plan <0-3> <street> <avenue> <offset>"
+    buttons = "[Tick] [Run] [Hint] [Next] [Reset] [Help]"
+    help = "tick [n] run hint next reset new <seed> help/?; plan <0-3> <street> <avenue> <offset>"
     lines = List.concat(List.concat(List.concat([head, goal_line], rows_text(m)), banner), List.concat(warning, note))
     Str.join_with(List.concat(lines, List.concat(campaign, [stats, plans, buttons, help])), "\n")
 }
@@ -609,6 +616,7 @@ actions_json = RocJson.Array([
     action_json("hint", "Hint", "hint", "button"),
     action_json("next", "Next", "next", "button"),
     action_json("reset", "Reset", "reset", "button"),
+    action_json("help", "Help", "help", "button"),
     action_json("plan", "Plan", "plan ", "text"),
 ])
 
@@ -936,4 +944,28 @@ expect {
     m = play(init(0), ["run", "next", "hint"])
     back = restore(snapshot(m))
     back == m and back.total == 2085 and back.cities == 1
+}
+
+# Oracle: help, ?, and [help] display accurate guidance without mutating
+# simulation state or state_hash (mid-run and post-horizon), and round-trip.
+expect {
+    mid = play(init(0), ["plan 0 6 10 0", "tick 12"])
+    h1 = update(mid, 1, "help")
+    h2 = update(mid, 1, "?")
+    h3 = update(mid, 1, "[help]")
+    done = play(init(0), ["run"])
+    hd = update(done, 1, "help")
+    h1 == h2
+    and h2 == h3
+    and h1.message == help_text
+    and state_hash(h1) == state_hash(mid)
+    and h1.tick == mid.tick
+    and h1.cars == mid.cars
+    and h1.plans == mid.plans
+    and restore(snapshot(h1)) == h1
+    and hd.message == help_text
+    and state_hash(hd) == state_hash(done)
+    and Str.contains(view(h1), "help (?/help):")
+    and Str.contains(view(h1), "[Help]")
+    and Str.contains(records(init(0)), "\"id\":\"help\"")
 }

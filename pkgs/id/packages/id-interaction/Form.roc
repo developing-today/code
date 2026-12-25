@@ -75,6 +75,15 @@ Form := {}.{
     field_names : List(Entry) -> List(Str)
     field_names = |entries| List.fold(entries, [], |acc, entry| List.append(acc, entry.name))
 
+    ## Distinct entry names that `allowed` does not list, in first-seen order.
+    unexpected_fields : List(Entry), List(Str) -> List(Str)
+    unexpected_fields = |entries, allowed| List.fold(entries, [], |extra, entry|
+        if List.contains(allowed, entry.name) or List.contains(extra, entry.name) { extra } else { List.append(extra, entry.name) })
+
+    ## How many of the required `names` fail their shape check.
+    failure_count : List(Entry), List(Str) -> U64
+    failure_count = |entries, names| List.len(Form.failures(entries, names))
+
     ## Return Bool.True when the failure reason is Missing.
     is_missing : Failure -> Bool
     is_missing = |failure| failure.reason == Missing
