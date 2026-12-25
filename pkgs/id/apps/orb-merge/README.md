@@ -18,19 +18,27 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 ## Gameplay & Mechanics
 
-- **Arena**: `800 x 900` integer board units rendered as a `40 x 15` ASCII playfield with a live side panel showing the 3-orb next queue, aim coordinate, drop landing scout, merge/combo counters, danger indicator, and target tier.
+- **Arena & goal line**: `800 x 900` integer board units rendered as a `40 x 15` ASCII playfield. The second line always states the goal — e.g. `Goal Lv1: merge pairs to T4 Amber (best T0); T10 Nova wins.` — and switches to the win/lose continuation (`[Next]`/`[Reset]`) when the run ends. The side panel shows the 3-orb next queue, aim coordinate, drop landing scout, merge/combo counters, danger indicator, target tier, and level/run.
 - **Tiers (1–10)**: `1` Pebble (r40), `2` Drop (r55), `3` Bead (r72), `4` Amber (r94), `5` Jade (r120), `6` Cobalt (r150), `7` Ruby (r188), `8` Pearl (r235), `9` Solar (r292), `A` Nova (r360).
-- **Chain merges & combo multipliers**:
+- **Chain merges, combo & scoring feedback**:
   - Each drop runs `OrbGame.play` for the vertical drop and first contact, then resolves up to 16 subsequent chain contacts via `Contact.resolve` while keeping merged orbs clipped inside the arena.
-  - Chain step `k` (1-indexed within a drop) producing tier `T` contributes `T * T * k` base points.
-  - Consecutive merging drops increment `combo` (`x1`, `x2`, `x3`, ...); a non-merging drop resets `combo` to `0`. Drop score gain is `chain_base * combo`.
-- **Target tier progression**: Starts at `T4 Amber`. Whenever `best_tier` reaches `target_tier`, awards a `target_tier * 25` bonus, increments `targets_cleared`, and advances `target_tier` up to `T10 Nova`. Reaching Nova wins immediately: the run ends (`phase = "won"`), the final +250 target bonus is paid exactly once, and further drops are refused.
-- **Overflow danger line & game over**:
-  - Visible dashed danger line at `y <= 180`. Any settled orb whose top edge (`y - radius`) crosses `<= 180` raises `in_danger` (`[DANGER]`).
-  - A blocked drop (`TopOut` or `Full` from `Drop.land`) ends the run (`phase = "top_out"`) and records a failure marker in the replay overlay. Reaching 256 accepted drops ends the run (`phase = "turn_limit"`).
-- **Deterministic seeding**: `init(seed)` and `seed <n>` normalize `seed mod 1_000_000` and produce identical orb sequences, physics, scores, snapshots, and JSON exports.
+  - Chain step `k` (1-indexed within a drop) producing tier `T` contributes `T * T * k` base points. Consecutive merging drops increment `combo` (`x1`, `x2`, `x3`, ...); a non-merging drop resets `combo` to `0` (and says so). Drop score gain is `chain_base * combo`; every drop notice reports points gained and the running score. Settling without a merge scores +0.
+- **Target tier progression, levels & winning**: Level 1 starts at goal `T4 Amber`. Whenever `best_tier` reaches `target_tier`, awards a `target_tier * 25` bonus, increments `targets_cleared`, and advances `target_tier` up to `T10 Nova`; the final +250 Nova bonus is paid exactly once. Reaching Nova wins (`phase = "won"`): you may keep merging for score, or press `[Next]`/`next` to archive the run and start the next level on a fresh seed, with the starting goal one tier higher (Lv2 → T5, … Lv7+ → T10). `reset` retries the same seed at the same level.
+- **Danger warnings & losing**:
+  - The status line warns *before* you lose: `Warning: stack high…` when the highest orb top reaches `y <= 360`, `DANGER: stack crossed y180 line…` at `y <= 180` (also `[DANGER]`/`in_danger`), and `DANGER: drop here tops out` whenever the currently aimed drop would be blocked — aiming at such a column warns immediately too.
+  - A blocked drop (`TopOut` or `Full` from `Drop.land`) ends the run (`phase = "top_out"`) and records a failure marker in the replay overlay; reaching 256 accepted drops ends it as `turn_limit` (a Nova on the last turn still wins). After a loss, `[Next]`/`next` archives the run and starts a fresh-seed run at the same level; `[Reset]`/`reset` retries the same seed. Neither is a dead end.
+- **Hint**: `hint` scouts every column (plus every orb's exact `x` for clean alignment) with the real landing/chain physics and aims at the best drop — a merge beats settling, settling low beats settling high, top-out is worst — explaining the choice in the notice. If every scouted column tops out it says so and points at `[Next]`/`[Reset]`.
+- **Deterministic seeding**: `init(seed)` and `seed <n>` normalize `seed mod 1_000_000` and produce identical orb sequences, physics, scores, snapshots, and JSON exports. `seed <n>` is a clean game (it discards the current run and replay timeline, and says so); `reset`/`next` preserve the replay timeline and attempt count.
 
 ## Controls
+
+On-screen button row (last view line; clicking the aim/board rows aims at that column, and each label runs exactly the same command as typing it, so button play logs and replays identically):
+
+```
+[< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]
+```
+
+Inspect views (`help`/`legend`/`orbs`/`trace`) end with a `[back]` button and show the current notice, so feedback is never hidden; any click (or any non-`records` command) leaves the `records` JSON view.
 
 | Command                  | Effect                                                                |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -38,16 +46,22 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 | `right` / `d` / `l`      | Aim right by 40 board units (1 column)                                |
 | `col <0-20>`             | Aim directly at column `n` (`x = n * 40`)                             |
 | `x <0-800>`              | Aim directly at exact integer board coordinate `x`                    |
-| `drop` / `space` / `" "` | Drop the next orb at the current aim position                         |
+| `drop` / `space` / `enter` / `" "` | Drop the next orb at the current aim position               |
 | `drop <0-800>`           | Aim at `x` and drop immediately                                       |
+| `hint` / `tip` / `suggest` | Scout all columns and aim at the best drop (merge first)            |
 | `scout`                  | Preview landing `y`, support (`floor` or `stack`), and merge outcome  |
-| `next`                   | Show the 3-orb preview queue without advancing the RNG                |
-| `orbs`                   | Toggle exact integer orb list inspector (`id:tT@x,y`)                 |
+| `next` / `continue` / `again` / `n` | Mid-run: show the 3-orb queue. After a win: next harder level, fresh seed. After a loss: fresh-seed run, same level |
+| `queue` / `preview`      | Show the 3-orb preview queue only (never starts a run)                |
+| `orbs`                   | Toggle exact integer orb list inspector                                |
 | `trace` / `replay`       | Toggle `id-replay-overlay` attempt timeline & failure markers         |
-| `seed <n>`               | Restart with normalized deterministic seed `n mod 1_000_000`          |
-| `reset` / `retry`        | Archive the current run into the replay overlay and restart same seed |
+| `seed <n>`               | Clean new game with normalized seed `n mod 1_000_000` (discards run/replay) |
+| `reset` / `retry` / `restart` / `r` | Archive the current run into the replay overlay and retry the same seed/level |
 | `records`                | Toggle raw JSON export (`stdio_program` and `view`)                   |
-| `help` / `legend`        | Toggle command reference or tier radius legend                        |
+| `help` / `?` / `menu`    | Toggle command reference                                              |
+| `legend`                 | Toggle tier radius legend                                             |
+| `look` / `back` / `close` / `board` | Return to the board                                        |
+
+Empty input and unknown commands reply with guidance (echoing the unknown command) instead of failing silently.
 
 ## Export & Save Schemas
 
@@ -56,14 +70,13 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 Emits a single valid JSON object containing:
 
 - `app_id`: `"orb-merge"`
-- `seed`, `turns`, `score`, `best_tier`, `target_tier`, `targets_cleared`, `merges`, `chain_merges`, `combo`, `best_combo`, `orbs`, `in_danger`, `over`, `phase`, `aim_x`, `next`
+- `seed`, `level`, `turns`, `score`, `best_tier`, `target_tier`, `targets_cleared`, `merges`, `chain_merges`, `combo`, `best_combo`, `orbs`, `in_danger`, `over`, `phase`, `aim_x`, `next`
 - `replay_overlay`: canonical `id.replay-overlay/v1` timeline JSON from `Overlay.encode_json`
 - `app_result`: `{ "app_id": "orb-merge", "result_kind": "score", "players": ["p1"], "score", "outcome", "summary" }`
 
 ### Canonical Snapshot / Restore
 
-`snapshot` produces `OM1:<seed>:<count>:<tape>`, where `<tape>` is `;`-separated canonical commands.
-`restore` strictly validates the `OM1` prefix, canonical decimal `seed` (`< 1_000_000`) and `count` (`<= 512`), replays every command from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`snapshot` produces `OM1:<seed>:<count>:<tape>` (format unchanged), where `<tape>` is `;`-separated canonical commands (`x <n>` aims, `drop`/`drop <n>`, `hint`, `next`, `reset`; legacy `left`/`right`/`col <n>` entries are still accepted). Consecutive aims/hints coalesce into one tape entry, so aim spam cannot overflow the tape; the tape cap is 4096 entries, and state-changing commands are refused with feedback once it is full rather than being played but dropped from the snapshot. `restore` strictly validates the `OM1` prefix, canonical decimal `seed` (`< 1_000_000`) and `count` (`<= 4096`), validates every tape command, and replays them from `init(seed)` — legacy tapes restore to the same state even though their tape canonicalizes. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Manifest (`app.toml`)
 

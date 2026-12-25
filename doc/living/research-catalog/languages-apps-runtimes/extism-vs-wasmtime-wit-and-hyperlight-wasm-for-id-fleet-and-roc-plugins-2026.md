@@ -24,14 +24,14 @@ Choosing a WebAssembly plugin runtime across `developing-today/code` is not a si
 
 ## 2. Plugin Boundary Matrix
 
-| Dimension | Extism (`v1.12`–Dec 2026) | Wasmtime `48` LTS + WIT (`WASI 0.2`/`0.3`) | Hyperlight Wasm (`0.17`–`0.20.0`) |
-| :--- | :--- | :--- | :--- |
-| **Isolation Boundary** | Software Wasm sandbox + fuel limits | Software Wasm sandbox + fuel/epoch + capability attenuation | Hardware micro-VM (`KVM`/`mshv`/WHP) + Wasmtime double sandbox |
-| **Interface Contract** | Linear-memory byte buffers (`alloc`/`free`) + `XTP Bindgen` | Typed WIT Component Model (`bindgen!`, resources, async streams) | WIT Component Model (`WIT_WORLD` + `host_bindgen!`) + AOT (`hyperlight-wasm-aot`) |
-| **Host Language Breadth** | 14+ host SDKs (Wasmtime, pure-Go Wazero, Chicory Java) | Rust-first (`wasmtime` crate); C/Python/Go via C ABI | Rust-first (`hyperlight-wasm`), experimental C & `.NET` bindings |
-| **Host OS / Hardware Reqs** | Any OS/CPU; browser via JS SDK; Android via Chicory | Any OS/CPU supporting Cranelift/Winch (Linux, macOS, Windows, Android) | Requires hardware hypervisor (`/dev/kvm`, `/dev/mshv`, or WHP); `x86_64` + `aarch64` |
-| **Maturity & Stability** | Production-used (Helm 4 `H4HIP-0026`, `mcp.run`); `Pool` API unstable | Production LTS (`36.x` / `48.x`); WASI 0.3 async newly shipped | Explicitly experimental (`hyperlight-wasm` crate warning); 10 breaking releases |
-| **Best Fit in `developing-today/code`** | Polyglot CLI/tool plugins (Go/JS/Python hosts, MCP sandboxes) | Pure-Rust `id`, `launchpad`, `super` & local Roc extensions | Untrusted multi-tenant `fleet` edge/cloud user functions |
+| Dimension                               | Extism (`v1.12`–Dec 2026)                                             | Wasmtime `48` LTS + WIT (`WASI 0.2`/`0.3`)                             | Hyperlight Wasm (`0.17`–`0.20.0`)                                                    |
+| :-------------------------------------- | :-------------------------------------------------------------------- | :--------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| **Isolation Boundary**                  | Software Wasm sandbox + fuel limits                                   | Software Wasm sandbox + fuel/epoch + capability attenuation            | Hardware micro-VM (`KVM`/`mshv`/WHP) + Wasmtime double sandbox                       |
+| **Interface Contract**                  | Linear-memory byte buffers (`alloc`/`free`) + `XTP Bindgen`           | Typed WIT Component Model (`bindgen!`, resources, async streams)       | WIT Component Model (`WIT_WORLD` + `host_bindgen!`) + AOT (`hyperlight-wasm-aot`)    |
+| **Host Language Breadth**               | 14+ host SDKs (Wasmtime, pure-Go Wazero, Chicory Java)                | Rust-first (`wasmtime` crate); C/Python/Go via C ABI                   | Rust-first (`hyperlight-wasm`), experimental C & `.NET` bindings                     |
+| **Host OS / Hardware Reqs**             | Any OS/CPU; browser via JS SDK; Android via Chicory                   | Any OS/CPU supporting Cranelift/Winch (Linux, macOS, Windows, Android) | Requires hardware hypervisor (`/dev/kvm`, `/dev/mshv`, or WHP); `x86_64` + `aarch64` |
+| **Maturity & Stability**                | Production-used (Helm 4 `H4HIP-0026`, `mcp.run`); `Pool` API unstable | Production LTS (`36.x` / `48.x`); WASI 0.3 async newly shipped         | Explicitly experimental (`hyperlight-wasm` crate warning); 10 breaking releases      |
+| **Best Fit in `developing-today/code`** | Polyglot CLI/tool plugins (Go/JS/Python hosts, MCP sandboxes)         | Pure-Rust `id`, `launchpad`, `super` & local Roc extensions            | Untrusted multi-tenant `fleet` edge/cloud user functions                             |
 
 ## 3. Architecture, History & Evolution (2024–Dec 2026)
 

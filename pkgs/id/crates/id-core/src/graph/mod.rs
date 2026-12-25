@@ -41,6 +41,7 @@ pub mod namespace_binding;
 pub mod namespace_delegation;
 pub mod navigation;
 pub mod navigation_wire;
+pub mod path_set;
 pub mod query;
 pub mod query_budget;
 pub mod reach;

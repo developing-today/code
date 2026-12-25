@@ -15,9 +15,7 @@ The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
 - **Host-file editors** — `pin`, `wake-mode`, `disk-limit`, `jurisdiction`, `region`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
 - **Adoption and import** — `adopt` records a world directory copied into the data root as an asleep world, and `import` verifies and unpacks a signed world export bundle into the data root; both reach the running host when one answers, or update the host file directly.
 - **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
-- **Offline verbs** — `drill`, `drill-all`, and `delete-world` work on the data root directly, without the running host, so they operate only when no host holds the target world live.
-- **Offline verbs** — `drill`, `drill-all`, and `delete-world` work on the data root directly, without the running host, so they act on asleep or archived worlds (stop the host before `delete-world` or drilling a live world).
-- **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` require no host to hold the world live).
+- **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` act on asleep or archived worlds and require no host to hold the target world live).
 - **LAN and multi-instance pool verbs** — `lan` (`start`, `discover`, `ticket`, `status`) hosts and inspects LAN games with signed Shape 2 tickets, and `pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`) operates a multi-instance game/utility pool.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
@@ -37,8 +35,6 @@ id host list <ROOT> [--json]
 ```
 
 List every world under a data root with its lifecycle state, storage bytes, and last state change — without opening any world and without writing the host file. This is the read-only census of a root; `id serve --world-host` refers operators to it for world states.
-Propose which asleep worlds to archive to bring asleep storage within the `<ASLEEP_BYTES>` budget (in bytes), least recently changed first, never proposing a pinned world. Read-only: nothing is archived until you run `id host archive`.
-Propose which asleep worlds to archive to bring asleep storage within `<ASLEEP_BYTES>`, least recently changed first and never proposing a pinned world. Proposes only: nothing is archived until you run `id host archive`.
 
 ### `id host propose-archive`
 

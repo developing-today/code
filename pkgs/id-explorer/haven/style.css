@@ -716,13 +716,18 @@ html[data-id-theme][data-id-theme] body {
   background-color: #0e1330;
   color: #f4f5ff;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .wordmark, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .wordmark, .skip-link):not(#id-appearance *) {
   color: #9df2d3;
 }
 html[data-id-theme][data-id-theme] body a.wordmark {
   color: #f4f5ff;
 }
-html[data-id-theme][data-id-theme] body nav a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  nav
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #c2cbea;
 }
 html[data-id-theme][data-id-theme] body nav a[aria-current] {

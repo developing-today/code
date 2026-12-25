@@ -368,7 +368,10 @@ mod tests {
             selected_state(&FieldDecision::TakeLocal, &take_local),
             Some(known("v2"))
         );
-        assert_eq!(selected_state(&FieldDecision::TakeRemote, &take_local), None);
+        assert_eq!(
+            selected_state(&FieldDecision::TakeRemote, &take_local),
+            None
+        );
     }
 
     #[test]
@@ -384,7 +387,8 @@ mod tests {
             },
             FieldSpec {
                 field_id: "bad
-id".to_string(),
+id"
+                .to_string(),
                 protected: false,
             },
             FieldSpec {

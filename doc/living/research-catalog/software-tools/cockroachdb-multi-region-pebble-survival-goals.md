@@ -17,15 +17,17 @@
 ## Survival Goals vs. Table Localities
 
 ### 1. Survival Goals
+
 - **`SURVIVE ZONE FAILURE` (Default)**: Places voting replicas across availability zones within a region so single-region writes stay low-latency while surviving any single AZ outage.
 - **`SURVIVE REGION FAILURE`**: Requires at least **three database regions** and spreads Raft voting quorums across regions so the cluster survives an entire regional outage—at the cost of higher cross-region write latency because every write must reach a quorum in at least one additional region.
 
 ### 2. Table Locality Modes
-| Locality Mode | Placement & Read/Write Behavior | Best Fit |
-| --- | --- | --- |
-| **`REGIONAL BY TABLE`** | Entire table is homed in one primary region; fast local reads/writes in that region, fast stale follower reads elsewhere. | Single-region services or regionally segregated catalogs. |
-| **`REGIONAL BY ROW`** | Implicitly partitions each row by a hidden/managed `crdb_region` key prefix in Pebble; fast consistent reads/writes in each row's home region and locality-optimized search across regions. | Multi-region user/tenant data with GDPR/data-domiciling requirements. |
-| **`GLOBAL`** | Optimized for low-latency non-blocking reads from *any* region via non-blocking transactions at the expense of higher-latency writes across regions. | Read-mostly reference/config tables (e.g., feature flags, catalog metadata). |
+
+| Locality Mode           | Placement & Read/Write Behavior                                                                                                                                                             | Best Fit                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **`REGIONAL BY TABLE`** | Entire table is homed in one primary region; fast local reads/writes in that region, fast stale follower reads elsewhere.                                                                   | Single-region services or regionally segregated catalogs.                    |
+| **`REGIONAL BY ROW`**   | Implicitly partitions each row by a hidden/managed `crdb_region` key prefix in Pebble; fast consistent reads/writes in each row's home region and locality-optimized search across regions. | Multi-region user/tenant data with GDPR/data-domiciling requirements.        |
+| **`GLOBAL`**            | Optimized for low-latency non-blocking reads from _any_ region via non-blocking transactions at the expense of higher-latency writes across regions.                                        | Read-mostly reference/config tables (e.g., feature flags, catalog metadata). |
 
 ## Under the Hood of `REGIONAL BY ROW`
 

@@ -33,4 +33,4 @@ File rotation is disabled unless the `rotation:` block is explicitly configured.
 - Monitor disk exhaustion and write errors closely when combining native `compression` (e.g., `zstd`) with `rotation`, as broken writer state after a failed disk write can stall subsequent exports until recovery or collector restart.
 - Enforce bounded cardinality on `group_by.resource_attribute` before `fileexporter` (e.g., via `transformprocessor` or `filterprocessor`) to prevent file-descriptor exhaustion and excessive small-file churn.
 - Pair `fileexporter` with host-level log/disk quotas because `max_days` alone does not rotate low-volume active files.
-- **Primary Source**: OpenTelemetry Collector Contrib, *File Exporter README* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/fileexporter/README.md`)
+- **Primary Source**: OpenTelemetry Collector Contrib, _File Exporter README_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/fileexporter/README.md`)

@@ -58,9 +58,9 @@ Without constraints on node ID generation, an attacker can cheaply mine IDs arbi
 3. [BitTorrent BEP 0005: DHT Protocol](https://www.bittorrent.org/beps/bep_0005.html)
 4. [IPFS Concepts: Distributed Hash Tables](https://docs.ipfs.tech/concepts/dht/)
 5. [BitTorrent BEP 0042: DHT Security Extension](https://www.bittorrent.org/beps/bep_0042.html)
-| Mechanism | Threat Addressed | Deployment Overhead | Residual Limitation |
-| --- | --- | --- | --- |
-| Long-lived k-bucket bias | Churn and rapid table flooding | None (built into Kademlia) | Vulnerable to patient long-running Sybils |
-| AutoNAT client/server split | High NAT lookup timeouts | Requires dial-back verification | Fewer total server nodes in routing overlay |
-| BEP-42 IP-bound node IDs | Targeted key-space Eclipse | Low (CRC32C check on peer ID) | Weaker under large IPv6 / botnet prefixes |
-| Bucket IP/ASN diversity + disjoint paths | Concentrated subnet Eclipse | Moderate (extra lookup concurrency) | Does not replace cryptographic record signing |
+   | Mechanism | Threat Addressed | Deployment Overhead | Residual Limitation |
+   | --- | --- | --- | --- |
+   | Long-lived k-bucket bias | Churn and rapid table flooding | None (built into Kademlia) | Vulnerable to patient long-running Sybils |
+   | AutoNAT client/server split | High NAT lookup timeouts | Requires dial-back verification | Fewer total server nodes in routing overlay |
+   | BEP-42 IP-bound node IDs | Targeted key-space Eclipse | Low (CRC32C check on peer ID) | Weaker under large IPv6 / botnet prefixes |
+   | Bucket IP/ASN diversity + disjoint paths | Concentrated subnet Eclipse | Moderate (extra lookup concurrency) | Does not replace cryptographic record signing |

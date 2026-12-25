@@ -62,9 +62,9 @@ Dynamo separates **causality tracking** from **replica synchronization**:
 
 - DeCandia et al., "Dynamo: Amazon's Highly Available Key-value Store" (SOSP 2007):
   https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
-| Mechanism | How It Works | Trade-Off / Failure Mode |
-| --- | --- | --- |
-| **Consistent Hashing + Preference List** | Keys hash onto a ring; the first `N` distinct physical nodes clockwise form the key's preference list (skipping duplicate physical nodes from virtual nodes) | Uniform load distribution and bounded key movement on membership changes |
-| **Strict Quorum (`R + W > N`)** | Coordinator requires `W` acknowledgments from the `N` home replicas on writes and `R` on reads | Guarantees overlap between read and write sets, but sacrifices write availability during partitions |
-| **Sloppy Quorum** | If a home replica in the top `N` is unreachable, the coordinator writes to the next healthy node further down the preference list | Preserves "always writable" availability, but **breaks** the strict `R + W > N` overlap guarantee during partitions (stale reads possible) |
-| **Hinted Handoff** | The fallback node stores the write in a separate local database with a metadata hint naming the intended home replica and periodically replays it once the home node recovers | Bridges transient outages; if the fallback node fails permanently before handoff completes, replicas diverge until background anti-entropy runs |
+  | Mechanism | How It Works | Trade-Off / Failure Mode |
+  | --- | --- | --- |
+  | **Consistent Hashing + Preference List** | Keys hash onto a ring; the first `N` distinct physical nodes clockwise form the key's preference list (skipping duplicate physical nodes from virtual nodes) | Uniform load distribution and bounded key movement on membership changes |
+  | **Strict Quorum (`R + W > N`)** | Coordinator requires `W` acknowledgments from the `N` home replicas on writes and `R` on reads | Guarantees overlap between read and write sets, but sacrifices write availability during partitions |
+  | **Sloppy Quorum** | If a home replica in the top `N` is unreachable, the coordinator writes to the next healthy node further down the preference list | Preserves "always writable" availability, but **breaks** the strict `R + W > N` overlap guarantee during partitions (stale reads possible) |
+  | **Hinted Handoff** | The fallback node stores the write in a separate local database with a metadata hint naming the intended home replica and periodically replays it once the home node recovers | Bridges transient outages; if the fallback node fails permanently before handoff completes, replicas diverge until background anti-entropy runs |

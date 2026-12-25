@@ -27,5 +27,5 @@ In Rust, the default `#[repr(Rust)]` representation intentionally leaves struct 
 
 - Any struct shared across an FFI boundary, serialized by raw byte cast, or accessed via pointer offsets from its first field must carry `#[repr(C)]` or `#[repr(transparent)]` rather than relying on `#[repr(Rust)]`.
 - Treat any test failure under `-Z randomize-layout` as a genuine soundness bug in `unsafe` code or an undocumented layout assumption.
-  - The Rust Unstable Book, *randomize-layout* (tracking issue `#106764`): https://doc.rust-lang.org/beta/unstable-book/compiler-flags/randomize-layout.html
-  - Rust Compiler Team Major Change Proposal `#457`, *Add the `-Z randomize-layout` flag*: https://github.com/rust-lang/compiler-team/issues/457
+  - The Rust Unstable Book, _randomize-layout_ (tracking issue `#106764`): https://doc.rust-lang.org/beta/unstable-book/compiler-flags/randomize-layout.html
+  - Rust Compiler Team Major Change Proposal `#457`, _Add the `-Z randomize-layout` flag_: https://github.com/rust-lang/compiler-team/issues/457

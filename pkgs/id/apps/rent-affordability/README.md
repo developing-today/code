@@ -21,7 +21,7 @@ Declared in `app.toml` (`id = "rent-affordability"`, `version = "0.1.0"`, `prima
 - **Build & test:** From `pkgs/id/apps/rent-affordability/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 31 inline expect checks in core/App.roc
+roc test core/main.roc  # 34 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/rent-affordability.wasm
 bash web/build.sh       # outputs web/rent-affordability-web.wasm
 bash stdio/build.sh     # outputs stdio/rent-affordability-stdio

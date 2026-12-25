@@ -26,4 +26,4 @@ RFC 9471 tightens referral construction around transport-agnostic message size c
 
 - Authoritative DNS server tests should assert that dropping even one in-domain `A` or `AAAA` glue RR under a tight EDNS0/UDP payload cap triggers `TC=1`, while omitting out-of-domain sibling glue does not falsely force truncation when all in-domain glue fits.
 - Zone operators delegating critical domains should avoid cyclic sibling `NS` graphs across peer zones so resolvers do not depend on optional sibling glue to break resolution deadlocks.
-  - M. Andrews, S. Huque, P. Wouters, and D. Wessels, *DNS Glue Requirements in Referral Responses*, RFC 9471 (Proposed Standard, September 2023; Updates RFC 1034): https://www.rfc-editor.org/info/rfc9471/
+  - M. Andrews, S. Huque, P. Wouters, and D. Wessels, _DNS Glue Requirements in Referral Responses_, RFC 9471 (Proposed Standard, September 2023; Updates RFC 1034): https://www.rfc-editor.org/info/rfc9471/

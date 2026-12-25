@@ -53,13 +53,13 @@ Because ROC Arcade games are pure-function Roc state machines (`init`, `step`, `
 
 ROC Arcade spans three host adapters (`web/`, `stdio/`, `program/` per `R4`) plus Super's 3D Arcade Room (`R11`–`R14`). Standardizing an operator control contract in `id-utility-kit` / `id-replay-overlay` guarantees:
 
-| Operator Action | `JTFRAME` Convention | Proposed ROC Arcade Standard (`web/` + `stdio/` + Super) |
-| :--- | :--- | :--- |
-| **Service / Config Menu** | `F2` | `F2` (or `Shift+S` in `stdio/`) — opens deterministic settings, difficulty/preset selector, and control sheet |
-| **Hard Reset** | `F3` | `F3` — resets simulation to `init(seed)` and logs an attempt boundary in `id-roguelike` / `id-replay-overlay` |
-| **Pause / Step** | `P` | `P` (pause/resume) + `.` (single-tick step when paused for debugging & replay inspection) |
-| **Replay / Ghost Overlay** | N/A (`jtsim` offline) | `R` — toggles `R9` multi-replay overlay / scrub bar |
-| **Exit to Arcade Room** | OSD Menu | `Esc` (double-tap or hold) — returns cleanly to Super cabinet walk-in without losing attempt history |
+| Operator Action            | `JTFRAME` Convention  | Proposed ROC Arcade Standard (`web/` + `stdio/` + Super)                                                      |
+| :------------------------- | :-------------------- | :------------------------------------------------------------------------------------------------------------ |
+| **Service / Config Menu**  | `F2`                  | `F2` (or `Shift+S` in `stdio/`) — opens deterministic settings, difficulty/preset selector, and control sheet |
+| **Hard Reset**             | `F3`                  | `F3` — resets simulation to `init(seed)` and logs an attempt boundary in `id-roguelike` / `id-replay-overlay` |
+| **Pause / Step**           | `P`                   | `P` (pause/resume) + `.` (single-tick step when paused for debugging & replay inspection)                     |
+| **Replay / Ghost Overlay** | N/A (`jtsim` offline) | `R` — toggles `R9` multi-replay overlay / scrub bar                                                           |
+| **Exit to Arcade Room**    | OSD Menu              | `Esc` (double-tap or hold) — returns cleanly to Super cabinet walk-in without losing attempt history          |
 
 ## 3. Trade-Offs & Failure Modes
 

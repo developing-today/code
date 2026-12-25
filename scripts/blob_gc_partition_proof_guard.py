@@ -6,6 +6,7 @@ mid-partition across two hosts plus a backstop, collected zero
 premature (still-reachable) blobs, and post-heal content-hash
 inventories match exactly. Live fixture stays open.
 """
+
 from __future__ import annotations
 
 import re
@@ -24,19 +25,25 @@ def validate_proof(record: dict) -> list[str]:
         findings.append("proof needs a backstop distinct from both hosts")
     start, end = record.get("partition_start"), record.get("partition_end")
     gc_at = record.get("gc_ran_at")
-    if not all(isinstance(v, int) and not isinstance(v, bool)
-               for v in (start, end, gc_at)):
-        findings.append("partition_start/partition_end/gc_ran_at must be integer stamps")
+    if not all(
+        isinstance(v, int) and not isinstance(v, bool) for v in (start, end, gc_at)
+    ):
+        findings.append(
+            "partition_start/partition_end/gc_ran_at must be integer stamps"
+        )
     elif not start < gc_at < end:
-        findings.append("GC did not run mid-partition "
-                        f"(partition {start}..{end}, gc at {gc_at})")
+        findings.append(
+            f"GC did not run mid-partition (partition {start}..{end}, gc at {gc_at})"
+        )
     if not record.get("healed"):
         findings.append("partition never healed: post-heal inventory unproven")
     premature = record.get("premature_collections")
     if premature is None:
         findings.append("premature_collections not recorded (zero must be stated)")
     elif premature != 0:
-        findings.append(f"{premature} premature collections: GC collected reachable blobs")
+        findings.append(
+            f"{premature} premature collections: GC collected reachable blobs"
+        )
     inventories = record.get("post_heal_inventories") or {}
     expected = set(hosts) | ({backstop} if backstop else set())
     if set(inventories) != expected:
@@ -55,8 +62,10 @@ def validate_proof(record: dict) -> list[str]:
         if normalized and not normalized[0]:
             findings.append("post-heal inventory empty: proof exercised no blobs")
     if record.get("gc_collected_count") is None:
-        findings.append("gc_collected_count not recorded "
-                        "(a GC that collected nothing proves nothing)")
+        findings.append(
+            "gc_collected_count not recorded "
+            "(a GC that collected nothing proves nothing)"
+        )
     elif record["gc_collected_count"] <= 0:
         findings.append("GC collected nothing: safety claim vacuous")
     return findings
@@ -64,12 +73,21 @@ def validate_proof(record: dict) -> list[str]:
 
 def _record() -> dict:
     inv = ["a" * 64, "b" * 64]
-    return {"hosts": ["host-a", "host-b"], "backstop": "backstop-1",
-            "partition_start": 100, "partition_end": 200, "gc_ran_at": 150,
-            "healed": True, "premature_collections": 0,
-            "gc_collected_count": 3,
-            "post_heal_inventories": {"host-a": inv, "host-b": list(inv),
-                                      "backstop-1": list(inv)}}
+    return {
+        "hosts": ["host-a", "host-b"],
+        "backstop": "backstop-1",
+        "partition_start": 100,
+        "partition_end": 200,
+        "gc_ran_at": 150,
+        "healed": True,
+        "premature_collections": 0,
+        "gc_collected_count": 3,
+        "post_heal_inventories": {
+            "host-a": inv,
+            "host-b": list(inv),
+            "backstop-1": list(inv),
+        },
+    }
 
 
 def _self_check() -> int:

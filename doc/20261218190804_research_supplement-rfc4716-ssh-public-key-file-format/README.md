@@ -37,4 +37,4 @@ Between the `BEGIN` marker and the Base64 body, an RFC 4716 file MAY include zer
   2. Verify backslash (`\`) header line continuation reassembles multi-line `Comment:` values cleanly without retaining the trailing continuation backslash.
   3. Verify serializer wraps all header continuations and Base64 body lines to `<= 72` characters per line.
   4. Verify round-trip conversion between RFC 4716 and OpenSSH single-line format preserves the exact decoded SSH public key wire blob and SHA-256 fingerprint.
-- **Primary Source**: J. Galbraith and R. Thayer, *The Secure Shell (SSH) Public Key File Format*, RFC 4716 -- https://www.rfc-editor.org/rfc/rfc4716
+- **Primary Source**: J. Galbraith and R. Thayer, _The Secure Shell (SSH) Public Key File Format_, RFC 4716 -- https://www.rfc-editor.org/rfc/rfc4716

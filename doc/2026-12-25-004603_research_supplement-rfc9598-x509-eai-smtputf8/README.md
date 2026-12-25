@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9598 - Internationalized Email Addresses in X.509 Certificates
 
 - **Batch / Track**: `21513-b655` / Track H (`H865-H867`)
-- **Primary Source**: IETF RFC 9598, *Internationalized Email Addresses in X.509 Certificates* (Proposed Standard, Security Area, A. Melnikov, W. Chuang, C. Bonnell, May 2024; updates RFC 5280, obsoletes RFC 8398)
+- **Primary Source**: IETF RFC 9598, _Internationalized Email Addresses in X.509 Certificates_ (Proposed Standard, Security Area, A. Melnikov, W. Chuang, C. Bonnell, May 2024; updates RFC 5280, obsoletes RFC 8398)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9598/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

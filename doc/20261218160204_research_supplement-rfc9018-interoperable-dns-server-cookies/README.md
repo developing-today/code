@@ -37,4 +37,4 @@ RFC 9018 defines strict validation windows for the 32-bit `Timestamp` field to p
   2. Verify incoming Server Cookie with `Timestamp` older than `now - 3600s` or newer than `now + 300s` is rejected (`BADCOOKIE`) even if the SipHash-2-4 tag matches.
   3. Verify incoming valid Server Cookie aged between `1800s` and `3600s` succeeds (`NOERROR`) and returns a refreshed Server Cookie with current `Timestamp`.
   4. Verify incoming Server Cookie with `Version != 0x01` or non-zero `Reserved` bytes fails v1 validation cleanly.
-- **Primary Source**: O. Sury, W. Toorop, and D. Eastlake 3rd, *Interoperable Domain Name System (DNS) Server Cookies*, RFC 9018, April 2021 -- https://www.rfc-editor.org/rfc/rfc9018
+- **Primary Source**: O. Sury, W. Toorop, and D. Eastlake 3rd, _Interoperable Domain Name System (DNS) Server Cookies_, RFC 9018, April 2021 -- https://www.rfc-editor.org/rfc/rfc9018

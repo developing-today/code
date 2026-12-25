@@ -2,19 +2,33 @@
 
 Pure simultaneous-move 8×8 AI duel snake arena built for `roc-world`, `roc-web-wasm`, and `roc-stdio` (Refs `#26001`).
 
+## Goal
+
+**First to the round's pellet target wins the round; first to 3 round wins takes the match.** Crashing into a wall, a body, the rival's head, or the lethal shrink ring loses the round on the spot — so every round is a race: eat `*` before the rival does, or bait it into a crash. The view always shows the goal, the pellet race (`You 1/2  Rival 0/2`), a compass hint to the pellet, and a danger line (lethal cell ahead, shrink countdown, or the closing ring).
+
 ## Features
 
 - **Simultaneous Moves & Tail-Vacation Rules (`id-sim-sdk` BitBoard):** Both snakes move on the same tick; moving into a departing tail is legal when that snake does not eat, and head-on collisions result in a draw.
-- **2-Ply Safe-Pellet AI:** Deterministic rival AI evaluates open escape exits one step ahead alongside Manhattan distance to the pellet to avoid dead ends.
-- **Multi-Round Arena Progression:** Winning or drawing a round unlocks `next`/`x` to start the next round while accumulating match wins and total score.
-- **Persistence & Replay:** Pure `wants = |_m| "{}"`, `id.run/v1` + `app_result` + `RunGraph` proposals, `persistence_hint` (`"auto_saved"` → `"pinned_permanent"` at round `>= 2` or wins `>= 2`), and FNV-1a checksum-verified `SA2|...` snapshot/restore envelopes failing closed to `init(0)`.
+- **2-Ply Safe-Pellet AI:** Deterministic rival AI evaluates open escape exits one step ahead alongside Manhattan distance to the pellet to avoid dead ends — and it respects the shrink ring too.
+- **Escalating Rounds:** The pellet target grows (2 → 3 → 4 → 5), the host tick tightens (400 → 360 → 320 → 280 ms), the round-win bonus grows (+5 → +7 → +9 → +11 → +13, plus +10 for taking the match), and the arena shrinks sooner (lethal outer ring at tick 48 → 42 → 36 → 28, a second ring 18 ticks later) so no round can stall forever. Pellets never spawn inside the lethal ring, and a pellet swallowed by the ring relocates.
+- **Scoring:** Pellets eaten always bank into the match total at round end; winning the round adds the bonus on top. Winning or drawing a round unlocks `next`/`x`; when the match is decided (or the round cap is reached), `next` starts a fresh match on the next seed instead of dead-ending.
+- **Feedback:** Every command answers — unknown input, `help`, an early `next`, a bad `step`, and 180° turn attempts all explain themselves without silently eating the input, and pellet eats, crashes, target wins, draws, and the shrink moment each get their own banner.
+- **Persistence & Replay:** `id.run/v1` + `app_result` + `RunGraph` proposals, `persistence_hint` (`"auto_saved"` → `"pinned_permanent"` at round `>= 2` or wins `>= 2`), and FNV-1a checksum-verified snapshot/restore failing closed to `init(0)`. New snapshots are `SA3|...` (adds a notice code so feedback round-trips); legacy `SA2|...` snapshots still restore.
 
 ## Controls
 
-- `north`/`w`/`up`, `east`/`d`/`right`, `south`/`s`/`down`, `west`/`a`/`left` (buttons `[^][<][v][>]`): turn **and move one cell per press** (opposite 180° turns ignored, snake continues straight).
-- `tick` / `.` / `step <n>`: Advance simulation by 1 or `n` simultaneous ticks.
-- `next` / `x`: Start the next round after a round ends.
-- `reset`: Restart the match on the current seed.
+Declared button row, shown in every view — the default-controls deck, the text box, and the Quake terminal all send these same commands (labels, bracketed labels, and the words below are interchangeable):
+
+```
+[Up] [Left] [Down] [Right] [Tick] [Next] [Help] [Reset]
+```
+
+- `Up`/`north`/`w`/`up`/`^`, `Right`/`east`/`d`/`right`/`>`, `Down`/`south`/`s`/`down`/`v`, `Left`/`west`/`a`/`left`/`<` (arrow keys too): turn **and move one cell per press** (a 180° press keeps going straight, and says so).
+- `Tick`/`tick`/`.`/`step <n>`: advance 1 or `n` (1–200) simultaneous ticks. The host clock (`time.tick`) also advances a live round.
+- `Next`/`next`/`x`: start the next round after a round ends; after a decided match, start a fresh match on the next seed. Pressing it mid-round explains the goal instead of doing nothing.
+- `Reset`/`reset`: mid-round, restart **this round only** — seed, round/difficulty, match wins, and banked total are kept. After a round ends (score already banked), reset starts a fresh match on the same seed.
+- `rematch`/`again`: fresh match on the same seed at any time.
+- `Help`/`help`/`?`: show the rules banner without advancing.
 
 ## Hosts and checks
 
@@ -30,6 +44,6 @@ bash stdio/build.sh
 - **App:** `snake-arena` (`Snake Arena`, `0.1.0`), web adapter route `/snake-arena`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/snake-arena-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 18 `expect` tests in `game/Game.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 26 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
 
-Host tick `time.tick:400` advances both snakes; buttons [^][<][v][>] / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.
+Host tick advances both snakes while a round is live; buttons / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.

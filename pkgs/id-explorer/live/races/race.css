@@ -238,9 +238,7 @@ html[data-id-theme][data-id-theme] body .race-links a {
   border-color: #ffffff50;
   color: #abffe6;
 }
-html[data-id-theme][data-id-theme]
-  body
-  :is(button, a, input, select, summary):not(#id-appearance *):focus-visible {
+html[data-id-theme][data-id-theme] body :is(button, a, input, select, summary):not(#id-appearance *):focus-visible {
   outline: 2px solid #ffd58a;
   outline-offset: 2px;
 }

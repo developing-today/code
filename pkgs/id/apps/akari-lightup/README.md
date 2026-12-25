@@ -4,26 +4,55 @@ A deterministic 7 by 7 Akari (Light Up) puzzle for Plaza on `roc-world`,
 `roc-web-wasm`, and line-oriented `roc-stdio`. Place bulbs on white cells so
 that every white cell is lit, no bulb shines on another bulb, and every
 numbered wall touches exactly that many bulbs. A bulb lights its own cell and
-every cell along its row and column until a wall.
+every cell along its row and column until a wall. Solving must land within a
+move budget: par is the answer's bulb count plus four, and the budget adds
+slack that shrinks as the level rises (18 moves at level 1, down to 6 from
+level 7). Running past the budget loses the attempt.
 
 ## Controls
 
-Inputs are case-insensitive and capped at 200 UTF-8 bytes (longer inputs are
-ignored). Coordinates use row letters `A`–`G` and column digits `1`–`7`:
+Inputs are case-insensitive and capped at 200 UTF-8 bytes (longer inputs get a
+notice). Coordinates use row letters `A`–`G` and column digits `1`–`7`:
 
 - `bulb b3` puts a bulb in row B, column 3, `mark b3` marks it as no bulb, and
-  `clear b3` empties it.
-- `b3` alone toggles a bulb; a JSON primary pointer release click event
+  `clear b3` empties it. `b3` alone (or `toggle b3`) toggles a bulb; a JSON
+  primary pointer release click event
   (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":...,"y":...}`)
   on a cell in the text view (`x >= 4`, `y >= 1`) also toggles a bulb.
-- `undo` takes back the last change.
-- `new` deals the next puzzle from the current one; `reset` returns to the
-  seed's first puzzle.
+- A cursor starts on the first white cell and is shown in the status line.
+  The `[<] [^] [v] [>]` buttons, direction words (`left`/`right`/`up`/`down`),
+  and WASD move it, wrapping around the edges; `go b3` jumps it to a cell.
+  `bulb`, `mark`/`x`, and `clear` alone act on the cursor cell, as do
+  `toggle`/`place`/`space`/`enter`.
+- `hint` names the first cell that disagrees with the unique answer and says
+  why (dark cells it would light, a hungry or overfilled wall, glare), for
+  50 score; asking again about the same cell in the same attempt is free.
+- `undo` (or `u`) takes back the last change and refunds its move; it also
+  reopens a solved puzzle and recovers an out-of-moves attempt.
+- `next`/`new` (or `skip`/`continue`/`deal`): after a win, a fresh puzzle one
+  level harder (cap 9); after running out of moves, the same puzzle retried
+  one level easier (floor 1); mid-game, a skip to a fresh puzzle at the same
+  level.
+- `reset` (or `restart`) restarts the *current* puzzle at the *current*
+  level, clearing marks, moves, and hint charges.
+- `help`/`rules` and `status`/`score`/`goal`/`par` explain the goal and the
+  current position.
+
+Every rejected press answers with a notice instead of silence — a wall cell,
+an already-set mark, an empty undo, unrecognised input, a click off the grid,
+or a change attempted after solving/running out of moves — and moves the
+cursor to the cell in question. Only empty input and non-click pointer
+traffic stay silent. The view carries a goal line (white cells, par, budget,
+moves left) and a status line that reads `on track`, `DANGER` with reasons
+(glare, overfilled or starved walls, stranded dark cells, a nearly spent
+budget), `SOLVED`, or `OUT OF MOVES`; the button row follows the state
+(`[Next] [Reset] [Undo]` once solved, `[Undo] [Next] [Reset]` once out of
+moves).
 
 The board shows walls as their numbers, bulbs as `@` (or `!` when a bulb
 shines on another), lit cells as `+`, no-bulb marks as `x` and dark cells as
-`.`. Walls cannot be marked. Once the puzzle is solved, further changes and
-undos are refused until a new puzzle is dealt.
+`.`. Walls cannot be marked. Once solved or out of moves, further changes
+are refused with a notice until Undo, Next, or Reset.
 
 ## Generation
 
@@ -39,15 +68,21 @@ is the one that was kept.
 ## State, records, and snapshots
 
 `records()` emits JSON containing `app_id`, `seed`, `puzzle`, `walls`, `cells`,
-`lit`, `white`, `glare`, `walls_right`, `moves`, `won`, `message`, `board`,
-`hash`, `history_length`, and `app_result` (`app_id`, `result_kind: "puzzle"`,
-`players: ["player"]`, `outcome: "won" | "in_progress"`, `summary`). The answer
-never appears in `records()` or `view()`.
+`lit`, `white`, `glare`, `walls_right`, `moves`, `level`, `par`, `budget`,
+`moves_left`, `cursor`, `hints_used`, `score`, `won`, `lost`, `message`,
+`board`, `hash`, `history_length`, and `app_result` (`app_id`,
+`result_kind: "puzzle"`, `players: ["player"]`,
+`outcome: "won" | "lost" | "in_progress"`, `summary`). The answer never
+appears in `records()` or `view()`.
 
 `snapshot()` emits JSON `{"version":1,"seed":<u64>,"history":[...],"hash":"<u64>"}`
-holding the seed, every accepted canonical command, and the state digest.
-`restore()` requires `version == 1`, replays `history` (rejecting any no-op or
-divergent replay), verifies `hash`, and falls back to `init(0)` on any failure.
+holding the seed, every state-changing canonical command (cursor moves and
+rejection notices included, each spelled so it replays to the same state),
+and the state digest. The hash formula is unchanged from earlier versions, so
+legacy snapshots — including bare `hint` history entries — still verify;
+level, cursor, and lost are re-derived by replay. `restore()` requires
+`version == 1`, replays `history` (rejecting any no-op or divergent replay),
+verifies `hash`, and falls back to `init(0)` on any failure.
 
 ## Platforms and manifest
 

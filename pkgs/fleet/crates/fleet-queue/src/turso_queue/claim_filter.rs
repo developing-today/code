@@ -589,7 +589,6 @@ pub(crate) fn filter_sql(expr: &FilterExpr, args: &mut Vec<Arg>) -> String {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@
 Bounded slice: pure validation core for the named invariants.
 Live/host wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

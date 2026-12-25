@@ -33,4 +33,4 @@ The `kafkareceiver` consumes traces, metrics, and logs from Apache Kafka topics 
   2. Verify `message_marking.after: true` with `on_error: false` does NOT commit the Kafka offset when the downstream consumer returns an error.
   3. Verify `header_extraction.extract_headers: true` attaches matching Kafka record headers as `kafka.header.<key>` resource attributes.
   4. Verify invalid `initial_offset` (not `"earliest"` or `"latest"`) or empty `brokers` list fails Collector configuration validation at startup.
-- **Primary Source**: OpenTelemetry Collector Contrib, *Kafka Receiver (`kafkareceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/kafkareceiver
+- **Primary Source**: OpenTelemetry Collector Contrib, _Kafka Receiver (`kafkareceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/kafkareceiver

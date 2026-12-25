@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9546 - OAM for Deterministic Networking (DetNet) with the MPLS Data Plane
 
 - **Batch / Track**: `21513-b653` / Track H (`H862-H864`)
-- **Primary Source**: IETF RFC 9546, *Operations, Administration, and Maintenance (OAM) for Deterministic Networking (DetNet) with the MPLS Data Plane* (Proposed Standard, DETNET Working Group, Routing Area, G. Mirsky, M. Chen, B. Varga, February 2024, DOI `10.17487/RFC9546`)
+- **Primary Source**: IETF RFC 9546, _Operations, Administration, and Maintenance (OAM) for Deterministic Networking (DetNet) with the MPLS Data Plane_ (Proposed Standard, DETNET Working Group, Routing Area, G. Mirsky, M. Chen, B. Varga, February 2024, DOI `10.17487/RFC9546`)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9546/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

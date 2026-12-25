@@ -5,6 +5,7 @@ Distinct from lane JO's tui_shell_policy (layout/draw-blob): this checks
 that every action is keyboard-reachable, bindings do not collide inside a
 context, focus is visible, overlays escape, and resize redraws.
 """
+
 import sys
 
 RESERVED = {"ctrl-c": "quit", "ctrl-z": "suspend"}
@@ -29,12 +30,14 @@ def validate(record):
             if slot in seen and seen[slot] != name:
                 findings.append(
                     f"key {key} in context {context} bound to both "
-                    f"{seen[slot]} and {name}")
+                    f"{seen[slot]} and {name}"
+                )
             seen[slot] = name
             reserved_for = RESERVED.get(key.lower())
             if reserved_for and name != reserved_for:
                 findings.append(
-                    f"reserved key {key} bound to {name}, not {reserved_for}")
+                    f"reserved key {key} bound to {name}, not {reserved_for}"
+                )
     if not record.get("focus_visible"):
         findings.append("keyboard focus is not visibly indicated")
     if record.get("has_overlays") and not record.get("overlay_escape"):
@@ -53,8 +56,11 @@ def _self_check():
             {"name": "search", "keys": ["/"], "context": "selector"},
             {"name": "send", "keys": ["enter"], "context": "chat"},
         ],
-        "focus_visible": True, "has_overlays": True,
-        "overlay_escape": True, "resize_redraw": True, "keymap_help": True,
+        "focus_visible": True,
+        "has_overlays": True,
+        "overlay_escape": True,
+        "resize_redraw": True,
+        "keymap_help": True,
     }
     assert validate(good) == [], validate(good)
     bad = dict(good, focus_visible=False)
