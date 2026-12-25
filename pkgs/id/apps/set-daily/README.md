@@ -50,3 +50,5 @@ The layout follows the other games here: the game lives in `core/App.roc`, and t
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/set-daily-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 14 inline `expect` tests)
 - **Build outputs:** `program/set-daily.wasm`, `web/set-daily-web.wasm`, and `stdio/set-daily-stdio`
+
+Live score (100 per set, +300 solve, -25 per hint, -10 per miss) with a grade on solving, `undo` takes back the last set found, and `next` deals the following puzzle. Button row: `[Hint] [Undo] [Next] [Reset]`.

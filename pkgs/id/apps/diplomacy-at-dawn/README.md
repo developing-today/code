@@ -49,7 +49,11 @@ Victory: control **>= 7 provinces** after any dawn, or lead House Power after Tu
 | `msg <house> <text>` (`send`)                   | Send private diplomatic DM via `id-social` `Chat.post` (+2 trust)               |
 | `resolve` / `dawn` / `end`                      | Simultaneously resolve all 5 Houses' orders, detect betrayals, pay taxes        |
 | `orders` / `audit` / `social` / `graph` / `map` | Toggle inspection overlays                                                      |
+| `hint`                                          | Suggest a concrete order from current state (notice only, no state change)      |
+| `next` / `rematch`                              | After game over, start a rematch on seed+1 (explains itself before game over)   |
 | `seed <n>` / `reset` / `help` / `records`       | Reseed, reset, help, or toggle raw JSON export                                  |
+
+The main view declares a button row (`[resolve] [orders] [map] [hint] [next] [help]`) and a live goal/danger line (your provinces vs 7, best rival, `DANGER` at rival 5+/7, `FINAL TURN` warning).
 
 ## Export & Save Schemas
 

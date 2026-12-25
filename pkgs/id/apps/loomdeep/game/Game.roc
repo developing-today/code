@@ -326,11 +326,34 @@ clock = |m, key|
 assign : Colony, U64 -> Colony
 assign = |h, pid| { ..h, owner: pid }
 
+# Plain words, arrows and capitals canonicalise to the single-letter
+# orders below, so button rows, the text box and the terminal all drive
+# the same tape. Twelve-letter plans are untouched (they are uppercase
+# instruction strings, never aliases).
+canonical : Str -> Str
+canonical = |key|
+    if key == "day" or key == "step" or key == "X" { "x" }
+    else if key == "season" or key == "Z" { "z" }
+    else if key == "run" or key == "R" { "r" }
+    else if key == "stop" or key == "pause" or key == "C" { "c" }
+    else if key == "mode" or key == "T" { "t" }
+    else if key == "join" or key == "P" { "p" }
+    else if key == "left" or key == "<" or key == "A" { "a" }
+    else if key == "right" or key == ">" or key == "D" { "d" }
+    else if key == "up" or key == "^" or key == "W" { "w" }
+    else if key == "down" or key == "v" or key == "S" { "s" }
+    else if key == "builder" { "b" }
+    else if key == "keeper" { "f" }
+    else if key == "raider" { "h" }
+    else if key == "architect" or key == "hint" { "g" }
+    else { key }
+
 # The host supplies identities. The first order claims Moss. A second
 # participant may join Iris explicitly before the first tick. Shorter
 # orders win, so either player can insist on single stepping.
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, raw_key| {
+    key = canonical(raw_key)
     if List.len(Str.to_utf8(key)) > 512 { m }
     else if pid == 0 { clock(m, key) }
     else if key == "p" and m.day == 0 and !m.auto and !versus(m) {
@@ -343,6 +366,7 @@ update = |m, pid, key|
         claimed = seat(m, left, { ..h, owner: pid })
         if !left and pid != m.iris.owner { m }
         else if key == "reset" and (!versus(m) or outcome(m) != "in_progress") { init(m.seed) }
+        else if key == "next" and (!versus(m) or outcome(m) != "in_progress") { init(m.seed + 1) }
         else if outcome(m) != "in_progress" { m }
         else if key == "c" { seat({ ..m, auto: Bool.False }, left, { ..h, ready: 0 }) }
         else if m.auto or h.ready != 0 { m }
@@ -356,6 +380,7 @@ update = |m, pid, key|
             if next == h { m } else { seat(m, left, { ..next, owner: pid }) }
         }
     }
+}
 
 wants : Model -> Str
 wants = |m| if m.auto {
@@ -459,8 +484,14 @@ view = |m| {
         else { "Quake in ${sub(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}" }
     title = "LOOMDEEP  ${mode(m)}  ${label}"
     time = "Y${year.to_str()} ${season(m.day)}  Day ${m.day.to_str()}"
+    danger = if m.moss.hp <= 4 { "\nDANGER Moss HP ${m.moss.hp.to_str()} - guard (G) or patch (P) before the quake" }
+        else if m.moss.food <= 2 { "\nDANGER Moss food ${m.moss.food.to_str()} - farm (F) before upkeep starves the crew" }
+        else if outcome(m) == "in_progress" and (m.day + 1) % 12 == 0 { "\nDANGER quake tomorrow - patch (P) shields the home segment" }
+        else { "" }
+    scores = "Score Moss ${score(m.moss).to_str()}  Iris ${score(m.iris).to_str()}   Goal outscore Iris / down rivals"
     help = "X day  Z +12  R run  C stop\nA/D select  W/S change  B/F/H/G plans\nT mode  P join before day 1\nF farm M mine B dig G guard P patch\nS spoil C copy J -5 H home N wait\n? food 14 / O ore 9 / D intact skip\nV works at floor 6/18/36, 10 F+M"
-    "${title}\n${time}\n${line(m.moss, "Moss")}\n${line(m.iris, "Iris")}\n${status}\n${help}"
+    buttons = "[< a] [> d] [^ w] [v s] [Day x] [Season z]\n[Run r] [Stop c] [Mode t] [Hint hint] [Next next] [Reset reset]"
+    "${title}\n${time}\n${line(m.moss, "Moss")}\n${line(m.iris, "Iris")}\n${scores}\n${status}${danger}\n${buttons}\n${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -620,4 +651,19 @@ expect {
     and expedition.day == 12 and expedition.moss == arena.moss
     and restore(snapshot(expedition)) == expedition
     and arena.wins == 0 and outcome(arena) == "Moss"
+}
+
+# Arcade pass: aliases canonicalise, next rotates the rival, view carries
+# live score, danger and button rows.
+expect {
+    base = update(init(0), 7, "p")
+    update(base, 7, "day") == update(base, 7, "x")
+    and update(base, 7, "X") == update(base, 7, "x")
+    and update(base, 7, "right").moss.cursor == 1
+    and update(base, 7, "hint").moss.plan == architect
+    and update(base, 7, "next") == init(1)
+    and Str.contains(view(base), "Score Moss")
+    and Str.contains(view(base), "[Day x]")
+    and Str.contains(view({ ..base, moss: { ..base.moss, hp: 3 } }), "DANGER")
+    and restore(snapshot(update(base, 7, "day"))) == update(base, 7, "x")
 }

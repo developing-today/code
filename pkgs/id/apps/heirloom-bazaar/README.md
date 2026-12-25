@@ -21,7 +21,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `app.toml` declares app ID `heirloom-bazaar` (`name = "Heirloom Bazaar"`, `version = "0.1.0"`, `primary_genre = "economy"`, `genres = ["economy", "auction", "rpg", "social"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/heirloom-bazaar` (`mode = "adapter"`, `wasm_bundle = "web/heirloom-bazaar-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 36 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 42 inline `expect` checks.
 
 ## Economy & Accounts
 
@@ -38,6 +38,8 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 | `merchant_c` | Sable Moonveil (`@sable`)        |       `600 GLD` |
 
 ## Controls
+
+Season goal: reach `3000g` net worth by day 30 (win), otherwise the season is lost after day 30. Every view header shows the live goal line — worth, gold still to go, score, and days left — switching to a `DANGER …d left!` warning in the final 4 days and to a `[next] seed <n> bazaar` line once the season ends. The main view ends with the button row `[market] [inv] [bid] [list] [trade] [hint] [nextday] [help] [next]` (78 columns).
 
 | Command                                 | Effect                                                                               |
 | --------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -64,6 +66,8 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 | `graph`                                 | Toggle `id.heirloom-bazaar/v1:...` graph triples view                                |
 | `audit`                                 | Verify ledger conservation, escrow exactness, inventory & provenance invariants      |
 | `nextday`                               | Advance market day, shift slot demand multipliers, and trigger NPC bids/listings     |
+| `hint`                                  | Suggest one concrete profitable/safe move from current state (pending-trade `accept`/`trade cancel`, expired-lot `settle`, affordable `deed`, under-appraisal `bid`, hot-demand/low-gold `list`, else `nextday`; after the season, `next`). Notice-only — no state mutation beyond the notice — and logged on the command tape like other non-mutating commands, so snapshot replay reproduces it exactly |
+| `next`                                  | After a won/lost season, start a fresh bazaar at `seed + 1` (wrapping past `999999` to `0`) on a new command tape, like `seed`/`reset`. While the season is still active it only explains that and is logged for replay; it never wipes a live season |
 | `seed <n>`                              | Re-initialize deterministically with seed `n` (`n % 1000000`)                        |
 | `help` / `legend` / `records` / `reset` | Show help, legend, toggle JSON export, or reset current seed                         |
 
@@ -83,7 +87,7 @@ Emits a single JSON object containing:
 ### Canonical Snapshot / Restore
 
 `snapshot` emits `HB1:<seed>:<command_count>:<semicolon_separated_commands>`.
-`restore` validates the `HB1` tag, canonical decimal `seed` (`< 1000000`), and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`restore` validates the `HB1` tag, canonical decimal `seed` (`< 1000000`), and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`. `hint` (and `next` while active) are ordinary logged commands on the tape; `next` after the season ends instead starts a fresh tape at `seed + 1`, exactly like `seed`/`reset`.
 
 ## Verification
 
