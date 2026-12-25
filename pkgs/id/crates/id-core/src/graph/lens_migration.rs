@@ -142,9 +142,7 @@ impl LensMigration {
         let (source, derived) = sides(runner.route_write(key));
         Ok(RoutedWrite {
             source: source.then(|| record.to_vec()),
-            derived: derived
-                .then(|| self.forward(key, record))
-                .transpose()?,
+            derived: derived.then(|| self.forward(key, record)).transpose()?,
         })
     }
 
@@ -232,7 +230,8 @@ mod tests {
         (0..count)
             .map(|index| {
                 let state = if index % 3 == 0 { "done" } else { "todo" };
-                let record = json!({"name": format!("n{index}"), "legacy": index % 2 == 0, "state": state});
+                let record =
+                    json!({"name": format!("n{index}"), "legacy": index % 2 == 0, "state": state});
                 (
                     format!("key-{index:04}").into_bytes(),
                     serde_json::to_vec(&record).unwrap(),
