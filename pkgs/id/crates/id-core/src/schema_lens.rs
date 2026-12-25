@@ -2170,10 +2170,7 @@ mod tests {
             json!({"items":[{"name":"a","tags":[]},{"name":"b","x":1,"tags":[]}],"total":2})
         );
         assert_eq!(plan.reverse(&view), Ok(original));
-        assert_eq!(
-            plan.project(&json!({"items":[]})),
-            Ok(json!({"items":[]}))
-        );
+        assert_eq!(plan.project(&json!({"items":[]})), Ok(json!({"items":[]})));
         assert_eq!(
             plan.project(&json!({"items":[{"n":1},{"m":2}]})),
             Err(SchemaPlanError::Step {
@@ -2208,12 +2205,17 @@ mod tests {
 
     #[test]
     fn head_unwraps_only_a_one_element_array_and_rewraps_it() {
-        let plan = SchemaPlan::new(vec![SchemaStep::Head(HeadLens::new("owner").unwrap())]).unwrap();
+        let plan =
+            SchemaPlan::new(vec![SchemaStep::Head(HeadLens::new("owner").unwrap())]).unwrap();
         let original = json!({"owner":[{"id":1}]});
         let view = plan.project(&original).unwrap();
         assert_eq!(view, json!({"owner":{"id":1}}));
         assert_eq!(plan.reverse(&view), Ok(original));
-        for refused in [json!({"owner":[]}), json!({"owner":[1,2]}), json!({"owner":1})] {
+        for refused in [
+            json!({"owner":[]}),
+            json!({"owner":[1,2]}),
+            json!({"owner":1}),
+        ] {
             assert_eq!(
                 plan.project(&refused),
                 Err(SchemaPlanError::Step {
@@ -2239,7 +2241,8 @@ mod tests {
         let view = plan.project(&original).unwrap();
         assert_eq!(view, json!({"owner":"o","items":[{"meta":{"b":1}}]}));
         assert_eq!(plan.reverse(&view), Ok(original));
-        let inner = || SchemaPlan::new(vec![SchemaStep::Head(HeadLens::new("x").unwrap())]).unwrap();
+        let inner =
+            || SchemaPlan::new(vec![SchemaStep::Head(HeadLens::new("x").unwrap())]).unwrap();
         let in_lens = SchemaStep::In(InLens::new("x", inner()).unwrap());
         let map_lens = SchemaStep::Map(MapLens::new("x", inner()).unwrap());
         assert_ne!(in_lens.lens_hash(), map_lens.lens_hash());
