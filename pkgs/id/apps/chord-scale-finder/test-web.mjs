@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/chord-scale-finder-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
@@ -196,7 +198,7 @@ for (const root of roots) {
       assert.deepEqual(lines, want, line);
       checks++;
     }
-    assert.equal(app.snapshot(), `chord ${rootName(root)}${q[1]}`);
+    assert.equal(snapshotBody(app.snapshot()), `chord ${rootName(root)}${q[1]}`);
     roundTrip(want);
     const { frets } = fingering(root, q);
     const sounding = frets.flatMap((f, s) => (f < 0 ? [] : [mod(OPEN[s] + f, 12)]));
@@ -218,7 +220,7 @@ for (const root of roots) {
       assert.deepEqual(lines, want, line);
       checks++;
     }
-    assert.equal(app.snapshot(), `scale ${rootName(root)} ${s[0]}`);
+    assert.equal(snapshotBody(app.snapshot()), `scale ${rootName(root)} ${s[0]}`);
     roundTrip(want);
     const notes = s[2].map(([d, x]) => spell(root, d, x));
     assert.equal(new Set(notes.map(n => LETTERS[n.letter])).size, s[0] === "blues" ? 5 : notes.length);

@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/base-encoding-inspect-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -61,7 +63,7 @@ function check(command, lines) {
   const records = app.records();
   assert.equal(records.ok, true, command + ": " + records.message);
   assert.deepEqual(records.lines, lines, command);
-  assert.equal(app.snapshot(), command);
+  assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
   assert.deepEqual(app.records().lines, lines, command);
@@ -105,7 +107,7 @@ for (const [command, message] of cases) {
   assert.equal(records.ok, false, command);
   assert.equal(records.message, message, command);
   assert.deepEqual(records.lines, expected(Buffer.from("hello")), command);
-  assert.equal(app.snapshot(), "encode hello");
+  assert.equal(snapshotBody(app.snapshot()), "encode hello");
 }
 app.update(1, "detect aGVsbG8=");
 assert.equal(app.records().message, "Base64 and Base64url accept this text.");

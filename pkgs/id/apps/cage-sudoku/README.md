@@ -16,7 +16,7 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 
 `app.toml` declares app ID `cage-sudoku` (`name = "Cage Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cage-sudoku` (`mode = "adapter"`, `wasm_bundle = "web/cage-sudoku-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 42 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 46 inline `expect` checks.
 
 ## Puzzles (All Verified Uniquely Solvable)
 
@@ -37,8 +37,11 @@ solving the last one announces campaign completion). A wrong digit is a
 strike: 5 lives on the 4x4 puzzles, 8 on the 9x9 puzzles. At 0 lives the
 puzzle is **lost** and the board locks — `set`/`clear`/`note`/`hint`/`undo`/
 `check` cannot resurrect it; `reset` retries the same puzzle or `next`
-moves on. Hints are budgeted per puzzle (4 on 4x4, 10 on 9x9), so hint
-spam cannot solve a board. Undo never refunds a strike or a hint.
+moves on. Hints are budgeted per puzzle per campaign (4 on 4x4, 10 on
+9x9): `reset` and puzzle-switching restore lives/board but never refund
+hints or grade spend, so hint-then-reset farming cannot learn a board
+for free or launder a grade back to S. Undo never refunds a strike or
+a hint either. At 1 life the header shows `DANGER: last life!`.
 Re-setting a cell to the digit it already holds spends no move or strike,
 and extra arguments (`hint now`, `set 1 1 1 junk`) are rejected, not
 silently ignored.
@@ -46,14 +49,18 @@ silently ignored.
 Score is live in the header: +1000 per solved puzzle, +10 per correct
 non-given cell currently on the board (derived from the board, so
 clear/re-set cannot farm it), -15 per strike, -25 per hint (floored at 0).
-Winning grades S/A/B/C from strikes+hints spent on that puzzle
+Winning grades S/A/B/C from cumulative strikes+hints spent on that
+puzzle across all attempts in the campaign
 (0 = S, 1-2 = A, 3-5 = B, 6+ = C), shown in the notice, header, and
-`records` JSON.
+`records` JSON (`strikes_by`/`hints_by` per puzzle).
 
-The declared button row `[Hint] [Undo] [Check] [Next] [Reset] [Help]`
-works verbatim; the text box and Quake-style terminal accept the same
-commands, including `/hint` and `[hint]` forms, which normalize to the
-same verb (and the same canonical snapshot tape entry).
+The declared state-aware row `Buttons: [Hint] [Undo] [Check] [Next]
+[Reset] [Help]` works verbatim (won/lost boards drop the dead
+`[Hint]`/`[Undo]`; a spent hint budget drops `[Hint]`); the text box
+and Quake-style terminal accept the same commands, including `/hint`
+and `[hint]` forms. Case, brackets, aliases (`place`, `clue`, `mode
+killer`, ...) and leading zeros all canonicalise to one verb and one
+snapshot tape entry before recording.
 
 ## Controls
 
@@ -65,11 +72,11 @@ same verb (and the same canonical snapshot tape entry).
 | `notes`                               | Toggle detailed pencil notes overlay                                  |
 | `cages`                               | Toggle full cage target/operator legend                               |
 | `check` (`validate`, `verify`)        | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left |
-| `hint` (`clue`)                       | Fix a wrong cell or fill a blank cell (budget 4 on 4x4, 10 on 9x9)   |
+| `hint` (`clue`)                       | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
 | `undo` (`back`)                       | Revert the previous edit (strikes/hints not refunded)                 |
 | `next` (`go`, `continue`)             | Next unsolved puzzle, keeping campaign progress and score             |
 | `puzzle <1..4>` / `mode <name>`       | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)         |
-| `reset` (`restart`, `retry`)          | Retry the current puzzle; campaign progress/score totals are kept     |
+| `reset` (`restart`, `retry`)          | Retry the current puzzle; campaign, hints and grade spend are kept    |
 | `seed <n>`                            | Start a fresh campaign at deterministic seed `n`                      |
 | `records` (`export`, `json`)          | Toggle raw JSON export (`app_result` completion schema)               |
 | `help` / `?` / `rules`                | Toggle command help overlay                                           |
@@ -78,12 +85,12 @@ same verb (and the same canonical snapshot tape entry).
 
 ### `records` JSON
 
-Single JSON object containing `app_id` (`"cage-sudoku"`), `seed`, `puzzle`, `puzzle_name`, `side`, `phase` (`in_progress`/`won`/`lost`), `puzzles_solved`, `hints_used`, `mistakes`, `puzzle_mistakes`, `lives_left`, `hints_left`, `grade`, `moves`, `conflicts`, `cells`, `notes`, `clashes`, `cages`, `score`, and `app_result` (`"result_kind":"completion"`).
+Single JSON object containing `app_id` (`"cage-sudoku"`), `seed`, `puzzle`, `puzzle_name`, `side`, `phase` (`in_progress`/`won`/`lost`), `puzzles_solved`, `hints_used`, `mistakes`, `puzzle_mistakes`, `strikes_by`, `hints_by`, `lives_left`, `hints_left`, `grade`, `moves`, `conflicts`, `cells`, `notes`, `clashes`, `cages`, `score`, and `app_result` (`"result_kind":"completion"`).
 
 ### Canonical Snapshot / Restore
 
 `snapshot` emits `CS1:<seed>:<count>:<semicolon_separated_commands>`.
-`restore` strictly validates the `CS1` prefix, canonical decimal `seed` (`< 1000000`) and `count`, replays from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed input falls back cleanly to `init(0)`. Legacy `CS1` tapes still restore: `reset` is now recorded on the tape (it keeps campaign state, so replay must see it), while pre-existing tapes without it replay unchanged.
+`restore` strictly validates the `CS1` prefix, canonical decimal `seed` (`< 1000000`) and `count`, replays from `init(seed)`, and verifies `snapshot(replayed)` against the canonicalised tape. Any malformed input falls back cleanly to `init(0)`. Legacy `CS1` tapes still restore: commands recorded as typed aliases (`place 1 1 1;clue`) are canonicalised before replay (seed/count stay verbatim-strict), and pre-existing tapes without a recorded `reset` replay unchanged. The tape holds 960 commands; at the cap further moves are refused with a notice (instead of silently diverging from the snapshot) and `seed <n>` starts a fresh campaign.
 
 ## Verification
 
