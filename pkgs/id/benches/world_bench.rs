@@ -2111,7 +2111,10 @@ use load_workloads::{
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).is_some_and(|arg| arg == "--stress-mem-phase-worker") {
+    if args
+        .get(1)
+        .is_some_and(|arg| arg == "--stress-mem-phase-worker")
+    {
         return stress::run_stress_mem_phase_worker(&args[2..]);
     }
     let quick = args.iter().any(|arg| arg == "--quick");
