@@ -14,7 +14,7 @@
 // and its cabinet (the game id the speaker was playing, or 'super' for
 // the arcade itself), so logs can be read per cabinet and per level.
 // Whispers are archived but only readable by their author and by mods.
-export const CHAT_LOG_LEVELS=Object.freeze(['global','room','say','yell','whisper'])
+export const CHAT_LOG_LEVELS=Object.freeze(['global','room','say','yell','whisper','cabinet'])
 const address=id=>typeof id==='string'&&/^[ug]-[a-f0-9]{32}$/.test(id)
 export const normalizeChatLevel=value=>CHAT_LOG_LEVELS.includes(value)?value:null
 export function normalizeCabinet(value){
@@ -129,7 +129,7 @@ export function openChatLog(sql){
   return {append,page,blockMessage,mute,unmute,isMuted,listMutes,counts}
 }
 
-const LEVEL_LABELS={global:'Global',room:'Room',say:'Say',yell:'Yell',whisper:'Whisper'}
+const LEVEL_LABELS={global:'Global',room:'Room',say:'Say',yell:'Yell',whisper:'Whisper',cabinet:'Cabinet'}
 // Easy chat-log viewing: pick a level and/or cabinet, page backwards
 // through the permanent archive. Mods (server says so in the page reply)
 // also get block-message / mute-author controls on each entry.
@@ -169,10 +169,11 @@ export function chatLogPanel(api,{panel,add,button}){
     if(!older)list.replaceChildren()
     const entries=[...(reply.entries??[])].reverse()
     if(!entries.length&&!older)add(list,'p','No chat logged here yet.')
+    const target=older&&typeof DocumentFragment==='function'?new DocumentFragment():list
     for(const entry of entries){
       const when=new Date(entry.at).toLocaleString()
       const scope=entry.cabinet&&entry.cabinet!=='super'?entry.cabinet:'super'
-      const row=add(list,'p',
+      const row=add(target,'p',
         `${when} · ${LEVEL_LABELS[entry.channel]??entry.channel} · ${scope} · ${entry.alias||'Visitor'}: ${entry.text}`)
       if(mod){
         button(row,'Block message',async()=>{
@@ -188,6 +189,7 @@ export function chatLogPanel(api,{panel,add,button}){
         })
       }
     }
+    if(target!==list&&typeof list.prepend==='function')list.prepend(target)
     status.textContent=cursor?'Showing the newest page.':'End of the log.'
     olderButton.disabled=!cursor
   }

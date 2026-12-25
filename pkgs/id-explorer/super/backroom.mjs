@@ -975,7 +975,7 @@ export const CRT_PROPS = Object.freeze([
 function computer(root,api) {
   const hits=CRT_PROPS.map(p=>`<g role="button" tabindex="0" data-prop="${p.id}" aria-label="${p.label}"><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="transparent" stroke="none"/></g>`).join('')
   root.innerHTML=`<div class="br-desk"><div class="br-monitor">
-    <svg viewBox="0 0 620 398" role="img" aria-label="Dark CRT on its cream desktop. A loose plug lies beside a wall socket and a steel wastebasket.">
+    <svg viewBox="0 0 620 398" role="group" aria-label="Dark CRT on its cream desktop. A loose plug lies beside a wall socket and a steel wastebasket.">
       <defs>
         <linearGradient id="br-phosphor" x2=".75" y2="1">
           <stop stop-color="#43504d"/><stop offset=".35" stop-color="#192827"/><stop offset="1" stop-color="#0d171a"/>
