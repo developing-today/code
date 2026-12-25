@@ -702,7 +702,7 @@ impl ClientMirror {
         }
         tracker.accept(batch)?;
         let mut next = self.rows.clone();
-        for op in batch.ops.iter() {
+        for op in &batch.ops {
             apply_op(&mut next, op)?;
         }
         self.rows = next;

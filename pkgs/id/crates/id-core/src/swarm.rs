@@ -400,7 +400,7 @@ impl Scheduler {
     }
 
     fn recount_in_flight(&mut self) {
-        for h in self.holders.iter_mut() {
+        for h in &mut self.holders {
             h.in_flight = 0;
         }
         for s in &self.state {

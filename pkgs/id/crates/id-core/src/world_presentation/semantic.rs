@@ -445,8 +445,7 @@ fn validate_v2_element(el: &SemanticElement, parent: Option<&str>) -> Result<()>
                         SEMANTIC_MUSIC_SCORE_FORMATS
                             .contains(&f.trim().to_ascii_lowercase().as_str())
                     }),
-                    "music-score format must be one of {:?}",
-                    SEMANTIC_MUSIC_SCORE_FORMATS
+                    "music-score format must be one of {SEMANTIC_MUSIC_SCORE_FORMATS:?}"
                 );
             }
             if el.attrs.contains_key("tempo") {

@@ -132,7 +132,11 @@ browser approval in both the hosted store and a live discussion.
   validated view, returns to `"connected"` with a resumed notice on
   success, and surfaces `"relay dropped and 3 reconnect attempts failed"`
   if the budget is spent; host refusals and contract violations still end
-  the session immediately. The APK requests Android's
+  the session immediately. The rejoin presents the last applied event as
+  `after`, with the last view's resume token, so the host replays only what
+  the drop missed and the chat panel and an open form carry on (#31398). A
+  host that no longer has that history answers with a fresh snapshot, and the
+  app starts afresh. The APK requests Android's
   `INTERNET` and `NFC` permissions (`android.hardware.nfc` is optional,
   with an `NDEF_DISCOVERED` filter for `id:` URIs); it does not request
   `VpnService`.

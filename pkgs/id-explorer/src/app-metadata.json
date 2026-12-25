@@ -1245,6 +1245,40 @@
     ],
     "title": "Room BTU & Heater Sizing"
   },
+  "bubble-keep": {
+    "cabinetIcon": "/try/store/cabinet-icons/bubble-keep.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "bubble-keep",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Bubble Keep"
+  },
   "bulls-and-cows": {
     "cabinetIcon": "/try/store/cabinet-icons/bulls-and-cows.svg",
     "category": "game",
@@ -3938,6 +3972,43 @@
     ],
     "title": "Ember Engine"
   },
+  "ember-quest": {
+    "cabinetIcon": "/try/store/cabinet-icons/ember-quest.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "adventure",
+      "action",
+      "rpg"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "ember-quest",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "adventure",
+    "qualityScore": 70,
+    "qualityTier": "arcade",
+    "tags": [
+      "action",
+      "adventure",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "rpg",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Ember Quest"
+  },
   "emberhold": {
     "cabinetIcon": "/try/store/cabinet-icons/emberhold.svg",
     "category": "game",
@@ -4907,6 +4978,40 @@
       "world"
     ],
     "title": "Gin Rummy"
+  },
+  "girder-climb": {
+    "cabinetIcon": "/try/store/cabinet-icons/girder-climb.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "girder-climb",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Girder Climb"
   },
   "glass-orchard": {
     "cabinetIcon": "/try/store/cabinet-icons/glass-orchard.svg",
@@ -11290,16 +11395,14 @@
     "hasReplayOverlay": false,
     "id": "star-swarm",
     "mechanics": [
-      "boss-waves",
-      "high-score",
-      "power-ups",
-      "waves"
+      "deterministic",
+      "replayable"
     ],
     "playStyle": "solo",
     "players": "1",
     "primaryGenre": "arcade",
     "qualityScore": 70,
-    "qualityTier": "warehouse",
+    "qualityTier": "arcade",
     "tags": [
       "arcade",
       "canvas-screen",
