@@ -3089,7 +3089,7 @@ mod tests {
             .is_err()
         );
         assert!(parse_surface(&scene(serde_json::json!([
-            {"id": "a", "label": "A", "shape": "box", "position": [1000001, 0, 0], "size": [1, 1, 1]}
+            {"id": "a", "label": "A", "shape": "box", "position": [1_000_001, 0, 0], "size": [1, 1, 1]}
         ])))
         .is_err());
         // Oversize document: the serialized cap is 65536 bytes
@@ -3242,7 +3242,7 @@ mod tests {
         );
         assert!(
             parse_surface(&audio(serde_json::json!([
-                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3600001, "repeat": false}
+                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3_600_001, "repeat": false}
             ])))
             .is_err()
         );
@@ -3402,7 +3402,7 @@ mod tests {
         assert!(
             parse_surface(&media(serde_json::json!([
                 {"id": "a", "label": "A", "sort": "video", "artifact": "artifact_a",
-                 "duration_ms": 86400001}
+                 "duration_ms": 86_400_001}
             ])))
             .is_err()
         );
