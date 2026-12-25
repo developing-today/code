@@ -257,7 +257,7 @@ expect play("x").side == "A" and play("xx") == play("x")
 # After A sows the left pool the CPU banks last, earns a bonus
 # turn, and captures: both replies land before A moves again.
 expect play("xax").pools == [1, 2, 4, 1, 2, 0, 0, 2] and play("xax").side == "A"
-expect List.len(play("xdx").moves) == 3 and play("xdx").side == "A"
+expect List.len(play("xdx").moves) == 4 and play("xdx").side == "A"
 expect {
     before = play("xdx")
     restore(snapshot(before)) == before

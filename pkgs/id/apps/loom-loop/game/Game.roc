@@ -33,14 +33,14 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-targets : List(Str)
-targets = ["OUO", "UOU", "OOU", "UUO", "OUU", "UOO"]
+weaves : List(Str)
+weaves = ["OUO", "UOU", "OOU", "UUO", "OUU", "UOO"]
 
 pair_names : List(Str)
 pair_names = ["A/B", "A/C", "B/C"]
 
 target : Model -> Str
-target = |model| match List.get(targets, model.level) {
+target = |model| match List.get(weaves, model.level) {
     Ok(pattern) => pattern
     Err(_) => "OUO"
 }
@@ -119,7 +119,7 @@ settle = |model|
     if model.loom == target(model) {
         bonus = if model.moves <= par(model) { (par(model) - model.moves) * 10 } else { 0 }
         banked = { ..model, score: model.score + 50 + bonus }
-        if model.level + 1 >= List.len(targets) {
+        if model.level + 1 >= List.len(weaves) {
             { ..banked, phase: "won", history: [], cursor: 0 }
         } else {
             { ..banked, level: model.level + 1, loom: "???", cursor: 0, history: [], moves: 0 }
@@ -157,7 +157,7 @@ view = |model| {
         } else {
             "Goal: ${goal_names} (par ${par(model).to_str()})"
         }
-    "[0] A/B: ${first}\n[1] A/C: ${second}\n[2] B/C: ${third}\nLoom Loop level ${(model.level + 1).to_str()}/${List.len(targets).to_str()} — selected crossing ${model.cursor.to_str()}\nMoves ${model.moves.to_str()}/${budget(model).to_str()}   Score ${model.score.to_str()}\n${status}\nControls: A/Left, D/Right, Enter/Space to weave, U to undo, R to reset."
+    "[0] A/B: ${first}\n[1] A/C: ${second}\n[2] B/C: ${third}\nLoom Loop level ${(model.level + 1).to_str()}/${List.len(weaves).to_str()} — selected crossing ${model.cursor.to_str()}\nMoves ${model.moves.to_str()}/${budget(model).to_str()}   Score ${model.score.to_str()}\n${status}\nControls: A/Left, D/Right, Enter/Space to weave, U to undo, R to reset."
 }
 
 layout : Model, U64, U64 -> Str
@@ -188,7 +188,7 @@ restore = |saved| {
             _ => "bad"
         }
         candidate = { loom, cursor: 0, history: [], level, moves, score, phase }
-        if level >= List.len(targets) or phase == "bad" or snapshot(candidate) != saved {
+        if level >= List.len(weaves) or phase == "bad" or snapshot(candidate) != saved {
             init(0)
         } else {
             candidate
@@ -250,7 +250,7 @@ records = |model| encode_or_crash(
                 { key: "players", value: RocJson.Array([]) },
                 { key: "outcome", value: RocJson.String(if model.phase == "won" { "won" } else if model.phase == "failed" { "failed" } else { "in_progress" }) },
                 { key: "score", value: RocJson.Number(model.score.to_str()) },
-                { key: "summary", value: RocJson.String(if model.phase == "won" { "Wove all six levels." } else if model.phase == "failed" { "Out of moves on level ${(model.level + 1).to_str()}." } else { "Weaving level ${(model.level + 1).to_str()} of ${List.len(targets).to_str()}." }) },
+                { key: "summary", value: RocJson.String(if model.phase == "won" { "Wove all six levels." } else if model.phase == "failed" { "Out of moves on level ${(model.level + 1).to_str()}." } else { "Weaving level ${(model.level + 1).to_str()} of ${List.len(weaves).to_str()}." }) },
             ]),
         },
     ])

@@ -17,36 +17,7 @@ Game := {}.{
 
     program : {
         init : U64 -> Model,
-        # CPU (side B) choice over every legal code: winning the game
-# dominates, then capturing, then how far down the board it lands.
-cpu_code : Model -> U64
-cpu_code = |m|
-    List.fold(List.map_with_index(m.board, |_pawn, i| i), { code: 48, score: 0 }, |best, src|
-        List.fold([0, 1, 2], best, |acc, action|
-            dst = target(m.board, "B", src, action)
-            if dst >= 16 {
-                acc
-            } else {
-                code = src + action * 16
-                won = if commit(m, code).outcome == "B" { 100 } else { 0 }
-                took = if action > 0 { 40 } else { 0 }
-                score = won + took + dst
-                if score > acc.score { { code: code, score: score } } else { acc }
-            })).code
-
-# One player move plus the CPU reply. `commit` stays pure so
-# snapshot replay (which records both sides' moves) is unchanged.
-solo : Model, U64 -> Model
-solo = |m, code| {
-    after = commit(m, code)
-    if after.outcome != "in_progress" or turn(after) != "B" {
-        after
-    } else {
-        { ..commit(after, cpu_code(after)), cursor: after.cursor }
-    }
-}
-
-update : Model, U64, Str -> Model,
+        update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
         records : Model -> Str,
@@ -130,6 +101,35 @@ commit = |m, code| {
             else if action > 0 { "${side} captured a rival pawn" }
             else { "Reach the far rank or block all" }
         { board: board, cursor: dst, moves: List.append(m.moves, code), outcome: outcome, note: note }
+    }
+}
+
+# CPU (side B) choice over every legal code: winning the game
+# dominates, then capturing, then how far down the board it lands.
+cpu_code : Model -> U64
+cpu_code = |m|
+    List.fold(List.map_with_index(m.board, |_pawn, i| i), { code: 48, score: 0 }, |best, src|
+        List.fold([0, 1, 2], best, |acc, action|
+            dst = target(m.board, "B", src, action)
+            if dst >= 16 {
+                acc
+            } else {
+                code = src + action * 16
+                won = if commit(m, code).outcome == "B" { 100 } else { 0 }
+                took = if action > 0 { 40 } else { 0 }
+                score = won + took + dst
+                if score > acc.score { { code: code, score: score } } else { acc }
+            })).code
+
+# One player move plus the CPU reply. `commit` stays pure so
+# snapshot replay (which records both sides' moves) is unchanged.
+solo : Model, U64 -> Model
+solo = |m, code| {
+    after = commit(m, code)
+    if after.outcome != "in_progress" or turn(after) != "B" {
+        after
+    } else {
+        { ..commit(after, cpu_code(after)), cursor: after.cursor }
     }
 }
 
