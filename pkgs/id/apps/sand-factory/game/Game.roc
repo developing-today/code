@@ -117,6 +117,7 @@ Model : {
     budget_left : U64,
     score : U64,
     campaign : U64,
+    hints : U64,
     collected : Collected,
     cursor_x : U64,
     cursor_y : U64,
@@ -145,6 +146,7 @@ Game := {}.{
         records : Model -> Str,
         wants : Model -> Str,
         snapshot : Model -> Str,
+        
         restore : Str -> Model,
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
@@ -399,6 +401,16 @@ stamp_rows = |grid, start_x, start_y, rows|
         })
     })
 
+# Seed shapes the layout: two static wood baffles on the empty y=2 row at
+# seed-derived columns (never x=4, so the emitter feed is never blocked).
+seed_obstacles : List(U8), U64 -> List(U8)
+seed_obstacles = |grid, seed| {
+    x1 = 14 + seed % 8
+    x2_raw = 2 + (seed / 8) % 8
+    x2 = if x2_raw == 4 { 5 } else { x2_raw }
+    set_cell(set_cell(grid, x1, 2, m_wood), x2, 2, m_wood)
+}
+
 build_contract_grid : U64, U64 -> List(U8)
 build_contract_grid = |seed, cid| {
     base = empty_framed_grid
@@ -420,7 +432,7 @@ build_contract_grid = |seed, cid| {
             "........................",
         ]
         seeded = stamp_rows(base, 0, 1, layout_rows)
-        if jitter > 0 { set_cell(seeded, 15 + jitter, 6, m_sand) } else { seeded }
+        seed_obstacles(if jitter > 0 { set_cell(seeded, 15 + jitter, 6, m_sand) } else { seeded }, seed)
     } else if cid == 2 {
         # Alchemical Refinery: steam collector above lava/water chamber + seed terrace.
         layout_rows = [
@@ -438,7 +450,7 @@ build_contract_grid = |seed, cid| {
             "........................",
         ]
         seeded = stamp_rows(base, 0, 1, layout_rows)
-        if jitter > 0 { set_cell(seeded, 12 + jitter, 3, m_water) } else { seeded }
+        seed_obstacles(if jitter > 0 { set_cell(seeded, 12 + jitter, 3, m_water) } else { seeded }, seed)
     } else if cid == 3 {
         # Gold Smelter: conveyor rail feeding gold ore toward furnace + lava heat + hopper.
         layout_rows = [
@@ -456,7 +468,7 @@ build_contract_grid = |seed, cid| {
             "........................",
         ]
         seeded = stamp_rows(base, 0, 1, layout_rows)
-        if jitter > 0 { set_cell(seeded, 1 + jitter, 3, m_gold) } else { seeded }
+        seed_obstacles(if jitter > 0 { set_cell(seeded, 1 + jitter, 3, m_gold) } else { seeded }, seed)
     } else {
         # Perpetual Reactor: glass-walled acid trap, oil reservoir, ice, lava heat, dual hoppers.
         layout_rows = [
@@ -474,7 +486,7 @@ build_contract_grid = |seed, cid| {
             "........................",
         ]
         seeded = stamp_rows(base, 0, 1, layout_rows)
-        if jitter > 0 { set_cell(seeded, 12 + jitter, 7, m_sand) } else { seeded }
+        seed_obstacles(if jitter > 0 { set_cell(seeded, 12 + jitter, 7, m_sand) } else { seeded }, seed)
     }
 }
 
@@ -494,6 +506,7 @@ init_contract = |seed, cid, bps| {
         budget_left: c.budget,
         score: 0,
         campaign: 0,
+        hints: 0,
         collected: zero_collected,
         cursor_x: 8,
         cursor_y: 6,
@@ -527,7 +540,21 @@ Sim : {
     reactions : U64,
     hopper_lost : U64,
     emit_mat : U8,
+    sandbox : Bool,
+    req_glass : U64,
+    req_gold : U64,
+    req_steam : U64,
+    req_plant : U64,
+    req_refined : U64,
 }
+
+# Contract points only for collections that count toward the quota (up to
+# the requirement): non-quota / over-quota goods and feedstock score 0, so
+# a factory cannot farm points past the contract. Sandbox keeps experiment
+# points (unscored in records). Reactions themselves never score.
+quota_points : Sim, U64, U64, U64 -> U64
+quota_points = |sim, current, req, pts|
+    if sim.sandbox or current < req { pts } else { 0 }
 
 is_powder : U8 -> Bool
 is_powder = |b| b == m_sand or b == m_gold
@@ -557,17 +584,17 @@ collect_into_hopper : Sim, U8 -> { sim : Sim, took : Bool }
 collect_into_hopper = |sim, item| {
     col = sim.collected
     if item == m_glass {
-        { sim: { ..sim, collected: { ..col, glass: col.glass + 1 }, score: sim.score + 20 }, took: Bool.True }
+        { sim: { ..sim, collected: { ..col, glass: col.glass + 1 }, score: sim.score + quota_points(sim, col.glass, sim.req_glass, 20) }, took: Bool.True }
     } else if item == m_gold {
-        { sim: { ..sim, collected: { ..col, gold: col.gold + 1 }, score: sim.score + 25 }, took: Bool.True }
+        { sim: { ..sim, collected: { ..col, gold: col.gold + 1 }, score: sim.score + quota_points(sim, col.gold, sim.req_gold, 25) }, took: Bool.True }
     } else if item == m_steam {
-        { sim: { ..sim, collected: { ..col, steam: col.steam + 1 }, score: sim.score + 15 }, took: Bool.True }
+        { sim: { ..sim, collected: { ..col, steam: col.steam + 1 }, score: sim.score + quota_points(sim, col.steam, sim.req_steam, 15) }, took: Bool.True }
     } else if item == m_plant {
-        { sim: { ..sim, collected: { ..col, plant: col.plant + 1 }, score: sim.score + 20 }, took: Bool.True }
+        { sim: { ..sim, collected: { ..col, plant: col.plant + 1 }, score: sim.score + quota_points(sim, col.plant, sim.req_plant, 20) }, took: Bool.True }
     } else if item == m_sand {
-        { sim: { ..sim, collected: { ..col, sand: col.sand + 1 }, score: sim.score + 5 }, took: Bool.True }
+        { sim: { ..sim, collected: { ..col, sand: col.sand + 1 }, score: sim.score + quota_points(sim, 0, 0, 5) }, took: Bool.True }
     } else if item == m_water {
-        { sim: { ..sim, collected: { ..col, water: col.water + 1 }, score: sim.score + 5 }, took: Bool.True }
+        { sim: { ..sim, collected: { ..col, water: col.water + 1 }, score: sim.score + quota_points(sim, 0, 0, 5) }, took: Bool.True }
     } else {
         { sim, took: Bool.False }
     }
@@ -659,13 +686,13 @@ step_conveyor = |sim, x, y, cell| {
                             grid: g2,
                             moved: mf,
                             collected: { ..col, refined: col.refined + 1, gold: col.gold + 1 },
-                            score: sim.score + 60,
+                            score: sim.score + quota_points(sim, col.gold, sim.req_gold, 25) + quota_points(sim, col.refined, sim.req_refined, 35),
                             reactions: sim.reactions + 1,
                         }
                     } else if item == m_sand {
                         g = set_cell(sim.grid, x, ay, m_glass)
                         mf = set_flag(sim.moved, x, ay, 1)
-                        { ..sim, grid: g, moved: mf, score: sim.score + 15, reactions: sim.reactions + 1 }
+                        { ..sim, grid: g, moved: mf, reactions: sim.reactions + 1 }
                     } else { sim }
                 } else {
                     sim
@@ -729,7 +756,7 @@ step_furnace = |sim, x, y| {
                             grid: g2,
                             moved: mf,
                             collected: { ..col, refined: col.refined + 1, gold: col.gold + 1 },
-                            score: acc.sim.score + 60,
+                            score: acc.sim.score + quota_points(acc.sim, col.gold, acc.sim.req_gold, 25) + quota_points(acc.sim, col.refined, acc.sim.req_refined, 35),
                             reactions: acc.sim.reactions + 1,
                         },
                         done: Bool.True,
@@ -746,7 +773,7 @@ step_furnace = |sim, x, y| {
                                 grid: g,
                                 moved: mf,
                                 collected: { ..col, glass: col.glass + 1 },
-                                score: acc.sim.score + 35,
+                                score: acc.sim.score + quota_points(acc.sim, col.glass, acc.sim.req_glass, 20),
                                 reactions: acc.sim.reactions + 1,
                             },
                             done: Bool.True,
@@ -759,7 +786,6 @@ step_furnace = |sim, x, y| {
                                 ..acc.sim,
                                 grid: g,
                                 moved: mf,
-                                score: acc.sim.score + 15,
                                 reactions: acc.sim.reactions + 1,
                             },
                             done: Bool.True,
@@ -825,14 +851,14 @@ react_lava = |sim, x, y| {
                 m1 = set_flag(acc.sim.moved, x, y, 1)
                 m2 = set_flag(m1, n.x, n.y, 1)
                 {
-                    sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1, score: acc.sim.score + 10 },
+                    sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1 },
                     reacted: Bool.True,
                 }
             } else if nb == m_sand {
                 g = set_cell(acc.sim.grid, n.x, n.y, m_glass)
                 mf = set_flag(acc.sim.moved, n.x, n.y, 1)
                 {
-                    sim: { ..acc.sim, grid: g, moved: mf, reactions: acc.sim.reactions + 1, score: acc.sim.score + 15 },
+                    sim: { ..acc.sim, grid: g, moved: mf, reactions: acc.sim.reactions + 1 },
                     reacted: Bool.True,
                 }
             } else if nb == m_ice {
@@ -841,7 +867,7 @@ react_lava = |sim, x, y| {
                 m1 = set_flag(acc.sim.moved, x, y, 1)
                 m2 = set_flag(m1, n.x, n.y, 1)
                 {
-                    sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1, score: acc.sim.score + 10 },
+                    sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1 },
                     reacted: Bool.True,
                 }
             } else if nb == m_wood or nb == m_oil or nb == m_plant {
@@ -928,7 +954,7 @@ react_water = |sim, x, y| {
                         m1 = set_flag(acc.sim.moved, x, y, 1)
                         m2 = set_flag(m1, grow.x, grow.y, 1)
                         {
-                            sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1, score: acc.sim.score + 10 },
+                            sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1 },
                             reacted: Bool.True,
                         }
                     }
@@ -1000,7 +1026,7 @@ step_fire = |sim, x, y| {
                 g2 = set_cell(g1, n.x, n.y, m_water)
                 m1 = set_flag(acc.sim.moved, x, y, 1)
                 m2 = set_flag(m1, n.x, n.y, 1)
-                { sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1, score: acc.sim.score + 5 }, hit: Bool.True }
+                { sim: { ..acc.sim, grid: g2, moved: m2, reactions: acc.sim.reactions + 1 }, hit: Bool.True }
             } else if nb == m_water {
                 g1 = set_cell(acc.sim.grid, x, y, m_empty)
                 g2 = set_cell(g1, n.x, n.y, m_steam)
@@ -1192,23 +1218,102 @@ collected_total = |col| col.glass + col.gold + col.steam + col.plant + col.sand 
 hint_text_for : Model -> Str
 hint_text_for = |m|
     if m.mode == "sandbox" {
-        "HINT: sandbox has no deadline - try lava+sand for glass, then mode contract for the real quota."
+        "sandbox has no deadline - try lava+sand for glass, then mode contract for the real quota."
     } else if m.phase == "won" {
-        "HINT: press next to carry your campaign score into the next contract."
+        "press next to carry your campaign score into the next contract."
     } else if m.phase == "lost" {
-        "HINT: press next to retry - campaign score is restored, failed-attempt points are discarded."
+        "press next to retry - campaign score is restored, failed-attempt points are discarded."
     } else if m.contract_id == 1 {
-        "HINT: heat a furnace with lava beside it, feed it sand, and put a hopper next to the furnace to collect glass."
+        "heat a furnace with lava beside it, feed it sand, and put a hopper next to the furnace to collect glass."
     } else if m.contract_id == 2 {
-        "HINT: fire + water makes steam that rises to a hopper; water beside a plant grows more plants - collect both."
+        "fire + water makes steam that rises to a hopper; water beside a plant grows more plants - collect both."
     } else if m.contract_id == 3 {
-        "HINT: conveyor gold ore into a lava-heated furnace; each refine counts as gold and refined."
+        "conveyor gold ore into a lava-heated furnace; each refine counts as gold and refined."
     } else {
-        "HINT: combine the earlier rigs behind glass walls - acid and lava must stay above the hazard row."
+        "combine the earlier rigs behind glass walls - acid and lava must stay above the hazard row."
+    }
+
+grade_letter : Model -> Str
+grade_letter = |m| {
+    c = contract_def(m.contract_id)
+    if m.mode == "sandbox" {
+        "ungraded"
+    } else if m.phase == "lost" {
+        "F"
+    } else if m.phase == "won" {
+        if m.tick <= c.par_ticks and m.hints == 0 and m.budget_left >= 10 { "S" }
+        else if m.tick <= c.par_ticks or (m.hints <= 1 and m.budget_left >= 5) { "A" }
+        else if m.hints <= 2 { "B" }
+        else { "C" }
+    } else if m.tick <= c.par_ticks and quota_progress(m.collected, c) * 2 >= quota_total(c) and m.hints == 0 {
+        "A (projected)"
+    } else if m.hints <= 2 {
+        "B (projected)"
+    } else {
+        "C (projected)"
+    }
+}
+
+grade_line : Model -> Str
+grade_line = |m|
+    if m.mode == "sandbox" {
+        "GRADE: ungraded - sandbox is unscored; mode contract for a graded quota."
+    } else {
+        c = contract_def(m.contract_id)
+        "GRADE: ${grade_letter(m)} - tick ${U64.to_str(m.tick)}/par ${U64.to_str(c.par_ticks)}, budget ${U64.to_str(m.budget_left)} left, ${U64.to_str(m.hints)} hint(s) used."
+    }
+
+danger_line : Model -> Str
+danger_line = |m| {
+    c = contract_def(m.contract_id)
+    if m.mode == "sandbox" {
+        "DANGER: none - hazards cannot end a sandbox experiment."
+    } else if m.phase == "won" {
+        "DANGER: none - contract won; next carries your campaign score onward."
+    } else if m.phase == "lost" {
+        "DANGER: run lost - next retries with campaign score restored."
+    } else if m.tick < deadline_ticks(c) and m.tick + 10 >= deadline_ticks(c) {
+        "DANGER: deadline tick ${U64.to_str(deadline_ticks(c))} is ${U64.to_str(deadline_ticks(c) - m.tick)} ticks away - quota ${U64.to_str(quota_progress(m.collected, c))}/${U64.to_str(quota_total(c))}."
+    } else if check_hazard_breach(m.grid, c.hazard_y - 1) {
+        "DANGER: acid/lava is one row from the hazard line (y>=${U64.to_str(c.hazard_y)}) - contain it in glass now."
+    } else if m.budget_left <= 5 {
+        "DANGER: budget nearly spent (${U64.to_str(m.budget_left)} left) - erase is free, undo refunds the last edit."
+    } else if m.tick > c.par_ticks {
+        "DANGER: over par (${U64.to_str(c.par_ticks)}t) - speed bonus gone, deadline tick ${U64.to_str(deadline_ticks(c))} still counts."
+    } else {
+        "DANGER: none yet - keep acid/lava above y>=${U64.to_str(c.hazard_y)} and meet the quota by tick ${U64.to_str(deadline_ticks(c))}."
+    }
+}
+
+hint_line : Model -> Str
+hint_line = |m|
+    if m.mode == "sandbox" {
+        "HINT: free in sandbox - type hint."
+    } else if m.phase != "in_progress" {
+        "HINT: free now - type hint for what next does."
+    } else {
+        "HINT: type hint for a contract tip (costs 3 budget, ${U64.to_str(m.hints)} used; hints lower your grade)."
+    }
+
+# Verbatim, state-aware button deck: every label is exactly the command a
+# default-controls / text-box / Quake-terminal host should send.
+buttons_line : Model -> Str
+buttons_line = |m|
+    if m.mode == "contract" and m.phase != "in_progress" {
+        "Buttons: [next] [reset] [hint] [help] [legend] [blueprints]"
+    } else if m.mode == "sandbox" {
+        "Buttons: [w] [a] [s] [d] [x] [erase] [step] [run] [undo] [clear] [reset] [mode contract] [help]"
+    } else {
+        "Buttons: [w] [a] [s] [d] [x] [erase] [step] [run] [undo] [hint] [help] [legend] [reset]"
     }
 
 step_once : Model -> Model
-step_once = |m| { ..step_once_inner(m), has_undo: Bool.False }
+step_once = |m|
+    if m.mode == "contract" and m.phase != "in_progress" {
+        { ..m, notice: "Contract finished (${m.phase}) - step does nothing. Use next or reset." }
+    } else {
+        { ..step_once_inner(m), has_undo: Bool.False }
+    }
 
 step_once_inner : Model -> Model
 step_once_inner = |m| {
@@ -1217,6 +1322,7 @@ step_once_inner = |m| {
     } else {
         next_tick = m.tick + 1
         ltr = next_tick % 2 == 0
+        c0 = contract_def(m.contract_id)
         s0 : Sim
         s0 = {
             grid: m.grid,
@@ -1227,6 +1333,12 @@ step_once_inner = |m| {
             reactions: m.reactions,
             hopper_lost: m.hopper_lost,
             emit_mat: m.emit_mat,
+            sandbox: m.mode == "sandbox",
+            req_glass: c0.req_glass,
+            req_gold: c0.req_gold,
+            req_steam: c0.req_steam,
+            req_plant: c0.req_plant,
+            req_refined: c0.req_refined,
         }
         s1 = run_emitters(s0)
         s2 = run_machine_pass(s1, ltr)
@@ -1364,11 +1476,11 @@ apply_brush = |m, cx, cy, mat| {
 paint_at : Model, U8, U64, U64 -> Model
 paint_at = |m, mat, x, y| {
     if m.mode == "contract" and m.phase != "in_progress" {
-        { ..m, notice: "Contract finished (${m.phase}). Use reset or contract <1-4> to play again.", overlay: "" }
+        { ..m, notice: "Contract finished (${m.phase}). Use reset or contract <1-4> to play again." }
     } else if m.mode == "contract" and is_quota_mat(mat) {
-        { ..m, notice: "${mat_name(mat)} is a quota good: produce it with your factory, painting it is not allowed in contract mode.", overlay: "" }
+        { ..m, notice: "${mat_name(mat)} is a quota good: produce it with your factory, painting it is not allowed in contract mode." }
     } else if x >= grid_w or y >= grid_h {
-        { ..m, notice: "Coordinates out of bounds (0..23, 0..13).", overlay: "" }
+        { ..m, notice: "Coordinates out of bounds (0..23, 0..13)." }
     } else {
         res = apply_brush(m, x, y, mat)
         if m.mode == "contract" and res.cost > m.budget_left {
@@ -1418,9 +1530,9 @@ line_points = |x1, y1, x2, y2| {
 paint_line : Model, U8, U64, U64, U64, U64 -> Model
 paint_line = |m, mat, x1, y1, x2, y2| {
     if m.mode == "contract" and (m.phase != "in_progress" or is_quota_mat(mat)) {
-        { ..m, notice: "Quota goods must be produced, not painted, in contract mode (and finished contracts are frozen).", overlay: "" }
+        { ..m, notice: "Quota goods must be produced, not painted, in contract mode (and finished contracts are frozen)." }
     } else if x1 >= grid_w or y1 >= grid_h or x2 >= grid_w or y2 >= grid_h {
-        { ..m, notice: "Line endpoints out of bounds (0..23, 0..13).", overlay: "" }
+        { ..m, notice: "Line endpoints out of bounds (0..23, 0..13)." }
     } else {
         pts = line_points(x1, y1, x2, y2)
         res = List.fold(pts, { grid: m.grid, cost: 0 }, |acc, p| {
@@ -1475,12 +1587,12 @@ load_blueprint : Model, Str -> Model
 load_blueprint = |m, raw_name| {
     name = trim_ws(raw_name)
     match find_blueprint(m.blueprints, name) {
-        Err(_) => { ..m, notice: "Blueprint not found: ${name}. Try 'blueprints'.", overlay: "" }
+        Err(_) => { ..m, notice: "Blueprint not found: ${name}. Try 'blueprints'." }
         Ok(bp) => {
             bp_cost = List.fold(Str.to_utf8(bp.cells), 0, |acc, b| if is_valid_mat(b) and b != m_empty { acc + mat_cost(b) } else { acc })
             bp_has_quota = List.any(Str.to_utf8(bp.cells), is_quota_mat)
             if m.mode == "contract" and (m.phase != "in_progress" or bp_has_quota or bp_cost > m.budget_left) {
-                { ..m, notice: "Blueprint '${bp.name}' rejected in contract mode: quota goods must be produced and stamping costs ${U64.to_str(bp_cost)} budget (have ${U64.to_str(m.budget_left)}).", overlay: "" }
+                { ..m, notice: "Blueprint '${bp.name}' rejected in contract mode: quota goods must be produced and stamping costs ${U64.to_str(bp_cost)} budget (have ${U64.to_str(m.budget_left)})." }
             } else {
             ox = if m.cursor_x + bp.w <= grid_w { m.cursor_x } else if grid_w > bp.w { grid_w - bp.w } else { 0 }
             oy = if m.cursor_y + bp.h <= grid_h { m.cursor_y } else if grid_h > bp.h { grid_h - bp.h } else { 0 }
@@ -1510,7 +1622,7 @@ save_blueprint : Model, Str -> Model
 save_blueprint = |m, raw_name| {
     name = sanitize_bp_name(raw_name)
     if Str.count_utf8_bytes(name) == 0 {
-        { ..m, notice: "Invalid blueprint name (use letters, digits, _, -).", overlay: "" }
+        { ..m, notice: "Invalid blueprint name (use letters, digits, _, -)." }
     } else {
         bw = 6
         bh = 4
@@ -1561,7 +1673,7 @@ export_blueprint = |m, raw_name| {
             "${subject}\ttype\t${Workspace.quote_json("contraption")}",
             "${subject}\tcontract\t${U64.to_str(m.contract_id)}",
             "${subject}\ttick\t${U64.to_str(m.tick)}",
-            "${subject}\tscore\t${U64.to_str(m.score)}",
+            "${subject}\tscore\t${U64.to_str(if m.mode == "sandbox" { 0 } else { m.score })}",
             "${subject}\trle\t${Workspace.quote_json(grid_rle)}",
         ]
         Str.join_with(List.concat(header, bp_lines), "\n")
@@ -1572,7 +1684,7 @@ export_blueprint = |m, raw_name| {
         }
     }
     if Str.count_utf8_bytes(triples) == 0 {
-        { ..m, notice: "Blueprint not found for export: ${name}.", overlay: "" }
+        { ..m, notice: "Blueprint not found for export: ${name}." }
     } else {
         {
             ..m,
@@ -1697,11 +1809,99 @@ snapshot = |m| {
     phase_ch = if m.phase == "won" { "w" } else if m.phase == "lost" { "l" } else { "i" }
     col = m.collected
     stats = "${U64.to_str(col.glass)}.${U64.to_str(col.gold)}.${U64.to_str(col.steam)}.${U64.to_str(col.plant)}.${U64.to_str(col.sand)}.${U64.to_str(col.water)}.${U64.to_str(col.refined)}"
-    meta = "${U64.to_str(m.cursor_x)}.${U64.to_str(m.cursor_y)}.${U64.to_str(m.brush)}.${mat_char(m.tool)}.${mat_char(m.emit_mat)}.${U64.to_str(m.reactions)}.${U64.to_str(m.breaches)}.${U64.to_str(m.hopper_lost)}.${U64.to_str(m.campaign)}"
+    meta = "${U64.to_str(m.cursor_x)}.${U64.to_str(m.cursor_y)}.${U64.to_str(m.brush)}.${mat_char(m.tool)}.${mat_char(m.emit_mat)}.${U64.to_str(m.reactions)}.${U64.to_str(m.breaches)}.${U64.to_str(m.hopper_lost)}.${U64.to_str(m.campaign)}.${U64.to_str(m.hints)}"
     grid_rle = encode_rle(m.grid)
     bp_str = encode_blueprints(m.blueprints)
     "SF1:${U64.to_str(m.seed)}:${mode_ch}:${U64.to_str(m.contract_id)}:${phase_ch}:${U64.to_str(m.tick)}:${U64.to_str(m.budget_left)}:${U64.to_str(m.score)}:${stats}:${meta}:${grid_rle}=${bp_str}"
 }
+
+# Reachable-state validation for snapshots: a forged SF1 line must describe
+# a state play can actually reach (phase/quota/deadline consistency, budget
+# and hint accounting, score bounded by collections, canonical RLE/numbers,
+# starter blueprints present at 6x4). Legacy 8/9-field meta still restores.
+canonical_num : Str -> Bool
+canonical_num = |text| {
+    bytes = Str.to_utf8(text)
+    List.len(bytes) > 0
+        and (List.len(bytes) == 1 or (List.get(bytes, 0) ?? 48) != 48)
+        and List.all(bytes, is_digit)
+}
+
+all_canonical : List(Str) -> Bool
+all_canonical = |fields| List.all(fields, canonical_num)
+
+capped_points : Collected, ContractDef -> U64
+capped_points = |col, c|
+    (if col.glass > c.req_glass { c.req_glass } else { col.glass }) * 20
+        + (if col.gold > c.req_gold { c.req_gold } else { col.gold }) * 25
+        + (if col.steam > c.req_steam { c.req_steam } else { col.steam }) * 15
+        + (if col.plant > c.req_plant { c.req_plant } else { col.plant }) * 20
+        + (if col.refined > c.req_refined { c.req_refined } else { col.refined }) * 35
+
+sandbox_points : Collected -> U64
+sandbox_points = |col|
+    col.glass * 20 + col.gold * 25 + col.steam * 15 + col.plant * 20
+        + col.sand * 5 + col.water * 5 + col.refined * 35
+
+blueprints_reachable : List(Blueprint) -> Bool
+blueprints_reachable = |bps| {
+    names = List.map(bps, |bp| bp.name)
+    unique = List.fold(names, { seen: [], ok: Bool.True }, |acc, name|
+        if List.any(acc.seen, |seen_name| seen_name == name) {
+            { seen: acc.seen, ok: Bool.False }
+        } else {
+            { seen: List.append(acc.seen, name), ok: acc.ok }
+        }).ok
+    List.len(bps) >= 3 and List.len(bps) <= 64 and unique
+        and List.get(names, 0) == Ok("smelter")
+        and List.get(names, 1) == Ok("separator")
+        and List.get(names, 2) == Ok("acid_trap")
+        and List.all(bps, |bp| bp.w == 6 and bp.h == 4 and Str.count_utf8_bytes(bp.name) > 0 and sanitize_bp_name(bp.name) == bp.name)
+}
+
+reachable_state : Model -> Bool
+reachable_state = |m| {
+    col = m.collected
+    if m.tick > 1000000 or m.hints > 31 or m.campaign > 100000 or m.reactions > 336000000
+        or col.glass > 336000000 or col.gold > 336000000 or col.steam > 336000000
+        or col.plant > 336000000 or col.sand > 336000000 or col.water > 336000000 or col.refined > 336000000 {
+        Bool.False
+    } else {
+        c = contract_def(m.contract_id)
+        quota = contract_met(col, c)
+        breach = check_hazard_breach(m.grid, c.hazard_y)
+        # Allowance for pre-YO scoring (reaction points, sand/water points,
+        # furnace premium) so legacy snapshots keep restoring.
+        legacy = m.reactions * 15 + col.glass * 15 + col.sand * 5 + col.water * 5
+        par_bonus = if m.tick <= c.par_ticks { (c.par_ticks - m.tick) * 5 } else { 0 }
+        common = m.seed < 1000000 and m.budget_left <= c.budget
+            and m.budget_left + m.hints * 3 <= c.budget
+            and m.emit_mat == c.emit_mat and blueprints_reachable(m.blueprints)
+            and m.breaches <= 1 and m.hopper_lost <= 336 and m.reactions <= m.tick * 336
+            and col.glass <= m.tick * 336 and col.gold <= m.tick * 336
+            and col.steam <= m.tick * 336 and col.plant <= m.tick * 336
+            and col.sand <= m.tick * 336 and col.water <= m.tick * 336
+            and col.refined <= m.tick * 336 and collected_total(col) <= m.tick * 672
+        phase_ok = if m.mode == "sandbox" {
+            m.phase == "in_progress" and m.score <= sandbox_points(col) + legacy
+        } else if m.phase == "won" {
+            m.tick >= 1 and m.tick <= deadline_ticks(c) and quota and !breach
+                and m.breaches == 0 and m.hopper_lost == 0
+                and m.score >= m.campaign + 250
+                and m.score <= m.campaign + capped_points(col, c) + legacy + 250 + par_bonus + m.budget_left * 3
+        } else if m.phase == "lost" {
+            m.tick >= 1 and m.tick <= deadline_ticks(c)
+                and (breach or m.hopper_lost > 0 or m.tick == deadline_ticks(c))
+                and (!quota or breach or m.hopper_lost > 0)
+                and m.score <= m.campaign + capped_points(col, c) + legacy
+        } else {
+            m.tick < deadline_ticks(c) and !quota and m.breaches == 0 and m.hopper_lost == 0
+                and m.score <= m.campaign + capped_points(col, c) + legacy
+        }
+        common and phase_ok and (m.mode == "sandbox" or m.score >= m.campaign)
+    }
+}
+
 
 restore : Str -> Model
 restore = |raw| {
@@ -1724,12 +1924,12 @@ restore = |raw| {
                         )
                         match parsed {
                             (Ok(seed), Ok(cid), Ok(tick), Ok(budget), Ok(score)) => {
-                                if cid < 1 or cid > 4 {
+                                if cid < 1 or cid > 4 or seed >= 1000000 {
                                     init(0)
                                 } else {
-                                    meta_norm = if List.len(Str.split_on(meta_s, ".")) == 8 { "${meta_s}.0" } else { meta_s }
+                                    meta_norm = if List.len(Str.split_on(meta_s, ".")) == 8 { "${meta_s}.0.0" } else if List.len(Str.split_on(meta_s, ".")) == 9 { "${meta_s}.0" } else { meta_s }
                                     match (Str.split_on(stats_s, "."), Str.split_on(meta_norm, ".")) {
-                                        ([g_s, go_s, st_s, pl_s, sa_s, wa_s, rf_s], [cx_s, cy_s, br_s, tl_s, em_s, rx_s, brc_s, hl_s, cp_s]) => {
+                                        ([g_s, go_s, st_s, pl_s, sa_s, wa_s, rf_s], [cx_s, cy_s, br_s, tl_s, em_s, rx_s, brc_s, hl_s, cp_s, hi_s]) => {
                                             nums_ok = (
                                                 U64.from_str(g_s),
                                                 U64.from_str(go_s),
@@ -1747,13 +1947,14 @@ restore = |raw| {
                                                 U64.from_str(brc_s),
                                                 U64.from_str(hl_s),
                                                 U64.from_str(cp_s),
+                                                U64.from_str(hi_s),
                                             )
                                             match (nums_ok, mnums, parse_mat(tl_s), parse_mat(em_s), decode_rle(rle_s, grid_size), decode_blueprints(bp_part)) {
-                                                ((Ok(gl), Ok(go), Ok(st), Ok(pl), Ok(sa), Ok(wa), Ok(rf)), (Ok(cx), Ok(cy), Ok(br), Ok(rx), Ok(brc), Ok(hl), Ok(cp)), Ok(tool), Ok(emit_mat), Ok(grid), Ok(bps)) => {
+                                                ((Ok(gl), Ok(go), Ok(st), Ok(pl), Ok(sa), Ok(wa), Ok(rf)), (Ok(cx), Ok(cy), Ok(br), Ok(rx), Ok(brc), Ok(hl), Ok(cp), Ok(hi)), Ok(tool), Ok(emit_mat), Ok(grid), Ok(bps)) => {
                                                     if cx >= grid_w or cy >= grid_h or br < 1 or br > 3 {
                                                         init(0)
                                                     } else {
-                                                        {
+                                                        candidate = {
                                                             seed: seed % 1000000,
                                                             grid,
                                                             tick,
@@ -1763,6 +1964,7 @@ restore = |raw| {
                                                             budget_left: budget,
                                                             score,
                                                             campaign: cp,
+                                                            hints: hi,
                                                             collected: { glass: gl, gold: go, steam: st, plant: pl, sand: sa, water: wa, refined: rf },
                                                             cursor_x: cx,
                                                             cursor_y: cy,
@@ -1779,6 +1981,14 @@ restore = |raw| {
                                                             has_undo: Bool.False,
                                                             exported_bp: "",
                                                             overlay: "",
+                                                        }
+                                                        if reachable_state(candidate)
+                                                            and encode_rle(grid) == rle_s
+                                                            and (Str.count_utf8_bytes(bp_part) == 0 or encode_blueprints(bps) == bp_part)
+                                                            and all_canonical([seed_s, cid_s, tick_s, budget_s, score_s, g_s, go_s, st_s, pl_s, sa_s, wa_s, rf_s, cx_s, cy_s, br_s, rx_s, brc_s, hl_s, cp_s, hi_s]) {
+                                                            candidate
+                                                        } else {
+                                                            init(0)
                                                         }
                                                     }
                                                 }
@@ -1808,7 +2018,7 @@ move_cursor = |m, dir| {
     else if dir == "s" and m.cursor_y + 1 < grid_h { { ..m, cursor_y: m.cursor_y + 1, overlay: "" } }
     else if dir == "a" and m.cursor_x > 0 { { ..m, cursor_x: m.cursor_x - 1, overlay: "" } }
     else if dir == "d" and m.cursor_x + 1 < grid_w { { ..m, cursor_x: m.cursor_x + 1, overlay: "" } }
-    else { m }
+    else { { ..m, notice: "Cursor is at the edge (${U64.to_str(m.cursor_x)},${U64.to_str(m.cursor_y)}) - it cannot move ${dir}." } }
 }
 
 help_text : Str
@@ -1821,15 +2031,15 @@ help_text =
         "  tool <mat>                  Select active material for place (x)",
         "  w / a / s / d               Move cursor; x/place puts tool; erase clears",
         "  step [N]                    Advance simulation 1..50 ticks",
-        "  mode <contract|sandbox>     Switch between contract & sandbox modes",
-        "  contract <1-4>              Load contract 1..4 (keeps saved blueprints)",
+        "  mode <contract|sandbox>     Sandbox is unscored; contract restarts this contract, campaign kept",
+        "  contract <1-4>              Replay an unlocked contract (later contracts are locked until won)",
         "  blueprints                  List built-in and saved blueprints",
         "  blueprint load <name>       Stamp blueprint at cursor",
         "  blueprint save <name>       Save 6x4 region at cursor",
         "  blueprint export [name]     Emit shareable ID-graph triples",
         "  undo | clear | reset        Undo edit, clear interior, or restart",
         "  next | run                  Next contract (score carries) / retry after loss; run = step 10",
-        "  hint                        Show the contract hint (also always in the view)",
+        "  hint                        Contract tip, costs 3 budget (free in sandbox / after finish)",
         "  up/down/left/right, ^v<>    Move cursor (same as w/s/a/d)",
         "  legend | help               Material table / this help",
     ], "\n")
@@ -1857,22 +2067,50 @@ blueprints_list_text = |bps| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_line| {
-    line = trim_ws(raw_line)
+    line = trim_ws(Str.join_with(Str.split_on(raw_line, "\t"), " "))
     if Str.count_utf8_bytes(line) == 0 {
-        m
+        { ..m, notice: "Empty command - type help for commands, or step to advance." }
     } else {
         tokens = List.keep_if(Str.split_on(line, " "), |t| Str.count_utf8_bytes(t) > 0)
         cmd = to_lower_ascii(List.get(tokens, 0) ?? "")
-        if cmd == "reset" {
+        n_tok = List.len(tokens)
+        bad_arity = if cmd == "step" or cmd == "tick" {
+            n_tok > 2
+        } else if cmd == "brush" or cmd == "tool" or cmd == "mode" or cmd == "contract" {
+            n_tok != 2
+        } else if cmd == "paint" {
+            n_tok != 4
+        } else if cmd == "line" {
+            n_tok != 6
+        } else if cmd == "blueprint" {
+            sub0 = to_lower_ascii(List.get(tokens, 1) ?? "")
+            if sub0 == "export" { n_tok < 2 or n_tok > 3 }
+            else if sub0 == "list" { n_tok != 2 }
+            else { n_tok != 3 }
+        } else if List.any(["reset", "hint", "clear", "undo", "help", "legend", "blueprints", "next", "run", "w", "a", "s", "d", "up", "down", "left", "right", "^", "v", "<", ">", "x", "place", "erase"], |known| known == cmd) {
+            n_tok != 1
+        } else {
+            Bool.False
+        }
+        if bad_arity {
+            { ..m, notice: "Usage: '${line}' has the wrong number of words - type help for exact commands. Nothing changed." }
+        } else if cmd == "reset" {
+            base = init_contract(m.seed, m.contract_id, m.blueprints)
             if m.mode == "sandbox" {
-                { ..init_contract(m.seed, m.contract_id, m.blueprints), mode: "sandbox", grid: empty_framed_grid, score: m.score, campaign: m.campaign, notice: "Sandbox reset." }
+                { ..base, mode: "sandbox", grid: empty_framed_grid, score: 0, campaign: m.campaign, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Sandbox reset (unscored; blueprints, tool, brush and cursor kept)." }
             } else {
-                { ..init_contract(m.seed, m.contract_id, m.blueprints), score: m.campaign, campaign: m.campaign }
+                { ..base, score: m.campaign, campaign: m.campaign, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Reset. Campaign score ${U64.to_str(m.campaign)} kept; blueprints, tool, brush and cursor kept. ${base.notice}" }
             }
         } else if cmd == "hint" {
-            { ..m, notice: hint_text_for(m), overlay: "" }
+            if m.mode == "contract" and m.phase == "in_progress" and m.budget_left < 3 {
+                { ..m, notice: "Hint costs 3 budget - you have ${U64.to_str(m.budget_left)}. Nothing changed." }
+            } else if m.mode == "contract" and m.phase == "in_progress" {
+                { ..m, budget_left: m.budget_left - 3, hints: m.hints + 1, notice: "HINT (-3 budget, ${U64.to_str(m.hints + 1)} used): ${hint_text_for(m)}", overlay: "" }
+            } else {
+                { ..m, notice: "HINT: ${hint_text_for(m)}", overlay: "" }
+            }
         } else if cmd == "clear" and m.mode == "contract" and m.phase != "in_progress" {
-            { ..m, notice: "Contract finished (${m.phase}). Use next or reset - the final factory stays on show.", overlay: "" }
+            { ..m, notice: "Contract finished (${m.phase}). Use next or reset - the final factory stays on show." }
         } else if cmd == "clear" {
             {
                 ..m,
@@ -1894,7 +2132,7 @@ update = |m, _pid, raw_line| {
                     overlay: "",
                 }
             } else {
-                { ..m, notice: "Nothing to undo.", overlay: "" }
+                { ..m, notice: "Nothing to undo." }
             }
         } else if cmd == "help" {
             { ..m, overlay: help_text, notice: "Showing help." }
@@ -1905,15 +2143,15 @@ update = |m, _pid, raw_line| {
         } else if cmd == "next" {
             if m.mode == "contract" and m.phase == "won" and m.contract_id < 4 {
                 base = init_contract(m.seed, m.contract_id + 1, m.blueprints)
-                { ..base, score: m.score, campaign: m.score, notice: "Campaign score ${U64.to_str(m.score)} carried over. ${base.notice}" }
+                { ..base, score: m.score, campaign: m.score, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Campaign score ${U64.to_str(m.score)} carried over. ${base.notice}" }
             } else if m.mode == "contract" and m.phase == "won" {
-                base = init_contract(m.seed, 1, m.blueprints)
-                { ..base, score: m.score, campaign: m.score, notice: "CAMPAIGN COMPLETE! Final score ${U64.to_str(m.score)}. New Game+ Contract 1 - beat it again for more." }
+                base = init_contract(m.seed + 1, 1, m.blueprints)
+                { ..base, score: m.score, campaign: m.score, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "CAMPAIGN COMPLETE! Final score ${U64.to_str(m.score)}. New Game+ Contract 1 on seed ${U64.to_str(base.seed)} (new layout) - beat it again for more." }
             } else if m.mode == "contract" and m.phase == "lost" {
                 base = init_contract(m.seed, m.contract_id, m.blueprints)
-                { ..base, score: m.campaign, campaign: m.campaign, notice: "Retry Contract ${U64.to_str(m.contract_id)} - campaign score ${U64.to_str(m.campaign)} restored, failed-attempt points discarded." }
+                { ..base, score: m.campaign, campaign: m.campaign, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Retry Contract ${U64.to_str(m.contract_id)} - campaign score ${U64.to_str(m.campaign)} restored, failed-attempt points discarded." }
             } else {
-                { ..m, notice: "Next opens after a contract is won (next contract) or lost (retry).", overlay: "" }
+                { ..m, notice: "Next opens after a contract is won (next contract) or lost (retry)." }
             }
         } else if cmd == "run" {
             step_n(m, 10)
@@ -1927,7 +2165,11 @@ update = |m, _pid, raw_line| {
             match List.get(tokens, 1) {
                 Err(_) => step_once(m)
                 Ok(n_s) => match U64.from_str(n_s) {
-                    Ok(n) => step_n(m, n)
+                    Ok(n) => if n >= 1 and n <= 50 {
+                        step_n(m, n)
+                    } else {
+                        { ..m, notice: "Usage: step [1..50] - ${U64.to_str(n)} is out of range, nothing stepped." }
+                    }
                     Err(_) => { ..m, notice: "Usage: step [1..50]" }
                 }
             }
@@ -1937,62 +2179,74 @@ update = |m, _pid, raw_line| {
                     Ok(r) => if r >= 1 and r <= 3 {
                         { ..m, brush: r, notice: "Brush radius set to ${U64.to_str(r)}.", overlay: "" }
                     } else {
-                        { ..m, notice: "Brush must be 1..3.", overlay: "" }
+                        { ..m, notice: "Brush must be 1..3." }
                     }
-                    Err(_) => { ..m, notice: "Usage: brush <1-3>", overlay: "" }
+                    Err(_) => { ..m, notice: "Usage: brush <1-3>" }
                 }
-                Err(_) => { ..m, notice: "Usage: brush <1-3>", overlay: "" }
+                Err(_) => { ..m, notice: "Usage: brush <1-3>" }
             }
         } else if cmd == "tool" {
             match List.get(tokens, 1) {
                 Ok(mat_s) => match parse_mat(mat_s) {
                     Ok(mat) => { ..m, tool: mat, notice: "Tool set to ${mat_name(mat)} (${mat_char(mat)}).", overlay: "" }
-                    Err(_) => { ..m, notice: "Unknown material: ${mat_s}. Try 'legend'.", overlay: "" }
+                    Err(_) => { ..m, notice: "Unknown material: ${mat_s}. Try 'legend'." }
                 }
-                Err(_) => { ..m, notice: "Usage: tool <mat>", overlay: "" }
+                Err(_) => { ..m, notice: "Usage: tool <mat>" }
             }
         } else if cmd == "mode" {
             match List.get(tokens, 1) {
                 Ok(md) => {
                     low = to_lower_ascii(md)
-                    if low == "sandbox" {
-                        { ..m, mode: "sandbox", phase: "in_progress", notice: "Sandbox mode: unlimited budget, no hazards.", overlay: "" }
+                    if low == "sandbox" and m.mode == "sandbox" {
+                        { ..m, notice: "Already in sandbox (unscored) - reset clears the grid. Nothing changed." }
+                    } else if low == "sandbox" {
+                        { ..m, mode: "sandbox", phase: "in_progress", score: 0, collected: zero_collected, notice: "Sandbox mode: unlimited budget, no hazards, unscored - contract progress discarded, campaign score ${U64.to_str(m.campaign)} kept for mode contract.", overlay: "" }
+                    } else if low == "contract" and m.mode == "contract" {
+                        { ..m, notice: "Already in contract mode - reset restarts this contract. Nothing changed." }
                     } else if low == "contract" {
-                        init_contract(m.seed, m.contract_id, m.blueprints)
+                        base = init_contract(m.seed, m.contract_id, m.blueprints)
+                        { ..base, score: m.campaign, campaign: m.campaign, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Contract mode: sandbox edits discarded, campaign score ${U64.to_str(m.campaign)} kept. ${base.notice}" }
                     } else {
-                        { ..m, notice: "Usage: mode <contract|sandbox>", overlay: "" }
+                        { ..m, notice: "Usage: mode <contract|sandbox>" }
                     }
                 }
-                Err(_) => { ..m, notice: "Usage: mode <contract|sandbox>", overlay: "" }
+                Err(_) => { ..m, notice: "Usage: mode <contract|sandbox>" }
             }
         } else if cmd == "contract" {
             match List.get(tokens, 1) {
                 Ok(c_s) => match U64.from_str(c_s) {
-                    Ok(cid) => if cid >= 1 and cid <= 4 {
-                        init_contract(m.seed, cid, m.blueprints)
+                    Ok(cid) => if cid > m.contract_id and cid <= 4 {
+                        { ..m, notice: "Contract ${U64.to_str(cid)} is locked - win Contract ${U64.to_str(m.contract_id)} and use next to unlock it. Nothing changed." }
+                    } else if cid >= 1 and cid <= 4 {
+                        base = init_contract(m.seed, cid, m.blueprints)
+                        if cid == m.contract_id {
+                            { ..base, score: m.campaign, campaign: m.campaign, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Contract ${U64.to_str(cid)} restarted - campaign score ${U64.to_str(m.campaign)} kept. ${base.notice}" }
+                        } else {
+                            { ..base, tool: m.tool, brush: m.brush, cursor_x: m.cursor_x, cursor_y: m.cursor_y, notice: "Replaying Contract ${U64.to_str(cid)} as a fresh campaign (score 0). ${base.notice}" }
+                        }
                     } else {
-                        { ..m, notice: "Contract must be 1..4.", overlay: "" }
+                        { ..m, notice: "Contract must be 1..4." }
                     }
-                    Err(_) => { ..m, notice: "Usage: contract <1-4>", overlay: "" }
+                    Err(_) => { ..m, notice: "Usage: contract <1-4>" }
                 }
-                Err(_) => { ..m, notice: "Usage: contract <1-4>", overlay: "" }
+                Err(_) => { ..m, notice: "Usage: contract <1-4>" }
             }
         } else if cmd == "paint" {
             match tokens {
                 [_, mat_s, x_s, y_s] => match (parse_mat(mat_s), U64.from_str(x_s), U64.from_str(y_s)) {
                     (Ok(mat), Ok(x), Ok(y)) => paint_at(m, mat, x, y)
-                    _ => { ..m, notice: "Usage: paint <mat> <x> <y>", overlay: "" }
+                    _ => { ..m, notice: "Usage: paint <mat> <x> <y>" }
                 }
-                _ => { ..m, notice: "Usage: paint <mat> <x> <y>", overlay: "" }
+                _ => { ..m, notice: "Usage: paint <mat> <x> <y>" }
             }
         } else if cmd == "line" {
             match tokens {
                 [_, mat_s, x1_s, y1_s, x2_s, y2_s] =>
                     match (parse_mat(mat_s), U64.from_str(x1_s), U64.from_str(y1_s), U64.from_str(x2_s), U64.from_str(y2_s)) {
                         (Ok(mat), Ok(x1), Ok(y1), Ok(x2), Ok(y2)) => paint_line(m, mat, x1, y1, x2, y2)
-                        _ => { ..m, notice: "Usage: line <mat> <x1> <y1> <x2> <y2>", overlay: "" }
+                        _ => { ..m, notice: "Usage: line <mat> <x1> <y1> <x2> <y2>" }
                     }
-                _ => { ..m, notice: "Usage: line <mat> <x1> <y1> <x2> <y2>", overlay: "" }
+                _ => { ..m, notice: "Usage: line <mat> <x1> <y1> <x2> <y2>" }
             }
         } else if cmd == "blueprint" {
             sub = to_lower_ascii(List.get(tokens, 1) ?? "")
@@ -2006,10 +2260,10 @@ update = |m, _pid, raw_line| {
             } else if sub == "list" {
                 { ..m, overlay: blueprints_list_text(m.blueprints), notice: "${U64.to_str(List.len(m.blueprints))} blueprints." }
             } else {
-                { ..m, notice: "Usage: blueprint <load|save|export|list> [name]", overlay: "" }
+                { ..m, notice: "Usage: blueprint <load|save|export|list> [name]" }
             }
         } else {
-            { ..m, notice: "Unknown command '${cmd}'. Try 'help'.", overlay: "" }
+            { ..m, notice: "Unknown command '${cmd}'. Try 'help'." }
         }
     }
 }
@@ -2020,7 +2274,7 @@ quota_line : Model -> Str
 quota_line = |m| {
     if m.mode == "sandbox" {
         col = m.collected
-        "GOAL: sandbox experiment - collect goods for score, or mode contract for a quota and deadline.  Glass:${U64.to_str(col.glass)}  Gold:${U64.to_str(col.gold)}  Steam:${U64.to_str(col.steam)}  Plant:${U64.to_str(col.plant)}  Refined:${U64.to_str(col.refined)}"
+        "GOAL: sandbox experiment (unscored) - collect goods to test rigs, or mode contract for a quota and deadline.  Glass:${U64.to_str(col.glass)}  Gold:${U64.to_str(col.gold)}  Steam:${U64.to_str(col.steam)}  Plant:${U64.to_str(col.plant)}  Refined:${U64.to_str(col.refined)}"
     } else {
         c = contract_def(m.contract_id)
         col = m.collected
@@ -2052,20 +2306,18 @@ view : Model -> Str
 view = |m| {
     c = contract_def(m.contract_id)
     title = if m.mode == "sandbox" {
-        "SAND FACTORY  [SANDBOX]  Tick ${U64.to_str(m.tick)}  Score ${U64.to_str(m.score)}"
+        "SAND FACTORY  [SANDBOX]  Seed ${U64.to_str(m.seed)}  Tick ${U64.to_str(m.tick)}  Experiment score ${U64.to_str(m.score)} (unscored)"
     } else {
-        "SAND FACTORY  C${U64.to_str(c.id)}: ${c.name}  Tick ${U64.to_str(m.tick)}  Score ${U64.to_str(m.score)}"
+        "SAND FACTORY  C${U64.to_str(c.id)}: ${c.name}  Seed ${U64.to_str(m.seed)}  Tick ${U64.to_str(m.tick)}  Score ${U64.to_str(m.score)}"
     }
     hud = "Budget ${if m.mode == "sandbox" { "INF" } else { U64.to_str(m.budget_left) }}  Tool ${mat_char(m.tool)}(${mat_name(m.tool)})  Brush ${U64.to_str(m.brush)}  Cursor (${U64.to_str(m.cursor_x)},${U64.to_str(m.cursor_y)})  Phase ${m.phase}"
     board = Str.join_with(List.map(range_u64(0, grid_h), |y| render_row(m, y)), "\n")
-    footer = "[^ w] [v s] [< a] [> d] [Place x] [Step step] [Run run]\n[Undo undo] [Hint hint] [Help help] [Next next] [Reset reset]"
-    danger = if m.mode == "contract" and m.phase == "won" { "Contract won! Next carries your campaign score onward." } else if m.mode == "contract" and m.phase == "lost" { "Contract lost. Next retries it with campaign score restored." } else if m.mode == "contract" and m.tick < deadline_ticks(c) and m.tick + 10 >= deadline_ticks(c) { "DANGER: deadline tick ${U64.to_str(deadline_ticks(c))} is ${U64.to_str(deadline_ticks(c) - m.tick)} ticks away - quota ${U64.to_str(quota_progress(m.collected, c))}/${U64.to_str(quota_total(c))}." } else if m.mode == "contract" and check_hazard_breach(m.grid, c.hazard_y - 1) { "DANGER: acid/lava is one row from the hazard line (y>=${U64.to_str(c.hazard_y)}) - contain it in glass now." } else if m.mode == "contract" and m.budget_left <= 5 { "DANGER: budget nearly spent (${U64.to_str(m.budget_left)} left) - erase is free, undo refunds the last edit." } else if m.mode == "contract" and m.tick > c.par_ticks { "Over par (${U64.to_str(c.par_ticks)}t): speed bonus gone, deadline tick ${U64.to_str(deadline_ticks(c))} still counts." } else { "Goal: meet the quota by the deadline before hazards breach containment." }
     body = if Str.count_utf8_bytes(m.overlay) > 0 {
         "${board}\n${m.overlay}"
     } else {
         board
     }
-    "${title}\n${hud}\n${quota_line(m)}\n${body}\n${m.notice}\n${danger}\n${hint_text_for(m)}\n${footer}"
+    "${title}\n${hud}\n${quota_line(m)}\n${body}\n${m.notice}\n${danger_line(m)}\n${grade_line(m)}\n${hint_line(m)}\n${buttons_line(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -2078,16 +2330,16 @@ records : Model -> Str
 records = |m| {
     c = contract_def(m.contract_id)
     col = m.collected
-    score_s = U64.to_str(m.score)
-    summary = "Sand Factory ${m.mode} C${U64.to_str(c.id)} ${m.phase}, tick ${U64.to_str(m.tick)}, ${score_s} pts"
+    score_s = U64.to_str(if m.mode == "sandbox" { 0 } else { m.score })
+    summary = "Sand Factory ${m.mode} C${U64.to_str(c.id)} ${m.phase}, tick ${U64.to_str(m.tick)}, ${score_s} pts${if m.mode == "sandbox" { " (unscored)" } else { "" }}"
     triples = if Str.count_utf8_bytes(m.exported_bp) > 0 {
         m.exported_bp
     } else {
         Str.join_with(List.map(m.blueprints, blueprint_triples), "\n")
     }
-    result = "{\"app_id\":\"sand-factory\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${score_s},\"outcome\":\"${m.phase}\",\"summary\":\"${Workspace.escape_json(summary)}\"}"
+    result = "{\"app_id\":\"sand-factory\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${score_s},\"outcome\":\"${if m.mode == "sandbox" { "sandbox" } else { m.phase }}\",\"summary\":\"${Workspace.escape_json(summary)}\"}"
     bp_count = U64.to_str(List.len(m.blueprints))
-    "{\"humans\":1,\"seat\":1,\"cpu\":false,\"p1\":${score_s},\"score\":${score_s},\"campaign\":${U64.to_str(m.campaign)},\"deadline\":${U64.to_str(deadline_ticks(c))},\"mode\":\"${m.mode}\",\"contract\":${U64.to_str(m.contract_id)},\"tick\":${U64.to_str(m.tick)},\"budget_left\":${U64.to_str(m.budget_left)},\"reactions\":${U64.to_str(m.reactions)},\"breaches\":${U64.to_str(m.breaches)},\"glass\":${U64.to_str(col.glass)},\"gold\":${U64.to_str(col.gold)},\"steam\":${U64.to_str(col.steam)},\"plant\":${U64.to_str(col.plant)},\"refined\":${U64.to_str(col.refined)},\"blueprints\":${bp_count},\"graph_triples\":\"${Workspace.escape_json(triples)}\",\"app_result\":${result}}"
+    "{\"humans\":1,\"seat\":1,\"cpu\":false,\"p1\":${score_s},\"score\":${score_s},\"seed\":${U64.to_str(m.seed)},\"hints\":${U64.to_str(m.hints)},\"grade\":\"${grade_letter(m)}\",\"campaign\":${U64.to_str(m.campaign)},\"deadline\":${U64.to_str(deadline_ticks(c))},\"mode\":\"${m.mode}\",\"contract\":${U64.to_str(m.contract_id)},\"tick\":${U64.to_str(m.tick)},\"budget_left\":${U64.to_str(m.budget_left)},\"reactions\":${U64.to_str(m.reactions)},\"breaches\":${U64.to_str(m.breaches)},\"glass\":${U64.to_str(col.glass)},\"gold\":${U64.to_str(col.gold)},\"steam\":${U64.to_str(col.steam)},\"plant\":${U64.to_str(col.plant)},\"refined\":${U64.to_str(col.refined)},\"blueprints\":${bp_count},\"graph_triples\":\"${Workspace.escape_json(triples)}\",\"app_result\":${result}}"
 }
 
 # Small pure utility helpers
@@ -2230,7 +2482,7 @@ expect {
 expect {
     m0 = paint_at(paint_at(blank_sandbox, m_sand, 11, 8), m_lava, 10, 8)
     m1 = step_once(m0)
-    get_cell(m1.grid, 11, 8) == m_glass and m1.reactions >= 1 and m1.score >= 15
+    get_cell(m1.grid, 11, 8) == m_glass and m1.reactions >= 1 and m1.score == 0
 }
 
 # 12. Reaction: Fire + Oil -> chain blaze
@@ -2510,7 +2762,7 @@ expect update({ ..init(0), phase: "won" }, 1, "next").contract_id == 2
 expect update({ ..init(0), phase: "lost", contract_id: 3 }, 1, "next").contract_id == 3
 expect update(init(0), 1, "up").cursor_y == update(init(0), 1, "w").cursor_y
 expect update(init(0), 1, "run").tick == 10
-expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), budget_left: 3 }), "DANGER: budget nearly spent")
+expect Str.contains(view(init(0)), "Buttons: [w] [a] [s] [d] [x] [erase] [step]") and Str.contains(view({ ..init(0), budget_left: 3 }), "DANGER: budget nearly spent")
 
 # Lane VI (tranche EE): deadline loss, campaign carry, hint/buttons, legacy SF1.
 # Win played to completion through update commands, then next carries score.
@@ -2552,15 +2804,100 @@ expect {
 expect Str.contains(view(init(0)), "GOAL: Glass 0/3")
     and Str.contains(view(init(0)), "by tick 80")
     and Str.contains(view(init(0)), "HINT:")
-    and Str.contains(view(init(0)), "[Hint hint]")
+    and Str.contains(view(init(0)), "[hint]") and Str.contains(view(init(0)), "costs 3 budget")
     and Str.contains(view({ ..init(0), tick: 75 }), "DANGER: deadline")
     and Str.contains(update(init(0), 1, "hint").notice, "furnace")
     and Str.contains(view(update(init(0), 1, "mode sandbox")), "GOAL: sandbox")
 # Legacy SF1 (8-field meta, no campaign) still restores; new snapshots keep it.
 expect {
     legacy = restore("SF1:0:c:1:i:0:60:0:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0:336#=")
-    m0 = { ..init(0), score: 99, campaign: 77 }
+    m0 = { ..init(0), score: 77, campaign: 77 }
     legacy.campaign == 0 and legacy.phase == "in_progress" and List.len(legacy.grid) == grid_size
         and restore(snapshot(m0)).campaign == 77
         and snapshot(restore(snapshot(m0))) == snapshot(m0)
+}
+
+# Lane YO (tranche HK): verbatim state-aware Buttons, loud invalid input with
+# zero state change, paid hints, unscored sandbox, locked contracts,
+# quota-capped scoring, forgeable-snapshot rejection, grade/danger, seed.
+expect {
+    live = view(init(0))
+    won = view({ ..init(0), phase: "won" })
+    sand = view(update(init(0), 1, "mode sandbox"))
+    Str.contains(live, "Buttons:") and Str.contains(live, "[step]") and !Str.contains(live, "[next]")
+        and Str.contains(won, "Buttons: [next] [reset]") and !Str.contains(won, "[step]")
+        and Str.contains(sand, "[mode contract]") and !Str.contains(live, "[Place")
+        and !Str.contains(live, "[Next") and !Str.contains(live, "[Hint")
+}
+expect {
+    m0 = init(0)
+    empty = update(m0, 1, "   ")
+    extra = update(m0, 1, "step 1 extra")
+    extra2 = update(m0, 1, "reset now")
+    range = update(m0, 1, "step 51")
+    zero = update(m0, 1, "step 0")
+    edge = update({ ..m0, cursor_y: 0 }, 1, "w")
+    empty.tick == 0 and Str.contains(empty.notice, "Empty command")
+        and extra.tick == 0 and extra.grid == m0.grid and Str.contains(extra.notice, "wrong number of words")
+        and extra2.tick == 0 and extra2.grid == m0.grid and extra2.budget_left == m0.budget_left
+        and range.tick == 0 and Str.contains(range.notice, "out of range")
+        and zero.tick == 0 and edge.cursor_y == 0 and Str.contains(edge.notice, "edge")
+        and update(m0, 1, "paint\tsand\t5\t5").budget_left == m0.budget_left - 1
+}
+expect {
+    m0 = init(0)
+    h1 = update(m0, 1, "hint")
+    broke = update({ ..m0, budget_left: 2 }, 1, "hint")
+    h1.budget_left == m0.budget_left - 3 and h1.hints == 1 and Str.contains(h1.notice, "furnace")
+        and broke.budget_left == 2 and broke.hints == 0 and Str.contains(broke.notice, "Hint costs 3")
+        and !Str.contains(view(m0), "heat a furnace")
+        and restore(snapshot(h1)).hints == 1 and snapshot(restore(snapshot(h1))) == snapshot(h1)
+}
+expect {
+    m0 = { ..init(0), score: 500, campaign: 400 }
+    sand = update(m0, 1, "mode sandbox")
+    back = update(sand, 1, "mode contract")
+    rig = step_once(paint_at(paint_at(blank_sandbox, m_hopper, 10, 10), m_glass, 10, 9))
+    cleared = update(rig, 1, "reset")
+    sand.score == 0 and sand.campaign == 400 and collected_total(sand.collected) == 0
+        and back.score == 400 and back.campaign == 400 and back.tick == 0 and back.mode == "contract"
+        and rig.score == 20 and cleared.score == 0 and cleared.tick == 0
+        and Str.contains(records(rig), "\"score\":0") and Str.contains(records(rig), "\"outcome\":\"sandbox\"")
+        and Str.contains(update(sand, 1, "mode sandbox").notice, "Already in sandbox")
+        and update(init(0), 1, "mode contract").tick == 0
+}
+expect {
+    locked = update(init(0), 1, "contract 4")
+    replay = update({ ..init(0), score: 999, campaign: 123, tick: 9 }, 1, "contract 1")
+    locked.contract_id == 1 and locked.tick == 0 and Str.contains(locked.notice, "locked")
+        and replay.score == 123 and replay.campaign == 123 and replay.tick == 0
+}
+# Feedstock sand and non-quota glass score 0. Contract 2 requires 0 glass,
+# so both glass collected this tick -- the furnace-smelted one plus the
+# pre-existing containment glass at (5,7), harvested by the hopper painted
+# at (5,6) -- are over quota: 5 preset + 2 collected = 7, score stays 0.
+expect {
+    feed = step_once(paint_at(paint_at(init(0), m_hopper, 10, 5), m_sand, 10, 4))
+    over = { ..init_contract(0, 2, starter_blueprints), collected: { ..zero_collected, glass: 5 } }
+    cmds = ["paint furnace 5 5", "paint lava 6 5", "paint stone 6 6", "paint stone 7 5", "paint hopper 5 6", "paint sand 4 5"]
+    smelted = update(List.fold(cmds, over, |m, c| update(m, 1, c)), 1, "step")
+    feed.collected.sand == 1 and feed.score == 0
+        and smelted.collected.glass == 7 and smelted.score == 0
+}
+expect restore("SF1:0:c:1:w:1:60:999:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0.0.0:336#=") == init(0)
+    and restore("SF1:0:c:1:i:0:61:0:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0.0.0:336#=") == init(0)
+    and restore("SF1:0:c:1:i:0:60:99:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0.0.0:336#=") == init(0)
+    and restore("SF1:0:c:1:i:0:60:0:0.0.0.0.0.0.0:8.6.1.s.E.0.0.0.0.0:336#=") == init(0)
+    and restore("SF1:0:c:1:i:0:60:0:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0.0.1:336#=") == init(0)
+    and restore("SF1:0:c:1:i:80:60:0:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0.0.0:336#=") == init(0)
+    and restore("SF1:00:c:1:i:0:60:0:0.0.0.0.0.0.0:8.6.1.s.s.0.0.0.0.0:336#=") == init(0)
+expect {
+    won = { ..init(0), phase: "won", tick: 2, budget_left: 15 }
+    Str.contains(view(init(0)), "DANGER: none yet") and Str.contains(view(init(0)), "GRADE:")
+        and Str.contains(view(won), "GRADE: S") and Str.contains(view({ ..init(0), phase: "lost" }), "GRADE: F")
+        and Str.contains(view(update(init(0), 1, "mode sandbox")), "GRADE: ungraded")
+        and init(0).grid != init(1).grid and init(1).grid != init(8).grid
+        and Str.contains(view(init(1)), "Seed 1")
+        and update({ ..won, has_undo: Bool.True }, 1, "step").has_undo
+        and update({ ..won, has_undo: Bool.True }, 1, "step").tick == 2
 }
