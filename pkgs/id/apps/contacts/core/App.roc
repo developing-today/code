@@ -29,6 +29,10 @@ import lib.RocJson
 ## - `export <petname>` or `export all`: vCard 4.0
 ## - `import`: then paste vCard lines; `END:VCARD` adds the card and
 ##   `cancel` stops
+## - `challenge`: arcade quiz over the petname/clash/verify/import rules
+##   (6 rounds, 3 lives); `answer <1-4>` or a bare `1`-`4` while live,
+##   `hint` (-25, once per round), `next` when finished (harder level
+##   after a win, retry after a loss), `challenge off` stops
 
 Suggestion : { from : Str, name : Str }
 
@@ -49,6 +53,9 @@ Model : {
     card : List(Str),
     steps : U64,
     last_msg : Str,
+    ## Arcade challenge state, one Str: "" is idle; otherwise
+    ## "live|done;round;score;lives;streak;level;hint_used;won".
+    game : Str,
 }
 
 max_contacts : U64
@@ -94,18 +101,20 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { contacts: [], selected: "", importing: Bool.False, card: [], steps: 0, last_msg: "READY contacts" }
+init = |_seed| { contacts: [], selected: "", importing: Bool.False, card: [], steps: 0, last_msg: "READY contacts", game: "" }
 
 ## ---- update ----------------------------------------------------------------
 
 help_text : Str
-help_text = "Commands: add <key> <petname> | rename <old> <new> | suggest <petname> <from> <name> | who <key> | show <petname> | list | find <text> | verify <petname> <fp> | unverify <petname> | email|phone|note <petname> <text> | remove <petname> | export <petname|all> | import | reset | clear | help"
+help_text = "Commands: add <key> <petname> | rename <old> <new> | suggest <petname> <from> <name> | who <key> | show <petname> | list | find <text> | verify <petname> <fp> | unverify <petname> | email|phone|note <petname> <text> | remove <petname> | export <petname|all> | import | challenge | answer <1-4> (or bare 1-4 while live) | hint (-25, once per round) | next (when finished: harder/retry) | challenge off | reset | clear | help"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
     if model.importing {
         import_line(model, line)
+    } else if is_live(model.game) and (line == "1" or line == "2" or line == "3" or line == "4") {
+        challenge_answer(model, line)
     } else {
         cmd = Line.parse_line(line)
         arg0 = List.get(cmd.args, 0) ?? ""
@@ -126,7 +135,11 @@ update = |model, _pid, raw_ev| {
             "note" => set_field(model, lower(arg0), "note", rest_after(line, 2))
             "remove" => remove(model, lower(arg0))
             "export" => export(model, lower(arg0))
-            "import" => next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card: [], steps: 0, last_msg: "" }, "IMPORT paste vCard lines; END:VCARD adds the card, cancel stops")
+            "import" => next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card: [], steps: 0, last_msg: "", game: model.game }, "IMPORT paste vCard lines; END:VCARD adds the card, cancel stops")
+            "challenge" => challenge_command(model, lower(arg0))
+            "answer" => challenge_answer(model, arg0)
+            "hint" => challenge_hint(model)
+            "next" => challenge_next(model)
             "help" | "usage" => say(model, help_text)
             "reset" | "clear" => init(0)
             _ => say(model, "ERROR unknown command ${cmd.command}")
@@ -142,6 +155,7 @@ say = |model, msg| {
     card: model.card,
     steps: model.steps + 1,
     last_msg: msg,
+    game: model.game,
 }
 
 ## Take the changed book, selection and import state from `changed`.
@@ -153,6 +167,7 @@ next = |model, changed, msg| {
     card: changed.card,
     steps: model.steps + 1,
     last_msg: msg,
+    game: changed.game,
 }
 
 with_contacts : Model, List(Contact), Str, Str -> Model
@@ -163,6 +178,300 @@ with_contacts = |model, contacts, selected, msg| {
     card: model.card,
     steps: model.steps + 1,
     last_msg: msg,
+    game: model.game,
+}
+
+## ---- arcade challenge -------------------------------------------------------
+##
+## Six multiple-choice rounds over the rules in the README, escalating from
+## whose name wins to a duplicate-key import. Three lives; a correct answer
+## scores 100 plus 25 per current streak, a wrong one costs a life and the
+## streak. Reach the goal by the end of round 6 with a life left to WIN.
+## State lives in the one `game` Str ("" idle; see Model).
+
+challenge_rounds : U64
+challenge_rounds = 6
+
+challenge_lives : U64
+challenge_lives = 3
+
+hint_cost : U64
+hint_cost = 25
+
+## The score to beat; each harder level raises it (capped, so a near-perfect
+## run can always still win).
+challenge_goal : U64 -> U64
+challenge_goal = |level| {
+    goal = if level <= 1 { 600 } else { 600 + (level - 1) * 75 }
+    if goal > 900 { 900 } else { goal }
+}
+
+is_live : Str -> Bool
+is_live = |game| starts_with(game, "live;")
+
+is_done : Str -> Bool
+is_done = |game| starts_with(game, "done;")
+
+make_game : Str, U64, U64, U64, U64, U64, U64, U64 -> Str
+make_game = |status, round, score, lives, streak, level, hint_used, won|
+    "${status};${round.to_str()};${score.to_str()};${lives.to_str()};${streak.to_str()};${level.to_str()};${hint_used.to_str()};${won.to_str()}"
+
+game_num : Str, U64 -> U64
+game_num = |game, idx| parse_u64(List.get(Str.split_on(game, ";"), idx) ?? "")
+
+parse_u64 : Str -> U64
+parse_u64 = |s| List.fold(Str.to_utf8(s), 0, |acc, b| if b >= 48 and b <= 57 { acc * 10 + (b - 48).to_u64() } else { acc })
+
+## A restored game string must be one this app could have written.
+valid_game : Str -> Bool
+valid_game = |game| {
+    if game == "" {
+        Bool.True
+    } else {
+        parts = Str.split_on(game, ";")
+        status_ok = is_live(game) or is_done(game)
+        digits_ok = List.all(Str.to_utf8(game), |b| (b >= 48 and b <= 57) or b == 59 or (b >= 97 and b <= 122))
+        round = game_num(game, 1)
+        lives = game_num(game, 3)
+        status_ok
+        and digits_ok
+        and List.len(parts) == 8
+        and round >= 1 and round <= challenge_rounds
+        and game_num(game, 2) <= 100000
+        and lives <= challenge_lives
+        and (!(is_live(game)) or lives >= 1)
+        and game_num(game, 4) <= challenge_rounds
+        and game_num(game, 5) >= 1 and game_num(game, 5) <= 99
+        and game_num(game, 6) <= 1
+        and game_num(game, 7) <= 1
+    }
+}
+
+with_game : Model, Str, Str -> Model
+with_game = |model, game, msg| {
+    contacts: model.contacts,
+    selected: model.selected,
+    importing: model.importing,
+    card: model.card,
+    steps: model.steps + 1,
+    last_msg: msg,
+    game,
+}
+
+challenge_command : Model, Str -> Model
+challenge_command = |model, arg| {
+    if arg == "off" {
+        if model.game == "" {
+            say(model, "CHALLENGE already off; type challenge to play")
+        } else {
+            with_game(model, "", "CHALLENGE OFF; back to your book")
+        }
+    } else if arg == "" {
+        if is_live(model.game) {
+            say(model, "CHALLENGE already live\n${game_prompt(model.game)}")
+        } else {
+            start_challenge(model, 1, "CHALLENGE started: ${challenge_rounds.to_str()} rounds, ${challenge_lives.to_str()} lives, streaks score more")
+        }
+    } else {
+        say(model, "ERROR usage: challenge | challenge off")
+    }
+}
+
+start_challenge : Model, U64, Str -> Model
+start_challenge = |model, level, intro| {
+    game = make_game("live", 1, 0, challenge_lives, 0, level, 0, 0)
+    with_game(model, game, "${intro}\n${game_prompt(game)}")
+}
+
+## `next` is only for a finished game: a harder level after a win, a retry
+## of the same level after a loss.
+challenge_next : Model -> Model
+challenge_next = |model| {
+    if !(is_done(model.game)) {
+        say(model, "ERROR next is only available when a challenge is finished; type challenge to start")
+    } else if game_num(model.game, 7) == 1 {
+        level = game_num(model.game, 5) + 1
+        start_challenge(model, level, "CHALLENGE level ${level.to_str()}: harder, goal ${challenge_goal(level).to_str()}")
+    } else {
+        level = game_num(model.game, 5)
+        start_challenge(model, level, "CHALLENGE retry level ${level.to_str()}: goal ${challenge_goal(level).to_str()}")
+    }
+}
+
+challenge_hint : Model -> Model
+challenge_hint = |model| {
+    if !(is_live(model.game)) {
+        say(model, "ERROR hint is only available during a live challenge; type challenge to start")
+    } else if game_num(model.game, 6) == 1 {
+        say(model, "ERROR hint already used this round (-${hint_cost.to_str()} once per round)\n${game_prompt(model.game)}")
+    } else {
+        score = game_num(model.game, 2)
+        score_after = if score >= hint_cost { score - hint_cost } else { 0 }
+        game = make_game("live", game_num(model.game, 1), score_after, game_num(model.game, 3), game_num(model.game, 4), game_num(model.game, 5), 1, 0)
+        with_game(model, game, "HINT -${hint_cost.to_str()} score ${score_after.to_str()}: ${hint_text(game_num(game, 1))}\n${game_prompt(game)}")
+    }
+}
+
+challenge_answer : Model, Str -> Model
+challenge_answer = |model, text| {
+    if !(is_live(model.game)) {
+        if is_done(model.game) {
+            say(model, "ERROR challenge finished; type next for another game or challenge off to stop")
+        } else {
+            say(model, "ERROR no live challenge; type challenge to start")
+        }
+    } else {
+        choice = match text {
+            "1" => 1
+            "2" => 2
+            "3" => 3
+            "4" => 4
+            _ => 0
+        }
+        if choice == 0 {
+            say(model, "ERROR usage: answer <1-4> (or a bare 1-4 while live)\n${game_prompt(model.game)}")
+        } else {
+            round = game_num(model.game, 1)
+            score = game_num(model.game, 2)
+            lives = game_num(model.game, 3)
+            streak = game_num(model.game, 4)
+            level = game_num(model.game, 5)
+            if choice == correct_answer(round) {
+                points = 100 + streak * 25
+                score_after = score + points
+                streak_after = streak + 1
+                head = "CORRECT +${points.to_str()} streak ${streak_after.to_str()} score ${score_after.to_str()} lives ${lives.to_str()}: ${explain_text(round)}"
+                if round >= challenge_rounds {
+                    finish_challenge(model, head, score_after, lives, streak_after, level)
+                } else {
+                    game = make_game("live", round + 1, score_after, lives, streak_after, level, 0, 0)
+                    with_game(model, game, "${head}\n${game_prompt(game)}")
+                }
+            } else {
+                lives_after = lives - 1
+                head = "WRONG correct answer was ${correct_answer(round).to_str()} lives ${lives_after.to_str()} streak 0 score ${score.to_str()}: ${explain_text(round)}"
+                if lives_after == 0 {
+                    game = make_game("done", round, score, 0, 0, level, 0, 0)
+                    with_game(model, game, "${head}\n${final_text(Bool.False, score, level, 0, "out of lives")}")
+                } else if round >= challenge_rounds {
+                    finish_challenge(model, head, score, lives_after, 0, level)
+                } else {
+                    game = make_game("live", round + 1, score, lives_after, 0, level, 0, 0)
+                    with_game(model, game, "${head}\n${game_prompt(game)}")
+                }
+            }
+        }
+    }
+}
+
+## Round 6 answered with a life left: the goal decides.
+finish_challenge : Model, Str, U64, U64, U64, U64 -> Model
+finish_challenge = |model, head, score, lives, streak, level| {
+    won = score >= challenge_goal(level)
+    game = make_game("done", challenge_rounds, score, lives, streak, level, 0, if won { 1 } else { 0 })
+    reason = if won { "goal reached" } else { "goal missed" }
+    with_game(model, game, "${head}\n${final_text(won, score, level, lives, reason)}")
+}
+
+final_text : Bool, U64, U64, U64, Str -> Str
+final_text = |won, score, level, lives, reason| {
+    verdict = if won { "WIN" } else { "LOSE" }
+    next_step = if won { "next for a harder level" } else { "next to retry" }
+    "${verdict} ${reason} level ${level.to_str()} score ${score.to_str()} goal ${challenge_goal(level).to_str()} lives ${lives.to_str()} grade ${grade_text(score, level)}\nType ${next_step}, challenge to play again, or challenge off to stop"
+}
+
+grade_text : U64, U64 -> Str
+grade_text = |score, level| {
+    if score >= 900 {
+        "S"
+    } else if score >= 750 {
+        "A"
+    } else if score >= challenge_goal(level) {
+        "B"
+    } else if score >= 450 {
+        "C"
+    } else if score >= 250 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+game_prompt : Str -> Str
+game_prompt = |game| {
+    round = game_num(game, 1)
+    lives = game_num(game, 3)
+    level = game_num(game, 5)
+    danger = if lives == 1 { "\nDANGER last life!" } else { "" }
+    "CHALLENGE level ${level.to_str()} round ${round.to_str()}/${challenge_rounds.to_str()} score ${game_num(game, 2).to_str()} lives ${lives.to_str()} streak ${game_num(game, 4).to_str()} goal ${challenge_goal(level).to_str()}${danger}\n${question_text(round)}\nAnswer with answer <1-4> or a bare 1-4; hint costs -${hint_cost.to_str()} once per round"
+}
+
+question_text : U64 -> Str
+question_text = |round| {
+    if round == 1 {
+        "Q1 Someone else suggests a different name for a key in your book. Which name does your book show?\n1) Your petname for that key\n2) The suggested name\n3) Whichever name is longest\n4) The newest suggestion"
+    } else if round == 2 {
+        "Q2 A suggestion for one key matches your petname for a different key. What happens?\n1) It silently replaces that petname\n2) A WARNING flags the clash with your other contact\n3) The other contact is deleted\n4) The key is marked verified"
+    } else if round == 3 {
+        "Q3 To verify a contact, how many leading characters of the key's fingerprint must you type at least?\n1) 4\n2) 6\n3) 8\n4) 16"
+    } else if round == 4 {
+        "Q4 An imported vCard claims X-ID-VERIFIED:true. What does the book do with that claim?\n1) Trusts it and marks the contact verified\n2) Trusts it only when the FN matches\n3) Asks the sender to confirm\n4) Ignores it; imported contacts start unverified"
+    } else if round == 5 {
+        "Q5 Which of these is a valid petname?\n1) Alice Smith\n2) alice!\n3) ally-2_x.y\n4) all"
+    } else {
+        "Q6 You import a vCard whose X-ID-KEY duplicates a key already in your book, with a different FN and X-ID-VERIFIED:true. What happens?\n1) Your petname is replaced and the contact becomes verified\n2) A second contact with the same key is added\n3) Your petname is kept, the FN becomes a suggestion, and verification is unchanged\n4) The import is rejected outright"
+    }
+}
+
+correct_answer : U64 -> U64
+correct_answer = |round| {
+    if round == 1 {
+        1
+    } else if round == 2 {
+        2
+    } else if round == 3 {
+        3
+    } else if round == 4 {
+        4
+    } else if round == 5 {
+        3
+    } else {
+        3
+    }
+}
+
+hint_text : U64 -> Str
+hint_text = |round| {
+    if round == 1 {
+        "the name you chose yourself always wins"
+    } else if round == 2 {
+        "a look-alike must not borrow a trusted name, so it is flagged"
+    } else if round == 3 {
+        "count the characters in two fingerprint groups of four"
+    } else if round == 4 {
+        "a verification claim in someone else's file is not yours"
+    } else if round == 5 {
+        "1 to 32 of a-z 0-9 - _ . , and one everyday word is reserved for export"
+    } else {
+        "merging keeps what is yours and demotes the card's name"
+    }
+}
+
+explain_text : U64 -> Str
+explain_text = |round| {
+    if round == 1 {
+        "your petname always wins over suggested names"
+    } else if round == 2 {
+        "a clashing suggestion gets a WARNING naming your other contact"
+    } else if round == 3 {
+        "verify needs at least 8 leading fingerprint characters"
+    } else if round == 4 {
+        "X-ID-VERIFIED on import is ignored; contacts start unverified"
+    } else if round == 5 {
+        "petnames are 1 to 32 of a-z 0-9 - _ . and \"all\" is reserved"
+    } else {
+        "a duplicate key merges: your petname and verification stay, the FN becomes a suggestion"
+    }
 }
 
 add : Model, Str, Str, U64 -> Model
@@ -444,22 +753,22 @@ import_line : Model, Str -> Model
 import_line = |model, line| {
     upper_name = upper(property_name(line))
     if lower(line) == "cancel" {
-        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "IMPORT cancelled")
+        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "", game: model.game }, "IMPORT cancelled")
     } else if upper(line) == "END:VCARD" {
         finish_import(model, model.card)
     } else if line == "" or upper_name == "BEGIN" or upper_name == "VERSION" {
         next(model, model, "IMPORT ${List.len(model.card).to_str()} lines")
     } else if List.len(model.card) >= max_card_lines {
-        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "ERROR the vCard is too long; import stopped")
+        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "", game: model.game }, "ERROR the vCard is too long; import stopped")
     } else {
         card = List.append(model.card, line)
-        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card, steps: 0, last_msg: "" }, "IMPORT ${List.len(card).to_str()} lines")
+        next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card, steps: 0, last_msg: "", game: model.game }, "IMPORT ${List.len(card).to_str()} lines")
     }
 }
 
 finish_import : Model, List(Str) -> Model
 finish_import = |model, card| {
-    stopped = { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "" }
+    stopped = { contacts: model.contacts, selected: model.selected, importing: Bool.False, card: [], steps: 0, last_msg: "", game: model.game }
     key = lower(Str.trim(card_value(card, "X-ID-KEY")))
     fn_name = sanitize_petname(card_value(card, "FN"))
     nicknames = List.keep_if(List.map(Str.split_on(card_raw(card, "NICKNAME"), ","), |n| clip(Str.trim(unescape(n)))), |n| n != "")
@@ -483,7 +792,7 @@ finish_import = |model, card| {
                     note: if note == "" { existing.note } else { note },
                 }
                 with_nicks = List.fold(nicknames, merged, |c, n| add_suggestion(c, { from: "vcard", name: n }))
-                next(model, { contacts: replace(model.contacts, with_nicks), selected: existing.petname, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "MERGED vCard into ${existing.petname}; your petname kept")
+                next(model, { contacts: replace(model.contacts, with_nicks), selected: existing.petname, importing: Bool.False, card: [], steps: 0, last_msg: "", game: model.game }, "MERGED vCard into ${existing.petname}; your petname kept")
             }
             Err(_) => {
                 if List.len(model.contacts) >= max_contacts {
@@ -494,7 +803,7 @@ finish_import = |model, card| {
                     ## A verification claim in someone else's file is not yours.
                     fresh = { key, petname, suggested: [], verified: Bool.False, email, phone, note }
                     with_nicks = List.fold(nicknames, fresh, |c, n| add_suggestion(c, { from: "vcard", name: n }))
-                    next(model, { contacts: List.append(model.contacts, with_nicks), selected: petname, importing: Bool.False, card: [], steps: 0, last_msg: "" }, "IMPORTED ${petname} ${fingerprint(key)} (unverified)")
+                    next(model, { contacts: List.append(model.contacts, with_nicks), selected: petname, importing: Bool.False, card: [], steps: 0, last_msg: "", game: model.game }, "IMPORTED ${petname} ${fingerprint(key)} (unverified)")
                 }
             }
         }
@@ -652,18 +961,29 @@ layout = |model, _w, _h| {
         Ok(c) => [Ui.card(c.petname, List.map(detail_lines(model.contacts, c), Ui.text))]
         Err(_) => []
     }
+    challenge = if model.game == "" {
+        []
+    } else if is_live(model.game) {
+        [Ui.card("Challenge", [Ui.text(game_prompt(model.game))])]
+    } else {
+        [Ui.card("Challenge", [Ui.text("Finished: type next for another game or challenge off to stop.")])]
+    }
     root = Ui.document([
         Ui.page("Contacts", List.concat(
             [
                 Ui.heading(1, "Contacts"),
                 Ui.text("Your petnames always win; names others suggest are marked as theirs."),
+                Ui.text("[Challenge] [Hint] [Next] [Help]"),
                 Ui.card("Book", [Ui.list("unordered", items)]),
             ],
-            List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)]),
+            List.concat(detail, List.concat(challenge, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)])),
         )),
     ])
     Ui.render_json(
         Ui.doc("Contacts", root, [
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
             Ui.action("list", "list", "List contacts"),
             Ui.action("export", "export all", "Export all as vCard"),
             Ui.action("import", "import", "Import a vCard"),
@@ -675,7 +995,7 @@ layout = |model, _w, _h| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    mode = if model.importing { " importing" } else { "" }
+    mode = if model.importing { " importing" } else if model.game != "" { " challenge" } else { "" }
     header = "CONTACTS ${List.len(model.contacts).to_str()}${mode}"
     Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
 }
@@ -723,6 +1043,7 @@ snapshot = |model| encode_or_empty(
     RocJson.Object([
         { key: "steps", value: RocJson.Number(model.steps.to_str()) },
         { key: "selected", value: RocJson.String(model.selected) },
+        { key: "game", value: RocJson.String(model.game) },
         { key: "contacts", value: RocJson.Array(List.map(model.contacts, contact_json)) },
     ]),
 )
@@ -758,6 +1079,9 @@ restore = |text| match RocJson.decode(text) {
             }
         })
         selected = str_field(doc, "selected")
+        ## Older snapshots have no game field: str_field gives "", the idle
+        ## state; a malformed game string also restores to idle.
+        restored_game = str_field(doc, "game")
         {
             contacts,
             selected: if is_found(by_petname(contacts, selected)) { selected } else { "" },
@@ -765,6 +1089,7 @@ restore = |text| match RocJson.decode(text) {
             card: [],
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED ${List.len(contacts).to_str()} contacts",
+            game: if valid_game(restored_game) { restored_game } else { "" },
         }
     }
 }
@@ -883,4 +1208,72 @@ expect {
     and m_clear.contacts == []
     and Str.contains(view(init(0)), "\"id\":\"reset\"")
     and Str.contains(view(init(0)), "\"id\":\"help\"")
+}
+
+## Arcade challenge: a perfect run (bare digits and `answer` mixed) wins.
+expect {
+    m = run(["add ${alice} alice", "challenge", "1", "answer 2", "3", "answer 4", "3", "answer 3"])
+    Str.contains(m.last_msg, "WIN goal reached level 1 score 975 goal 600 lives 3 grade S")
+    and is_done(m.game)
+    and List.len(m.contacts) == 1
+}
+## Three wrong answers spend all 3 lives; the last-life prompt warns DANGER.
+expect {
+    m_danger = run(["challenge", "answer 2", "answer 1"])
+    m = run(["challenge", "answer 2", "answer 1", "answer 1"])
+    Str.contains(m_danger.last_msg, "DANGER last life!")
+    and Str.contains(m.last_msg, "LOSE out of lives level 1 score 0 goal 600 lives 0 grade F")
+    and is_done(m.game)
+}
+## Surviving all 6 rounds under the goal still loses.
+expect Str.contains(msg_of(["challenge", "1", "1", "3", "1", "3", "3"]), "LOSE goal missed level 1 score 425 goal 600 lives 1 grade D")
+## Hint costs 25 once per round; a second hint the same round is free of charge because it is refused.
+expect {
+    m_hint = run(["challenge", "answer 1", "hint"])
+    m_again = update(m_hint, 1, "hint")
+    m_next = update(m_again, 1, "answer 2")
+    Str.contains(m_hint.last_msg, "HINT -25 score 75:")
+    and Str.contains(m_again.last_msg, "ERROR hint already used this round")
+    and m_again.game == m_hint.game
+    and Str.contains(m_next.last_msg, "CORRECT +125 streak 2 score 200")
+}
+## `next` only works when finished: harder level after a win, retry after a loss.
+expect {
+    m_win = run(["challenge", "1", "2", "3", "4", "3", "3", "next"])
+    m_retry = run(["challenge", "2", "1", "1", "next"])
+    Str.contains(m_win.last_msg, "CHALLENGE level 2: harder, goal 675")
+    and Str.contains(m_win.last_msg, "round 1/6")
+    and Str.contains(m_retry.last_msg, "CHALLENGE retry level 1: goal 600")
+    and Str.contains(msg_of(["next"]), "ERROR next is only available when a challenge is finished")
+    and Str.contains(msg_of(["challenge", "next"]), "ERROR next is only available when a challenge is finished")
+}
+## `challenge off` returns to idle; bare digits are unknown commands again.
+expect {
+    m = run(["challenge", "answer 1", "challenge off"])
+    m.game == ""
+    and Str.contains(m.last_msg, "CHALLENGE OFF")
+    and msg_of(["challenge", "challenge off", "1"]) == "ERROR unknown command 1"
+    and Str.contains(msg_of(["answer 1"]), "ERROR no live challenge")
+    and Str.contains(msg_of(["hint"]), "ERROR hint is only available during a live challenge")
+}
+## Snapshot round-trips a live challenge; legacy snapshots without a game field restore idle.
+expect {
+    m = run(["add ${alice} alice", "challenge", "answer 1", "hint"])
+    r = restore(snapshot(m))
+    m.game == "live;2;75;3;1;1;1;0"
+    and Str.contains(snapshot(m), "\"game\":\"live;2;75;3;1;1;1;0\"")
+    and r.game == m.game
+    and r.contacts == m.contacts
+    and restore("{\"contacts\":[{\"key\":\"${alice}\",\"petname\":\"alice\"}]}").game == ""
+    and restore("{\"game\":\"live;99;0;3;0;1;0;0\",\"contacts\":[]}").game == ""
+}
+## The semantic view carries the challenge button row and actions; help documents the mode.
+expect {
+    v = view(run(["challenge"]))
+    Str.contains(v, "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(v, "\"id\":\"challenge\"")
+    and Str.contains(v, "\"id\":\"hint\"")
+    and Str.contains(v, "\"id\":\"next\"")
+    and Str.contains(v, "round 1/6")
+    and Str.contains(help_text, "challenge off")
 }

@@ -21,6 +21,10 @@ import lib.RocText
 ##   arrival makes invalid (an edit of a note deleted first) stays in the log
 ##   and is skipped on every replica alike.
 ## - Cursors are presence only: they are shared live but are not operations.
+## - `challenge` starts a local arcade quiz over those board rules: six
+##   multiple-choice rounds, three lives, streak scoring and a score goal.
+##   Like a cursor it is not an operation, so it never enters the log,
+##   records or ingest; it only rides along in snapshots.
 
 Element : {
     id : Str,
@@ -56,6 +60,9 @@ Model : {
     me : U64,
     last_msg : Str,
     steps : U64,
+    ## Arcade challenge state, "" when idle; see `parse_game`. Local only:
+    ## never an operation, never in records, never ingested.
+    game : Str,
 }
 
 App := {}.{
@@ -116,6 +123,7 @@ init = |_seed| {
     me: 1,
     last_msg: "READY whiteboard",
     steps: 0,
+    game: "",
 }
 
 wants : Model -> Str
@@ -142,6 +150,18 @@ update = |model, pid, raw| {
         { ..model, last_msg: help_text }
     } else if name == "quit" {
         { ..model, last_msg: "BYE whiteboard" }
+    } else if name == "challenge" {
+        handle_challenge(model, ws)
+    } else if name == "answer" {
+        handle_answer(model, rest_text(ws, 1))
+    } else if name == "hint" {
+        handle_hint(model)
+    } else if name == "next" {
+        handle_next(model)
+    } else if is_choice(name) and (parse_game(model.game)).phase == "live" {
+        ## A bare 1-4 answers the live round; with no live challenge it
+        ## falls through and stays the unknown command it always was.
+        handle_answer(model, name)
     } else if name == "cursor" {
         handle_cursor(model, pid, ws)
     } else if name == "ingest" {
@@ -153,7 +173,7 @@ update = |model, pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: note <x> <y> <color> <text> | frame <x> <y> <w> <h> <title> | link <from> <to> [label] | move <id> <x> <y> | edit <id> <text> | color <id> <color> | delete <id> | lock <id> | unlock <id> | vote <id> | cursor <x> <y> | ingest <clock> <author> <operation> | as <n> (stdio) | quit. Colors: yellow blue green pink orange purple gray."
+help_text = "COMMANDS: note <x> <y> <color> <text> | frame <x> <y> <w> <h> <title> | link <from> <to> [label] | move <id> <x> <y> | edit <id> <text> | color <id> <color> | delete <id> | lock <id> | unlock <id> | vote <id> | cursor <x> <y> | ingest <clock> <author> <operation> | challenge (arcade quiz: 6 rounds, 3 lives, goal 700) | answer <1-4> (or bare 1-4 while live) | hint (-25, once per round) | next (new challenge, only when finished) | challenge off | as <n> (stdio) | quit. Colors: yellow blue green pink orange purple gray."
 
 stdio_update : Model, Str -> Model
 stdio_update = |model, raw| {
@@ -268,6 +288,320 @@ handle_cursor = |model, pid, ws| {
     } else {
         others = List.keep_if(model.cursors, |c| c.pid != pid)
         { ..model, cursors: List.append(others, { pid: pid, x: x.value, y: y.value }), last_msg: "CURSOR p${U64.to_str(pid)} ${I64.to_str(x.value)},${I64.to_str(y.value)}" }
+    }
+}
+
+# --- Arcade challenge ------------------------------------------------------------
+#
+# A six-round multiple-choice quiz over the board rules above. It is local
+# state only: answering never appends an operation, ticks the clock, or
+# touches the board, and `challenge`/`answer`/`hint`/`next` are not in
+# `op_names`, so they cannot be ingested either. The whole game is the one
+# `game` string on the model, "" when idle, otherwise
+# `phase:round:score:lives:streak:best:hint_used:correct` with phase
+# live, won or lost. Snapshots carry it; records do not.
+
+Game : {
+    phase : Str,
+    round : U64,
+    score : I64,
+    lives : U64,
+    streak : U64,
+    best : U64,
+    hint_used : U64,
+    correct : U64,
+}
+
+challenge_rounds : U64
+challenge_rounds = 6
+
+challenge_lives : U64
+challenge_lives = 3
+
+challenge_goal : I64
+challenge_goal = 700
+
+hint_cost : I64
+hint_cost = 25
+
+idle_game : Game
+idle_game = { phase: "idle", round: 0, score: 0, lives: 0, streak: 0, best: 0, hint_used: 0, correct: 0 }
+
+all_digits : Str -> Bool
+all_digits = |text| text != "" and List.all(Str.to_utf8(text), |b| b >= 48 and b <= 57)
+
+## Anything malformed reads as idle, so a legacy snapshot without a
+## `game` field (or a tampered one) simply has no challenge running.
+parse_game : Str -> Game
+parse_game = |raw| {
+    parts = Str.split_on(raw, ":")
+    phase = arg(parts, 0)
+    score = parse_int(arg(parts, 2))
+    game = {
+        phase: phase,
+        round: RocText.digits_u64_or(arg(parts, 1), 12, 0),
+        score: score.value,
+        lives: RocText.digits_u64_or(arg(parts, 3), 12, 0),
+        streak: RocText.digits_u64_or(arg(parts, 4), 12, 0),
+        best: RocText.digits_u64_or(arg(parts, 5), 12, 0),
+        hint_used: RocText.digits_u64_or(arg(parts, 6), 12, 0),
+        correct: RocText.digits_u64_or(arg(parts, 7), 12, 0),
+    }
+    valid =
+        List.len(parts) == 8
+        and (phase == "live" or phase == "won" or phase == "lost")
+        and all_digits(arg(parts, 1)) and all_digits(arg(parts, 3)) and all_digits(arg(parts, 4))
+        and all_digits(arg(parts, 5)) and all_digits(arg(parts, 6)) and all_digits(arg(parts, 7))
+        and score.ok and score.value >= -1000 and score.value <= 10000
+        and game.round >= 1 and game.round <= challenge_rounds
+        and game.lives <= challenge_lives
+        and game.streak <= challenge_rounds and game.best <= challenge_rounds
+        and game.hint_used <= 1 and game.correct <= challenge_rounds
+        and (phase != "live" or game.lives >= 1)
+    if valid { game } else { idle_game }
+}
+
+format_game : Game -> Str
+format_game = |game|
+    if game.phase == "idle" {
+        ""
+    } else {
+        "${game.phase}:${U64.to_str(game.round)}:${I64.to_str(game.score)}:${U64.to_str(game.lives)}:${U64.to_str(game.streak)}:${U64.to_str(game.best)}:${U64.to_str(game.hint_used)}:${U64.to_str(game.correct)}"
+    }
+
+## The six rounds, worth more as they go: dots, lock ownership, the
+## delete cascade, Lamport ingest, cursors, then the placement limits.
+challenge_question : U64 -> { prompt : Str, options : List(Str), answer : U64, hint : Str, points : U64 }
+challenge_question = |round|
+    if round == 1 {
+        {
+            prompt: "How many voting dots does each participant get?",
+            options: ["3 dots", "5 dots", "7 dots", "10 dots"],
+            answer: 2,
+            hint: "One dot per element, voting again takes it back — count the fingers on one hand.",
+            points: 100,
+        }
+    } else if round == 2 {
+        {
+            prompt: "p2 locks a note that p1 wrote. Who can move, edit, delete or unlock it now?",
+            options: ["p1, as its author", "Anyone on the board", "Only p2, the lock holder", "Nobody, until the board resets"],
+            answer: 3,
+            hint: "While a lock holds, authorship stops mattering; the lock names who may change it.",
+            points: 125,
+        }
+    } else if round == 3 {
+        {
+            prompt: "You delete a note that has a link ending at it and two dots on it. What else goes?",
+            options: ["Nothing else", "The link, but the dots stay", "The link and the dots on the removed elements", "Every element by the same author"],
+            answer: 3,
+            hint: "Deleting cascades along the links that touch the element, and votes on removed elements go too.",
+            points: 150,
+        }
+    } else if round == 4 {
+        {
+            prompt: "The same operation is ingested twice, and others arrive out of order. How do replicas converge?",
+            options: ["Arrival order wins on each replica", "Duplicates are skipped and the log replays in clock-then-author order", "The highest clock overwrites the whole board", "Out-of-order operations are refused"],
+            answer: 2,
+            hint: "Every operation carries a Lamport stamp; a stamp already in the log is already_have.",
+            points: 175,
+        }
+    } else if round == 5 {
+        {
+            prompt: "What does cursor 7 -3 do to the operation log and the clock?",
+            options: ["Nothing: presence only, no operation and no clock tick", "It appends a cursor operation", "It ticks the clock but logs nothing", "It replaces your last operation"],
+            answer: 1,
+            hint: "Cursors are shared live but are not operations, so ingest refuses them.",
+            points: 200,
+        }
+    } else {
+        {
+            prompt: "Which of these is accepted exactly as written?",
+            options: ["note 10001 0 yellow edge", "note 0 0 teal edge", "frame 0 0 2001 10 Edge", "note -10000 10000 purple edge"],
+            answer: 4,
+            hint: "Coordinates run -10000 to 10000, a frame side is at most 2000, and teal is not a board colour.",
+            points: 250,
+        }
+    }
+
+challenge_grade : I64 -> Str
+challenge_grade = |score|
+    if score >= 1200 {
+        "S"
+    } else if score >= 1000 {
+        "A"
+    } else if score >= 850 {
+        "B"
+    } else if score >= challenge_goal {
+        "C"
+    } else {
+        "D"
+    }
+
+game_status : Game -> Str
+game_status = |game| {
+    danger = if game.phase == "live" and game.lives == 1 { " DANGER one life left" } else { "" }
+    "score=${I64.to_str(game.score)} lives=${U64.to_str(game.lives)} streak=${U64.to_str(game.streak)} best_streak=${U64.to_str(game.best)} correct=${U64.to_str(game.correct)}/${U64.to_str(challenge_rounds)} goal=${I64.to_str(challenge_goal)}${danger}"
+}
+
+question_text : Game -> Str
+question_text = |game| {
+    q = challenge_question(game.round)
+    bonus = 25 * game.streak
+    "Round ${U64.to_str(game.round)}/${U64.to_str(challenge_rounds)} for ${U64.to_str(q.points)} points (+${U64.to_str(bonus)} streak bonus): ${q.prompt} 1) ${arg(q.options, 0)} 2) ${arg(q.options, 1)} 3) ${arg(q.options, 2)} 4) ${arg(q.options, 3)} | answer <1-4> or bare 1-4, hint costs ${I64.to_str(hint_cost)}"
+}
+
+start_challenge : Model -> Model
+start_challenge = |model| {
+    game = { phase: "live", round: 1, score: 0, lives: challenge_lives, streak: 0, best: 0, hint_used: 0, correct: 0 }
+    { ..model, game: format_game(game), last_msg: "CHALLENGE START ${U64.to_str(challenge_rounds)} rounds, ${U64.to_str(challenge_lives)} lives, goal ${I64.to_str(challenge_goal)}. Wrong answers cost a life; each streak link adds 25. | ${question_text(game)}" }
+}
+
+handle_challenge : Model, List(Str) -> Model
+handle_challenge = |model, ws| {
+    game = parse_game(model.game)
+    if arg(ws, 1) == "off" {
+        if game.phase == "idle" {
+            { ..model, game: "", last_msg: "CHALLENGE already off" }
+        } else {
+            { ..model, game: "", last_msg: "CHALLENGE OFF ${game_status(game)}" }
+        }
+    } else if arg(ws, 1) != "" {
+        { ..model, last_msg: "ERROR: invalid_challenge use challenge or challenge off" }
+    } else if game.phase == "live" {
+        { ..model, last_msg: "CHALLENGE already live | ${game_status(game)} | ${question_text(game)}" }
+    } else {
+        start_challenge(model)
+    }
+}
+
+## `next` only deals a fresh challenge once the current one is finished.
+handle_next : Model -> Model
+handle_next = |model| {
+    game = parse_game(model.game)
+    if game.phase == "won" or game.phase == "lost" {
+        start_challenge(model)
+    } else {
+        { ..model, last_msg: "ERROR: next_only_when_finished finish the challenge first (challenge starts one)" }
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    game = parse_game(model.game)
+    if game.phase != "live" {
+        { ..model, last_msg: "ERROR: no_live_challenge start one with challenge" }
+    } else if game.hint_used == 1 {
+        { ..model, last_msg: "ERROR: hint_already_used_this_round ${game_status(game)}" }
+    } else {
+        next = { ..game, score: game.score - hint_cost, hint_used: 1 }
+        q = challenge_question(game.round)
+        { ..model, game: format_game(next), last_msg: "HINT -${I64.to_str(hint_cost)} ${game_status(next)}: ${q.hint} | ${question_text(next)}" }
+    }
+}
+
+is_choice : Str -> Bool
+is_choice = |text| text == "1" or text == "2" or text == "3" or text == "4"
+
+choice_value : Str -> U64
+choice_value = |text|
+    if text == "1" {
+        1
+    } else if text == "2" {
+        2
+    } else if text == "3" {
+        3
+    } else if text == "4" {
+        4
+    } else {
+        0
+    }
+
+## A correct answer banks the round's points plus 25 per streak link
+## already held; a wrong one costs a life and breaks the streak. Either
+## way the round advances, so the four options cannot be brute-forced.
+## Finishing with a life spare and the goal reached is a WIN.
+handle_answer : Model, Str -> Model
+handle_answer = |model, text| {
+    game = parse_game(model.game)
+    choice = choice_value(text)
+    q = challenge_question(game.round)
+    if game.phase != "live" {
+        { ..model, last_msg: "ERROR: no_live_challenge start one with challenge" }
+    } else if choice == 0 {
+        { ..model, last_msg: "ERROR: invalid_answer use answer <1-4> or bare 1-4" }
+    } else if choice == q.answer {
+        gained = q.points.to_i64_wrap() + (25 * game.streak).to_i64_wrap()
+        streak = game.streak + 1
+        scored = {
+            ..game,
+            score: game.score + gained,
+            streak: streak,
+            best: if streak > game.best { streak } else { game.best },
+            correct: game.correct + 1,
+        }
+        if game.round >= challenge_rounds {
+            phase = if scored.score >= challenge_goal { "won" } else { "lost" }
+            done = { ..scored, phase: phase }
+            verdict = if phase == "won" { "WIN" } else { "LOSE short of the goal" }
+            { ..model, game: format_game(done), last_msg: "CORRECT +${I64.to_str(gained)} | ${verdict} grade=${challenge_grade(done.score)} ${game_status(done)} | next starts a new challenge, challenge off closes it" }
+        } else {
+            next = { ..scored, round: game.round + 1, hint_used: 0 }
+            { ..model, game: format_game(next), last_msg: "CORRECT +${I64.to_str(gained)} | ${game_status(next)} | ${question_text(next)}" }
+        }
+    } else {
+        revealed = "WRONG the answer was ${U64.to_str(q.answer)}) ${arg(q.options, q.answer - 1)}"
+        lives = game.lives - 1
+        hurt = { ..game, lives: lives, streak: 0 }
+        if lives == 0 {
+            done = { ..hurt, phase: "lost" }
+            { ..model, game: format_game(done), last_msg: "${revealed} | LOSE out of lives grade=${challenge_grade(done.score)} ${game_status(done)} | next starts a new challenge, challenge off closes it" }
+        } else if game.round >= challenge_rounds {
+            phase = if game.score >= challenge_goal { "won" } else { "lost" }
+            done = { ..hurt, phase: phase }
+            verdict = if phase == "won" { "WIN" } else { "LOSE short of the goal" }
+            { ..model, game: format_game(done), last_msg: "${revealed} | ${verdict} grade=${challenge_grade(done.score)} ${game_status(done)} | next starts a new challenge, challenge off closes it" }
+        } else {
+            next = { ..hurt, round: game.round + 1, hint_used: 0 }
+            { ..model, game: format_game(next), last_msg: "${revealed} | ${game_status(next)} | ${question_text(next)}" }
+        }
+    }
+}
+
+## The challenge as view lines, button row included, in every phase.
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    game = parse_game(model.game)
+    buttons = "[Challenge] [Hint] [Next] [Help]"
+    if game.phase == "idle" {
+        [
+            "Arcade challenge: ${U64.to_str(challenge_rounds)} rounds over the board rules, ${U64.to_str(challenge_lives)} lives, streak scoring, goal ${I64.to_str(challenge_goal)}. Type challenge to start.",
+            buttons,
+        ]
+    } else if game.phase == "live" {
+        q = challenge_question(game.round)
+        hint_note = if game.hint_used == 1 { "hint used this round" } else { "hint costs ${I64.to_str(hint_cost)}, once per round" }
+        List.concat(
+            List.concat(
+                [
+                    "CHALLENGE round ${U64.to_str(game.round)}/${U64.to_str(challenge_rounds)} for ${U64.to_str(q.points)} points | ${game_status(game)}",
+                    q.prompt,
+                ],
+                [
+                    "1) ${arg(q.options, 0)}",
+                    "2) ${arg(q.options, 1)}",
+                    "3) ${arg(q.options, 2)}",
+                    "4) ${arg(q.options, 3)}",
+                ],
+            ),
+            ["Answer with answer <1-4> or a bare 1-4; ${hint_note}.", buttons],
+        )
+    } else {
+        verdict = if game.phase == "won" { "WIN" } else { "LOSE" }
+        [
+            "CHALLENGE ${verdict} grade=${challenge_grade(game.score)} ${game_status(game)}",
+            "Type next for a new challenge, or challenge off to close.",
+            buttons,
+        ]
     }
 }
 
@@ -519,17 +853,21 @@ layout = |model, width, height| {
             Ui.heading(1, "Whiteboard as seen by ${who(model.me)}"),
             Ui.alert("info", model.last_msg),
             Ui.panel("Board", [Ui.list("unordered", List.map(projection(model, model.me), Ui.item_text))]),
+            Ui.panel("Challenge", [Ui.list("unordered", List.map(challenge_lines(model), Ui.item_text))]),
             Ui.status_bar_text("whiteboard", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
     ])
     Ui.render_json(Ui.doc("Whiteboard", root, [
+        Ui.action("challenge", "challenge", "Challenge"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next"),
         Ui.action("help", "help", "Help"),
     ]))
 }
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    body = List.map(projection(model, model.me), |l| "  ${l}")
+    body = List.map(List.concat(projection(model, model.me), challenge_lines(model)), |l| "  ${l}")
     Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
 }
 
@@ -581,6 +919,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "me", value: num(model.me) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "game", value: RocJson.String(model.game) },
 ]), "{}")
 
 ## Parse one logged operation, `<clock> <author> <operation>`.
@@ -624,6 +963,9 @@ restore = |raw| match RocJson.decode(raw) {
                 me: if me >= 1 and me <= 99 { me } else { 1 },
                 steps: RocJson.get_u64_or(obj, "steps", 0),
                 last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY whiteboard")),
+                ## Absent in legacy snapshots: defaults to "" (idle), and
+                ## anything malformed normalises to idle via `parse_game`.
+                game: format_game(parse_game(RocJson.get_string_or(obj, "game", ""))),
             }
         }
 }
@@ -820,4 +1162,80 @@ expect {
     m.me == 3
     and (find_el(board_of(m), "1.3")).author == 3
     and stdio_update(m, "as 0").last_msg == "ERROR: invalid_viewer use 1 to 99"
+}
+
+# A perfect challenge run wins with streak scoring, and never touches the
+# operation log, the clock or records; `next` then deals a fresh game.
+expect {
+    m = play(init(0), 1, ["challenge", "2", "answer 3", "3", "answer 2", "1", "answer 4"])
+    m.game == "won:6:1375:3:6:6:0:6"
+    and Str.contains(m.last_msg, "WIN grade=S")
+    and List.is_empty(m.ops)
+    and m.clock == 0
+    and !Str.contains(records(m), "won:6")
+    and Str.contains(view(m), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(help_text, "challenge off")
+    and play(m, 1, ["next"]).game == "live:1:0:3:0:0:0:0"
+    and play(m, 1, ["challenge off"]).game == ""
+}
+
+# Three wrong answers spend the three lives (DANGER at one), and finishing
+# under the goal loses too, even with a life to spare.
+expect {
+    hurt = play(init(0), 1, ["challenge", "1", "1"])
+    lost = play(hurt, 1, ["1"])
+    short = play(init(0), 1, ["challenge", "hint", "answer 2", "3", "3", "2", "2", "1"])
+    Str.contains(hurt.last_msg, "DANGER")
+    and lost.game == "lost:3:0:0:0:0:0:0"
+    and Str.contains(lost.last_msg, "LOSE out of lives grade=D")
+    and play(lost, 1, ["next"]).game == "live:1:0:3:0:0:0:0"
+    and short.game == "lost:6:675:1:0:4:0:4"
+    and Str.contains(short.last_msg, "LOSE short of the goal")
+}
+
+# A hint costs 25 once per round, then the next round may hint again.
+expect {
+    hinted = play(init(0), 1, ["challenge", "hint"])
+    again = play(hinted, 1, ["hint"])
+    answered = play(again, 1, ["answer 2", "hint"])
+    hinted.game == "live:1:-25:3:0:0:1:0"
+    and Str.starts_with(hinted.last_msg, "HINT -25")
+    and Str.starts_with(again.last_msg, "ERROR: hint_already_used_this_round")
+    and again.game == hinted.game
+    and answered.game == "live:2:50:3:1:1:1:1"
+}
+
+# Challenge commands are local only: gated when idle or live, refused by
+# ingest, and the board and its log are exactly as they were.
+expect {
+    board = play(init(0), 1, ["note 0 0 yellow a"])
+    live = play(board, 1, ["challenge", "answer 2"])
+    Str.starts_with(play(init(0), 1, ["answer 2"]).last_msg, "ERROR: no_live_challenge")
+    and Str.starts_with(play(init(0), 1, ["hint"]).last_msg, "ERROR: no_live_challenge")
+    and Str.starts_with(play(init(0), 1, ["next"]).last_msg, "ERROR: next_only_when_finished")
+    and Str.starts_with(play(live, 1, ["next"]).last_msg, "ERROR: next_only_when_finished")
+    and Str.starts_with(play(init(0), 1, ["2"]).last_msg, "ERROR: unknown_command")
+    and Str.starts_with(play(live, 1, ["answer 9"]).last_msg, "ERROR: invalid_answer")
+    and play(live, 1, ["challenge"]).game == live.game
+    and Str.starts_with(update(board, 1, "ingest 3 2 challenge").last_msg, "ERROR: invalid_ingest")
+    and live.ops == board.ops
+    and live.clock == board.clock
+    and live.elements == board.elements
+}
+
+# Snapshots carry the game mid-round; legacy snapshots without one, and
+# malformed game strings, restore idle with the board intact.
+expect {
+    m = play(init(0), 1, ["note 0 0 yellow a", "challenge", "hint", "answer 2"])
+    back = restore(snapshot(m))
+    legacy = restore("{\"v\":\"WHITEBOARD1\",\"ops\":[\"1 1 note 0 0 yellow a\"]}")
+    m.game == "live:2:75:3:1:1:0:1"
+    and back.game == m.game
+    and same_board(back, m)
+    and Str.contains(snapshot(m), "\"game\":\"live:2:75:3:1:1:0:1\"")
+    and !Str.contains(records(m), "live:2")
+    and legacy.game == ""
+    and List.len(legacy.elements) == 1
+    and restore("{\"v\":\"WHITEBOARD1\",\"ops\":[],\"game\":\"bogus\"}").game == ""
+    and restore("{\"v\":\"WHITEBOARD1\",\"ops\":[],\"game\":\"live:3:225:2:2:2:1:2\"}").game == "live:3:225:2:2:2:1:2"
 }

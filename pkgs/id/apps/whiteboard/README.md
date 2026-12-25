@@ -20,6 +20,12 @@ A replica takes another's operations with `ingest <clock> <author> <operation>`,
 
 Records carry the whole log, so a peer can ingest it. A restore replays the log from the snapshot, drops malformed and repeated entries, and keeps at most 500 operations.
 
+## Arcade challenge
+
+`challenge` starts a local six-round multiple-choice quiz over the board rules — dots per participant, lock ownership, the delete cascade, Lamport ingest dedupe and ordering, cursors staying out of the log, and the colour/coordinate/size limits — worth 100, 125, 150, 175, 200 and 250 points as the rounds escalate. Answer with `answer <1-4>` or a bare `1`–`4` while a round is live. A correct answer also banks 25 points per streak link already held; a wrong answer costs one of three lives (the view warns `DANGER` at one life) and breaks the streak, and either way the round advances. `hint` costs 25 points, once per round. Finishing all six rounds with a life spare and at least the 700-point goal is a WIN, graded S/A/B/C by score; running out of lives or finishing under the goal is a LOSE (grade D). `next` deals a fresh challenge only once the current one is finished, and `challenge off` closes it at any time.
+
+The challenge is local state only, like a cursor: it never enters the operation log, records or ingest, and answering never ticks the clock or touches the board. It rides in snapshots as one `game` string (`""` when idle); a legacy snapshot without that field restores with no challenge running.
+
 ## Commands
 
 | Command                                  | Effect                                      |
@@ -34,6 +40,10 @@ Records carry the whole log, so a peer can ingest it. A restore replays the log 
 | `vote <id>`                              | Put a dot on an element, or take it back    |
 | `cursor <x> <y>`                         | Share where you are pointing                |
 | `ingest <clock> <author> <operation>`    | Take an operation from another replica      |
+| `challenge` / `challenge off`            | Start or close the arcade quiz              |
+| `answer <1-4>` (or bare `1`–`4`)         | Answer the live challenge round             |
+| `hint`                                   | Reveal a hint, -25 points, once per round   |
+| `next`                                   | New challenge, only once one is finished    |
 | `as <1-99>`                              | Choose the participant (stdio only)         |
 | `help`, `quit`                           | Show the commands, or end the session       |
 
@@ -55,4 +65,4 @@ bash apps/whiteboard/stdio/build.sh
 - **Manifest:** `pkgs/id/apps/whiteboard/app.toml` (`id = "whiteboard"`, `version = "0.1.0"`, `route = "/whiteboard"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/whiteboard-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (13 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (18 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)

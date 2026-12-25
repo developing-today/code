@@ -42,7 +42,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| Str.concat(Panel.with_help(panel(model), "Try example, or challenge for the quiz"), Str.concat("\n", controls_deck))
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -62,7 +62,8 @@ Hunk : {
 }
 
 ## `diff` is the pasted text, one entry per line. `mode` is summary, hunk or
-## side, and `focus` the hunk shown, counted from 1.
+## side, and `focus` the hunk shown, counted from 1. `game` is "" when the
+## challenge quiz is idle, else its encoded state (see the challenge section).
 Model : {
     diff : List(Str),
     files : List(Str),
@@ -75,11 +76,12 @@ Model : {
     pinned : Bool,
     message : Str,
     ok : Bool,
+    game : Str,
 }
 
 title = "Diff & Patch Hunk Viewer"
 app_id = "diff-patch-view"
-help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example."
+help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example. Enter challenge for a 6-round diff-maths quiz: answer <n> (or just <n>), hint (-25, once per round), next after a WIN/LOSE, challenge off to quit."
 
 ## Bounds: lines per diff, bytes per pasted line, lines shown in one view.
 max_lines : U64
@@ -95,7 +97,7 @@ max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
 
 init : U64 -> Model
-init = |_seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
+init = |_seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True, game: "" }
 
 ## One file, two hunks, five lines added and three removed, worked by hand.
 example_diff : List(Str)
@@ -150,9 +152,27 @@ apply = |model, words| {
     } else if verb == "clear" and count == 1 {
         init(0)
     } else if verb == "pin" and count == 1 {
-        { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+        { ..model, pinned: Bool.True, rev: model.rev + 1, ok: if model.game == "" { Bool.True } else { game_ok(game_of(model)) }, message: pin_message(model, Bool.True) }
     } else if verb == "unpin" and count == 1 {
-        { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
+        { ..model, pinned: Bool.False, rev: model.rev + 1, ok: if model.game == "" { Bool.True } else { game_ok(game_of(model)) }, message: pin_message(model, Bool.False) }
+    } else if verb == "challenge" and count == 1 {
+        start_challenge(model, 1)
+    } else if verb == "challenge" and count == 2 and Commands.arg(words, 1) == "off" {
+        { ..model, game: "", ok: Bool.True, message: "Challenge off. Enter challenge to play again, or stats, hunk <n>, next and prev for the diff." }
+    } else if verb == "challenge" {
+        fail(model, "Enter challenge to start the quiz, or challenge off to quit it.")
+    } else if verb == "answer" and count == 2 {
+        answer_cmd(model, Commands.arg(words, 1))
+    } else if verb == "answer" {
+        fail(model, "Enter answer <n> with a whole number, like answer 3.")
+    } else if verb == "hint" and count == 1 {
+        hint_cmd(model)
+    } else if verb == "hint" {
+        fail(model, "Enter hint on its own. It costs 25 points, once per round.")
+    } else if verb == "next" and count == 1 and game_finished(model) {
+        start_challenge(model, if game_of(model).state == "win" { game_of(model).level + 1 } else { game_of(model).level })
+    } else if count == 1 and game_live(model) and is_digits(verb) {
+        answer_cmd(model, verb)
     } else if List.is_empty(model.hunks) {
         fail(model, "Paste a diff first: enter paste, the diff lines, then end. Or try example.")
     } else if (verb == "stats" or verb == "summary") and count == 1 {
@@ -198,6 +218,277 @@ nav_message = |model| {
     } else {
         "Enter next, prev, side ${model.focus.to_str()} or stats."
     }
+}
+
+# --- Challenge -----------------------------------------------------------------
+#
+# Arcade quiz over diff maths: 6 rounds of built-in example-style hunks,
+# escalating from counting + lines to new-file line numbers and totals.
+# 3 lives (a wrong answer costs one and retries the same round), streak
+# scoring (100 + 25 per streak step), a hint for -25 once per round.
+# `next` only starts a harder set (after a WIN) or a retry (after a LOSE)
+# once the challenge is finished; mid-round it still means next hunk, and
+# bare numbers only count as answers while a round is live.
+#
+# State lives in the single `game` Str: "" is idle, otherwise
+# "c1:<level>:<round>:<score>:<lives>:<streak>:<hinted 0/1>:<state>:<event>"
+# where state is live, win or lose and event is the last thing that happened
+# (start, correct, wrong, hint, hintagain, bad, win, lose). The event makes
+# the message and ok flag a pure function of the encoded state, so a snapshot
+# taken mid-challenge restores byte-for-byte.
+
+## The default-controls deck, shown under the panel and on the quiz board.
+controls_deck = "[Challenge] [Hint] [Next] [Help]"
+
+GameState : {
+    level : U64,
+    round : U64,
+    score : U64,
+    lives : U64,
+    streak : U64,
+    hinted : Bool,
+    state : Str,
+    event : Str,
+}
+
+idle_game : GameState
+idle_game = { level: 0, round: 0, score: 0, lives: 3, streak: 0, hinted: Bool.False, state: "idle", event: "none" }
+
+encode_game : GameState -> Str
+encode_game = |g| {
+    hinted = if g.hinted { "1" } else { "0" }
+    "c1:${g.level.to_str()}:${g.round.to_str()}:${g.score.to_str()}:${g.lives.to_str()}:${g.streak.to_str()}:${hinted}:${g.state}:${g.event}"
+}
+
+parse_game : Str -> Try(GameState, [Bad])
+parse_game = |text| {
+    parts = Str.split_on(text, ":")
+    level = number(Str.to_utf8(Commands.arg(parts, 1)))
+    round = number(Str.to_utf8(Commands.arg(parts, 2)))
+    score = number(Str.to_utf8(Commands.arg(parts, 3)))
+    lives = number(Str.to_utf8(Commands.arg(parts, 4)))
+    streak = number(Str.to_utf8(Commands.arg(parts, 5)))
+    hinted = number(Str.to_utf8(Commands.arg(parts, 6)))
+    state = Commands.arg(parts, 7)
+    event = Commands.arg(parts, 8)
+    ok = List.len(parts) == 9
+        and Commands.arg(parts, 0) == "c1"
+        and level >= 1 and level <= 1000000
+        and round >= 1 and round <= 6
+        and score <= 100000
+        and lives <= 3
+        and streak <= 6
+        and hinted <= 1
+        and (state == "live" or state == "win" or state == "lose")
+        and List.any(["start", "correct", "wrong", "hint", "hintagain", "bad", "win", "lose"], |e| e == event)
+        and (state != "live" or lives >= 1)
+        and (state != "lose" or lives == 0)
+    if ok {
+        Ok({ level: level, round: round, score: score, lives: lives, streak: streak, hinted: hinted == 1, state: state, event: event })
+    } else {
+        Err(Bad)
+    }
+}
+
+## A snapshot's game field is valid when idle ("", which legacy snapshots
+## without the field also restore to) or a well-formed encoding.
+valid_game : Str -> Bool
+valid_game = |text| text == "" or (match parse_game(text) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+})
+
+game_of : Model -> GameState
+game_of = |model| match parse_game(model.game) {
+    Ok(g) => g
+    Err(_) => idle_game
+}
+
+game_live : Model -> Bool
+game_live = |model| game_of(model).state == "live"
+
+game_finished : Model -> Bool
+game_finished = |model| game_of(model).state == "win" or game_of(model).state == "lose"
+
+is_digits : Str -> Bool
+is_digits = |text| {
+    bytes = Str.to_utf8(text)
+    !(List.is_empty(bytes)) and List.all(bytes, |b| b >= 48 and b <= 57)
+}
+
+## One quiz round: the hunk to show, its question, answer and hint. Higher
+## levels shift every start line up and grow the counts, so the set reached
+## by `next` after a WIN is a harder one, not a repeat.
+quiz_round : U64, U64 -> { board : List(Str), question : Str, answer : U64, hint : Str }
+quiz_round = |level, round| {
+    up = (level - 1) * 20
+    if round == 1 {
+        adds = level + 1
+        {
+            board: List.join([["@@ -${(1 + up).to_str()},3 +${(1 + up).to_str()},${(2 + adds).to_str()} @@", " hello", "-world"], List.repeat("+added", adds), [" bye"]]),
+            question: "How many lines does this hunk add (lines starting with +)?",
+            answer: adds,
+            hint: "Count only the body lines starting with +; context lines and the - line do not count.",
+        }
+    } else if round == 2 {
+        dels = level + 1
+        adds = dels + 1
+        {
+            board: List.join([["@@ -${(10 + up).to_str()},${(2 + dels).to_str()} +${(11 + up).to_str()},${(2 + adds).to_str()} @@ footer", " one"], List.repeat("-old", dels), List.repeat("+new", adds), [" four"]]),
+            question: "How many lines does this hunk remove (lines starting with -)?",
+            answer: dels,
+            hint: "Count only the body lines starting with -; the + lines are what replaces them.",
+        }
+    } else if round == 3 {
+        old_start = 20 + up
+        new_start = old_start + 2 + level
+        {
+            board: ["@@ -${old_start.to_str()},4 +${new_start.to_str()},6 @@", " head", "-a", "-b", "+x", "+y", "+z", "+w", " tail"],
+            question: "What is the new-file start line of this hunk (the number after the + in its header)?",
+            answer: new_start,
+            hint: "In @@ -a,b +c,d @@, c is where the hunk starts in the new file and d is how many new lines it holds.",
+        }
+    } else if round == 4 {
+        delta = level + 2
+        {
+            board: List.join([["@@ -${(30 + up).to_str()},5 +${(34 + up).to_str()},${(5 + delta).to_str()} @@", " a", " b", "-c", "-d"], List.repeat("+new", 2 + delta), [" e"]]),
+            question: "By how many lines does this hunk grow the file (new length minus old length)?",
+            answer: delta,
+            hint: "Subtract the old length in the header from the new length; context lines cancel out.",
+        }
+    } else if round == 5 {
+        new_start = 43 + up
+        {
+            board: ["@@ -${(40 + up).to_str()},4 +${new_start.to_str()},6 @@", " head", "-a", "-b", "+x", "+y", "+z", "+w", " tail"],
+            question: "What line number is the last context line ( tail) in the new file?",
+            answer: new_start + 5,
+            hint: "Start at the new-file start line and count only context and + lines; - lines have no new-file number.",
+        }
+    } else {
+        dels = level + 2
+        adds = level + 3
+        {
+            board: List.join([["@@ -${(50 + up).to_str()},${(2 + dels).to_str()} +${(55 + up).to_str()},${(2 + adds).to_str()} @@", " head"], List.repeat("-old", dels), List.repeat("+new", adds), [" tail"]]),
+            question: "How many lines change in total in this hunk (added plus removed)?",
+            answer: adds + dels,
+            hint: "Add the + count and the - count together; the two context lines do not change.",
+        }
+    }
+}
+
+quiz_grade : U64 -> Str
+quiz_grade = |score|
+    if score >= 900 { "S" }
+    else if score >= 750 { "A" }
+    else if score >= 600 { "B" }
+    else if score >= 400 { "C" }
+    else { "D" }
+
+## Points the last correct answer earned, recovered from the streak.
+quiz_points : GameState -> U64
+quiz_points = |g| if g.streak == 0 { 100 } else { 100 + 25 * (g.streak - 1) }
+
+danger_suffix : GameState -> Str
+danger_suffix = |g| if g.state == "live" and g.lives == 1 { " DANGER: last life - one more wrong answer ends the run!" } else { "" }
+
+game_ok : GameState -> Bool
+game_ok = |g| g.event != "wrong" and g.event != "hintagain" and g.event != "bad"
+
+game_message : GameState -> Str
+game_message = |g| {
+    q = quiz_round(g.level, g.round)
+    prompt = "Round ${g.round.to_str()} of 6: ${q.question} Answer with answer <n> or just <n>; hint costs 25.${danger_suffix(g)}"
+    if g.state == "win" {
+        "WIN! +${quiz_points(g).to_str()} points. Challenge level ${g.level.to_str()} cleared - final score ${g.score.to_str()}, grade ${quiz_grade(g.score)}, streak ${g.streak.to_str()}, lives left ${g.lives.to_str()}. Enter next for a harder set (level ${(g.level + 1).to_str()}) or challenge off."
+    } else if g.state == "lose" {
+        "LOSE! Out of lives on round ${g.round.to_str()} of 6 - final score ${g.score.to_str()}, grade ${quiz_grade(g.score)}. Enter next to retry level ${g.level.to_str()} or challenge off."
+    } else if g.event == "correct" {
+        "Correct! +${quiz_points(g).to_str()} points. Score ${g.score.to_str()}, streak ${g.streak.to_str()}, lives ${g.lives.to_str()}. ${prompt}"
+    } else if g.event == "wrong" {
+        "Wrong - that costs a life. Score ${g.score.to_str()}, streak reset, lives ${g.lives.to_str()}. ${prompt}"
+    } else if g.event == "hint" {
+        "Hint (-25): ${q.hint} Score ${g.score.to_str()}, lives ${g.lives.to_str()}. ${prompt}"
+    } else if g.event == "hintagain" {
+        "Hint already used this round, so no charge. Score ${g.score.to_str()}. ${prompt}"
+    } else if g.event == "bad" {
+        "Answer with a whole number, like answer 3. No life lost. ${prompt}"
+    } else {
+        "Challenge level ${g.level.to_str()} started. Goal: clear all 6 rounds; 600+ earns grade B or better. Lives ${g.lives.to_str()}, score 0. ${prompt}"
+    }
+}
+
+pin_message : Model, Bool -> Str
+pin_message = |model, pinned|
+    if model.game == "" {
+        if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { "Workspace unpinned (persistence_hint: auto_saved)." }
+    } else if pinned {
+        "${game_message(game_of(model))} Workspace pinned (persistence_hint: pinned_permanent)."
+    } else {
+        "${game_message(game_of(model))} Workspace unpinned (persistence_hint: auto_saved)."
+    }
+
+with_game : Model, GameState -> Model
+with_game = |model, g| { ..model, game: encode_game(g), pasting: Bool.False, pending: [], ok: game_ok(g), message: game_message(g) }
+
+start_challenge : Model, U64 -> Model
+start_challenge = |model, level| with_game(model, { level: level, round: 1, score: 0, lives: 3, streak: 0, hinted: Bool.False, state: "live", event: "start" })
+
+answer_cmd : Model, Str -> Model
+answer_cmd = |model, text| {
+    g = game_of(model)
+    if g.state != "live" {
+        fail(model, "No live challenge round. Enter challenge to start the quiz, or next after a WIN/LOSE.")
+    } else if !(is_digits(text)) or number(Str.to_utf8(text)) == bad {
+        with_game(model, { ..g, event: "bad" })
+    } else if number(Str.to_utf8(text)) == quiz_round(g.level, g.round).answer {
+        scored = { ..g, score: g.score + 100 + 25 * g.streak, streak: g.streak + 1 }
+        if g.round >= 6 {
+            with_game(model, { ..scored, state: "win", event: "win" })
+        } else {
+            with_game(model, { ..scored, round: g.round + 1, hinted: Bool.False, event: "correct" })
+        }
+    } else if g.lives <= 1 {
+        with_game(model, { ..g, lives: 0, streak: 0, state: "lose", event: "lose" })
+    } else {
+        with_game(model, { ..g, lives: g.lives - 1, streak: 0, event: "wrong" })
+    }
+}
+
+hint_cmd : Model -> Model
+hint_cmd = |model| {
+    g = game_of(model)
+    if g.state != "live" {
+        fail(model, "No live challenge round. Enter challenge to start the quiz, then hint costs 25 points once per round.")
+    } else if g.hinted {
+        with_game(model, { ..g, event: "hintagain" })
+    } else {
+        with_game(model, { ..g, score: if g.score >= 25 { g.score - 25 } else { 0 }, hinted: Bool.True, event: "hint" })
+    }
+}
+
+quiz_lines : Model -> List(Str)
+quiz_lines = |model| {
+    g = game_of(model)
+    q = quiz_round(g.level, g.round)
+    banner = if g.state == "win" {
+        ["WIN! Final score ${g.score.to_str()}, grade ${quiz_grade(g.score)} - enter next for the harder level ${(g.level + 1).to_str()} set, or challenge off."]
+    } else if g.state == "lose" {
+        ["LOSE! Final score ${g.score.to_str()}, grade ${quiz_grade(g.score)} - enter next to retry level ${g.level.to_str()}, or challenge off."]
+    } else {
+        []
+    }
+    List.join([
+        [
+            "Challenge level ${g.level.to_str()} - round ${g.round.to_str()} of 6 - score ${g.score.to_str()} - lives ${g.lives.to_str()} - streak ${g.streak.to_str()}",
+            "Goal: clear all 6 rounds; 600+ earns grade B or better. A wrong answer costs a life; hint costs 25, once per round.",
+        ],
+        if g.state == "live" and g.lives == 1 { ["DANGER: last life - one more wrong answer ends the run!"] } else { [] },
+        q.board,
+        ["Q: ${q.question}"],
+        if g.state == "live" and g.hinted { ["Hint: ${q.hint}"] } else { [] },
+        banner,
+        [controls_deck],
+    ])
 }
 
 # --- Pasting -------------------------------------------------------------------
@@ -489,7 +780,9 @@ capped = |rows| {
 
 lines : Model -> List(Str)
 lines = |model| {
-    if List.is_empty(model.hunks) {
+    if model.game != "" {
+        capped(quiz_lines(model))
+    } else if List.is_empty(model.hunks) {
         []
     } else if model.mode == "summary" {
         capped(summary(model))
@@ -561,7 +854,7 @@ persistence_hint : Model -> Str
 persistence_hint = |model|
     if model.pinned {
         "pinned_permanent"
-    } else if model.rev > 0 or !List.is_empty(model.hunks) {
+    } else if model.rev > 0 or !List.is_empty(model.hunks) or model.game != "" {
         "auto_saved"
     } else {
         "ephemeral"
@@ -582,12 +875,13 @@ workspace_snapshot_json = |model| jobj([
     "\"pinned\":${jbool(model.pinned)}",
     "\"mode\":${jq(model.mode)}",
     "\"focus\":${U64.to_str(model.focus)}",
+    "\"game\":${jq(model.game)}",
     "\"diff\":${jarr(List.map(model.diff, jq))}",
 ])
 
 snapshot : Model -> Str
 snapshot = |m| {
-    if List.is_empty(m.hunks) and !m.pinned and m.rev == 0 {
+    if List.is_empty(m.hunks) and !m.pinned and m.rev == 0 and m.game == "" {
         ""
     } else {
         workspace_snapshot_json(m)
@@ -670,36 +964,69 @@ decode_diff_lines = |arr|
         })
     }
 
-restore_workspace_json : RocJson -> Model
-restore_workspace_json = |root|
-    match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "mode"), j_u64(root, "focus"), j_arr(root, "diff")) {
-        (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(mode), Ok(focus), Ok(diff_arr)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id =>
-            match decode_diff_lines(diff_arr) {
-                Err(_) => init(0)
-                Ok(diff_lines) =>
-                    if List.is_empty(diff_lines) {
-                        if mode == "summary" and focus == 0 {
-                            { ..init(0), rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { help } }
-                        } else {
-                            init(0)
-                        }
-                    } else {
-                        loaded = load(init(0), diff_lines)
-                        pinned_msg = if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { loaded.message }
-                        if !(loaded.ok) or List.is_empty(loaded.hunks) {
-                            init(0)
-                        } else if mode == "summary" and focus == 0 {
-                            { ..loaded, rev, pinned, message: pinned_msg }
-                        } else if (mode == "hunk" or mode == "side") and focus >= 1 and focus <= List.len(loaded.hunks) {
-                            sh = shown(loaded, mode, focus)
-                            { ..sh, rev, pinned, message: if pinned { pinned_msg } else { sh.message } }
-                        } else {
-                            init(0)
-                        }
-                    }
-            }
-        _ => init(0)
+## The optional game field: absent in legacy snapshots, where it defaults
+## to "" (idle); present but not a string is a corrupt snapshot.
+j_opt_str : RocJson, Str -> Try(Str, [Bad])
+j_opt_str = |j, k| match RocJson.get(j, k) {
+    Err(_) => Ok("")
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => Ok(s)
+        Err(_) => Err(Bad)
     }
+}
+
+## Put a restored challenge back on a model, regenerating its message and
+## ok flag from the encoded state. Idle ("") leaves the model untouched, so
+## legacy snapshots restore exactly as before.
+apply_game : Model, Str -> Model
+apply_game = |model, game_str| {
+    if game_str == "" {
+        model
+    } else {
+        m = { ..model, game: game_str }
+        { ..m, ok: game_ok(game_of(m)), message: if m.pinned { pin_message(m, Bool.True) } else { game_message(game_of(m)) } }
+    }
+}
+
+restore_workspace_json : RocJson -> Model
+restore_workspace_json = |root| {
+    game_str = match j_opt_str(root, "game") {
+        Ok(s) => s
+        Err(_) => "corrupt"
+    }
+    if !(valid_game(game_str)) {
+        init(0)
+    } else {
+        match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "mode"), j_u64(root, "focus"), j_arr(root, "diff")) {
+            (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(mode), Ok(focus), Ok(diff_arr)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id =>
+                match decode_diff_lines(diff_arr) {
+                    Err(_) => init(0)
+                    Ok(diff_lines) =>
+                        if List.is_empty(diff_lines) {
+                            if mode == "summary" and focus == 0 {
+                                apply_game({ ..init(0), rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { help } }, game_str)
+                            } else {
+                                init(0)
+                            }
+                        } else {
+                            loaded = load(init(0), diff_lines)
+                            pinned_msg = if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { loaded.message }
+                            if !(loaded.ok) or List.is_empty(loaded.hunks) {
+                                init(0)
+                            } else if mode == "summary" and focus == 0 {
+                                apply_game({ ..loaded, rev, pinned, message: pinned_msg }, game_str)
+                            } else if (mode == "hunk" or mode == "side") and focus >= 1 and focus <= List.len(loaded.hunks) {
+                                sh = shown(loaded, mode, focus)
+                                apply_game({ ..sh, rev, pinned, message: if pinned { pinned_msg } else { sh.message } }, game_str)
+                            } else {
+                                init(0)
+                            }
+                        }
+                }
+            _ => init(0)
+        }
+    }
+}
 
 restore_legacy_dpv1 : Str -> Model
 restore_legacy_dpv1 = |text| {
@@ -1100,6 +1427,84 @@ expect {
     nul_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([0], Str.to_utf8("b"))))
     esc_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([27], Str.to_utf8("b"))))
     restore(nul_dpv1) == init(0) and restore(esc_dpv1) == init(0)
+}
+
+# Challenge quiz: a full win at level 1 (answers 2, 2, 23, 3, 48, 7),
+# mixing answer <n> with bare numbers, then next into the harder level 2.
+expect {
+    won = run(init(0), ["challenge", "answer 2", "2", "answer 23", "3", "answer 48", "7"])
+    won.ok
+    and won.game == "c1:1:6:975:3:6:0:win:win"
+    and Str.contains(won.message, "WIN!")
+    and Str.contains(won.message, "final score 975, grade S")
+    and List.any(lines(won), |l| Str.contains(l, "WIN!"))
+    and List.any(lines(won), |l| l == "[Challenge] [Hint] [Next] [Help]")
+    and run(won, ["next"]).game == "c1:2:1:0:3:0:0:live:start"
+    and run(won, ["next", "answer 3"]).game == "c1:2:2:100:3:1:0:live:correct"
+}
+expect {
+    started = run(init(0), ["challenge"])
+    started.game == "c1:1:1:0:3:0:0:live:start"
+    and Str.contains(started.message, "Goal: clear all 6 rounds")
+    and List.any(lines(started), |l| Str.contains(l, "Goal: clear all 6 rounds"))
+    and List.any(lines(started), |l| l == "@@ -1,3 +1,4 @@")
+    and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(help, "challenge")
+}
+
+# A full lose: three wrong answers spend all 3 lives, with a DANGER warning
+# on the last life, and next retries the same level.
+expect {
+    hurt = run(init(0), ["challenge", "answer 99", "98"])
+    lost = run(hurt, ["answer 97"])
+    hurt.game == "c1:1:1:0:1:0:0:live:wrong"
+    and !(hurt.ok)
+    and Str.contains(hurt.message, "DANGER: last life")
+    and List.any(lines(hurt), |l| Str.starts_with(l, "DANGER:"))
+    and lost.game == "c1:1:1:0:0:0:0:lose:lose"
+    and Str.contains(lost.message, "LOSE!")
+    and Str.contains(lost.message, "final score 0, grade D")
+    and List.any(lines(lost), |l| Str.contains(l, "LOSE!"))
+    and run(lost, ["next"]).game == "c1:1:1:0:3:0:0:live:start"
+}
+
+# Hint costs 25 once per round; a second hint in the same round is free.
+expect {
+    hinted = run(init(0), ["challenge", "answer 2", "hint"])
+    again = run(hinted, ["hint"])
+    hinted.game == "c1:1:2:75:3:1:1:live:hint"
+    and Str.contains(hinted.message, "Hint (-25):")
+    and List.any(lines(hinted), |l| Str.starts_with(l, "Hint:"))
+    and again.game == "c1:1:2:75:3:1:1:live:hintagain"
+    and !(again.ok)
+    and run(again, ["answer 2"]).game == "c1:1:3:200:3:2:0:live:correct"
+}
+
+# Mid-challenge snapshots round-trip exactly; legacy snapshots without the
+# game field (and legacy dpv1) restore idle, exactly as before.
+expect {
+    mid = run(init(0), ["challenge", "answer 2", "hint"])
+    Str.contains(snapshot(mid), "\"game\":\"c1:1:2:75:3:1:1:live:hint\"")
+    and restore(snapshot(mid)) == mid
+    and restore(snapshot(run(init(0), ["challenge", "answer 99"]))) == run(init(0), ["challenge", "answer 99"])
+    and restore(snapshot(run(example(init(0)), ["challenge", "answer 2"]))) == run(example(init(0)), ["challenge", "answer 2"])
+}
+expect {
+    legacy = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"diff --git a/greet.txt b/greet.txt\",\"--- a/greet.txt\",\"+++ b/greet.txt\",\"@@ -1,3 +1,4 @@\",\" hello\",\"-world\",\"+there\",\"+friend\",\" bye\",\"@@ -10,4 +11,5 @@ footer\",\" one\",\"-two\",\"-three\",\"+2\",\"+3\",\"+4\",\" four\"]}")
+    legacy == example(init(0)) and legacy.game == ""
+    and restore("dpv1 side 1 @@ -1 +1 @@\\n-a\\n+b").game == ""
+    and Str.contains(snapshot(example(init(0))), "\"game\":\"\"")
+}
+
+# next still means next hunk mid-round, bare numbers only answer while a
+# round is live, and challenge off returns to the idle diff view.
+expect {
+    mid = run(example(init(0)), ["challenge", "next"])
+    mid.focus == 1 and mid.mode == "hunk" and mid.game == "c1:1:1:0:3:0:0:live:start"
+    and !(run(example(init(0)), ["2"]).ok) and run(example(init(0)), ["2"]).game == ""
+    and !(run(init(0), ["answer 2"]).ok) and !(run(init(0), ["hint"]).ok)
+    and run(mid, ["challenge off"]).game == ""
+    and lines(run(mid, ["challenge off"])) == lines(run(example(init(0)), ["next"]))
 }
 
 jq : Str -> Str

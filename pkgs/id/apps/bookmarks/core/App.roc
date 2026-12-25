@@ -32,6 +32,11 @@ import lib.RocJson
 ## - `export`: a Netscape bookmark file
 ## - `import`: then paste a bookmark file; `end` or `</DL>` finishes,
 ##   `cancel` stops
+## - `challenge`: a 6-round arcade quiz on the URL/bookmark rules above
+##   (3 lives, streak scoring, a goal score); `answer <1-4 or text>` or a
+##   bare `1`-`4` while it is live, `hint` (-25, once per round), `next`
+##   after it finishes (harder after a win, retry after a loss), and
+##   `challenge off` to leave it
 
 Bookmark : {
     id : U64,
@@ -52,6 +57,9 @@ Model : {
     buffer : List(Str),
     steps : U64,
     last_msg : Str,
+    ## Arcade challenge state, encoded in one string (see `encode_game`);
+    ## "" is idle, which is also what a legacy snapshot restores to.
+    game : Str,
 }
 
 max_marks : U64
@@ -103,12 +111,12 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { marks: [], next_id: 1, selected: 0, clipping: 0, importing: Bool.False, buffer: [], steps: 0, last_msg: "READY bookmarks" }
+init = |_seed| { marks: [], next_id: 1, selected: 0, clipping: 0, importing: Bool.False, buffer: [], steps: 0, last_msg: "READY bookmarks", game: "" }
 
 ## ---- update ----------------------------------------------------------------
 
 help_text : Str
-help_text = "Commands: add <url> [title] | title <n> <text> | note <n> <text> | tag <n> <tag...> | untag <n> <tag...> | clip <n> | open <n> | unread <n> | list [unread] | tags | tagged <tag> | find <text> | remove <n> | export | import | graph [export] | reset | clear | help"
+help_text = "Commands: add <url> [title] | title <n> <text> | note <n> <text> | tag <n> <tag...> | untag <n> <tag...> | clip <n> | open <n> | unread <n> | list [unread] | tags | tagged <tag> | find <text> | remove <n> | export | import | graph [export] | challenge [off] | answer <1-4 or text> (or bare 1-4 in a challenge) | hint (-25, once per round) | next (after a challenge finishes) | reset | clear | help"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -120,27 +128,35 @@ update = |model, _pid, raw_ev| {
     } else {
         cmd = Line.parse_line(line)
         arg = word(line, 1)
-        match cmd.command {
-            "" => model
-            "add" => add(model, arg, rest_after(line, 2))
-            "title" => set_title(model, arg, rest_after(line, 2))
-            "note" => set_note(model, arg, rest_after(line, 2))
-            "tag" => retag(model, arg, words_after(line, 2), Bool.True)
-            "untag" => retag(model, arg, words_after(line, 2), Bool.False)
-            "clip" => start_clip(model, arg)
-            "open" => open(model, arg)
-            "unread" => set_read(model, arg, Bool.False)
-            "list" => list(model, lower(arg))
-            "tagged" => tagged(model, lower(arg))
-            "tags" => say(model, tags_text(model.marks))
-            "find" => find(model, rest_after(line, 1))
-            "remove" => remove(model, arg)
-            "export" => export(model)
-            "graph" => export_graph(model, lower(arg))
-            "import" => mode(model, 0, Bool.True, [], "IMPORT paste a bookmark file; end or </DL> finishes, cancel stops")
-            "help" | "usage" => say(model, help_text)
-            "reset" | "clear" => init(0)
-            _ => say(model, "ERROR unknown command ${cmd.command}")
+        if game_live(model.game) and List.contains(["1", "2", "3", "4"], line) {
+            answer_game(model, line)
+        } else {
+            match cmd.command {
+                "" => model
+                "add" => add(model, arg, rest_after(line, 2))
+                "title" => set_title(model, arg, rest_after(line, 2))
+                "note" => set_note(model, arg, rest_after(line, 2))
+                "tag" => retag(model, arg, words_after(line, 2), Bool.True)
+                "untag" => retag(model, arg, words_after(line, 2), Bool.False)
+                "clip" => start_clip(model, arg)
+                "open" => open(model, arg)
+                "unread" => set_read(model, arg, Bool.False)
+                "list" => list(model, lower(arg))
+                "tagged" => tagged(model, lower(arg))
+                "tags" => say(model, tags_text(model.marks))
+                "find" => find(model, rest_after(line, 1))
+                "remove" => remove(model, arg)
+                "export" => export(model)
+                "graph" => export_graph(model, lower(arg))
+                "import" => mode(model, 0, Bool.True, [], "IMPORT paste a bookmark file; end or </DL> finishes, cancel stops")
+                "challenge" => challenge_cmd(model, lower(arg))
+                "answer" => answer_game(model, rest_after(line, 1))
+                "hint" => hint_game(model)
+                "next" => next_game(model)
+                "help" | "usage" => say(model, help_text)
+                "reset" | "clear" => init(0)
+                _ => say(model, "ERROR unknown command ${cmd.command}")
+            }
         }
     }
 }
@@ -155,6 +171,7 @@ say = |model, msg| {
     buffer: model.buffer,
     steps: model.steps + 1,
     last_msg: msg,
+    game: model.game,
 }
 
 ## Change the clipping or importing mode and its buffer.
@@ -168,6 +185,7 @@ mode = |model, clipping, importing, buffer, msg| {
     buffer,
     steps: model.steps + 1,
     last_msg: msg,
+    game: model.game,
 }
 
 ## New bookmarks and selection; leaves any clipping or importing mode.
@@ -181,6 +199,7 @@ with_marks = |model, marks, next_id, selected, msg| {
     buffer: [],
     steps: model.steps + 1,
     last_msg: msg,
+    game: model.game,
 }
 
 ## Replace one bookmark and select it.
@@ -731,6 +750,288 @@ skip_words = |bytes, idx, n| {
     }
 }
 
+## ---- arcade challenge --------------------------------------------------------
+##
+## A 6-round multiple-choice quiz on the rules above, escalating from the
+## refused schemes through normalization, duplicates, tags and search to
+## the export format; level 2+ asks harder variants of the same rounds.
+## 3 lives: a wrong answer costs one and moves on, running out loses at
+## once. A correct answer scores 100 + 25 per round past the first + 25
+## per current streak, so a perfect run scores 1350. Finishing all 6
+## rounds alive wins only at or over the goal (700 at level 1, +150 per
+## level, capped at 1200). `hint` costs 25 (score never below 0), once
+## per round. The whole state is the one encoded `game` string:
+## "1|level|round|score|lives|streak|hint_used|phase", "" when idle.
+
+Game : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hint_used : Bool, phase : Str }
+
+Question : { prompt : Str, choices : List(Str), correct : U64, hint : Str }
+
+make_game : U64, U64, U64, U64, U64, Bool, Str -> Game
+make_game = |level, round, score, lives, streak, hint_used, phase| { level, round, score, lives, streak, hint_used, phase }
+
+goal_for : U64 -> U64
+goal_for = |level| {
+    raw = 700 + (level - 1) * 150
+    if raw > 1200 { 1200 } else { raw }
+}
+
+grade_for : U64 -> Str
+grade_for = |score| {
+    if score >= 1200 {
+        "S"
+    } else if score >= 1000 {
+        "A"
+    } else if score >= 800 {
+        "B"
+    } else if score >= 600 {
+        "C"
+    } else if score >= 400 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+encode_game : Game -> Str
+encode_game = |g| "1|${g.level.to_str()}|${g.round.to_str()}|${g.score.to_str()}|${g.lives.to_str()}|${g.streak.to_str()}|${if g.hint_used { "1" } else { "0" }}|${g.phase}"
+
+part_at : List(Str), U64 -> Str
+part_at = |parts, idx| List.get(parts, idx) ?? ""
+
+num_at : List(Str), U64 -> U64
+num_at = |parts, idx| U64.from_str(part_at(parts, idx)) ?? 0
+
+## Anything malformed or inconsistent (including "" and a legacy snapshot
+## with no game at all) decodes as no challenge.
+decode_game : Str -> Try(Game, Str)
+decode_game = |text| {
+    parts = Str.split_on(text, "|")
+    g = make_game(num_at(parts, 1), num_at(parts, 2), num_at(parts, 3), num_at(parts, 4), num_at(parts, 5), part_at(parts, 6) == "1", part_at(parts, 7))
+    phase_ok = (g.phase == "live" and g.lives >= 1)
+    or (g.phase == "won" and g.round == 6 and g.lives >= 1)
+    or (g.phase == "lost" and (g.lives == 0 or g.round == 6))
+    sane = List.len(parts) == 8
+    and part_at(parts, 0) == "1"
+    and (part_at(parts, 6) == "0" or part_at(parts, 6) == "1")
+    and g.level >= 1 and g.level <= 99
+    and g.round >= 1 and g.round <= 6
+    and g.score <= 100000
+    and g.lives <= 3
+    and g.streak <= 6
+    and phase_ok
+    if sane { Ok(g) } else { Err("no challenge") }
+}
+
+game_live : Str -> Bool
+game_live = |text| match decode_game(text) {
+    Ok(g) => g.phase == "live"
+    Err(_) => Bool.False
+}
+
+with_game : Model, Str, Str -> Model
+with_game = |model, game, msg| {
+    marks: model.marks,
+    next_id: model.next_id,
+    selected: model.selected,
+    clipping: model.clipping,
+    importing: model.importing,
+    buffer: model.buffer,
+    steps: model.steps + 1,
+    last_msg: msg,
+    game,
+}
+
+choice_at : Question, U64 -> Str
+choice_at = |q, pick| if pick >= 1 { List.get(q.choices, pick - 1) ?? "" } else { "" }
+
+prompt_game : Game -> Str
+prompt_game = |g| {
+    q = question_for(g.level, g.round)
+    danger = if g.lives == 1 { ["DANGER last life!"] } else { [] }
+    footer = if g.hint_used {
+        "Answer: answer <1-4 or text>, or bare 1-4. Hint already used this round."
+    } else {
+        "Answer: answer <1-4 or text>, or bare 1-4. hint costs 25, once per round."
+    }
+    lines = List.concat(
+        [
+            "CHALLENGE level ${g.level.to_str()} round ${g.round.to_str()}/6 lives ${g.lives.to_str()} score ${g.score.to_str()} streak ${g.streak.to_str()} goal ${goal_for(g.level).to_str()}",
+            "Q${g.round.to_str()}/6: ${q.prompt}",
+            "1) ${choice_at(q, 1)}",
+            "2) ${choice_at(q, 2)}",
+            "3) ${choice_at(q, 3)}",
+            "4) ${choice_at(q, 4)}",
+        ],
+        List.concat(danger, [footer]),
+    )
+    Str.join_with(lines, "\n")
+}
+
+start_game : Model, U64, Str -> Model
+start_game = |model, level, prefix| {
+    g = make_game(level, 1, 0, 3, 0, Bool.False, "live")
+    with_game(model, encode_game(g), "${prefix}\n${prompt_game(g)}")
+}
+
+challenge_cmd : Model, Str -> Model
+challenge_cmd = |model, arg| {
+    if arg == "off" {
+        with_game(model, "", "CHALLENGE OFF")
+    } else if arg != "" {
+        say(model, "ERROR usage: challenge or challenge off")
+    } else {
+        match decode_game(model.game) {
+            Ok(g) => {
+                if g.phase == "live" {
+                    say(model, "CHALLENGE already live; answer, hint, or challenge off\n${prompt_game(g)}")
+                } else {
+                    start_game(model, g.level, "CHALLENGE START level ${g.level.to_str()}: 6 rounds, 3 lives, goal ${goal_for(g.level).to_str()}")
+                }
+            }
+            Err(_) => start_game(model, 1, "CHALLENGE START level 1: 6 rounds, 3 lives, goal ${goal_for(1).to_str()}")
+        }
+    }
+}
+
+hint_game : Model -> Model
+hint_game = |model| match decode_game(model.game) {
+    Err(_) => say(model, "ERROR no challenge live; type challenge to start")
+    Ok(g) => {
+        if g.phase != "live" {
+            say(model, "ERROR the challenge is finished; type next or challenge off")
+        } else if g.hint_used {
+            say(model, "ERROR hint already used this round\n${prompt_game(g)}")
+        } else {
+            score = if g.score >= 25 { g.score - 25 } else { 0 }
+            g2 = make_game(g.level, g.round, score, g.lives, g.streak, Bool.True, g.phase)
+            q = question_for(g.level, g.round)
+            with_game(model, encode_game(g2), "HINT (-25) score ${score.to_str()}: ${q.hint}\n${prompt_game(g2)}")
+        }
+    }
+}
+
+next_game : Model -> Model
+next_game = |model| match decode_game(model.game) {
+    Err(_) => say(model, "ERROR next is only for a finished challenge; type challenge to start")
+    Ok(g) => {
+        if g.phase == "won" {
+            start_game(model, g.level + 1, "CHALLENGE NEXT level ${(g.level + 1).to_str()} (harder questions, goal ${goal_for(g.level + 1).to_str()})")
+        } else if g.phase == "lost" {
+            start_game(model, g.level, "CHALLENGE RETRY level ${g.level.to_str()} (goal ${goal_for(g.level).to_str()})")
+        } else {
+            say(model, "ERROR next is only for a finished challenge; answer this round first\n${prompt_game(g)}")
+        }
+    }
+}
+
+## A pick as 1-4, a-d, or the exact choice text (any case); 0 is no pick.
+pick_of : Question, Str -> U64
+pick_of = |q, raw| {
+    text = lower(Str.trim(raw))
+    if List.contains(["1", "2", "3", "4"], text) {
+        U64.from_str(text) ?? 0
+    } else if text == "a" {
+        1
+    } else if text == "b" {
+        2
+    } else if text == "c" {
+        3
+    } else if text == "d" {
+        4
+    } else {
+        choice_index(q.choices, text, 1)
+    }
+}
+
+choice_index : List(Str), Str, U64 -> U64
+choice_index = |choices, text, idx| match List.first(choices) {
+    Ok(choice) => if lower(choice) == text { idx } else { choice_index(List.drop_first(choices, 1), text, idx + 1) }
+    Err(_) => 0
+}
+
+answer_game : Model, Str -> Model
+answer_game = |model, raw| match decode_game(model.game) {
+    Err(_) => say(model, "ERROR no challenge live; type challenge to start")
+    Ok(g) => {
+        if g.phase != "live" {
+            say(model, "ERROR the challenge is finished; type next or challenge off")
+        } else {
+            q = question_for(g.level, g.round)
+            pick = pick_of(q, raw)
+            if pick == 0 {
+                say(model, "ERROR usage: answer <1-4 or the exact choice text> (no life lost)\n${prompt_game(g)}")
+            } else if pick == q.correct {
+                gain = 100 + (g.round - 1) * 25 + g.streak * 25
+                score = g.score + gain
+                streak = g.streak + 1
+                head = "CORRECT +${gain.to_str()} score ${score.to_str()} streak ${streak.to_str()} lives ${g.lives.to_str()}"
+                if g.round >= 6 {
+                    finish_game(model, g, score, g.lives, streak, head)
+                } else {
+                    g2 = make_game(g.level, g.round + 1, score, g.lives, streak, Bool.False, "live")
+                    with_game(model, encode_game(g2), "${head}\n${prompt_game(g2)}")
+                }
+            } else {
+                lives = if g.lives > 0 { g.lives - 1 } else { 0 }
+                head = "WRONG correct was ${q.correct.to_str()}) ${choice_at(q, q.correct)}; lives ${lives.to_str()} score ${g.score.to_str()} streak 0"
+                if lives == 0 or g.round >= 6 {
+                    finish_game(model, g, g.score, lives, 0, head)
+                } else {
+                    g2 = make_game(g.level, g.round + 1, g.score, lives, 0, Bool.False, "live")
+                    with_game(model, encode_game(g2), "${head}\n${prompt_game(g2)}")
+                }
+            }
+        }
+    }
+}
+
+finish_game : Model, Game, U64, U64, U64, Str -> Model
+finish_game = |model, g, score, lives, streak, head| {
+    goal = goal_for(g.level)
+    won = lives > 0 and score >= goal
+    g2 = make_game(g.level, g.round, score, lives, streak, g.hint_used, if won { "won" } else { "lost" })
+    verdict = if won { "WIN" } else { "LOSE" }
+    reason = if lives == 0 { "out of lives" } else if won { "goal reached" } else { "below goal" }
+    next_hint = if won {
+        "Type next for a harder level, or challenge off."
+    } else {
+        "Type next to retry this level, or challenge off."
+    }
+    with_game(model, encode_game(g2), "${head}\n${verdict} grade ${grade_for(score)} score ${score.to_str()} goal ${goal.to_str()} lives ${lives.to_str()} streak ${streak.to_str()} (${reason})\n${next_hint}")
+}
+
+question_for : U64, U64 -> Question
+question_for = |level, round| {
+    if level >= 2 {
+        if round == 1 {
+            { prompt: "Which of these URLs is kept?", choices: ["ftp://example.com/x", "data:text/html,hi", "gopher://example.com/", "https://user@example.com/"], correct: 3, hint: "Only http, https, gemini and gopher are kept, and no user name is allowed." }
+        } else if round == 2 {
+            { prompt: "You add HTTPS://Example.COM/a?x=1#top . What URL is saved?", choices: ["https://example.com/a?x=1", "https://example.com/A?x=1", "https://example.com/a#top", "https://example.com/a?x=1#top"], correct: 1, hint: "Scheme and host are lowercased and the fragment dropped; the path and query are kept as typed." }
+        } else if round == 3 {
+            { prompt: "https://example.com/a?x=1 is saved. You add https://example.com/a?x=2 . What happens?", choices: ["It is refused as already saved", "It replaces the query of #1", "It is saved as a new bookmark", "It is saved without the query"], correct: 3, hint: "Duplicates are judged on the whole normalized URL, so a different query is a different page." }
+        } else if round == 4 {
+            { prompt: "Bookmark #1 has no tags. You run: tag 1 News Rust news . What tags does it get?", choices: ["News Rust news", "news rust", "news rust news", "ERROR duplicate tag"], correct: 2, hint: "Tags are lowercased and de-duplicated, in first-use order." }
+        } else if round == 5 {
+            { prompt: "A clip on #2 contains 'The Quick Brown Fox'. What does find QUICK do?", choices: ["Finds nothing: the archive is not searched", "Finds nothing: search is case-sensitive", "Finds every bookmark", "Finds #2: the archive is searched case-insensitively"], correct: 4, hint: "find searches title, URL, tags, note and clipped archive, case-insensitively." }
+        } else {
+            { prompt: "In the Netscape export, where do a bookmark's tags and note go?", choices: ["Tags in a TAGS attribute, the note in a following <DD> line", "Both hidden in the URL fragment", "Tags in the title, the note dropped", "The note in HREF, tags in a <DD> line"], correct: 1, hint: "Tags are comma-joined in TAGS=\"news,rust\"; the note follows, escaped, in <DD>." }
+        }
+    } else if round == 1 {
+        { prompt: "Which URL scheme is refused, so a bookmark can never run code?", choices: ["https", "gemini", "javascript", "gopher"], correct: 3, hint: "Only http, https, gemini and gopher URLs are kept." }
+    } else if round == 2 {
+        { prompt: "You add HTTPS://Example.COM#top . What URL is saved?", choices: ["https://example.com", "HTTPS://Example.COM/", "https://example.com/#top", "https://example.com/"], correct: 4, hint: "Scheme and host are lowercased, the fragment is dropped, and an empty path becomes /." }
+    } else if round == 3 {
+        { prompt: "https://example.com/a is saved. You add HTTPS://EXAMPLE.com/a#later . What happens?", choices: ["It is refused as already saved", "A second bookmark is saved", "It replaces the first bookmark", "Only the fragment is saved"], correct: 1, hint: "Normalization makes them the same URL, and a duplicate is refused with the existing number." }
+    } else if round == 4 {
+        { prompt: "Which tag input is accepted? (Tags are lowercased first.)", choices: ["bad!tag", "News_Rust-2", "dot.tag", "plus+tag"], correct: 2, hint: "A tag is 1 to 32 of a-z 0-9 - _ after lowercasing, at most 16 per bookmark." }
+    } else if round == 5 {
+        { prompt: "What does find <text> search?", choices: ["Titles only", "Titles and URLs only", "The clipped archive only", "Title, URL, tags, note and clipped archive"], correct: 4, hint: "Search covers everything, the clipped archive included." }
+    } else {
+        { prompt: "What does export write?", choices: ["JSON with graph triples only", "A Netscape bookmark file browsers read", "A CSV of URLs", "An RSS feed"], correct: 2, hint: "It starts <!DOCTYPE NETSCAPE-Bookmark-file-1> and carries tags and notes." }
+    }
+}
+
 ## ---- views -----------------------------------------------------------------
 
 view : Model -> Str
@@ -747,6 +1048,18 @@ layout = |model, _w, _h| {
         Ok(b) => [Ui.card("#${b.id.to_str()} ${b.title}", List.map(detail_lines(b), Ui.text))]
         Err(_) => []
     }
+    game_card = match decode_game(model.game) {
+        Ok(g) => {
+            body = if g.phase == "live" {
+                prompt_game(g)
+            } else {
+                verdict = if g.phase == "won" { "WIN" } else { "LOSE" }
+                "${verdict} grade ${grade_for(g.score)} score ${g.score.to_str()} goal ${goal_for(g.level).to_str()} lives ${g.lives.to_str()}\nType next or challenge off."
+            }
+            [Ui.card("Challenge", List.map(Str.split_on(body, "\n"), Ui.text))]
+        }
+        Err(_) => []
+    }
     root = Ui.document([
         Ui.page("Bookmarks", List.concat(
             [
@@ -754,7 +1067,7 @@ layout = |model, _w, _h| {
                 Ui.text("Save links, clip the page text so it outlives the page, and search it all. * marks unread."),
                 Ui.card("Saved", [Ui.list("unordered", items)]),
             ],
-            List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)]),
+            List.concat(detail, List.concat(game_card, [Ui.text("[Challenge] [Hint] [Next] [Help]"), Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)])),
         )),
     ])
     Ui.render_json(
@@ -765,6 +1078,9 @@ layout = |model, _w, _h| {
             Ui.action("export", "export", "Export a bookmark file"),
             Ui.action("import", "import", "Import a bookmark file"),
             Ui.action("reset", "reset", "Reset bookmarks"),
+            Ui.action("challenge", "challenge", "Start the challenge"),
+            Ui.action("hint", "hint", "Hint (-25)"),
+            Ui.action("next", "next", "Next challenge level"),
             Ui.action("help", "help", "Show help"),
         ]),
     )
@@ -775,7 +1091,8 @@ stdio_view = |model| {
     if Str.starts_with(model.last_msg, "id.bookmarks/v1:") {
         model.last_msg
     } else {
-        state = if model.clipping != 0 { " clipping" } else if model.importing { " importing" } else { "" }
+        mode_state = if model.clipping != 0 { " clipping" } else if model.importing { " importing" } else { "" }
+        state = "${mode_state}${if model.game == "" { "" } else { " challenge" }}"
         header = "BOOKMARKS ${List.len(model.marks).to_str()}${state}"
         Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
     }
@@ -866,12 +1183,15 @@ snapshot = |model| encode_or_empty(
         { key: "next_id", value: RocJson.Number(model.next_id.to_str()) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "bookmarks", value: RocJson.Array(List.map(model.marks, mark_json)) },
+        { key: "game", value: RocJson.String(model.game) },
     ]),
 )
 
 ## Restore re-checks every bookmark the way `add` would: a URL that is not
 ## allowed or is already saved, a repeated or zero id, or a bad tag is
 ## dropped, so a damaged snapshot cannot bring in a `javascript:` link.
+## The challenge state is likewise re-validated; a legacy snapshot with no
+## `game` field (or a damaged one) restores to idle ("").
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
@@ -898,6 +1218,10 @@ restore = |text| match RocJson.decode(text) {
         highest = List.fold(marks, 0, |acc, b| if b.id > acc { b.id } else { acc })
         stored_next = RocJson.get_number_u64_or(doc, "next_id", 0)
         selected = RocJson.get_number_u64_or(doc, "selected", 0)
+        restored_game = match decode_game(str_field(doc, "game")) {
+            Ok(g) => encode_game(g)
+            Err(_) => ""
+        }
         {
             marks,
             next_id: if stored_next > highest { stored_next } else { highest + 1 },
@@ -907,6 +1231,7 @@ restore = |text| match RocJson.decode(text) {
             buffer: [],
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED ${List.len(marks).to_str()} bookmarks",
+            game: restored_game,
         }
     }
 }
@@ -1089,3 +1414,91 @@ expect {
     and Str.contains(view(init(0)), "\"id\":\"help\"")
 }
 
+
+## Arcade challenge: a perfect run (bare picks, numbered answers and exact
+## choice text) wins with streak scoring, then `next` goes harder.
+expect {
+    m = run(["challenge", "answer javascript", "4", "answer 1", "2", "answer 4", "answer 2"])
+    m_next = update(m, 1, "next")
+    Str.contains(m.last_msg, "WIN grade S score 1350 goal 700 lives 3 streak 6")
+    and m.game == "1|1|6|1350|3|6|0|won"
+    and Str.contains(m_next.last_msg, "CHALLENGE NEXT level 2")
+    and Str.contains(m_next.last_msg, "goal 850")
+    and Str.contains(m_next.last_msg, "Which of these URLs is kept?")
+    and m_next.game == "1|2|1|0|3|0|0|live"
+}
+
+## Three wrong answers spend the 3 lives (DANGER on the last one) and lose;
+## `next` then retries the same level, and `challenge off` leaves it idle.
+expect {
+    m_danger = run(["challenge", "answer 1", "answer 1"])
+    m = update(m_danger, 1, "answer 2")
+    m_retry = update(m, 1, "next")
+    m_off = update(m_retry, 1, "challenge off")
+    Str.contains(m_danger.last_msg, "DANGER last life!")
+    and Str.contains(m.last_msg, "LOSE grade F score 0 goal 700 lives 0 streak 0")
+    and m.game == "1|1|3|0|0|0|0|lost"
+    and Str.contains(m_retry.last_msg, "CHALLENGE RETRY level 1")
+    and m_retry.game == "1|1|1|0|3|0|0|live"
+    and m_off.game == ""
+    and m_off.last_msg == "CHALLENGE OFF"
+}
+
+## Hint costs 25 once per round; a second hint that round is refused free.
+expect {
+    m_hint = run(["challenge", "answer 3", "hint"])
+    m_again = update(m_hint, 1, "hint")
+    m_after = update(m_again, 1, "answer 4")
+    Str.contains(m_hint.last_msg, "HINT (-25) score 75:")
+    and m_hint.game == "1|1|2|75|3|1|1|live"
+    and Str.contains(m_again.last_msg, "ERROR hint already used this round")
+    and m_again.game == m_hint.game
+    and Str.contains(m_after.last_msg, "CORRECT +150 score 225 streak 2")
+}
+
+## Guards: no answering/hinting/nexting without a finished-or-live game,
+## a bare pick means nothing while idle, and a bad pick costs no life.
+expect {
+    m_live = run(["challenge"])
+    m_bad = update(m_live, 1, "answer banana")
+    Str.contains(msg_of(["answer 1"]), "ERROR no challenge live")
+    and Str.contains(msg_of(["hint"]), "ERROR no challenge live")
+    and Str.contains(msg_of(["next"]), "ERROR next is only for a finished challenge")
+    and msg_of(["1"]) == "ERROR unknown command 1"
+    and Str.contains(update(m_live, 1, "next").last_msg, "ERROR next is only for a finished challenge")
+    and Str.contains(m_bad.last_msg, "no life lost")
+    and m_bad.game == m_live.game
+    and Str.contains(msg_of(["challenge", "challenge"]), "CHALLENGE already live")
+}
+
+## The challenge rides in the snapshot and restores mid-game; a legacy
+## snapshot with no game field (or a damaged one) restores idle.
+expect {
+    m = run(["add https://a.example/ A", "challenge", "answer 3"])
+    r = restore(snapshot(m))
+    legacy = restore("{\"bookmarks\":[{\"id\":1,\"url\":\"https://a.example/\"}]}")
+    damaged = restore("{\"bookmarks\":[],\"game\":\"1|9|9|9|9|9|9|live\"}")
+    Str.contains(snapshot(m), "\"game\":\"1|1|2|100|3|1|0|live\"")
+    and r.game == m.game
+    and r.marks == m.marks
+    and Str.contains(update(r, 1, "answer 4").last_msg, "CORRECT +150 score 250 streak 2")
+    and legacy.game == ""
+    and List.len(legacy.marks) == 1
+    and damaged.game == ""
+}
+
+## Playing does not disturb the bookmarks, and ordinary commands keep the
+## game; the button row and help name the challenge commands.
+expect {
+    m = run(["add https://a.example/ A", "challenge", "answer 3", "list"])
+    List.len(m.marks) == 1
+    and m.game == "1|1|2|100|3|1|0|live"
+    and Str.contains(view(m), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(init(0)), "\"id\":\"challenge\"")
+    and Str.contains(view(init(0)), "\"id\":\"hint\"")
+    and Str.contains(view(init(0)), "\"id\":\"next\"")
+    and Str.contains(help_text, "challenge [off]")
+    and Str.contains(help_text, "answer <1-4 or text>")
+    and Str.contains(help_text, "hint (-25, once per round)")
+    and Str.contains(stdio_view(m), "BOOKMARKS 1 challenge")
+}

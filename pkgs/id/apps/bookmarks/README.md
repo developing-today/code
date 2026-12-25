@@ -14,7 +14,7 @@ The app is pure (`id = "bookmarks"`, `name = "Bookmarks"`, `version = "0.1.0"`,
 `route = "/bookmarks"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`):
 it never fetches a page itself (`core/App.roc` emits `wants = |_model| "{}"`),
 and exposes structured ID Graph triples passively in `records` and `graph export`
-alongside its Netscape export. One `core/App.roc` (51 inline `expect` tests) drives all
+alongside its Netscape export. One `core/App.roc` (58 inline `expect` tests) drives all
 eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
 `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`;
 `default_surface = "semantic"`, `line_mode = true`,
@@ -35,6 +35,39 @@ eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
 | `export`                                      | A Netscape bookmark file (`<!DOCTYPE NETSCAPE-Bookmark-file-1>`) with tags and notes.              |
 | `graph`, `graph export`                       | Summary counts (`GRAPH marks=<n> tags=<e>`) or raw `id.bookmarks/v1` graph triples.                |
 | `import`                                      | Paste a bookmark file. `end` or `</DL>` finishes, `cancel` stops.                                  |
+| `challenge`, `challenge off`                  | Start (or leave) the arcade quiz below.                                                            |
+| `answer <1-4 or text>`, bare `1`-`4`         | Answer the live challenge round, by number or exact choice text.                                   |
+| `hint`                                        | A hint for the live round, −25 points, once per round.                                             |
+| `next`                                        | After a finished challenge: a harder level after a win, a retry after a loss.                      |
+
+## Challenge mode
+
+`challenge` starts a 6-round multiple-choice (1–4) arcade quiz on the
+rules in this README, escalating round by round: which scheme is
+refused, what a normalized URL looks like (fragment dropped, scheme/host
+lowercased, empty path as `/`), duplicate detection, tag rules, what
+`find` searches (clipped archive included), and the Netscape export
+format. Level 2 and up ask harder variants of the same six rounds
+(kept-vs-refused URLs, query preservation, query-distinct duplicates,
+tag lowercasing/de-duplication, case-insensitive archive search, where
+tags/notes land in the export).
+
+You have 3 lives — a wrong answer costs one and moves to the next
+round, the last life is flagged `DANGER last life!`, and running out
+loses at once. A correct answer scores 100 + 25 per round past the
+first + 25 per current streak (a perfect run scores 1350). Finishing
+all 6 rounds alive is a `WIN` only at or over the goal (700 at level 1,
++150 per level, capped at 1200), otherwise a `LOSE`; either way the
+result carries a grade (S/A/B/C/D/F). `hint` costs 25 points (the
+score never drops below 0), once per round. `next` is only for a
+finished challenge — a harder level after a win, a retry of the same
+level after a loss — and `challenge off` leaves the game. Ordinary
+bookmark commands keep working, and keep the game, while it is live;
+the view shows a `[Challenge] [Hint] [Next] [Help]` button row.
+
+The whole game state is one encoded string in the model's `game` field
+(`""` when idle). Snapshots include it, restore re-validates it, and a
+legacy snapshot with no `game` field restores idle.
 
 ## ID Graph
 
