@@ -1540,11 +1540,12 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_burst_ends_with_the_payload_class_queries() {
+    fn the_probe_burst_ends_with_payload_class_and_feature_queries() {
         let tail = [
             crate::kitty_graphics::PNG_QUERY,
             crate::kitty_graphics::RGBA_QUERY,
             crate::kitty_graphics::RGBA_ZLIB_QUERY,
+            "\x1b_Ga=q,i=45,e=T,U=1\x1b\\",
         ]
         .concat();
         assert!(PROBE_QUERIES.ends_with(tail.as_bytes()));
