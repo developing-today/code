@@ -46,3 +46,20 @@ Multi-platform Roc provenance-tracked recommendations and merged sidebar feed ap
 ## Challenge Game
 
 `challenge` starts round 1: goal 30 points, 3 lives, opening puzzle rotated by the init seed (seed 0 = legacy opening). Each puzzle shows a hypothetical reader profile (the viewer's own opt-out does not change the answer) and candidate recommendations with their signals (`cooccur`, `similar_user`, co-visits); `answer <object_id>` picks the one that should rank first. A correct answer scores 10 points + 2 per current streak and grows the streak; a wrong candidate adds a strike and resets the streak — 3 strikes lose, reaching the goal wins, and both endings report a grade (S flawless win, A win with a hint, B/C win after 1/2 strikes, D loss at ≥ half the goal, F other loss). A non-candidate answer is rejected without a strike, an advance, or revealing the top pick. `hint` costs 5 points in round 1 (+5 per later round) for a real clue about which signal dominates, once per puzzle, and is refused when unaffordable — never free. After a win or loss, `next` banks the score and escalates: the next round's goal adds a larger increment (round 2: +50, round 3: +70, …), extra distractor candidates appear (never duplicating a candidate already shown), and hints get pricier. `restart` starts a fresh rotated run preserving viewer/opt-out/feed setup; `quit` leaves the challenge and rotates the next run's order. Both views always show phase/round/score/banked/goal/lives/strikes/streak/hints/grade plus a state-aware `Buttons:` row of verbatim commands — idle offers `[challenge] [viewer alice] [viewer bob] [opt_out on|off] [feed] [policy]`, play offers one `[answer <object_id>]` per candidate plus `[hint]` only when unused and affordable and `[restart] [quit]`, and a finished round offers `[next] [restart] [quit]` — mirrored as Ui actions, so the game is fully button-only playable. `records` carries a `challenge` object with the same state (including `hints` and `grade`).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
