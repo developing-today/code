@@ -288,29 +288,67 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   assert.equal(await (await assetResp).text(), "precached-store-mjs");
 });
 
-test("regression: store/sw.js prefers fresh SHELL_CACHE over stale ASSET_CACHE offline for UI modules", async () => {
-  const { listeners, stores } = loadServiceWorker({ online: false });
+test("regression: store/sw.js deletes stale v4 on activate and preserves newer v5 runtime UI modules over v10 shell offline", async () => {
   const storeUrl = "https://launchpad.test/try/store/store.mjs";
   const peopleUrl = "https://launchpad.test/try/community/people.mjs";
-  const assetStore = new Map([
-    [storeUrl, new Response("stale-asset-v5-store-mjs", { status: 200 })],
-    [peopleUrl, new Response("stale-asset-v5-people-mjs", { status: 200 })],
-  ]);
-  stores.set("id-launchpad-assets-v5", assetStore);
-  stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("fresh-shell-v10-store-mjs", { status: 200 }));
-  stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("fresh-shell-v10-people-mjs", { status: 200 }));
 
-  for (const [url, expected] of [
-    [storeUrl, "fresh-shell-v10-store-mjs"],
-    [peopleUrl, "fresh-shell-v10-people-mjs"],
-  ]) {
-    let resp;
-    listeners.get("fetch")({
-      request: { method: "GET", url, mode: "cors", headers: new Headers() },
-      respondWith: (p) => { resp = p; },
-      waitUntil: () => {},
-    });
-    assert.equal(await (await resp).text(), expected, `Expected SHELL_CACHE precedence for ${url}`);
+  // (a) Upgrade from stale ASSET_CACHE v4 to fresh SHELL_CACHE v10: activate deletes v4, so v10 wins offline.
+  {
+    const { listeners, stores } = loadServiceWorker({ online: false });
+    stores.set(
+      "id-launchpad-assets-v4",
+      new Map([
+        [storeUrl, new Response("stale-asset-v4-store-mjs", { status: 200 })],
+        [peopleUrl, new Response("stale-asset-v4-people-mjs", { status: 200 })],
+      ]),
+    );
+    stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("fresh-shell-v10-store-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("fresh-shell-v10-people-mjs", { status: 200 }));
+
+    let activateWait;
+    listeners.get("activate")({ waitUntil: (p) => { activateWait = p; } });
+    await activateWait;
+
+    assert.equal(stores.has("id-launchpad-assets-v4"), false, "Expected activate to delete stale id-launchpad-assets-v4");
+    for (const [url, expected] of [
+      [storeUrl, "fresh-shell-v10-store-mjs"],
+      [peopleUrl, "fresh-shell-v10-people-mjs"],
+    ]) {
+      let resp;
+      listeners.get("fetch")({
+        request: { method: "GET", url, mode: "cors", headers: new Headers() },
+        respondWith: (p) => { resp = p; },
+        waitUntil: () => {},
+      });
+      assert.equal(await (await resp).text(), expected, `Expected fresh SHELL_CACHE v10 after v4 deletion for ${url}`);
+    }
+  }
+
+  // (b) Newer runtime update cached in ASSET_CACHE v5 beats older install-time SHELL_CACHE v10 offline (no silent downgrade).
+  {
+    const { listeners, stores } = loadServiceWorker({ online: false });
+    stores.set(
+      "id-launchpad-assets-v5",
+      new Map([
+        [storeUrl, new Response("newer-runtime-v5-store-mjs", { status: 200 })],
+        [peopleUrl, new Response("newer-runtime-v5-people-mjs", { status: 200 })],
+      ]),
+    );
+    stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("older-shell-v10-store-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("older-shell-v10-people-mjs", { status: 200 }));
+
+    for (const [url, expected] of [
+      [storeUrl, "newer-runtime-v5-store-mjs"],
+      [peopleUrl, "newer-runtime-v5-people-mjs"],
+    ]) {
+      let resp;
+      listeners.get("fetch")({
+        request: { method: "GET", url, mode: "cors", headers: new Headers() },
+        respondWith: (p) => { resp = p; },
+        waitUntil: () => {},
+      });
+      assert.equal(await (await resp).text(), expected, `Expected ASSET_CACHE v5 runtime copy to win offline for ${url}`);
+    }
   }
 });
 

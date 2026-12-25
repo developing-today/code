@@ -281,7 +281,7 @@ self.addEventListener("fetch", (event) => {
           })
           .catch(() => null);
         const shellFallback = () => caches.match(request, { cacheName: SHELL_CACHE });
-        if (ui) return (await update) || (await shellFallback()) || cached || Response.error();
+        if (ui) return (await update) || cached || (await shellFallback()) || Response.error();
         if (cached) {
           event.waitUntil(update);
           return cached;

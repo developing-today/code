@@ -100,8 +100,14 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
   // Namespace and racing() oracle parity with store/store.mjs.
   assert.equal(category({ id: "missing-ns", category: "game" }), "Community");
   assert.equal(category({ id: "evil-ns", namespace: "evil", category: "game" }), "Community");
+  // RACE_TITLES entry without category/primaryGenre exercises racing() directly (no fallback shadow).
   assert.equal(
-    category({ id: "custom-racer", namespace: "id", category: "game", primaryGenre: "racing", launch: "/try/player/?app=custom-racer" }),
+    category({ id: "summit-circuit", namespace: "id", launch: "/try/player/?app=summit-circuit" }),
+    "Games",
+  );
+  // Racing genre on a non-Games section ID verifies racing(x) executes before sections.get(x.id).
+  assert.equal(
+    category({ id: "notes-wall", namespace: "id", category: "game", primaryGenre: "racing", launch: "/try/player/?app=notes-wall" }),
     "Games",
   );
   assert.equal(
