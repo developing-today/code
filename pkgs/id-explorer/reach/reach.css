@@ -2527,7 +2527,7 @@ html[data-id-theme][data-id-theme] body.campaign {
   background-color: #081728;
   color: #fef5dc;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home) {
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: var(--mint);
 }
 html[data-id-theme][data-id-theme] body :focus-visible {

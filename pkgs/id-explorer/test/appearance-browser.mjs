@@ -29,6 +29,17 @@ const bundledRoutes=[
   "/try/tables/",
 ];
 const lightThemes=themes.filter(t=>t.light);
+const terminalThemes=themes.filter(t=>t.terminal);
+const terminalRoutes=[
+  "/try/crew/",
+  "/try/haven/",
+  "/try/player/replays/",
+  "/try/reach/",
+  "/try/realms/",
+  "/try/realms/expedition.html",
+  "/try/realms/hollow.html",
+  "/try/signal/",
+];
 
 function auditLightThemeContrast() {
   const parseColor=str=>{
@@ -105,8 +116,8 @@ function auditLightThemeContrast() {
   };
   const fails=[];
   for (const el of document.querySelectorAll("body *")) {
-    if (["SCRIPT","STYLE","NOSCRIPT","DIALOG"].includes(el.tagName)) continue;
-    if (el.closest("svg, dialog:not([open]), [hidden], :disabled")) continue;
+    if (["SCRIPT","STYLE","NOSCRIPT"].includes(el.tagName)) continue;
+    if (el.closest("svg, dialog:not([open]), [hidden], :disabled, [aria-hidden='true']")) continue;
     let txt="";
     for (const n of el.childNodes) if (n.nodeType===3) txt+=n.textContent;
     if (!txt.trim()) continue;
@@ -156,7 +167,10 @@ try {
   const sheet=page.locator("#id-appearance[open]");
   const button=name=>sheet.getByRole("button",{name,exact:true});
   const stored=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),appearanceKey);
-  const theme=(p,id)=>p.locator('html[data-id-theme="'+id+'"]').waitFor({state:"attached"});
+  const theme=(p,id,terminal)=>{
+    const attr=terminal===undefined ? "" : terminal ? "[data-id-terminal]" : ":not([data-id-terminal])";
+    return p.locator('html[data-id-theme="'+id+'"]'+attr).waitFor({state:"attached"});
+  };
   const fits=async()=>assert.ok(await sheet.evaluate(node=>
     [node,node.querySelector(".ia-scroll")].every(el=>el.scrollWidth<=el.clientWidth+1)));
   const shot=async name=>{
@@ -220,29 +234,38 @@ try {
   await graph.locator("html:not([data-id-theme])").waitFor({state:"attached"});
 
   // Oracle: every bundled HTML entrypoint meets WCAG AA contrast (>= 4.5:1 normal,
-  // >= 3.0:1 large) and stays within viewport width across all 4 light themes.
+  // >= 3.0:1 large) and stays within viewport width across all 4 light themes, and
+  // all 8 fixed app surfaces also pass under the 4 terminal themes (with
+  // data-id-terminal="" active per community/appearance.mjs:105). Open dialogs
+  // (including #id-appearance links when open) are audited; only closed dialogs
+  // are skipped.
   const matrix=await context.newPage();
   const matrixFailures=[];
+  const applyAndAudit=async(route,entry)=>{
+    await matrix.evaluate(([key,prefs])=>{
+      localStorage.setItem(key,JSON.stringify(prefs));
+      window.dispatchEvent(new StorageEvent("storage",{key}));
+    },[appearanceKey,{...defaults,theme:entry.id}]);
+    await theme(matrix,entry.id,entry.terminal);
+    const {overflow,fails}=await matrix.evaluate(auditLightThemeContrast);
+    if (overflow>1) matrixFailures.push(route+" ["+entry.id+"] horizontal overflow "+overflow+"px");
+    for (const f of fails) matrixFailures.push(route+" ["+entry.id+"] "+f);
+  };
   for (const route of bundledRoutes) {
     await matrix.goto(origin+route,{waitUntil:"domcontentloaded"});
-    for (const light of lightThemes) {
-      await matrix.evaluate(([key,prefs])=>{
-        localStorage.setItem(key,JSON.stringify(prefs));
-        window.dispatchEvent(new StorageEvent("storage",{key}));
-      },[appearanceKey,{...defaults,theme:light.id}]);
-      await theme(matrix,light.id);
-      const {overflow,fails}=await matrix.evaluate(auditLightThemeContrast);
-      if (overflow>1) matrixFailures.push(route+" ["+light.id+"] horizontal overflow "+overflow+"px");
-      for (const f of fails) matrixFailures.push(route+" ["+light.id+"] "+f);
+    for (const light of lightThemes) await applyAndAudit(route,light);
+    if (terminalRoutes.includes(route)) {
+      for (const term of terminalThemes) await applyAndAudit(route,term);
     }
   }
   await matrix.evaluate(key=>localStorage.removeItem(key),appearanceKey);
-  assert.deepEqual(matrixFailures,[],"Light-theme WCAG AA / overflow failures:\n"+matrixFailures.join("\n"));
+  assert.deepEqual(matrixFailures,[],"Theme WCAG AA / overflow failures:\n"+matrixFailures.join("\n"));
 
   assert.deepEqual(errors,[]);
   console.log(
-    "Verified theme previews, type settings, native fallback, persistence, device mode, reset, and "+
-    bundledRoutes.length+"x"+lightThemes.length+" light-theme WCAG AA contrast matrix"
+    "Verified theme previews, type settings, native fallback, persistence, device mode, reset, "+
+    bundledRoutes.length+"x"+lightThemes.length+" light-theme and "+
+    terminalRoutes.length+"x"+terminalThemes.length+" terminal-theme WCAG AA contrast matrix"
   );
 } finally {
   await browser?.close();

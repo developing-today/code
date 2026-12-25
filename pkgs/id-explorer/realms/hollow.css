@@ -822,7 +822,7 @@ html[data-id-theme][data-id-theme] body {
   background-color: #09151f;
   color: #fff0cf;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home) {
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #8be1bd;
 }
 html[data-id-theme][data-id-theme] body button.primary,
