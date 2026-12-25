@@ -52,6 +52,7 @@ Model : {
     message : Str,
     ok : Bool,
     challenge : Challenge,
+    seed : U64,
 }
 
 ## Arcade challenge state. Stage 0 means no game; stages 1-6 are the
@@ -67,10 +68,12 @@ Challenge : {
     answered : Bool,
     hinted : Bool,
     done : Bool,
+    variant : U64,
+    owed : U64,
 }
 
 no_challenge : Challenge
-no_challenge = { stage: 0, score: 0, streak: 0, wins: 0, lives: 0, level: 0, answered: Bool.False, hinted: Bool.False, done: Bool.False }
+no_challenge = { stage: 0, score: 0, streak: 0, wins: 0, lives: 0, level: 0, answered: Bool.False, hinted: Bool.False, done: Bool.False, variant: 0, owed: 0 }
 
 title = "Moving Load Estimator"
 app_id = "moving-load-estimator"
@@ -88,7 +91,13 @@ panel = |model| { app_id, title, lines: display_lines(model), message: model.mes
 ## The calculator lines plus the challenge goal/score line and button row.
 ## `lines` itself stays calculator-only, so records are unchanged.
 display_lines : Model -> List(Str)
-display_lines = |model| List.concat(lines(model), challenge_lines(model))
+display_lines = |model| {
+    if challenge_active(model.challenge) {
+        List.concat(["Estimate hidden while the challenge runs - quit to see it again."], challenge_lines(model))
+    } else {
+        List.concat(lines(model), challenge_lines(model))
+    }
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -100,7 +109,7 @@ records : Model -> Str
 records = |model| Panel.records({ app_id, title, lines: lines(model), message: model.message, ok: model.ok })
 
 init : U64 -> Model
-init = |_seed| { entries: [], units: "m", mode: "load", focus: "", message: help, ok: Bool.True, challenge: no_challenge }
+init = |seed| { entries: [], units: "m", mode: "load", focus: "", message: help, ok: Bool.True, challenge: no_challenge, seed: seed % 1000000 }
 
 ## Limits that keep the panel readable and every product inside U64.
 max_rooms : U64
@@ -134,27 +143,82 @@ example = |model| {
         ["add", "kitchen", "medium", "8"],
         ["add", "kitchen", "small", "6"],
     ]
-    List.fold(steps, { ..init(0), challenge: model.challenge }, |m, words| apply(m, words))
+    List.fold(steps, { ..init(model.seed), units: model.units, challenge: model.challenge }, |m, words| apply(m, words))
 }
 
+## may be typed in any case. `reset` is handled here so it keeps the
+## chosen units and seed instead of wiping the whole setup, and the
+## worked example is paused while a challenge runs (it would give away
+## the bedroom round).
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, help, { reset: init, example, apply: run_words })
+update = |model, _pid, raw| {
+    word = trim_text(lower_text(raw))
+    if word == "reset" and challenge_active(model.challenge) {
+        refuse(model, "Reset paused while the challenge runs, so it cannot wipe your estimate mid-game. Quit first - quit keeps the estimate - then reset if you still want a clean slate.")
+    } else if word == "reset" {
+        { ..init(model.seed), units: model.units, message: "Reset: estimate and challenge cleared; units kept (${model.units}). ${help}" }
+    } else if word == "example" and challenge_active(model.challenge) {
+        refuse(model, "Example paused while the challenge runs - it would give away a round. Answer, hint, or quit first.")
+    } else {
+        Commands.dispatch(model, word, 160, help, { reset: init, example, apply: run_words })
+    }
+}
+
+lower_text : Str -> Str
+lower_text = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+is_space : U8 -> Bool
+is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
+
+trim_bytes : List(U8) -> List(U8)
+trim_bytes = |bytes| {
+    first = List.first(bytes) ?? 0
+    last = List.last(bytes) ?? 0
+    if !(List.is_empty(bytes)) and is_space(first) {
+        trim_bytes(List.drop_first(bytes, 1))
+    } else if !(List.is_empty(bytes)) and is_space(last) {
+        trim_bytes(List.drop_last(bytes, 1))
+    } else {
+        bytes
+    }
+}
+
+trim_text : Str -> Str
+trim_text = |text| Str.from_utf8_lossy(trim_bytes(Str.to_utf8(text)))
 
 ## Challenge words first; a bare whole number answers while a round is in
-## play. Everything else is the calculator exactly as before.
+## play. The calculator (add, items, example and friends) is paused for
+## the whole challenge so it cannot be used as an answer oracle; quit
+## hands it back with the estimate intact.
 run_words : Model, List(Str) -> Model
-run_words = |model, words| match words {
-    ["challenge"] => start_challenge(model)
-    ["next"] => next_round(model)
-    ["hint"] => use_hint(model)
-    ["answer", pick] => answer_round(model, pick)
-    _ => {
-        c = model.challenge
-        if List.len(words) == 1 and c.stage > 0 and !c.done and number(Str.to_utf8(Commands.arg(words, 0))) != bad {
-            answer_round(model, Commands.arg(words, 0))
+run_words = |model, words| {
+    verb = Commands.arg(words, 0)
+    n = List.len(words)
+    c = model.challenge
+    if verb == "challenge" {
+        if n == 1 { start_challenge(model) } else { refuse(model, "Enter challenge on its own to start the game.") }
+    } else if verb == "next" {
+        if n == 1 { next_round(model) } else { refuse(model, "Enter next on its own to move to the next round.") }
+    } else if verb == "hint" {
+        if n == 1 { use_hint(model) } else { refuse(model, "Enter hint on its own to buy a hint for this round.") }
+    } else if verb == "quit" {
+        if n != 1 {
+            refuse(model, "Enter quit on its own to leave the challenge.")
+        } else if c.stage == 0 {
+            refuse(model, "No challenge to quit. Type challenge to start one.")
         } else {
-            apply(model, words)
+            { ..model, ok: Bool.True, challenge: no_challenge, message: "Challenge quit - score ${c.score.to_str()} forfeited. The calculator and your estimate are back. ${help}" }
         }
+    } else if verb == "answer" {
+        if n == 2 { answer_round(model, Commands.arg(words, 1)) } else { refuse(model, "Enter answer <whole number>, such as answer 42.") }
+    } else if verb == "example" or verb == "help" or verb == "reset" {
+        refuse(model, "Enter ${verb} on its own.")
+    } else if n == 1 and challenge_active(c) and number(Str.to_utf8(verb)) != bad {
+        answer_round(model, verb)
+    } else if challenge_active(c) and (verb == "add" or verb == "remove" or verb == "room" or verb == "items" or verb == "load" or verb == "estimate" or verb == "units" or verb == "clear") {
+        refuse(model, "Calculator paused while the challenge runs - ${verb} would give away a round. Answer with a whole number, buy a hint, or quit to use the calculator.")
+    } else {
+        apply(model, words)
     }
 }
 
@@ -172,10 +236,10 @@ apply = |model, words| {
         } else {
             refuse(model, "Enter units m for cubic metres or units ft for cubic feet.")
         }
-    } else if verb == "items" and n == 1 {
-        shown(model, "items", "")
-    } else if (verb == "load" or verb == "estimate") and n == 1 {
-        shown(model, "load", "")
+    } else if verb == "items" {
+        if n == 1 { shown(model, "items", "") } else { refuse(model, "Enter items on its own for the item list.") }
+    } else if verb == "load" or verb == "estimate" {
+        if n == 1 { shown(model, "load", "") } else { refuse(model, "Enter load on its own for the whole-move estimate.") }
     } else if verb == "room" {
         name = room_name(Commands.arg(words, 1))
         if n != 2 {
@@ -185,10 +249,16 @@ apply = |model, words| {
         } else {
             shown(model, "room", name)
         }
-    } else if verb == "clear" and n == 1 {
-        shown({ ..init(0), units: model.units, challenge: model.challenge }, "load", "")
-    } else {
+    } else if verb == "clear" {
+        if n == 1 {
+            shown({ ..init(model.seed), units: model.units, challenge: model.challenge }, "load", "")
+        } else {
+            refuse(model, "Enter clear on its own to empty the list.")
+        }
+    } else if verb == "" {
         refuse(model, help)
+    } else {
+        refuse(model, "\"${verb}\" is not a command. ${help}")
     }
 }
 
@@ -364,9 +434,10 @@ blank_item = { name: "", box: Bool.False, w: 0, d: 0, h: 0 }
 ## each from 1 to 300, with or without a trailing cm.
 find_item : Str -> Try(Item, [Unknown])
 find_item = |text| {
-    match List.first(List.keep_if(catalog, |c| c.name == text)) {
+    lowered = lower_text(text)
+    match List.first(List.keep_if(catalog, |c| c.name == lowered)) {
         Ok(found) => Ok(found)
-        Err(_) => custom(text)
+        Err(_) => custom(lowered)
     }
 }
 
@@ -571,13 +642,56 @@ snapshot = |m| {
 }
 
 encode_challenge : Model -> Str
-encode_challenge = |m| {
-    c = m.challenge
+encode_challenge = |m| encode_fields(m.challenge, m.ok, m.seed)
+
+encode_fields : Challenge, Bool, U64 -> Str
+encode_fields = |c, ok, seed| {
     flag = |b| if b { "1" } else { "0" }
-    "ch ${c.stage.to_str()} ${c.score.to_str()} ${c.streak.to_str()} ${c.wins.to_str()} ${c.lives.to_str()} ${c.level.to_str()} ${flag(c.answered)} ${flag(c.hinted)} ${flag(c.done)} ${flag(m.ok)}"
+    "ch ${c.stage.to_str()} ${c.score.to_str()} ${c.streak.to_str()} ${c.wins.to_str()} ${c.lives.to_str()} ${c.level.to_str()} ${flag(c.answered)} ${flag(c.hinted)} ${flag(c.done)} ${flag(ok)} ${c.variant.to_str()} ${c.owed.to_str()} ${seed.to_str()}"
 }
 
-decode_challenge : Str -> Try({ challenge : Challenge, ok : Bool }, [BadState])
+## The first-pass `mle2` line had eleven words and no variant, owed or
+## seed; those snapshots still restore, as variant 0 with no debt.
+legacy_encode_fields : Challenge, Bool -> Str
+legacy_encode_fields = |c, ok| {
+    flag = |b| if b { "1" } else { "0" }
+    "ch ${c.stage.to_str()} ${c.score.to_str()} ${c.streak.to_str()} ${c.wins.to_str()} ${c.lives.to_str()} ${c.level.to_str()} ${flag(c.answered)} ${flag(c.hinted)} ${flag(c.done)} ${flag(ok)}"
+}
+
+hint_cost : U64 -> U64
+hint_cost = |stage| 20 + stage * 10
+
+## Most a score can be after `completed` rounds, winning every one in
+## order with the full streak bonus each time.
+max_score : U64 -> U64
+max_score = |completed| List.fold(List.map_with_index(List.repeat(0, completed), |_, i| i + 1), 0, |acc, stage| acc + points_for(stage) + (stage - 1) * 25)
+
+## Debt can only come from hint charges (up to the current round) and
+## wrong-answer penalties, so it is bounded by those charges.
+max_owed : U64, U64 -> U64
+max_owed = |stage, losses| List.fold(List.map_with_index(List.repeat(0, stage), |_, i| i + 1), 50 * losses, |acc, s| acc + hint_cost(s))
+
+## A challenge record the game can actually reach: wins and losses
+## account for every completed round, lives match the losses, a game
+## is done exactly when the last round was answered or the last life
+## was spent, and score and debt stay inside what play can produce.
+challenge_reachable : Challenge -> Bool
+challenge_reachable = |c| {
+    if c.stage < 1 or c.stage > 6 {
+        Bool.False
+    } else {
+        completed = if c.answered { c.stage } else { c.stage - 1 }
+        losses = if c.wins <= completed { completed - c.wins } else { 99 }
+        c.wins <= completed and c.lives + losses == 3 and
+            c.done == (c.answered and (c.stage == 6 or c.lives == 0)) and
+            (c.done or c.lives >= 1) and
+            c.streak <= c.wins and (losses > 0 or c.streak == c.wins) and
+            c.score <= max_score(completed) and (c.wins > 0 or c.score == 0) and
+            (c.owed == 0 or c.score == 0) and c.owed <= max_owed(c.stage, losses)
+    }
+}
+
+decode_challenge : Str -> Try({ challenge : Challenge, ok : Bool, seed : U64 }, [BadState])
 decode_challenge = |text| {
     words = Str.split_on(text, " ")
     num = |i| number(Str.to_utf8(Commands.arg(words, i)))
@@ -591,15 +705,22 @@ decode_challenge = |text| {
     hinted = num(8)
     done = num(9)
     ok_flag = num(10)
-    valid = Commands.arg(words, 0) == "ch" and List.len(words) == 11 and
-        stage >= 1 and stage <= 6 and score != bad and
+    variant = if List.len(words) == 14 { num(11) } else { 0 }
+    owed = if List.len(words) == 14 { num(12) } else { 0 }
+    seed = if List.len(words) == 14 { num(13) } else { 0 }
+    challenge = { stage, score, streak, wins, lives, level, answered: answered == 1, hinted: hinted == 1, done: done == 1, variant, owed }
+    canonical = if List.len(words) == 14 {
+        text == encode_fields(challenge, ok_flag == 1, seed)
+    } else {
+        text == legacy_encode_fields(challenge, ok_flag == 1)
+    }
+    valid = Commands.arg(words, 0) == "ch" and (List.len(words) == 11 or List.len(words) == 14) and
+        stage >= 1 and stage <= 6 and score != bad and owed != bad and seed < 1000000 and
         streak <= 6 and wins <= 6 and lives <= 3 and level >= 1 and level <= 9 and
-        answered <= 1 and hinted <= 1 and done <= 1 and ok_flag <= 1
+        answered <= 1 and hinted <= 1 and done <= 1 and ok_flag <= 1 and variant <= 4 and
+        canonical and challenge_reachable(challenge)
     if valid {
-        Ok({
-            challenge: { stage, score, streak, wins, lives, level, answered: answered == 1, hinted: hinted == 1, done: done == 1 },
-            ok: ok_flag == 1,
-        })
+        Ok({ challenge, ok: ok_flag == 1, seed })
     } else {
         Err(BadState)
     }
@@ -614,7 +735,7 @@ restore : Str -> Model
 restore = |text| {
     if Str.starts_with(text, "mle2\n") {
         parts = Str.split_on(text, "\n")
-        inner = Str.join_with(List.drop_first(parts, 3), "\n")
+        inner = Commands.arg(parts, 3)
         match decode_challenge(Commands.arg(parts, 1)) {
             Ok(saved) => {
                 base = restore(inner)
@@ -624,10 +745,10 @@ restore = |text| {
                 } else {
                     ""
                 }
-                if Str.starts_with(inner, "mle2\n") or snapshot(base) != inner {
+                if List.len(parts) != 4 or !(Str.starts_with(stored, "msg\t")) or Str.starts_with(inner, "mle2\n") or snapshot(base) != inner {
                     init(0)
                 } else {
-                    { ..base, challenge: saved.challenge, ok: saved.ok, message: if message == "" { challenge_message(saved.challenge) } else { message } }
+                    { ..base, seed: saved.seed, challenge: saved.challenge, ok: saved.ok, message: if message == "" { challenge_message(saved.challenge) } else { message } }
                 }
             }
             Err(_) => init(0)
@@ -662,30 +783,38 @@ restore_legacy = |text| {
 
 # --- Challenge -----------------------------------------------------------------
 ##
-## Six deterministic rounds from this app's own math: box volumes, tape
-## rolls, 25% headroom, cubic feet, truck loads and the worked example.
-## Every answer is a whole number computed by the formulas above, and a
-## harder run (next after game over) scales the quantities by its level.
-## Correct answers earn points plus a streak bonus; wrong answers cost
-## 50 pts and a life (three lives); a hint costs 30 pts once per round.
-## Four or more wins out of six is a win.
+## Six rounds from this app's own math: box volumes, tape rolls, 25%
+## headroom, cubic feet, truck loads and the worked example. The seed
+## picks a variant that rotates the round order and shifts every
+## quantity, and each new game advances the seed, so answers cannot be
+## memorised from a previous run. A harder run (next after game over)
+## also scales the quantities by its level. Correct answers earn points
+## plus a streak bonus; wrong answers cost 50 pts and a life (three
+## lives); a hint costs 20 + 10 x round pts once per round, taken as
+## debt when the score cannot cover it, so it is never free. Four or
+## more wins out of six is a win, graded S-F. The calculator and the
+## worked example are paused while a game runs; quit hands them back.
 
 Scenario : { prompt : Str, goal_num : U64, hint_text : Str }
 
-scenario_for : U64, U64 -> Scenario
-scenario_for = |stage, level| {
+scenario_for : U64, U64, U64 -> Scenario
+scenario_for = |stage, level, variant| {
     k = if level == 0 { 1 } else { level }
-    match stage {
+    v = variant
+    kind = if stage == 0 { 1 } else { (stage - 1 + v) % 6 + 1 }
+    match kind {
         1 => {
-            cm3 = volume(item_of("medium")) * (6 * k) + volume(item_of("small")) * (4 * k)
+            medium = (6 + v) * k
+            small = (4 + v) * k
+            cm3 = volume(item_of("medium")) * medium + volume(item_of("small")) * small
             {
-                prompt: "${(6 * k).to_str()} medium boxes (50x40x40 cm) and ${(4 * k).to_str()} small boxes (40x30x30 cm): total volume in hundredths of a m³, rounded half up?",
+                prompt: "${medium.to_str()} medium boxes (50x40x40 cm) and ${small.to_str()} small boxes (40x30x30 cm): total volume in hundredths of a m³, rounded half up?",
                 goal_num: div_round(cm3, 10000),
                 hint_text: "Volume is width x depth x height per box; add them up, then divide cm³ by 10000 for hundredths of a m³.",
             }
         }
         2 => {
-            boxes = 37 * k
+            boxes = (37 + 6 * v) * k
             {
                 prompt: "You pack ${boxes.to_str()} boxes and use one roll of tape per 8 boxes: how many rolls do you need?",
                 goal_num: (boxes + 7) / 8,
@@ -693,35 +822,39 @@ scenario_for = |stage, level| {
             }
         }
         3 => {
-            cm3 = 9000000 * k
+            total = (9 + v) * k
+            cm3 = total * 1000000
             {
-                prompt: "A load is ${(9 * k).to_str()} m³. With 25% headroom, how many hundredths of a m³ must the van hold?",
+                prompt: "A load is ${total.to_str()} m³. With 25% headroom, how many hundredths of a m³ must the van hold?",
                 goal_num: div_round(div_round(cm3 * 5, 4), 10000),
                 hint_text: "Headroom multiplies by 5/4; hundredths of a m³ are cm³ divided by 10000.",
             }
         }
         4 => {
-            cm3 = volume(item_of("sofa")) * k
+            sofas = (1 + v) * k
+            cm3 = volume(item_of("sofa")) * sofas
             {
-                prompt: "${plural(k, "sofa", "sofas")} at 200x90x85 cm each: total volume in tenths of a ft³, rounded half up?",
+                prompt: "${plural(sofas, "sofa", "sofas")} at 200x90x85 cm each: total volume in tenths of a ft³, rounded half up?",
                 goal_num: div_round(cm3 * 78125, 221225364),
                 hint_text: "One sofa is 1530000 cm³ and a cubic metre is about 35.3 ft³, so tenths of a ft³ are roughly cm³ x 353 / 1000000.",
             }
         }
         5 => {
-            cm3 = 60000000 * k
+            total = (60 + 7 * v) * k
+            cm3 = total * 1000000
             {
-                prompt: "A move is ${(60 * k).to_str()} m³. A 7.5-tonne truck holds 35 m³ and you keep 25% headroom: how many truck loads?",
+                prompt: "A move is ${total.to_str()} m³. A 7.5-tonne truck holds 35 m³ and you keep 25% headroom: how many truck loads?",
                 goal_num: recommend(cm3).loads,
                 hint_text: "With headroom each load carries at most 28 m³; loads round up from total / 28.",
             }
         }
         _ => {
-            furniture = (volume(item_of("double-bed")) + volume(item_of("wardrobe")) + volume(item_of("dresser"))) * k
-            boxes = volume(item_of("medium")) * (6 * k) + volume(item_of("small")) * (4 * k)
+            bedrooms = (1 + v) * k
+            furniture = (volume(item_of("double-bed")) + volume(item_of("wardrobe")) + volume(item_of("dresser"))) * bedrooms
+            boxes = volume(item_of("medium")) * (6 * bedrooms) + volume(item_of("small")) * (4 * bedrooms)
             cm3 = furniture + boxes
             {
-                prompt: "${plural(k, "bedroom", "bedrooms")} like the example (double-bed 1.40 m³, wardrobe 1.20, dresser 0.48, 6 medium boxes, 4 small boxes each): total in hundredths of a m³, rounded half up?",
+                prompt: "${plural(bedrooms, "bedroom", "bedrooms")} like the example (double-bed 1.40 m³, wardrobe 1.20, dresser 0.48, 6 medium boxes, 4 small boxes each): total in hundredths of a m³, rounded half up?",
                 goal_num: div_round(cm3, 10000),
                 hint_text: "Per bedroom the furniture is 3.08 m³; a medium box is 0.08 m³ and a small box 0.036 m³.",
             }
@@ -751,24 +884,57 @@ challenge_message = |c| {
     if c.done {
         "Challenge over: ${verdict_word(c.wins)} - score ${c.score.to_str()}, wins ${c.wins.to_str()}/6, grade ${grade_for(c.wins)}. Type next for a harder run or challenge to play again."
     } else {
-        sc = scenario_for(c.stage, c.level)
+        sc = scenario_for(c.stage, c.level, c.variant)
         "Round ${c.stage.to_str()}/6 (level ${c.level.to_str()}): ${sc.prompt} Answer with a whole number (worth ${points_for(c.stage).to_str()} pts)."
     }
 }
 
+## The declared button row lists exact command strings the parser
+## accepts, and only the ones that work in the current state: answer
+## choices (the goal among two near misses, rotated by round, variant
+## and level so the right one is not always first), hint and quit
+## while a round is open; next once it is answered; challenge, example
+## and items when no game is running.
+buttons_for : Challenge -> Str
+buttons_for = |c| {
+    if c.stage == 0 {
+        "Buttons: [challenge] [example] [items] [help] [reset]"
+    } else if c.done {
+        "Buttons: [next] [challenge] [example] [items] [help] [reset]"
+    } else if c.answered {
+        "Buttons: [next] [challenge] [quit] [help]"
+    } else {
+        goal = scenario_for(c.stage, c.level, c.variant).goal_num
+        step = if goal / 10 == 0 { 1 } else { goal / 10 }
+        low = goal - step
+        high = goal + step
+        options = match (c.stage + c.variant + c.level) % 3 {
+            0 => [low, goal, high]
+            1 => [goal, high, low]
+            _ => [high, low, goal]
+        }
+        picks = Str.join_with(List.map(options, |n| "[answer ${n.to_str()}]"), " ")
+        "Buttons: ${picks} [hint] [quit] [help]"
+    }
+}
+
+challenge_active : Challenge -> Bool
+challenge_active = |c| c.stage >= 1 and !(c.done)
+
 challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     c = model.challenge
-    buttons = "[Challenge] [Hint] [Next] [Help] [Reset]"
+    buttons = buttons_for(c)
     if c.stage == 0 {
-        ["Goal: type challenge for 6 rounds of load-estimating - boxes, vans and truck loads!", buttons]
+        ["Goal: win 4+ of 6 rounds - type challenge for load-estimating rounds of boxes, vans and truck loads!", buttons]
     } else if c.done {
         ["Challenge over: ${verdict_word(c.wins)} score ${c.score.to_str()} wins ${c.wins.to_str()}/6 grade ${grade_for(c.wins)} - next starts a harder run", buttons]
     } else {
         danger = if c.lives == 1 { " DANGER: last life!" } else { "" }
+        debt = if c.owed > 0 { " debt ${c.owed.to_str()}" } else { "" }
         [
-            "Goal: round ${c.stage.to_str()}/6 level ${c.level.to_str()} score ${c.score.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} - answer with a whole number!${danger}",
-            scenario_for(c.stage, c.level).prompt,
+            "Goal: win 4+ of 6 - round ${c.stage.to_str()}/6 level ${c.level.to_str()} score ${c.score.to_str()}${debt} wins ${c.wins.to_str()}/6 streak ${c.streak.to_str()} lives ${c.lives.to_str()} - answer with a whole number!${danger}",
+            scenario_for(c.stage, c.level, c.variant).prompt,
             buttons,
         ]
     }
@@ -776,8 +942,8 @@ challenge_lines = |model| {
 
 begin_challenge : Model, U64, Str -> Model
 begin_challenge = |model, level, prefix| {
-    fresh = { stage: 1, score: 0, streak: 0, wins: 0, lives: 3, level, answered: Bool.False, hinted: Bool.False, done: Bool.False }
-    { ..model, ok: Bool.True, challenge: fresh, message: "${prefix}${challenge_message(fresh)}" }
+    fresh = { stage: 1, score: 0, streak: 0, wins: 0, lives: 3, level, answered: Bool.False, hinted: Bool.False, done: Bool.False, variant: model.seed % 5, owed: 0 }
+    { ..model, ok: Bool.True, seed: (model.seed + 1) % 1000000, challenge: fresh, message: "${prefix}${challenge_message(fresh)}" }
 }
 
 start_challenge : Model -> Model
@@ -794,25 +960,29 @@ next_round : Model -> Model
 next_round = |model| {
     c = model.challenge
     if c.stage == 0 {
-        start_challenge(model)
+        { ..model, ok: Bool.False, message: "No challenge in play. Type challenge to start one." }
     } else if c.done {
-        level = if c.level >= 9 { 9 } else { c.level + 1 }
-        begin_challenge(model, level, "Harder run! ")
+        if c.level >= 9 {
+            begin_challenge(model, 9, "Top level again! ")
+        } else {
+            begin_challenge(model, c.level + 1, "Harder run! ")
+        }
     } else if !c.answered {
         { ..model, ok: Bool.False, message: "Danger: answer round ${c.stage.to_str()} first with a whole number - skipping is not allowed!" }
     } else {
         advanced = { ..c, stage: c.stage + 1, answered: Bool.False, hinted: Bool.False }
-        { ..model, ok: Bool.True, challenge: advanced, message: "Stakes rise. ${challenge_message(advanced)}" }
+        { ..model, ok: Bool.True, challenge: advanced, message: "Stakes rise: ${points_for(advanced.stage).to_str()} pts on offer, hints now ${hint_cost(advanced.stage).to_str()} pts. ${challenge_message(advanced)}" }
     }
 }
 
 use_hint : Model -> Model
 use_hint = |model| {
     c = model.challenge
-    sc = scenario_for(c.stage, c.level)
+    sc = scenario_for(c.stage, c.level, c.variant)
     low = sc.goal_num * 3 / 4
     high = sc.goal_num * 5 / 4 + 1
     text = "${sc.hint_text} The answer is between ${low.to_str()} and ${high.to_str()}."
+    cost = hint_cost(c.stage)
     if c.stage == 0 or c.done {
         { ..model, ok: Bool.False, message: "No round in play. Type challenge to start." }
     } else if c.answered {
@@ -820,35 +990,41 @@ use_hint = |model| {
     } else if c.hinted {
         { ..model, ok: Bool.True, message: "Hint (already paid): ${text}" }
     } else {
-        charged = { ..c, hinted: Bool.True, score: if c.score >= 30 { c.score - 30 } else { 0 } }
-        { ..model, ok: Bool.True, challenge: charged, message: "Hint (-30 pts): ${text} Score ${charged.score.to_str()}." }
+        paid = if c.score >= cost { cost } else { c.score }
+        charged = { ..c, hinted: Bool.True, score: c.score - paid, owed: c.owed + (cost - paid) }
+        debt = if charged.owed > 0 { " Debt ${charged.owed.to_str()} pts comes off your next winnings." } else { "" }
+        { ..model, ok: Bool.True, challenge: charged, message: "Hint (-${cost.to_str()} pts): ${text} Score ${charged.score.to_str()}.${debt}" }
     }
 }
 
 answer_round : Model, Str -> Model
 answer_round = |model, pick| {
     c = model.challenge
-    sc = scenario_for(c.stage, c.level)
+    sc = scenario_for(c.stage, c.level, c.variant)
     given = number(Str.to_utf8(pick))
     if c.stage == 0 or c.done {
         { ..model, ok: Bool.False, message: "No round in play. Type challenge to start." }
     } else if c.answered {
         { ..model, ok: Bool.False, message: "Round ${c.stage.to_str()} is already answered. Type next." }
     } else if given == bad {
-        { ..model, ok: Bool.False, message: "Answer with a whole number, such as answer 42." }
+        { ..model, ok: Bool.False, message: "\"${pick}\" is not a whole number from 0 to 999999. Answer with a whole number, such as answer 42." }
     } else if given == sc.goal_num {
         bonus = c.streak * 25
         gained = points_for(c.stage) + bonus
-        won = { ..c, score: c.score + gained, streak: c.streak + 1, wins: c.wins + 1, answered: Bool.True, done: c.stage == 6 }
+        repaid = if c.owed >= gained { gained } else { c.owed }
+        won = { ..c, score: c.score + (gained - repaid), owed: c.owed - repaid, streak: c.streak + 1, wins: c.wins + 1, answered: Bool.True, done: c.stage == 6 }
+        debt = if repaid > 0 { " Debt ${repaid.to_str()} pts repaid." } else { "" }
         tail = if won.done {
             "Challenge complete: ${verdict_word(won.wins)}, grade ${grade_for(won.wins)}! Type next for a harder run."
         } else {
             "Type next for round ${(c.stage + 1).to_str()}."
         }
-        { ..model, ok: Bool.True, challenge: won, message: "Correct! The answer is ${sc.goal_num.to_str()}. +${gained.to_str()} pts (streak bonus ${bonus.to_str()}). Score ${won.score.to_str()}. ${tail}" }
+        { ..model, ok: Bool.True, challenge: won, message: "Correct! The answer is ${sc.goal_num.to_str()}. +${gained.to_str()} pts (streak bonus ${bonus.to_str()}).${debt} Score ${won.score.to_str()}. ${tail}" }
     } else {
         lives = if c.lives >= 1 { c.lives - 1 } else { 0 }
-        lost = { ..c, score: if c.score >= 50 { c.score - 50 } else { 0 }, streak: 0, lives, answered: Bool.True, done: lives == 0 or c.stage == 6 }
+        paid = if c.score >= 50 { 50 } else { c.score }
+        lost = { ..c, score: c.score - paid, owed: c.owed + (50 - paid), streak: 0, lives, answered: Bool.True, done: lives == 0 or c.stage == 6 }
+        debt = if lost.owed > 0 { " Debt ${lost.owed.to_str()} pts comes off your next winnings." } else { "" }
         tail = if lives == 0 {
             "Game over: ${verdict_word(lost.wins)}, grade ${grade_for(lost.wins)}. Type next for a harder run or challenge to retry."
         } else if lost.done {
@@ -858,7 +1034,7 @@ answer_round = |model, pick| {
         } else {
             "Lives left ${lives.to_str()}. Type next for round ${(c.stage + 1).to_str()}."
         }
-        { ..model, ok: Bool.False, challenge: lost, message: "Wrong! The answer is ${sc.goal_num.to_str()}, not ${given.to_str()}. -50 pts. Score ${lost.score.to_str()}. ${tail}" }
+        { ..model, ok: Bool.False, challenge: lost, message: "Wrong! The answer is ${sc.goal_num.to_str()}, not ${given.to_str()}. -50 pts.${debt} Score ${lost.score.to_str()}. ${tail}" }
     }
 }
 
@@ -875,7 +1051,7 @@ expect volume(item_of("sofa")) == 1530000 and volume(item_of("medium")) == 80000
 # Custom sizes: whole centimetres from 1 to 300 a side, written back plainly.
 expect item_of("200x90x85").name == "200x90x85" and item_of("090x90x85cm").name == "90x90x85" and !(item_of("12x34x56").box)
 expect find_item("301x10x10") == Err(Unknown) and find_item("0x10x10") == Err(Unknown) and find_item("10x10") == Err(Unknown) and find_item("10x10x10x10") == Err(Unknown)
-expect find_item("1.5x10x10") == Err(Unknown) and find_item("piano") == Err(Unknown) and find_item("") == Err(Unknown) and find_item("Sofa") == Err(Unknown)
+expect find_item("1.5x10x10") == Err(Unknown) and find_item("piano") == Err(Unknown) and find_item("") == Err(Unknown) and item_of("Sofa").name == "sofa" and item_of("200X90X85CM").name == "200x90x85"
 expect room_name("Kids-Room") == "kids-room" and room_name("") == "" and room_name("living room") == "" and room_name("a_b") == "" and room_name("abcdefghijklmnopqrstu") == ""
 
 # Recommendations keep a quarter in hand: 3.2 m³ is the most a 4 m³ van
@@ -936,7 +1112,7 @@ expect !(run(["add a_b medium"]).ok) and !(run(["add hall medium 2 3"]).ok) and 
 expect !(run(["add hall medium 2", "remove hall medium 3"]).ok) and !(run(["add hall medium", "remove hall small"]).ok) and !(run(["add hall medium", "remove den"]).ok)
 expect !(run(["room"]).ok) and !(run(["room hall"]).ok) and !(run(["units yards"]).ok) and !(run(["units"]).ok)
 expect update(example(init(0)), 1, "add bedroom piano").entries == example(init(0)).entries and !(update(example(init(0)), 1, "add bedroom piano").ok)
-expect run(["frobnicate"]).message == help and run([""]).message == help and !(run([""]).ok) and run(["help"]).message == help
+expect Str.contains(run(["frobnicate"]).message, "\"frobnicate\" is not a command") and run([""]).message == help and !(run([""]).ok) and run(["help"]).message == help
 expect !(update(init(0), 1, "add hall medium\nadd hall small").ok) and update(init(0), 1, "add hall medium\n").ok
 
 # Room and line limits.
@@ -962,16 +1138,18 @@ expect restore("mle1 m load - hall/medium/2 hall/medium/3") == init(0) and resto
 expect Str.contains(view(example(init(0))), "Moving Load Estimator") and Str.contains(records(example(init(0))), "Recommended: a large van (12 m³)")
 expect Str.contains(stdio_view(example(init(0))), "Total 7.46 m³ (263.4 ft³)")
 
-# Challenge: idle view carries the goal and buttons, records stay as before,
-# and a bare number is still just a calculator error while idle.
-expect Str.contains(view(init(0)), "Goal: type challenge") and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
-expect !(Str.contains(records(init(0)), "Challenge")) and !(Str.contains(records(example(init(0))), "[Challenge]"))
-expect run(["62"]).message == help and !(run(["62"]).ok) and !(run(["answer", "62"]).ok) and !(run(["hint"]).ok)
+# Challenge: idle view carries the goal and a declared Buttons row of
+# exact, state-aware command strings; records stay as before, and a
+# bare number while idle explains itself.
+expect Str.contains(view(init(0)), "Goal: win 4+ of 6 rounds") and Str.contains(view(init(0)), "Buttons: [challenge] [example] [items] [help] [reset]")
+expect !(Str.contains(view(init(0)), "[hint]")) and !(Str.contains(records(init(0)), "Buttons:")) and !(Str.contains(records(example(init(0))), "Buttons:"))
+expect Str.contains(run(["62"]).message, "\"62\" is not a command") and !(run(["62"]).ok) and !(run(["answer 62"]).ok) and !(run(["hint"]).ok) and !(run(["next"]).ok) and !(run(["quit"]).ok)
 expect {
     m = update(init(0), 1, "challenge")
     m.ok and m.challenge.stage == 1 and m.challenge.lives == 3 and m.challenge.level == 1 and
-        Str.contains(m.message, "Round 1/6") and Str.contains(view(m), "Goal: round 1/6") and
-        Str.contains(view(m), "[Challenge] [Hint] [Next] [Help] [Reset]")
+        Str.contains(m.message, "Round 1/6") and Str.contains(view(m), "Goal: win 4+ of 6 - round 1/6") and
+        Str.contains(view(m), "wins 0/6") and
+        Str.contains(view(m), "Buttons: [answer 68] [answer 56] [answer 62] [hint] [quit] [help]")
 }
 
 # Win path, answers from the formulas: 6 medium + 4 small is 624000 cm³
@@ -979,8 +1157,8 @@ expect {
 # hundredths, a sofa is 540 tenths of a ft³, 60 m³ is 3 truck loads, and
 # the example bedroom is 3704000 cm³ (370 hundredths). Points 100..350
 # plus streak bonuses 0..125 make 1725.
-expect scenario_for(1, 1).goal_num == 62 and scenario_for(2, 1).goal_num == 5 and scenario_for(3, 1).goal_num == 1125
-expect scenario_for(4, 1).goal_num == 540 and scenario_for(5, 1).goal_num == 3 and scenario_for(6, 1).goal_num == 370
+expect scenario_for(1, 1, 0).goal_num == 62 and scenario_for(2, 1, 0).goal_num == 5 and scenario_for(3, 1, 0).goal_num == 1125
+expect scenario_for(4, 1, 0).goal_num == 540 and scenario_for(5, 1, 0).goal_num == 3 and scenario_for(6, 1, 0).goal_num == 370
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "62")
     r2 = update(update(r1, 1, "next"), 1, "answer 5")
@@ -1008,15 +1186,15 @@ expect {
         Str.contains(r3.message, "grade F")
 }
 
-# Hints cost 30 pts once per round and give the formula and a range;
-# answering twice or skipping ahead is refused.
+# Hints cost 20 + 10 x round pts once per round and give the formula
+# and a range; answering twice or skipping ahead is refused.
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer 62")
     r2 = update(r1, 1, "next")
     h1 = update(r2, 1, "hint")
     h2 = update(h1, 1, "hint")
-    h1.ok and h1.challenge.score == 70 and Str.contains(h1.message, "Hint (-30 pts)") and
-        Str.contains(h1.message, "between 3 and 7") and h2.challenge.score == 70 and
+    h1.ok and h1.challenge.score == 60 and Str.contains(h1.message, "Hint (-40 pts)") and
+        Str.contains(h1.message, "between 3 and 7") and h2.challenge.score == 60 and
         !(update(r1, 1, "answer 62").ok) and !(update(r2, 1, "answer x").ok)
 }
 expect {
@@ -1025,18 +1203,19 @@ expect {
     !blocked.ok and blocked.challenge.stage == 1 and Str.contains(blocked.message, "Danger: answer round 1 first")
 }
 
-# Next after game over starts a harder run: level 2 doubles the quantities,
-# so round 1 is 12 medium + 8 small boxes, 1248000 cm³, 125 hundredths.
-expect scenario_for(1, 2).goal_num == 125 and scenario_for(2, 2).goal_num == 10
+# Next after game over starts a harder run at level 2, and the seed
+# has advanced, so the variant rotates round 1 to tape rolls:
+# (37 + 6) x 2 = 86 boxes need 11 rolls.
+expect scenario_for(1, 2, 0).goal_num == 125 and scenario_for(2, 2, 0).goal_num == 10 and scenario_for(1, 2, 1).goal_num == 11
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer 1")
     r2 = update(update(r1, 1, "next"), 1, "answer 1")
     r3 = update(update(r2, 1, "next"), 1, "answer 1")
     again = update(r3, 1, "next")
-    a1 = update(again, 1, "answer 125")
+    a1 = update(again, 1, "answer 11")
     again.challenge.level == 2 and again.challenge.stage == 1 and again.challenge.score == 0 and
         again.challenge.lives == 3 and Str.contains(again.message, "Harder run!") and
-        Str.contains(again.message, "12 medium boxes") and a1.ok and a1.challenge.score == 100
+        Str.contains(again.message, "86 boxes") and again.challenge.variant == 1 and a1.ok and a1.challenge.score == 100
 }
 
 # Snapshots: a game in progress round-trips through the mle2 envelope,
@@ -1055,21 +1234,162 @@ expect {
 expect restore("mle1 m load - hall/medium/2").challenge == no_challenge and snapshot(run(["add hall medium 2"])) == "mle1 m load - hall/medium/2"
 expect restore("mle2\nch 9 0 0 0 3 1 0 0 0 1\nmsg\tx\n") == init(0) and restore("mle2\nnonsense\nmsg\tx\n") == init(0)
 
-# The calculator still works during and after a challenge, and clear and
-# example carry the challenge through their reconstructions.
+# The calculator and example are paused for the whole challenge so
+# they cannot be used as an answer oracle, and the estimate is hidden;
+# quit hands them back with the estimate intact, and after game over
+# the calculator works again.
 expect {
-    m1 = update(update(init(0), 1, "challenge"), 1, "answer 62")
-    m2 = update(m1, 1, "add hall medium 2")
-    m3 = update(m2, 1, "clear")
-    m4 = update(m3, 1, "example")
-    m2.ok and m2.entries == [{ room: "hall", item: "medium", count: 2 }] and
-        m2.challenge.score == 100 and List.is_empty(m3.entries) and m3.challenge.score == 100 and
-        m4.challenge.score == 100 and Str.contains(m4.message, "Recommended: a large van")
+    m1 = update(example(init(0)), 1, "challenge")
+    blocked_add = update(m1, 1, "add hall medium 2")
+    blocked_example = update(m1, 1, "example")
+    blocked_items = update(m1, 1, "items")
+    quit = update(m1, 1, "quit")
+    back = update(quit, 1, "add hall medium 2")
+    !blocked_add.ok and Str.contains(blocked_add.message, "Calculator paused") and
+        !blocked_example.ok and Str.contains(blocked_example.message, "Example paused") and
+        !blocked_items.ok and !(Str.contains(view(m1), "bedroom: 10 boxes")) and
+        Str.contains(view(m1), "Estimate hidden") and
+        quit.challenge == no_challenge and quit.entries == example(init(0)).entries and
+        back.ok and List.len(back.entries) == 12
 }
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer 1")
     r2 = update(update(r1, 1, "next"), 1, "answer 1")
     r3 = update(update(r2, 1, "next"), 1, "answer 1")
     m = update(r3, 1, "add hall chair")
-    m.ok and Str.contains(Str.join_with(lines(m), " "), "Total 0.20 m³")
+    m.ok and Str.contains(Str.join_with(lines(m), " "), "Total 0.20 m³") and
+        Str.contains(view(r3), "Buttons: [next] [challenge] [example] [items] [help] [reset]")
+}
+
+# Button-only paths: every label in the Buttons row is a verbatim
+# command, so a whole game can be played by clicking. The correct
+# choice is present each round but not always first.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    r1 = update(m0, 1, "answer 62")
+    m1 = update(r1, 1, "next")
+    r2 = update(m1, 1, "answer 5")
+    m2 = update(r2, 1, "next")
+    r3 = update(m2, 1, "answer 1125")
+    m3 = update(r3, 1, "next")
+    r4 = update(m3, 1, "answer 540")
+    m4 = update(r4, 1, "next")
+    r5 = update(m4, 1, "answer 3")
+    m5 = update(r5, 1, "next")
+    r6 = update(m5, 1, "answer 370")
+    Str.contains(view(m0), "[answer 62]") and Str.contains(view(m1), "[answer 5]") and
+        Str.contains(view(m2), "[answer 1125]") and Str.contains(view(m3), "[answer 540]") and
+        Str.contains(view(m4), "[answer 3]") and Str.contains(view(m5), "[answer 370]") and
+        Str.contains(view(r1), "Buttons: [next] [challenge] [quit] [help]") and
+        !(Str.contains(view(r1), "[hint]")) and
+        r6.challenge.done and r6.challenge.wins == 6 and Str.contains(r6.message, "YOU WIN")
+}
+expect {
+    m0 = update(init(0), 1, "challenge")
+    r1 = update(m0, 1, "answer 56")
+    m1 = update(r1, 1, "next")
+    r2 = update(m1, 1, "answer 4")
+    m2 = update(r2, 1, "next")
+    r3 = update(m2, 1, "answer 1013")
+    Str.contains(view(m0), "[answer 56]") and Str.contains(view(m1), "[answer 4]") and
+        Str.contains(view(m2), "[answer 1013]") and
+        r3.challenge.done and r3.challenge.lives == 0 and Str.contains(r3.message, "YOU LOSE")
+}
+
+# Case is ignored everywhere, and malformed challenge and calculator
+# commands explain what to enter instead of falling back to help.
+expect run(["ADD HALL Sofa", "UNITS FT"]).ok and run(["ADD HALL Sofa"]).entries == [{ room: "hall", item: "sofa", count: 1 }]
+expect {
+    m = update(init(0), 1, "Challenge")
+    r = update(m, 1, "ANSWER 62")
+    m.challenge.stage == 1 and r.ok and r.challenge.score == 100
+}
+expect Str.contains(run(["challenge now"]).message, "challenge on its own") and
+    Str.contains(run(["answer"]).message, "answer <whole number>") and
+    Str.contains(run(["answer 1 2"]).message, "answer <whole number>") and
+    Str.contains(run(["hint please"]).message, "hint on its own") and
+    Str.contains(run(["next round"]).message, "next on its own") and
+    Str.contains(run(["items all"]).message, "items on its own") and
+    Str.contains(run(["clear all"]).message, "clear on its own") and
+    Str.contains(run(["example please"]).message, "example on its own")
+expect {
+    m = update(init(0), 1, "challenge")
+    Str.contains(update(m, 1, "answer x").message, "not a whole number") and
+        Str.contains(update(m, 1, "answer 1234567").message, "0 to 999999") and
+        update(m, 1, "answer x").challenge == m.challenge
+}
+
+# A hint bought at score 0 is debt, repaid from the next winnings,
+# so it is never free; wrong-answer penalties work the same way.
+expect {
+    m = update(init(0), 1, "challenge")
+    h = update(m, 1, "hint")
+    r = update(h, 1, "answer 62")
+    h.challenge.score == 0 and h.challenge.owed == 30 and
+        Str.contains(h.message, "Debt 30 pts") and
+        r.challenge.score == 70 and r.challenge.owed == 0 and restore(snapshot(r)) == r
+}
+expect {
+    m = update(init(0), 1, "challenge")
+    r = update(m, 1, "answer 1")
+    r.challenge.score == 0 and r.challenge.owed == 50 and restore(snapshot(r)) == r
+}
+
+# The seed picks the variant: seed 1 opens with tape rolls for
+# 37 + 6 = 43 boxes (6 rolls), seed 7 with 11 m³ of headroom
+# (1375 hundredths), and restarting advances the variant instead of
+# replaying the same rounds.
+expect {
+    m = update(init(1), 1, "challenge")
+    r = update(m, 1, "answer 6")
+    m.challenge.variant == 1 and Str.contains(m.message, "43 boxes") and r.ok
+}
+expect {
+    m = update(init(7), 1, "challenge")
+    m.challenge.variant == 2 and Str.contains(m.message, "11 m³") and update(m, 1, "answer 1375").ok
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(update(m1, 1, "quit"), 1, "challenge")
+    m1.challenge.variant == 0 and m2.challenge.variant == 1 and
+        Str.contains(m2.message, "43 boxes")
+}
+
+# Reset keeps the units and seed while clearing estimate and game;
+# example keeps the units too.
+expect {
+    m = run(["units ft", "add hall sofa"])
+    r = update(m, 1, "reset")
+    r.units == "ft" and List.is_empty(r.entries) and r.challenge == no_challenge and
+        Str.contains(r.message, "units kept (ft)")
+}
+expect {
+    m = update(run(["units ft"]), 1, "example")
+    m.units == "ft" and Str.contains(Str.join_with(lines(m), " "), "130.8 ft³")
+}
+expect {
+    m = update(update(init(3), 1, "add hall sofa"), 1, "challenge")
+    blocked = update(m, 1, "reset")
+    r = update(update(m, 1, "quit"), 1, "reset")
+    !blocked.ok and blocked.entries == m.entries and blocked.challenge == m.challenge and
+        r.challenge == no_challenge and r.seed == m.seed and List.is_empty(r.entries)
+}
+
+# Forged challenge snapshots are rejected: impossible scores, wins,
+# lives, done/answered combinations, debt beside a score, unknown
+# variants, non-canonical numbers and malformed envelopes. A genuine
+# first-pass eleven-word mle2 line still restores as variant 0.
+expect restore("mle2\nch 1 9999 0 0 3 1 0 0 0 1 0 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 1 0 0 1 3 1 0 0 0 1 0 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 2 0 0 0 3 1 0 0 0 1 0 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 6 0 0 0 0 1 1 0 0 1 0 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 1 0 0 0 3 1 0 0 1 1 0 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 1 100 1 1 3 1 1 0 0 1 0 30 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 1 0 0 0 3 1 0 0 0 1 9 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 01 0 0 0 3 1 0 0 0 1 0 0 0\nmsg\tx\n") == init(0)
+expect restore("mle2\nch 1 0 0 0 3 1 0 0 0 1 0 0 0\nnope\n") == init(0)
+expect restore("mle2\nch 1 0 0 0 3 1 0 0 0 1 0 0 0\nmsg\tx\nextra") == init(0)
+expect {
+    m = restore("mle2\nch 1 0 0 0 3 1 0 0 0 1\nmsg\tx\n")
+    m.challenge.stage == 1 and m.challenge.variant == 0 and m.challenge.owed == 0 and m.message == "x"
 }
