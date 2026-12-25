@@ -714,7 +714,8 @@ impl RemoteWorldSession {
     fn unpatch(&mut self, frame: Value) -> Result<Value> {
         unpatch_view(&mut self.screen, frame).map_err(|()| {
             self.resume_token = None;
-            anyhow::Error::new(SessionDropped::Patch)
+            anyhow::anyhow!("the host sent a screen patch on another base")
+                .context(SessionDropped::Patch)
         })
     }
 
