@@ -89,6 +89,7 @@ public final class PlayerActivity extends Activity {
     private final NotebookExit exit = new NotebookExit();
     private boolean leaving;
     private boolean errorDialogShowing;
+    private AlertDialog errorDialog;
     private AlertDialog confirmation;
     private PlayerHistory history;
     private Button options;
@@ -623,13 +624,22 @@ public final class PlayerActivity extends Activity {
             return CatalogRouting.playerUrl(fallbackAppOrUrl, null);
         }
         if (fallbackAppOrUrl != null) {
-            int idx = fallbackAppOrUrl.indexOf("?app=");
-            if (idx >= 0) {
-                String tail = fallbackAppOrUrl.substring(idx + 5);
-                int amp = tail.indexOf('&');
-                String candidate = amp >= 0 ? tail.substring(0, amp) : tail;
-                if (CatalogRouting.validId(candidate)) {
-                    return CatalogRouting.playerUrl(candidate, null);
+            String trustedHosted = CatalogRouting.ORIGIN + "/try/player/";
+            String prefix = fallbackAppOrUrl.startsWith(trustedHosted) ? trustedHosted
+                    : fallbackAppOrUrl.startsWith(OfflineAssets.ROOT) ? OfflineAssets.ROOT : null;
+            if (prefix != null && fallbackAppOrUrl.length() > prefix.length()
+                    && fallbackAppOrUrl.charAt(prefix.length()) == '?') {
+                String query = fallbackAppOrUrl.substring(prefix.length() + 1);
+                int hash = query.indexOf('#');
+                if (hash >= 0) query = query.substring(0, hash);
+                for (String param : query.split("&")) {
+                    if (param.startsWith("app=")) {
+                        String candidate = param.substring(4);
+                        if (CatalogRouting.validId(candidate)) {
+                            return CatalogRouting.playerUrl(candidate, null);
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -642,33 +652,44 @@ public final class PlayerActivity extends Activity {
 
     private void unavailable(String liveUrl, boolean allowRetry) {
         if (isFinishing() || isDestroyed() || errorDialogShowing) return;
-        if (liveUrl == null && !allowRetry) {
+        final String retryApp = history == null ? null : history.current();
+        final String initialRetryUrl = retryApp == null ? null : OfflineAssets.page(retryApp);
+        final boolean canRetry = allowRetry && player != null && initialRetryUrl != null;
+        if (liveUrl == null && !canRetry) {
             Toast.makeText(this, "Offline player unavailable. Try opening online or updating Android System WebView.",
                     Toast.LENGTH_LONG).show();
             finish();
             return;
         }
         errorDialogShowing = true;
-        final String retryApp = history == null ? null : history.current();
         AlertDialog.Builder prompt = new AlertDialog.Builder(this)
                 .setTitle("Could not open offline player")
                 .setMessage("This offline copy could not load. Open the live version online, retry, or return to Launchpad.")
                 .setNegativeButton("Back", (d, w) -> finish())
-                .setOnDismissListener(d -> errorDialogShowing = false);
+                .setOnCancelListener(d -> {
+                    if (!canRetry || player == null) finish();
+                })
+                .setOnDismissListener(d -> {
+                    if (d == errorDialog) errorDialog = null;
+                    errorDialogShowing = false;
+                });
         if (liveUrl != null) {
             prompt.setPositiveButton("Open Live", (d, w) -> {
-                HostedActivity.open(this, liveUrl);
+                if (!HostedActivity.open(this, liveUrl)) {
+                    Toast.makeText(this, "Unable to open this Launchpad page.", Toast.LENGTH_LONG).show();
+                }
                 finish();
             });
         }
-        if (allowRetry && player != null && retryApp != null) {
+        if (canRetry) {
             prompt.setNeutralButton("Retry", (d, w) -> {
                 if (player != null && !isFinishing() && !isDestroyed()) {
-                    player.loadUrl(OfflineAssets.page(retryApp));
+                    String retryUrl = OfflineAssets.page(retryApp);
+                    if (retryUrl != null) player.loadUrl(retryUrl);
                 }
             });
         }
-        prompt.show();
+        errorDialog = prompt.show();
     }
 
     private final class BundleClient extends WebViewClient {
@@ -810,6 +831,15 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (errorDialog != null) {
+            try {
+                errorDialog.dismiss();
+            } catch (IllegalArgumentException detached) {
+                // Window already detached during teardown.
+            }
+            errorDialog = null;
+        }
+        errorDialogShowing = false;
         ViewerControls.unregisterBackCallback(this, backCallback);
         backCallback = null;
         destroyPlayer();

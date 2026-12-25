@@ -86,6 +86,7 @@ public final class LaunchpadActivity extends Activity {
     private AppUpdates updates;
     private ListView results;
     private Dialog dialog;
+    private AlertDialog activeDialog;
     private Catalog.Target selected;
     private int restorePosition, restoreOffset;
     private boolean loaded;
@@ -519,6 +520,14 @@ public final class LaunchpadActivity extends Activity {
             dialog.dismiss();
             dialog = null;
         }
+        if (activeDialog != null) {
+            try {
+                activeDialog.dismiss();
+            } catch (IllegalArgumentException detached) {
+                // Window already detached during teardown.
+            }
+            activeDialog = null;
+        }
         super.onDestroy();
     }
 
@@ -652,7 +661,9 @@ public final class LaunchpadActivity extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(999));
         bg.setColor(fillColor);
-        bg.setStroke(Math.max(1, dp(1)), BORDER);
+        int strokePx = Math.max(1, dp(1));
+        bg.setStroke(strokePx, BORDER);
+        NativeAppearance.recordStroke(bg, strokePx, BORDER);
         pill.setBackground(bg);
         return pill;
     }
@@ -862,7 +873,20 @@ public final class LaunchpadActivity extends Activity {
         return card;
     }
 
+    private void dismissActiveDialog() {
+        if (activeDialog != null) {
+            try {
+                activeDialog.dismiss();
+            } catch (IllegalArgumentException detached) {
+                // Window already detached during teardown.
+            }
+            activeDialog = null;
+        }
+    }
+
     private void showSortDialog() {
+        if (isDestroyed() || isFinishing()) return;
+        dismissActiveDialog();
         Catalog.SortMode[] modes = Catalog.SortMode.values();
         String[] labels = new String[modes.length];
         int checked = 0;
@@ -870,7 +894,7 @@ public final class LaunchpadActivity extends Activity {
             labels[i] = modes[i].label;
             if (modes[i] == sortMode) checked = i;
         }
-        new AlertDialog.Builder(this)
+        AlertDialog picker = new AlertDialog.Builder(this)
                 .setTitle("Sort catalog")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     sortMode = modes[which];
@@ -881,11 +905,17 @@ public final class LaunchpadActivity extends Activity {
                     d.dismiss();
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        picker.setOnDismissListener(d -> {
+            if (activeDialog == d) activeDialog = null;
+        });
+        activeDialog = picker;
+        picker.show();
     }
 
     private void showAppearanceDialog() {
         if (isDestroyed() || isFinishing()) return;
+        dismissActiveDialog();
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         AppearanceChoice initial = NativeAppearance.getCurrent(this);
@@ -929,8 +959,23 @@ public final class LaunchpadActivity extends Activity {
                 })
                 .setNegativeButton("Web editor…", (d, w) -> hosted(HostedLinks.APPEARANCE))
                 .create();
+        picker.setOnDismissListener(d -> {
+            if (activeDialog == d) activeDialog = null;
+        });
+
+        final LinearLayout[] rowViews = new LinearLayout[THEME_KEYS.length];
+        final TextView[] rowLabels = new TextView[THEME_KEYS.length];
+        final Runnable updateSelection = () -> {
+            for (int j = 0; j < THEME_KEYS.length; j++) {
+                boolean active = THEME_KEYS[j].equals(draft[0].theme);
+                rowViews[j].setBackground(borderedCard(active ? LIGHT : PANEL, active ? MINT : BORDER, active ? 2 : 1));
+                rowLabels[j].setText(THEME_LABELS[j] + (active ? "   ✓" : ""));
+                rowLabels[j].setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            }
+        };
 
         for (int i = 0; i < THEME_KEYS.length; i++) {
+            final int index = i;
             final String key = THEME_KEYS[i];
             final String name = THEME_LABELS[i];
             AppearanceChoice preview = AppearanceChoice.DEFAULT.withTheme(key);
@@ -938,8 +983,6 @@ public final class LaunchpadActivity extends Activity {
             LinearLayout item = row();
             item.setPadding(dp(10), dp(8), dp(10), dp(8));
             item.setMinimumHeight(dp(48));
-            boolean active = key.equals(draft[0].theme);
-            item.setBackground(borderedCard(active ? LIGHT : PANEL, active ? MINT : BORDER, active ? 2 : 1));
 
             View swatch = new View(this);
             GradientDrawable circle = new GradientDrawable();
@@ -951,19 +994,21 @@ public final class LaunchpadActivity extends Activity {
             swLp.setMarginEnd(dp(12));
             item.addView(swatch, swLp);
 
-            TextView tv = label(name + (active ? "   ✓" : ""), 14, INK);
-            if (active) tv.setTypeface(Typeface.DEFAULT_BOLD);
+            TextView tv = label(name, 14, INK);
             item.addView(tv, flex());
 
+            rowViews[index] = item;
+            rowLabels[index] = tv;
             item.setOnClickListener(v -> {
                 draft[0] = draft[0].withTheme(key);
                 NativeAppearance.save(this, draft[0]);
-                picker.dismiss();
-                showAppearanceDialog();
+                updateSelection.run();
             });
             LinearLayout.LayoutParams lp = margin(4);
             list.addView(item, lp);
         }
+        updateSelection.run();
+        activeDialog = picker;
         picker.show();
     }
 
@@ -977,7 +1022,9 @@ public final class LaunchpadActivity extends Activity {
     private GradientDrawable borderedCard(int color, int strokeColor, int strokeDp) {
         GradientDrawable drawable = card(color);
         if (strokeDp > 0) {
-            drawable.setStroke(Math.max(1, dp(strokeDp)), strokeColor);
+            int strokePx = Math.max(1, dp(strokeDp));
+            drawable.setStroke(strokePx, strokeColor);
+            NativeAppearance.recordStroke(drawable, strokePx, strokeColor);
         }
         return drawable;
     }

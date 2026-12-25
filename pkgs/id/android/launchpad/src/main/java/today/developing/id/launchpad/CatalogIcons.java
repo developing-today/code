@@ -18,6 +18,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,13 +56,16 @@ final class CatalogIcons {
 
     /**
      * Validates and normalizes a catalog {@code cabinetIcon} URL path into a safe APK asset path,
-     * rejecting traversal, absolute URLs, queries, fragments, backslashes, and non-SVG files.
+     * rejecting control chars, whitespace, traversal, absolute URLs, queries, fragments, backslashes, and non-SVG files.
      */
     static String normalizeAssetPath(String cabinetIcon) {
-        if (cabinetIcon == null) return null;
-        String trimmed = cabinetIcon.trim();
-        if (!trimmed.startsWith(URL_PREFIX)) return null;
-        String rel = trimmed.substring(URL_PREFIX.length());
+        if (cabinetIcon == null || cabinetIcon.isEmpty()) return null;
+        for (int i = 0; i < cabinetIcon.length(); i++) {
+            char c = cabinetIcon.charAt(i);
+            if (c <= 0x20 || c == 0x7f) return null;
+        }
+        if (!cabinetIcon.startsWith(URL_PREFIX)) return null;
+        String rel = cabinetIcon.substring(URL_PREFIX.length());
         if (rel.contains("..") || rel.contains("\\") || rel.contains("?") || rel.contains("#")
                 || rel.contains("//")) {
             return null;
@@ -99,24 +103,28 @@ final class CatalogIcons {
         return DEFAULT_ICON;
     }
 
-    /** Returns a compact 1–2 character uppercase monogram for last-resort tile fallback. */
+    /** Returns a compact 1–2 code-point uppercase monogram for last-resort tile fallback. */
     static String monogram(JSONObject item) {
         if (item == null) return "?";
         String source = item.optString("title", "").trim();
         if (source.isEmpty()) source = item.optString("id", "").trim();
         if (source.isEmpty()) return "?";
-        StringBuilder out = new StringBuilder(2);
+        StringBuilder out = new StringBuilder(4);
+        int count = 0;
         String[] parts = source.split("[\\s\\-_]+");
         for (String part : parts) {
             if (part.isEmpty()) continue;
-            char first = part.charAt(0);
-            if (Character.isLetterOrDigit(first)) {
-                out.append(Character.toUpperCase(first));
-                if (out.length() == 2) break;
+            int cp = part.codePointAt(0);
+            if (Character.isLetterOrDigit(cp)) {
+                out.appendCodePoint(Character.toUpperCase(cp));
+                count++;
+                if (count == 2) break;
             }
         }
-        if (out.length() == 0) {
-            out.append(Character.toUpperCase(source.charAt(0)));
+        if (count == 0) {
+            int end = source.offsetByCodePoints(0, 1);
+            int cp = source.substring(0, end).codePointAt(0);
+            out.appendCodePoint(Character.toUpperCase(cp));
         }
         return out.toString();
     }
@@ -131,7 +139,7 @@ final class CatalogIcons {
         for (int i = 0; i < key.length(); i++) {
             hash = 31 * hash + key.charAt(i);
         }
-        return GENRE_TINTS[Math.abs(hash) % GENRE_TINTS.length];
+        return GENRE_TINTS[(hash & 0x7fffffff) % GENRE_TINTS.length];
     }
 
     /** Clears the in-memory decoded icon cache (e.g., on low memory trim). */
@@ -160,6 +168,7 @@ final class CatalogIcons {
         target.setImageBitmap(monogramBitmap(label, tint, sizePx));
 
         final AssetManager assets = context.getApplicationContext().getAssets();
+        final WeakReference<ImageView> targetRef = new WeakReference<>(target);
         RuntimeHolder.LOADER.execute(() -> {
             Bitmap rendered = renderFirstAvailable(assets, sizePx, appPath, genrePath, categoryPath, DEFAULT_ICON);
             if (rendered == null) {
@@ -168,17 +177,19 @@ final class CatalogIcons {
             RuntimeHolder.CACHE.put(key, rendered);
             final Bitmap result = rendered;
             RuntimeHolder.MAIN.post(() -> {
-                if (key.equals(target.getTag())) {
-                    target.setImageBitmap(result);
+                ImageView view = targetRef.get();
+                if (view != null && key.equals(view.getTag())) {
+                    view.setImageBitmap(result);
                 }
             });
         });
     }
 
-    /** Synchronously binds a specific bundled SVG path (used by the Super Arcade hero card). */
+    /** Binds a specific bundled SVG path asynchronously (used by the Super Arcade hero card). */
     static void bindPath(Context context, ImageView target, String assetPath, String fallbackLabel, int tint, int sizePx) {
         if (context == null || target == null || sizePx <= 0) return;
-        String normalized = normalizeAssetPath(assetPath != null && assetPath.startsWith("/") ? assetPath : "/" + assetPath);
+        String normalized = assetPath == null ? null
+                : normalizeAssetPath(assetPath.startsWith("/") ? assetPath : "/" + assetPath);
         String key = (normalized != null ? normalized : DEFAULT_ICON) + "@" + sizePx + "#" + fallbackLabel;
         target.setTag(key);
         Bitmap cached = RuntimeHolder.CACHE.get(key);
@@ -188,14 +199,16 @@ final class CatalogIcons {
         }
         target.setImageBitmap(monogramBitmap(fallbackLabel, tint, sizePx));
         final AssetManager assets = context.getApplicationContext().getAssets();
+        final WeakReference<ImageView> targetRef = new WeakReference<>(target);
         RuntimeHolder.LOADER.execute(() -> {
             Bitmap rendered = renderFirstAvailable(assets, sizePx, normalized, DEFAULT_ICON);
             if (rendered == null) rendered = monogramBitmap(fallbackLabel, tint, sizePx);
             RuntimeHolder.CACHE.put(key, rendered);
             final Bitmap result = rendered;
             RuntimeHolder.MAIN.post(() -> {
-                if (key.equals(target.getTag())) {
-                    target.setImageBitmap(result);
+                ImageView view = targetRef.get();
+                if (view != null && key.equals(view.getTag())) {
+                    view.setImageBitmap(result);
                 }
             });
         });
@@ -238,7 +251,8 @@ final class CatalogIcons {
         fg.setColor(0xffffffff);
         fg.setTextAlign(Paint.Align.CENTER);
         fg.setTypeface(Typeface.DEFAULT_BOLD);
-        fg.setTextSize(sizePx * (text.length() > 1 ? 0.38f : 0.46f));
+        int glyphs = text.codePointCount(0, text.length());
+        fg.setTextSize(sizePx * (glyphs > 1 ? 0.38f : 0.46f));
         Paint.FontMetrics fm = fg.getFontMetrics();
         float y = (sizePx - fm.ascent - fm.descent) * 0.5f;
         canvas.drawText(text, sizePx * 0.5f, y, fg);

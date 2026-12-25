@@ -232,10 +232,143 @@ public final class CatalogFilterTest {
                 PlayerActivity.liveFallbackUrl("asteroids", null));
         assertEquals(Catalog.ORIGIN + "/try/player/?app=chess",
                 PlayerActivity.liveFallbackUrl(null, "https://appassets.androidplatform.net/try/player/?app=chess&offline=1"));
+        assertEquals(Catalog.ORIGIN + "/try/player/?app=chess",
+                PlayerActivity.liveFallbackUrl(null, "https://appassets.androidplatform.net/try/player/?offline=1&app=chess"));
+        assertEquals(Catalog.ORIGIN + "/try/player/?app=asteroids",
+                PlayerActivity.liveFallbackUrl(null, Catalog.ORIGIN + "/try/player/?app=asteroids#top"));
+        assertEquals(Catalog.ORIGIN + "/try/player/?app=asteroids",
+                PlayerActivity.liveFallbackUrl(null, "https://appassets.androidplatform.net/try/player/?app=asteroids#evil"));
         assertEquals(Catalog.ORIGIN + "/try/player/?app=sudoku",
                 PlayerActivity.liveFallbackUrl(null, "sudoku"));
         assertNull(PlayerActivity.liveFallbackUrl(null, "../evil"));
         assertNull(PlayerActivity.liveFallbackUrl(null, "https://evil.example/?app=bad%20id"));
+        assertNull(PlayerActivity.liveFallbackUrl(null, "https://evil.example/?app=asteroids"));
+        assertNull(PlayerActivity.liveFallbackUrl(null, "javascript:alert(1)?app=asteroids"));
+        assertNull(PlayerActivity.liveFallbackUrl(null, "https://appassets.androidplatform.net/try/player/?app=bad%20id"));
         assertNull(PlayerActivity.liveFallbackUrl(null, null));
+    }
+
+    @Test public void recentJsonRejectsNonIntegersCapsOnReadAndFiltersBeforeSlice() throws Exception {
+        JSONObject raw = new JSONObject()
+                .put("valid-int", 10)
+                .put("valid-long", 9223372036854775807L)
+                .put("num-str", "42")
+                .put("bad-str", "abc")
+                .put("bool-val", true)
+                .put("dbl-val", 12.9)
+                .put("neg-val", -5)
+                .put("zero-val", 0)
+                .put("arr-val", new JSONArray().put(1))
+                .put("obj-val", new JSONObject().put("t", 1))
+                .put("../evil", 100)
+                .put("UPPER", 100);
+        Map<String, Long> parsed = Catalog.parseRecentJson(raw.toString());
+        assertEquals(2, parsed.size());
+        assertEquals(Long.valueOf(10L), parsed.get("valid-int"));
+        assertEquals(Long.valueOf(9223372036854775807L), parsed.get("valid-long"));
+        assertFalse(parsed.containsKey("num-str"));
+        assertFalse(parsed.containsKey("dbl-val"));
+
+        // parseRecentJson must cap at 100 keeping newest even without encodeRecentJson.
+        JSONObject big = new JSONObject();
+        for (int i = 0; i < 250; i++) {
+            big.put("app-" + i, (long) (i + 1));
+        }
+        Map<String, Long> parsedBig = Catalog.parseRecentJson(big.toString());
+        assertEquals(100, parsedBig.size());
+        assertTrue(parsedBig.containsKey("app-249"));
+        assertTrue(parsedBig.containsKey("app-150"));
+        assertFalse(parsedBig.containsKey("app-149"));
+        assertFalse(parsedBig.containsKey("app-0"));
+
+        // encodeRecentJson must tolerate null values and filter invalid IDs before slicing to 100.
+        Map<String, Long> mixed = new HashMap<>();
+        mixed.put("null-entry", null);
+        for (int i = 0; i < 10; i++) {
+            mixed.put("INVALID_" + i, 999999L + i);
+            mixed.put("../bad-" + i, 888888L + i);
+        }
+        for (int i = 0; i < 100; i++) {
+            mixed.put("ok-" + i, (long) (i + 1));
+        }
+        Map<String, Long> roundTrip = Catalog.parseRecentJson(Catalog.encodeRecentJson(mixed));
+        assertEquals(100, roundTrip.size());
+        assertTrue(roundTrip.containsKey("ok-0"));
+        assertTrue(roundTrip.containsKey("ok-99"));
+        assertFalse(roundTrip.containsKey("null-entry"));
+
+        // comparator(RECENT) must handle null timestamp values without NPE.
+        JSONObject a = listing("app-a").put("title", "App A");
+        JSONObject b = listing("app-b").put("title", "App B");
+        Map<String, Long> withNull = new HashMap<>();
+        withNull.put("app-a", null);
+        withNull.put("app-b", 50L);
+        List<JSONObject> list = new ArrayList<>(Arrays.asList(a, b));
+        list.sort(Catalog.comparator(Catalog.SortMode.RECENT, withNull));
+        assertEquals("app-b", list.get(0).getString("id"));
+        assertEquals("app-a", list.get(1).getString("id"));
+    }
+
+    @Test public void racingFilterMatchesExactTagsCaseInsensitivelyAndCategoryWinsOverPath() throws Exception {
+        JSONObject upperRacing = listing("grand-prix")
+                .put("category", "game")
+                .put("tags", new JSONArray().put("Racing"));
+        JSONObject upperSailing = listing("regatta")
+                .put("category", "game")
+                .put("tags", new JSONArray().put("SAILING"));
+        JSONObject nonRacing = listing("chill-sim")
+                .put("category", "game")
+                .put("tags", new JSONArray().put("non-racing").put("parasailing"));
+        assertTrue(Catalog.matches(upperRacing, "", "Racing"));
+        assertTrue(Catalog.matches(upperSailing, "", "Racing"));
+        assertFalse("Substring 'non-racing' must not match Racing", Catalog.matches(nonRacing, "", "Racing"));
+
+        JSONObject utilityReach = listing("reach-helper")
+                .put("category", "utility")
+                .put("launch", "/try/reach/reach-helper/");
+        assertFalse("category=utility must not also classify as game", Catalog.isGame(utilityReach));
+        assertTrue(Catalog.isUtility(utilityReach));
+
+        JSONObject legacyReach = listing("legacy-reach")
+                .put("launch", "/try/reach/legacy-reach/");
+        assertTrue("Legacy item without category still uses /try/reach/ fallback", Catalog.isGame(legacyReach));
+    }
+
+    @Test public void catalogIconsRejectControlCharsWhitespaceAndHandleEmojiAndMinHash() throws Exception {
+        String[] badPaths = {
+                "  /try/store/cabinet-icons/foo.svg  ",
+                "/try/store/cabinet-icons/foo.svg\n",
+                "/try/store/cabinet-icons/foo.svg\r\n",
+                "\t/try/store/cabinet-icons/foo.svg",
+                "\u0001/try/store/cabinet-icons/foo.svg",
+                "\u001f/try/store/cabinet-icons/foo.svg",
+                "/try/store/cabinet-icons/foo.svg\u0000",
+                "/try/store/cabinet-icons/foo.svg\u007f"
+        };
+        for (String bad : badPaths) {
+            assertNull("Should reject whitespace/control char path: " + bad,
+                    CatalogIcons.normalizeAssetPath(bad));
+        }
+
+        JSONObject emojiOnly = listing("joystick").put("title", "🕹️");
+        String emojiMono = CatalogIcons.monogram(emojiOnly);
+        assertFalse(emojiMono.isEmpty());
+        for (int i = 0; i < emojiMono.length(); i++) {
+            char c = emojiMono.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                assertTrue("High surrogate must be followed by low surrogate",
+                        i + 1 < emojiMono.length() && Character.isLowSurrogate(emojiMono.charAt(i + 1)));
+                i++;
+            } else {
+                assertFalse("Lone low surrogate emitted", Character.isLowSurrogate(c));
+            }
+        }
+        assertEquals("G", CatalogIcons.monogram(listing("arcade").put("title", "🎮 Game")));
+
+        // String "polygenelubricants" has hashCode == Integer.MIN_VALUE.
+        JSONObject minHash = listing("polygenelubricants").put("primaryGenre", "polygenelubricants");
+        int color = CatalogIcons.badgeColor(minHash);
+        assertEquals(color, CatalogIcons.badgeColor(minHash));
+        assertTrue((color & 0xff000000) == 0xff000000);
     }
 }

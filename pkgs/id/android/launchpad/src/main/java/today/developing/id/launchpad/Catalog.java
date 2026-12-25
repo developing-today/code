@@ -305,13 +305,14 @@ final class Catalog {
         if (x == null || x.optBoolean("hidden")) return false;
         String id = x.optString("id");
         if (FIXTURES.contains(id) || !"id".equals(x.optString("namespace"))) return false;
+        if (CatalogRouting.isCourse(id)) return true;
+        String cat = category(x);
+        // Derive from authoritative catalog category first; fall back to path/legacy set only for old cached JSON.
+        if (!cat.isEmpty()) return "game".equals(cat);
         String path = x.optString("launch");
-        if (CatalogRouting.isCourse(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/")) {
+        if (path.startsWith("/try/reach/") || path.startsWith("/try/realms/")) {
             return true;
         }
-        String cat = category(x);
-        // Derive from authoritative catalog category first; fall back to legacy set only for old cached JSON.
-        if (!cat.isEmpty()) return "game".equals(cat);
         return LEGACY_GAMES.contains(id);
     }
 
@@ -403,8 +404,10 @@ final class Catalog {
         if (active == SortMode.RECENT) {
             Map<String, Long> times = recentPlayed == null ? java.util.Collections.emptyMap() : recentPlayed;
             return (a, b) -> {
-                long ta = times.getOrDefault(a.optString("id"), 0L);
-                long tb = times.getOrDefault(b.optString("id"), 0L);
+                Long rawA = times.get(a.optString("id"));
+                Long rawB = times.get(b.optString("id"));
+                long ta = rawA != null ? rawA : 0L;
+                long tb = rawB != null ? rawB : 0L;
                 int cmp = Long.compare(tb, ta);
                 return cmp != 0 ? cmp : byFeatured.compare(a, b);
             };
@@ -415,17 +418,45 @@ final class Catalog {
     private static final int MAX_RECENT = 100;
     private static final String RECENT_PREFS = "recent.v1";
     private static final String RECENT_KEY = "played";
+    private static final java.util.Set<String> RACING_TAGS = new java.util.HashSet<>(
+            java.util.Arrays.asList("racing", "sailing"));
+
+    private static boolean hasAnyTag(JSONObject x, java.util.Set<String> wanted) {
+        if (x == null) return false;
+        JSONArray tags = x.optJSONArray("tags");
+        if (tags == null) return false;
+        for (int i = 0; i < tags.length(); i++) {
+            String t = tags.optString(i, "").trim().toLowerCase(Locale.ROOT);
+            if (wanted.contains(t)) return true;
+        }
+        return false;
+    }
 
     static Map<String, Long> parseRecentJson(String raw) {
         Map<String, Long> result = new HashMap<>();
         if (raw == null || raw.isEmpty()) return result;
         try {
             JSONObject obj = new JSONObject(raw);
+            java.util.List<Map.Entry<String, Long>> valid = new java.util.ArrayList<>();
             java.util.Iterator<String> keys = obj.keys();
             while (keys.hasNext()) {
                 String id = keys.next();
-                long ts = obj.optLong(id, 0L);
-                if (validId(id) && ts > 0L) result.put(id, ts);
+                if (!validId(id)) continue;
+                Object value = obj.opt(id);
+                if (!(value instanceof Integer || value instanceof Long
+                        || value instanceof Short || value instanceof Byte)) {
+                    continue;
+                }
+                long ts = ((Number) value).longValue();
+                if (ts > 0L) valid.add(new java.util.AbstractMap.SimpleImmutableEntry<>(id, ts));
+            }
+            if (valid.size() > MAX_RECENT) {
+                valid.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+            }
+            int count = Math.min(valid.size(), MAX_RECENT);
+            for (int i = 0; i < count; i++) {
+                Map.Entry<String, Long> entry = valid.get(i);
+                result.put(entry.getKey(), entry.getValue());
             }
         } catch (JSONException ignored) {}
         return result;
@@ -434,16 +465,21 @@ final class Catalog {
     static String encodeRecentJson(Map<String, Long> map) {
         JSONObject obj = new JSONObject();
         if (map == null || map.isEmpty()) return obj.toString();
-        java.util.List<Map.Entry<String, Long>> entries = new java.util.ArrayList<>(map.entrySet());
+        java.util.List<Map.Entry<String, Long>> entries = new java.util.ArrayList<>();
+        for (Map.Entry<String, Long> entry : map.entrySet()) {
+            String key = entry.getKey();
+            Long value = entry.getValue();
+            if (validId(key) && value != null && value > 0L) {
+                entries.add(entry);
+            }
+        }
         entries.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
         int count = Math.min(entries.size(), MAX_RECENT);
         for (int i = 0; i < count; i++) {
             Map.Entry<String, Long> entry = entries.get(i);
-            if (validId(entry.getKey()) && entry.getValue() != null && entry.getValue() > 0L) {
-                try {
-                    obj.put(entry.getKey(), entry.getValue());
-                } catch (JSONException ignored) {}
-            }
+            try {
+                obj.put(entry.getKey(), entry.getValue());
+            } catch (JSONException ignored) {}
         }
         return obj.toString();
     }
@@ -477,7 +513,7 @@ final class Catalog {
         if ("Puzzle".equals(activeFilter) && (!isGame(x) || !hasAnyGenre(x, PUZZLE_GENRES))) return false;
         if ("Strategy".equals(activeFilter) && (!isGame(x) || !hasAnyGenre(x, STRATEGY_GENRES))) return false;
         if ("Racing".equals(activeFilter) && (!isGame(x) || !(CatalogRouting.isCourse(x.optString("id"))
-                || values(x, "tags").contains("racing") || values(x, "tags").contains("sailing")))) return false;
+                || hasAnyTag(x, RACING_TAGS)))) return false;
         if ("Utilities".equals(activeFilter) && !isUtility(x)) return false;
         if ("Platforms".equals(activeFilter) && !"platform".equals(x.optString("kind"))) return false;
         if ("Apps".equals(activeFilter) && !"app".equals(x.optString("kind"))) return false;

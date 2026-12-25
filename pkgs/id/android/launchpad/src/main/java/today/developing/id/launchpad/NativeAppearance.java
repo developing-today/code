@@ -39,6 +39,48 @@ final class NativeAppearance {
     private static WeakReference<WebView> installed = new WeakReference<>(null);
     private static final WeakHashMap<View, Original> ORIGINALS = new WeakHashMap<>();
 
+    /** Immutable authored border stroke snapshot for GradientDrawable restoration. */
+    static final class Stroke {
+        final int widthPx;
+        final int color;
+
+        Stroke(int widthPx, int color) {
+            this.widthPx = widthPx;
+            this.color = color;
+        }
+    }
+
+    private static final WeakHashMap<GradientDrawable, Stroke> ORIGINAL_STROKES = new WeakHashMap<>();
+
+    /** Records an authored GradientDrawable border so DEFAULT reset restores it verbatim. */
+    static void recordStroke(GradientDrawable drawable, int widthPx, int color) {
+        if (drawable == null) return;
+        if (widthPx > 0) {
+            ORIGINAL_STROKES.put(drawable, new Stroke(widthPx, color));
+        } else {
+            ORIGINAL_STROKES.remove(drawable);
+        }
+    }
+
+    static long beginReadTicket() {
+        return ++request;
+    }
+
+    static boolean acceptReadTicket(long ticket) {
+        if (ticket < appliedRequest) return false;
+        appliedRequest = ticket;
+        return true;
+    }
+
+    static void markLocalSave() {
+        appliedRequest = ++request;
+    }
+
+    static void resetTicketsForTest() {
+        request = 0;
+        appliedRequest = 0;
+    }
+
     private NativeAppearance() {}
 
     private static SharedPreferences preferences(Context context) {
@@ -62,6 +104,7 @@ final class NativeAppearance {
     /** Persists a validated choice to {@code appearance.v1} and repaints the visible Activity live. */
     static void save(Context context, AppearanceChoice next) {
         if (context == null) return;
+        markLocalSave();
         AppearanceChoice effective = next != null ? next : AppearanceChoice.DEFAULT;
         String canonical = effective.encode();
         choice = effective;
@@ -88,6 +131,7 @@ final class NativeAppearance {
         final Role role;
         final boolean isEditText;
         final Palette base;
+        final int originalStrokeWidth, originalStrokeColor;
         int originalFill, originalForeground;
         int appliedFill, appliedForeground;
         int strokeWidth;
@@ -98,11 +142,20 @@ final class NativeAppearance {
         AppearanceChoice lastChoice;
 
         StyleState(Palette base, int originalFill, int originalForeground, float originalSp, Role role, boolean isEditText) {
+            this(base, originalFill, originalForeground, 0, 0, originalSp, role, isEditText);
+        }
+
+        StyleState(Palette base, int originalFill, int originalForeground, int originalStrokeWidth,
+                   int originalStrokeColor, float originalSp, Role role, boolean isEditText) {
             this.base = base;
             this.originalFill = originalFill;
             this.originalForeground = originalForeground;
             this.appliedFill = originalFill;
             this.appliedForeground = originalForeground;
+            this.originalStrokeWidth = Math.max(0, originalStrokeWidth);
+            this.originalStrokeColor = originalStrokeWidth > 0 ? originalStrokeColor : 0;
+            this.strokeWidth = this.originalStrokeWidth;
+            this.strokeColor = this.originalStrokeColor;
             this.originalSp = originalSp;
             this.appliedSp = originalSp;
             this.role = role;
@@ -121,18 +174,23 @@ final class NativeAppearance {
             if (currentForeground != appliedForeground) originalForeground = currentForeground;
             lastColors = p;
             lastChoice = effective;
-            if (p == base && effective.isDefault()) {
+            if (effective.isDefault()) {
                 appliedFill = originalFill;
                 appliedForeground = originalForeground;
-                strokeWidth = 0;
-                strokeColor = 0;
+                strokeWidth = originalStrokeWidth;
+                strokeColor = originalStrokeColor;
                 appliedSp = originalSp;
                 shadowRadius = 0f;
             } else {
                 appliedFill = remapFill(originalFill, base, p);
                 appliedForeground = remapForeground(originalForeground, isEditText, role, base, p);
-                strokeWidth = (p == base || originalFill == base.accent) ? 0 : 1;
-                strokeColor = originalFill == base.raised ? p.accent : p.border;
+                if (p == base) {
+                    strokeWidth = originalStrokeWidth;
+                    strokeColor = originalStrokeColor;
+                } else {
+                    strokeWidth = originalFill == base.accent ? 0 : 1;
+                    strokeColor = originalFill == base.raised ? p.accent : p.border;
+                }
                 appliedSp = effective.scaleSp(originalSp, role);
                 shadowRadius = (role != Role.BODY && p.terminal) ? 5f : 0f;
             }
@@ -144,15 +202,14 @@ final class NativeAppearance {
     static void read(WebView web) {
         if (web == null || !HostedLinks.page(web.getUrl()) || HostedLinks.handoff(web.getUrl())) return;
         Context context = web.getContext().getApplicationContext();
-        long ticket = ++request;
+        long ticket = beginReadTicket();
         web.evaluateJavascript("(() => {try {"
                 + "if(location.origin !== '" + Catalog.ORIGIN + "' || !location.pathname.startsWith('/try/')) return null;"
                 + "const value = localStorage.getItem('" + AppearanceChoice.KEY + "');"
                 + "return value && value.length <= " + AppearanceChoice.LIMIT + " ? JSON.parse(value) : null;"
                 + "} catch(e) {return null;}})()", value -> {
             AppearanceChoice next = AppearanceChoice.decode(value);
-            if (next == null || ticket < appliedRequest) return;
-            appliedRequest = ticket;
+            if (next == null || !acceptReadTicket(ticket)) return;
             String canonical = next.encode();
             if (canonical.equals(current(context).encode())) return;
             choice = next;
@@ -322,17 +379,26 @@ final class NativeAppearance {
             if (ink != appliedForeground) foreground = ink;
             lastColors = p;
             lastChoice = choice;
-            boolean resetToDefault = (p == BASE && choice.isDefault());
+            boolean resetToDefault = choice.isDefault();
             appliedFill = resetToDefault ? fill : remapFill(fill, BASE, p);
             float density = view.getResources().getDisplayMetrics().density;
             if (card != null && (fill == BASE.panel || fill == BASE.raised || fill == BASE.accent
                     || fill == BASE.background)) {
                 card.setColor(appliedFill);
-                int stroke = resetToDefault || p == BASE || fill == BASE.accent ? 0 : Math.max(1, Math.round(density));
-                card.setStroke(stroke, fill == BASE.raised ? p.accent : p.border);
-                if (view.getBackground() instanceof RippleDrawable)
+                Stroke authored = ORIGINAL_STROKES.get(card);
+                if (resetToDefault || p == BASE) {
+                    int authoredWidth = authored != null ? authored.widthPx : 0;
+                    int authoredColor = authored != null ? authored.color : 0;
+                    card.setStroke(authoredWidth, authoredColor);
+                } else {
+                    int stroke = fill == BASE.accent ? 0 : Math.max(1, Math.round(density));
+                    card.setStroke(stroke, fill == BASE.raised ? p.accent : p.border);
+                }
+                if (view.getBackground() instanceof RippleDrawable) {
+                    Palette ripplePalette = resetToDefault ? BASE : p;
                     ((RippleDrawable)view.getBackground()).setColor(ColorStateList.valueOf(
-                            (p.accent & 0x00ffffff) | 0x40000000));
+                            (ripplePalette.accent & 0x00ffffff) | 0x40000000));
+                }
             } else if (background instanceof ColorDrawable && appliedFill != current) {
                 ((ColorDrawable)background).setColor(appliedFill);
             }
@@ -340,7 +406,7 @@ final class NativeAppearance {
             appliedForeground = resetToDefault ? foreground
                     : remapForeground(foreground, text instanceof EditText, role, BASE, p);
             text.setTextColor(appliedForeground);
-            if (text instanceof EditText) text.setHintTextColor(p.muted);
+            if (text instanceof EditText) text.setHintTextColor(resetToDefault ? BASE.muted : p.muted);
             String selected = resetToDefault ? "theme" : choice.font(role, p);
             int style = typeface == null ? Typeface.NORMAL : typeface.getStyle();
             text.setTypeface("theme".equals(selected) ? typeface : face(selected, style));

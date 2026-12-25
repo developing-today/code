@@ -104,11 +104,73 @@ public final class NativeAppearanceResetTest {
         assertEquals(0, input.strokeWidth);
     }
 
+    @Test public void authoredBorderStrokeRestoresVerbatimAcrossThemeCycle() throws Exception {
+        Palette base = AppearanceChoice.DEFAULT.palette(true);
+        AppearanceChoice paperChoice = AppearanceChoice.DEFAULT.withTheme("paper");
+        AppearanceChoice oledChoice = AppearanceChoice.DEFAULT.withTheme("oled");
+        Palette paper = paperChoice.palette(false);
+        Palette oled = oledChoice.palette(true);
+
+        NativeAppearance.StyleState bordered = new NativeAppearance.StyleState(
+                base, base.panel, base.text, 1, base.border, 16f, Role.BODY, false);
+
+        assertEquals(1, bordered.strokeWidth);
+        assertEquals(base.border, bordered.strokeColor);
+
+        assertTrue(bordered.transition(paperChoice, paper, base.panel, base.text));
+        assertEquals(1, bordered.strokeWidth);
+        assertEquals(paper.border, bordered.strokeColor);
+
+        assertTrue(bordered.transition(oledChoice, oled, bordered.appliedFill, bordered.appliedForeground));
+        assertEquals(1, bordered.strokeWidth);
+        assertEquals(oled.border, bordered.strokeColor);
+
+        assertTrue(bordered.transition(AppearanceChoice.DEFAULT, base, bordered.appliedFill, bordered.appliedForeground));
+        assertEquals(1, bordered.strokeWidth);
+        assertEquals(base.border, bordered.strokeColor);
+        assertEquals(base.panel, bordered.appliedFill);
+        assertEquals(base.text, bordered.appliedForeground);
+
+        // Non-default choice on base palette (e.g. font size change only) preserves authored border.
+        AppearanceChoice bigBase = AppearanceChoice.DEFAULT.withSize(20);
+        assertTrue(bordered.transition(bigBase, base, bordered.appliedFill, bordered.appliedForeground));
+        assertEquals(1, bordered.strokeWidth);
+        assertEquals(base.border, bordered.strokeColor);
+        assertTrue(bordered.appliedSp > 16f);
+
+        // DEFAULT choice paired with a non-base palette must still restore authored state cleanly without leaking.
+        assertTrue(bordered.transition(AppearanceChoice.DEFAULT, paper, bordered.appliedFill, bordered.appliedForeground));
+        assertEquals(base.panel, bordered.appliedFill);
+        assertEquals(base.text, bordered.appliedForeground);
+        assertEquals(1, bordered.strokeWidth);
+        assertEquals(base.border, bordered.strokeColor);
+        assertEquals(16f, bordered.appliedSp, 0.001f);
+        assertEquals(0f, bordered.shadowRadius, 0.001f);
+    }
+
+    @Test public void localSaveAdvancesAppliedRequestToRejectStaleReadReply() {
+        NativeAppearance.resetTicketsForTest();
+        try {
+            long staleTicket = NativeAppearance.beginReadTicket();
+            NativeAppearance.markLocalSave();
+            assertFalse("Stale async read ticket must be rejected after local save()",
+                    NativeAppearance.acceptReadTicket(staleTicket));
+            long freshTicket = NativeAppearance.beginReadTicket();
+            assertTrue("Fresh read ticket started after local save() must be accepted",
+                    NativeAppearance.acceptReadTicket(freshTicket));
+        } finally {
+            NativeAppearance.resetTicketsForTest();
+        }
+    }
+
     @Test public void launchpadActivityAndNativeAppearanceSourceContracts() throws Exception {
         String appearance = readSource("src/main/java/today/developing/id/launchpad/NativeAppearance.java");
         assertFalse("Blanket DEFAULT early return must be removed",
                 appearance.contains("choice == AppearanceChoice.DEFAULT) return;"));
         assertTrue(appearance.contains("shouldPaint(choice, original != null)"));
+        assertTrue(appearance.contains("markLocalSave();"));
+        assertTrue(appearance.contains("ORIGINAL_STROKES"));
+        assertTrue(appearance.contains("recordStroke("));
 
         String launchpad = readSource("src/main/java/today/developing/id/launchpad/LaunchpadActivity.java");
         assertTrue(launchpad.contains("Catalog.FILTERS"));
@@ -118,9 +180,19 @@ public final class NativeAppearanceResetTest {
         assertTrue(launchpad.contains("buildHeroCard"));
         assertTrue(launchpad.contains("clearQuery"));
         assertTrue(launchpad.contains("rippleCard(PANEL, BORDER, 1)"));
+        assertTrue(launchpad.contains("NativeAppearance.recordStroke("));
+        assertTrue(launchpad.contains("activeDialog"));
+        assertTrue("Theme click must update selection in place instead of recreating dialog",
+                launchpad.contains("updateSelection.run();"));
 
         String player = readSource("src/main/java/today/developing/id/launchpad/PlayerActivity.java");
         assertTrue(player.contains("\"Open Live\""));
         assertTrue(player.contains("liveFallbackUrl("));
+        assertTrue(player.contains("private AlertDialog errorDialog;"));
+        assertTrue(player.contains("errorDialog.dismiss();"));
+        assertTrue(player.contains(".setOnCancelListener("));
+        assertTrue(player.contains("String retryUrl = OfflineAssets.page(retryApp);"));
+        assertTrue(player.contains("if (retryUrl != null) player.loadUrl(retryUrl);"));
+        assertTrue(player.contains("if (!HostedActivity.open(this, liveUrl))"));
     }
 }
