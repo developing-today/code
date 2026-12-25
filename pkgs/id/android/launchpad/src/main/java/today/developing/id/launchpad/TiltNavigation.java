@@ -166,4 +166,11 @@ public final class TiltNavigation implements TiltSensor.Listener {
     static int surfaceRotationForDegrees(int angleDeg) {
         return isValidQuarterTurn(angleDeg) ? angleDeg / 90 : -1;
     }
+    /** Forget the motion so far; the next step needs a fresh neutral reading. */
+    public void reset() {
+        lastTime = -1;
+        lastAngle = -1;
+        armed = false;
+    }
+
 }

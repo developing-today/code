@@ -41,4 +41,9 @@ final class ViewerControlsVisibility {
     static boolean nextFullScreenState(boolean currentFull, String previous, String next) {
         return newPage(previous, next) ? START_FULL : currentFull;
     }
+    private static String document(String url) {
+        int hash = url.indexOf('#');
+        return hash < 0 ? url : url.substring(0, hash);
+    }
+
 }
