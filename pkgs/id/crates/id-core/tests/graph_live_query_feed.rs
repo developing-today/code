@@ -544,7 +544,7 @@ fn unreadable_join_assertions_never_reach_the_live_view() {
         .unwrap();
     assert_eq!(outcome.head, None);
     assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
-    assert!(feed.rows().is_empty());
+    assert_eq!(feed.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 }
 
 #[test]
@@ -973,7 +973,7 @@ fn store_commit_drives_registered_feeds() {
 
     // Re-committing the identical batch changes nothing: the store
     // commit path is idempotent and no subscriber is woken.
-    let outcomes = driver.commit(&mut host, remaining.clone(), Vec::new());
+    let outcomes = driver.commit(&mut host, remaining, Vec::new());
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!(outcome.head, None);
     assert_eq!((outcome.asserted, outcome.withdrawn), (0, 0));
@@ -1017,7 +1017,7 @@ fn store_commit_replaces_and_removes_by_assertion_identity() {
     );
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!((outcome.asserted, outcome.withdrawn), (0, 1));
-    assert!(driver.assertions().is_empty());
+    assert_eq!(driver.assertions(), []);
     assert_eq!(driver.feed(&vis).unwrap().rows(), Vec::new());
 }
 

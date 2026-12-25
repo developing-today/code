@@ -48,6 +48,11 @@
     <link rel="modulepreload" href="./history.mjs" />
     <link rel="modulepreload" href="./wardrobe.mjs" />
     <link rel="modulepreload" href="./boards.mjs" />
+    <link rel="modulepreload" href="./forums.mjs" />
+    <link rel="modulepreload" href="./chat-log.mjs" />
+    <link rel="modulepreload" href="./command-host.mjs" />
+    <link rel="modulepreload" href="./commands.mjs" />
+    <link rel="modulepreload" href="./command-config.mjs" />
     <link rel="modulepreload" href="./lanterns.mjs" />
     <link rel="modulepreload" href="./rally.mjs" />
     <link rel="modulepreload" href="../player/club/identity.mjs" />
@@ -62,11 +67,15 @@
     <script type="module" src="./main.mjs"></script>
   </head>
   <body>
-    <canvas
-      id="world"
-      tabindex="0"
-      aria-label="Super hotel. Walk with arrows or WASD. X interacts, Space jumps, Shift runs, Enter chats, R reads the room."
-    ></canvas>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <h1 class="sr-only">Super Hotel</h1>
+      <canvas
+        id="world"
+        tabindex="0"
+        aria-label="Super hotel. Walk with arrows or WASD. X interacts, Space jumps, Shift runs, Enter chats, R reads the room."
+      ></canvas>
+    </main>
     <header id="hud">
       <div class="sign">
         <b>SUPER</b>
@@ -75,7 +84,7 @@
           ><small id="status">Arriving…</small>
         </div>
       </div>
-      <button id="recover" hidden>Go back online</button>
+      <button type="button" id="recover" hidden>Go back online</button>
       <button
         id="profile"
         type="button"
@@ -85,13 +94,13 @@
         <span class="profile-avatar" aria-hidden="true"></span>
         <span class="profile-name"></span>
       </button>
-      <button id="talk" aria-label="Chat">
+      <button type="button" id="talk" aria-label="Chat">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 4h16v12H10l-6 5zM8 8h8m-8 4h5" />
         </svg>
         <span>Chat</span>
       </button>
-      <button id="settings" aria-label="Settings" title="Settings">
+      <button type="button" id="settings" aria-label="Settings" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
             d="M10 2h4l.7 3 2 .9 2.7-1.4 2 3.5-2.3 2v4l2.3 2-2 3.5-2.7-1.4-2 .9-.7 3h-4l-.7-3-2-.9-2.7 1.4-2-3.5 2.3-2v-4L2.6 8l2-3.5 2.7 1.4 2-.9z"
@@ -99,7 +108,7 @@
           <circle cx="12" cy="12" r="3" />
         </svg>
       </button>
-      <button id="menu" aria-label="Hotel menu" title="Hotel menu">
+      <button type="button" id="menu" aria-label="Hotel menu" title="Hotel menu">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 6h16M4 12h16M4 18h16" />
         </svg>
@@ -116,19 +125,19 @@
         </svg>
       </div>
       <div id="commands" role="group" aria-label="Actions">
-        <button id="run" aria-pressed="false">
+        <button type="button" id="run" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 5l7 7-7 7m8-14 7 7-7 7" />
           </svg>
           Run
         </button>
-        <button id="jump">
+        <button type="button" id="jump">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M6 10l6-6 6 6m-6-5v12M5 21h14" />
           </svg>
           Jump
         </button>
-        <button id="act"><b>X</b><span>Action</span></button>
+        <button type="button" id="act"><b>X</b><span>Action</span></button>
       </div>
     </footer>
     <div id="keys">
@@ -138,7 +147,7 @@
     <dialog id="panel">
       <header>
         <h2 id="title"></h2>
-        <button id="exit" aria-label="Close">×</button>
+        <button type="button" id="exit" aria-label="Close">×</button>
       </header>
       <div id="content"></div>
     </dialog>
@@ -148,7 +157,7 @@
         placeholder="Say something to the room…"
         maxlength="160"
         autocomplete="off"
-      /><button>Send</button><button type="button" id="cancel">×</button
+      /><button type="submit">Send</button><button type="button" id="cancel">×</button
       ><small
         >Public chat and activity are recorded. Keep personal information
         private.</small

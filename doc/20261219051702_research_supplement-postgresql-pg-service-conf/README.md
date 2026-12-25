@@ -27,3 +27,5 @@ A service profile is selected either inline (`service=mydb` in a connection stri
 
 - Do not store plaintext database passwords in `pg_service.conf` or `PGPASSWORD` (which can leak via `ps` on some OSes); keep credentials in a `0600` `.pgpass` file (`PGPASSFILE`) or use TLS client certificates / SCRAM / GSSAPI.
 - Using `service=<name>` lets operators rotate hosts, ports, and `sslmode=verify-full` policies across `psql`, `pg_dump`, and `libpq`-backed services without modifying application connection strings.
+  - PostgreSQL Documentation, *Section 32.17: The Connection Service File*: https://www.postgresql.org/docs/current/libpq-pgservice.html
+  - PostgreSQL Documentation, *Section 32.15: Environment Variables*: https://www.postgresql.org/docs/current/libpq-envars.html

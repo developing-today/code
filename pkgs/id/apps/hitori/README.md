@@ -72,3 +72,5 @@ node pkgs/id/apps/hitori/test-web.mjs
 ```
 
 All game rules and 21 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+
+Lane RQ: live score, `undo`, `hint` (selects a repeat cell to shade, costs score), `next` (next seed, size up after a solve), `^ v < >`/`hjkl`/arrow-word selection navigation, bare `shade`/`circle`/`clear` on the selected cell, button footer. Snapshot also carries hints and selection.

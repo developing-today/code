@@ -62,3 +62,5 @@ node pkgs/id/apps/sokoban/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+Buttons: [^] [<] [v] [>] [Undo] [Restart] [Next]. WASD/arrows/click work; text runs (uurd), episode/trace/graph/new stay available; ~ pops out the terminal.

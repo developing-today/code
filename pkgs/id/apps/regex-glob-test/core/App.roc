@@ -81,7 +81,7 @@ Model : {
 
 title = "Regex & Glob Tester"
 app_id = "regex-glob-test"
-help = "Enter match, glob, explain, set-pattern, set-glob, set-text, add-line, clear-text, run, replace <tpl>, expect-match, expect-no-match, clear-suite, run-suite, save, load, presets, unsave, history, pin or unpin."
+help = "Enter match, glob, explain, set-pattern, set-glob, set-text, add-line, clear-text, run, replace <tpl>, expect-match, expect-no-match, clear-suite, run-suite, challenge, save, load, presets, unsave, history, pin or unpin. challenge loads a broken pattern: fix it with set-pattern until run-suite passes every case."
 
 max_command_bytes : U64
 max_command_bytes = 4096
@@ -108,7 +108,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\nGoal: pass every suite case (${List.len(model.suite).to_str()} loaded). [Challenge] loads a broken pattern to fix.\n[Example] [Challenge] [Run-suite] [Presets] [History] [Help] [Reset]"
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -195,6 +195,7 @@ apply_cmd = |model, line, words, depth| match Commands.arg(words, 0) {
     "expect-no-match" => add_suite_case(model, line, Bool.False)
     "clear-suite" => if List.len(words) == 1 { bump_ws({ ..model, suite: [], lines: ["Test suite cleared."], ok: Bool.True, message: "Cleared regression test suite." }, "clear-suite") } else { Commands.fail(model, "Enter clear-suite on its own.") }
     "run-suite" => run_suite(model, words)
+    "challenge" | "next" => if List.len(words) == 1 { challenge(model) } else { Commands.fail(model, "Enter challenge on its own.") }
     "save" => save_preset(model, words)
     "load" => load_preset(model, words, depth)
     "presets" => list_presets(model, words)
@@ -460,6 +461,69 @@ add_suite_case = |model, line, want| {
         kind = if want { "expect-match" } else { "expect-no-match" }
         bump_ws({ ..model, suite: next_suite, lines: ["Added ${kind} case #${List.len(next_suite).to_str()}: \"${text}\""], ok: Bool.True, message: "Suite now has ${List.len(next_suite).to_str()} case(s)." }, line)
     }
+}
+
+## Arcade challenge: a broken starter pattern plus a suite that defines the
+## goal. Fix it with set-pattern until run-suite passes every case, then
+## challenge again for the next, harder round. Rounds rotate by how many
+## challenges this workspace has loaded.
+challenge : Model -> Model
+challenge = |model| {
+    round = List.count_if(model.ws_history, |entry| entry == "challenge") % 3
+    spec =
+        if round == 0 {
+            {
+                name: "Challenge 1/3: email",
+                pattern: "^\\w+@\\w+$",
+                text: "sam@mail.com",
+                suite: [
+                    { text: "sam@mail.com", want: Bool.True },
+                    { text: "sam@mail", want: Bool.False },
+                    { text: "sam.mail.com", want: Bool.False },
+                    { text: "@mail.com", want: Bool.False },
+                ],
+            }
+        } else if round == 1 {
+            {
+                name: "Challenge 2/3: hex colour (3 or 6 digits)",
+                pattern: "^#[0-9a-f]+$",
+                text: "#a1b2c3",
+                suite: [
+                    { text: "#a1b2c3", want: Bool.True },
+                    { text: "#abc", want: Bool.True },
+                    { text: "#abcd", want: Bool.False },
+                    { text: "#ggg", want: Bool.False },
+                    { text: "a1b2c3", want: Bool.False },
+                ],
+            }
+        } else {
+            {
+                name: "Challenge 3/3: slug (words joined by single hyphens)",
+                pattern: "^[a-z-]+$",
+                text: "hello-world",
+                suite: [
+                    { text: "hello-world", want: Bool.True },
+                    { text: "hello", want: Bool.True },
+                    { text: "hello--world", want: Bool.False },
+                    { text: "-hello", want: Bool.False },
+                    { text: "hello-", want: Bool.False },
+                    { text: "Hello", want: Bool.False },
+                ],
+            }
+        }
+    bump_ws(
+        {
+            ..model,
+            wb_kind: RegexPat,
+            wb_pattern: spec.pattern,
+            wb_text: spec.text,
+            suite: spec.suite,
+            lines: ["${spec.name}", "Starter pattern: ${spec.pattern}", "Fix it with set-pattern, then run-suite. Goal: pass all ${List.len(spec.suite).to_str()} cases."],
+            ok: Bool.True,
+            message: "${spec.name}: starter pattern loaded with ${List.len(spec.suite).to_str()} suite cases.",
+        },
+        "challenge",
+    )
 }
 
 run_suite : Model, List(Str) -> Model
@@ -1713,4 +1777,21 @@ expect {
     m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"regex-glob-test\",\"command\":\"\",\"lines\":[],\"message\":\"\",\"ok\":true,\"wb_kind\":\"none\",\"wb_pattern\":\"\",\"wb_text\":\"\",\"suite\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     after.ok and after.pinned
+}
+
+# Challenge rounds: starter fails, known solution passes, next round rotates.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    starter = update(c1, 1, "run-suite")
+    solved = update(update(c1, 1, "set-pattern ^\\w+@\\w+\\.com$"), 1, "run-suite")
+    c2 = update(solved, 1, "challenge")
+    solved2 = update(update(c2, 1, "set-pattern ^#(?:[0-9a-f]{3}|[0-9a-f]{6})$"), 1, "run-suite")
+    c3 = update(solved2, 1, "next")
+    solved3 = update(update(c3, 1, "set-pattern ^[a-z]+(?:-[a-z]+)*$"), 1, "run-suite")
+    !starter.ok and solved.ok and solved2.ok and solved3.ok and
+        Str.contains(c2.message, "Challenge 2/3") and
+        Str.contains(c3.message, "Challenge 3/3") and
+        Str.contains(view(c1), "[Challenge]") and
+        restore(snapshot(c1)).wb_pattern == c1.wb_pattern and
+        List.len(restore(snapshot(c1)).suite) == 4
 }

@@ -41,8 +41,10 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all ten doors
-`state: "live"` and an in-process smoke run answers the acceptance
+is true of the code — `/capabilities` reports all twelve `HOSTED_DOORS` entries
+`state: "live"` (including `actions-exec` for the five public runner
+`/actions-exec-*` routes, while its seat-side routes ride on the `queue` door)
+and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
 the registry, not the shorter phrase (disagreement D35 in the survey
@@ -74,8 +76,8 @@ is refused with its own code, `data_plane_credential_refused` — design
 §3.3 rule 3: a data-plane credential is never a service credential.
 
 Configuration is by name only. The environment names are verified in
-`src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (the one
-`[vars]` entry in `wrangler.toml`, value `fleet-hosted`), `RP_JWKS_URI`,
+`src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (declared in
+`[vars]` in `wrangler.toml` alongside `DECISION_EVENTS_WEBHOOK_URL`, value `fleet-hosted`), `RP_JWKS_URI`,
 `TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON` (the additive tenancy
 source: records issued after the primary fixture — per-caller service
 tokens above all — consulted after it, the primary winning on a key
@@ -84,8 +86,9 @@ collision, so issuance and revocation never rewrite the primary),
 issued from the secrets-door deployment on — a new
 issuance generation opens a new source rather than rewriting an
 older one whose full contents cannot be read back),
-`TENANCY_EXTRA_3_JSON` (the third additive source, #18224: records
-issued from the decisions-door deployment on, consulted last),
+`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_6_JSON` (later additive
+tenancy sources in `src/config.ts`, consulted in order after `TENANCY_EXTRA_2_JSON`),
+`TENANCY_D1` (authoritative D1 binding for KV tenancy/membership checks),
 `STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
@@ -99,10 +102,9 @@ open.
 ## The original five doors
 
 The five doors of the original design set, in the order the design
-record names them. The five later doors are covered below the five:
-bridge and kv-upload in their own section, kv by the kv reference
-chapter, and secrets and decisions in their own sections in this
-chapter.
+record names them. The seven later doors are covered below the five:
+secrets, decisions, feed, actions-exec, and bridge/kv-upload in their
+own sections in this chapter, and kv by the kv reference chapter.
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -446,16 +448,16 @@ same `QUEUE_D1` binding:
 
 | Seam in the Worker                                                                                                                                                                 | Production home                                                                                                                                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FixtureSessionRegistry`                                                                                                                                                           | The session registry's production store                                                                                                                                                                          |
-| `FixtureMetadataStore`                                                                                                                                                             | The #9074 metadata database                                                                                                                                                                                      |
+| `FixtureSessionRegistry`                                                                                                                                                           | The fleet-queue D1 database, behind `D1SessionRegistry` (`src/d1-session-registry.ts`) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring                                |
+| `FixtureMetadataStore`                                                                                                                                                             | The fleet-queue D1 database, behind `D1MetadataStore` / `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring    |
 | `FixtureQueueStore`                                                                                                                                                                | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring                                       |
 | `FixtureDecisionsStore`                                                                                                                                                            | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON`, `TENANCY_EXTRA_2_JSON` and `TENANCY_EXTRA_3_JSON` sources for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                                                         |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON` sources for later-issued records)                     | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
 
-`wrangler.toml` declares the `QUEUE_D1` binding, the bridge
-service binding, and the secrets door's `SECRETS_KV` KV namespace
-binding (#17141), and the feed builder's `*/5 * * * *` cron
-trigger (#20764); it declares no R2, Durable Objects or queues,
+`wrangler.toml` declares the `QUEUE_D1` and `FLEET_CONFIG_D1` D1 bindings,
+the `BRIDGE` and `DECISION_EVENTS` service bindings, the `SECRETS_KV`
+(#17141) and `FEED_KV` (#18229) KV namespace bindings, and the feed
+builder's `*/5 * * * *` cron trigger (#20764); it declares no R2, Durable Objects or queues,
 and `INGESTION_REPOS` is commented out, so a scope-less sweep
 call fails closed. The first production deployment was
 #14870; the remaining doors' production wiring is owned elsewhere.
@@ -463,7 +465,7 @@ call fails closed. The first production deployment was
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 47 test files with no network and
+`npm test` runs node --test over 56 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 

@@ -25,3 +25,12 @@ Single-line commands are capped at `4096` UTF-8 bytes (`max_command_bytes = 4096
 `app.toml` declares app ID `regex-glob-test` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
+
+## Arcade pass (2026-12-24, lane TE)
+
+`challenge` (or `next`) loads one of three rotating broken-pattern
+rounds (email, hex colour, slug) with a suite defining the goal: fix
+the starter with `set-pattern` until `run-suite` passes every case,
+then challenge again for the next round. The view declares
+`[Example] [Challenge] [Run-suite] [Presets] [History] [Help] [Reset]`
+buttons and states the suite goal.

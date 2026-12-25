@@ -162,6 +162,7 @@ const seeds = [
   const entry = {
     ...meta,
     ...(hardcodedGenres && !meta.genres?.length ? { primaryGenre: hardcodedGenres[0], genres: [...hardcodedGenres] } : {}),
+    cabinetIcon: meta.cabinetIcon ?? `/try/store/cabinet-icons/${id}.svg`,
     id, namespace:"id", name:id, title, description, launch, audience, required,
     kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
@@ -313,7 +314,7 @@ const HAS_SEED_IDS = new Set([
   "hnefatafl", "holdem", "honey-run", "horde-survival", "horde-vanguard", "ice-crown",
   "joust-flap", "kakuro", "kenken", "killer-sudoku", "knight-tour", "koi-koi", "kuromasu",
   "lantern-lanes", "lantern-logic", "lemming-rescue", "letter-lattice", "lexicon-ledger",
-  "liars-dice", "light-trails", "lights-out", "loomdeep", "lunar-lander", "mahjong-solitaire",
+  "liars-dice", "light-trails", "lights-out", "loom-loop", "loomdeep", "lunar-lander", "mahjong-solitaire",
   "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train", "minesweeper",
   "mini-crossword", "mirror-lasers", "mirror-market", "missile-command", "moon-wheel", "night-ferryman", "nonogram-picross",
   "nurikabe", "oh-hell", "orb-merge", "orbit-arcade", "orbit-sweep", "orchard-eights",
@@ -335,7 +336,7 @@ const HAS_SETTINGS_IDS = new Set([
   "pacifism",
 ]);
 const HAS_PAUSE_NEXT_TICK_IDS = new Set([
-  "asteroids", "bloodline-ascent", "defender-scroll", "echo-spire", "rogue-fov-dungeon", "sonar-hunt",
+  "asteroids", "bloodline-ascent", "defender-scroll", "echo-spire", "rogue-fov-dungeon", "sonar-hunt", "tempest-tunnel", "chain-blobs",
 ]);
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
@@ -346,11 +347,11 @@ const IMPURE_IDS = new Set([
   "domino-topple", "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
   "gauntlet-crawl", "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom",
   "guildhall-frontier", "honey-run", "horde-survival", "html-viewer", "instagram", "irc", "jira",
-  "joust-flap", "lantern-karts", "lemming-rescue", "light-trails", "loomdeep", "lounge",
+  "joust-flap", "lantern-karts", "lemming-rescue", "light-trails", "loomdeep", "lounge", "lunar-lander",
   "marble-roll", "maze-race", "missile-command", "night-ferryman", "notebook", "notion", "obsidian", "orbit-arcade",
   "orbit-sweep", "pacifism", "paddle-ball", "paper-comet", "particle-playground", "phpbb",
   "pinball-table", "pinwheel-pier", "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush",
-  "river-crossing", "sheets", "sonar-hunt", "space-invaders", "sprite-studio", "ssh-viewer",
+  "river-crossing", "sheets", "snake-arena", "sonar-hunt", "space-invaders", "sprite-studio", "ssh-viewer",
   "sticky-didit", "stunt-bike-trials", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
   "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger", "twinstick-arena",
   "twitter", "vector-tank", "volt-vault",
@@ -448,7 +449,7 @@ export const POOL_FIXTURES = [
     programKind: "fixture",
     primaryGenre: "arcade",
     genres: ["arcade", "simulation"],
-    cabinetIcon: genreFallbackIcon("arcade"),
+    cabinetIcon: "/try/store/cabinet-icons/super-backroom-pool.svg",
     worldOnly: false,
     platforms: ["Web"],
     supportedPlatforms: [],
@@ -487,7 +488,7 @@ function isConfinedRelativePath(raw) {
 }
 
 function isSafeWebPath(raw) {
-  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0]/.test(raw)) return false;
+  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0\\]/.test(raw)) return false;
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 

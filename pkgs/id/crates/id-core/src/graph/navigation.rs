@@ -1583,7 +1583,7 @@ mod tests {
         .unwrap();
         // In edges of note, in order: other(8), fork(9), secret(10).
         assert_eq!(names(&first.items), vec!["other", "fork", "secret"]);
-        let cursor = first.next.clone();
+        let cursor = first.next;
         assert!(cursor.is_none());
         // Re-walk with a smaller page and add edges between pages: one
         // keyed before the cursor (never shown) and one after (shown).

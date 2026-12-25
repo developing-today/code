@@ -32,3 +32,10 @@ Senders MAY attach multiple EDE options in a single DNS message, and receivers M
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It summarizes RFC 8914 wire semantics and diagnostic codepoints for DNS resolver/client tooling without modifying repository code or claiming compiled verification.
+- **Primary Source**: IETF RFC 8914, *Extended DNS Errors*, October 2020 (`https://www.rfc-editor.org/info/rfc8914/`)
+| Code Range / Values | Category | Representative Meanings |
+| :--- | :--- | :--- |
+| `0` | Other | Uncategorized error; implementations SHOULD include `EXTRA-TEXT`. |
+| `1`, `2`, `5`-`11` | DNSSEC validation failures | `1` Unsupported DNSKEY Algorithm, `2` Unsupported DS Digest Type, `5` DNSSEC Indeterminate, `6` DNSSEC Bogus, `7` Signature Expired, `8` Signature Not Yet Valid, `9` DNSKEY Missing, `10` RRSIGs Missing, `11` No Zone Key Bit Set. |
+| `3` | Stale cache fallback | `3` Stale Answer returned when upstream resolution timed out and cached data was served instead of an error. |
+| `4`, `15`, `16`, `17`, `18` | Policy & filtering attribution | `4` Forged Answer (answer still provided), `15` Blocked (resolver operator policy), `16` Censored (external legal/regulatory mandate), `17` Filtered (client-requested filter), `18` Prohibited. |

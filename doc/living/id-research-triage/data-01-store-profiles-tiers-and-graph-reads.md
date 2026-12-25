@@ -61,3 +61,16 @@
 - **Sources**: `pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)`
 - **Acceptance criteria**:
   1. Extend namespace store/policy profiles with revocation-freshness bounds and verify both default position-stamped reads and fail-closed enforcement on stale policy views.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0492` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Declared store profile per namespace is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+| `IDEA-0493` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Journal-rebuild conformance test for every store profile is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+| `IDEA-0494` | 2 | **Clustered -> Packet D1-A** | S3-compatible blob tier behind `content_store.rs` keyed by hash, with journal hash-verified replay as integrity check and local disk as first tier. |
+| `IDEA-0495` | 2 | **Deduped -> open `#21512`** | Parquet snapshot export per namespace is covered by `#21512` (tiered Parquet + Iceberg cold-history compactor on ObjectBucketPort). |
+| `IDEA-0496` | 2 | **Clustered -> Packet D1-B** | Hosted journal fan-out projection with consumer-group cursors, evaluating Redpanda/NATS-class brokers strictly as projection transport. |
+| `IDEA-0497` | 3 | **Deduped -> open `#21500`** | GraphBLAS sparse-matrix backlinks experiment is covered by `#21500` (SuiteSparse:GraphBLAS + LAGraph `GraphAcceleratorPort` prototype). |
+| `IDEA-0498` | 2 | **Clustered -> Packet D1-C** | Falcor-style path-set graph reads across hosts with per-path failure semantics and journal-sequence staleness answers. |
+| `IDEA-0499` | 2 | **Clustered -> Packet D1-A** | Cross-namespace content-addressed blob store with journal-reachability GC generalizing `graph_gc.rs` to bytes. |
+| `IDEA-0501` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Cursor-resume authority recheck is marked `status = "open-issue"` without an `issue` number (also covered by `#21519`); backfill TOML. |
+| `IDEA-0503` | 2 | **Clustered -> Packet D1-D** | Per-namespace revocation-freshness contracts for graph reads (serve-and-name-position by default; fail-closed policy proof where required). |
+| `IDEA-0505` | 2 | **Deduped -> open `#21519` / `#21460`** | Live queries (declared query + journal position + attributed retractions) are covered by `#21519` (retraction table) and `#21460` (live-query subscriptions). |

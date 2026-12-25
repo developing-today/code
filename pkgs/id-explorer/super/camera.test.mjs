@@ -76,9 +76,13 @@ test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void b
   for(const screen of screens)for(const zoom of [.8,1,1.25]){
     for(const [x,y] of probes){
       const bounds=hotel.bounds(x,y)
-      const b=bounds.name==='Arcade'||bounds.name==='Den'?{...bounds,bottom:5336}:bounds
       const p={x,y,jump:58}
       const c=frame(p,screen,null,{zoom})
+      const b=bounds.name==='Arcade'||bounds.name==='Den'
+        ?{...bounds,bottom:5336}
+        :bounds.name==='Reception'&&screen.insets.top>0
+          ?{...bounds,top:Math.max(1840,Math.min(bounds.top,bounds.top-screen.insets.top/c.zoom))}
+          :bounds
       if(c.w<=b.right-b.left){
         assert.ok(c.x-c.w/2>=b.left,`left bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x-c.w/2} < ${b.left}`)
         assert.ok(c.x+c.w/2<=b.right,`right bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x+c.w/2} > ${b.right}`)
@@ -355,3 +359,59 @@ test('S11.10 oracle • narrow viewport Backroom clamping and exact width thresh
   close(justWide.cx,840-justWide.w/2,.001)
   assert.ok(justWide.x+justWide.w/2<=840)
 })
+
+test('PBT oracle • random interior positions across all 7 rooms keep clamped camera strictly inside room bounds when viewport fits',()=>{
+  const enclosed=floor({catalog:[],read:(k,d)=>k==='arcade'||k==='den'?true:d})
+  const rooms=[
+    {name:'Arcade',left:-1460,top:220,right:-72,bottom:1840},
+    {name:'Backroom',left:-72,top:780,right:840,bottom:1840},
+    {name:'Atrium',left:-1460,top:1840,right:840,bottom:2640},
+    {name:'Reception',left:-1460,top:2640,right:840,bottom:3792},
+    {name:'Bar',left:-1460,top:3792,right:840,bottom:5336},
+    {name:'Den',left:840,top:220,right:3072,bottom:1300},
+    {name:'Hall',left:840,top:1300,right:3072,bottom:5336},
+  ]
+  // Deterministic LCG so failures reproduce identically.
+  let seed=0x9e3779b9
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/0x100000000}
+  const between=(lo,hi)=>lo+rand()*(hi-lo)
+
+  for(const rm of rooms){
+    for(const screen of screens){
+      for(const zoom of [.8,1,1.25]){
+        for(let i=0;i<16;i++){
+          const x=between(rm.left+20,rm.right-20)
+          const y=between(rm.top+20,rm.bottom-20)
+          const c=cameraFrame(null,{x,y,jump:0},enclosed,{dt:1/60,dpr:2,...screen,zoom})
+          const b=enclosed.bounds(x,y)
+          assert.equal(b.name,rm.name,`expected point (${x.toFixed(1)},${y.toFixed(1)}) inside ${rm.name}, got ${b.name}`)
+          const roomW=b.right-b.left
+          if(c.w<=roomW){
+            assert.ok(c.x-c.w/2>=b.left,`${b.name} left bleed (${c.x-c.w/2} < ${b.left}) at (${x.toFixed(1)},${y.toFixed(1)}) W=${screen.W} z=${zoom}`)
+            assert.ok(c.x+c.w/2<=b.right,`${b.name} right bleed (${c.x+c.w/2} > ${b.right}) at (${x.toFixed(1)},${y.toFixed(1)}) W=${screen.W} z=${zoom}`)
+          }
+          // Reception extends north only up to top HUD band inside open Atrium (y>=1840), never exterior void.
+          const effTop=b.name==='Reception'&&screen.insets.top>0?Math.max(1840,Math.min(b.top,b.top-screen.insets.top/c.zoom)):b.top
+          const effH=b.bottom-effTop
+          if(c.h<=effH){
+            assert.ok(c.y-c.h/2>=effTop,`${b.name} top bleed (${c.y-c.h/2} < ${effTop}) at (${x.toFixed(1)},${y.toFixed(1)}) H=${screen.H} z=${zoom}`)
+            assert.ok(c.y+c.h/2<=b.bottom,`${b.name} bottom bleed (${c.y+c.h/2} > ${b.bottom}) at (${x.toFixed(1)},${y.toFixed(1)}) H=${screen.H} z=${zoom}`)
+          }
+        }
+      }
+    }
+  }
+  // Regression oracles for screenshots 09_071135.jpg (Hall west void) and 10_071747.jpg (Arcade north Warehouse bleed).
+  for(const screen of screens){
+    const hallEdge=cameraFrame(null,{x:860,y:1500},enclosed,{dt:1/60,dpr:2,...screen,zoom:1})
+    assert.ok(hallEdge.x-hallEdge.w/2>=840,`Hall west wall void bleed on ${screen.W}x${screen.H}`)
+    const arcadeNorth=cameraFrame(null,{x:-700,y:240},enclosed,{dt:1/60,dpr:2,...screen,zoom:1})
+    assert.ok(arcadeNorth.y-arcadeNorth.h/2>=220,`Arcade north Warehouse bleed on ${screen.W}x${screen.H}`)
+    const arcadeClosedSouth=cameraFrame(null,{x:-700,y:1820},enclosed,{dt:1/60,dpr:2,...screen,zoom:1})
+    assert.ok(arcadeClosedSouth.y+arcadeClosedSouth.h/2<=1840,`Arcade closed south Atrium bleed on ${screen.W}x${screen.H}`)
+  }
+  // With Reception insets.top=0, Reception north edge also clamps strictly at y=2640.
+  const recStrict=cameraFrame(null,{x:-550,y:2660},enclosed,{dt:1/60,dpr:2,W:1240,H:780,insets:{top:0,bottom:0},zoom:1})
+  assert.ok(recStrict.y-recStrict.h/2>=2640,`Reception strict top clamp violated: ${recStrict.y-recStrict.h/2}`)
+})
+

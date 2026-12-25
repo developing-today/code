@@ -24,7 +24,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
   - Each drop runs `OrbGame.play` for the vertical drop and first contact, then resolves up to 16 subsequent chain contacts via `Contact.resolve` while keeping merged orbs clipped inside the arena.
   - Chain step `k` (1-indexed within a drop) producing tier `T` contributes `T * T * k` base points.
   - Consecutive merging drops increment `combo` (`x1`, `x2`, `x3`, ...); a non-merging drop resets `combo` to `0`. Drop score gain is `chain_base * combo`.
-- **Target tier progression**: Starts at `T4 Amber`. Whenever `best_tier` reaches `target_tier`, awards a `target_tier * 25` bonus, increments `targets_cleared`, and advances `target_tier` up to `T10 Nova`.
+- **Target tier progression**: Starts at `T4 Amber`. Whenever `best_tier` reaches `target_tier`, awards a `target_tier * 25` bonus, increments `targets_cleared`, and advances `target_tier` up to `T10 Nova`. Reaching Nova wins immediately: the run ends (`phase = "won"`), the final +250 target bonus is paid exactly once, and further drops are refused.
 - **Overflow danger line & game over**:
   - Visible dashed danger line at `y <= 180`. Any settled orb whose top edge (`y - radius`) crosses `<= 180` raises `in_danger` (`[DANGER]`).
   - A blocked drop (`TopOut` or `Full` from `Drop.land`) ends the run (`phase = "top_out"`) and records a failure marker in the replay overlay. Reaching 256 accepted drops ends the run (`phase = "turn_limit"`).

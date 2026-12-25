@@ -31,6 +31,7 @@ In addition to `shoe`, `clothing`, `example`, `help`, and `reset`, `core/App.roc
 
 Use `example` (runs `shoe men 9`), `help`, or `reset` to start over. A host can save the snapshot string, which stores the last accepted `shoe` or `clothing` command in plain text (`restore` replays valid prefixed commands and falls back to the initial state otherwise).
 
+- **Identity & program:** `id = "shoe-size-convert"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Route:** `/shoe-size-convert` (`[interfaces.web] mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shoe-size-convert-web.wasm"`

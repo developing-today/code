@@ -164,6 +164,92 @@ pub enum ControlRequest {
         /// Who asked, recorded in the host file.
         actor: String,
     },
+    /// Phase 1 of Q2 live world migration (#20627): quiesce/drain the world
+    /// so zero further mutations can land on this host, write a pinned
+    /// signed export archive (to `path`, or a collision-free default under
+    /// `<root>/.migrations/`), and return a [`crate::host_migration::MigrationReceipt`].
+    MigratePrepare {
+        /// The world to migrate out of this host.
+        world: String,
+        /// Optional absolute path of the export archive to write.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<PathBuf>,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Phase 2 of Q2 live world migration (#20627): verify, restore, adopt,
+    /// and optionally start a migration export atomically on this target host
+    /// (rolling target back completely if start fails).
+    MigrateApply {
+        /// Pinned Phase 1 receipt naming the export file, source key, and head.
+        receipt: crate::host_migration::MigrationReceipt,
+        /// When true, start the imported world live on this host.
+        #[serde(default)]
+        start: bool,
+        /// When true, allow idempotent crash-recovery resume for this `migration_id`.
+        #[serde(default)]
+        resume: bool,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Phase 3a of Q2 live world migration (#20627): after verified target
+    /// import, archive the drained source world so it cannot accidentally
+    /// restart into split-brain. Idempotent if already archived at the same head.
+    MigrateCommit {
+        /// The world.
+        world: String,
+        /// Expected blake3 journal digest from the Phase 1 receipt.
+        journal_digest: String,
+        /// Expected journal entry count from the Phase 1 receipt.
+        head_entries: u64,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Phase 3b of Q2 live world migration (#20627): target import failed;
+    /// restore the source world's prior wake mode and restart it to `Live`
+    /// when `restart_live` is true. Refused if already committed/archived.
+    MigrateRollback {
+        /// The world.
+        world: String,
+        /// Expected blake3 journal digest from the Phase 1 receipt.
+        journal_digest: String,
+        /// Whether to bring the world back to `Live` (true if prepared from live).
+        restart_live: bool,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Place or atomically refresh a hosted read-only replica from a signed
+    /// `id-world-export/1` archive (#20628).
+    ReplicaPlace {
+        /// Optional local placement name (defaults to the export's verified world ID).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Absolute path to the signed `id-world-export/1` archive.
+        path: PathBuf,
+        /// Lowercase hex Ed25519 verifying key that signed the export.
+        source: String,
+        /// When true, atomically refresh an existing placement (preserving prior valid state on error).
+        #[serde(default)]
+        refresh: bool,
+    },
+    /// Inspect one hosted read-only replica's verified cursor and optional lag (#20628).
+    ReplicaStatus {
+        /// Placement name (or world ID) of the hosted replica.
+        name: String,
+        /// Optional writer journal entry count to evaluate lag against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writer_entries: Option<u64>,
+        /// Optional writer committed sequence paired with `writer_entries`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writer_sequence: Option<u64>,
+    },
+    /// List every hosted read-only replica in this data root (#20628).
+    ReplicaList,
+    /// Remove a hosted read-only replica from this data root (#20628).
+    ReplicaRemove {
+        /// Placement name of the hosted replica to remove.
+        name: String,
+    },
     /// Hand a world to another host (#20627): stop it, fence it
     /// archived, export it signed to a new file and record the handoff.
     MigrateOut {
@@ -325,6 +411,96 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
                 .and_then(|manifest| export_body(&manifest, &path)),
             Err(error) => Err(error),
         },
+        ControlRequest::MigratePrepare { world, path, actor } => {
+            crate::host_migration::prepare_source(supervisor, &world, path.as_deref(), &actor)
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|receipt| serde_json::to_value(receipt).map_err(Into::into))
+        }
+        ControlRequest::MigrateApply {
+            receipt,
+            start,
+            resume,
+            actor,
+        } => crate::host_migration::apply_to_supervisor_resumable(
+            supervisor, &receipt, start, resume, &actor,
+        )
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|outcome| serde_json::to_value(outcome).map_err(Into::into)),
+        ControlRequest::MigrateCommit {
+            world,
+            journal_digest,
+            head_entries,
+            actor,
+        } => crate::host_migration::commit_source(
+            supervisor,
+            &world,
+            &journal_digest,
+            head_entries,
+            &actor,
+        )
+        .map_err(anyhow::Error::from)
+        .and_then(|res| serde_json::to_value(res).map_err(Into::into)),
+        ControlRequest::MigrateRollback {
+            world,
+            journal_digest,
+            restart_live,
+            actor,
+        } => crate::host_migration::rollback_source(
+            supervisor,
+            &world,
+            &journal_digest,
+            restart_live,
+            &actor,
+        )
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|res| serde_json::to_value(res).map_err(Into::into)),
+        ControlRequest::ReplicaPlace {
+            name,
+            path,
+            source,
+            refresh,
+        } => match parse_source(&source) {
+            Ok(pinned) => match crate::host_replica::HostReplicaRegistry::open(supervisor.root()) {
+                Ok(mut registry) => registry
+                    .place_from_export_with_host_file(
+                        supervisor.file(),
+                        name.as_deref(),
+                        &path,
+                        pinned,
+                        refresh,
+                    )
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|status| serde_json::to_value(status).map_err(Into::into)),
+                Err(error) => Err(error.into()),
+            },
+            Err(error) => Err(error),
+        },
+        ControlRequest::ReplicaStatus {
+            name,
+            writer_entries,
+            writer_sequence,
+        } => crate::host_replica::HostReplicaRegistry::open(supervisor.root())
+            .and_then(|registry| {
+                registry.status_with_writer_coords(&name, writer_entries, writer_sequence)
+            })
+            .map_err(anyhow::Error::from)
+            .and_then(|status| serde_json::to_value(status).map_err(Into::into)),
+        ControlRequest::ReplicaList => {
+            crate::host_replica::HostReplicaRegistry::open(supervisor.root())
+                .and_then(|registry| registry.list())
+                .map_err(anyhow::Error::from)
+                .and_then(|list| serde_json::to_value(list).map_err(Into::into))
+        }
+        ControlRequest::ReplicaRemove { name } => {
+            crate::host_replica::HostReplicaRegistry::open(supervisor.root())
+                .and_then(|mut registry| registry.remove(&name))
+                .map_err(anyhow::Error::from)
+                .and_then(|removed| serde_json::to_value(removed).map_err(Into::into))
+        }
         ControlRequest::MigrateOut { world, path, actor } => supervisor
             .migrate_out(&world, &path, &actor)
             .await
@@ -849,6 +1025,134 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ControlRequest>(&line).unwrap(),
             unlimited
+        );
+
+        let prep = ControlRequest::MigratePrepare {
+            world: "w".to_owned(),
+            path: Some(PathBuf::from("/tmp/w.idexport")),
+            actor: "ops".to_owned(),
+        };
+        let prep_line = serde_json::to_string(&prep).unwrap();
+        assert_eq!(
+            prep_line,
+            r#"{"op":"migrate_prepare","world":"w","path":"/tmp/w.idexport","actor":"ops"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&prep_line).unwrap(),
+            prep
+        );
+
+        let prep_default = ControlRequest::MigratePrepare {
+            world: "w".to_owned(),
+            path: None,
+            actor: "ops".to_owned(),
+        };
+        let prep_default_line = serde_json::to_string(&prep_default).unwrap();
+        assert_eq!(
+            prep_default_line,
+            r#"{"op":"migrate_prepare","world":"w","actor":"ops"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&prep_default_line).unwrap(),
+            prep_default
+        );
+
+        let apply = ControlRequest::MigrateApply {
+            receipt: crate::host_migration::MigrationReceipt {
+                version: crate::host_migration::MIGRATION_RECEIPT_VERSION,
+                migration_id: "aa".repeat(16),
+                world: "w".to_owned(),
+                head_entries: 4,
+                journal_digest: "ab".repeat(32),
+                source_key: "cd".repeat(32),
+                header_version: 1,
+                export_nonce: "ef".repeat(16),
+                export_path: PathBuf::from("/tmp/w.idexport"),
+                source_prior_state: LifecycleState::Live,
+                source_prior_wake: WakeMode::Connect,
+                created_at_secs: 1_700_000_000,
+            },
+            start: true,
+            resume: false,
+            actor: "ops".to_owned(),
+        };
+        let apply_line = serde_json::to_string(&apply).unwrap();
+        assert!(apply_line.contains(r#""op":"migrate_apply""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&apply_line).unwrap(),
+            apply
+        );
+
+        let commit = ControlRequest::MigrateCommit {
+            world: "w".to_owned(),
+            journal_digest: "ab".repeat(32),
+            head_entries: 4,
+            actor: "ops".to_owned(),
+        };
+        let commit_line = serde_json::to_string(&commit).unwrap();
+        assert!(commit_line.contains(r#""op":"migrate_commit""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&commit_line).unwrap(),
+            commit
+        );
+
+        let rollback = ControlRequest::MigrateRollback {
+            world: "w".to_owned(),
+            journal_digest: "ab".repeat(32),
+            restart_live: true,
+            actor: "ops".to_owned(),
+        };
+        let rollback_line = serde_json::to_string(&rollback).unwrap();
+        assert!(rollback_line.contains(r#""op":"migrate_rollback""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&rollback_line).unwrap(),
+            rollback
+        );
+    }
+
+    #[test]
+    fn replica_control_requests_round_trip_wire_tags() {
+        let place = ControlRequest::ReplicaPlace {
+            name: Some("alpha-ro".to_owned()),
+            path: PathBuf::from("/tmp/alpha.idexport"),
+            source: "ab".repeat(32),
+            refresh: true,
+        };
+        let place_line = serde_json::to_string(&place).unwrap();
+        assert!(place_line.contains(r#""op":"replica_place""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&place_line).unwrap(),
+            place
+        );
+
+        let status = ControlRequest::ReplicaStatus {
+            name: "alpha-ro".to_owned(),
+            writer_entries: Some(10),
+            writer_sequence: Some(4),
+        };
+        let status_line = serde_json::to_string(&status).unwrap();
+        assert!(status_line.contains(r#""op":"replica_status""#));
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&status_line).unwrap(),
+            status
+        );
+
+        let list = ControlRequest::ReplicaList;
+        let list_line = serde_json::to_string(&list).unwrap();
+        assert_eq!(list_line, r#"{"op":"replica_list"}"#);
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&list_line).unwrap(),
+            list
+        );
+
+        let remove = ControlRequest::ReplicaRemove {
+            name: "alpha-ro".to_owned(),
+        };
+        let remove_line = serde_json::to_string(&remove).unwrap();
+        assert_eq!(remove_line, r#"{"op":"replica_remove","name":"alpha-ro"}"#);
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&remove_line).unwrap(),
+            remove
         );
     }
 

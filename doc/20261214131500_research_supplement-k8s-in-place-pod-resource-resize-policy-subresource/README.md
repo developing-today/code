@@ -41,3 +41,4 @@ Each container declares per-resource `resizePolicy` entries (`resourceName: cpu 
 
 - [Kubernetes Docs: Resize CPU and Memory Resources assigned to Containers](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/)
 - [Kubernetes Docs: Resize CPU and Memory Resources assigned to Pods](https://kubernetes.io/docs/tasks/configure-pod-container/resize-pod-resources/)
+- **Memory decreases & swap**: Decreasing memory *limits* (or resizing memory requests on swap-enabled Pods) is disallowed unless memory's `resizePolicy` is `RestartContainer`.

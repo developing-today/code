@@ -56,3 +56,9 @@ Averages hide user-visible stalls (such as SQLite checkpoint pauses or cold cach
 3. [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/)
 4. [OpenTelemetry Traces Concept](https://opentelemetry.io/docs/concepts/signals/traces/)
 5. [HdrHistogram_rust Repository](https://github.com/HdrHistogram/HdrHistogram_rust)
+Unlike line-oriented logging, Rust's `tracing` ecosystem models time-bounded *spans* with structured key-value fields and explicit enter/exit lifecycle hooks (see [tracing Crate Documentation](https://docs.rs/tracing/latest/tracing/) and [tokio-rs/tracing Repository](https://github.com/tokio-rs/tracing)).
+| Signal / Tool | Granularity | Cardinality Tolerance | Memory Footprint | Primary Role in ID |
+| --- | --- | --- | --- | --- |
+| Rust `tracing` Spans | Per-operation lifecycle | High (structured fields) | Low (filtered/sampled) | Async task waterfalls, local debug logs |
+| W3C Trace Context / OTel | Cross-process distributed trace | High (span attributes) | Configurable sampling | Correlating client <-> relay <-> store hops |
+| HDR Histogram | Aggregated latency percentiles | Low (fixed metric labels) | Fixed small array | Tracking p50/p95/p99 fold and sync SLOs |

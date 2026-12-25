@@ -26,16 +26,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -46,19 +36,13 @@ text_at = |items, i| match List.get(items, i) {
 # shrinking pool for each card and reserve the same count every hand.
 Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 shoe : U64, U64 -> Shoe
 shoe = |rng, count| {
     pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
     initial = { pool: pool, cards: [], rng: rng }
     List.fold(List.repeat("", count), initial, |s, _v| {
-        pick = sample(s.rng, List.len(s.pool))
-        card = at(s.pool, pick.index)
+        pick = Rng.park_miller_sample(s.rng, List.len(s.pool))
+        card = (List.get(s.pool, pick.index) ?? 0)
         {
             rng: pick.rng,
             cards: List.append(s.cards, card),
@@ -97,12 +81,12 @@ rank = |cards| {
     ranks = List.map_with_index(List.repeat("", 13), |_v, i| i)
     counts = List.map(ranks, |r| List.len(List.keep_if(cards, |c| c % 13 == r)))
     pairs = List.len(List.keep_if(counts, |n| n == 2))
-    high = List.any([0, 10, 11, 12], |i| at(counts, i) == 2)
+    high = List.any([0, 10, 11, 12], |i| (List.get(counts, i) ?? 0) == 2)
     trips = List.any(counts, |n| n == 3)
-    flush = List.all(cards, |c| c / 13 == at(cards, 0) / 13)
-    top = List.all([0, 9, 10, 11, 12], |i| at(counts, i) == 1)
+    flush = List.all(cards, |c| c / 13 == (List.get(cards, 0) ?? 0) / 13)
+    top = List.all([0, 9, 10, 11, 12], |i| (List.get(counts, i) ?? 0) == 1)
     straight = top or List.any([0, 1, 2, 3, 4, 5, 6, 7, 8], |start|
-        List.all([0, 1, 2, 3, 4], |i| at(counts, start + i) == 1))
+        List.all([0, 1, 2, 3, 4], |i| (List.get(counts, start + i) ?? 0) == 1))
     if top and flush { 10 }
     else if straight and flush { 9 }
     else if List.any(counts, |n| n == 4) { 8 }
@@ -123,7 +107,7 @@ label = |r| text_at([
 ], r)
 
 award : U64 -> U64
-award = |r| at([0, 0, 1, 2, 3, 4, 6, 9, 25, 50, 250], r)
+award = |r| (List.get([0, 0, 1, 2, 3, 4, 6, 9, 25, 50, 250], r) ?? 0)
 
 select_at : Model, U64, U64 -> Model
 select_at = |m, choice, pick|
@@ -144,7 +128,7 @@ draw : Model -> Model
 draw = |m| {
     result = List.fold(weights, { cards: [], used: 0 }, |acc, bit| {
         keep = held(m.pick, bit)
-        card = if keep { at(m.cards, List.len(acc.cards)) } else { at(m.reserve, acc.used) }
+        card = if keep { (List.get(m.cards, List.len(acc.cards)) ?? 0) } else { (List.get(m.reserve, acc.used) ?? 0) }
         { cards: List.append(acc.cards, card), used: if keep { acc.used } else { acc.used + 1 } }
     })
     paid = award(rank(result.cards))
@@ -156,15 +140,41 @@ draw = |m| {
     }
 }
 
+# Word/button aliases canonicalise to the tape keys.
+normalize : Str -> Str
+normalize = |ev|
+    if ev == "left" { "a" } else if ev == "right" { "d" }
+    else if ev == "hold" { "z" }
+    else if ev == "deal" or ev == "draw" or ev == "play" or ev == "enter" { "x" }
+    else if ev == "hint" { "h" } else if ev == "next" { "n" }
+    else { ev }
+
+# Suggested holds: a made hand stays pat; otherwise keep pairs/trips
+# and every jack-or-better card (aces included).
+hint_pick : Model -> U64
+hint_pick = |m|
+    if rank(m.cards) >= 5 { 31 }
+    else {
+        List.fold(List.map_with_index(m.cards, |card, i| (card, i)), 0, |mask, pair| {
+            r = pair.0 % 13
+            copies = List.len(List.keep_if(m.cards, |c| c % 13 == r))
+            if copies >= 2 or r == 0 or r >= 10 { mask + (List.get(weights, pair.1) ?? 0) } else { mask }
+        })
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, ev|
+update = |m, _pid, ev| step(m, normalize(ev))
+
+step : Model, Str -> Model
+step = |m, ev|
     if ev == "reset" { init(m.seed) }
-    else if outcome(m) != "in_progress" { m }
+    else if outcome(m) != "in_progress" { if ev == "n" { init(m.seed + 1) } else { m } }
+    else if ev == "h" and m.active { select_at(m, m.choice, hint_pick(m)) }
     else if ev == "x" { if m.active { draw(m) } else { deal(m) } }
     else if ev == "a" { select_at(m, (m.choice + 4) % 5, m.pick) }
     else if ev == "d" { select_at(m, (m.choice + 1) % 5, m.pick) }
     else if ev == "z" {
-        bit = at(weights, m.choice)
+        bit = (List.get(weights, m.choice) ?? 0)
         mask = if held(m.pick, bit) { m.pick - bit } else { m.pick + bit }
         select_at(m, m.choice, mask)
     } else { m }
@@ -185,10 +195,10 @@ view = |m| {
     table = "${cards}\n${locks}\n${cursor}\n${status}"
     result = outcome(m)
     prompt =
-        if result != "in_progress" { "${result}  reset to replay" }
-        else if m.active { "A/D move ^   Z hold H   X draw" }
-        else { "X deal for 1 chip   Goal >5" }
-    "${head}\n${table}\n${prompt}\nJJ+ 1  Two pair 2  Trips 3\nRun 4  Flush 6  House 9  Four 25\nStraight flush 50  Royal 250"
+        if result != "in_progress" { "${result}  N next run   reset replay" }
+        else if m.active { "A/D move ^   Z hold H   H hint   X draw" }
+        else { "X deal for 1 chip   Goal finish above 5" }
+    "${head}\n${table}\n${prompt}\n[Left] [Right] [Hold] [Hint] [Deal] [Next]\nJJ+ 1  Two pair 2  Trips 3\nRun 4  Flush 6  House 9  Four 25\nStraight flush 50  Royal 250"
 }
 
 layout : Model, U64, U64 -> Str
@@ -286,3 +296,9 @@ expect {
 expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)
 
 expect rank(finish.cards) == 4 and finish.kept == 7
+
+# Lane SA: hint holds the pair of aces on the seed-zero deal; next run.
+expect update(play(init(0), "x"), 1, "hint").pick != 0
+    and update(play(init(0), "x"), 1, "right") == update(play(init(0), "x"), 1, "d")
+    and Str.contains(view(init(0)), "[Hold] [Hint] [Deal]")
+    and update({ ..init(0), rounds: 5, chips: 7 }, 1, "next") == init(1)

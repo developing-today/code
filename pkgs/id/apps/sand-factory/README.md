@@ -151,3 +151,7 @@ Declared in `app.toml`:
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sand-factory-web.wasm"`
 - **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` — passive `graph_triples` are emitted in `records`, with 48 inline `expect` tests)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+
+Lane SW: arrow/word cursor aliases, `run` (= step 10), declared
+button row, budget/over-par DANGER line, and `next` after a win opens
+the next contract (retry after a loss).

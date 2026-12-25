@@ -96,3 +96,8 @@ node pkgs/id/apps/shogi/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
 `web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.
+
+Solo play: `cpu` (or `solo`) toggles a greedy material CPU playing gote;
+it replies inside the same input. `undo` takes back a full round against
+the CPU, `next` starts the next seed after a result, and the view shows
+material scores plus a declared button row for the default-controls deck.

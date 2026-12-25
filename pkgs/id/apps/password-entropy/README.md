@@ -37,3 +37,11 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Arcade pass (2026-12-24, lane TE)
+
+Every result now carries a grade verdict against an 80-bit goal
+(DANGER weak / fair / strong / excellent), `stronger` levels up the
+current result (+4 characters, +1 passphrase word, dice -> 5-word
+passphrase, blank -> 16 all-class characters), and the view declares
+`[Example] [Phrase] [Stronger] [Help] [Reset]` buttons.

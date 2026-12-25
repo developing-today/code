@@ -61,3 +61,14 @@
 - **Dedupe evidence**: Checked open issues; no open issue covers BagIt archival export verification.
 - **Acceptance sketch**:
   1. Add a test generating a BagIt wrapper around a permitted snapshot and verifying both BagIt SHA-256/512 manifests and inner BLAKE3 hashes.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0010` | 1 | **Clustered -> Packet I4-A** | Pin the guest/library profile (`#5955`: ABI, compiler dialect, app identity, state codec with refusal on incompatible change). |
+| `IDEA-0118` | 3 | **Clustered -> Packet I4-D** | BagIt export wrapper test preserving BLAKE3 media identity inside SHA-256/512 BagIt fixity manifests. |
+| `IDEA-0121` | 3 | **Superseded / already landed** | `pkgs/id` is already split into `id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`, `id-sync`, `id-worlds`, `id-directory`, `id-web`, `id-cli` behind the root facade. Mark landed in `idea-inventory.toml`. |
+| `IDEA-0127` | 3 | **Clustered -> Packet I4-C** | Four-signal operational monitoring (latency, traffic, errors, saturation) at three boundaries without PII/identity leakage. |
+| `IDEA-0131` | 3 | **Deduped -> open `#20627`** | Journaled region-seam handoff for worlds overlaps `#20627` (`hosted worlds v3 R1 — live world migration between hosts`). |
+| `IDEA-0136` | 3 | **Flagged: partially superseded by `#20791` / `#17321`** | Missing inventories (web routes, CLI flags, Rust public types, physical-device matrix); ingress/web routes are now audited in `#20791`, and remaining CLI/device ledgers are housekeeping. |
+| `IDEA-0145` | 3 | **Clustered -> Packet I4-C** | Per-world memory budget and many-world scale accounting with refusal/recovery semantics (complements `#19977`). |
+| `IDEA-0148` | 3 | **Clustered -> Packet I4-B** | Cambria-style deterministic schema migration as read projection (preserving unedited extension fields). |
+| `IDEA-0149` | 3 | **Superseded (largely landed) / `#15538`** | Serverless storage contracts (`journal`, `world state`, `indexes`, `#5863`) are implemented in `pkgs/id/hosted-worker/src/storage-contract.ts` and D1 rehoming is tracked in `#15538`. |

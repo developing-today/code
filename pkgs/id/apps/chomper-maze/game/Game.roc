@@ -734,6 +734,17 @@ view_legend = |m| {
     "${render_hud(m)}\n[LEGEND]\n  #  Wall (closed border)\n  @  Player (Chomper)\n  G  Ghost (chasing - fatal without power)\n  g  Ghost (frightened - catch for +200)\n  X  Collision / failure marker\n  .  Pellet (+10)\n  O  Power pellet (+50, 4 power turns)\n     Open floor\nlegend to return"
 }
 
+ghost_adjacent : Model -> Bool
+ghost_adjacent = |m| {
+    px = m.maze.player % 7
+    py = m.maze.player / 7
+    gx = m.maze.ghost % 7
+    gy = m.maze.ghost / 7
+    dx = if px >= gx { px - gx } else { gx - px }
+    dy = if py >= gy { py - gy } else { gy - py }
+    dx + dy <= 1
+}
+
 view : Model -> Str
 view = |m|
     match m.inspect {
@@ -750,7 +761,13 @@ view = |m|
                 } else {
                     "WASD/arrows/N,E,S,west | . wait | stage 1-${U64.to_str(stage_count)} | retry | next | reset | trace | graph | help | legend"
                 }
-            "${render_hud(m)}\n${render_board(m)}\n${m.notice}\n${footer}"
+            danger =
+                if m.phase == "playing" and m.maze.power == 0 and ghost_adjacent(m) {
+                    "DANGER: ghost beside you!\n"
+                } else {
+                    ""
+                }
+            "${render_hud(m)}\n${render_board(m)}\n${danger}${m.notice}\n[<][^][v][>] [Wait .] [Retry] [Next] [Reset] [Help]\n${footer}"
         }
     }
 
@@ -1304,3 +1321,5 @@ expect {
         Str.contains(stdio_view(s3), "CHOMPER MAZE") and
         layout(s3.state, 80, 24) == view(s3.state)
 }
+
+expect Str.contains(view(init(0)), "[Retry]") and Str.contains(view(init(0)), "[<][^][v][>]")

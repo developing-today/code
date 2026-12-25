@@ -1,4 +1,7 @@
 //! Avian replay from the same bounded steering trace as the Rapier experiment.
+//!
+//! Pure native Rust physics replay over the checked-in `FLOCK1` trace; invokes
+//! no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md` for ABI v1).
 use avian2d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 use std::{collections::BTreeSet, time::Duration};

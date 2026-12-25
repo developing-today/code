@@ -24,13 +24,21 @@ B  2 | . [.] .  .  . | 2
 - `select b3` picks a cell; a bare height from 0 to 5 then fills it, and a click
   on the board selects the cell under the pointer.
 - `undo` takes back the last change to a value or its pencil marks.
+- `hint` fills the first empty or wrong non-given cell with its correct
+  height, for 150 score; undoing it restores the cell but does not refund the
+  hint.
 - `new` deals the next puzzle from the current one; `reset` returns to the
-  seed's first puzzle.
+  seed's first puzzle. `next` does the same as `new`, but only once the puzzle
+  is solved; before that it does nothing.
 
 The status line counts filled cells, cells that repeat a height in their row or
-column, and clues whose line is full but shows a different number of towers.
-Once the grid is solved, further moves, notes and undos are refused until a new
-puzzle is dealt.
+column, and clues whose line is full but shows a different number of towers,
+and shows the live score and hint count above a `[Hint] [Undo] [Next] [Reset]`
+button row. The score is 25 per filled non-given cell, minus 50 per conflict
+cell, 25 per full clue line that counts wrong and 150 per hint, plus 500 for
+solving; it can go negative. Solving also earns a grade by hints spent: S for
+none, A for up to 2, B for up to 5 and C beyond that. Once the grid is solved,
+further moves, notes, hints and undos are refused until a new puzzle is dealt.
 
 ## Generation
 
@@ -47,8 +55,10 @@ number.
 
 `records()` reports the puzzle number, the four lines of clues, the given cells,
 the current values and pencil marks, the selected cell, the filled, conflict and
-clue counts, the move count, whether it is won, the board and a hash. The
-solution never appears in the records or the view.
+clue counts, the move count, the score, the hint count, the grade once won
+(null before that), whether it is won, the board and a hash. The solution never
+appears in the records or the view; the score is derived from the public grid,
+the clues and the hint count.
 
 A snapshot holds the seed, every accepted command and the hash. Restoring
 replays the commands and refuses the snapshot when the replay hash does not

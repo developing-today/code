@@ -316,10 +316,10 @@ test("oracle: build-atlas-bm25-index.mjs enforces strict CLI contract and scans 
     assert.equal(gameHits[0].doc.url, "/try/player/?app=sokoban");
 
     const researchHits = searchBm25(index, "id-graph", { kind: "research", limit: 3 });
-    assert.equal(researchHits[0].id, "research:protocols-standards/id-graph-v1");
+    assert.equal(researchHits[0].id, "research:software-tools/spanner-graph-vs-local-property-graph-for-id-and-atlas");
     assert.equal(
       researchHits[0].doc.path,
-      "doc/living/research-catalog/protocols-standards/id-graph-v1.md",
+      "doc/living/research-catalog/software-tools/spanner-graph-vs-local-property-graph-for-id-and-atlas.md",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -15,7 +15,7 @@ For a seed-zero jackpot, serve straight and flip on beats 7 and 23. Each period 
 
 `app.toml` registers `id = "pinwheel-pier"` (`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pinwheel-pier"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pinwheel-pier-web.wasm"`.
 
-In `game/Game.roc`, `wants` returns `"{}"` while `m.phase != "in_progress"` or `(m.ticks == 0 and m.pending == ".")`, and `{"v":1,"subscribe":["time.tick:430"],"requests":[]}` while active. `game/Game.roc` contains 16 inline `expect` tests.
+In `game/Game.roc`, `wants` returns `"{}"` while `m.phase != "in_progress"` or `(m.ticks == 0 and m.pending == "")`, and `{"v":1,"subscribe":["time.tick:430"],"requests":[]}` while active. `game/Game.roc` contains 20 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -25,3 +25,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Arcade pass (lane RJ): inputs queue three deep between beats (a tilt+flip is no longer dropped), arrows/brake/flip/enter/space aliases canonicalise to the tape keys, button row in view, drained-out notice corrected, and `next` after a result switches table. Snapshots are P2 (queue length + queue + tape); P1 saves still restore.

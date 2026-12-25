@@ -50,7 +50,7 @@ change, or any move after the end) leave the state unchanged.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 18 inline `expect` tests):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 20 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hex-minesweeper/game/main.roc
@@ -61,3 +61,5 @@ node pkgs/id/apps/hex-minesweeper/test-web.mjs
 ```
 
 Build outputs: `program/hex-minesweeper.wasm`, `web/hex-minesweeper-web.wasm`, and `stdio/hex-minesweeper-stdio`. All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+Arcade flow (lane RR): live score (10 per safe cell + 500 clear bonus), mines-left/safe-left counts with an over-flagged warning, `[Hint] [Next] [Reset]` buttons, `hint` reveals a safe cell (recorded as the canonical reveal), and `next` after the end deals seed+1 - a bigger radius after a win.

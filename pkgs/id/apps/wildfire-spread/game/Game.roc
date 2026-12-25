@@ -249,9 +249,18 @@ steer = |m, key| {
     if moved == missing { m } else { { ..m, cursor: moved, path: "${m.path}${key}" } }
 }
 
+## Arrow words (the on-screen buttons) steer exactly like WASD and record
+## the same tape letter, so snapshots replay identically either way.
+arrow : Str -> Str
+arrow = |key|
+    if key == "up" { "w" } else if key == "down" { "s" }
+    else if key == "left" { "a" } else if key == "right" { "d" } else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = arrow(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase == "won" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if key == "n" { settle(tick({ ..m, path: "${m.path}n" })) }
     else if key == "g" { settle(burn_out({ ..m, path: "${m.path}g" })) }
@@ -259,15 +268,19 @@ update = |m, _pid, key|
     else if key == "x" { clear(m) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-## The fire out with the target met scores 1000, and every saved square 10.
+## Live score while it burns: 10 a saved square, less 5 a burnt one. The
+## fire out with the target met adds 1000 and 25 an unspent break, so a
+## lean defence beats a maximal one.
 points : Model -> U64
 points = |m|
-    if m.phase == "won" { 1000 + 10 * saved(m) }
+    if m.phase == "won" { 1000 + 10 * saved(m) + 25 * m.breaks }
     else if m.phase == "lost" { 10 * saved(m) }
+    else if 10 * saved(m) > 5 * burnt(m) { 10 * saved(m) - 5 * burnt(m) }
     else { 0 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -311,14 +324,17 @@ notice : Model -> Str
 notice = |m|
     if m.phase == "won" { "The fire is out and you saved ${saved(m).to_str()} squares!" }
     else if m.phase == "lost" { "The fire is out, but only ${saved(m).to_str()} squares were saved. Reset to retry." }
+    else if too_close(m, m.cursor) { "Too close to the flames: crews won't clear here." }
+    else if m.breaks == 0 { "Out of breaks. N steps a tick, G lets it burn out." }
     else if m.clock == 0 { "Place firebreaks, then N steps a tick or G lets it burn." }
     else { "Breaks can't go within two squares of the flames." }
 
 view : Model -> Str
 view = |m| {
     status = "Breaks left ${m.breaks.to_str()}  Saved ${saved(m).to_str()} of ${burnable(m).to_str()}  Target ${target(m).to_str()}  Burnt ${burnt(m).to_str()}"
-    hint = if m.phase != "in_progress" { "Reset to retry" } else if m.path == "" { "WASD move  X break  N step  G burn  V level" } else { "WASD move  X break  N step  G burn" }
-    "WILDFIRE  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${wind_text(m)}\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    hint = if m.phase == "won" { "Next for a new forest  Reset to retry" } else if m.phase != "in_progress" { "Reset to retry" } else if m.path == "" { "WASD/arrows move  X break  N step  G burn  V level" } else { "WASD/arrows move  X break  N step  G burn" }
+    buttons = "[^] [<] [v] [>]  [X break]  [N step]  [G burn]  [Reset]"
+    "WILDFIRE  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${wind_text(m)}\n${board(m)}\n${status}\n${notice(m)}\n${buttons}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -352,7 +368,7 @@ route_zero = "aawwwwwxsxsxsxsxsxsxsxsxsxg"
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and saved(out) == 59 and out.clock == 19 and points(out) == 1590 and out.breaks == 2 and restore(snapshot(out)) == out
+    out.phase == "won" and saved(out) == 59 and out.clock == 19 and points(out) == 1640 and out.breaks == 2 and restore(snapshot(out)) == out
 }
 expect init(0).wind == 2 and init(0).strength == 1 and init(0).fires == [41, 109] and burnable(init(0)) == 144 and target(init(0)) == 44
 expect play(init(0), "g").phase == "lost" and saved(play(init(0), "g")) == 0 and play(init(0), "g").clock == 28
@@ -377,11 +393,21 @@ expect {
     five = play(init(0), "nnnnn")
     burnt(five) == 8 and saved(five) == 122 and Str.contains(view(five), "\n \" T T \" , , T o>* * * , o . , T\n")
 }
-expect Str.contains(view(init(0)), "WILDFIRE  Normal  tick 0  0 pts\nWind light, blowing south\n o \" o o \" T , \" \" T , , \" \" \" ,\n")
-expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\nWASD move  X break  N step  G burn  V level")
-expect Str.contains(view(play(init(0), route_zero)), "The fire is out and you saved 59 squares!") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1590")
+expect Str.contains(view(init(0)), "WILDFIRE  Normal  tick 0  1420 pts\nWind light, blowing south\n o \" o o \" T , \" \" T , , \" \" \" ,\n")
+expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\n[^] [<] [v] [>]  [X break]  [N step]  [G burn]  [Reset]\nWASD/arrows move  X break  N step  G burn  V level")
+expect Str.contains(view(play(init(0), route_zero)), "The fire is out and you saved 59 squares!") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1640")
 expect play(init(0), "v").difficulty == 3 and play(init(0), "dv").difficulty == 2 and play(init(0), "vvv") == init(0)
 expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero) and init(95) == init(5)
 expect play(init(0), "wwwwwwwwww").cursor == 8 and play(init(0), "wwwwwwwwww").path == "wwwww" and play(init(0), "ddddddddddd").cursor == 95
 expect restore(snapshot(play(start(4, 1), "axnn"))) == play(start(4, 1), "axnn") and restore("${snapshot(play(init(0), "ax"))}q") == init(0)
 expect restore("WF1104") == init(0) and restore("WF1002") == init(0) and restore("WF1") == init(0) and restore("bad") == init(0)
+# Buttons/arrows, difficulty-keeping reset, next forest, live score.
+expect play(init(0), "up") == init(0) or play(init(0), "w").cursor == play(init(0), "up").cursor
+expect update(init(0), 1, "up").path == "w" and update(init(0), 1, "left").path == "a"
+expect update(play(init(0), "v"), 1, "reset").difficulty == 3
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    nxt.seed == 1 and nxt.phase == "in_progress" and update(init(0), 1, "next") == init(0)
+}
+expect points(play(init(0), "nnnnn")) > 0 and points(init(0)) == 1420

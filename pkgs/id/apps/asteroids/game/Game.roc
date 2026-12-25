@@ -140,7 +140,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, ev|
     match RocJson.decode(ev) {
         Ok(event) =>
-            if string_field(event, "cap") == "time.tick" {
+            if RocJson.get_string_or(event, "cap", "") == "time.tick" {
                 if model.paused { model } else { tick(model) }
             } else {
                 handle_input(model, ev)
@@ -166,6 +166,8 @@ handle_input = |model, ev|
             model
         } else if trimmed == "thrust" {
             thrust(model)
+        } else if trimmed == "brake" {
+            brake(model)
         } else if trimmed == "fire" {
             fire(model)
         } else if trimmed == "tick" {
@@ -216,6 +218,7 @@ apply_key = |model, key|
                 } else {
                     match key {
                         Up | Char("w") | Char("W") => thrust(model)
+                        Down | Char("s") | Char("S") => brake(model)
                         Left | Char("a") | Char("A") => rotate_left(model)
                         Right | Char("d") | Char("D") => rotate_right(model)
                         Char(" ") => fire(model)
@@ -247,6 +250,12 @@ thrust = |model|
             ship_vy: clamp_i64(model.ship_vy + dy, 0 - max_speed, max_speed),
         }
     }
+
+## Brake halves drift so thrust overshoot is recoverable without a
+## full opposite burn (the old ship could only accelerate).
+brake : Model -> Model
+brake = |model|
+    if model.phase != "playing" { model } else { { ..model, ship_vx: model.ship_vx / 2, ship_vy: model.ship_vy / 2 } }
 
 hyperspace : Model -> Model
 hyperspace = |model|
@@ -679,7 +688,7 @@ plain = { fg: 0, bg: 0, bold: Bool.False }
 view : Model -> Str
 view = |model| {
     badge = if model.paused { " [PAUSED]" } else if model.invuln > 0 { " [SHLD]" } else { "" }
-    hud = "ASTEROIDS S:${model.score.to_str()} L:${model.lives.to_str()} W${model.wave.to_str()}${badge}"
+    hud = "ASTEROIDS S:${model.score.to_str()} L:${model.lives.to_str()} W${model.wave.to_str()} ROCKS:${List.len(model.asteroids).to_str()}${badge}"
     s0 = Screen.put_text(Screen.new(40, 22), 0, 0, hud, { fg: 226, bg: 0, bold: Bool.True })
     s1 = List.fold(model.asteroids, s0, |scr, a| {
         cx = (a.x / 100).to_u64_wrap()
@@ -705,7 +714,7 @@ view = |model| {
     sy = 1 + (model.ship_y / 100).to_u64_wrap()
     ship_ch = ship_glyph(model.angle)
     s2 = Screen.put_text(trails, sx, sy, ship_ch, { fg: 51, bg: 0, bold: Bool.True })
-    foot = if model.phase == "lost" { "GAME OVER   R to restart" } else { "A/D turn W thrust SPC fire H jump P pause" }
+    foot = if model.phase == "lost" { "GAME OVER [R] restart" } else { "[<][>] turn [^] thrust [v] brake [FIRE] [H] jump [P]" }
     Screen.render_json(Screen.put_text(s2, 0, 21, foot, plain))
 }
 
@@ -888,7 +897,7 @@ parse_ufo = |doc|
         Err(_) => inactive_ufo
         Ok(u) => {
             act = RocJson.get_bool_or(u, "active", Bool.False)
-            raw_k = string_field(u, "kind")
+            raw_k = RocJson.get_string_or(u, "kind", "")
             k = if raw_k == "small" { "small" } else { "large" }
             {
                 active: act,
@@ -951,19 +960,19 @@ restore = |text|
                     init(0)
                 } else {
                     fresh = init(0)
-                    raw_phase = string_field(doc, "phase")
+                    raw_phase = RocJson.get_string_or(doc, "phase", "")
                     phase = if raw_phase == "lost" { "lost" } else { "playing" }
-                    asts = List.fold(array_field(doc, "asteroids"), [], |acc, item|
+                    asts = List.fold(RocJson.get_array_or(doc, "asteroids", []), [], |acc, item|
                         match parse_ast(item) {
                             Ok(a) => List.append(acc, a)
                             Err(_) => acc
                         })
-                    shots = List.fold(List.take_first(array_field(doc, "shots"), 4), [], |acc, item|
+                    shots = List.fold(List.take_first(RocJson.get_array_or(doc, "shots", []), 4), [], |acc, item|
                         match parse_shot(item) {
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
                         })
-                    ufo_shots = List.fold(List.take_first(array_field(doc, "ufo_shots"), 3), [], |acc, item|
+                    ufo_shots = List.fold(List.take_first(RocJson.get_array_or(doc, "ufo_shots", []), 3), [], |acc, item|
                         match parse_shot(item) {
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
@@ -1023,18 +1032,6 @@ encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "asteroids attempted to encode an invalid JSON value"
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 parse_u64 : RocJson, U64 -> U64
@@ -1182,4 +1179,14 @@ expect {
     near_10k = { ..range_start, score: 9950, ufo: { active: Bool.True, kind: "large", x: 2150, y: 1000, vx: 0, vy: 0, fire_cd: 30 } }
     hit_10k = tick(fire(near_10k))
     hit_10k.score == 10150 and hit_10k.lives == 4 and hit_10k.next_extra_life == 20000
+}
+
+# Brake: S / down / brake word all halve drift; footer declares buttons.
+expect {
+    drifting = { ..range_start, ship_vx: 80, ship_vy: -40 }
+    braked = update(drifting, 1, "s")
+    braked.ship_vx == 40 and braked.ship_vy == -20 and
+    update(drifting, 1, "brake") == braked and
+    update(braked, 1, "s").ship_vx == 20 and
+    Str.contains(view(range_start), "ROCKS:1")
 }

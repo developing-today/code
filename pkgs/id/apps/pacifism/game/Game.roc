@@ -51,6 +51,7 @@ Model : {
     skin_patch : Str,
     pilot : Try(Sprites.Asset, [Missing]),
     theme : Str,
+    paused : Bool,
 }
 
 Game := {}.{
@@ -116,6 +117,7 @@ init = |seed| {
         skin_patch: "",
         pilot: Sprites.lookup("hero/pilot"),
         theme: "grove",
+        paused: Bool.False,
     }
 }
 
@@ -151,8 +153,23 @@ cycle = |choices, current| {
 restart : Model -> Model
 restart = |model| {
     fresh = init(model.seed)
-    { ..fresh, walls: model.walls, curve: model.curve, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
+    { ..fresh, mode: model.mode, walls: model.walls, curve: model.curve, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
 }
+
+# Next cabinet, same settings: a fresh seed instead of replaying this one.
+next_run : Model -> Model
+next_run = |model| {
+    fresh = init(model.seed + 1)
+    { ..fresh, mode: model.mode, walls: model.walls, curve: model.curve, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
+}
+
+danger : Model -> Bool
+danger = |model|
+    model.phase == "playing" and List.any(model.chasers, |c| {
+        dx = c.x - model.px
+        dy = c.y - model.py
+        dx * dx + dy * dy <= 300 * 300
+    })
 
 # The game only permits a custom drawing in its pilot slot. Refused edits
 # leave both the simulation and the previous appearance unchanged.
@@ -181,12 +198,12 @@ update = |model, pid, ev| {
         bytes = Str.to_utf8(ev)
         match RocJson.decode(Str.from_utf8_lossy(bytes)) {
             Ok(event) =>
-                if string_field(event, "v") == "IDSP1" {
+                if RocJson.get_string_or(event, "v", "") == "IDSP1" {
                     install_skin(model, Str.from_utf8_lossy(bytes))
                 } else if pid == 1 and start_action(event) {
                     # A rule change always begins a run. Never change collision
                     # behaviour under a pilot with points already on the board.
-                    rule = string_field(event, "walls")
+                    rule = RocJson.get_string_or(event, "walls", "")
                     curve = match RocJson.get(event, "curve") {
                         Err(_) => "legacy"
                         Ok(RocJson.String(name)) => name
@@ -196,9 +213,9 @@ update = |model, pid, ev| {
                         fresh = restart(model)
                         { ..fresh, walls: rule, curve: curve }
                     } else { model }
-                } else if pid == 0 and string_field(event, "cap") == "time.tick" {
+                } else if pid == 0 and RocJson.get_string_or(event, "cap", "") == "time.tick" {
                     tick(model)
-                } else if pid == 1 and string_field(event, "cap") == "steer" {
+                } else if pid == 1 and RocJson.get_string_or(event, "cap", "") == "steer" {
                     steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
                 } else {
                     model
@@ -221,6 +238,18 @@ handle_input = |model, ev| {
         { ..model, theme: cycle(Sprites.themes, model.theme) }
     } else if trimmed == "restart" or trimmed == "reset" {
         restart(model)
+    } else if trimmed == "next" or trimmed == "n" or trimmed == "N" {
+        next_run(model)
+    } else if trimmed == "pause" or trimmed == "p" or trimmed == "P" {
+        if model.phase == "playing" { { ..model, paused: !model.paused } } else { model }
+    } else if trimmed == "up" {
+        apply_key(model, Up)
+    } else if trimmed == "down" {
+        apply_key(model, Down)
+    } else if trimmed == "left" {
+        apply_key(model, Left)
+    } else if trimmed == "right" {
+        apply_key(model, Right)
     } else {
         List.fold(Key.parse(trimmed), model, apply_key)
     }
@@ -231,14 +260,20 @@ apply_key = |model, key|
     if model.phase != "playing" {
         match key {
             Enter | Char("r") | Char("R") => restart(model)
+            Char("n") | Char("N") => next_run(model)
             _ => model
         }
+    } else if model.paused {
+        model
     } else {
+        # Keyboard flight resolves contact at once, like the stick:
+        # a gate scores and a post or chaser kills on the press,
+        # not up to a tick later.
         match key {
-            Up | Char("w") | Char("W") => { ..model, py: clamp_i64(model.py - step_size, 0, arena_h - step_size) }
-            Down | Char("s") | Char("S") => { ..model, py: clamp_i64(model.py + step_size, 0, arena_h - step_size) }
-            Left | Char("a") | Char("A") => { ..model, px: clamp_i64(model.px - step_size, 0, arena_w - step_size) }
-            Right | Char("d") | Char("D") => { ..model, px: clamp_i64(model.px + step_size, 0, arena_w - step_size) }
+            Up | Char("w") | Char("W") => contact({ ..model, py: clamp_i64(model.py - step_size, 0, arena_h - step_size) })
+            Down | Char("s") | Char("S") => contact({ ..model, py: clamp_i64(model.py + step_size, 0, arena_h - step_size) })
+            Left | Char("a") | Char("A") => contact({ ..model, px: clamp_i64(model.px - step_size, 0, arena_w - step_size) })
+            Right | Char("d") | Char("D") => contact({ ..model, px: clamp_i64(model.px + step_size, 0, arena_w - step_size) })
             Char("r") | Char("R") => restart(model)
             _ => model
         }
@@ -249,7 +284,7 @@ apply_key = |model, key|
 # the same distance budget as a cardinal movement.
 steer : Model, I64, I64 -> Model
 steer = |model, dx, dy|
-    if model.phase != "playing" or (dx == 0 and dy == 0) {
+    if model.phase != "playing" or model.paused or (dx == 0 and dy == 0) {
         model
     } else if dx < 0 - steer_limit or dx > steer_limit or dy < 0 - steer_limit or dy > steer_limit {
         model
@@ -277,7 +312,7 @@ contact = |model| {
 
 tick : Model -> Model
 tick = |model|
-    if model.phase != "playing" {
+    if model.phase != "playing" or model.paused {
         model
     } else {
         after_gates = contact(model)
@@ -432,9 +467,10 @@ layout = |model, width, height| {
     px_col = (model.px / 100).to_u64_wrap()
     py_row = 1 + (model.py / 100).to_u64_wrap()
     s3 = Screen.put_text(s2, px_col, py_row, "@", { fg: 46, bg: 0, bold: Bool.True })
-    foot = if model.phase == "lost" { "GAME OVER - PRESS R TO RESTART" }
-        else if model.walls == "safe" { "SAFE WALLS | pass gate | avoid chasers" }
-        else { "WASD move | pass gate | avoid posts" }
+    foot = if model.phase == "lost" { "GAME OVER [Restart r] [Next n]" }
+        else if model.paused { "PAUSED [Pause p] [Next n] [Restart r]" }
+        else if danger(model) { "DANGER chaser close! [^][<][v][>]" }
+        else { "[^ w][< a][v s][> d] [Pause p] [Next n]" }
     board = Screen.put_text(s3, 0, 21, foot, plain)
     if beside {
         Screen.render_json(crew_panel(board, model, 40, 2))
@@ -496,6 +532,8 @@ records = |model| {
             { key: "multiplier", value: RocJson.Number(model.multiplier.to_str()) },
             { key: "kills", value: RocJson.Number(model.kills.to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+            { key: "paused", value: RocJson.Bool(model.paused) },
+            { key: "danger", value: RocJson.Bool(danger(model)) },
             { key: "gates_count", value: RocJson.Number(List.len(model.gates).to_str()) },
             { key: "chasers_count", value: RocJson.Number(List.len(model.chasers).to_str()) },
             { key: "gates", value: RocJson.Array(List.map(model.gates, gate_json)) },
@@ -516,7 +554,11 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |model| if model.paused or model.phase != "playing" {
+    "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+} else {
+    "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+}
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -546,7 +588,10 @@ snapshot = |model| {
     with_curve = if model.curve == "ramp-v1" {
         List.append(saved, { key: "curve", value: RocJson.String(model.curve) })
     } else { saved }
-    encode_or_crash(RocJson.Object(with_curve))
+    with_pause = if model.paused {
+        List.append(with_curve, { key: "paused", value: RocJson.Bool(Bool.True) })
+    } else { with_curve }
+    encode_or_crash(RocJson.Object(with_pause))
 }
 
 gate_json : Gate -> RocJson
@@ -572,18 +617,18 @@ restore = |text|
                 init(0)
             } else {
                 fresh = init(0)
-                pilot_name = string_field(doc, "pilot")
-                palette_name = string_field(doc, "theme")
-                raw_mode = string_field(doc, "mode")
+                pilot_name = RocJson.get_string_or(doc, "pilot", "")
+                palette_name = RocJson.get_string_or(doc, "theme", "")
+                raw_mode = RocJson.get_string_or(doc, "mode", "")
                 mode = if raw_mode == "shepard" { "shepard" } else { "pacifism" }
-                raw_phase = string_field(doc, "phase")
+                raw_phase = RocJson.get_string_or(doc, "phase", "")
                 phase = if raw_phase == "lost" { "lost" } else { "playing" }
-                gates = List.fold(array_field(doc, "gates"), [], |acc, item|
+                gates = List.fold(RocJson.get_array_or(doc, "gates", []), [], |acc, item|
                     match parse_gate(item) {
                         Ok(g) => List.append(acc, g)
                         Err(_) => acc
                     })
-                chasers = List.fold(array_field(doc, "chasers"), [], |acc, item|
+                chasers = List.fold(RocJson.get_array_or(doc, "chasers", []), [], |acc, item|
                     match parse_chaser(item) {
                         Ok(c) => List.append(acc, c)
                         Err(_) => acc
@@ -597,8 +642,8 @@ restore = |text|
                     gates: gates,
                     chasers: chasers,
                     mode: mode,
-                    walls: if string_field(doc, "walls") == "safe" { "safe" } else { "classic" },
-                    curve: if string_field(doc, "curve") == "ramp-v1" { "ramp-v1" } else { "legacy" },
+                    walls: if RocJson.get_string_or(doc, "walls", "") == "safe" { "safe" } else { "classic" },
+                    curve: if RocJson.get_string_or(doc, "curve", "") == "ramp-v1" { "ramp-v1" } else { "legacy" },
                     phase: phase,
                     score: u64_field(doc, "score", 0),
                     multiplier: u64_field(doc, "multiplier", 1),
@@ -606,8 +651,9 @@ restore = |text|
                     ticks: u64_field(doc, "ticks", 0),
                     pilot: restored_pilot(fresh.pilot, pilot_name),
                     theme: if List.any(Sprites.themes, |name| name == palette_name) { palette_name } else { fresh.theme },
+                    paused: RocJson.get_bool_or(doc, "paused", Bool.False),
                 }
-                install_skin(restored, string_field(doc, "skin_patch"))
+                install_skin(restored, RocJson.get_string_or(doc, "skin_patch", ""))
             }
     }
 
@@ -649,18 +695,6 @@ encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "pacifism attempted to encode an invalid JSON value"
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 parse_u64 : RocJson, U64 -> U64
@@ -778,7 +812,7 @@ expect {
 start_action = |event| match RocJson.get(event, "action") {
     Ok(RocJson.String(action)) => action == "pacifism.start"
     Ok(_) => Bool.False
-    Err(_) => string_field(event, "cap") == "pacifism.start"
+    Err(_) => RocJson.get_string_or(event, "cap", "") == "pacifism.start"
 }
 
 expect {
@@ -833,4 +867,22 @@ expect {
     and (tick(restore(snapshot(first)))) == tick(first)
     and late.chasers == legacy_late.chasers and late.rng == legacy_late.rng
     and chaser_speed("ramp-v1", 180) == chaser_speed("legacy", 180)
+}
+
+# Arcade pass: pause freezes the clock, next rotates the seed, keyboard
+# contact resolves on the press, restart keeps shepard mode.
+expect {
+    start = init(888)
+    paused = update(start, 1, "pause")
+    gated = List.fold(List.repeat("d", 5), start, |m, k| update(m, 1, k))
+    shepard = update(start, 1, "shepard")
+    paused.paused and tick(paused) == paused
+    and update(paused, 1, "d") == paused
+    and restore(snapshot(paused)) == paused
+    and !Str.contains(snapshot(start), "paused")
+    and gated.kills == 4 and gated.score == 2250 and gated.ticks == 0
+    and update(start, 1, "next").seed == 889
+    and update(shepard, 1, "restart").mode == "shepard"
+    and danger({ ..start, chasers: [{ x: 1100, y: 1000 }] })
+    and Str.contains(view(start), "[Pause p]")
 }

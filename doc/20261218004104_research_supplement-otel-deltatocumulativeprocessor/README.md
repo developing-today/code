@@ -44,3 +44,7 @@ processors:
 1. **Stateful Stream Affinity**: Because cumulative totals are accumulated in process memory, all delta data points belonging to a given metric stream **must route to the same Collector instance**. Horizontal scaling requires consistent-hash routing (e.g., via a load-balancing exporter keyed on metric/resource attributes) rather than round-robin load balancing.
 2. **Memory Sizing**: Leaving `max_streams` at its default max-int value on high-cardinality workloads risks unbounded memory growth; production deployments should set explicit `max_streams` and `max_stale` thresholds alongside a `memory_limiter` processor.
 3. **Restart Resets**: Restarting a Collector instance clears in-memory accumulators, causing downstream cumulative series to reset their start timestamps and counters from zero.
+| Parameter | Type | Default | Behavior |
+| :--- | :--- | :--- | :--- |
+| `max_stale` | `time.Duration` | `5m` | Duration after which an inactive stream receiving no new samples is evicted from in-memory state. |
+| `max_streams` | `int` | `9223372036854775807` (max int) | Upper bound on concurrently tracked metric streams; newly observed streams beyond this cap are dropped to protect Collector memory. |

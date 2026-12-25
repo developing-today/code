@@ -2240,7 +2240,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ret.withdrawn, 2);
-        assert!(f2.rows().is_empty());
+        assert_eq!(f2.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Cross-batch colliding add + other retract (W2-FAIL 3).
         let mut f3 = QueryFeed::new(&[2u8; 32], q2, 100);
@@ -2266,7 +2266,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cross.withdrawn, 1);
-        assert!(f3.rows().is_empty());
+        assert_eq!(f3.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Single-pattern colliding add and retract (W2-FAIL 2).
         let q1 = Query {
@@ -2306,7 +2306,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(removed.withdrawn, 2);
-        assert!(f1.rows().is_empty());
+        assert_eq!(f1.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Single-pattern cross-graph colliding support where non-matching sibling is returned first (W2-FAIL 4).
         let qx = Query {

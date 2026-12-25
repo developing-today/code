@@ -784,8 +784,21 @@ trigger_death = |m, cause, fail_x, fail_y| {
 sparx_hit_player : List(Sparx), U64, U64 -> Bool
 sparx_hit_player = |sparx_list, px, py| List.any(sparx_list, |sp| sp.x == px and sp.y == py)
 
+# Slow draw pays double but is genuinely slower: while drawing, hazards
+# advance twice per player step (Fast: once). Without this, Slow strictly
+# dominated Fast and the choice was dead.
 advance_hazards : Model -> Model
 advance_hazards = |m| {
+    stepped = advance_hazards_once(m)
+    if m.drawing and m.draw_mode == Slow and stepped.phase == "in_progress" {
+        advance_hazards_once(stepped)
+    } else {
+        stepped
+    }
+}
+
+advance_hazards_once : Model -> Model
+advance_hazards_once = |m| {
     if m.phase != "in_progress" {
         m
     } else {
@@ -980,10 +993,10 @@ record_cmd = |m, raw_cmd| {
 
 parse_dir : Str -> Try({ dx : I64, dy : I64 }, [NotDir])
 parse_dir = |tok| match tok {
-    "u" | "up" | "w" | "n" | "north" => Ok({ dx: 0, dy: -1 })
-    "d" | "down" | "s" | "south" => Ok({ dx: 0, dy: 1 })
-    "l" | "left" | "a" | "west" => Ok({ dx: -1, dy: 0 })
-    "r" | "right" | "e" | "east" => Ok({ dx: 1, dy: 0 })
+    "u" | "up" | "w" | "n" | "north" | "^" => Ok({ dx: 0, dy: -1 })
+    "d" | "down" | "s" | "south" | "v" => Ok({ dx: 0, dy: 1 })
+    "l" | "left" | "a" | "west" | "<" => Ok({ dx: -1, dy: 0 })
+    "r" | "right" | "e" | "east" | ">" => Ok({ dx: 1, dy: 0 })
     _ => Err(NotDir)
 }
 
@@ -1013,6 +1026,12 @@ update = |m, _ts, raw_input| {
                 Ok(n) => init(n)
                 Err(_) => record_cmd({ ..m, notice: "Usage: seed <number>" }, clean)
             }
+        } else if head == "next" {
+            if m.phase == "in_progress" {
+                record_cmd({ ..m, notice: "Finish this run first: slice 75% per stage, or lose all lives. Next opens a fresh seed after won/lost." }, clean)
+            } else {
+                init(m.seed + 1)
+            }
         } else if head == "reset" or head == "restart" or head == "new" {
             init(m.seed)
         } else if head == "records" {
@@ -1041,14 +1060,14 @@ update = |m, _ts, raw_input| {
                 }
             }
         } else if head == "fast" {
-            base = { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell)." }
+            base = { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)." }
             if arg1 == "" {
                 record_cmd(base, clean)
             } else {
                 dispatch_move(record_cmd(base, clean), arg1, arg2)
             }
         } else if head == "slow" {
-            base = { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus)." }
+            base = { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)." }
             if arg1 == "" {
                 record_cmd(base, clean)
             } else {
@@ -1195,9 +1214,11 @@ view_main = |m| {
     markers = Overlay.failure_markers(m.overlay, dur)
     grid_lines = render_grid_lines(m, markers, [])
     hint = "Cmd: u/d/l/r [n] | fast | slow | wait | replay | seed <n> | help"
+    buttons = "[^ u] [v d] [< l] [> r] [Fast fast] [Slow slow]\n[Wait wait] [Next next] [Reset reset]"
+    danger = if m.drawing { "DANGER: fuse line exposed - reach claimed territory before the Qix cuts it!" } else if m.phase == "in_progress" and m.lives == 1 { "DANGER: last life!" } else if m.phase != "in_progress" { "Run ${m.phase}: Next opens a fresh seed, Reset retries this one." } else { "Goal: claim 75% of each stage (85%+ bonus)." }
     lines = List.concat(
         [status_header(m)],
-        List.concat(grid_lines, ["> ${m.notice}", hint]),
+        List.concat(grid_lines, ["> ${m.notice}", danger, buttons, hint]),
     )
     Str.join_with(lines, "\n")
 }
@@ -1240,6 +1261,7 @@ view_help = |m| {
         "  replay [tick]    Toggle multi-attempt replay overlay (or scrub tick)",
         "  seed <n>         Restart with deterministic seed n",
         "  reset            Restart current seed at Stage 1",
+        "  next             After won/lost, fresh seed+1 run",
         "  legend | records | help",
         "Goal: capture >=75% per stage (85%+ = +500, 90%+ = +1000 bonus).",
     ], "\n")
@@ -1664,3 +1686,26 @@ expect {
     within_78 = List.all(all_views, |v| List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78))
     no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.contains(wants(s_main), "\"v\":1")
 }
+
+# 36. Slow draw is a real tradeoff: while drawing, hazards advance twice per
+#     step in Slow mode and once in Fast mode (Sparx position proves it).
+expect {
+    s0 = init(0)
+    drawing_fast = { ..s0, drawing: Bool.True, draw_mode: Fast }
+    drawing_slow = { ..s0, drawing: Bool.True, draw_mode: Slow }
+    idle_slow = { ..s0, drawing: Bool.False, draw_mode: Slow }
+    fast1 = advance_hazards(drawing_fast)
+    slow1 = advance_hazards(drawing_slow)
+    slow2 = advance_hazards(advance_hazards(drawing_fast))
+    idle1 = advance_hazards(idle_slow)
+    # Slow-while-drawing equals two Fast hazard steps; idle Slow is one step.
+    slow1.sparx == slow2.sparx and slow1.qix == slow2.qix and
+        idle1.sparx == fast1.sparx
+}
+
+# Lane SW: next-after-end, arrow buttons, danger/button row in view.
+expect update({ ..init(0), phase: "won" }, 1, "next") == init(1)
+expect update({ ..init(3), phase: "lost" }, 1, "next") == init(4)
+expect update(init(0), 1, "next").phase == "in_progress"
+expect update(init(0), 1, "^").py == update(init(0), 1, "u").py
+expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), drawing: Bool.True }), "DANGER: fuse line exposed")

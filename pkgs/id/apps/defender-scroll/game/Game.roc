@@ -812,7 +812,10 @@ update = |m, _pid, raw| {
     cmd_bytes = trim_end(trim_start(Str.to_utf8(raw)))
     cmd = bytes_to_str(cmd_bytes)
     if cmd == "reset" {
-        init(m.seed)
+        start(m.seed, m.difficulty)
+    } else if cmd == "next" and m.phase == "won" {
+        fresh = start(m.seed, m.difficulty)
+        { ..fresh, score: m.score, kills: m.kills, rescues: m.rescues, notice: "Next sortie: clear 5 more waves, score carried over." }
     } else if m.phase != "in_progress" {
         m
     } else if cmd == "v" and m.loop.tick == 0 and !m.acted {
@@ -930,8 +933,14 @@ view = |m| {
     rows = List.map(RocList.indices(world_h), |y|
         "|${Str.join_with(List.map(RocList.indices(view_w), |c| viewport_cell(m, wrap_x(left.to_i64_wrap() + c.to_i64_wrap()), y)), "")}|",
     )
-    hint = "W/S alt  A/D thrust  X laser  Z bomb  F hyper  P pause"
-    Str.join_with(List.concat([hdr, radar], List.concat(rows, [m.notice, hint])), "\n")
+    hint = "[^ up] [v down] [< left] [> right] [FIRE fire] [BOMB bomb] [HYPER hyper] [Pause pause] [Reset reset]"
+    danger =
+        if m.phase != "in_progress" { "" }
+        else if List.any(m.humanoids, |h| h.state == 1) { "DANGER: humanoid being abducted - shoot the Lander, catch the fall!" }
+        else if m.lives == 1 { "DANGER: last ship!" }
+        else if alive_h == 1 { "DANGER: one humanoid left!" }
+        else { "" }
+    Str.join_with(List.concat([hdr, radar], List.concat(rows, [m.notice, danger, hint])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -1690,3 +1699,9 @@ expect {
     and records(rest) == records(m1)
     and c1 == c2
 }
+
+expect Str.contains(view(init(0)), "[FIRE fire]")
+expect update(update(init(0), 1, "v"), 1, "reset").difficulty == update(init(0), 1, "v").difficulty
+
+## Lane RS union: danger line for last ship, absent at start.
+expect !Str.contains(view(init(0)), "DANGER") and Str.contains(view({ ..init(0), lives: 1 }), "last ship")

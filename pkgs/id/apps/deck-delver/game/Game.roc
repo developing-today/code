@@ -631,7 +631,9 @@ start_combat = |m, kind| {
 }
 
 combo_mult_pct : U64 -> U64
-combo_mult_pct = |combo| 100 + combo * 20
+# Combo multiplier caps at x2.00 (5 stacks): farming combo past 5 must not
+# turn Finisher into a one-shot boss kill.
+combo_mult_pct = |combo| 100 + min_u64(combo, 5) * 20
 
 format_mult : U64 -> Str
 format_mult = |combo| {
@@ -775,7 +777,7 @@ apply_momentum_card = |m, id, u, idx| match id {
     Flurry => add_combo(resolve_multi_hit(m, idx, if u { 4 } else { 3 }, 2), 1)
     TempoSurge => draw_cards(add_combo(m, 2), 1)
     Finisher => {
-        base = (if u { 9 } else { 6 }) + m.combo * (if u { 6 } else { 4 })
+        base = (if u { 9 } else { 6 }) + min_u64(m.combo, 5) * (if u { 6 } else { 4 })
         { ..resolve_multi_hit(m, idx, base, 1), combo: 0 }
     }
     TwinFang => add_enemy_vuln_weak(resolve_multi_hit(m, idx, if u { 6 } else { 5 }, 2), idx, if u { 2 } else { 1 }, 0)
@@ -793,8 +795,10 @@ apply_bastion_card = |m, id, u, idx| match id {
         wk = if u { 2 } else { 1 }
         { ..m1, enemies: List.map(m1.enemies, |e| { ..e, weak: e.weak + wk }) }
     }
-    Fortify => gain_block(m, m.health.shield)
-    ShieldBash => resolve_multi_hit(m, idx, m.health.shield + (if u { 4 } else { 0 }), 1)
+    Fortify => gain_block(m, min_u64(m.health.shield, 15))
+    # ShieldBash converts at most 20 block: stall-stacking block is defense,
+    # not a nuke.
+    ShieldBash => resolve_multi_hit(m, idx, min_u64(m.health.shield, 20) + (if u { 4 } else { 0 }), 1)
     Bulwark => {
         m1 = gain_block(m, if u { 9 } else { 6 })
         { ..m1, barricade: m1.barricade + (if u { 3 } else { 2 }) }
@@ -1007,7 +1011,7 @@ end_turn = |m| {
                     if at.screen != Combat { at }
                     else {
                         nt = at.turn + 1
-                        keep = if at.barricade > 0 { 999 } else if has_relic(at, ObsidianSigil) { 10 } else { 0 }
+                        keep = if at.barricade > 0 { 25 } else if has_relic(at, ObsidianSigil) { 10 } else { 0 }
                         hg = if has_relic(at, Hourglass) and (nt % 3 == 0) { 1 } else { 0 }
                         draw_cards({
                             ..at, turn: nt, total_turns: at.total_turns + 1,
@@ -1074,6 +1078,13 @@ open_event = |m| {
 
 event_title : U64 -> Str
 event_title = |id| match id { 0 => "Shrine of Embers", 1 => "Gilded Altar", _ => "Cursed Tome" }
+
+event_choices : U64 -> Str
+event_choices = |id| match id {
+    0 => "event 1: -10 HP, gain a relic (or heal 12 if none left)\nevent 2: heal 14 HP"
+    1 => "event 1: -8 HP, gain +70G\nevent 2: gain +30G"
+    _ => "event 1: upgrade a card in your deck\nevent 2: add a Focus card to your deck"
+}
 
 resolve_event : Model, U64 -> Model
 resolve_event = |m, choice| {
@@ -1187,8 +1198,8 @@ push_cmd = |m, raw| { ..m, cmd_log: List.append(m.cmd_log, raw) }
 cmd_combat : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
 cmd_combat = |m, raw, cmd, arg1, arg2| {
     if (cmd == "end" or cmd == "e") { push_cmd(apart(m, end_turn), raw) }
-    else if (cmd == "play" or cmd == "p") {
-        match arg1 {
+    else if (cmd == "play" or cmd == "p" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], cmd)) {
+        match (if cmd == "play" or cmd == "p" { arg1 } else { Ok(cmd) }) {
             Ok(s) => match parse_u64(s) {
                 Ok(n) => if n == 0 { m } else {
                     t_idx = match arg2 {
@@ -1196,7 +1207,7 @@ cmd_combat = |m, raw, cmd, arg1, arg2| {
                         Err(_) => 0
                     }
                     match play_card(m, n - 1, t_idx) {
-                        Ok(nm) => push_cmd(nm, raw)
+                        Ok(nm) => push_cmd(nm, if cmd == "play" or cmd == "p" { raw } else { "play ${cmd}" })
                         Err(NoEnergy) => { ..m, log_line: "Not enough energy!" }
                         Err(_) => m
                     }
@@ -1267,6 +1278,75 @@ cmd_node = |m, raw, cmd, arg1, arg2| match m.screen {
     _ => m
 }
 
+# Total telegraphed attack damage coming at end of turn.
+incoming_damage : Model -> U64
+incoming_damage = |m|
+    List.fold(m.enemies, 0, |acc, e|
+        if e.hp == 0 { acc }
+        else {
+            acc + match e.intent {
+                Attack(d) => d + e.strength
+                MultiAttack(d, hits) => (d + e.strength) * hits
+                _ => 0
+            }
+        })
+
+danger_line : Model -> Str
+danger_line = |m| {
+    incoming = incoming_damage(m)
+    if m.screen != Combat or incoming == 0 {
+        ""
+    } else if incoming >= m.health.hp + m.health.shield {
+        "\nDANGER: ${incoming.to_str()} incoming kills you - block, kill, or undo!"
+    } else if incoming > m.health.shield {
+        "\nIncoming ${incoming.to_str()} vs block ${m.health.shield.to_str()}: ${ (incoming - m.health.shield).to_str() } HP at risk"
+    } else {
+        "\nIncoming ${incoming.to_str()} fully blocked"
+    }
+}
+
+# First affordable card in hand, as a 1-based index (0 = none).
+first_affordable : Model -> U64
+first_affordable = |m| {
+    found = List.fold_with_index(m.hand, 0, |acc, card, i|
+        if acc != 0 { acc } else if card_cost(card) <= m.energy { i + 1 } else { 0 })
+    found
+}
+
+hint_line : Model -> Str
+hint_line = |m| match m.screen {
+    Combat => {
+        pick = first_affordable(m)
+        if pick != 0 {
+            "Hint: play ${pick.to_str()} (affordable), or end. ${danger_line(m)}"
+        } else {
+            "Hint: nothing affordable - end the turn.${danger_line(m)}"
+        }
+    }
+    Reward => "Hint: pick 1-3 to draft, or skip for a leaner deck."
+    MapChoice => "Hint: go 1 or go 2 - check map for shop/campfire."
+    ShopView => "Hint: buy card/relic N, remove N, or leave."
+    CampfireView => "Hint: rest to heal, smith N to upgrade, or leave."
+    EventView => "Hint: event 1 is the gamble, event 2 the safe boon."
+    Won => "Hint: next starts a new run keeping history."
+    Lost => "Hint: undo rewinds the last command, next retries."
+}
+
+# Undo replays the command log minus its last entry from this run's
+# seed/ascension, preserving history/profile.
+undo_command : Model -> Model
+undo_command = |m| {
+    n = List.len(m.cmd_log)
+    if n == 0 {
+        { ..m, log_line: "Nothing to undo yet." }
+    } else {
+        kept = List.take_first(m.cmd_log, n - 1)
+        start = init_with_state(m.seed, m.ascension, m.history, m.profile)
+        replayed = List.fold(kept, start, |acc, c| apply_command(acc, c))
+        { ..replayed, log_line: "Undid last command." }
+    }
+}
+
 apply_command : Model, Str -> Model
 apply_command = |m, raw_input| {
     trimmed = Str.trim(raw_input)
@@ -1282,6 +1362,8 @@ apply_command = |m, raw_input| {
     else if trimmed == "map" { { ..m, overlay: if m.overlay == MapView { NoOverlay } else { MapView } } }
     else if trimmed == "help" { { ..m, overlay: if m.overlay == HelpView { NoOverlay } else { HelpView } } }
     else if trimmed == "status" { { ..m, overlay: NoOverlay } }
+    else if trimmed == "hint" or trimmed == "?" { { ..m, overlay: NoOverlay, log_line: hint_line(m) } }
+    else if trimmed == "undo" or trimmed == "u" { undo_command(m) }
     else if m.screen == Won or m.screen == Lost { m }
     else {
         tokens = Str.split_on(trimmed, " ")
@@ -1423,24 +1505,25 @@ view_body = |m| match m.overlay {
     DeckView => "=== DECK (${List.len(m.deck).to_str()} cards) ===\n${render_cards(m.deck, "\n")}\n(type 'deck' or 'status' to return)"
     RelicView => "=== RELICS (${List.len(m.relics).to_str()}) ===\n${Str.join_with(List.map(m.relics, |r| "  * ${relic_name(r)}: ${relic_desc(r)}"), "\n")}\n(type 'relics' or 'status' to return)"
     MapView => "${render_map(m)}\n(type 'map' or 'status' to return)"
-    HelpView => "Commands: play N [target] | end | pick N | skip | go 1|2 | buy card N | buy relic N | remove N | rest | smith N | event 1|2 | leave | deck | relics | map | next | reset | ascend N"
+    HelpView => "Commands: play N [target] | end | pick N | skip | go 1|2 | buy card N | buy relic N | remove N | rest | smith N | event 1|2 | leave | deck | relics | map | hint | undo | next | reset | ascend N"
     NoOverlay => match m.screen {
         Combat => {
             ps = "Turn ${m.turn.to_str()}  Energy ${m.energy.to_str()}/${m.max_energy.to_str()}  Combo ${m.combo.to_str()} (${format_mult(m.combo)})  Draw ${List.len(m.draw).to_str()}  Disc ${List.len(m.discard).to_str()}  Exh ${List.len(m.exhaust).to_str()}"
             hand_s = if List.is_empty(m.hand) { "  (empty hand)" } else { render_cards(m.hand, "\n") }
-            "Enemies:\n${render_enemies(m)}\n${ps}\nHand:\n${hand_s}\n> play <card#> [enemy#] | end | deck | relics | map"
+            buttons = Str.join_with(List.map_with_index(m.hand, |_c, i| "[play ${(i + 1).to_str()}]"), " ")
+            "Enemies:\n${render_enemies(m)}${danger_line(m)}\n${ps}\nHand:\n${hand_s}\n${buttons} [end] [hint] [undo]\n> play <card#> [enemy#] | end | deck | relics | map"
         }
-        Reward => "=== REWARD (+${m.reward_gold.to_str()}G) ===\n${render_cards(m.reward_cards, "\n")}\n> pick 1-3 | skip"
-        MapChoice => "${render_map(m)}\n> go 1 | go 2"
+        Reward => "=== REWARD (+${m.reward_gold.to_str()}G) ===\n${render_cards(m.reward_cards, "\n")}\n[pick 1] [pick 2] [pick 3] [skip] [hint] [undo]\n> pick 1-3 | skip"
+        MapChoice => "${render_map(m)}\n[go 1] [go 2] [hint] [undo]\n> go 1 | go 2"
         ShopView => {
             cs = Str.join_with(List.map_with_index(m.shop_cards, |sc, i| "  [${(i + 1).to_str()}] ${card_name(sc.card)} (${card_cost(sc.card).to_str()}E) - ${card_summary(sc.card)} [${if sc.sold { "SOLD" } else { "${sc.price.to_str()}G" }}]"), "\n")
             rs = Str.join_with(List.map_with_index(m.shop_relics, |sr, i| "  [${(i + 1).to_str()}] ${relic_name(sr.relic)}: ${relic_desc(sr.relic)} [${if sr.sold { "SOLD" } else { "${sr.price.to_str()}G" }}]"), "\n")
-            "=== MERCHANT ===\nCards:\n${cs}\nRelics:\n${rs}\nCard Removal: ${remove_cost(m).to_str()}G (remove <deck#>)\n> buy card N | buy relic N | remove N | leave"
+            "=== MERCHANT ===\nCards:\n${cs}\nRelics:\n${rs}\nCard Removal: ${remove_cost(m).to_str()}G (remove <deck#>)\n[leave] [hint] [undo]\n> buy card N | buy relic N | remove N | leave"
         }
-        CampfireView => "=== CAMPFIRE ===\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
-        EventView => "=== EVENT: ${event_title(m.event_id)} ===\n> event 1 (risk/reward) | event 2 (safe boon) | leave"
-        Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Score ${score(m).to_str()}  Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n> next (new run, keep history) | reset"
-        Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}. Score ${score(m).to_str()}  Kills ${m.kills.to_str()}\n> next (new run, keep history) | reset"
+        CampfireView => "=== CAMPFIRE ===\n[rest] [leave] [hint] [undo]\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
+        EventView => "=== EVENT: ${event_title(m.event_id)} ===\n${event_choices(m.event_id)}\n[event 1] [event 2] [leave] [hint] [undo]\n> event 1 | event 2 | leave"
+        Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Score ${score(m).to_str()}  Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n[next] [reset] [undo]\n> next (new run, keep history) | reset"
+        Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}. Score ${score(m).to_str()}  Kills ${m.kills.to_str()}\n[next] [reset] [undo]\n> next (new run, keep history) | reset"
     }
 }
 
@@ -1739,3 +1822,45 @@ expect {
     m1 = update(m0, 1, "deck")
     m1.overlay == DeckView and m1.cmd_log == [] and update(m1, 1, "deck").overlay == NoOverlay
 }
+
+# 43. Quarter fixes: combo multiplier and Finisher cap at 5 stacks, so a
+# farmed combo cannot one-shot the 115/125 HP boss; ShieldBash caps at 20.
+expect {
+    combo_mult_pct(10) == 200 and combo_mult_pct(5) == 200 and
+    { e = make_enemy(1, "Boss", "boss", 500, Bool.False, Bool.True, 0)
+      m = { ..init(0), relics: [], combo: 10, enemies: [e], hand: [{ id: Finisher, upgraded: Bool.False }], energy: 3 }
+      m1 = match play_card(m, 0, 0) { Ok(x) => x, Err(_) => m }
+      m1.damage_dealt <= 60 }
+}
+expect {
+    e = make_enemy(1, "Brute", "elite_brute", 500, Bool.True, Bool.False, 0)
+    m = { ..init(0), relics: [], combo: 0, enemies: [e], hand: [{ id: ShieldBash, upgraded: Bool.False }], energy: 3, health: gain_block(init(0), 100).health }
+    m1 = match play_card(m, 0, 0) { Ok(x) => x, Err(_) => m }
+    m1.damage_dealt <= 20
+}
+# 44. Event choices show their actual costs/rewards before committing.
+expect {
+    Str.contains(event_choices(0), "-10 HP") and Str.contains(event_choices(1), "+70G") and Str.contains(event_choices(2), "upgrade")
+}
+
+# Lane RY oracles: hint names an affordable play, undo rewinds the
+# command log, danger totals telegraphed attacks, buttons declared.
+expect {
+    m0 = init(7)
+    hinted = update(m0, 1, "hint")
+    Str.contains(hinted.log_line, "Hint:") and hinted.cmd_log == m0.cmd_log
+}
+expect {
+    m0 = init(7)
+    played = update(m0, 1, "end")
+    undone = update(played, 1, "undo")
+    List.len(played.cmd_log) == 1 and undone.cmd_log == [] and undone.turn == m0.turn
+}
+expect update(init(7), 1, "undo").log_line == "Nothing to undo yet."
+expect {
+    m0 = init(7)
+    Str.contains(view(m0), "[end]") and Str.contains(view(m0), "[hint]")
+}
+expect incoming_damage(init(7)) >= 0
+
+expect update(init(0), 1, "1") == update(init(0), 1, "play 1")

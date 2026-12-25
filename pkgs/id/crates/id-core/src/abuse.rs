@@ -2093,7 +2093,7 @@ mod budget_tests {
         // World B's own 800-byte cap is untouched by world A's usage;
         // 800 more bytes also keeps the second peer within its
         // 1_000-byte peer cap (100 + 800).
-        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
+        eval.check_range_budget(second_peer, &[world_b], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage

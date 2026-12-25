@@ -6,7 +6,7 @@ Deterministic Qix-style area-slicing arcade game in pure Roc across **5 escalati
 
 - **Playfield**: 24×14 grid (`22×12 = 264` unclaimed interior cells) enclosed by a claimed safe border (`#`).
 - **Slicing & Flood-Fill**: Ride the safe border (`@`), launch into unclaimed space (`.`) trailing a fuse line (`+`), and return to any `#` edge to flood-fill capture every region _not_ containing the bouncing Qix (`Q`).
-- **Draw Modes**: Choose **fast** draw (`10 pts/cell`) or **slow** draw (`20 pts/cell`, double bonus!).
+- **Draw Modes**: Choose **fast** draw (`10 pts/cell`, hazards advance 1× per step while drawing) or **slow** draw (`20 pts/cell`, double bonus, but hazards advance 2× per step while drawing — a real risk/reward tradeoff).
 - **Stage Progression**: Reach **75%** claimed territory to clear each stage:
   1. **Grid Entry** — Qix speed 1, 1 Sparx
   2. **Twin Sparks** — Qix speed 1, 2 Sparx
@@ -57,3 +57,7 @@ roc check web/main.roc
 roc check stdio/main.roc
 python3 ../../scripts/roc_app_census.py --check --app stix-slice
 ```
+
+Lane SW: arrow-glyph moves (`^v<>`), declared button row in the view
+(default-controls deck / text box / Quake terminal drive it), DANGER
+fuse-line/last-life warning, and `next` after won/lost opens seed+1.

@@ -24,3 +24,4 @@ The Kubernetes **API Aggregation Layer** runs in-process inside `kube-apiserver`
 - Kubernetes API Reference -- `APIService` (`apiregistration.k8s.io/v1`): https://kubernetes.io/docs/reference/kubernetes-api/apiregistration/api-service-v1/
 - Kubernetes Documentation -- Kubernetes API Aggregation Layer: https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/
 - Kubernetes Tasks -- Configure the Aggregation Layer: https://kubernetes.io/docs/tasks/extend-kubernetes/configure-aggregation-layer/
+- **`spec.versionPriority` (required `int32`, `> 0`)**: Orders versions *within* a group from highest to lowest (`20` before `10`), breaking ties using Kubernetes version ordering (`GA > beta > alpha`, then major/minor version).

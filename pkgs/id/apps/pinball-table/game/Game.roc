@@ -46,6 +46,8 @@ Model : {
     score : U64,
     phase : Str,
     log : List(U64),
+    nudges : U64,
+    extra : Bool,
 }
 
 Game := {}.{
@@ -142,7 +144,7 @@ roll : U64, U64 -> I64
 roll = |seed, i| (lcg(U64.bitwise_xor(lcg(seed % modulus), i)) / 65536).to_i64_wrap()
 
 init : U64 -> Model
-init = |seed| { seed: seed, tick: 0, balls: [], next_ball: 0, left: 0, right: 0, lanes: [Bool.False, Bool.False, Bool.False], mult: 1, locks: 0, balls_left: 3, score: 0, phase: "serve", log: [] }
+init = |seed| { seed: seed, tick: 0, balls: [], next_ball: 0, left: 0, right: 0, lanes: [Bool.False, Bool.False, Bool.False], mult: 1, locks: 0, balls_left: 3, score: 0, phase: "serve", log: [], nudges: 0, extra: Bool.False }
 
 ## ---- arithmetic ------------------------------------------------------------------
 
@@ -300,18 +302,23 @@ substep = |m0, rise_l, rise_r| {
         }
         when_fate
     })
-    m1 = List.fold(RocList.range(0, moved.locked), moved.m, |m, _k| lock(m))
+    locked_m = List.fold(RocList.range(0, moved.locked), moved.m, |m, _k| lock(m))
+    m1 = award_extra(locked_m)
     if List.is_empty(m1.balls) and m1.phase == "play" {
         if moved.drained > 0 {
             left = m1.balls_left - 1
-            { ..m1, balls_left: left, mult: 1, phase: if left == 0 { "over" } else { "serve" } }
+            { ..m1, balls_left: left, mult: 1, nudges: 0, phase: if left == 0 { "over" } else { "serve" } }
         } else {
-            { ..m1, phase: "serve" }
+            { ..m1, phase: "serve", nudges: 0 }
         }
     } else {
         m1
     }
 }
+
+## An extra ball at 5000, once a game.
+award_extra : Model -> Model
+award_extra = |m| if m.score >= 5000 and !(m.extra) { { ..m, extra: Bool.True, balls_left: m.balls_left + 1 } } else { m }
 
 ## The first lock holds the ball; the second releases both.
 lock : Model -> Model
@@ -341,9 +348,17 @@ act = |m0, action| {
         } else {
             m1
         }
-    hold_l = action == 1 or action == 3
-    hold_r = action == 2 or action == 3
-    after = List.fold(RocList.range(0, 4), m2, |m, _s| {
+    m3 = if action == 13 {
+        # Nudge: shove every ball sideways; the third nudge on one ball
+        # tilts the table and the flippers die until it drains.
+        { ..m2, nudges: m2.nudges + 1, balls: List.map(m2.balls, |b| { ..b, vx: cap(b.vx + 96) }) }
+    } else {
+        m2
+    }
+    tilted = m3.nudges >= 3
+    hold_l = (action == 1 or action == 3) and !(tilted)
+    hold_r = (action == 2 or action == 3) and !(tilted)
+    after = List.fold(RocList.range(0, 4), m3, |m, _s| {
         rise_l = hold_l and m.left < 4
         rise_r = hold_r and m.right < 4
         l = if rise_l { m.left + 1 } else if hold_l { m.left } else if m.left > 0 { m.left - 1 } else { 0 }
@@ -356,7 +371,7 @@ act = |m0, action| {
 
 ## Whether an action can be taken now.
 allowed : Model, U64 -> Bool
-allowed = |m, action| if m.phase == "over" { Bool.False } else if action >= 4 { m.phase == "serve" and action <= 12 } else { Bool.True }
+allowed = |m, action| if m.phase == "over" { Bool.False } else if action == 13 { m.phase == "play" } else if action >= 4 { m.phase == "serve" and action <= 12 } else { Bool.True }
 
 ## ---- input ---------------------------------------------------------------------
 
@@ -372,6 +387,8 @@ action_of = |args| {
         2
     } else if count == 1 and (word == "b" or word == "both") {
         3
+    } else if count == 1 and (word == "n" or word == "nudge") {
+        13
     } else if count == 1 and (word == "launch" or word == "plunge") {
         12
     } else if count == 2 and (word == "launch" or word == "plunge") {
@@ -425,8 +442,16 @@ update_event = |model, raw| match RocJson.decode(raw) {
             valid = tap.release
             x = tap.x
             y = tap.y
-            if !valid or x >= cols or y >= rows {
+            if !valid or x >= cols {
                 model
+            } else if y >= rows {
+                # The button row under the table:
+                # [Launch] [Left] [Both] [Right] [Nudge]
+                if model.phase == "serve" { act(model, 12) }
+                else if x < 4 { act(model, 1) }
+                else if x < 8 { act(model, 3) }
+                else if x < 12 { act(model, 2) }
+                else { act(model, 13) }
             } else if model.phase == "serve" {
                 if button == "primary" { act(model, 12) } else { model }
             } else if button == "secondary" {
@@ -492,9 +517,9 @@ view = |m| {
     head = "PINBALL seed=${m.seed.to_str()} - ${m.phase}, score ${m.score.to_str()}, balls left ${m.balls_left.to_str()}, x${m.mult.to_str()}, locked ${m.locks.to_str()}, tick ${m.tick.to_str()}"
     help =
         if m.phase == "serve" {
-            "launch <1-9> (or launch for full power), restart, new <seed>"
+            "launch <1-9> (or launch for full power), restart, new <seed> - extra ball at 5000\n[Launch] [Left] [Both] [Right] [Nudge]"
         } else if m.phase == "play" {
-            "l left flipper, r right, b both, . wait, restart, new <seed>"
+            "l left flipper, r right, b both, n nudge (3 tilts!), . wait, restart, new <seed>\n[Launch] [Left] [Both] [Right] [Nudge]"
         } else {
             "restart, new <seed>"
         }
@@ -550,10 +575,10 @@ records = |m| RocJson.encode_or(
 
 ## Actions as characters: 0-3 for flippers, a-i for launch power 1-9.
 action_char : U64 -> Str
-action_char = |a| List.get(["0", "1", "2", "3", "a", "b", "c", "d", "e", "f", "g", "h", "i"], a) ?? "?"
+action_char = |a| List.get(["0", "1", "2", "3", "a", "b", "c", "d", "e", "f", "g", "h", "i", "n"], a) ?? "?"
 
 char_action : U8 -> U64
-char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and b <= 105 { b.to_u64() - 97 + 4 } else { 99 }
+char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and b <= 105 { b.to_u64() - 97 + 4 } else if b == 110 { 13 } else { 99 }
 
 ## A snapshot is the seed and the actions; restore replays them.
 snapshot : Model -> Str
@@ -744,3 +769,16 @@ expect {
     update(over, 0, "l") == over and update(over, 0, "launch") == over and Str.contains(wants(over), "[]") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and Str.contains(wants(init(0)), "[]")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(play(init(5), ["l"]), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000", "restart", "launch 0", "launch 10", "l l"]) == init(0)
+
+# Nudge, tilt, extra ball and buttons (lane QS).
+expect {
+    launched = play(init(0), ["launch"])
+    nudged = update(launched, 0, "nudge")
+    nudged.nudges == 1 and restore(snapshot(nudged)) == nudged
+}
+expect {
+    rich = { ..init(0), score: 5100, phase: "play", balls: [{ id: 0, x: 16000, y: 16000, vx: 0, vy: 0 }] }
+    after = act(rich, 0)
+    after.extra and after.balls_left == 4
+}
+expect Str.contains(view(init(0)), "[Launch] [Left] [Both] [Right] [Nudge]")

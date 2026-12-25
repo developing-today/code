@@ -78,7 +78,7 @@ input:focus-visible,
 a:focus-visible {
   outline: 3px solid var(--hot);
 }
-a {
+a:where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 #hud,
@@ -188,7 +188,8 @@ small {
   user-select: none;
   -webkit-touch-callout: none;
 }
-#hud button {
+#hud button,
+#controls #talk {
   display: flex;
   gap: 7px;
   min-width: 44px;
@@ -448,26 +449,83 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
     display: none;
   }
 }
-@media (max-width: 384px), (max-height: 520px) {
-  #controls[data-size="large"] {
-    --pad: 124px;
-    --key: 60px;
-    --action: 84px;
+@media (max-width: 480px) {
+  #hud {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    top: max(8px, env(safe-area-inset-top));
+    gap: 4px;
+  }
+  .sign {
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+  .sign b {
+    font-size: 14px;
+    letter-spacing: 0.5px;
+  }
+  .sign strong {
+    font-size: 14px;
+  }
+  .sign small {
+    font-size: 11px;
+  }
+  #hud button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 11px;
+  }
+  #hint {
+    top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+    padding: 5px 10px;
+    font-size: 12px;
+    max-width: calc(100vw - 16px);
+  }
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    top: calc(104px + env(safe-area-inset-top));
   }
   #controls {
-    --pad: 116px;
-    --key: 53px;
-    --action: 78px;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(10px, calc(env(safe-area-inset-bottom) + 6px));
+  }
+  #controls button {
+    font-size: 11px;
+  }
+  #motion-note {
+    bottom: calc(136px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 480px), (max-height: 520px) {
+  #controls[data-size="compact"] {
+    --pad: 96px;
+    --key: 44px;
+    --action: 64px;
+    --gutter: 6px;
+  }
+  #controls[data-size="large"] {
+    --pad: 124px;
+    --key: 58px;
+    --action: 82px;
+    --gutter: 8px;
+  }
+  #controls {
+    --pad: 108px;
+    --key: 50px;
+    --action: 72px;
+    --gutter: 7px;
   }
 }
 @media (max-width: 328px), (max-height: 330px) {
   #controls,
   #controls[data-size="large"] {
-    --pad: 104px;
-    --key: 48px;
-    --action: 72px;
-    --gutter: 8px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    --pad: 98px;
+    --key: 44px;
+    --action: 68px;
+    --gutter: 6px;
+    bottom: max(8px, env(safe-area-inset-bottom));
   }
 }
 #compose {
@@ -1201,8 +1259,8 @@ html[data-id-theme][data-id-theme]
   :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
   color: #18132c;
 }
-html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active),
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active) {
+html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)),
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 html[data-id-theme] body[data-shell-mode="super"] :is(a.cabinet-watch-runs, a.cabinet-drawer-runs),
@@ -1225,3 +1283,6 @@ html[data-id-theme][data-id-theme]
 #world:focus-visible {
   outline-offset: -3px;
 }
+
+/* Chat button lives near the bottom by default (Settings can move it to the top). */
+#controls #talk{align-self:flex-end;gap:7px;min-width:44px;padding:9px}

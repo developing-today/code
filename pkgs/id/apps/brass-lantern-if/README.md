@@ -29,27 +29,34 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 | `look` / `l`                                       | Describe the current room (no oil burned)                                                           |
 | `go <dir>` / `n`/`s`/`e`/`w`/`u`/`d`               | Move between rooms (`north`/`south`/`east`/`west`/`up`/`down`)                                      |
 | `take <item>` / `get <item>`                       | Pick up an item (`lantern`, `oil`, `wheel`, `line`/`rope`)                                          |
-| `drop <item>`                                      | Guarded drop preserving episode invariants                                                          |
+| `drop <item>`                                      | Guarded refusal (quest items are never left behind)                                                 |
 | `use <item>`                                       | Context-sensitive action (`lamp`, `bell`, `note`, `wheel`, `pump`, `gate`, `keeper`, `log`, `line`) |
 | `examine <item>` / `x <item>`                      | Inspect room objects & unlock up to 12 discoveries (+5 pts each)                                    |
 | `inv` / `i` / `inventory`                          | Show inventory, oil remaining, and cleared episodes                                                 |
 | `episode 1\|2\|3` / `ep 1\|2\|3` / `next` / `prev` | Switch between Signal Bell, Floodgate, and Harbor without losing progress                           |
-| `hint`                                             | Context-sensitive hint for the active episode                                                       |
+| `hint`                                             | Context-sensitive hint for the active episode (game-over guidance when out of oil)                  |
+| `goal` / `objective`                               | Current objective, score/rank, oil, and episodes cleared                                            |
 | `undo`                                             | Undo the previous state-changing command (up to 32 steps)                                           |
 | `saves` / `checkpoints`                            | Show inner `BL1`/`BL3`/`BL2` tokens and the outer anthology save                                    |
 | `score` / `status`                                 | Show score breakdown (max 400 pts)                                                                  |
-| `oil` / `lantern`                                  | Check remaining lantern oil turns (starts at 60)                                                    |
+| `oil` / `lantern`                                  | Check remaining lantern oil turns (seed budget: 40/34/28 for seed % 3 = 0/1/2)                      |
 | `seed [0..999999]`                                 | Inspect or switch deterministic weather seed and restart                                            |
 | `legend` / `map`                                   | Show anthology legend and map key                                                                   |
 | `help` / `?`                                       | Show anthology and active-episode engine verbs                                                      |
 | `records`                                          | Toggle records summary (raw JSON in `roc-stdio`)                                                    |
-| `reset`                                            | Restart the anthology under the current seed                                                        |
+| `reset` / `restart` / `again`                      | Restart the anthology under the current seed                                                        |
+| `new` / `new seed`                                 | Start a fresh run on the next seed (wraps 999999 → 0)                                               |
+| `quit` / `exit` / `q`                              | Friendly no-quit guidance pointing at `reset`/`new`                                                 |
 
 ### Episode-Specific Verbs
 
 - **Episode 1 (Signal Bell):** `take lantern`, `take oil`, `light lantern`, `ring bell`
 - **Episode 2 (Floodgate):** `read note`, `take wheel`, `fit wheel`, `drain`, `raise gate`, `escort keeper`
 - **Episode 3 (Harbor):** `read log` (`read harbor log`), `take line` (`take rope`), `aim east`, `aim west`, `throw line`
+
+Every view states the current **goal** (next milestone for the active episode) and declares a **button row** in the view text — `Buttons: [look] [hint] [inv] [score] [undo] [goal] [help]`, a `Move:` row, per-episode `Actions:` (e.g. `[take lantern] [take oil] [light lantern] [ring bell]`), and a `Meta:` row (`[episode 1] [episode 2] [episode 3] [reset] [new]`); win/lose states swap in `[new] [reset] [score] [records]` / `[undo] [reset] [new]`. Hosts may lift the `[verb]` tokens as tappable buttons; the typed-command text box always stays live. Aliases collapse to **canonical history keys** in the prompt/undo history (`l`→`look`, `get lantern`→`take lantern`, `go e`→`east`, `x lamp`→`examine lantern`, `ep bell`/`next`→`episode N`), and unknown or malformed commands always answer with guidance instead of a silent no-op (only the host `tick` heartbeat is silent).
+
+**Win/lose:** clear all 3 episodes to win. Oil burns on every state-changing move; at 0 oil with episodes uncleared the run is **lost** (`outcome: "lost"`, GAME OVER button row, no further moves or discovery scoring) until `undo`, `reset`, or `new`. Winning on the last drop of oil still wins.
 
 ## Scoring (400 pts max)
 
@@ -58,12 +65,13 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 - **Episode 3 (Harbor):** 100 pts (line +25, beacon east +30, pilot safe +45)
 - **Discoveries:** 60 pts (12 unique examine/read clues at +5 pts each)
 - **All-Clear Bonus:** 20 pts when all 3 episodes are cleared
+- **Rank (derived, no extra points):** New Arrival (0), Deckhand (>0), Apprentice Keeper (≥120), Lantern Keeper (≥240), Keeper of the Light (≥340), Harbor Legend (400)
 
 ## Export & Save Schemas
 
 ### `records` JSON
 
-Emits a single JSON object containing `app_id`, `seed`, `episode`, `episode_name`, `episodes_cleared`, `ep1_cleared`, `ep2_cleared`, `ep3_cleared`, `oil`, `max_oil`, `turns`, `discoveries`, `max_discoveries`, `score`, `max_score`, `outcome`, `checkpoints` (`ep1`, `ep2`, `ep3`), `snapshot`, and `app_result` (`result_kind: "completion"`).
+Emits a single JSON object containing `app_id`, `seed`, `episode`, `episode_name`, `episodes_cleared`, `ep1_cleared`, `ep2_cleared`, `ep3_cleared`, `oil`, `max_oil`, `turns`, `discoveries`, `max_discoveries`, `score`, `max_score`, `outcome` (`playing`/`won`/`lost`), `checkpoints` (`ep1`, `ep2`, `ep3`), `snapshot`, and `app_result` (`result_kind: "completion"`).
 
 ### Canonical Snapshot / Restore
 
@@ -73,7 +81,7 @@ Emits a single JSON object containing `app_id`, `seed`, `episode`, `episode_name
 BL1:<seed>:<ep>:<ep1_body>:<ep2_body>:<ep3_body>:<oil>:<turns>:<disc_mask>
 ```
 
-Fresh run (seed `0`): `BL1:0:1:E0000:Q00000:P000:60:0:0`.
+Fresh run (seed `0`): `BL1:0:1:E0000:Q00000:P000:40:0:0` (oil field is the seed budget; legacy saves with up to 60 oil still restore byte-for-byte).
 
 `restore` strictly validates canonical decimal fields, bounds, and all three episode bodies via `Checkpoint.restore`, `FloodgateCheckpoint.restore`, and `Harbor.restore`, then verifies `snapshot(restored) == raw`. Any malformed, unknown-version, padded, or unreachable save falls back cleanly to `init(0)`.
 

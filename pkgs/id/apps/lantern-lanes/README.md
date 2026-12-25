@@ -31,3 +31,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/stdio/build.sh
 ```
+
+Buttons/arrows/words (`[left] [right] [power] [spin] [roll] [auto]`, `[humans] [skill]`, `[cpu]`) drive the same shot as the letter keys. The score line names the current leader. Reset keeps the seat/skill setup; after the match, `next` rematches on the following lane with the same setup.

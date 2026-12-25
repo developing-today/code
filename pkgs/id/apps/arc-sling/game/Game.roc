@@ -92,6 +92,9 @@ Model : {
     blocks_broken : U64,
     collapses : U64,
     score : U64,
+    entry_score : U64,
+    entry_blocks_broken : U64,
+    entry_collapses : U64,
     show_preview : Bool,
     overlay : Overlay.Timeline,
     attempt_seq : U64,
@@ -535,6 +538,9 @@ init = |seed| {
         blocks_broken: 0,
         collapses: 0,
         score: 0,
+        entry_score: 0,
+        entry_blocks_broken: 0,
+        entry_collapses: 0,
         show_preview: Bool.True,
         overlay: Overlay.empty_with_cap(64),
         attempt_seq: 0,
@@ -546,8 +552,29 @@ init = |seed| {
     }
 }
 
+# Advancing to a fresh stage banks the current totals as the entry snapshot;
+# retrying restores that snapshot so stage points cannot be farmed by
+# clear -> retry -> re-clear (or bank-then-fail -> retry).
 load_stage : Model, U64, Str -> Model
 load_stage = |m, stage_num, note| {
+    load_stage_with_entry(
+        { ..m, entry_score: m.score, entry_blocks_broken: m.blocks_broken, entry_collapses: m.collapses },
+        stage_num,
+        note,
+    )
+}
+
+retry_stage : Model, Str -> Model
+retry_stage = |m, note| {
+    load_stage_with_entry(
+        { ..m, score: m.entry_score, blocks_broken: m.entry_blocks_broken, collapses: m.entry_collapses },
+        m.stage,
+        note,
+    )
+}
+
+load_stage_with_entry : Model, U64, Str -> Model
+load_stage_with_entry = |m, stage_num, note| {
     def = stage_def(stage_num)
     {
         ..m,
@@ -1134,18 +1161,30 @@ apply_cmd = |m, cmd| {
         sp = !m.show_preview
         msg = if sp { "Preview arc ON." } else { "Preview arc OFF." }
         { ..m, show_preview: sp, inspect: "", notice: msg }
-    } else if cmd == "up" or cmd == "u" {
+    } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "^" {
         ang = clamp_i64(m.angle + 5, min_angle, max_angle)
         { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "down" or cmd == "d" {
+    } else if cmd == "down" or cmd == "s" or cmd == "v" {
         ang = clamp_i64(m.angle - 5, min_angle, max_angle)
         { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "right" or cmd == "+" {
+    } else if cmd == "right" or cmd == "+" or cmd == "d" or cmd == ">" {
         pwr = clamp_i64(m.power + 5, min_power, max_power)
         { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
-    } else if cmd == "left" or cmd == "-" {
+    } else if cmd == "left" or cmd == "-" or cmd == "a" or cmd == "<" {
         pwr = clamp_i64(m.power - 5, min_power, max_power)
         { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
+    } else if cmd == "fine-up" {
+        ang = clamp_i64(m.angle + 1, min_angle, max_angle)
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
+    } else if cmd == "fine-down" {
+        ang = clamp_i64(m.angle - 1, min_angle, max_angle)
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
+    } else if cmd == "fine-right" {
+        pwr = clamp_i64(m.power + 1, min_power, max_power)
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
+    } else if cmd == "fine-left" {
+        pwr = clamp_i64(m.power - 1, min_power, max_power)
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
     } else if cmd == "fire" or cmd == "f" or cmd == "space" {
         cmd_fire(m)
     } else if cmd == "stone" {
@@ -1158,7 +1197,7 @@ apply_cmd = |m, cmd| {
         cmd_next_stage(m)
     } else if cmd == "retry" or cmd == "restart" {
         def = stage_def(m.stage)
-        load_stage(m, m.stage, "Retrying stage ${U64.to_str(def.num)}: ${def.name}.")
+        retry_stage(m, "Retrying stage ${U64.to_str(def.num)}: ${def.name}. Score restored to stage entry (${U64.to_str(m.entry_score)}).")
     } else if cmd == "reset" {
         init(m.seed)
     } else if Str.starts_with(cmd, "angle ") {
@@ -1512,7 +1551,7 @@ view_main = |m| {
     ground = "  +----------------------------------------------------------------+"
     axis = "   0         10        20        30        40        50        60"
     notice_line = clip_line("> ${m.notice}", max_view_cols)
-    hint = "Cmd: angle/power | up/dn/lt/rt | stone/heavy/split | p | fire | next | help"
+    hint = "Aim: [^][v] angle [<][>] power [FIRE] [Stone][Heavy][Split] [Next] [Help] fine-up/down/left/right"
     all_lines = List.concat(List.concat(header, rows), [ground, axis, notice_line, clip_line(hint, max_view_cols)])
     Str.join_with(all_lines, "\n")
 }
@@ -2117,4 +2156,36 @@ expect {
         Str.contains(v_main, "ARC SLING") and
         Str.contains(v_main, "Y") and
         Str.contains(v_main, "T")
+}
+
+# 37. Retry cannot farm score: clear stage 1, retry, re-clear with the same
+#     shot — score/blocks/collapses equal the first clear, never double.
+#     Advancing with `next` banks the cleared totals as the new entry.
+expect {
+    s0 = init(0)
+    match find_clearing_shot(s0, StdStone, 20, 50) {
+        Err(_) => Bool.False
+        Ok(sol) => {
+            cmds = ["angle ${I64.to_str(sol.angle)}", "power ${I64.to_str(sol.power)}", "fire"]
+            cleared = play(s0, cmds)
+            retried = update(cleared, 1, "retry")
+            recleared = play(retried, cmds)
+            advanced = update(cleared, 1, "next")
+            cleared.stage_state == Cleared and cleared.score > 0 and
+                retried.score == 0 and retried.blocks_broken == 0 and retried.collapses == 0 and
+                recleared.score == cleared.score and
+                recleared.blocks_broken == cleared.blocks_broken and
+                advanced.stage == 2 and advanced.entry_score == cleared.score and
+                update(advanced, 1, "retry").score == cleared.score
+        }
+    }
+}
+
+# Lane RE: WASD aim (d is power, not down), fine aim, button hint.
+expect {
+    s0 = init(0)
+    update(s0, 1, "w").angle == update(s0, 1, "up").angle and
+        update(s0, 1, "d").power == update(s0, 1, "right").power and
+        update(s0, 1, "fine-up").angle == s0.angle + 1 and
+        Str.contains(view(s0), "[FIRE]")
 }

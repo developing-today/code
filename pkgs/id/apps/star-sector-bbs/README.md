@@ -21,11 +21,13 @@ Wraps three zero-dependency packages:
 | `refuel [qty]`                     | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
 | `repair [hp]`                      | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
 | `upgrade <part>`                   | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
-| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 2%/day interest (conserved from `treasury`)                   |
+| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 0.25%/day interest (conserved from `treasury`); contract goal due by day 14 or the charter is revoked                   |
 | `callsign <name>`                  | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
 | `say <msg>`                        | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
 | `nextday`                          | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
 | `status`                           | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
+| `hint`                             | —                       | 0     | Concrete best move from current sector/prices/cargo (non-mutating; notice only)          |
+| `next`                             | —                       | 0     | After contract met or ship lost: fresh run on seed+1 (locked before the goal)            |
 | `graph`                            | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
 | `legend`                           | —                       | 0     | Display map & symbol legend                                                              |
 | `help`                             | `?`                     | 0     | Display concise command reference                                                        |
@@ -52,7 +54,7 @@ Every non-zero seed deterministically adds a rim shortcut lane, adjusts hazard/b
 1. **Core Triangle (`S1 -> S2 -> S3 -> S1`)**: Start at Sol Hub (`400 CR`, `20` hold). Buy `ore` at Ceres Mine (`15 CR` seed-0 day-1) and sell at Eden Garden (`40 CR`). Return with `organics` (`10 CR` -> `30 CR` at Sol Hub).
 2. **Stardock Upgrades (`S4`)**: Upgrade `cargo` early (`20 -> 35 -> 50 -> 65 -> 80` hold) at Terra Stardock (`S4`) to avoid the 25% remote surcharge and multiply per-turn profit.
 3. **Outer Rim Equipment Runs (`S10 <-> S12`)**: Once `shields` and `engine` are upgraded, buy `equipment` cheaply at `Orion Exchange [S10]` or `Ironclad Foundry [S7]` and haul it to `Apex Terminus [S12]` or `Eden Garden [S3]`.
-4. **Goal Contract & Endless Trading**: Reach `2,500 CR` net worth for **Free Trader** rank (contract complete!). Endless trading continues through **Syndicate Captain** (`5,000 CR`) and **Sector Mogul** (`10,000 CR`).
+4. **Goal Contract & Endless Trading**: Reach `2,500 CR` net worth for **Free Trader** rank (contract complete!). Endless trading continues through **Syndicate Captain** (`5,000 CR`) and **Sector Mogul** (`10,000 CR`), or run `next` for a fresh contract on seed+1 (also available after a loss). Stuck? `hint` names a concrete affordable trade/sell/survival move from your current sector and prices. The main and status views carry a bracket button row (`[warp <n>] [buy <g> <q>] … [hint]`, gaining `[next]` once unlocked) and a `DANGER:` line when fuel is within two warps of empty, hull is at or below 25%, or you sit in a hazard sector.
 
 Ranks: `Deckhand` (`<1000`), `Courier` (`>=1000`), `Free Trader` (`>=2500`), `Syndicate Captain` (`>=5000`), `Sector Mogul` (`>=10000`).
 
@@ -93,7 +95,7 @@ Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_
 
 ## Verification
 
-From the repository root (`game/Game.roc` defines 34 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+From the repository root (`game/Game.roc` defines 40 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/star-sector-bbs/game/main.roc
@@ -123,6 +125,8 @@ MARKET @ S1 Sol Hub  (Fuel: 2 CR/u | Warp cost: 3 fuel)
   equipment          58         52      0
 COMMS <trader-vega> Ore cheap at Ceres Mine [S2], sells high at Eden Garden [S3].
 >> Docked at Sol Hub [S1]. Reach 2500 CR net worth (or trade endlessly). Type help.
+[warp <n>] [buy <g> <q>] [sell <g> <q>] [market] [scan] [map]
+[route <n>] [hint] [refuel] [repair] [upgrade <p>] [bank] [help]
 ```
 
 Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics 20`, `warp 1`, `sell organics 20`, `records` (abridged excerpt; the actual JSON emits the full `graph_records` array of 53 triples rather than a count field):

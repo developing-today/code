@@ -44,3 +44,8 @@ This supplement synthesizes how `cargo test` compiles and executes unit tests, i
 ## 5. Sources
 
 - [`cargo test` -- The Cargo Book](https://doc.rust-lang.org/cargo/commands/cargo-test.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Flaky shared-state tests under default parallel execution | `libtest` executes `#[test]` functions concurrently across threads within each binary | Eliminate global mutable state (or isolate temp dirs/ports per test); reserve `-- --test-threads 1` only for unavoidable process-global resources |
+| Slow compile/link overhead from many `tests/*.rs` files | Every top-level file in `tests/` compiles and links as a separate integration binary executed serially | Group related integration tests into a single `tests/integration/main.rs` module tree |
+| Unrecognized flag errors when passing `libtest` options | Passing `--nocapture` or `--test-threads` before `--` so Cargo tries to parse them | Always place `libtest` flags strictly after `--` |

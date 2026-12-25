@@ -34,12 +34,6 @@ rounds = 8
 last_turn : U64
 last_turn = rounds * 4 - 1
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
@@ -50,15 +44,6 @@ number : List(U8), U64, U64 -> U64
 number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# face is equally likely. Held dice never consume a draw.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
 }
 
 faces : List(U64)
@@ -75,7 +60,7 @@ init = |seed| {
 }
 
 bit : U64 -> U64
-bit = |i| at([1, 2, 4, 8, 16], i)
+bit = |i| (List.get([1, 2, 4, 8, 16], i) ?? 0)
 
 marked : U64, U64 -> Bool
 marked = |mask, i| (mask / bit(i)) % 2 == 1
@@ -96,7 +81,7 @@ category = |dice| {
     top = high(freq)
     pairs = List.len(List.keep_if(freq, |n| n == 2))
     distinct = List.len(List.keep_if(freq, |n| n > 0))
-    straight = distinct == 5 and (at(freq, 0) == 0 or at(freq, 5) == 0)
+    straight = distinct == 5 and ((List.get(freq, 0) ?? 0) == 0 or (List.get(freq, 5) ?? 0) == 0)
     if List.len(dice) != 5 { 0 }
     else if top == 5 { 7 }
     else if top == 4 { 6 }
@@ -115,15 +100,17 @@ hand_name = |c| match List.get(["Bust", "One Pair", "Two Pair", "Three of a Kind
 }
 
 points : U64 -> U64
-points = |c| at([0, 2, 4, 6, 8, 10, 14, 20], c)
+points = |c| (List.get([0, 2, 4, 6, 8, 10, 14, 20], c) ?? 0)
 
+# Each unheld die is one Park-Miller draw, so every face is equally likely.
+# Held dice never consume a draw.
 roll : Model, U64 -> Model
 roll = |m, mask| {
     initial = { rng: m.rng, dice: [] }
     drawn = List.fold(slots, initial, |prev, i| {
-        if marked(mask, i) { { ..prev, dice: List.append(prev.dice, at(m.dice, i)) } }
+        if marked(mask, i) { { ..prev, dice: List.append(prev.dice, (List.get(m.dice, i) ?? 0)) } }
         else {
-            sample_die = sample(prev.rng, 6)
+            sample_die = Rng.park_miller_sample(prev.rng, 6)
             { rng: sample_die.rng, dice: List.append(prev.dice, sample_die.index + 1) }
         }
     })
@@ -139,7 +126,7 @@ stand = |m| {
     hand = category(m.dice)
     gain = points(hand)
     seat = m.seat - 1
-    scores = put(m.scores, seat, at(m.scores, seat) + gain)
+    scores = put(m.scores, seat, (List.get(m.scores, seat) ?? 0) + gain)
     finished = m.turn == last_turn
     notice = "P${m.seat.to_str()}  ${hand_name(hand)} +${gain.to_str()}"
     {
@@ -170,7 +157,7 @@ straight_draw = |dice| {
     upper = List.len(List.keep_if([2, 3, 4, 5, 6], |f| count(dice, f) > 0))
     skip = if low >= upper { 6 } else { 1 }
     held = List.fold(slots, { mask: 0, seen: [] }, |acc, i| {
-        die = at(dice, i)
+        die = (List.get(dice, i) ?? 0)
         if die == skip or List.any(acc.seen, |s| s == die) { acc }
         else { { mask: acc.mask + bit(i), seen: List.append(acc.seen, die) } }
     })
@@ -188,11 +175,11 @@ plan = |m| {
     if m.difficulty == 3 and top < 3 and category(m.dice) < 2 and draw != 0 { draw }
     else {
         held = List.fold(slots, { mask: 0, any: Bool.False }, |acc, i| {
-            if count(m.dice, at(m.dice, i)) >= 2 { { mask: acc.mask + bit(i), any: Bool.True } } else { acc }
+            if count(m.dice, (List.get(m.dice, i) ?? 0)) >= 2 { { mask: acc.mask + bit(i), any: Bool.True } } else { acc }
         })
         if held.any { held.mask }
         else {
-            first = List.fold(slots, 5, |found, i| if found == 5 and at(m.dice, i) == best { i } else { found })
+            first = List.fold(slots, 5, |found, i| if found == 5 and (List.get(m.dice, i) ?? 0) == best { i } else { found })
             bit(first)
         }
     }
@@ -207,29 +194,72 @@ auto_move = |m|
         if mask == 31 { stand(m) } else { roll(m, mask) }
     }
 
+# Hint applies the computer plan to the hold mask for a human who can
+# still re-roll, and names the held dice by their 1-based positions.
+hint_move : Model -> Model
+hint_move = |m|
+    if m.done or cpu(m) or m.rolls == 0 or m.rolls >= 3 {
+        m
+    } else {
+        mask = plan(m)
+        held = Str.join_with(List.map(List.keep_if(slots, |i| marked(mask, i)), |i| (i + 1).to_str()), ", ")
+        { ..m, mask: mask, notice: "Hint: hold dice ${held}" }
+    }
+
+# Advance plays a whole computer turn: auto decisions until the seat
+# changes or the match ends. Four decisions always suffice (three rolls
+# and a stand); the fold is bounded at six regardless. The single-step
+# "c" key stays as it was, since restore replays one decision per code.
+advance_cpu : Model -> Model
+advance_cpu = |m|
+    if !cpu(m) {
+        m
+    } else {
+        List.fold(List.repeat("", 6), m, |acc, _v|
+            if cpu(acc) and acc.seat == m.seat { auto_move(acc) } else { acc })
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, key| {
+    cmd = match key {
+        "roll" => "x"
+        "stand" => "f"
+        "hold" => "z"
+        "left" => "a"
+        "right" => "d"
+        "auto" => "b"
+        "humans" => "u"
+        "level" => "v"
+        "difficulty" => "v"
+        _ => key
+    }
+    if cmd == "reset" { init(m.seed) }
+    else if cmd == "next" {
+        if m.done { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } } else { m }
+    }
     else if m.done { m }
-    else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
-    else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { auto_move(m) } else { m } }
-    else if key == "b" { auto_move(m) }
-    else if key == "x" and m.rolls < 3 and m.mask != 31 { roll(m, m.mask) }
+    else if cmd == "hint" { hint_move(m) }
+    else if cmd == "advance" or cmd == "cpu" { advance_cpu(m) }
+    else if m.path == "" and cmd == "u" { { ..m, humans: m.humans % 4 + 1 } }
+    else if m.path == "" and cmd == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
+    else if cpu(m) { if cmd == "c" { auto_move(m) } else { m } }
+    else if cmd == "b" { auto_move(m) }
+    else if cmd == "x" and m.rolls < 3 and m.mask != 31 { roll(m, m.mask) }
     else if m.rolls == 0 { m }
-    else if key == "f" { stand(m) }
-    else if key == "a" { { ..m, cursor: (m.cursor + 4) % 5 } }
-    else if key == "d" { { ..m, cursor: (m.cursor + 1) % 5 } }
-    else if key == "z" and m.rolls < 3 { { ..m, mask: toggle(m.mask, m.cursor) } }
+    else if cmd == "f" { stand(m) }
+    else if cmd == "a" { { ..m, cursor: (m.cursor + 4) % 5 } }
+    else if cmd == "d" { { ..m, cursor: (m.cursor + 1) % 5 } }
+    else if cmd == "z" and m.rolls < 3 { { ..m, mask: toggle(m.mask, m.cursor) } }
     else { m }
+}
 
 outcome : Model -> Str
 outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -238,7 +268,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -248,6 +278,17 @@ settings = |m| {
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
+}
+
+leader_line : Model -> Str
+leader_line = |m| {
+    best = high(m.scores)
+    leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+    names = Str.join_with(List.map(leaders, |p| "P${p.to_str()}"), ", ")
+    mine = (List.get(m.scores, m.seat - 1) ?? 0)
+    if best == 0 { "Leader: all tied at 0" }
+    else if mine == best { "Leader: ${names} at ${best.to_str()}  /  P${m.seat.to_str()} is leading" }
+    else { "Leader: ${names} at ${best.to_str()}  /  P${m.seat.to_str()} is ${(best - mine).to_str()} behind" }
 }
 
 view : Model -> Str
@@ -267,7 +308,10 @@ view = |m| {
         else if m.rolls == 3 or m.mask == 31 { "F stands on this hand" }
         else if m.rolls == 0 { "X roll all five dice" }
         else { "A/D die  Z hold  X re-roll" }
-    "${title}\n${standings(m)}\nDice  ${dice}\nHolds  ${holds}\n${line}\n${preview}\n${m.notice}\n${hint}\n${settings(m)}"
+    buttons =
+        if m.done { "[Roll] [Hold] [Stand] [Hint] [Auto] [Advance CPU] [Next match]" }
+        else { "[Roll] [Hold] [Stand] [Hint] [Auto] [Advance CPU]" }
+    "${title}\n${standings(m)}\n${leader_line(m)}\nDice  ${dice}\nHolds  ${holds}\n${line}\n${preview}\n${m.notice}\n${hint}\n${settings(m)}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -283,7 +327,7 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Poker Dice ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"poker-dice\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    totals = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    totals = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${totals},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"turns\":${m.turn.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
@@ -348,8 +392,8 @@ expect {
     first = play(init(11), "x")
     held = play(init(11), "xzddzx")
     List.len(first.dice) == 5 and List.all(first.dice, |d| d >= 1 and d <= 6) and
-        held.rolls == 2 and held.mask == 5 and at(held.dice, 0) == at(first.dice, 0) and
-        at(held.dice, 2) == at(first.dice, 2) and Str.contains(view(play(init(11), "xzddz")), "Holds  H . H . .")
+        held.rolls == 2 and held.mask == 5 and (List.get(held.dice, 0) ?? 0) == (List.get(first.dice, 0) ?? 0) and
+        (List.get(held.dice, 2) ?? 0) == (List.get(first.dice, 2) ?? 0) and Str.contains(view(play(init(11), "xzddz")), "Holds  H . H . .")
 }
 expect {
     third = play(init(11), "xxx")
@@ -406,3 +450,42 @@ expect {
     hotseat.ok and hotseat.m.done and hotseat.m.humans == 4 and hotseat.m.difficulty == 1 and
         List.all(hotseat.m.scores, |n| n <= 8 * 20)
 }
+
+# Word commands, hint, advance, next match, and the button/leader lines.
+expect {
+    words = List.fold(
+        ["humans", "humans", "level", "roll", "right", "right", "hold", "left", "hold", "roll", "stand"],
+        init(11),
+        |m, c| update(m, 1, c)
+    )
+    words == play(init(11), "uuvxddzazxf")
+        and update(init(11), 1, "auto") == update(init(11), 1, "b")
+        and update(init(11), 1, "difficulty") == update(init(11), 1, "level")
+}
+expect {
+    rolled = play(init(11), "x")
+    hinted = update(rolled, 1, "hint")
+    hinted.mask == plan(rolled) and Str.contains(hinted.notice, "Hint: hold dice")
+        and hinted.dice == rolled.dice and hinted.rolls == rolled.rolls
+        and update(init(11), 1, "hint") == init(11)
+}
+expect {
+    stood = play(init(11), "xf")
+    advanced = update(stood, 1, "advance")
+    cpu(stood) and (advanced.seat != stood.seat or advanced.done) and advanced.rolls == 0
+        and update(stood, 1, "cpu") == advanced
+        and update(init(11), 1, "advance") == init(11)
+}
+expect {
+    done_game = { ..init(41), humans: 3, difficulty: 1, done: Bool.True }
+    nxt = update(done_game, 1, "next")
+    nxt.seed == 42 and nxt.humans == 3 and nxt.difficulty == 1 and !nxt.done
+        and nxt.turn == 0 and nxt.scores == [0, 0, 0, 0]
+        and update(init(41), 1, "next") == init(41)
+        and update(finish.m, 1, "next").humans == finish.m.humans
+        and update(finish.m, 1, "next").difficulty == finish.m.difficulty
+        and !update(finish.m, 1, "next").done
+}
+expect Str.contains(view(init(1)), "[Roll] [Hold] [Stand] [Hint] [Auto] [Advance CPU]")
+    and Str.contains(view(init(1)), "Leader:")
+    and Str.contains(view(finish.m), "[Next match]")

@@ -30,6 +30,8 @@ import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import {
   D1_RANGE_INDEX_SCHEMA,
   EVENT_COUNT_READ,
+  RANGE_TOTAL_SCHEMA,
+  RANGE_TOTAL_SEED,
   EVENT_COUNT_SCHEMA,
   RANGE_REBUILD_AUTHORS,
   DEFAULT_WAITING_LIMITS,
@@ -367,6 +369,8 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   // has an exact (empty) index, so it is marked ready there, with any
   // stale buckets cleared in the same transaction.
   ...D1_RANGE_INDEX_SCHEMA,
+  // #31321: the whole index in one row, for an in-sync session's open.
+  ...RANGE_TOTAL_SCHEMA,
   `DELETE FROM bridge_range_buckets
     WHERE NOT EXISTS (SELECT 1 FROM bridge_range_index_state WHERE k = 'ready')
       AND NOT EXISTS (SELECT 1 FROM bridge_events) AND NOT EXISTS (SELECT 1 FROM bridge_proof_headers)
@@ -1233,6 +1237,8 @@ export class D1BridgeStore {
     return {
       async: true,
       rangeBuckets: () => this.rangeBuckets(),
+      rangeBucketsWithin: (from, to) => this.rangeBucketsWithin(from, to),
+      rangeTotal: () => this.rangeTotal(),
       bucketKeysMany: (pairs) => this.bucketKeysMany(pairs),
     };
   }
@@ -1262,6 +1268,51 @@ export class D1BridgeStore {
       start = end;
     }
     await this.db.prepare("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')").bind().run();
+  }
+
+  /** The count and fingerprint of the whole range index, from its kept
+   * row (#31321), seeded from the buckets first if it is missing. */
+  async rangeTotal(): Promise<{ count: number; fp: [number, number, number, number] }> {
+    const read = () =>
+      this.db
+        .prepare("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1")
+        .bind()
+        .first<{ count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
+    let row = await read();
+    if (row === null) {
+      await this.db.prepare(RANGE_TOTAL_SEED).bind().run();
+      row = await read();
+    }
+    if (row === null) throw new Error("the range total could not be seeded");
+    return { count: Number(row.count), fp: [Number(row.fa), Number(row.fb), Number(row.fc), Number(row.fd)] };
+  }
+
+  /** The range index's buckets with entries whose author is within
+   * `from`..`to` (inclusive, null for no bound), in key order: what a
+   * flight's compared ranges reach (#31321). */
+  async rangeBucketsWithin(from: string | null, to: string | null): Promise<RangeBucket[]> {
+    const where = ["count != 0"];
+    const binds: string[] = [];
+    if (from !== null) {
+      where.push("author >= ?");
+      binds.push(from);
+    }
+    if (to !== null) {
+      where.push("author <= ?");
+      binds.push(to);
+    }
+    const { results } = await this.db
+      .prepare(
+        `SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE ${where.join(" AND ")} ORDER BY author, bucket`,
+      )
+      .bind(...binds)
+      .all<{ author: unknown; bucket: unknown; count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      bucket: Number(r.bucket),
+      count: Number(r.count),
+      fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
+    }));
   }
 
   /** The range index's buckets with entries, in key order. */

@@ -16,9 +16,14 @@ Every value is a whole number and every random choice comes from a seeded Park-M
 
 Records are JSON: the tick, food stored, food left, ants carrying, each food source and ant, and an `app_result` block of kind `completion` with the food stored as the score. `test-web.mjs` checks every tick of three full runs against an independent JavaScript model of the same rules.
 
-## Platforms and manifest
+## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/ant-colony-sim`):
+Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/ant-colony-sim"`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/ant-colony-sim-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
-- **Surface & capabilities:** `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:200` while active and clears once the run ends).
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`), `roc-stdio` (`stdio/main.roc`)
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = false`
+- **WebAssembly bundle:** `web/ant-colony-sim-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:200"],"requests":[]}` until `over(model)` is true, then `{"v":1,"subscribe":[],"requests":[]}` (29 inline `expect` checks).
+
+Build each target from `pkgs/id` using `bash apps/ant-colony-sim/program/build.sh`, `bash apps/ant-colony-sim/web/build.sh`, and `bash apps/ant-colony-sim/stdio/build.sh`.

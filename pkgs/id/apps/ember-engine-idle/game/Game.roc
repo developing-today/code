@@ -97,7 +97,7 @@ max_forges : U64
 max_forges = 1
 
 max_command_log : U64
-max_command_log = 400
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 16
@@ -290,7 +290,7 @@ init = |seed| {
         victory_count: 0,
         events: ["A dim ember sleeps in the hearth. Stoke it to wake the dark."],
         command_log: [],
-        notice: "The hearth is cold and dim. Type 'stoke' (s) or 'gather' (g).",
+        notice: "Cold dim hearth. Tap [Gather], then [Stoke]; [Hint] names the goal.",
         inspect: "",
     }
 }
@@ -352,26 +352,53 @@ sync_phase = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
+    # Canonicalise word aliases / button labels / spacing BEFORE dispatch
+    # and before recording, so every spelling of a command replays as the
+    # one canonical tape entry (legacy alias tapes still restore: see
+    # restore, which compares against the canonicalised tape).
+    cmd = canonical_cmd(raw)
     if cmd == "" {
         m
     } else if cmd == "reset" {
+        # Reset restarts the run but preserves the prestige difficulty/bonus
+        # mode and victory count. The prior tape is kept and "reset" is
+        # appended so snapshot replay reconstructs the preserved prestige;
+        # only a full tape starts a fresh log (the escape hatch).
         fresh = init(m.seed)
-        { ..fresh, notice: "Hearth reset (seed ${m.seed.to_str()})." }
+        start_w = add_cap(20, m.prestige * 15, max_warmth_cap)
+        start_e = add_cap(10, m.prestige * 15, resource_cap)
+        log = if List.len(m.command_log) < max_command_log {
+            List.append(m.command_log, "reset")
+        } else {
+            []
+        }
+        kept = if m.prestige > 0 { ", prestige ${m.prestige.to_str()} kept" } else { "" }
+        {
+            ..fresh,
+            prestige: m.prestige,
+            victory_count: m.victory_count,
+            warmth: start_w,
+            embers: start_e,
+            command_log: log,
+            notice: "Hearth reset (seed ${m.seed.to_str()}${kept}). [Hint] names the goal.",
+        }
     } else {
         parts = non_empty_parts(cmd)
         match parts {
             ["seed", raw_seed] => match parse_canonical_u64(raw_seed) {
                 Ok(n) => {
                     fresh = init(n)
-                    { ..fresh, notice: "Seed set to ${fresh.seed.to_str()}. A new ember wakes." }
+                    { ..fresh, notice: "Seed set to ${fresh.seed.to_str()}. New ember (prestige cleared)." }
                 }
                 Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
             }
-            _ => {
-                next = dispatch(m, cmd, parts)
-                record_cmd(sync_phase(next), cmd)
-            }
+            _ =>
+                if List.len(m.command_log) >= max_command_log {
+                    { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+                } else {
+                    next = dispatch(m, cmd, parts)
+                    record_cmd(sync_phase(next), cmd)
+                }
         }
     }
 }
@@ -395,6 +422,36 @@ toggle_inspect = |m, target, open_msg| {
         { ..m, inspect: "", notice: "Returned to hearth view." }
     } else {
         { ..m, inspect: target, notice: open_msg }
+    }
+}
+
+# Canonical spelling for every alias, button label, and spacing variant.
+# Applied in update before dispatch/recording and in restore before the
+# tape comparison, so legacy tapes recorded with aliases ("s", "g", "inv",
+# "wait", "b kiln") restore to the same state as canonical tapes.
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    parts = non_empty_parts(RocText.lowercase(Str.trim(raw)))
+    match parts {
+        ["s"] | ["stoke"] | ["warm"] => "stoke"
+        ["g"] | ["gather"] | ["collect"] => "gather"
+        ["f"] | ["fuel"] | ["split"] => "fuel"
+        ["w"] | ["t"] | ["wait"] | ["tick"] => "advance 1"
+        ["advance"] => "advance 4"
+        ["advance", n] | ["wait", n] | ["tick", n] => "advance ${n}"
+        ["b", item] | ["build", item] => "build ${item}"
+        ["c", "irn"] | ["craft", "irn"] => "craft iron"
+        ["c", "gls"] | ["craft", "gls"] => "craft glass"
+        ["c", "col"] | ["c", "coils"] | ["craft", "col"] | ["craft", "coils"] => "craft coil"
+        ["c", item] | ["craft", item] => "craft ${item}"
+        ["exp"] | ["expedition"] | ["scout"] => "scout short"
+        ["exp", depth] | ["expedition", depth] | ["scout", depth] => "scout ${depth}"
+        ["inv"] | ["status"] | ["ledger"] => "ledger"
+        ["?"] | ["help"] => "help"
+        ["h"] | ["hint"] => "hint"
+        ["n"] | ["next"] => "next"
+        ["trade", "scrap"] => "trade relic"
+        _ => Str.join_with(parts, " ")
     }
 }
 
@@ -451,8 +508,10 @@ dispatch = |m, cmd, parts| {
             ["beacon", part] => do_beacon_part(active, part)
             ["ignite"] => do_ignite(active)
             ["prestige"] => do_prestige(active)
+            ["hint"] => { ..active, notice: hint_text(active) }
+            ["next"] => do_next(active)
             ["seed"] => { ..active, notice: "Current seed is ${active.seed.to_str()}. Use 'seed <n>' to restart." }
-            _ => { ..active, notice: "Unknown command '${cmd}'. Type 'help' for commands." }
+            _ => { ..active, notice: "Unknown command '${cmd}'. Type 'help', or 'hint' for the next goal." }
         }
     }
 }
@@ -463,23 +522,30 @@ dispatch = |m, cmd, parts| {
 
 do_stoke : Model -> Model
 do_stoke = |m| {
-    p_bonus = add_cap(m.prestige, 0, 10) * 2
-    gain_w = (if m.eng.fuel > 0 { 22 } else { 16 }) + p_bonus
-    gain_e = (if m.eng.fuel > 0 { 6 } else { 4 }) + m.prestige
-    next_w = add_cap(m.warmth, gain_w, m.max_warmth)
-    next_e = add_cap(m.embers, gain_e, resource_cap)
-    msg = if m.warmth == 0 {
-        "You fan the cold ash. Embers catch! Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}."
-    } else if m.eng.fuel > 0 {
-        "The fueled hearth roars! Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}, embers +${gain_e.to_str()}."
+    if m.warmth == 0 {
+        # Cold restart only: fan ash back to a bare 10 warmth, no embers.
+        { ..m, warmth: 10, notice: "You fan the cold ash. Embers catch! Warmth 10/${m.max_warmth.to_str()}. Gather wood, then stoke." }
+    } else if m.eng.fuel == 0 and m.eng.wood == 0 {
+        { ..m, notice: "Nothing to burn! Gather wood (g), split fuel (f), then stoke." }
     } else {
-        "You stoke the embers. Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}, embers +${gain_e.to_str()}."
-    }
-    m1 = { ..m, warmth: next_w, embers: next_e, notice: msg }
-    if m.warmth < 40 and next_w >= 40 and !m.eng.kiln {
-        push_event(m1, "Heat steadies. Gather 6 ore & 4 wood to build a kiln.")
-    } else {
-        m1
+        p_bonus = add_cap(m.prestige, 0, 10) * 2
+        gain_w = 22 + p_bonus
+        gain_e = 6 + m.prestige
+        next_w = add_cap(m.warmth, gain_w, m.max_warmth)
+        next_e = add_cap(m.embers, gain_e, resource_cap)
+        eng2 = if m.eng.fuel > 0 {
+            { ..m.eng, fuel: m.eng.fuel - 1 }
+        } else {
+            { ..m.eng, wood: m.eng.wood - 1 }
+        }
+        burned = if m.eng.fuel > 0 { "1 fuel" } else { "1 wood" }
+        msg = "The hearth roars (-${burned})! Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}, embers +${gain_e.to_str()}."
+        m1 = { ..m, eng: eng2, warmth: next_w, embers: next_e, notice: msg }
+        if m.warmth < 40 and next_w >= 40 and !m.eng.kiln {
+            push_event(m1, "Heat steadies. Gather 6 ore & 4 wood to build a kiln.")
+        } else {
+            m1
+        }
     }
 }
 
@@ -491,8 +557,11 @@ do_gather = |m| {
         eng2 = Engine.gather(m.eng)
         scrap_gain = add_cap(2, m.prestige, 6)
         bank2 = grant_res(m.bank, "SCR", scrap_gain, "gather scrap")
-        # Gathering costs a chill of warmth, buffered by huts
-        chill = sub_clamp(4, if m.huts > 0 { 1 } else { 0 })
+        # Gathering costs a chill of warmth, buffered by huts. Prestige
+        # runs are harder: colder ash adds up to +3 chill per gather,
+        # offsetting the prestige warmth/gather bonuses.
+        cold_ash = if m.prestige > 3 { 3 } else { m.prestige }
+        chill = sub_clamp(4 + cold_ash, if m.huts > 0 { 1 } else { 0 })
         w2 = sub_clamp(m.warmth, chill)
         hint = if !eng2.kiln and eng2.ore >= 6 and eng2.wood >= 4 {
             " Ready: 'build kiln'!"
@@ -546,13 +615,13 @@ do_advance = |m, ticks| {
 
                 # Gather workers call Engine.gather on every 5th tick crossing (capped)
                 gather_cycles = sub_clamp(next_ticks / 5, prev_ticks / 5)
-                gather_runs = if m.w_gather * gather_cycles > 4 { 4 } else { m.w_gather * gather_cycles }
+                gather_runs = m.w_gather * gather_cycles
                 eng1 = List.fold(List.repeat(0.U8, gather_runs), eng_raw, |e, _| Engine.gather(e))
                 bank2 = grant_res(bank1, "SCR", gather_runs, "worker gather")
 
                 # Fuel workers call Engine.fuel on every 6th tick crossing (capped)
                 fuel_cycles = sub_clamp(next_ticks / 6, prev_ticks / 6)
-                fuel_runs = if m.w_fuel * fuel_cycles > 4 { 4 } else { m.w_fuel * fuel_cycles }
+                fuel_runs = m.w_fuel * fuel_cycles
                 eng2 = List.fold(List.repeat(0.U8, fuel_runs), eng1, |e, _| {
                     match Engine.fuel(e) {
                         Ok(ne) => ne
@@ -567,7 +636,7 @@ do_advance = |m, ticks| {
 
                 # Warmth cooling minus buffers from smelters and fuel workers
                 cool_raw = ticks
-                buffer = m.smelters * (ticks / 2) + m.w_fuel * fuel_cycles * 4
+                buffer = m.smelters * sub_clamp(next_ticks / 2, prev_ticks / 2) + m.w_fuel * fuel_cycles * 4
                 net_cool = sub_clamp(cool_raw, buffer)
                 warm_boost = sub_clamp(buffer, cool_raw)
                 w2 = add_cap(sub_clamp(m.warmth, net_cool), warm_boost, m.max_warmth)
@@ -576,7 +645,7 @@ do_advance = |m, ticks| {
                 # from 2 available ingots + 2 SCR (strictly conserved)
                 smith_cycles = sub_clamp(next_ticks / 4, prev_ticks / 4)
                 smith_cap = (m.w_smith + m.smelters) * smith_cycles
-                smith_runs = if smith_cap > 4 { 4 } else { smith_cap }
+                smith_runs = smith_cap
                 refined = List.fold(
                     List.repeat(0.U8, smith_runs),
                     { bank: bank3, spent: m.ingots_spent, made: 0.U64 },
@@ -912,9 +981,10 @@ do_expedition = |m, depth| {
                     r1 = step_rng(m.rng)
                     r2 = step_rng(r1)
                     site = site_name(r1)
-                    rel_gain = 1 + (if (r2 % 5) == 0 { 1 } else { 0 })
+                    driven_home = (r2 % 4) == 0
+                    rel_gain = if driven_home { 0 } else { 1 + (if (r2 % 5) == 0 { 1 } else { 0 }) }
                     scr_gain = 3 + (r1 % 3) + m.w_scout
-                    gls_gain = 1 + (if (r2 % 3) == 0 { 1 } else { 0 })
+                    gls_gain = if driven_home { 0 } else { 1 + (if (r2 % 3) == 0 { 1 } else { 0 }) }
                     chill = if (r2 % 4) == 0 { 16 } else { 12 }
                     w2 = sub_clamp(m.warmth, chill)
                     b1 = grant_res(b0, "REL", rel_gain, "scout relic")
@@ -922,7 +992,7 @@ do_expedition = |m, depth| {
                     b3 = grant_res(b2, "GLS", gls_gain, "scout glass")
                     exp2 = m.expeditions + 1
                     rf2 = add_cap(m.relics_found, rel_gain, resource_cap)
-                    hazard = if chill > 12 { " Ash squall chilled the crew!" } else { "" }
+                    hazard = if driven_home { " Ash squall drove the crew home empty!" } else { "" }
                     m1 = {
                         ..m,
                         rng: r2,
@@ -1051,7 +1121,7 @@ do_beacon_part = |m, part| {
 do_ignite : Model -> Model
 do_ignite = |m| {
     if m.beacon_lit {
-        { ..m, notice: "The Signal Beacon already burns bright! Continue or type 'prestige'." }
+        { ..m, notice: "The Signal Beacon already burns bright! [Next] starts a prestige run." }
     } else if !m.beacon_frame or !m.beacon_lens or !m.beacon_core {
         { ..m, notice: "Install frame, lens, and core before igniting the Beacon." }
     } else if m.warmth < 40 {
@@ -1065,7 +1135,7 @@ do_ignite = |m| {
             beacon_lit: Bool.True,
             victory_count: vc,
             embers: add_cap(m.embers, 100, resource_cap),
-            notice: "VICTORY! Signal Beacon ignited! Keep playing or type 'prestige'.",
+            notice: "VICTORY! Beacon ignited! [Next] = harder prestige run, or keep playing.",
         }
         push_event(m1, "SIGNAL BEACON LIT! Victory #${vc.to_str()} recorded.")
     }
@@ -1074,7 +1144,7 @@ do_ignite = |m| {
 do_prestige : Model -> Model
 do_prestige = |m| {
     if !m.beacon_lit {
-        { ..m, notice: "Ignite the Signal Beacon first before prestiging." }
+        { ..m, notice: "Prestige unlocks after 'ignite'. ${hint_text(m)}" }
     } else {
         next_p = m.prestige + 1
         start_w = add_cap(20, next_p * 15, max_warmth_cap)
@@ -1087,11 +1157,132 @@ do_prestige = |m| {
             embers: start_e,
             command_log: m.command_log,
             events: ["Prestige ${next_p.to_str()}: A stronger ember endures in the dark."],
-            notice: "Prestige ${next_p.to_str()} begun! Bonus warmth ${start_w.to_str()}, +${next_p.to_str()} gather bonus.",
+            notice: "Prestige ${next_p.to_str()} begun! Warmth ${start_w.to_str()}, +${next_p.to_str()} gather SCR, colder ash. [Hint] for goal.",
         }
         m1
     }
 }
+
+# `next` is the post-win continuation (prestige run: bonus warmth/gather,
+# colder ash); before the win it names the remaining goal instead of
+# dead-ending.
+do_next : Model -> Model
+do_next = |m| {
+    if m.beacon_lit {
+        do_prestige(m)
+    } else {
+        { ..m, notice: "Next run unlocks after igniting the Beacon. ${hint_text(m)}" }
+    }
+}
+
+# Short live goal for the score line in the main view.
+goal_text : Model -> Str
+goal_text = |m| {
+    if m.beacon_lit {
+        "'next' prestige run, or raise score"
+    } else if !m.eng.kiln {
+        "build kiln (ore ${m.eng.ore.to_str()}/6 wood ${m.eng.wood.to_str()}/4)"
+    } else if m.forges == 0 {
+        "build forge (IRN ${hearth_bal(m.bank, "IRN").to_str()}/4 SCR ${hearth_bal(m.bank, "SCR").to_str()}/6)"
+    } else if m.phase < 4 {
+        "scout expeditions (${m.expeditions.to_str()}/2)"
+    } else if !m.beacon_frame or !m.beacon_lens or !m.beacon_core {
+        parts = (if m.beacon_frame { 1 } else { 0 }) + (if m.beacon_lens { 1 } else { 0 }) + (if m.beacon_core { 1 } else { 0 })
+        "beacon parts (${parts.to_str()}/3): frame|lens|core"
+    } else {
+        "ignite beacon (warmth ${m.warmth.to_str()}/40 fuel ${m.eng.fuel.to_str()}/2)"
+    }
+}
+
+# Hint naming the exact next objective command, with have/need counts.
+hint_text : Model -> Str
+hint_text = |m| {
+    irn = hearth_bal(m.bank, "IRN")
+    scr = hearth_bal(m.bank, "SCR")
+    if m.beacon_lit {
+        "Hint: Beacon lit! 'next' starts prestige ${(m.prestige + 1).to_str()} (bonus warmth/gather, colder ash); or keep playing for score."
+    } else if m.warmth == 0 {
+        "Hint: hearth cold - 'stoke' relights to 10, then 'gather' wood and 'stoke' again."
+    } else if !m.eng.kiln and m.eng.ore >= 6 and m.eng.wood >= 4 {
+        "Hint: 'build kiln' now (6 ore + 4 wood ready) to unlock the workshop."
+    } else if m.warmth <= 12 and (m.eng.fuel > 0 or m.eng.wood > 0) {
+        "Hint: warmth ${m.warmth.to_str()} is low - 'stoke' now; gather/scout chill further."
+    } else if !m.eng.kiln {
+        if m.eng.ore >= 6 and m.eng.wood >= 4 {
+            "Hint: 'build kiln' now (6 ore + 4 wood ready) to unlock the workshop."
+        } else {
+            "Hint: 'gather' toward the kiln: ore ${m.eng.ore.to_str()}/6, wood ${m.eng.wood.to_str()}/4. 'fuel' then 'stoke' if warmth drops."
+        }
+    } else if m.forges == 0 {
+        if irn >= 4 and scr >= 6 {
+            "Hint: 'build forge' now (4 IRN + 6 SCR ready) to unlock expeditions."
+        } else if irn < 4 and avail_ingots(m) >= 2 and scr >= 2 {
+            "Hint: 'craft iron' toward the forge: IRN ${irn.to_str()}/4, SCR ${scr.to_str()}/6."
+        } else if avail_ingots(m) < 2 {
+            "Hint: 'fuel' then 'advance 4' to smelt ingots, then 'craft iron' (IRN ${irn.to_str()}/4 for the forge)."
+        } else {
+            "Hint: forge needs SCR ${scr.to_str()}/6 - 'gather', 'salvage 1', or 'build trap' for scrap."
+        }
+    } else if m.phase < 4 {
+        if m.warmth < 12 {
+            "Hint: 'gather' wood, 'fuel', 'stoke' - scouting needs 12+ warmth (have ${m.warmth.to_str()})."
+        } else if irn < 1 {
+            "Hint: scout supplies need 1 IRN - 'craft iron' or 'trade iron' (4 SCR)."
+        } else {
+            "Hint: 'scout short' (expeditions ${m.expeditions.to_str()}/2 unlock the Beacon; 'scout deep' finds coils)."
+        }
+    } else if !m.beacon_frame {
+        if irn >= 5 and scr >= 6 {
+            "Hint: 'beacon frame' now (5 IRN + 6 SCR ready)."
+        } else {
+            "Hint: Beacon frame needs 5 IRN + 6 SCR (have ${irn.to_str()} IRN, ${scr.to_str()} SCR): 'craft iron', 'salvage', 'scout'."
+        }
+    } else if !m.beacon_lens {
+        gls = hearth_bal(m.bank, "GLS")
+        rel = hearth_bal(m.bank, "REL")
+        if gls >= 3 and rel >= 2 {
+            "Hint: 'beacon lens' now (3 GLS + 2 REL ready)."
+        } else {
+            "Hint: Beacon lens needs 3 GLS + 2 REL (have ${gls.to_str()} GLS, ${rel.to_str()} REL): 'craft glass', 'scout short'."
+        }
+    } else if !m.beacon_core {
+        col = hearth_bal(m.bank, "COL")
+        rel = hearth_bal(m.bank, "REL")
+        if col >= 2 and rel >= 2 {
+            "Hint: 'beacon core' now (2 COL + 2 REL ready)."
+        } else {
+            "Hint: Beacon core needs 2 COL + 2 REL (have ${col.to_str()} COL, ${rel.to_str()} REL): 'craft coil', 'scout deep'."
+        }
+    } else if m.warmth < 40 {
+        "Hint: all Beacon parts in - 'stoke' to 40+ warmth (have ${m.warmth.to_str()}), then 'ignite'."
+    } else if m.eng.fuel < 2 {
+        "Hint: all Beacon parts in - 'fuel' to 2+ fuel (have ${m.eng.fuel.to_str()}), then 'ignite'."
+    } else {
+        "Hint: 'ignite' now - warmth and fuel are ready. Victory, then 'next'."
+    }
+}
+
+# Live danger warning for the main view; "" when nothing is urgent.
+danger_text : Model -> Str
+danger_text = |m| {
+    if m.warmth == 0 {
+        "! DANGER: hearth cold - 'stoke' to relight before anything else."
+    } else if m.warmth <= 12 {
+        "! DANGER: warmth low (${m.warmth.to_str()}/${m.max_warmth.to_str()}) - stoke soon; gather/scout chill."
+    } else if m.eng.kiln and m.eng.fuel == 0 and m.eng.wood == 0 {
+        "! WARNING: no fuel or wood - kiln idle; 'gather' then 'fuel'."
+    } else if m.eng.kiln and m.eng.fuel == 0 {
+        "! WARNING: fuel empty - kiln idle; 'fuel' (1 wood -> 4 fuel)."
+    } else {
+        ""
+    }
+}
+
+# Button row declared in view text for host default-controls decks, the
+# text box, and Quake-style terminals: each [Label] sends its word, which
+# canonical_cmd maps to the same command as typing it.
+button_row : Str
+button_row = "[Stoke] [Gather] [Fuel] [Hint] [Next] [Reset]"
 
 # ---------------------------------------------------------------------------
 # Escape-Free ASCII Views (0x1B-free, every line <= 78 cols)
@@ -1150,15 +1341,15 @@ view = |m| {
     if m.inspect == "records" {
         records(m)
     } else if m.inspect == "help" {
-        view_help(m)
+        "${view_help(m)}\n${button_row}"
     } else if m.inspect == "legend" {
-        view_legend(m)
+        "${view_legend(m)}\n${button_row}"
     } else if m.inspect == "ledger" {
-        view_ledger(m)
+        "${view_ledger(m)}\n${button_row}"
     } else if m.inspect == "beacon" {
-        view_beacon(m)
+        "${view_beacon(m)}\n${button_row}"
     } else if m.inspect == "graph" {
-        view_graph(m)
+        "${view_graph(m)}\n${button_row}"
     } else {
         view_main(m)
     }
@@ -1216,7 +1407,8 @@ hearth_art = |m| {
 
 view_main : Model -> Str
 view_main = |m| {
-    base = List.concat(header_lines(m), hearth_art(m))
+    score_line = clip_ascii("Score ${score_of(m).to_str()} | Goal: ${goal_text(m)}", 78)
+    base = List.concat(List.append(header_lines(m), score_line), hearth_art(m))
     r_line = "Ore ${m.eng.ore.to_str()} | Wood ${m.eng.wood.to_str()} | Fuel ${m.eng.fuel.to_str()} | Ingots ${avail_ingots(m).to_str()} (life ${m.eng.total.to_str()}/20)"
     b1 = List.concat(base, ["", r_line])
 
@@ -1247,17 +1439,21 @@ view_main = |m| {
         b3
     }
 
+    b5 = if danger_text(m) == "" { b4 } else { List.append(b4, danger_text(m)) }
     notice_lines = wrap_line("> ${m.notice}", 76)
-    hint = if m.phase == 1 {
-        "Cmd: stoke(s) | gather(g) | fuel(f) | build kiln | advance <n> | help"
+    hint = if m.beacon_lit {
+        "Cmd: next (prestige run) | keep playing | hint | reset | help"
+    } else if m.phase == 1 {
+        "Cmd: stoke(s) | gather(g) | fuel(f) | build kiln | advance <n> | hint"
     } else if m.phase == 2 {
-        "Cmd: stoke|gather|fuel|advance|build|assign|craft|salvage|ledger|help"
+        "Cmd: stoke|gather|fuel|advance|build|assign|craft|salvage|hint|help"
     } else if m.phase == 3 {
-        "Cmd: scout short|deep | trade relic|iron | craft | build | ledger | help"
+        "Cmd: scout short|deep | trade relic|iron | craft | build | hint | help"
     } else {
-        "Cmd: beacon frame|lens|core | ignite | prestige | scout | ledger | help"
+        "Cmd: beacon frame|lens|core | ignite | next | scout | hint | help"
     }
-    Str.join_with(List.concat(List.append(b4, ""), List.append(notice_lines, hint)), "\n")
+    tail = List.concat(notice_lines, [hint, button_row])
+    Str.join_with(List.concat(List.append(b5, ""), tail), "\n")
 }
 
 view_help : Model -> Str
@@ -1279,8 +1475,10 @@ view_help = |m| {
             "  scout [short|deep]      Seeded expedition for REL/GLS/COL",
             "  trade relic|iron        1 REL->4 SCR+1 GLS | 4 SCR->1 IRN",
             "  beacon frame|lens|core  Escrow Signal Beacon parts (Phase IV)",
-            "  ignite | prestige       Light Beacon to win; start new loop",
-            "  seed <n> | reset        Restart with deterministic seed",
+            "  ignite | next           Light Beacon to win; next = prestige run",
+            "  hint (h)                Name the exact next objective command",
+            "  reset                   Restart run, prestige/victories kept",
+            "  seed <n>                Fresh deterministic seed (prestige cleared)",
             "  ledger | beacon | graph | legend | records | help",
         ],
     )
@@ -1345,7 +1543,7 @@ view_legend = |m| {
             "  II.  Workshop    : Bellows, traps, huts, smelters, workers, forge.",
             "  III. Expeditions : Seeded scouting for relics, glass, and coils.",
             "  IV.  Beacon      : Escrow frame, lens, core; ignite for victory.",
-            "  Prestige resets the run with permanent warmth & gather bonuses.",
+            "  After ignite, 'next' prestiges: warmth/gather bonuses, colder ash.",
             "Type 'legend' to close.",
         ],
     )
@@ -1366,7 +1564,7 @@ engine_snapshot_str = |m| match Engine.snapshot(m.eng) {
 
 score_of : Model -> U64
 score_of = |m| {
-    base = m.eng.total * 10 + m.embers + m.expeditions * 50 + m.relics_found * 40
+    base = m.eng.total * 10 + m.expeditions * 50 + m.relics_found * 40
     parts = (if m.beacon_frame { 150 } else { 0 }) + (if m.beacon_lens { 150 } else { 0 }) + (if m.beacon_core { 150 } else { 0 })
     win_bonus = (if m.beacon_lit { 1000 } else { 0 }) + m.victory_count * 500 + m.prestige * 250
     base + parts + win_bonus
@@ -1490,7 +1688,12 @@ restore = |raw| {
                             init(0)
                         } else {
                             replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
+                            # Legacy tapes recorded aliases verbatim ("s",
+                            # "inv", "wait"); replay now records canonical
+                            # spellings, so compare against the canonicalised
+                            # tape. Tampered tapes still mismatch.
+                            canonical_tape = Str.join_with(List.map(cmds, canonical_cmd), ";")
+                            if snapshot(replayed) == "EE1:${seed_str}:${count_str}:${canonical_tape}" { replayed } else { init(0) }
                         }
                     }
                 }
@@ -1530,7 +1733,7 @@ escape_free_and_narrow = |text| {
 }
 
 # ---------------------------------------------------------------------------
-# Expect Tests (35 tests)
+# Expect Tests (46 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init invariants: phase 1, warmth > 0, conserved bank, valid EE1 engine snapshot.
@@ -1555,12 +1758,16 @@ expect {
     s.seed == 5 and Str.contains(s.notice, "Usage:")
 }
 
-# 5. Stoking (`stoke` and `s`) increases warmth and embers, capped at max_warmth.
+# 5. Stoking burns 1 wood/fuel for warmth+embers; with nothing to burn it
+# is refused, and cold ash fans back to exactly 10 with no ember gain.
 expect {
-    s1 = update(init(0), 1, "stoke")
-    s2 = update(s1, 1, "s")
-    s_cap = play(init(0), ["s", "s", "s", "s", "s", "s", "s", "s"])
-    s1.warmth == 36 and s1.embers == 14 and s2.warmth == 52 and s_cap.warmth == 100
+    refused = update(init(0), 1, "stoke")
+    s1 = play(init(0), ["gather", "stoke"])
+    cold = play(init(0), ["gather", "gather", "gather", "gather", "gather"])
+    relit = update(cold, 1, "stoke")
+    Str.contains(refused.notice, "Nothing to burn") and
+        s1.warmth == 38 and s1.embers == 16 and s1.eng.wood == 1 and
+        relit.warmth == 10 and relit.embers == cold.embers
 }
 
 # 6. Gathering calls Engine.gather, transfers conserved SCR, and chills warmth.
@@ -1742,12 +1949,14 @@ expect {
         "s", "g", "g", "g", "g", "fuel", "advance 4",
         "craft iron", "craft iron", "craft iron", "craft iron",
         "build forge",
-        "s", "g", "g", "fuel", "advance 4",
-        "craft iron", "craft iron",
-        "s", "scout short",
-        "s", "scout short",
+        "g", "g", "fuel", "s", "advance 4",
+        "g", "g", "fuel", "s", "advance 4",
+        "craft iron", "craft iron", "craft iron",
+        "g", "fuel", "s", "scout short",
+        "g", "fuel", "s", "scout short",
+        "g", "fuel", "s", "scout short",
     ])
-    s.expeditions == 2 and s.relics_found >= 2 and s.phase == 4 and Currency.conserved(s.bank)
+    s.expeditions >= 2 and s.relics_found >= 2 and s.phase == 4 and Currency.conserved(s.bank)
 }
 
 # 28. Different seeds produce deterministic yet distinct expedition outcomes.
@@ -1876,4 +2085,114 @@ expect {
         escape_free_and_narrow(view(update(s2, 1, "legend"))) and
         escape_free_and_narrow(layout(s2, 80, 24)) and
         stdio_view(sr) == records(s2)
+}
+
+# 36. Quarter-test regressions: stoke spam cannot farm warmth/embers/score,
+# and advance chunking does not change worker output.
+expect {
+    s = play(init(0), List.repeat("stoke", 20))
+    s.warmth == 20 and s.embers == 10 and score_of(s) == score_of(init(0))
+}
+expect {
+    base = play(init(0), ["g", "g", "build kiln", "assign gather 1", "fuel", "fuel"])
+    bulk = update(base, 1, "advance 20")
+    drip = play(base, List.repeat("advance 1", 20))
+    bulk.eng.ore == drip.eng.ore and bulk.eng.wood == drip.eng.wood and
+        hearth_bal(bulk.bank, "SCR") == hearth_bal(drip.bank, "SCR")
+}
+
+# 37. Button row + live score/goal are declared in the main and help views.
+expect {
+    v = view(init(0))
+    Str.contains(v, "[Stoke] [Gather] [Fuel] [Hint] [Next] [Reset]") and
+        Str.contains(v, "Score 0 | Goal: build kiln (ore 0/6 wood 0/4)") and
+        Str.contains(view(update(init(0), 1, "help")), "[Stoke] [Gather] [Fuel] [Hint] [Next] [Reset]") and
+        escape_free_and_narrow(v)
+}
+
+# 38. Danger warnings: cold hearth, low warmth, and idle kiln; none at init.
+expect {
+    cold = play(init(0), ["gather", "gather", "gather", "gather", "gather"])
+    low = play(init(0), ["gather", "gather"])
+    idle = play(init(0), ["g", "g", "build kiln"])
+    Str.contains(view(cold), "! DANGER: hearth cold") and
+        Str.contains(view(low), "! DANGER: warmth low (12/100)") and
+        Str.contains(view(idle), "! WARNING: no fuel or wood") and
+        !Str.contains(view(init(0)), "DANGER") and
+        escape_free_and_narrow(view(cold))
+}
+
+# 39. Hint names the exact next objective with have/need counts, changes nothing.
+expect {
+    h0 = update(init(0), 1, "hint")
+    ready = play(init(0), ["g", "g"])
+    h1 = update(ready, 1, "h")
+    base = play(init(0), ["g", "g", "build kiln"])
+    h2 = update({ ..base, phase: 4, forges: 1 }, 1, "hint")
+    h3 = update({ ..base, phase: 4, forges: 1, beacon_frame: Bool.True, beacon_lens: Bool.True, beacon_core: Bool.True }, 1, "hint")
+    Str.contains(h0.notice, "'gather' toward the kiln: ore 0/6, wood 0/4") and
+        Str.contains(h1.notice, "'build kiln' now") and
+        h1.eng.ore == ready.eng.ore and h1.warmth == ready.warmth and
+        Str.contains(h2.notice, "Beacon frame needs 5 IRN + 6 SCR") and
+        Str.contains(h3.notice, "'stoke' to 40+ warmth")
+}
+
+# 40. Word aliases and button labels canonicalise before recording, so every
+# spelling produces the identical tape and state.
+expect {
+    a = play(init(0), ["collect", "collect", "b kiln", "inv", "wait"])
+    b = play(init(0), ["gather", "gather", "build kiln", "ledger", "advance 1"])
+    labels = play(init(0), ["Gather", "Fuel", "Hint"])
+    same_model(a, b) and
+        snapshot(a) == "EE1:0:5:gather;gather;build kiln;ledger;advance 1" and
+        snapshot(labels) == "EE1:0:3:gather;fuel;hint"
+}
+
+# 41. Legacy snapshot tapes recorded with aliases still restore exactly.
+expect {
+    r1 = restore("EE1:0:3:g;g;build kiln")
+    r2 = restore("EE1:0:2:g;f")
+    r3 = restore("EE1:0:1:wait")
+    r1.eng.kiln and r1.phase == 2 and
+        snapshot(r1) == "EE1:0:3:gather;gather;build kiln" and
+        r2.warmth == 22 and r2.eng.fuel == 4 and
+        r3.eng.ticks == 1 and snapshot(r3) == "EE1:0:1:advance 1"
+}
+
+# 42. `next` before the win names the remaining goal; after the win it starts
+# the harder prestige run (bonus warmth/embers, victories kept).
+expect {
+    early = update(init(0), 1, "next")
+    lit = { ..init(0), beacon_lit: Bool.True, victory_count: 1 }
+    after = update(lit, 1, "next")
+    Str.contains(early.notice, "Next run unlocks after igniting") and
+        early.prestige == 0 and early.eng.ore == 0 and
+        after.prestige == 1 and after.phase == 1 and !after.beacon_lit and
+        after.warmth == 35 and after.embers == 25 and after.victory_count == 1
+}
+
+# 43. Reset preserves prestige difficulty/bonuses and victories, clears the
+# run, and snapshot replay through a reset round-trips exactly.
+expect {
+    base = play(init(0), ["gather", "gather"])
+    reset = update({ ..base, prestige: 2, victory_count: 1 }, 1, "reset")
+    s = play(init(0), ["gather", "gather", "reset", "gather"])
+    reset.prestige == 2 and reset.victory_count == 1 and reset.eng.ore == 0 and
+        reset.warmth == 50 and reset.embers == 40 and reset.phase == 1 and
+        Str.contains(reset.notice, "prestige 2 kept") and
+        same_model(s, restore(snapshot(s)))
+}
+
+# 44. Prestige runs are harder: colder ash chills each gather further.
+expect {
+    normal = update(init(0), 1, "gather")
+    hard = update({ ..init(0), prestige: 2 }, 1, "gather")
+    normal.warmth == 16 and hard.warmth == 14 and hearth_bal(hard.bank, "SCR") == 4
+}
+
+# 45. Live score/goal line tracks progress into Phase II.
+expect {
+    s = play(init(0), ["g", "g", "build kiln", "g", "g", "fuel", "advance 4"])
+    Str.contains(view(s), "Score 40 | Goal: build forge (IRN 0/4 SCR 8/6)") and
+        escape_free_and_narrow(view(s))
 }

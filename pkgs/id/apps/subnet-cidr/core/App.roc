@@ -52,7 +52,7 @@ Outcome : { lines : List(Str), note : Str }
 
 title = "Subnet Calculator"
 app_id = "subnet-cidr"
-help = "Enter a network such as 192.168.1.0/26, split 192.168.1.0/24 26, aggregate 10.0.0.0/24 10.0.1.0/24, range 10.0.0.1 10.0.0.9, mask 255.255.255.192, hosts 500, an IPv6 address such as 2001:db8::1/64, pin or unpin"
+help = "Enter a network such as 192.168.1.0/26, split 192.168.1.0/24 26, aggregate 10.0.0.0/24 10.0.1.0/24, range 10.0.0.1 10.0.0.9, mask 255.255.255.192, hosts 500, an IPv6 address such as 2001:db8::1/64, next for the next worked example, pin or unpin"
 
 max_snapshot_bytes : U64
 max_snapshot_bytes = 65536
@@ -67,7 +67,21 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.output, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\nGoal: size the network, then press [Next] for the next worked example.\n[Example] [Next] [Help] [Reset] [Pin]"
+
+## Worked examples cycled by `next`, in teaching order.
+tour : List(Str)
+tour = ["192.168.1.0/26", "split 10.0.0.0/24 26", "hosts 500", "mask 255.255.255.192", "range 10.0.0.1 10.0.0.9", "aggregate 10.0.0.0/24 10.0.1.0/24", "2001:db8::1/64"]
+
+tour_index : Str, U64 -> U64
+tour_index = |command, i|
+    if i >= List.len(tour) {
+        0
+    } else if (List.get(tour, i) ?? "") == command {
+        if i + 1 >= List.len(tour) { 0 } else { i + 1 }
+    } else {
+        tour_index(command, i + 1)
+    }
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -80,7 +94,9 @@ update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "A /31 has two us
 
 apply : Model, List(Str) -> Model
 apply = |model, words|
-    if List.len(words) == 1 and Commands.arg(words, 0) == "pin" {
+    if List.len(words) == 1 and Commands.arg(words, 0) == "next" {
+        apply(model, Str.split_on(List.get(tour, tour_index(model.command, 0)) ?? "192.168.1.0/26", " "))
+    } else if List.len(words) == 1 and Commands.arg(words, 0) == "pin" {
         { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
     } else if List.len(words) == 1 and Commands.arg(words, 0) == "unpin" {
         { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
@@ -934,3 +950,15 @@ jq = |s| Line.json_quote(s)
 
 jarr : List(Str) -> Str
 jarr = |items| "[${Str.join_with(items, ",")}]"
+
+# next cycles the worked-example tour; buttons declared; snapshot keeps command.
+expect {
+    first = update(init(0), 1, "next")
+    second = update(first, 1, "next")
+    hosts_step = update(second, 1, "next")
+    first.ok and first.command == "192.168.1.0/26" and
+        second.command == "split 10.0.0.0/24 26" and
+        hosts_step.command == "hosts 500" and
+        Str.contains(view(first), "[Next]") and
+        restore(snapshot(second)).command == second.command
+}
