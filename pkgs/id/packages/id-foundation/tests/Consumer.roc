@@ -4,6 +4,8 @@ import foundation.Duration
 import foundation.Ratio
 import foundation.Summary
 import foundation.Tokens
+import foundation.ByteSize
+import foundation.Slug
 
 Consumer := {}.{}
 
@@ -132,3 +134,7 @@ expect Duration.parse_compact("02:07") == Ok(127)
 
 ## Clamp keeps values inside a range and never overflows when it saturates.
 expect Clamp.value(3, 5, 10) == Ok(5) and Clamp.value(12, 5, 10) == Ok(10) and Clamp.add_sat(18446744073709551615, 1) == 18446744073709551615 and Clamp.sub_sat(3, 5) == 0
+
+## ByteSize and Slug: unit conversion refuses overflow; slugs are lowercase and hyphenated.
+expect ByteSize.from_kib(4) == Ok(4096) and ByteSize.from_gib(18446744073709551615) == Err(Overflow) and ByteSize.fits(512, 1024)
+expect Slug.normalize("Hello, Roc World!") == Ok("hello-roc-world")
