@@ -40,7 +40,7 @@ assert.deepEqual(rec.lines, [
   "Total project weight: 200 g",
   "No yarn-weight mismatch.",
 ]);
-assert.equal(snap, route[1]);
+assert.equal(snapshotBody(snap), route[1]);
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Reset clears the accepted calculation.

@@ -86,7 +86,7 @@ for (const seed of [0, 1, 42]) {
     assert.equal(r.food_left + r.carrying + r.stored, SOURCES * PER);
     if (model.ticks === 300) {
       const snap = app.snapshot();
-      assert.equal(snapshotBody(snap), `ant-colony v1 seed ${seed} tick 300`);
+      assert.equal(snapshotBody(snap), `ant-colony v2 seed ${seed} tick 300 scents none`);
       const before = app.recordsRaw();
       app.reset(7n);
       app.restore(snap);

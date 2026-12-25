@@ -24,6 +24,8 @@ diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
 dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
 fence-post-calc 524288 # measured 466684 bytes, 2026-12-24
+floor-pack 720896 # measured 638492 bytes, 2026-12-25
+focus-blocks 589824 # measured 480340 bytes, 2026-12-25
 futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23
