@@ -1113,7 +1113,7 @@ issues = [22129]
 [[idea]]
 id = "IDEA-0077"
 title = "Presentation capability tiers with in-band terminal detection"
-statement = "Presentation tiers are detected by a local TTY probe kept local to the client, with a safe fallback, rather than inferred from $TERM or negotiated in-band."
+statement = "The shell probes the local TTY in-band and keeps the selected profile local; the guest session does not negotiate or receive terminal capability metadata. Missing or conflicting evidence yields the safe fallback rather than guessing from $TERM."
 area = "capabilities"
 kind = "half-design"
 size = "M"
@@ -3361,7 +3361,7 @@ issues = [22298]
 [[idea]]
 id = "IDEA-0237"
 title = "Kitty graphics: unicode placeholders, animation, sixel, more image formats"
-statement = "The kitty graphics path excludes unicode placeholders, animation frames, and sixel; the still front half compiles only the PNG codec, with other formats, animation, and icat/chafa golden fixtures as later slices."
+statement = "Kitty stills accept bounded PNG, PPM, and BMP input. Explicit Unicode placeholder support is detected and tested across the shared terminal seams (#31143, #31180), but actual placeholder rendering, animation, sixel, and icat/chafa golden fixtures remain out of scope for these landed slices."
 area = "graph-and-query"
 kind = "todo"
 size = "M"
