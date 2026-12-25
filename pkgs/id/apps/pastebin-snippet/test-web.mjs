@@ -7,7 +7,7 @@ import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const file = new URL("./web/pastebin-snippet-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const { createHash } = await import("node:crypto");
-const HELP = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example.";
+const HELP = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example. Or challenge for the arcade game.";
 const MORE = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>.";
 const LIVE_MAX = 20, DRAFT_MAX = 50, TTL_MAX = 10080, WAIT_MAX = 1000000;
 const VIEW = new Set(["get", "raw", "diff", "list", "draft"]);

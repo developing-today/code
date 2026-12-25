@@ -119,7 +119,7 @@ for (const line of refusals) {
 update("uart 9600 8 n 1 16000000");
 assert.equal(app.records().ok, true);
 const saved = app.snapshot();
-assert.equal(saved, "uart 9600 8 n 1 16000000");
+assert.equal(snapshotBody(saved), "uart 9600 8 n 1 16000000");
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(saved);
 assert.equal(resumed.snapshot(), saved);

@@ -847,23 +847,29 @@ expect {
 }
 
 ## The world host checkpoints only when a restored probe publishes the same
-## records, and the records carry `outcome`, so the program's snapshot
+## records, and the records carry `outcome`, `notice`, so the program's snapshot
 ## keeps them on marker lines after the app's own snapshot, which is unchanged.
 outcome_marker : Str
 outcome_marker = "\n#outcome "
 
+notice_marker : Str
+notice_marker = "\n#notice "
+
 kept_snapshot : Model -> Str
-kept_snapshot = |model| Str.concat(Str.concat(snapshot(model), outcome_marker), model.outcome)
+kept_snapshot = |model| Str.concat(Str.concat(Str.concat(Str.concat(snapshot(model), outcome_marker), model.outcome), notice_marker), model.notice)
 
 kept_restore : Str -> Model
 kept_restore = |text| {
     rest0 = text
-    split0 = Str.split_on(rest0, outcome_marker)
+    split0 = Str.split_on(rest0, notice_marker)
     rest1 = List.first(split0) ?? ""
-    outcome_value = List.last(split0) ?? ""
-    restored = restore(rest1)
-    if List.len(split0) == 2 and snapshot(restored) == rest1 {
-        { ..restored, outcome: outcome_value }
+    notice_value = List.last(split0) ?? ""
+    split1 = Str.split_on(rest1, outcome_marker)
+    rest2 = List.first(split1) ?? ""
+    outcome_value = List.last(split1) ?? ""
+    restored = restore(rest2)
+    if List.len(split0) == 2 and List.len(split1) == 2 and snapshot(restored) == rest2 {
+        { ..restored, notice: notice_value, outcome: outcome_value }
     } else {
         restore(text)
     }
