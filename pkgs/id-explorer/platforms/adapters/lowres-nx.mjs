@@ -930,7 +930,7 @@ function createLowresNxVm(program, maxFuel) {
   const audioEvents = [];
 
   function spendFuel(n = 1) {
-    if (fuelUsed + n > maxFuel) {
+    if (!Number.isFinite(n) || n < 0 || fuelUsed + n > maxFuel) {
       throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
     }
     fuelUsed += n;
@@ -1058,6 +1058,7 @@ function createLowresNxVm(program, maxFuel) {
     }
     const dx = Math.abs(bx - ax);
     const dy = -Math.abs(by - ay);
+    if (!Number.isFinite(dx + dy)) return;
     const sx = ax < bx ? 1 : -1;
     const sy = ay < by ? 1 : -1;
     let err = dx + dy;
@@ -1729,6 +1730,53 @@ function createLowresNxVm(program, maxFuel) {
     if (s.gosubStack.length > MAX_GOSUB_DEPTH) {
       return { ok: false, code: "stack_overflow", reason: "gosubStack exceeds limit in save" };
     }
+    if (s.ink !== undefined && (!Number.isInteger(s.ink) || s.ink < 0 || s.ink > 15)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid ink in save" };
+    }
+    if (s.joyMask !== undefined && (!Number.isInteger(s.joyMask) || s.joyMask < 0 || s.joyMask > 0xff)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid joyMask in save" };
+    }
+    if (s.prevJoyMask !== undefined && (!Number.isInteger(s.prevJoyMask) || s.prevJoyMask < 0 || s.prevJoyMask > 0xff)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid prevJoyMask in save" };
+    }
+    if (s.halted !== undefined && typeof s.halted !== "boolean") {
+      return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+    }
+    if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
+    }
+    const nextAudioEvents = [];
+    if (s.audioEvents !== undefined) {
+      if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
+        return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
+      }
+      for (const ev of s.audioEvents) {
+        if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+          return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
+        }
+        for (const k of Object.keys(ev)) {
+          if (k !== "kind" && k !== "voice" && k !== "pitch" && k !== "frame" && k !== "muted") {
+            return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
+          }
+        }
+        if (
+          ev.kind !== "play" ||
+          !Number.isInteger(ev.voice) ||
+          !Number.isInteger(ev.pitch) ||
+          !Number.isInteger(ev.frame) || ev.frame < 0 ||
+          (ev.muted !== undefined && typeof ev.muted !== "boolean")
+        ) {
+          return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
+        }
+        nextAudioEvents.push({
+          kind: "play",
+          voice: ev.voice,
+          pitch: ev.pitch,
+          frame: ev.frame,
+          muted: true,
+        });
+      }
+    }
     let nextFb, nextPal, nextStorage;
     try {
       nextFb = bytesFromBase64(s.fbBase64);
@@ -1749,7 +1797,7 @@ function createLowresNxVm(program, maxFuel) {
     const nextVarStrByteLen = new Map();
     let nextVarStrBytes = 0;
     for (const pair of s.vars) {
-      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
         return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
       }
       if (nextVars.has(pair[0])) {
@@ -1779,7 +1827,7 @@ function createLowresNxVm(program, maxFuel) {
     let nextTotal = 0;
     let nextArrayStrBytes = 0;
     for (const pair of s.arrays) {
-      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !pair[1] || typeof pair[1] !== "object") {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN || !pair[1] || typeof pair[1] !== "object") {
         return { ok: false, code: "invalid_payload", reason: "invalid array entry in save" };
       }
       if (nextArrays.has(pair[0])) {
@@ -1832,7 +1880,7 @@ function createLowresNxVm(program, maxFuel) {
       return { ok: false, code: "invalid_payload", reason: "invalid forStack in save" };
     }
     for (const f of s.forStack) {
-      if (!f || typeof f !== "object" || typeof f.varName !== "string" ||
+      if (!f || typeof f !== "object" || typeof f.varName !== "string" || f.varName.length === 0 || f.varName.length > MAX_STRING_LEN ||
           typeof f.stop !== "number" || !Number.isFinite(f.stop) ||
           typeof f.step !== "number" || !Number.isFinite(f.step) || f.step === 0 ||
           !Number.isInteger(f.startIdx) || f.startIdx < 0 || f.startIdx >= program.stmts.length ||
@@ -1892,7 +1940,7 @@ function createLowresNxVm(program, maxFuel) {
     totalArrayElems = nextTotal;
     totalVarStrBytes = nextVarStrBytes;
     totalArrayStrBytes = nextArrayStrBytes;
-    ink = Number.isInteger(s.ink) ? (s.ink & 15) : 7;
+    ink = s.ink !== undefined ? s.ink : 7;
     cursorX = s.cursorX;
     cursorY = s.cursorY;
     pc = s.pc;
@@ -1900,18 +1948,14 @@ function createLowresNxVm(program, maxFuel) {
     whileStack = nextWhileStack;
     doStack = nextDoStack;
     gosubStack = nextGosubStack;
-    joyMask = Number.isInteger(s.joyMask) ? (s.joyMask & 0xff) : 0;
-    prevJoyMask = Number.isInteger(s.prevJoyMask) ? (s.prevJoyMask & 0xff) : 0;
+    joyMask = s.joyMask !== undefined ? s.joyMask : 0;
+    prevJoyMask = s.prevJoyMask !== undefined ? s.prevJoyMask : 0;
     frameCount = s.frameCount;
     waitFrames = s.waitFrames ?? 0;
-    halted = Boolean(s.halted);
-    rngState = Number.isInteger(s.rngState) ? (s.rngState >>> 0) : 0x243f6a88;
+    halted = s.halted ?? false;
+    rngState = s.rngState !== undefined ? (s.rngState >>> 0) : 0x243f6a88;
     audioEvents.length = 0;
-    if (Array.isArray(s.audioEvents)) {
-      for (const ev of s.audioEvents.slice(0, MAX_AUDIO_EVENTS)) {
-        if (ev && typeof ev === "object") audioEvents.push({ ...ev, muted: true });
-      }
-    }
+    for (const ev of nextAudioEvents) audioEvents.push(ev);
     dirty = true;
     lastError = null;
     return { ok: true };

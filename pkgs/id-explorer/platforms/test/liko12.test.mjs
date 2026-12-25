@@ -743,3 +743,164 @@ test("LIKO-12 R4 semantics: mixed-type relational comparisons throw type_error, 
   assert.equal(aUp.load(upDisk).ok, true);
   assert.equal(aUp.runFrame().code, "memory_limit");
 });
+
+test("LIKO-12 R5 regression [R4-REG-1]: drawLineColor guards float64 overflow Infinity coords so spendFuel never poisons fuelUsed to NaN (oracle: finite fuelUsed & fuel_exhausted)", () => {
+  const enc = new TextEncoder();
+  for (const stmt of [
+    "rect(1e308, 0, 1e308, 10, 7)",
+    "rect(0, 1e308, 10, 1e308, 7)",
+    "rectfill(1e308, 0, 1e308, 10, 7)",
+    "line(-1e308, -1e308, 1e308, 1e308, 7)",
+  ]) {
+    const a = createLiko12Adapter();
+    const disk = enc.encode(`LK12;OSGame;name=reg1;\n___luacode___\nfunction _update()\n  ${stmt}\nend\n`);
+    assert.equal(a.load(disk).ok, true);
+    assert.equal(a.runFrame().ok, true);
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(Number.isFinite(fuelUsed), true, `${stmt} poisoned fuelUsed=${fuelUsed}`);
+    assert.ok(fuelUsed > 0 && fuelUsed <= LIKO12_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame);
+  }
+
+  for (const stmt of [
+    "rect(1e308, 0, 1e308, 10, 7)",
+    "rect(0, 1e308, 10, 1e308, 7)",
+  ]) {
+    const a = createLiko12Adapter();
+    const disk = enc.encode(`LK12;OSGame;name=reg1loop;\n___luacode___\nfunction _update()\n  ${stmt}\n  while true do end\nend\n`);
+    assert.equal(a.load(disk).ok, true);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "fuel_exhausted");
+    assert.equal(Number.isFinite(fuelUsed), true);
+    assert.ok(fuelUsed <= LIKO12_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame);
+    assert.ok(elapsed < 150, `${stmt} + loop took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
+test("LIKO-12 R5 hardening [R4-CRIT-3, R4-HIGH-1, R4-MED-1]: invoke/Local/Assign AST loops, 16K distinct-pointer Map keys, and Unicode ICU case-folding stay bounded (oracle: fuel_exhausted < 150ms & <= maxFuelPerFrame)", () => {
+  const enc = new TextEncoder();
+  const ps5k = Array.from({ length: 5000 }, (_, i) => `p${i}`).join(",");
+  const b = "中".repeat(16383);
+  const cases = [
+    { name: "invoke-5000-params", code: `function f(${ps5k}) end\nfunction _update() while true do f() end end` },
+    { name: "local-5000-names", code: `function _update() while true do local ${ps5k} end end` },
+    { name: "assign-5000-targets", code: `function _update() while true do ${ps5k} = 1 end end` },
+    { name: "table-get-16k-key", code: `b = "${b}"\nk1 = b .. "1"\nk2 = b .. "1"\nt = {}\nt[k1] = 42\nfunction _update() while true do\n${"  local v = t[k2]\n".repeat(50)}end end` },
+    { name: "table-set-16k-key", code: `b = "${b}"\nk1 = b .. "1"\nk2 = b .. "1"\nt = {}\nt[k1] = 42\nfunction _update() while true do\n${"  t[k2] = 2\n".repeat(50)}end end` },
+    { name: "icu-Idot-lower", code: `s = "${"\u0130".repeat(8192)}"\nfunction _update() while true do local x = string.lower(s) end end` },
+    { name: "icu-ffi-upper", code: `s = "${"ﬃ".repeat(5461)}"\nfunction _update() while true do local x = string.upper(s) end end` },
+  ];
+  for (const tc of cases) {
+    const a = createLiko12Adapter();
+    const disk = enc.encode(`LK12;OSGame;name=r5;\n___luacode___\n${tc.code}\n`);
+    assert.equal(a.load(disk).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} must halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} must hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LIKO12_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 150, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 150ms`);
+  }
+});
+
+test("LIKO-12 R5 hardening [R4-HIGH-2 & R4-MED-2]: static AST function pre-registration eliminates funcsById leak & enables resetSameRom()->restore(), and restoreState validates keys, audioEvents, and palette/button arrays (oracle: constant static func IDs & fail-closed restore)", () => {
+  const enc = new TextEncoder();
+
+  // 60 frames x 25,000 runtime anonymous functions must keep static AST function IDs constant (zero funcsById growth).
+  const leakDisk = enc.encode([
+    "LK12;OSGame;name=noleak;",
+    "___luacode___",
+    "function _update()",
+    "  for i = 1, 25000 do local f = function() end end",
+    "  last_f = function() return 1 end",
+    "end",
+    "",
+  ].join("\n"));
+  const aLeak = createLiko12Adapter();
+  assert.equal(aLeak.load(leakDisk).ok, true);
+  for (let f = 0; f < 60; f++) {
+    assert.equal(aLeak.runFrame().ok, true);
+  }
+  const leakSnap = aLeak.snapshot();
+  assert.equal(leakSnap.ok, true);
+  const lastF = leakSnap.envelope.payload.vmState.userGlobals.find(([k]) => k === "last_f");
+  assert.ok(lastF && lastF[1].t === "fn");
+  assert.equal(lastF[1].id, 3, "static AST func ID must remain constant (3), not grow to 1,500,000");
+
+  // Runtime-created FuncExpr and LocalFunc survive runFrame() -> snapshot() -> resetSameRom() -> restore() -> runFrame().
+  const rtDisk = enc.encode([
+    "LK12;OSGame;name=rtfn;",
+    "___luacode___",
+    "function _update()",
+    "  if not g then",
+    "    local function inner() return 40 end",
+    "    g = function() return 37 end",
+    "    h = inner",
+    "  end",
+    "  save_data(0, g() + h())",
+    "end",
+    "",
+  ].join("\n"));
+  const aRt = createLiko12Adapter();
+  assert.equal(aRt.load(rtDisk).ok, true);
+  assert.equal(aRt.runFrame().ok, true);
+  assert.equal(aRt.getStorage()[0], 77);
+  const rtSnap = aRt.snapshot();
+  assert.equal(rtSnap.ok, true);
+  assert.equal(aRt.resetSameRom().ok, true);
+  assert.equal(aRt.getStorage()[0], 0);
+  const rtRest = aRt.restore(rtSnap.envelope);
+  assert.equal(rtRest.ok, true, rtRest.ok ? "" : rtRest.reason);
+  assert.equal(aRt.runFrame().ok, true);
+  assert.equal(aRt.getStorage()[0], 77);
+
+  // restoreState rejects 100K userGlobals keys, injected audioEvents, and malformed palMap/paltMap/buttons/prevButtons.
+  const aTamper = createLiko12Adapter();
+  assert.equal(aTamper.load(scoutBytes, { cartId: "liko12/scout" }).ok, true);
+  aTamper.keyDown("z");
+  assert.equal(aTamper.runFrame().ok, true);
+  const baseSnap = aTamper.snapshot().envelope;
+  assert.equal(aTamper.getAudioEvents().length, 1);
+
+  const bigKey = JSON.parse(JSON.stringify(baseSnap));
+  bigKey.payload.vmState.userGlobals.push(["k".repeat(100000), { t: "num", v: 1 }]);
+  assert.equal(aTamper.restore(bigKey).code, "invalid_payload");
+
+  const emptyKey = JSON.parse(JSON.stringify(baseSnap));
+  emptyKey.payload.vmState.userGlobals.push(["", { t: "num", v: 1 }]);
+  assert.equal(aTamper.restore(emptyKey).code, "invalid_payload");
+
+  const injectedAudio1 = JSON.parse(JSON.stringify(baseSnap));
+  injectedAudio1.payload.vmState.audioEvents = [{ evil: "injected" }];
+  assert.equal(aTamper.restore(injectedAudio1).code, "invalid_payload");
+
+  const injectedAudio2 = JSON.parse(JSON.stringify(baseSnap));
+  injectedAudio2.payload.vmState.audioEvents = [{ kind: "sfx", id: 0, frame: 0, muted: true, evil: "injected" }];
+  assert.equal(aTamper.restore(injectedAudio2).code, "invalid_payload");
+
+  for (const [field, badVal] of [
+    ["palMap", "corrupted"],
+    ["palMap", [0, 1, 2]],
+    ["palMap", new Array(16).fill(99)],
+    ["paltMap", "corrupted"],
+    ["paltMap", new Array(16).fill(5)],
+    ["buttons", "corrupted"],
+    ["prevButtons", new Array(16).fill(2)],
+    ["drawColor", 99],
+  ]) {
+    const bad = JSON.parse(JSON.stringify(baseSnap));
+    bad.payload.vmState[field] = badVal;
+    assert.equal(aTamper.restore(bad).code, "invalid_payload", `${field}=${JSON.stringify(badVal)} must fail with invalid_payload`);
+  }
+
+  // Clean restore still preserves valid audio event without extra properties.
+  assert.equal(aTamper.restore(baseSnap).ok, true);
+  assert.equal(aTamper.getAudioEvents().length, 1);
+  assert.deepEqual(Object.keys(aTamper.getAudioEvents()[0]).sort(), ["frame", "id", "kind", "muted"]);
+});
+

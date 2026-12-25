@@ -37,6 +37,10 @@ const DEFAULT_MAX_FUEL = 250_000;
 const MAX_CALL_DEPTH = 48;
 const MAX_AST_DEPTH = 48;
 const MAX_TOKENS = 65_536;
+const MAX_FSTRING_INTERPS = 4096;
+const MAX_DEFLATE_BLOCKS_PER_ENTRY = 2048;
+const MAX_DEFLATE_ARCHIVE_WORK = 16_384;
+const MAX_CONSECUTIVE_EMPTY_DEFLATE_BLOCKS = 32;
 const MAX_STRING_LEN = 16_384;
 const MAX_CONTAINER_LEN = 4096;
 const MAX_TOTAL_ALLOC = 16_384;
@@ -338,7 +342,12 @@ const FIXED_DIST = (() => {
   return buildHuffman(arr);
 })();
 
-function inflateRawBounded(src, maxOutBytes, maxRatio = MAX_COMPRESSION_RATIO) {
+function inflateRawBounded(
+  src,
+  maxOutBytes,
+  maxRatio = MAX_COMPRESSION_RATIO,
+  budget = { work: 0, maxWork: MAX_DEFLATE_ARCHIVE_WORK }
+) {
   let bytePos = 0;
   let bitBuf = 0;
   let bitLen = 0;
@@ -408,12 +417,18 @@ function inflateRawBounded(src, maxOutBytes, maxRatio = MAX_COMPRESSION_RATIO) {
 
   let bfinal = 0;
   let blocks = 0;
+  let consecutiveEmptyBlocks = 0;
   while (!bfinal) {
-    if (++blocks > 65536) {
-      throw makeError("corrupt_deflate", "excessive deflate block count");
+    if (++blocks > MAX_DEFLATE_BLOCKS_PER_ENTRY) {
+      throw makeError("zip_bomb", `excessive deflate block count (>${MAX_DEFLATE_BLOCKS_PER_ENTRY})`);
     }
+    const blockStartOut = outLen;
     bfinal = readBits(1);
     const btype = readBits(2);
+    budget.work += btype === 2 ? 16 : 1;
+    if (budget.work > budget.maxWork) {
+      throw makeError("zip_bomb", `archive deflate work budget exceeded (${budget.maxWork})`);
+    }
     if (btype === 0) {
       alignByte();
       if (bitLen > 0) {
@@ -508,6 +523,13 @@ function inflateRawBounded(src, maxOutBytes, maxRatio = MAX_COMPRESSION_RATIO) {
       }
     } else {
       throw makeError("corrupt_deflate", "reserved deflate block type");
+    }
+    if (outLen === blockStartOut) {
+      if (++consecutiveEmptyBlocks > MAX_CONSECUTIVE_EMPTY_DEFLATE_BLOCKS) {
+        throw makeError("zip_bomb", "excessive consecutive empty deflate blocks");
+      }
+    } else {
+      consecutiveEmptyBlocks = 0;
     }
   }
 
@@ -632,6 +654,7 @@ export function parsePyxapp(inputBytes) {
   const files = new Map();
   const seenLower = new Set();
   const ranges = [];
+  const inflateBudget = { work: 0, maxWork: MAX_DEFLATE_ARCHIVE_WORK };
   let cursor = cdOffset;
   let totalUncompressed = 0;
 
@@ -758,7 +781,8 @@ export function parsePyxapp(inputBytes) {
           raw = inflateRawBounded(
             compData,
             Math.min(MAX_ENTRY_BYTES, MAX_TOTAL_UNCOMPRESSED - totalUncompressed),
-            MAX_COMPRESSION_RATIO
+            MAX_COMPRESSION_RATIO,
+            inflateBudget
           );
         } catch (err) {
           return { ok: false, code: err.code || "corrupt_deflate", reason: err.message };
@@ -851,7 +875,7 @@ const PY_KEYWORDS = new Set([
   "and", "or", "not", "True", "False", "None",
 ]);
 
-function lexPython(source) {
+function lexPython(source, budget = null) {
   const tokens = [];
   const indentStack = [0];
   let parenDepth = 0;
@@ -860,8 +884,23 @@ function lexPython(source) {
   const n = source.length;
   let atLineStart = true;
 
+  function pushToken(tok) {
+    tokens.push(tok);
+    if (budget) {
+      if (++budget.tokens > MAX_TOKENS) {
+        throw makeError("token_limit", "source exceeds maximum token limit");
+      }
+    } else if (tokens.length > MAX_TOKENS) {
+      throw makeError("token_limit", "source exceeds maximum token limit");
+    }
+  }
+
+  if (budget && budget.tokens > MAX_TOKENS) {
+    throw makeError("token_limit", "source exceeds maximum token limit");
+  }
+
   while (i < n) {
-    if (tokens.length > MAX_TOKENS) {
+    if (budget ? budget.tokens > MAX_TOKENS : tokens.length > MAX_TOKENS) {
       throw makeError("token_limit", "source exceeds maximum token limit");
     }
     if (atLineStart && parenDepth === 0) {
@@ -896,11 +935,11 @@ function lexPython(source) {
       const top = indentStack[indentStack.length - 1];
       if (col > top) {
         indentStack.push(col);
-        tokens.push({ type: "INDENT", value: col, line });
+        pushToken({ type: "INDENT", value: col, line });
       } else {
         while (col < indentStack[indentStack.length - 1]) {
           indentStack.pop();
-          tokens.push({ type: "DEDENT", value: col, line });
+          pushToken({ type: "DEDENT", value: col, line });
         }
         if (col !== indentStack[indentStack.length - 1]) {
           throw makeError("syntax_error", `inconsistent indentation at line ${line}`);
@@ -936,7 +975,7 @@ function lexPython(source) {
       line++;
       if (parenDepth === 0) {
         if (tokens.length > 0 && tokens[tokens.length - 1].type !== "NEWLINE") {
-          tokens.push({ type: "NEWLINE", value: "\n", line });
+          pushToken({ type: "NEWLINE", value: "\n", line });
         }
         atLineStart = true;
       }
@@ -948,37 +987,50 @@ function lexPython(source) {
       const startLine = line;
       i++;
       const quote = source[i];
-      const triple = source.slice(i, i + 3) === quote.repeat(3);
+      const triple = source[i + 1] === quote && source[i + 2] === quote;
       i += triple ? 3 : 1;
       let val = "";
+      let chunkStart = i;
       let closed = false;
       while (i < n) {
-        if (triple && source.slice(i, i + 3) === quote.repeat(3)) {
+        if (triple && source[i] === quote && source[i + 1] === quote && source[i + 2] === quote) {
+          val += source.slice(chunkStart, i);
+          if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
           i += 3;
           closed = true;
           break;
         }
         if (!triple && source[i] === quote) {
+          val += source.slice(chunkStart, i);
+          if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
           i++;
           closed = true;
           break;
         }
         if (source[i] === "\\") {
+          val += source.slice(chunkStart, i);
           i++;
-          if (i >= n) break;
+          if (i >= n) {
+            chunkStart = i;
+            break;
+          }
           const esc = source[i++];
           if (esc === "n") val += "\n";
           else if (esc === "t") val += "\t";
           else if (esc === "r") val += "\r";
           else val += esc;
+          if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
+          chunkStart = i;
         } else {
           if (source[i] === "\n") line++;
-          val += source[i++];
+          i++;
+          if (val.length + (i - chunkStart) > MAX_STRING_LEN) {
+            throw makeError("memory_limit", "string literal too long");
+          }
         }
-        if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
       }
       if (!closed) throw makeError("syntax_error", `unterminated f-string at line ${startLine}`);
-      tokens.push({ type: "FSTRING", value: val, line: startLine });
+      pushToken({ type: "FSTRING", value: val, line: startLine });
       continue;
     }
 
@@ -986,37 +1038,50 @@ function lexPython(source) {
     if (ch === '"' || ch === "'") {
       const startLine = line;
       const quote = ch;
-      const triple = source.slice(i, i + 3) === quote.repeat(3);
+      const triple = source[i + 1] === quote && source[i + 2] === quote;
       i += triple ? 3 : 1;
       let val = "";
+      let chunkStart = i;
       let closed = false;
       while (i < n) {
-        if (triple && source.slice(i, i + 3) === quote.repeat(3)) {
+        if (triple && source[i] === quote && source[i + 1] === quote && source[i + 2] === quote) {
+          val += source.slice(chunkStart, i);
+          if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
           i += 3;
           closed = true;
           break;
         }
         if (!triple && source[i] === quote) {
+          val += source.slice(chunkStart, i);
+          if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
           i++;
           closed = true;
           break;
         }
         if (source[i] === "\\") {
+          val += source.slice(chunkStart, i);
           i++;
-          if (i >= n) break;
+          if (i >= n) {
+            chunkStart = i;
+            break;
+          }
           const esc = source[i++];
           if (esc === "n") val += "\n";
           else if (esc === "t") val += "\t";
           else if (esc === "r") val += "\r";
           else val += esc;
+          if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
+          chunkStart = i;
         } else {
           if (source[i] === "\n") line++;
-          val += source[i++];
+          i++;
+          if (val.length + (i - chunkStart) > MAX_STRING_LEN) {
+            throw makeError("memory_limit", "string literal too long");
+          }
         }
-        if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
       }
       if (!closed) throw makeError("syntax_error", `unterminated string at line ${startLine}`);
-      tokens.push({ type: "STRING", value: val, line: startLine });
+      pushToken({ type: "STRING", value: val, line: startLine });
       continue;
     }
 
@@ -1035,7 +1100,7 @@ function lexPython(source) {
         if (!Number.isFinite(hexVal)) {
           throw makeError("syntax_error", `hex literal overflow at line ${line}`);
         }
-        tokens.push({ type: "NUMBER", value: hexVal, line });
+        pushToken({ type: "NUMBER", value: hexVal, line });
       } else {
         while (i < n && /[0-9_]/.test(source[i])) i++;
         if (source[i] === "." && source[i + 1] !== ".") {
@@ -1050,7 +1115,7 @@ function lexPython(source) {
         const raw = source.slice(start, i).replace(/_/g, "");
         const num = Number(raw);
         if (!Number.isFinite(num)) throw makeError("syntax_error", `invalid number '${raw}' at line ${line}`);
-        tokens.push({ type: "NUMBER", value: num, line });
+        pushToken({ type: "NUMBER", value: num, line });
       }
       continue;
     }
@@ -1060,14 +1125,14 @@ function lexPython(source) {
       const start = i;
       while (i < n && /[a-zA-Z0-9_]/.test(source[i])) i++;
       const word = source.slice(start, i);
-      tokens.push({ type: PY_KEYWORDS.has(word) ? "KW" : "ID", value: word, line });
+      pushToken({ type: PY_KEYWORDS.has(word) ? "KW" : "ID", value: word, line });
       continue;
     }
 
     // 3-char operators
     const three = source.slice(i, i + 3);
     if (three === "//=" || three === "**=" || three === "<<=" || three === ">>=") {
-      tokens.push({ type: "OP", value: three, line });
+      pushToken({ type: "OP", value: three, line });
       i += 3;
       continue;
     }
@@ -1079,7 +1144,7 @@ function lexPython(source) {
       two === "*=" || two === "/=" || two === "%=" || two === "<<" ||
       two === ">>" || two === "->"
     ) {
-      tokens.push({ type: "OP", value: two, line });
+      pushToken({ type: "OP", value: two, line });
       i += 2;
       continue;
     }
@@ -1088,17 +1153,17 @@ function lexPython(source) {
     if ("()[]{}".includes(ch)) {
       if ("([{".includes(ch)) parenDepth++;
       else parenDepth = Math.max(0, parenDepth - 1);
-      tokens.push({ type: "PUNCT", value: ch, line });
+      pushToken({ type: "PUNCT", value: ch, line });
       i++;
       continue;
     }
     if (",:.;".includes(ch)) {
-      tokens.push({ type: "PUNCT", value: ch, line });
+      pushToken({ type: "PUNCT", value: ch, line });
       i++;
       continue;
     }
     if ("+-*/%<>=&|^~".includes(ch)) {
-      tokens.push({ type: "OP", value: ch, line });
+      pushToken({ type: "OP", value: ch, line });
       i++;
       continue;
     }
@@ -1106,21 +1171,21 @@ function lexPython(source) {
   }
 
   if (tokens.length > 0 && tokens[tokens.length - 1].type !== "NEWLINE") {
-    tokens.push({ type: "NEWLINE", value: "\n", line });
+    pushToken({ type: "NEWLINE", value: "\n", line });
   }
   while (indentStack.length > 1) {
     indentStack.pop();
-    tokens.push({ type: "DEDENT", value: 0, line });
+    pushToken({ type: "DEDENT", value: 0, line });
   }
-  tokens.push({ type: "EOF", value: "", line });
+  pushToken({ type: "EOF", value: "", line });
   return tokens;
 }
 
 // ---------- Python-subset Recursive-Descent Parser ----------
 
-function parsePython(source, baseDepth = 0) {
+function parsePython(source, baseDepth = 0, budget = { tokens: 0, fstringInterps: 0 }) {
   if (baseDepth > MAX_AST_DEPTH) throw makeError("ast_depth", "nesting too deep");
-  const tokens = lexPython(source);
+  const tokens = lexPython(source, budget);
   let pos = 0;
 
   const peek = (off = 0) => tokens[pos + off] || tokens[tokens.length - 1];
@@ -1594,12 +1659,15 @@ function parsePython(source, baseDepth = 0) {
     const parts = [];
     let i = 0;
     let buf = "";
+    let litStart = 0;
     while (i < raw.length) {
       const ch = raw[i];
       if (ch === "{") {
+        if (i > litStart) buf += raw.slice(litStart, i);
         if (raw[i + 1] === "{") {
           buf += "{";
           i += 2;
+          litStart = i;
           continue;
         }
         if (buf) {
@@ -1608,34 +1676,43 @@ function parsePython(source, baseDepth = 0) {
         }
         i++;
         let depth = 1;
-        let exprSrc = "";
+        const exprStart = i;
+        let exprEnd = i;
         while (i < raw.length && depth > 0) {
           if (raw[i] === "{") depth++;
           else if (raw[i] === "}") {
             depth--;
             if (depth === 0) {
+              exprEnd = i;
               i++;
               break;
             }
           }
-          exprSrc += raw[i++];
+          i++;
         }
-        if (depth !== 0 || !exprSrc.trim()) {
+        const exprSrc = raw.slice(exprStart, exprEnd).trim();
+        if (depth !== 0 || !exprSrc) {
           throw makeError("syntax_error", `invalid f-string interpolation at line ${line}`);
         }
-        const subProg = parsePython(exprSrc.trim(), outerDepth + 1);
+        if (++budget.fstringInterps > MAX_FSTRING_INTERPS) {
+          throw makeError("token_limit", `source exceeds maximum f-string interpolation limit (${MAX_FSTRING_INTERPS})`);
+        }
+        const subProg = parsePython(exprSrc, outerDepth + 1, budget);
         if (subProg.body.length !== 1 || subProg.body[0].type !== "ExprStmt") {
           throw makeError("syntax_error", `invalid f-string expression at line ${line}`);
         }
         parts.push(subProg.body[0].expr);
+        litStart = i;
       } else if (ch === "}" && raw[i + 1] === "}") {
+        if (i > litStart) buf += raw.slice(litStart, i);
         buf += "}";
         i += 2;
+        litStart = i;
       } else {
-        buf += ch;
         i++;
       }
     }
+    if (i > litStart) buf += raw.slice(litStart, i);
     if (buf) parts.push({ type: "Literal", value: buf, line });
     return { type: "FString", parts, line };
   }
@@ -1960,9 +2037,11 @@ function createPyxelVm(parsed, maxFuel) {
   const globals = new Map();
   const funcsByName = new Map();
   const classesByName = new Map();
+  const astDefMap = new Map();
+  const astClassMap = new Map();
 
   function spendFuel(n = 1) {
-    if (fuelUsed + n > fuelBudget) {
+    if (!Number.isFinite(n) || n < 0 || fuelUsed + n > fuelBudget) {
       throw makeError("fuel_exhausted", `exceeded fuel budget (${fuelBudget})`);
     }
     fuelUsed += n;
@@ -2031,6 +2110,12 @@ function createPyxelVm(parsed, maxFuel) {
     if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
   }
 
+  function meterKey(k) {
+    if (typeof k === "string" && k.length > 32) {
+      spendFuel(Math.ceil(k.length / 64));
+    }
+  }
+
   function clampCol(col) {
     const n = toNum(col);
     return Number.isFinite(n) ? (((Math.trunc(n) % 16) + 16) % 16) : 0;
@@ -2063,6 +2148,7 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawLineColor(x1, y1, x2, y2, c) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
     let ax = Math.trunc(x1);
     let ay = Math.trunc(y1);
     const bx = Math.trunc(x2);
@@ -2070,6 +2156,7 @@ function createPyxelVm(parsed, maxFuel) {
     spendFuel(Math.max(1, Math.ceil(Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1) / 4)));
     const dx = Math.abs(bx - ax);
     const dy = -Math.abs(by - ay);
+    if (!Number.isFinite(dx + dy)) return;
     const sx = ax < bx ? 1 : -1;
     const sy = ay < by ? 1 : -1;
     let err = dx + dy;
@@ -2260,6 +2347,7 @@ function createPyxelVm(parsed, maxFuel) {
       if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || w > MAX_DIM || h < 1 || h > MAX_DIM) {
         throw makeError("invalid_screen_size", `pyxel.init(${w}, ${h}) outside 1..${MAX_DIM}`);
       }
+      spendFuel(Math.max(1, Math.ceil((w * h) / 64)));
       screenW = w;
       screenH = h;
       fb = new Uint8Array(screenW * screenH);
@@ -2385,15 +2473,55 @@ function createPyxelVm(parsed, maxFuel) {
     ["int", (a) => {
       if (a.length === 0) return 0;
       let v;
-      if (typeof a[0] === "string") {
+      if (a.length >= 2 && a[1] !== undefined) {
+        if (typeof a[0] !== "string") {
+          throw makeError("type_error", "int() can't convert non-string with explicit base");
+        }
+        if (a[1] === null || typeof a[1] === "object") {
+          throw makeError("type_error", "int() base must be an integer");
+        }
         if (a[0].length > 16) spendFuel(Math.ceil(a[0].length / 4));
-        const radix = a[1] ? toNum(a[1]) : 10;
-        v = parseInt(a[0], radix);
+        const rawRadix = toNum(a[1]);
+        if (!Number.isInteger(rawRadix) || (rawRadix !== 0 && (rawRadix < 2 || rawRadix > 36))) {
+          throw makeError("value_error", "int() base must be >= 2 and <= 36, or 0");
+        }
+        let s = a[0].trim();
+        let sign = 1;
+        if (s.startsWith("+")) s = s.slice(1);
+        else if (s.startsWith("-")) { sign = -1; s = s.slice(1); }
+        let radix = rawRadix;
+        if (radix === 0) {
+          if (s.startsWith("0x") || s.startsWith("0X")) { radix = 16; s = s.slice(2); }
+          else if (s.startsWith("0b") || s.startsWith("0B")) { radix = 2; s = s.slice(2); }
+          else if (s.startsWith("0o") || s.startsWith("0O")) { radix = 8; s = s.slice(2); }
+          else radix = 10;
+        } else if (radix === 16 && (s.startsWith("0x") || s.startsWith("0X"))) {
+          s = s.slice(2);
+        } else if (radix === 2 && (s.startsWith("0b") || s.startsWith("0B"))) {
+          s = s.slice(2);
+        } else if (radix === 8 && (s.startsWith("0o") || s.startsWith("0O"))) {
+          s = s.slice(2);
+        }
+        if (!s.length) throw makeError("value_error", "invalid int conversion");
+        for (let i = 0; i < s.length; i++) {
+          const ch = s.charCodeAt(i);
+          let digit = -1;
+          if (ch >= 48 && ch <= 57) digit = ch - 48;
+          else if (ch >= 65 && ch <= 90) digit = ch - 55;
+          else if (ch >= 97 && ch <= 122) digit = ch - 87;
+          if (digit < 0 || digit >= radix) {
+            throw makeError("value_error", "invalid int conversion");
+          }
+        }
+        v = parseInt(s, radix) * sign;
+      } else if (typeof a[0] === "string") {
+        if (a[0].length > 16) spendFuel(Math.ceil(a[0].length / 4));
+        v = parseInt(a[0], 10);
       } else {
         v = Math.trunc(toNum(a[0]));
       }
       if (!Number.isFinite(v)) throw makeError("value_error", "invalid int conversion");
-      return v;
+      return v === 0 ? 0 : v;
     }],
     ["float", (a) => {
       if (a.length === 0) return 0;
@@ -2475,21 +2603,27 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function envGet(env, name) {
+    meterKey(name);
     if (env.globals.has(name)) {
-      if (globals.has(name)) return globals.get(name);
+      const gv = globals.get(name);
+      if (gv !== undefined) return gv;
       throw makeError("name_error", `name '${name}' is not defined`);
     }
     let cur = env;
     while (cur) {
-      if (cur.vars.has(name)) return cur.vars.get(name);
+      const lv = cur.vars.get(name);
+      if (lv !== undefined) return lv;
       cur = cur.parent;
     }
-    if (globals.has(name)) return globals.get(name);
-    if (builtins.has(name)) return { kind: "native", fn: builtins.get(name) };
+    const gv = globals.get(name);
+    if (gv !== undefined) return gv;
+    const bv = builtins.get(name);
+    if (bv !== undefined) return { kind: "native", fn: bv };
     throw makeError("name_error", `name '${name}' is not defined`);
   }
 
   function envSet(env, name, val) {
+    meterKey(name);
     if (env.parent === null || env.globals.has(name)) {
       globals.set(name, val);
     } else {
@@ -2514,6 +2648,7 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function assignTarget(env, target, val) {
+    spendFuel(1);
     if (target.type === "Ident") {
       envSet(env, target.name, val);
     } else if (target.type === "Tuple") {
@@ -2526,6 +2661,7 @@ function createPyxelVm(parsed, maxFuel) {
     } else if (target.type === "Member") {
       const obj = evalExpr(env, target.object);
       if (obj && obj.kind === "instance") {
+        meterKey(target.attr);
         if (!obj.fields.has(target.attr)) {
           if (obj.fields.size >= MAX_CONTAINER_LEN) throw makeError("alloc_limit", "instance fields exceed cap");
           chargeAlloc(1);
@@ -2541,6 +2677,7 @@ function createPyxelVm(parsed, maxFuel) {
         const i = resolveSeqIndex(idx, obj.items.length);
         obj.items[i] = val;
       } else if (obj && obj.kind === "dict") {
+        meterKey(idx);
         if (!obj.map.has(idx)) {
           if (obj.map.size >= MAX_CONTAINER_LEN) {
             throw makeError("memory_limit", "dict exceeds container cap");
@@ -2620,10 +2757,13 @@ function createPyxelVm(parsed, maxFuel) {
       }
     }
     if (obj && obj.kind === "instance") {
-      if (obj.fields.has(attr)) return obj.fields.get(attr);
+      meterKey(attr);
+      const fVal = obj.fields.get(attr);
+      if (fVal !== undefined) return fVal;
       const cls = classesByName.get(obj.clsName);
-      if (cls && cls.methods.has(attr)) {
-        return { kind: "bound", fn: cls.methods.get(attr), self: obj };
+      if (cls) {
+        const mFn = cls.methods.get(attr);
+        if (mFn !== undefined) return { kind: "bound", fn: mFn, self: obj };
       }
       throw makeError("attribute_error", `instance '${obj.clsName}' has no attribute '${attr}'`);
     }
@@ -2644,7 +2784,12 @@ function createPyxelVm(parsed, maxFuel) {
       if (attr === "clear") return { kind: "native", fn: () => { obj.items.length = 0; return null; } };
     }
     if (obj && obj.kind === "dict") {
-      if (attr === "get") return { kind: "native", fn: (a) => obj.map.has(a[0]) ? obj.map.get(a[0]) : (a.length > 1 ? a[1] : null) };
+      if (attr === "get") return { kind: "native", fn: (a) => {
+        const k = a[0];
+        meterKey(k);
+        const v = obj.map.get(k);
+        return v !== undefined ? v : (a.length > 1 ? a[1] : null);
+      } };
       if (attr === "keys") return { kind: "native", fn: () => {
         const n = obj.map.size;
         spendFuel(Math.max(1, Math.ceil(n / 8)));
@@ -2668,13 +2813,13 @@ function createPyxelVm(parsed, maxFuel) {
     }
     if (typeof obj === "string") {
       if (attr === "upper") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 16)));
+        spendFuel(Math.max(1, Math.ceil(obj.length / 4)));
         const out = obj.toUpperCase();
         if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
         return out;
       } };
       if (attr === "lower") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 16)));
+        spendFuel(Math.max(1, Math.ceil(obj.length / 4)));
         const out = obj.toLowerCase();
         if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
         return out;
@@ -2709,6 +2854,8 @@ function createPyxelVm(parsed, maxFuel) {
         throw makeError("stack_overflow", `call depth exceeded (${MAX_CALL_DEPTH})`);
       }
       try {
+        if (kwargs.length > 0) spendFuel(kwargs.length);
+        if (callee.params.length > 0) spendFuel(callee.params.length);
         const fnEnv = makeEnv(null);
         const kwMap = new Map();
         for (const kw of kwargs) kwMap.set(kw.name, kw.value);
@@ -2759,7 +2906,9 @@ function createPyxelVm(parsed, maxFuel) {
         chargeAlloc(node.entries.length);
         const map = new Map();
         for (const e of node.entries) {
-          map.set(evalExpr(env, e.key), evalExpr(env, e.value));
+          const k = evalExpr(env, e.key);
+          meterKey(k);
+          map.set(k, evalExpr(env, e.value));
         }
         return { kind: "dict", map };
       }
@@ -2820,6 +2969,7 @@ function createPyxelVm(parsed, maxFuel) {
                 }
               }
             } else if (nxt && nxt.kind === "dict") {
+              meterKey(cur);
               found = nxt.map.has(cur);
             }
             ok = op === "in" ? found : !found;
@@ -2845,8 +2995,10 @@ function createPyxelVm(parsed, maxFuel) {
           return obj.items[i];
         }
         if (obj && obj.kind === "dict") {
-          if (!obj.map.has(idx)) throw makeError("key_error", `key '${pyStr(idx, null, 0, spendFuel)}' not found`);
-          return obj.map.get(idx);
+          meterKey(idx);
+          const v = obj.map.get(idx);
+          if (v === undefined) throw makeError("key_error", `key '${pyStr(idx, null, 0, spendFuel)}' not found`);
+          return v;
         }
         throw makeError("type_error", "object is not subscriptable");
       }
@@ -2936,15 +3088,18 @@ function createPyxelVm(parsed, maxFuel) {
         case "Continue": return CONTINUE_SIG;
         case "Return": return { sig: "return", value: stmt.value ? evalExpr(env, stmt.value) : null };
         case "Global":
+          if (stmt.names.length > 0) spendFuel(stmt.names.length);
           for (const g of stmt.names) env.globals.add(g);
           break;
         case "Import":
+          if (stmt.entries.length > 0) spendFuel(stmt.entries.length);
           for (const e of stmt.entries) {
             const mod = e.mod === "pyxel" ? pyxelModule : mathModule;
             envSet(env, e.alias || e.mod, mod);
           }
           break;
         case "ImportFrom":
+          if (stmt.names.length > 0) spendFuel(stmt.names.length * 2);
           for (const n of stmt.names) {
             if (n.name === "*") continue;
             const val = stmt.mod === "pyxel" ? getPyxelMember(n.name) : mathMembers.get(n.name);
@@ -2953,22 +3108,13 @@ function createPyxelVm(parsed, maxFuel) {
           }
           break;
         case "Def": {
-          const fn = { kind: "func", name: stmt.name, params: stmt.params, body: stmt.body };
-          funcsByName.set(stmt.name, fn);
+          const fn = astDefMap.get(stmt);
           envSet(env, stmt.name, fn);
           break;
         }
         case "Class": {
-          const methods = new Map();
-          for (const s of stmt.body) {
-            if (s.type === "Def") {
-              const fn = { kind: "func", name: `${stmt.name}.${s.name}`, params: s.params, body: s.body };
-              methods.set(s.name, fn);
-              funcsByName.set(fn.name, fn);
-            }
-          }
-          const cls = { kind: "class", name: stmt.name, methods };
-          classesByName.set(stmt.name, cls);
+          if (stmt.body.length > 0) spendFuel(stmt.body.length);
+          const cls = astClassMap.get(stmt);
           envSet(env, stmt.name, cls);
           break;
         }
@@ -3025,6 +3171,7 @@ function createPyxelVm(parsed, maxFuel) {
               if (!item || (item.kind !== "tuple" && item.kind !== "list") || item.items.length !== stmt.targets.length) {
                 throw makeError("value_error", "for unpack mismatch");
               }
+              spendFuel(stmt.targets.length);
               for (let k = 0; k < stmt.targets.length; k++) envSet(env, stmt.targets[k], item.items[k]);
             }
             const res = execBlock(env, stmt.body);
@@ -3040,9 +3187,75 @@ function createPyxelVm(parsed, maxFuel) {
     return null;
   }
 
-  // Run module top-level once.
+  // Parse, statically security-check, and pre-register all Def/Class AST nodes deterministically.
   const ast = parsePython(parsed.source);
   validateAstSecurity(ast);
+
+  function allocUniqueKey(map, baseName) {
+    if (!map.has(baseName)) return baseName;
+    let n = 2;
+    while (map.has(`${baseName}#${n}`)) n++;
+    return `${baseName}#${n}`;
+  }
+
+  function registerClassNode(node) {
+    if (astClassMap.has(node)) return;
+    const clsKey = allocUniqueKey(classesByName, node.name);
+    const methods = new Map();
+    for (const s of node.body) {
+      if (s.type === "Def") {
+        const fnName = `${clsKey}.${s.name}`;
+        const fn = Object.freeze({ kind: "func", name: fnName, params: s.params, body: s.body });
+        methods.set(s.name, fn);
+        funcsByName.set(fnName, fn);
+        astDefMap.set(s, fn);
+      }
+    }
+    const cls = Object.freeze({ kind: "class", name: clsKey, methods });
+    classesByName.set(clsKey, cls);
+    astClassMap.set(node, cls);
+  }
+
+  function registerDefNode(node) {
+    if (astDefMap.has(node)) return;
+    const fnKey = allocUniqueKey(funcsByName, node.name);
+    const fn = Object.freeze({ kind: "func", name: fnKey, params: node.params, body: node.body });
+    funcsByName.set(fnKey, fn);
+    astDefMap.set(node, fn);
+  }
+
+  // Pass 1: register top-level Def/Class nodes first so canonical bare names remain stable.
+  for (const stmt of ast.body) {
+    if (stmt.type === "Def") registerDefNode(stmt);
+    else if (stmt.type === "Class") registerClassNode(stmt);
+  }
+  // Pass 2: walk entire AST deterministically so runtime-created nested Def/Class restore cleanly.
+  function registerNestedDefs(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) registerNestedDefs(item);
+      return;
+    }
+    if (node.type === "Class") {
+      registerClassNode(node);
+      for (const s of node.body) {
+        if (s.type === "Def") registerNestedDefs(s.body);
+        else registerNestedDefs(s);
+      }
+      return;
+    }
+    if (node.type === "Def") {
+      registerDefNode(node);
+    }
+    for (const key of Object.keys(node)) {
+      if (key === "type" || key === "line" || key === "params") continue;
+      const val = node[key];
+      if (val && typeof val === "object") registerNestedDefs(val);
+    }
+  }
+  registerNestedDefs(ast);
+
+  // Run module top-level once.
   const topEnv = makeEnv(null);
   fuelUsed = 0;
   totalAlloc = 0;
@@ -3144,9 +3357,67 @@ function createPyxelVm(parsed, maxFuel) {
         !Array.isArray(s.globals) || s.globals.length > MAX_CONTAINER_LEN) {
       return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
     }
-    if ((s.keysDown !== undefined && (!Array.isArray(s.keysDown) || s.keysDown.length > 256)) ||
-        (s.prevKeysDown !== undefined && (!Array.isArray(s.prevKeysDown) || s.prevKeysDown.length > 256))) {
-      return { ok: false, code: "invalid_payload", reason: "invalid key state in save" };
+    const nextKeysDown = [];
+    if (s.keysDown !== undefined) {
+      if (!Array.isArray(s.keysDown) || s.keysDown.length > 256) {
+        return { ok: false, code: "invalid_payload", reason: "invalid keysDown in save" };
+      }
+      for (const k of s.keysDown) {
+        if (!Number.isInteger(k)) {
+          return { ok: false, code: "invalid_payload", reason: "invalid key code in save" };
+        }
+        nextKeysDown.push(k);
+      }
+    }
+    const nextPrevKeysDown = [];
+    if (s.prevKeysDown !== undefined) {
+      if (!Array.isArray(s.prevKeysDown) || s.prevKeysDown.length > 256) {
+        return { ok: false, code: "invalid_payload", reason: "invalid prevKeysDown in save" };
+      }
+      for (const k of s.prevKeysDown) {
+        if (!Number.isInteger(k)) {
+          return { ok: false, code: "invalid_payload", reason: "invalid prev key code in save" };
+        }
+        nextPrevKeysDown.push(k);
+      }
+    }
+    if (s.halted !== undefined && typeof s.halted !== "boolean") {
+      return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+    }
+    if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
+    }
+    const nextAudioEvents = [];
+    if (s.audioEvents !== undefined) {
+      if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
+        return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
+      }
+      for (const ev of s.audioEvents) {
+        if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+          return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
+        }
+        for (const k of Object.keys(ev)) {
+          if (k !== "kind" && k !== "channel" && k !== "sound" && k !== "frame" && k !== "muted") {
+            return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
+          }
+        }
+        if (
+          ev.kind !== "play" ||
+          !Number.isInteger(ev.channel) ||
+          !Number.isInteger(ev.sound) ||
+          !Number.isInteger(ev.frame) || ev.frame < 0 ||
+          (ev.muted !== undefined && typeof ev.muted !== "boolean")
+        ) {
+          return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
+        }
+        nextAudioEvents.push({
+          kind: "play",
+          channel: ev.channel,
+          sound: ev.sound,
+          frame: ev.frame,
+          muted: true,
+        });
+      }
     }
 
     // Count total element slots across ALL heap entries (including unreferenced) before DFS.
@@ -3227,7 +3498,7 @@ function createPyxelVm(parsed, maxFuel) {
             }
           } else if (node.t === "inst") {
             for (const pair of node.fields) {
-              if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+              if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
                 return { ok: false, code: "invalid_payload", reason: "bad instance field in save" };
               }
               if (!extractChildRef(pair[1], edges)) {
@@ -3376,7 +3647,7 @@ function createPyxelVm(parsed, maxFuel) {
           }
         } else if (node.t === "inst") {
           for (const pair of node.fields) {
-            if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+            if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
               throw makeError("invalid_payload", "bad instance field in save");
             }
             shell.fields.set(pair[0], decLeafOrRef(pair[1]));
@@ -3384,7 +3655,7 @@ function createPyxelVm(parsed, maxFuel) {
         }
       }
       for (const pair of s.globals) {
-        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
           throw makeError("invalid_payload", "bad global entry");
         }
         nextGlobals.set(pair[0], decLeafOrRef(pair[1]));
@@ -3408,18 +3679,14 @@ function createPyxelVm(parsed, maxFuel) {
     globals.clear();
     for (const [k, v] of nextGlobals.entries()) globals.set(k, v);
     keysDown.clear();
-    for (const k of (Array.isArray(s.keysDown) ? s.keysDown : [])) if (Number.isInteger(k)) keysDown.add(k);
+    for (const k of nextKeysDown) keysDown.add(k);
     prevKeysDown.clear();
-    for (const k of (Array.isArray(s.prevKeysDown) ? s.prevKeysDown : [])) if (Number.isInteger(k)) prevKeysDown.add(k);
+    for (const k of nextPrevKeysDown) prevKeysDown.add(k);
     frameCount = s.frameCount;
-    halted = Boolean(s.halted);
-    rngState = Number.isInteger(s.rngState) ? (s.rngState >>> 0) : 0x9e3779b9;
+    halted = s.halted ?? false;
+    rngState = s.rngState !== undefined ? (s.rngState >>> 0) : 0x9e3779b9;
     audioEvents.length = 0;
-    if (Array.isArray(s.audioEvents)) {
-      for (const ev of s.audioEvents.slice(0, MAX_AUDIO_EVENTS)) {
-        if (ev && typeof ev === "object") audioEvents.push({ ...ev, muted: true });
-      }
-    }
+    for (const ev of nextAudioEvents) audioEvents.push(ev);
     updateFn = nextUpdate;
     drawFn = nextDraw;
     totalAlloc = nextLiveAlloc;

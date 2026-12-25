@@ -679,6 +679,73 @@ test("LowRes NX R4 semantics: hoisted LINE/TEXT/BOX color coercion and string/mi
   assert.deepEqual(pixelRgba(frame, 0, 30), [0x00, 0xe4, 0x36, 255]); // all BASIC assertions true
 });
 
+test("LowRes NX R5 hardening [R4-REG-1 & R4-MED-2]: extreme float64 draw coords keep fuelUsed finite and restoreState enforces key length caps & strict allowlisted audioEvents (oracle: fail-closed spendFuel & restore schema)", () => {
+  const enc = new TextEncoder();
 
+  // Extreme float64 coordinates cannot poison fuelUsed to NaN or bypass infinite loop metering.
+  const extremeProg = enc.encode([
+    "A = 10 ^ 308",
+    "LINE -A, -A, A, A, 7",
+    "BOX A, 0, A, 10, 7",
+    "BOXF A, 0, A, 10, 7",
+    "WHILE 1",
+    "WEND",
+    "",
+  ].join("\n"));
+  const aExt = createLowresNxAdapter();
+  assert.equal(aExt.load(extremeProg).ok, true);
+  const t0 = performance.now();
+  const res = aExt.runFrame();
+  const elapsed = performance.now() - t0;
+  const fuelUsed = aExt.getDiagnostics().fuelUsed;
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "fuel_exhausted");
+  assert.equal(Number.isFinite(fuelUsed), true);
+  assert.ok(fuelUsed <= LOWRES_NX_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame);
+  assert.ok(elapsed < 150, `extreme draw + loop took ${elapsed.toFixed(1)}ms`);
 
+  // restoreState rejects oversized var/array/forStack keys, invalid scalar fields, and unallowlisted audioEvents.
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  a.keyDown("z");
+  assert.equal(a.runFrame().ok, true);
+  const baseSnap = a.snapshot().envelope;
+  assert.equal(a.getAudioEvents().length, 1);
 
+  const bigVarKey = JSON.parse(JSON.stringify(baseSnap));
+  bigVarKey.payload.vmState.vars.push(["K".repeat(100000), 1]);
+  assert.equal(a.restore(bigVarKey).code, "invalid_payload");
+
+  const emptyVarKey = JSON.parse(JSON.stringify(baseSnap));
+  emptyVarKey.payload.vmState.vars.push(["", 1]);
+  assert.equal(a.restore(emptyVarKey).code, "invalid_payload");
+
+  const bigArrKey = JSON.parse(JSON.stringify(baseSnap));
+  bigArrKey.payload.vmState.arrays.push(["A".repeat(100000), { dims: [1], isStr: false, data: [0] }]);
+  assert.equal(a.restore(bigArrKey).code, "invalid_payload");
+
+  const bigForKey = JSON.parse(JSON.stringify(baseSnap));
+  bigForKey.payload.vmState.forStack = [{ varName: "I".repeat(100000), stop: 5, step: 1, startIdx: 0, endIdx: 1 }];
+  assert.equal(a.restore(bigForKey).code, "invalid_payload");
+
+  const injectedAudio1 = JSON.parse(JSON.stringify(baseSnap));
+  injectedAudio1.payload.vmState.audioEvents = [{ evil: "injected" }];
+  assert.equal(a.restore(injectedAudio1).code, "invalid_payload");
+
+  const injectedAudio2 = JSON.parse(JSON.stringify(baseSnap));
+  injectedAudio2.payload.vmState.audioEvents = [{ kind: "play", voice: 0, pitch: 1, frame: 0, muted: true, evil: "injected" }];
+  assert.equal(a.restore(injectedAudio2).code, "invalid_payload");
+
+  const badInk = JSON.parse(JSON.stringify(baseSnap));
+  badInk.payload.vmState.ink = 99;
+  assert.equal(a.restore(badInk).code, "invalid_payload");
+
+  const badJoy = JSON.parse(JSON.stringify(baseSnap));
+  badJoy.payload.vmState.joyMask = "bad";
+  assert.equal(a.restore(badJoy).code, "invalid_payload");
+
+  // Clean restore preserves valid PLAY audioEvent with exact allowlisted keys only.
+  assert.equal(a.restore(baseSnap).ok, true);
+  assert.equal(a.getAudioEvents().length, 1);
+  assert.deepEqual(Object.keys(a.getAudioEvents()[0]).sort(), ["frame", "kind", "muted", "pitch", "voice"]);
+});

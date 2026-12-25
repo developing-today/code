@@ -1152,4 +1152,453 @@ test("Pyxel R4 semantics: mixed-type ordering throws type_error, bool/int/str or
   assert.equal(aUp.runFrame().code, "memory_limit");
 });
 
+test("Pyxel R5 regression [R4-REG-1]: drawLineColor guards float64 overflow Infinity coords so spendFuel never poisons fuelUsed to NaN (oracle: finite fuelUsed & fuel_exhausted)", () => {
+  const wrapPy = (body) => makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: `import pyxel\npyxel.init(16, 16)\ndef u():\n${body}\ndef d():\n    pass\npyxel.run(u, d)\n`,
+      method: 0,
+    },
+  ]);
 
+  // Single-call overflow corners must keep fuelUsed strictly finite.
+  for (const call of [
+    "    pyxel.rectb(1e308, 0, 1e308, 10, 7)",
+    "    pyxel.rectb(0, 1e308, 10, 1e308, 7)",
+    "    pyxel.rect(1e308, 0, 1e308, 10, 7)",
+    "    pyxel.line(-1e308, -1e308, 1e308, 1e308, 7)",
+  ]) {
+    const a = createPyxelAdapter();
+    assert.equal(a.load(wrapPy(call)).ok, true);
+    assert.equal(a.runFrame().ok, true);
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(Number.isFinite(fuelUsed), true, `${call} poisoned fuelUsed=${fuelUsed}`);
+    assert.ok(fuelUsed > 0 && fuelUsed <= PYXEL_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame);
+  }
+
+  // Overflow rectb followed by infinite loop must halt with fuel_exhausted (never hang).
+  for (const call of [
+    "    pyxel.rectb(1e308, 0, 1e308, 10, 7)\n    while True:\n        pass",
+    "    pyxel.rectb(0, 1e308, 10, 1e308, 7)\n    while True:\n        pass",
+  ]) {
+    const a = createPyxelAdapter();
+    assert.equal(a.load(wrapPy(call)).ok, true);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "fuel_exhausted");
+    assert.equal(Number.isFinite(fuelUsed), true);
+    assert.ok(fuelUsed <= PYXEL_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame);
+    assert.ok(elapsed < 150, `overflow rectb + loop took ${elapsed.toFixed(1)}ms`);
+  }
+});
+
+test("Pyxel R5 hardening [R4-CRIT-1]: parsePyxapp bounds archive-wide DEFLATE dynamic Huffman work and parseFStringParts enforces shared token/interp budgets (oracle: zip_bomb & token_limit)", () => {
+  const enc = new TextEncoder();
+  const makeRawCompZip = (entries) => {
+    const locals = [];
+    const centrals = [];
+    let off = 0;
+    for (const e of entries) {
+      const nameB = enc.encode(e.name);
+      const comp = e.comp;
+      const rawLen = e.rawLen ?? comp.length;
+      const crc = e.crc ?? crc32(comp);
+      const method = e.method ?? 0;
+      const lh = new Uint8Array(30 + nameB.length);
+      const lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(8, method, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, comp.length, true);
+      lv.setUint32(22, rawLen, true);
+      lv.setUint16(26, nameB.length, true);
+      lh.set(nameB, 30);
+      const ch = new Uint8Array(46 + nameB.length);
+      const cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 0x0314, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(10, method, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, comp.length, true);
+      cv.setUint32(24, rawLen, true);
+      cv.setUint16(28, nameB.length, true);
+      cv.setUint32(42, off, true);
+      ch.set(nameB, 46);
+      locals.push(lh, comp);
+      off += lh.length + comp.length;
+      centrals.push(ch);
+    }
+    const cdLen = centrals.reduce((s, c) => s + c.length, 0);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdLen, true);
+    ev.setUint32(16, off, true);
+    const all = [...locals, ...centrals, eocd];
+    const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
+    let p = 0;
+    for (const part of all) { out.set(part, p); p += part.length; }
+    return out;
+  };
+
+  // Build 61-bit valid empty RFC 1951 dynamic Huffman blocks (btype=2, 0 output bytes).
+  const makeEmptyDynDeflate = (numBlocks) => {
+    const out = [];
+    let bitBuf = 0;
+    let bitLen = 0;
+    const writeBits = (v, n) => {
+      bitBuf |= (v & ((1 << n) - 1)) << bitLen;
+      bitLen += n;
+      while (bitLen >= 8) { out.push(bitBuf & 0xff); bitBuf >>>= 8; bitLen -= 8; }
+    };
+    for (let b = 0; b < numBlocks; b++) {
+      writeBits(b === numBlocks - 1 ? 1 : 0, 1);
+      writeBits(2, 2); // dynamic Huffman
+      writeBits(0, 5); // hlit=257
+      writeBits(0, 5); // hdist=1
+      writeBits(1, 4); // hclen=5: CL_ORDER=[16,17,18,0,8]
+      writeBits(0, 3); writeBits(0, 3); writeBits(1, 3); writeBits(0, 3); writeBits(1, 3);
+      writeBits(1, 1); writeBits(127, 7); // 138 zeros
+      writeBits(1, 1); writeBits(107, 7); // 118 zeros
+      writeBits(0, 1); // lit[256] = 8
+      writeBits(0, 1); // dist[0] = 8
+      writeBits(0, 8); // EOB sym 256
+    }
+    if (bitLen > 0) out.push(bitBuf & 0xff);
+    return Uint8Array.from(out);
+  };
+
+  // Build alternating 1-byte + 20-empty dynamic Huffman blocks to exercise archive-wide work budget.
+  const makeAlternatingDynDeflate = (numBlocks, every) => {
+    const out = [];
+    let bitBuf = 0;
+    let bitLen = 0;
+    let rawBytes = 0;
+    const writeBits = (v, n) => {
+      bitBuf |= (v & ((1 << n) - 1)) << bitLen;
+      bitLen += n;
+      while (bitLen >= 8) { out.push(bitBuf & 0xff); bitBuf >>>= 8; bitLen -= 8; }
+    };
+    for (let b = 0; b < numBlocks; b++) {
+      const isFinal = b === numBlocks - 1 ? 1 : 0;
+      const emit = (b + 1) % every === 0;
+      writeBits(isFinal, 1);
+      writeBits(2, 2);
+      writeBits(0, 5);
+      writeBits(0, 5);
+      writeBits(14, 4); // hclen=18 (idx 2=sym 18, idx 17=sym 1)
+      for (let i = 0; i < 18; i++) writeBits(i === 2 || i === 17 ? 1 : 0, 3);
+      if (!emit) {
+        writeBits(1, 1); writeBits(127, 7);
+        writeBits(1, 1); writeBits(107, 7);
+        writeBits(0, 1); writeBits(0, 1);
+        writeBits(0, 1); // EOB
+      } else {
+        writeBits(1, 1); writeBits(54, 7); // 65 zeros
+        writeBits(0, 1); // lit[65]=1
+        writeBits(1, 1); writeBits(127, 7);
+        writeBits(1, 1); writeBits(41, 7); // 52 zeros
+        writeBits(0, 1); // lit[256]=1
+        writeBits(0, 1); // dist[0]=1
+        writeBits(0, 1); // literal 0x41
+        writeBits(1, 1); // EOB
+        rawBytes++;
+      }
+    }
+    if (bitLen > 0) out.push(bitBuf & 0xff);
+    return { comp: Uint8Array.from(out), rawLen: rawBytes, crc: crc32(new Uint8Array(rawBytes).fill(0x41)) };
+  };
+
+  const d65k = makeEmptyDynDeflate(65536);
+  const bomb1 = makeRawCompZip([
+    { name: ".pyxapp_startup_script", comp: enc.encode("main.py\n") },
+    { name: "main.py", comp: enc.encode("x = 1\n") },
+    { name: "a.bin", comp: d65k, rawLen: 0, crc: 0, method: 8 },
+  ]);
+  const bomb4 = makeRawCompZip([
+    { name: ".pyxapp_startup_script", comp: enc.encode("main.py\n") },
+    { name: "main.py", comp: enc.encode("x = 1\n") },
+    { name: "a.bin", comp: d65k, rawLen: 0, crc: 0, method: 8 },
+    { name: "b.bin", comp: d65k, rawLen: 0, crc: 0, method: 8 },
+    { name: "c.bin", comp: d65k, rawLen: 0, crc: 0, method: 8 },
+    { name: "d.bin", comp: d65k, rawLen: 0, crc: 0, method: 8 },
+  ]);
+  const alt = makeAlternatingDynDeflate(600, 20);
+  const bombArchiveWork = makeRawCompZip([
+    { name: ".pyxapp_startup_script", comp: enc.encode("main.py\n") },
+    { name: "main.py", comp: enc.encode("x = 1\n") },
+    { name: "e1.bin", comp: alt.comp, rawLen: alt.rawLen, crc: alt.crc, method: 8 },
+    { name: "e2.bin", comp: alt.comp, rawLen: alt.rawLen, crc: alt.crc, method: 8 },
+    { name: "e3.bin", comp: alt.comp, rawLen: alt.rawLen, crc: alt.crc, method: 8 },
+  ]);
+
+  for (const [label, z] of [["1x65k-empty-dyn", bomb1], ["4x65k-empty-dyn", bomb4], ["archive-work-dyn", bombArchiveWork]]) {
+    const t0 = performance.now();
+    const res = parsePyxapp(z);
+    const elapsed = performance.now() - t0;
+    assert.equal(res.ok, false, `${label} must be rejected`);
+    assert.equal(res.code, "zip_bomb", `${label} must fail with zip_bomb`);
+    assert.ok(elapsed < 100, `${label} took ${elapsed.toFixed(1)}ms, expected < 100ms`);
+  }
+
+  // Valid compressed multi-block script + beacon.pyxapp still decompress & execute cleanly.
+  const validLines = ["import pyxel", "pyxel.init(16, 16)"];
+  for (let i = 0; i < 400; i++) validLines.push(`v${i} = ${i} + ${(i * 7) % 13}`);
+  validLines.push('s = f"val={v10 + v20}"', "pyxel.save_data(0, v10 + v20)");
+  const validCompressed = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 8 },
+    { name: "main.py", data: validLines.join("\n") + "\n", method: 8 },
+  ]);
+  const aValid = createPyxelAdapter();
+  assert.equal(aValid.load(validCompressed).ok, true);
+  assert.equal(aValid.getStorage()[0], (10 + (70 % 13)) + (20 + (140 % 13)));
+  assert.equal(parsePyxapp(beaconBytes).ok, true);
+
+  // Unbounded f-string recursive parse bomb rejected cleanly via shared token/interp budget.
+  const fstrLines = [];
+  for (let i = 0; i < 31; i++) fstrLines.push(`s${i} = f"${"{1}".repeat(5400)}"`);
+  const fstrBomb = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: fstrLines.join("\n") + "\n", method: 0 },
+  ]);
+  const aFstr = createPyxelAdapter();
+  const t0 = performance.now();
+  const fRes = aFstr.validate(fstrBomb);
+  const fMs = performance.now() - t0;
+  assert.equal(fRes.ok, false);
+  assert.equal(fRes.code, "token_limit");
+  assert.ok(fMs < 150, `f-string bomb validate() took ${fMs.toFixed(1)}ms, expected < 150ms`);
+});
+
+test("Pyxel R5 hardening [R4-CRIT-2 & R4-CRIT-3]: pyxel.init(256,256) and all 6 multi-item AST loops enforce proportional fuel (oracle: fuel_exhausted < 150ms & <= maxFuelPerFrame)", () => {
+  const wrapFrame = (setup, body) => makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: `import pyxel\n${setup}\ndef u():\n    while True:\n${body}\ndef d():\n    pass\npyxel.run(u, d)\n`,
+      method: 0,
+    },
+  ]);
+
+  const ps5k = Array.from({ length: 5000 }, (_, i) => `p${i}`).join(",");
+  const imp2k = Array.from({ length: 2000 }, (_, i) => `pyxel as m${i}`).join(",");
+  const from2k = Array.from({ length: 2000 }, (_, i) => `cls as c${i}`).join(",");
+  const clsDefs = Array.from({ length: 1000 }, (_, i) => `            def m${i}(self):\n                pass`).join("\n");
+  const clsPass = Array.from({ length: 2000 }, () => "            pass").join("\n");
+  const unpack4k = Array.from({ length: 4096 }, (_, i) => `a${i}`).join(",");
+
+  const frameCases = [
+    { name: "init-256-1x", zip: wrapFrame("", "        pyxel.init(256, 256)") },
+    { name: "init-256-50x", zip: wrapFrame("", "        pyxel.init(256, 256)\n".repeat(50).trimEnd()) },
+    { name: "init-256-cached-50x", zip: wrapFrame("f = pyxel.init", "        f(256, 256)\n".repeat(50).trimEnd()) },
+    { name: "global-5000", zip: wrapFrame("", `        global ${ps5k}`) },
+    { name: "import-2000", zip: wrapFrame("", `        import ${imp2k}`) },
+    { name: "import-from-2000", zip: wrapFrame("", `        from pyxel import ${from2k}`) },
+    { name: "class-1000-defs", zip: wrapFrame("", `        class C:\n${clsDefs}`) },
+    { name: "class-2000-pass", zip: wrapFrame("", `        class C:\n${clsPass}`) },
+    { name: "tuple-unpack-4096", zip: wrapFrame("t = range(4096)", `        ${unpack4k} = t`) },
+    { name: "for-unpack-4096", zip: wrapFrame("rows = [range(4096)]", `        for ${unpack4k} in rows:\n            pass`) },
+  ];
+
+  for (const tc of frameCases) {
+    const a = createPyxelAdapter();
+    assert.equal(a.load(tc.zip).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} must halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} must hit fuel_exhausted`);
+    assert.ok(fuelUsed <= PYXEL_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 150, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 150ms`);
+  }
+
+  // Top-level load() flood on pyxel.init(256, 256) also halts rapidly with fuel_exhausted.
+  const loadFloodZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: `import pyxel\nf = pyxel.init\nwhile True:\n${"    f(256, 256)\n".repeat(50)}`, method: 0 },
+  ]);
+  const aLoad = createPyxelAdapter();
+  const tLoad = performance.now();
+  const rLoad = aLoad.load(loadFloodZip);
+  const loadMs = performance.now() - tLoad;
+  assert.equal(rLoad.ok, false);
+  assert.equal(rLoad.code, "fuel_exhausted");
+  assert.ok(loadMs < 150, `top-level init flood took ${loadMs.toFixed(1)}ms`);
+});
+
+test("Pyxel R5 hardening [R4-HIGH-1 & R4-MED-1]: 16K distinct-pointer Map key probes and Unicode ICU case-folding loops stay bounded (oracle: fuel_exhausted < 150ms & <= maxFuelPerFrame)", () => {
+  const b = "中".repeat(16383);
+  const wrap = (setup, body) => makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: `import pyxel\npyxel.init(16, 16)\n${setup}\ndef u():\n    while True:\n${body}\ndef dr():\n    pass\npyxel.run(u, dr)\n`,
+      method: 0,
+    },
+  ]);
+  const dictSetup = `b = "${b}"\nk1 = b + "1"\nk2 = b + "1"\nd = {k1: 42}\ng = d.get`;
+  const cases = [
+    { name: "dict-get-idx", zip: wrap(dictSetup, "        v = d[k2]\n".repeat(50).trimEnd()) },
+    { name: "dict-set-idx", zip: wrap(dictSetup, "        d[k2] = 2\n".repeat(50).trimEnd()) },
+    { name: "dict-augassign", zip: wrap(dictSetup, "        d[k2] += 1\n".repeat(50).trimEnd()) },
+    { name: "dict-method-get", zip: wrap(dictSetup, "        g(k2)\n".repeat(50).trimEnd()) },
+    { name: "dict-in", zip: wrap(dictSetup, "        v = k2 in d\n".repeat(50).trimEnd()) },
+    { name: "icu-ffi-upper", zip: wrap(`s = "${"ﬃ".repeat(5461)}"`, "        x = s.upper()") },
+    { name: "icu-Idot-lower", zip: wrap(`s = "${"\u0130".repeat(8192)}"`, "        x = s.lower()") },
+    { name: "icu-0390-upper", zip: wrap(`s = "${"\u0390".repeat(5461)}"`, "        x = s.upper()") },
+  ];
+  for (const tc of cases) {
+    const a = createPyxelAdapter();
+    assert.equal(a.load(tc.zip).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} must halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} must hit fuel_exhausted`);
+    assert.ok(fuelUsed <= PYXEL_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 150, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 150ms`);
+  }
+});
+
+test("Pyxel R5 hardening [R4-HIGH-2 & R4-MED-2]: static AST def/class pre-registration survives resetSameRom()->restore(), restoreState rejects oversized keys & injected audioEvents, and int(s, 0) parses prefixes (oracle: deterministic restore & Python 3 int base-0)", () => {
+  // Runtime-created nested def & nested class + duplicate nested names survive resetSameRom() -> restore().
+  const nestedZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(16, 16)",
+        "g1 = None",
+        "g2 = None",
+        "box = None",
+        "def make_other():",
+        "    def inner():",
+        "        return 33",
+        "    return inner",
+        "def u():",
+        "    global g1, g2, box",
+        "    if g1 == None:",
+        "        def inner():",
+        "            return 44",
+        "        class Box:",
+        "            def __init__(self, v):",
+        "                self.v = v",
+        "            def get(self):",
+        "                return self.v",
+        "        g1 = inner",
+        "        g2 = make_other()",
+        "        box = Box(99)",
+        "    pyxel.save_data(0, g1() + g2())",
+        "    pyxel.save_data(1, box.get())",
+        "def d():",
+        "    pass",
+        "pyxel.run(u, d)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const aNested = createPyxelAdapter();
+  assert.equal(aNested.load(nestedZip).ok, true);
+  assert.equal(aNested.runFrame().ok, true);
+  assert.equal(aNested.getStorage()[0], 77);
+  assert.equal(aNested.getStorage()[1], 99);
+  const snapNested = aNested.snapshot();
+  assert.equal(snapNested.ok, true);
+  assert.equal(aNested.resetSameRom().ok, true);
+  assert.equal(aNested.getStorage()[0], 0);
+  const restNested = aNested.restore(snapNested.envelope);
+  assert.equal(restNested.ok, true, restNested.ok ? "" : restNested.reason);
+  assert.equal(aNested.runFrame().ok, true);
+  assert.equal(aNested.getStorage()[0], 77);
+  assert.equal(aNested.getStorage()[1], 99);
+
+  // restoreState rejects 100K global keys, 100K instance field keys, empty keys, injected audioEvents, and bad keysDown.
+  const aTamper = createPyxelAdapter();
+  assert.equal(aTamper.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  aTamper.keyDown("z");
+  assert.equal(aTamper.runFrame().ok, true);
+  const baseSnap = aTamper.snapshot().envelope;
+  assert.equal(aTamper.getAudioEvents().length, 1);
+
+  const bigGlobalKey = JSON.parse(JSON.stringify(baseSnap));
+  bigGlobalKey.payload.vmState.globals.push(["k".repeat(100000), { t: "num", v: 1 }]);
+  assert.equal(aTamper.restore(bigGlobalKey).code, "invalid_payload");
+
+  const emptyGlobalKey = JSON.parse(JSON.stringify(baseSnap));
+  emptyGlobalKey.payload.vmState.globals.push(["", { t: "num", v: 1 }]);
+  assert.equal(aTamper.restore(emptyGlobalKey).code, "invalid_payload");
+
+  const bigFieldKey = JSON.parse(JSON.stringify(baseSnap));
+  bigFieldKey.payload.vmState.heap[0].fields.push(["f".repeat(100000), { t: "num", v: 1 }]);
+  assert.equal(aTamper.restore(bigFieldKey).code, "invalid_payload");
+
+  const injectedAudio1 = JSON.parse(JSON.stringify(baseSnap));
+  injectedAudio1.payload.vmState.audioEvents = [{ evil: "injected" }];
+  assert.equal(aTamper.restore(injectedAudio1).code, "invalid_payload");
+
+  const injectedAudio2 = JSON.parse(JSON.stringify(baseSnap));
+  injectedAudio2.payload.vmState.audioEvents = [{ kind: "play", channel: 0, sound: 0, frame: 0, muted: true, evil: "injected" }];
+  assert.equal(aTamper.restore(injectedAudio2).code, "invalid_payload");
+
+  const badKeysDown = JSON.parse(JSON.stringify(baseSnap));
+  badKeysDown.payload.vmState.keysDown = ["not-an-int"];
+  assert.equal(aTamper.restore(badKeysDown).code, "invalid_payload");
+
+  // Clean restore still preserves valid audio event without extra properties.
+  assert.equal(aTamper.restore(baseSnap).ok, true);
+  assert.equal(aTamper.getAudioEvents().length, 1);
+  assert.deepEqual(Object.keys(aTamper.getAudioEvents()[0]).sort(), ["channel", "frame", "kind", "muted", "sound"]);
+
+  // int(s, 0) prefix detection & invalid base/non-string checks.
+  const intZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "ok = (",
+        '    int("0x10", 0) == 16 and',
+        '    int("0X1f", 0) == 31 and',
+        '    int("0b101", 0) == 5 and',
+        '    int("0o10", 0) == 8 and',
+        '    int("-0x10", 0) == -16 and',
+        '    int("+0b11", 0) == 3 and',
+        '    int(" 42 ", 0) == 42 and',
+        '    int("0x10", 16) == 16',
+        ")",
+        "pyxel.save_data(0, 1 if ok else 0)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const aInt = createPyxelAdapter();
+  assert.equal(aInt.load(intZip).ok, true);
+  assert.equal(aInt.getStorage()[0], 1);
+  for (const [src, code] of [
+    ['x = int("0x10", None)\n', "type_error"],
+    ["x = int(5, 10)\n", "type_error"],
+    ['x = int("0x10", 1)\n', "value_error"],
+    ['x = int("0x10", 37)\n', "value_error"],
+    ['x = int("0x10", 2.5)\n', "value_error"],
+    ['x = int("0b102", 0)\n', "value_error"],
+  ]) {
+    const z = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      { name: "main.py", data: src, method: 0 },
+    ]);
+    assert.equal(aInt.load(z).code, code, `${src.trim()} must fail with ${code}`);
+  }
+});

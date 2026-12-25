@@ -920,10 +920,12 @@ function createLiko12Vm(disk, maxFuel) {
 
   const globals = new Map();
   const funcsById = new Map();
-  let nextFuncId = 1;
+  const astFuncMap = new Map();
 
   function spendFuel(n = 1) {
-    if (fuelUsed + n > maxFuel) throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
+    if (!Number.isFinite(n) || n < 0 || fuelUsed + n > maxFuel) {
+      throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
+    }
     fuelUsed += n;
   }
   function chargeAlloc(n = 1) {
@@ -957,6 +959,12 @@ function createLiko12Vm(disk, maxFuel) {
     if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
   }
 
+  function meterKey(k) {
+    if (typeof k === "string" && k.length > 32) {
+      spendFuel(Math.ceil(k.length / 64));
+    }
+  }
+
   function mapColor(c) {
     const raw = toNum(c ?? drawColor);
     if (!Number.isFinite(raw)) return palMap[drawColor & 0x0f] & 0x0f;
@@ -987,6 +995,7 @@ function createLiko12Vm(disk, maxFuel) {
     return fb[iy * WIDTH + ix];
   }
   function drawLineColor(x1, y1, x2, y2, c) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
     let ax = Math.trunc(x1);
     let ay = Math.trunc(y1);
     const bx = Math.trunc(x2);
@@ -994,6 +1003,7 @@ function createLiko12Vm(disk, maxFuel) {
     spendFuel(Math.max(1, Math.ceil(Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1) / 4)));
     const dx = Math.abs(bx - ax);
     const dy = -Math.abs(by - ay);
+    if (!Number.isFinite(dx + dy)) return;
     const sx = ax < bx ? 1 : -1;
     const sy = ay < by ? 1 : -1;
     let err = dx + dy;
@@ -1270,14 +1280,14 @@ function createLiko12Vm(disk, maxFuel) {
     ["len", makeNative((a) => luaStr(a[0]).length)],
     ["upper", makeNative((a) => {
       const s = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(s.length / 16)));
+      spendFuel(Math.max(1, Math.ceil(s.length / 4)));
       const out = s.toUpperCase();
       if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
       return out;
     })],
     ["lower", makeNative((a) => {
       const s = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(s.length / 16)));
+      spendFuel(Math.max(1, Math.ceil(s.length / 4)));
       const out = s.toLowerCase();
       if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
       return out;
@@ -1483,14 +1493,18 @@ function createLiko12Vm(disk, maxFuel) {
 
   function makeEnv(parent) { return { vars: new Map(), parent }; }
   function envGet(env, name) {
+    meterKey(name);
     let cur = env;
     while (cur) {
-      if (cur.vars.has(name)) return cur.vars.get(name);
+      const lv = cur.vars.get(name);
+      if (lv !== undefined) return lv;
       cur = cur.parent;
     }
-    return globals.has(name) ? globals.get(name) : null;
+    const gv = globals.get(name);
+    return gv !== undefined ? gv : null;
   }
   function envSet(env, name, val) {
+    meterKey(name);
     let cur = env;
     while (cur) {
       if (cur.vars.has(name)) { cur.vars.set(name, val); return; }
@@ -1581,6 +1595,7 @@ function createLiko12Vm(disk, maxFuel) {
     if (callee.kind === "func") {
       if (++callDepth > MAX_CALL_DEPTH) throw makeError("stack_overflow", `call depth exceeded (${MAX_CALL_DEPTH})`);
       try {
+        if (callee.params.length > 0) spendFuel(callee.params.length * 2);
         const fnEnv = makeEnv(null);
         for (let i = 0; i < callee.params.length; i++) {
           fnEnv.vars.set(callee.params[i], args[i] !== undefined ? args[i] : null);
@@ -1600,12 +1615,8 @@ function createLiko12Vm(disk, maxFuel) {
     switch (node.type) {
       case "Literal": return node.value;
       case "Ident": return envGet(env, node.name);
-      case "FuncExpr": {
-        const id = nextFuncId++;
-        const fn = { kind: "func", id, params: node.params, body: node.body };
-        funcsById.set(id, fn);
-        return fn;
-      }
+      case "FuncExpr":
+        return astFuncMap.get(node);
       case "Table": {
         if (node.fields.length > MAX_TABLE_ENTRIES) throw makeError("memory_limit", "table literal too large");
         chargeAlloc(node.fields.length + 1);
@@ -1614,7 +1625,11 @@ function createLiko12Vm(disk, maxFuel) {
         for (const f of node.fields) {
           const val = evalExpr(env, f.value);
           if (f.key === null) tbl.map.set(seq++, val);
-          else tbl.map.set(evalExpr(env, f.key), val);
+          else {
+            const k = evalExpr(env, f.key);
+            meterKey(k);
+            tbl.map.set(k, val);
+          }
         }
         return tbl;
       }
@@ -1640,13 +1655,17 @@ function createLiko12Vm(disk, maxFuel) {
       case "Member": {
         const obj = evalExpr(env, node.object);
         if (!obj || obj.kind !== "table") throw makeError("type_error", `attempt to index non-table with '${node.prop}'`);
-        return obj.map.has(node.prop) ? obj.map.get(node.prop) : null;
+        meterKey(node.prop);
+        const v = obj.map.get(node.prop);
+        return v !== undefined ? v : null;
       }
       case "Index": {
         const obj = evalExpr(env, node.object);
         if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
         const k = evalExpr(env, node.index);
-        return obj.map.has(k) ? obj.map.get(k) : null;
+        meterKey(k);
+        const v = obj.map.get(k);
+        return v !== undefined ? v : null;
       }
       case "Call": {
         const callee = evalExpr(env, node.callee);
@@ -1664,12 +1683,15 @@ function createLiko12Vm(disk, maxFuel) {
       const obj = evalExpr(env, target.object);
       if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
       if (obj.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
-      if (!obj.map.has(target.prop) && obj.map.size >= MAX_TABLE_ENTRIES) {
+      meterKey(target.prop);
+      const existed = obj.map.has(target.prop);
+      if (!existed && obj.map.size >= MAX_TABLE_ENTRIES) {
         throw makeError("memory_limit", "table exceeds cap");
       }
-      if (val === null) obj.map.delete(target.prop);
-      else {
-        if (!obj.map.has(target.prop)) chargeAlloc(1);
+      if (val === null) {
+        if (existed) obj.map.delete(target.prop);
+      } else {
+        if (!existed) chargeAlloc(1);
         obj.map.set(target.prop, val);
       }
     } else if (target.type === "Index") {
@@ -1677,12 +1699,15 @@ function createLiko12Vm(disk, maxFuel) {
       if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
       if (obj.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
       const k = evalExpr(env, target.index);
-      if (!obj.map.has(k) && obj.map.size >= MAX_TABLE_ENTRIES) {
+      meterKey(k);
+      const existed = obj.map.has(k);
+      if (!existed && obj.map.size >= MAX_TABLE_ENTRIES) {
         throw makeError("memory_limit", "table exceeds cap");
       }
-      if (val === null) obj.map.delete(k);
-      else {
-        if (!obj.map.has(k)) chargeAlloc(1);
+      if (val === null) {
+        if (existed) obj.map.delete(k);
+      } else {
+        if (!existed) chargeAlloc(1);
         obj.map.set(k, val);
       }
     } else {
@@ -1702,14 +1727,12 @@ function createLiko12Vm(disk, maxFuel) {
           break;
         }
         case "LocalFunc": {
-          const id = nextFuncId++;
-          const fn = { kind: "func", id, params: stmt.params, body: stmt.body };
-          funcsById.set(id, fn);
-          env.vars.set(stmt.name, fn);
+          env.vars.set(stmt.name, astFuncMap.get(stmt));
           break;
         }
         case "Local": {
           const vals = stmt.values.map((v) => evalExpr(env, v));
+          if (stmt.names.length > 0) spendFuel(stmt.names.length * 2);
           for (let i = 0; i < stmt.names.length; i++) {
             env.vars.set(stmt.names[i], vals[i] !== undefined ? vals[i] : null);
           }
@@ -1717,6 +1740,7 @@ function createLiko12Vm(disk, maxFuel) {
         }
         case "Assign": {
           const vals = stmt.values.map((v) => evalExpr(env, v));
+          if (stmt.targets.length > 0) spendFuel(stmt.targets.length * 2);
           for (let i = 0; i < stmt.targets.length; i++) {
             assignTarget(env, stmt.targets[i], vals[i] !== undefined ? vals[i] : null);
           }
@@ -1811,9 +1835,30 @@ function createLiko12Vm(disk, maxFuel) {
     return null;
   }
 
-  // Parse, statically security-check, execute top-level, and call _init() if present.
+  // Parse, statically security-check, pre-register all AST functions deterministically,
+  // execute top-level, and call _init() if present.
   const ast = parseLua(disk.code);
   validateLuaAstSecurity(ast);
+  let staticFuncId = 1;
+  function registerAstFuncs(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) registerAstFuncs(item);
+      return;
+    }
+    if (node.type === "FuncExpr" || node.type === "LocalFunc") {
+      const id = staticFuncId++;
+      const fn = Object.freeze({ kind: "func", id, params: node.params, body: node.body });
+      funcsById.set(id, fn);
+      astFuncMap.set(node, fn);
+    }
+    for (const key of Object.keys(node)) {
+      if (key === "type" || key === "line" || key === "params") continue;
+      const val = node[key];
+      if (val && typeof val === "object") registerAstFuncs(val);
+    }
+  }
+  registerAstFuncs(ast);
   fuelUsed = 0;
   totalAlloc = 0;
   execBlock(makeEnv(null), ast.body);
@@ -1914,6 +1959,99 @@ function createLiko12Vm(disk, maxFuel) {
     }
     if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
       return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
+    }
+    const nextPalMap = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) nextPalMap[i] = i;
+    if (s.palMap !== undefined) {
+      if (!Array.isArray(s.palMap) || s.palMap.length !== 16) {
+        return { ok: false, code: "invalid_payload", reason: "invalid palMap in save" };
+      }
+      for (let i = 0; i < 16; i++) {
+        const v = s.palMap[i];
+        if (!Number.isInteger(v) || v < 0 || v > 15) {
+          return { ok: false, code: "invalid_payload", reason: "palMap entry out of 0..15 range in save" };
+        }
+        nextPalMap[i] = v;
+      }
+    }
+    const nextPaltMap = new Uint8Array(16);
+    nextPaltMap[0] = 1;
+    if (s.paltMap !== undefined) {
+      if (!Array.isArray(s.paltMap) || s.paltMap.length !== 16) {
+        return { ok: false, code: "invalid_payload", reason: "invalid paltMap in save" };
+      }
+      for (let i = 0; i < 16; i++) {
+        const v = s.paltMap[i];
+        if (v !== 0 && v !== 1 && typeof v !== "boolean") {
+          return { ok: false, code: "invalid_payload", reason: "invalid paltMap entry in save" };
+        }
+        nextPaltMap[i] = v ? 1 : 0;
+      }
+    }
+    if (s.drawColor !== undefined && (!Number.isInteger(s.drawColor) || s.drawColor < 0 || s.drawColor > 15)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid drawColor in save" };
+    }
+    const nextButtons = new Uint8Array(16);
+    if (s.buttons !== undefined) {
+      if (!Array.isArray(s.buttons) || s.buttons.length !== 16) {
+        return { ok: false, code: "invalid_payload", reason: "invalid buttons in save" };
+      }
+      for (let i = 0; i < 16; i++) {
+        const v = s.buttons[i];
+        if (v !== 0 && v !== 1 && typeof v !== "boolean") {
+          return { ok: false, code: "invalid_payload", reason: "invalid buttons entry in save" };
+        }
+        nextButtons[i] = v ? 1 : 0;
+      }
+    }
+    const nextPrevButtons = new Uint8Array(16);
+    if (s.prevButtons !== undefined) {
+      if (!Array.isArray(s.prevButtons) || s.prevButtons.length !== 16) {
+        return { ok: false, code: "invalid_payload", reason: "invalid prevButtons in save" };
+      }
+      for (let i = 0; i < 16; i++) {
+        const v = s.prevButtons[i];
+        if (v !== 0 && v !== 1 && typeof v !== "boolean") {
+          return { ok: false, code: "invalid_payload", reason: "invalid prevButtons entry in save" };
+        }
+        nextPrevButtons[i] = v ? 1 : 0;
+      }
+    }
+    if (s.halted !== undefined && typeof s.halted !== "boolean") {
+      return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+    }
+    if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
+    }
+    const nextAudioEvents = [];
+    if (s.audioEvents !== undefined) {
+      if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
+        return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
+      }
+      for (const ev of s.audioEvents) {
+        if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+          return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
+        }
+        for (const k of Object.keys(ev)) {
+          if (k !== "kind" && k !== "id" && k !== "frame" && k !== "muted") {
+            return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
+          }
+        }
+        if (
+          ev.kind !== "sfx" ||
+          !Number.isInteger(ev.id) ||
+          !Number.isInteger(ev.frame) || ev.frame < 0 ||
+          (ev.muted !== undefined && typeof ev.muted !== "boolean")
+        ) {
+          return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
+        }
+        nextAudioEvents.push({
+          kind: "sfx",
+          id: ev.id,
+          frame: ev.frame,
+          muted: true,
+        });
+      }
     }
 
     // Count total slots across ALL heap tables (including unreferenced) before DFS.
@@ -2039,7 +2177,7 @@ function createLiko12Vm(disk, maxFuel) {
         }
       }
       for (const pair of s.userGlobals) {
-        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
           throw makeError("invalid_payload", "bad userGlobal entry");
         }
         nextUserGlobals.set(pair[0], decLeafOrRef(pair[1]));
@@ -2056,24 +2194,20 @@ function createLiko12Vm(disk, maxFuel) {
     // Atomic commit.
     fb.set(nextFb);
     storage.set(nextStorage);
-    if (Array.isArray(s.palMap) && s.palMap.length === 16) for (let i = 0; i < 16; i++) palMap[i] = s.palMap[i] & 15;
-    if (Array.isArray(s.paltMap) && s.paltMap.length === 16) for (let i = 0; i < 16; i++) paltMap[i] = s.paltMap[i] ? 1 : 0;
-    drawColor = Number.isInteger(s.drawColor) ? (s.drawColor & 15) : 15;
-    if (Array.isArray(s.buttons) && s.buttons.length === 16) for (let i = 0; i < 16; i++) buttons[i] = s.buttons[i] ? 1 : 0;
-    if (Array.isArray(s.prevButtons) && s.prevButtons.length === 16) for (let i = 0; i < 16; i++) prevButtons[i] = s.prevButtons[i] ? 1 : 0;
+    palMap.set(nextPalMap);
+    paltMap.set(nextPaltMap);
+    drawColor = s.drawColor !== undefined ? s.drawColor : 15;
+    buttons.set(nextButtons);
+    prevButtons.set(nextPrevButtons);
     globals.clear();
     for (const [k, v] of initialGlobals) globals.set(k, v);
     for (const [k, v] of nextUserGlobals.entries()) globals.set(k, v);
     totalAlloc = nextLiveAlloc;
     frameCount = s.frameCount;
-    halted = Boolean(s.halted);
-    rngState = Number.isInteger(s.rngState) ? (s.rngState >>> 0) : 0x85ebca6b;
+    halted = s.halted ?? false;
+    rngState = s.rngState !== undefined ? (s.rngState >>> 0) : 0x85ebca6b;
     audioEvents.length = 0;
-    if (Array.isArray(s.audioEvents)) {
-      for (const ev of s.audioEvents.slice(0, MAX_AUDIO_EVENTS)) {
-        if (ev && typeof ev === "object") audioEvents.push({ ...ev, muted: true });
-      }
-    }
+    for (const ev of nextAudioEvents) audioEvents.push(ev);
     dirty = true;
     lastError = null;
     return { ok: true };
