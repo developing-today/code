@@ -85,7 +85,16 @@ set_flag : List(Bool), U64, Bool -> List(Bool)
 set_flag = |flags, at, value| List.map_with_index(flags, |f, i| if i == at { value } else { f })
 
 add_cue : List(Str), Str -> List(Str)
-add_cue = |cues, cue| if List.len(cues) >= 4 { cues } else { List.append(cues, cue) }
+add_cue = |cues, cue| {
+    is_terminal = cue == "win" or cue == "loss"
+    if List.len(cues) < 4 {
+        List.append(cues, cue)
+    } else if is_terminal {
+        List.append(List.drop_first(cues, 1), cue)
+    } else {
+        cues
+    }
+}
 
 wave_segs : U64 -> List(Seg)
 wave_segs = |wave|
@@ -93,12 +102,12 @@ wave_segs = |wave|
         List.map(RocList.indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
     } else if wave == 2 {
         lead = List.map(RocList.indices(8), |k| { at: 7 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
-        flank = List.map(RocList.indices(4), |k| { at: 14 - k, right: Bool.False, down: Bool.True, head: k == 0, dive: Bool.False })
+        flank = List.map(RocList.indices(4), |k| { at: 11 + k, right: Bool.False, down: Bool.True, head: k == 0, dive: Bool.False })
         List.concat(lead, flank)
     } else {
         lead = List.map(RocList.indices(6), |k| { at: 20 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
-        left = List.map(RocList.indices(4), |k| { at: 3 + k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
-        right = List.map(RocList.indices(4), |k| { at: 14 - k, right: Bool.False, down: Bool.True, head: k == 0, dive: Bool.False })
+        left = List.map(RocList.indices(4), |k| { at: 6 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False })
+        right = List.map(RocList.indices(4), |k| { at: 11 + k, right: Bool.False, down: Bool.True, head: k == 0, dive: Bool.False })
         List.concat(List.concat(lead, left), right)
     }
 
@@ -176,7 +185,7 @@ kill_seg = |m, cell| {
     is_queen = m.campaign and m.wave >= 3 and m.queen_hp > 1 and k == 0 and hit_seg.head
     if is_queen {
         cues1 = add_cue(m.cues, "boss")
-        { ..m, queen_hp: m.queen_hp - 1, score: m.score + 75, cues: cues1, event_msg: "QUEEN ARMOR HIT! HP ${(m.queen_hp - 1).to_str()}" }
+        { ..m, queen_hp: m.queen_hp - 1, score: m.score + 75, combo_timer: if m.combo > 0 { 12 } else { 0 }, cues: cues1, event_msg: "QUEEN ARMOR HIT! HP ${(m.queen_hp - 1).to_str()}" }
     } else {
         is_dive = m.campaign and hit_seg.dive
         cb = bump_combo(m)
@@ -338,7 +347,7 @@ seg_move = |m, s| {
         }
     } else {
         inside = if s.right { col + 1 < cols } else { col > 0 }
-        ahead = if s.right { s.at + 1 } else { s.at - 1 }
+        ahead = if inside { if s.right { s.at + 1 } else { s.at - 1 } } else { s.at }
         if inside and hp_at(m.hp, ahead) == 0 {
             { ..s, at: ahead }
         } else {
@@ -517,10 +526,15 @@ advance_wave = |m| {
     bonus = 500 * m.wave
     new_lives = if m.lives < 3 { m.lives + 1 } else { 3 }
     is_boss = next_w >= max_wave
+    next_segs = wave_segs(next_w)
+    clean_hp = List.fold(next_segs, m.hp, |h, s| set_hp(h, s.at, 0))
+    clean_p = List.fold(next_segs, m.poison, |p, s| set_flag(p, s.at, Bool.False))
     {
         ..m,
         wave: next_w,
-        segs: wave_segs(next_w),
+        segs: next_segs,
+        hp: clean_hp,
+        poison: clean_p,
         queen_hp: if is_boss { 3 } else { 0 },
         bullet: gone,
         spider: gone,
@@ -634,6 +648,20 @@ canon = |key|
 count_byte : Str, U8 -> U64
 count_byte = |text, needle| List.len(List.keep_if(Str.to_utf8(text), |b| b == needle))
 
+started : Model -> Bool
+started = |m| List.any(Str.to_utf8(m.path), |b| b != 104 and b != 112)
+
+toggle_byte : Str, U8 -> Str
+toggle_byte = |path, byte| {
+    bytes = Str.to_utf8(path)
+    next_bytes = if List.contains(bytes, byte) {
+        List.drop_if(bytes, |b| b == byte)
+    } else {
+        List.append(bytes, byte)
+    }
+    Str.from_utf8(next_bytes) ?? path
+}
+
 paused : Model -> Bool
 paused = |m| count_byte(m.path, 112) % 2 == 1
 
@@ -645,39 +673,39 @@ update = |m, _pid, raw| {
     key = canon(raw)
     if key == "reset" or key == "r" {
         if m.campaign { start_campaign(m.seed, m.difficulty) } else { start(m.seed, m.difficulty) }
-    } else if key == "c" and (m.path == "" or m.phase != "in_progress") {
+    } else if key == "c" and (!(started(m)) or m.phase != "in_progress") {
         start_campaign(m.seed, m.difficulty)
     } else if key == "next" and m.phase != "in_progress" {
         if m.campaign { start_campaign(m.seed + 1, m.difficulty) } else { start(m.seed + 1, m.difficulty) }
     } else if key == "h" {
-        capped({ ..m, path: "${m.path}h", cues: ["click"] })
+        capped({ ..m, path: toggle_byte(m.path, 104), cues: ["click"] })
     } else if key == "esc" {
         if help_open(m) {
-            capped({ ..m, path: "${m.path}h", cues: ["click"] })
+            capped({ ..m, path: toggle_byte(m.path, 104), cues: ["click"] })
         } else if m.phase == "in_progress" {
-            capped({ ..m, path: "${m.path}p", cues: ["click"] })
+            capped({ ..m, path: toggle_byte(m.path, 112), cues: ["click"] })
         } else {
             m
         }
     } else if m.phase != "in_progress" {
         m
     } else if key == "p" {
-        capped({ ..m, path: "${m.path}p", cues: ["click"] })
+        capped({ ..m, path: toggle_byte(m.path, 112), cues: ["click"] })
     } else if paused(m) or help_open(m) {
         m
     } else if RocCap.is_beat(key) {
-        if m.path == "" { m } else { capped(tick(m)) }
-    } else if key == "v" and m.path == "" {
+        if !(started(m)) { m } else { capped(tick(m)) }
+    } else if key == "v" and !(started(m)) {
         start(m.seed, 1 + m.difficulty % 3)
     } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
-        capped({ ..m, intent: key, path: "${m.path}${key}" })
+        capped({ ..m, intent: key, path: "${m.path}${key}", cues: [] })
     } else {
         m
     }
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)), 250)
+wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)), 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -1041,8 +1069,9 @@ expect {
     w3 = advance_wave(w2)
     dive_m = { ..c0, segs: [{ at: 187, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.True }], bullet: 202 }
     intercepted = kill_seg(dive_m, 187)
-    ## Spider dodge oracle: spider at (12,5) going right; ascending bullet at (12,6) threatens (11,6), so AI picks (13,6) = 201.
-    sp_base = { ..c0, hp: List.repeat(0, cell_count), spider: 185, spider_right: Bool.True, spider_down: Bool.False, bullet: 186, at: 202 }
+    ## Spider dodge oracle: spider at (12,5) going right; ascending bullet at (12,6) threatens (11,6).
+    ## Player at (10,7) with beats=2 makes (11,6) strictly better on chase+weave (115 vs 80), so only dodge_pen picks (13,6)=201.
+    sp_base = { ..c0, hp: List.repeat(0, cell_count), spider: 185, spider_right: Bool.True, spider_down: Bool.False, bullet: 186, at: 157, beats: 2 }
     sp_moved = spider_ai_move(sp_base)
     ## Scorpion AI oracle: row 3 has 5 unpoisoned mushrooms vs 0 elsewhere.
     sc_hp = List.map_with_index(List.repeat(0, cell_count), |_, i| if i / cols == 3 and i % cols < 5 { 3 } else { 0 })
@@ -1079,6 +1108,66 @@ expect {
         and Str.contains(w3_rec, "\"boss\":true") and Str.contains(w3_rec, "\"SWARM QUEEN\"")
         and resp.lives == 2 and resp.alive and resp.invuln == 8
         and dead.lives == 0 and !dead.alive and dead.phase == "lost"
+}
+# Oracle: C1 regression — Wave 2 & 3 left-heading segments at (0,0) drop cleanly to row 1 without underflow.
+expect {
+    c0 = update(init(0), 1, "c")
+    w2 = advance_wave(c0)
+    w3 = advance_wave(w2)
+    edge_seg = { at: 0, right: Bool.False, down: Bool.True, head: Bool.True, dive: Bool.False }
+    w2_moved = seg_move(w2, edge_seg)
+    w3_moved = seg_move(w3, edge_seg)
+    w2_moved == { at: 15, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.False }
+        and w3_moved == { at: 15, right: Bool.True, down: Bool.True, head: Bool.True, dive: Bool.False }
+}
+# Oracle: every spawned squad in Waves 1, 2, and 3 places its head at the leading edge moving away from its body.
+expect {
+    leads_body = |segs| {
+        pairs = List.map_with_index(segs, |s, i| { s, i })
+        List.all(pairs, |e|
+            if !(e.s.head) {
+                Bool.True
+            } else {
+                match List.get(segs, e.i + 1) {
+                    Err(_) => Bool.True
+                    Ok(neck) =>
+                        if e.s.right { e.s.at > neck.at } else { e.s.at < neck.at }
+                }
+            })
+    }
+    w3_spawn = wave_segs(3)
+    w3_clear = List.all(w3_spawn, |s| hp_at(advance_wave(advance_wave(update(init(0), 1, "c"))).hp, s.at) == 0)
+    leads_body(wave_segs(1)) and leads_body(wave_segs(2)) and leads_body(w3_spawn) and w3_clear
+}
+# Oracle: C2 & C3 regressions — unpaused Help freezes wants/tick; title h->h and p->p keep wants empty and c/v active; 1205 toggles never forfeit.
+expect {
+    helped_only = update(play(init(0), "d"), 1, "?")
+    hh = update(update(init(0), 1, "h"), 1, "h")
+    pp = update(update(init(0), 1, "p"), 1, "p")
+    spam_h = List.fold(RocList.indices(1205), init(0), |m, _| update(m, 1, "h"))
+    spam_p = List.fold(RocList.indices(1200), init(0), |m, _| update(m, 1, "p"))
+    spam_alt = List.fold(RocList.indices(600), init(0), |m, _| update(update(m, 1, "p"), 1, "h"))
+    !(Str.contains(wants(helped_only), "time.tick"))
+        and update(helped_only, 1, "tick") == helped_only
+        and !(Str.contains(wants(hh), "time.tick"))
+        and !(Str.contains(wants(pp), "time.tick"))
+        and update(hh, 1, "tick") == hh
+        and update(pp, 1, "tick") == pp
+        and update(hh, 1, "c").campaign
+        and update(pp, 1, "c").campaign
+        and update(hh, 1, "v").difficulty == 3
+        and update(pp, 1, "v").difficulty == 3
+        and spam_h.phase == "in_progress" and spam_h.beats == 0
+        and spam_p.phase == "in_progress" and spam_p.beats == 0
+        and spam_alt.phase == "in_progress" and spam_alt.beats == 0
+        and List.last(add_cue(["a", "b", "c", "d"], "win")) == Ok("win")
+        and List.last(add_cue(["a", "b", "c", "d"], "loss")) == Ok("loss")
+}
+# Oracle: Queen armor hit refreshes combo timer when a combo is active.
+expect {
+    w3 = advance_wave(advance_wave(update(init(0), 1, "c")))
+    q_combo = kill_seg({ ..w3, combo: 3, combo_timer: 2 }, 20)
+    q_combo.queen_hp == 2 and q_combo.combo == 3 and q_combo.combo_timer == 12
 }
 expect {
     out = play(init(0), route_zero)

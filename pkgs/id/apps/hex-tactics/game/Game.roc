@@ -87,8 +87,16 @@ clamp_stage : U64 -> U64
 clamp_stage = |s| if s <= 1 { 1 } else if s >= max_stage { max_stage } else { s }
 
 add_cue : List(Str), Str -> List(Str)
-add_cue = |cues, cue|
-    if List.len(cues) >= 4 { cues } else { List.append(cues, cue) }
+add_cue = |cues, cue| {
+    is_terminal = cue == "win" or cue == "loss" or cue == "draw"
+    if List.len(cues) < 4 {
+        List.append(cues, cue)
+    } else if is_terminal {
+        List.append(List.drop_first(cues, 1), cue)
+    } else {
+        cues
+    }
+}
 
 init : U64 -> Model
 init = |seed| init_stage(seed, 1, Bool.False)
@@ -97,6 +105,8 @@ init_stage : U64, U64, Bool -> Model
 init_stage = |seed, raw_stage, bot_enabled| {
     st = clamp_stage(raw_stage)
     safe_seed = seed % (max_seed + 1)
+    stage_hist = if st > 1 { ["stage ${st.to_str()}"] } else { [] }
+    init_hist = if bot_enabled { List.append(stage_hist, "bot") } else { stage_hist }
     {
         seed: safe_seed,
         stage: st,
@@ -112,7 +122,7 @@ init_stage = |seed, raw_stage, bot_enabled| {
         outcome: "in_progress",
         units: starting_units_for_stage(st),
         message: "Stage ${st.to_str()} (${HexRules.stage_label(st)}): Side A to act. Hold shrine (0,0) for 3 rounds or eliminate Side B.",
-        history: [],
+        history: init_hist,
         cues: ["menu"],
     }
 }
@@ -261,7 +271,18 @@ select_preview : Model, Str -> Model
 select_preview = |model, hex_s| match parse_hex(hex_s) {
     Err(_) => { ..model, message: "Invalid hex for preview. Use preview q,r.", cues: ["invalid"] }
     Ok(hex) => match unit_at(model.units, hex) {
-        Err(_) => { ..model, selected: "", message: "No living unit at (${fmt_hex(hex)}).", cues: ["invalid"] }
+        Err(_) =>
+            if model.selected == "" {
+                { ..model, message: "No living unit at (${fmt_hex(hex)}).", cues: ["invalid"] }
+            } else {
+                {
+                    ..model,
+                    selected: "",
+                    message: "No living unit at (${fmt_hex(hex)}).",
+                    history: List.append(model.history, "clear"),
+                    cues: ["invalid"],
+                }
+            }
         Ok(u) => {
             t = terrain_at(model, hex)
             moves = List.len(legal_moves_for(model, u))
@@ -277,15 +298,26 @@ select_preview = |model, hex_s| match parse_hex(hex_s) {
     }
 }
 
+has_gameplay_cmd : List(Str) -> Bool
+has_gameplay_cmd = |history|
+    List.any(history, |cmd|
+        Str.starts_with(cmd, "move ")
+            or Str.starts_with(cmd, "attack ")
+            or cmd == "end"
+            or cmd == "pass"
+            or cmd == "e"
+            or cmd == "auto"
+    )
+
 select_stage : Model, Str -> Model
 select_stage = |model, st_s|
-    if !List.is_empty(model.history) {
+    if has_gameplay_cmd(model.history) {
         { ..model, message: "Switch stage before your first move (or reset first).", cues: ["invalid"] }
     } else {
         match U64.from_str(st_s) {
             Ok(st) =>
                 if st >= 1 and st <= max_stage {
-                    { ..init_stage(model.seed, st, model.bot_enabled), history: ["stage ${st.to_str()}"] }
+                    init_stage(model.seed, st, model.bot_enabled)
                 } else {
                     { ..model, message: "Stage must be 1, 2, or 3.", cues: ["invalid"] }
                 }
@@ -532,16 +564,19 @@ legal_targets_for = |m, u|
         })
     }
 
-## Total potential enemy damage threatening `hex` (accounting for hill range & forest defense).
+## Total potential enemy damage threatening `hex` (accounting for hill range, forest defense & flanking).
 threat_damage : Model, Str, Hex -> U64
 threat_damage = |m, my_side, hex| {
     target_t = terrain_at(m, hex)
-    enemies = side_units(m.units, rival_side(my_side))
+    enemy_side = rival_side(my_side)
+    enemies = side_units(m.units, enemy_side)
+    enemy_hexes = List.map(enemies, unit_hex)
     List.fold(enemies, 0, |acc, e| {
         e_hex = unit_hex(e)
         e_t = terrain_at(m, e_hex)
         if HexRules.legal_attack(e.kind, e_t, e_hex, hex, target_t) {
-            acc + HexRules.attack_power(e.kind, target_t)
+            flanked = HexRules.is_flanking(e_hex, hex, enemy_hexes)
+            acc + HexRules.flank_damage(e.kind, target_t, flanked)
         } else {
             acc
         }
@@ -1314,10 +1349,12 @@ expect {
 
 # Oracle: Valid records JSON with RunGraph, Backup id.backup/v2, MML, cues, and declarative scene.
 expect {
+    pv = records(play_cmds(4, ["preview 1,1"]))
     m = play_cmds(4, ["preview 1,1", "move 1,1 0,0"])
     rec = records(m)
     valid = match RocJson.decode(rec) { Ok(_) => Bool.True Err(_) => Bool.False }
     valid
+        and Str.contains(pv, "\"alpha\":0.28")
         and Str.contains(rec, "\"app_id\":\"hex-tactics\"")
         and Str.contains(rec, "\"result_kind\":\"match\"")
         and Str.contains(rec, "\"id.backup/v2\"")
@@ -1354,7 +1391,52 @@ expect {
     won_max = { ..init(max_seed), outcome: "A", stage: 3 }
     wrapped = update(won_max, 1, "next")
     won.outcome == "A" and nxt.seed == 5 and nxt.stage == 2 and nxt.outcome == "in_progress" and nxt.round == 1
+        and restore(snapshot(nxt)) == nxt
         and wrapped.seed == 0 and wrapped.stage == 1
+        and restore(snapshot(wrapped)) == wrapped
+}
+# Oracle: H1, H2, H3 regressions — reset/next preserve stage & bot in HistorySave, empty preview roundtrips, turn-1 UI allows stage switch, terminal cues survive cap.
+expect {
+    same_saved = |a, b|
+        a.seed == b.seed
+            and a.stage == b.stage
+            and a.round == b.round
+            and a.turn == b.turn
+            and a.bot_enabled == b.bot_enabled
+            and a.paused == b.paused
+            and a.show_help == b.show_help
+            and a.selected == b.selected
+            and a.flanks == b.flanks
+            and a.outcome == b.outcome
+            and a.shrine_holder == b.shrine_holder
+            and a.shrine_hold == b.shrine_hold
+            and a.units == b.units
+            and a.history == b.history
+            and compute_hash(a) == compute_hash(b)
+            and snapshot(a) == snapshot(b)
+    s2_reset = update(update(init(4), 1, "stage 2"), 1, "reset")
+    bot_reset = update(update(init(4), 1, "bot"), 1, "reset")
+    both_reset = update(play_cmds(4, ["stage 2", "bot"]), 1, "reset")
+    empty_pv = play_cmds(4, ["move 1,1 0,0", "preview 1,1"])
+    empty_pv_idle = update(init(4), 1, "preview 0,0")
+    after_help_s2 = play_cmds(4, ["?", "Escape", "stage 2"])
+    after_pv_s3 = play_cmds(4, ["preview 1,1", "stage 3"])
+    after_hint_s2 = play_cmds(4, ["hint", "stage 2"])
+    after_bot_s2 = play_cmds(4, ["bot", "stage 2"])
+    blocked_s2 = play_cmds(4, ["move 1,1 0,0", "stage 2"])
+    same_saved(restore(snapshot(s2_reset)), s2_reset)
+        and same_saved(restore(snapshot(bot_reset)), bot_reset)
+        and same_saved(restore(snapshot(both_reset)), both_reset)
+        and same_saved(restore(snapshot(empty_pv)), empty_pv)
+        and same_saved(restore(snapshot(empty_pv_idle)), empty_pv_idle)
+        and after_help_s2.stage == 2 and same_saved(restore(snapshot(after_help_s2)), after_help_s2)
+        and after_pv_s3.stage == 3
+        and after_hint_s2.stage == 2
+        and after_bot_s2.stage == 2 and after_bot_s2.bot_enabled and same_saved(restore(snapshot(after_bot_s2)), after_bot_s2)
+        and blocked_s2.stage == 1
+        and List.last(add_cue(["a", "b", "c", "d"], "win")) == Ok("win")
+        and List.last(add_cue(["a", "b", "c", "d"], "loss")) == Ok("loss")
+        and List.last(add_cue(["a", "b", "c", "d"], "draw")) == Ok("draw")
 }
 expect update(init(4), 1, "solo").bot_enabled
 

@@ -29,9 +29,9 @@ One shot (`|`) can be in the air, climbing three cells a beat. It takes a mushro
 
 ## State, Records, Wants, and Snapshots
 
-- **Snapshots:** `snapshot` emits `CT1<seed+10><difficulty><path>` (up to `max_path = 1200`, `max_beats = 900`). Pause (`p`) and Help (`h`) are encoded as tape parity. `restore` validates tag, length, seed, difficulty, and exact replay equality, falling back to `init(0)` on any malformed, negative, or oversized input.
+- **Snapshots:** `snapshot` emits `CT1<seed+10><difficulty><path>` (up to `max_path = 1200`, `max_beats = 900`). Pause (`p`) and Help (`h`) toggle cleanly inside the tape (without duplicating bytes, so repeated toggles never hit `max_path`). `restore` validates tag, length, seed, difficulty, and exact replay equality, falling back to `init(0)` on any malformed, negative, or oversized input.
 - **Records:** `records` emits JSON with `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `kills`, `segments`, `beats`, `wave`, `lives`, `combo`, `campaign`, `paused`, `show_help`, `goals_done`, `goals_total`, `splits`, `pest_kills`, `poison_cleared`, `dive_kills`, JSON-escaped `audio_cues`, adaptive `retro8bit` `mml`/`music`, declarative `15x14` `scene` (`layers`, `beams`, `entities`, `projectiles`, `hud`), and `app_result`.
-- **Wants:** `wants` subscribes to `time.tick:250` via `RocCap.beat_subscription` only while `path != ""`, `phase == "in_progress"`, `!paused`, and `!help_open`.
+- **Wants:** `wants` subscribes to `time.tick:250` via `RocCap.beat_subscription` only after gameplay starts (ignoring title-screen Pause/Help toggles), while `phase == "in_progress"`, `!paused`, and `!help_open`.
 
 ## Platforms, Build, and Test
 
