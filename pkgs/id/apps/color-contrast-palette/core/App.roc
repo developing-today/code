@@ -35,11 +35,11 @@ Pair : { fg : Color, bg : Color }
 Parsed : { ok : Bool, color : Color }
 
 ## `mode` is the last result shown: "", "contrast", "convert" or "palette".
-Model : { mode : Str, first : Color, second : Color, saved : List(Pair), message : Str, ok : Bool }
+Model : { mode : Str, first : Color, second : Color, saved : List(Pair), message : Str, ok : Bool, gmode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : Str, prompt : Str, hinted : Bool }
 
 title = "Color Contrast & Palette Checker"
 app_id = "color-contrast-palette"
-help = "Colours are hex (#336699 or #369), rgb(51,102,153) or hsl(210,50%,40%), with no spaces inside. Try contrast #777777 #FFFFFF, convert #336699 or palette #336699. save keeps a checked pair and forget clears them."
+help = "Colours are hex (#336699 or #369), rgb(51,102,153) or hsl(210,50%,40%), with no spaces inside. Try contrast #777777 #FFFFFF, convert #336699 or palette #336699. save keeps a checked pair and forget clears them. Or play the arcade challenge: challenge starts a seeded 9-round quiz (goal 600, 3 lives), answer <value> (or guess) answers, hint costs 25 points, next skips a round, restart retries the seed."
 
 max_saved : U64
 max_saved = 8
@@ -51,7 +51,7 @@ white : Color
 white = { r: 255, g: 255, b: 255 }
 
 init : U64 -> Model
-init = |_seed| { mode: "", first: black, second: white, saved: [], message: help, ok: Bool.True }
+init = |_seed| { mode: "", first: black, second: white, saved: [], message: help, ok: Bool.True, gmode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, target: "", prompt: "", hinted: Bool.False }
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -60,7 +60,7 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: view_lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -88,7 +88,19 @@ apply : Model, List(Str) -> Model
 apply = |model, words| {
     verb = lower_text(Commands.arg(words, 0))
     count = List.len(words)
-    if (verb == "contrast" or verb == "check") and count == 3 {
+    if verb == "challenge" {
+        challenge_cmd(model, words)
+    } else if verb == "answer" or verb == "guess" {
+        answer_cmd(model, words)
+    } else if verb == "hint" and count == 1 {
+        hint_cmd(model)
+    } else if verb == "next" and count == 1 {
+        next_cmd(model)
+    } else if verb == "restart" and count == 1 {
+        restart_cmd(model)
+    } else if verb == "challenge-state" {
+        restore_challenge(model, words)
+    } else if (verb == "contrast" or verb == "check") and count == 3 {
         fg = parse_color(Commands.arg(words, 1))
         bg = parse_color(Commands.arg(words, 2))
         if !fg.ok { fail(model, bad_color(Commands.arg(words, 1))) }
@@ -410,8 +422,8 @@ lines = |model| {
 }
 
 ## The commands that rebuild the state, joined by semicolons.
-snapshot : Model -> Str
-snapshot = |m| {
+legacy_snapshot : Model -> Str
+legacy_snapshot = |m| {
     kept = List.map(m.saved, |p| "contrast ${hex(p.fg)} ${hex(p.bg)};save")
     current =
         if m.mode == "contrast" { ["contrast ${hex(m.first)} ${hex(m.second)}"] }
@@ -421,13 +433,13 @@ snapshot = |m| {
     Str.join_with(List.concat(kept, current), ";")
 }
 
-restore : Str -> Model
-restore = |text| {
+legacy_restore : Str -> Model
+legacy_restore = |text| {
     steps = Str.split_on(text, ";")
     if text == "" or Str.count_utf8_bytes(text) > 600 or List.len(steps) > 2 * max_saved + 1 { init(0) }
     else {
         rebuilt = List.fold(steps, init(0), |m, step| update(m, 1, step))
-        if rebuilt.ok and snapshot(rebuilt) == text { rebuilt } else { init(0) }
+        if rebuilt.ok and legacy_snapshot(rebuilt) == text { rebuilt } else { init(0) }
     }
 }
 
@@ -466,6 +478,316 @@ linear = [
     8713671192, 8796223969, 8879231179, 8962693534, 9046611744, 9130986518, 9215818563, 9301108584,
     9386857285, 9473065367, 9559733532, 9646862479, 9734452904, 9822505503, 9911020971, 10000000000,
 ]
+
+
+fail_msg : Model, Str -> Model
+fail_msg = |model, text| fail(model, text)
+
+## Questions use the same luminance/ratio helpers as contrast: level 1
+## pick the better text colour, level 2 judge AA normal (4.5:1), level 3
+## name the rating. Target is the canonical answer word(s).
+challenge_color : U64, U64, U64 -> Color
+challenge_color = |seed, round_no, salt| {
+    steps = [0, 51, 102, 153, 204, 255]
+    {
+        r: List.get(steps, challenge_pick(seed, round_no, salt, 6)) ?? 0,
+        g: List.get(steps, challenge_pick(seed, round_no, salt + 1, 6)) ?? 0,
+        b: List.get(steps, challenge_pick(seed, round_no, salt + 2, 6)) ?? 0,
+    }
+}
+
+challenge_question : U64, U64 -> { prompt : Str, target : Str }
+challenge_question = |seed, round_no| {
+    level = challenge_level(round_no)
+    first = challenge_color(seed, round_no, 0)
+    raw_second = challenge_color(seed, round_no, 3)
+    second = if raw_second == first { { ..raw_second, r: (raw_second.r + 51) % 256 } } else { raw_second }
+    if level == 1 {
+        target = if hundredths(ratio(first, black)) >= hundredths(ratio(first, white)) { "black" } else { "white" }
+        { prompt: "Which text colour has more contrast on ${hex(first)} — answer black or white.", target }
+    } else if level == 2 {
+        target = if at_least(ratio(first, second), 9, 2) { "yes" } else { "no" }
+        { prompt: "Does ${hex(first)} on ${hex(second)} pass AA normal text (4.5:1)? Answer yes or no.", target }
+    } else {
+        { prompt: "Rate ${hex(first)} on ${hex(second)} — answer aaa, aa, aa-large or fails.", target: rating(ratio(first, second)) }
+    }
+}
+
+## Compare answers ignoring case, spaces and hyphens, with synonyms folded.
+normalize_answer : Str -> Str
+normalize_answer = |text| {
+    squashed = lower_text(Str.from_utf8_lossy(List.fold(Str.to_utf8(text), [], |acc, b| {
+        if b == 32 or b == 45 or b == 44 { acc } else { List.append(acc, b) }
+    })))
+    match squashed {
+        "aalarge" => "aalargeonly"
+        "fail" => "failsaa"
+        "fails" => "failsaa"
+        "pass" => "yes"
+        "y" => "yes"
+        "n" => "no"
+        _ => squashed
+    }
+}
+
+check_answer : Model, Str -> U64
+check_answer = |model, text| {
+    guess = normalize_answer(text)
+    if guess == "" { 0 } else if guess == normalize_answer(model.target) { 1 } else { 2 }
+}
+
+answer_display : Model -> Str
+answer_display = |model| model.target
+
+perfect_answer : Model -> Str
+perfect_answer = |model| model.target
+
+hint_text : Model, Str -> Str
+hint_text = |model, prefix| {
+    tip = match challenge_level(model.round_no) {
+        1 => "pale backgrounds want black text and dark backgrounds want white; green channels move luminance most"
+        2 => "AA normal needs 4.5:1 — mid greys on white are borderline, so judge how far apart the lightnesses are"
+        _ => "AAA is 7:1, AA is 4.5:1, AA large only is 3:1, and below that fails AA"
+    }
+    "${prefix} ${tip}. ${model.prompt}"
+}
+
+## Arcade-quarter challenge: 9 seeded rounds in 3 escalating levels,
+## 3 lives, goal 600. Correct answers pay 50 + 50/level plus a streak
+## bonus; hint costs 25 points once per round; next skips a round (or,
+## after the end, starts the next seed); restart retries the seed.
+challenge_rounds : U64
+challenge_rounds = 9
+
+challenge_goal : U64
+challenge_goal = 600
+
+challenge_level : U64 -> U64
+challenge_level = |round_no| if round_no <= 3 { 1 } else if round_no <= 6 { 2 } else { 3 }
+
+## Deterministic LCG kept under 2^31 so the multiply never overflows U64.
+challenge_rng_steps : U64, U64 -> U64
+challenge_rng_steps = |value, steps| if steps == 0 { value } else { challenge_rng_steps((value * 1103515245 + 12345) % 2147483648, steps - 1) }
+
+challenge_pick : U64, U64, U64, U64 -> U64
+challenge_pick = |seed, round_no, salt, span| challenge_rng_steps(((seed % 1000003) * 1000003 + round_no * 97 + 12345) % 2147483648, salt + 1) % span
+
+## Plain natural number for seeds/snapshots; 999999999 means unparseable.
+parse_nat : Str -> U64
+parse_nat = |text| {
+    parsed = List.fold(Str.to_utf8(text), { value: 0, ok: Bool.True, count: 0 }, |acc, b| {
+        if b < 48 or b > 57 or acc.value > 100000000 {
+            { ..acc, ok: Bool.False }
+        } else {
+            { value: acc.value * 10 + (b - 48).to_u64(), ok: acc.ok, count: acc.count + 1 }
+        }
+    })
+    if parsed.ok and parsed.count > 0 { parsed.value } else { 999999999 }
+}
+
+## Challenge status under any normal result, plus the declared button row
+## hosts render as default controls / auto text box / Quake terminal keys.
+game_lines : Model -> List(Str)
+game_lines = |model| {
+    buttons = "[Challenge] [Hint] [Next] [Help]"
+    if model.gmode == 0 {
+        [buttons]
+    } else {
+        status = "Score: ${model.score.to_str()} / Goal: ${challenge_goal.to_str()}  Streak: ${model.streak.to_str()}  Level: ${challenge_level(model.round_no).to_str()}  Round: ${model.round_no.to_str()}/${challenge_rounds.to_str()}  Lives: ${model.lives.to_str()}"
+        headline = if model.gmode == 1 {
+            model.prompt
+        } else if model.gmode == 2 {
+            "🏆 You win! Final score ${model.score.to_str()}."
+        } else {
+            "Game over. Final score ${model.score.to_str()}."
+        }
+        base = [status, headline]
+        warned = if model.gmode == 1 and model.lives == 1 { List.append(base, "⚠ Danger: 1 life left!") } else { base }
+        List.append(warned, buttons)
+    }
+}
+
+view_lines : Model -> List(Str)
+view_lines = |model| List.concat(lines(model), game_lines(model))
+
+start_challenge : Model, U64 -> Model
+start_challenge = |model, seed| {
+    question = challenge_question(seed, 1)
+    { ..model, gmode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "Challenge started (seed ${seed.to_str()})! ${question.prompt} Hint costs 25 points, next skips a round." }
+}
+
+challenge_cmd : Model, List(Str) -> Model
+challenge_cmd = |model, words| {
+    if List.len(words) == 1 {
+        start_challenge(model, if model.seed == 0 { 1 } else { model.seed + 1 })
+    } else if List.len(words) == 2 {
+        seed = parse_nat(Commands.arg(words, 1))
+        if seed == 0 or seed > 100000000 {
+            fail_msg(model, "Enter challenge or challenge <seed>, like challenge 42.")
+        } else {
+            start_challenge(model, seed)
+        }
+    } else {
+        fail_msg(model, "Enter challenge or challenge <seed>, like challenge 42.")
+    }
+}
+
+finish_challenge : Model, Str -> Model
+finish_challenge = |model, prefix| {
+    won = model.score >= challenge_goal
+    gmode = if won { 2 } else { 3 }
+    outcome = if won { "You win! 🏆" } else { "Game over." }
+    { ..model, gmode, target: "", prompt: "", ok: Bool.True, message: "${prefix} ${outcome} Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
+}
+
+advance_challenge : Model, Str -> Model
+advance_challenge = |model, prefix| {
+    if model.round_no >= challenge_rounds {
+        finish_challenge(model, prefix)
+    } else {
+        round_no = model.round_no + 1
+        question = challenge_question(model.seed, round_no)
+        { ..model, round_no, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "${prefix} Round ${round_no.to_str()} of ${challenge_rounds.to_str()} (level ${challenge_level(round_no).to_str()}): ${question.prompt}" }
+    }
+}
+
+answer_text_of : List(Str) -> Str
+answer_text_of = |words| List.fold(words, { index: 0, text: "" }, |acc, word| {
+    if acc.index == 0 {
+        { index: 1, text: "" }
+    } else if acc.text == "" {
+        { index: acc.index + 1, text: word }
+    } else {
+        { index: acc.index + 1, text: "${acc.text} ${word}" }
+    }
+}).text
+
+answer_cmd : Model, List(Str) -> Model
+answer_cmd = |model, words| {
+    if model.gmode != 1 {
+        fail_msg(model, "No challenge is running. Type challenge to start one.")
+    } else {
+        outcome = check_answer(model, answer_text_of(words))
+        if outcome == 0 {
+            fail_msg(model, "Answer black or white, yes or no, or a rating like aa-large, depending on the question.")
+        } else if outcome == 1 {
+            bonus = if model.streak > 5 { 50 } else { model.streak * 10 }
+            points = 50 + challenge_level(model.round_no) * 50 + bonus
+            scored = { ..model, score: model.score + points, streak: model.streak + 1 }
+            advance_challenge(scored, "Correct! +${points.to_str()} points (score ${scored.score.to_str()}).")
+        } else {
+            lives = model.lives - 1
+            hurt = { ..model, lives, streak: 0 }
+            if lives == 0 {
+                { ..hurt, gmode: 3, target: "", prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${answer_display(model)}. Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry, or next for a new seed." }
+            } else {
+                life_word = if lives == 1 { "life" } else { "lives" }
+                warning = if lives == 1 { " ⚠ Danger: 1 life left!" } else { "" }
+                fail_msg(hurt, "Wrong — ${lives.to_str()} ${life_word} left.${warning} ${model.prompt}")
+            }
+        }
+    }
+}
+
+hint_cmd : Model -> Model
+hint_cmd = |model| {
+    if model.gmode != 1 {
+        fail_msg(model, "No challenge is running. Type challenge to start one.")
+    } else if model.hinted {
+        { ..model, ok: Bool.True, message: hint_text(model, "Hint already paid for:") }
+    } else {
+        score = if model.score >= 25 { model.score - 25 } else { 0 }
+        charged = { ..model, score, hinted: Bool.True }
+        { ..charged, ok: Bool.True, message: hint_text(charged, "Hint (-25 points, score ${score.to_str()}):") }
+    }
+}
+
+next_cmd : Model -> Model
+next_cmd = |model| {
+    if model.gmode == 1 {
+        advance_challenge({ ..model, streak: 0 }, "Skipped — the answer was ${answer_display(model)}.")
+    } else if model.gmode == 2 or model.gmode == 3 {
+        start_challenge(model, model.seed + 1)
+    } else {
+        fail_msg(model, "No challenge is running. Type challenge to start one.")
+    }
+}
+
+restart_cmd : Model -> Model
+restart_cmd = |model| start_challenge(model, if model.seed == 0 { 1 } else { model.seed })
+
+## Snapshot form for challenge state: numeric state, then the legacy
+## snapshot text, replayed so the normal result matches. Prompt/target
+## are re-derived from seed+round_no, never stored.
+restore_challenge : Model, List(Str) -> Model
+restore_challenge = |model, words| {
+    seed = parse_nat(Commands.arg(words, 1))
+    round_no = parse_nat(Commands.arg(words, 2))
+    score = parse_nat(Commands.arg(words, 3))
+    lives = parse_nat(Commands.arg(words, 4))
+    streak = parse_nat(Commands.arg(words, 5))
+    gmode = parse_nat(Commands.arg(words, 6))
+    hinted = parse_nat(Commands.arg(words, 7))
+    legacy = List.fold(words, { index: 0, text: "" }, |acc, word| {
+        if acc.index < 8 {
+            { index: acc.index + 1, text: "" }
+        } else if acc.text == "" {
+            { index: acc.index + 1, text: word }
+        } else {
+            { index: acc.index + 1, text: "${acc.text} ${word}" }
+        }
+    }).text
+    valid = seed >= 1 and seed <= 100000000 and round_no >= 1 and round_no <= challenge_rounds and score <= 100000 and lives <= 3 and streak <= challenge_rounds and gmode >= 1 and gmode <= 3 and hinted <= 1 and (gmode != 1 or lives >= 1)
+    if !valid {
+        fail_msg(model, "That challenge snapshot is not valid.")
+    } else {
+        base = if legacy == "" { init(0) } else { legacy_restore(legacy) }
+        if legacy != "" and legacy_snapshot(base) != legacy {
+            fail_msg(model, "That challenge snapshot is not valid.")
+        } else {
+            question = challenge_question(seed, round_no)
+            prompt = if gmode == 1 { question.prompt } else { "" }
+            target = if gmode == 1 { question.target } else { "" }
+            message = if gmode == 1 {
+                "Challenge restored. ${question.prompt}"
+            } else if gmode == 2 {
+                "Challenge restored: you won with ${score.to_str()} points! Type restart or next."
+            } else {
+                "Challenge restored: game over with ${score.to_str()} points. Type restart or next."
+            }
+            { ..base, gmode, score, lives, streak, round_no, seed, target, prompt, hinted: hinted == 1, ok: Bool.True, message }
+        }
+    }
+}
+
+## Test driver: answer every round exactly, through the public commands.
+challenge_play_perfect : U64 -> Model
+challenge_play_perfect = |seed| List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge ${seed.to_str()}"), |model, _round| update(model, 1, "answer ${perfect_answer(model)}"))
+
+## With no challenge running the snapshot is exactly the legacy form, so
+## old snapshots restore unchanged; a challenge adds its numeric state
+## ahead of the same legacy text (aliases like guess are never stored).
+snapshot : Model -> Str
+snapshot = |model| {
+    if model.gmode == 0 {
+        legacy_snapshot(model)
+    } else {
+        hinted = if model.hinted { "1" } else { "0" }
+        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.gmode.to_str()} ${hinted}"
+        legacy = legacy_snapshot(model)
+        if legacy == "" { state } else { "${state} ${legacy}" }
+    }
+}
+
+restore : Str -> Model
+restore = |text| {
+    if Str.starts_with(text, "challenge-state ") {
+        restored = restore_challenge(init(0), Str.split_on(text, " "))
+        if restored.ok { restored } else { init(0) }
+    } else {
+        legacy_restore(text)
+    }
+}
 
 ## Oracles from published WCAG values and hand conversion: black on white
 ## is 21:1, #777777 on white is 4.4776:1 and #767676 is 4.54:1; #336699 is
@@ -526,3 +848,35 @@ expect restore("save;contrast #000000 #FFFFFF") == init(0) and restore("contrast
 expect Str.contains(view(checked_pair), "Color Contrast") and Str.contains(records(checked_pair), "21.00:1 (AAA)")
 expect Str.contains(stdio_view(update(init(0), 1, "palette #336699")), "Complement: #996633")
 expect List.len(linear) == 256 and channel(255) == 10000000000 and channel(119) == 1844749945
+
+## Challenge: seeded determinism, hint/next, win/lose to completion,
+## restart after the end, and snapshot restore (legacy and challenge).
+expect update(init(0), 1, "challenge 1").gmode == 1 and update(init(0), 1, "challenge 1").lives == 3
+expect update(init(0), 1, "challenge 1").prompt == update(init(0), 1, "challenge 1").prompt
+expect Str.contains(view(update(init(0), 1, "challenge 1")), "[Challenge] [Hint] [Next] [Help]")
+expect Str.contains(view(update(init(0), 1, "challenge 1")), "Score: 0 / Goal: 600  Streak: 0  Level: 1  Round: 1/9  Lives: 3")
+expect update(update(init(0), 1, "challenge 1"), 1, Str.concat("guess ", update(init(0), 1, "challenge 1").target)).round_no == 2
+expect update(update(init(0), 1, "challenge 1"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)).score == 100
+expect update(update(update(init(0), 1, "challenge 1"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)), 1, "hint").score == 75
+expect update(update(update(update(init(0), 1, "challenge 1"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)), 1, "hint"), 1, "hint").score == 75
+expect update(update(init(0), 1, "challenge 1"), 1, "hint").score == 0
+expect update(update(update(init(0), 1, "challenge 1"), 1, "next"), 1, "next").round_no == 3
+expect List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next")).gmode == 3
+expect challenge_play_perfect(1).gmode == 2
+expect challenge_play_perfect(1).score == 1650
+expect challenge_play_perfect(1).streak == 9
+expect update(challenge_play_perfect(1), 1, "next").seed == 2 and update(challenge_play_perfect(1), 1, "next").gmode == 1
+expect update(challenge_play_perfect(1), 1, "restart").seed == 1 and update(challenge_play_perfect(1), 1, "restart").round_no == 1
+expect update(update(init(0), 1, "challenge 1"), 1, "answer purple").lives == 2
+expect Str.contains(view(update(update(update(init(0), 1, "challenge 1"), 1, "answer purple"), 1, "answer purple")), "Danger: 1 life left")
+expect update(update(update(update(init(0), 1, "challenge 1"), 1, "answer purple"), 1, "answer purple"), 1, "answer purple").gmode == 3
+expect update(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer purple"), 1, "answer purple"), 1, "answer purple"), 1, "restart").lives == 3
+expect challenge_play_perfect(1).seed == 1 and challenge_play_perfect(1).round_no == 9 and challenge_play_perfect(1).lives == 3 and challenge_play_perfect(1).hinted == Bool.False
+expect legacy_snapshot(challenge_play_perfect(1)) == ""
+expect Str.starts_with(snapshot(challenge_play_perfect(1)), "challenge-state 1 9 1650 3 9 2 0")
+expect restore(snapshot(challenge_play_perfect(1))).gmode == 2 and restore(snapshot(challenge_play_perfect(1))).score == 1650
+expect restore(snapshot(update(update(init(0), 1, "challenge 1"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)))).score == 100
+expect !update(init(0), 1, "answer purple").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "next").ok
+expect normalize_answer("AA-large") == normalize_answer("AA large only") and normalize_answer("fails") == normalize_answer("fails AA")
+expect snapshot(update(init(0), 1, "contrast #000000 #FFFFFF")) == "contrast #000000 #FFFFFF"
+expect restore(snapshot(update(update(update(init(0), 1, "challenge 1"), 1, "contrast #000000 #FFFFFF"), 1, Str.concat("answer ", update(init(0), 1, "challenge 1").target)))).mode == "contrast"
