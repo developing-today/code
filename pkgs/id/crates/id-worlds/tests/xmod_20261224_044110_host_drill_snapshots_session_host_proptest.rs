@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Cross-module property-based tests for `host_drill`, `host_snapshots`,
 //! and `session_host` (`Refs #20785`).
 //!
