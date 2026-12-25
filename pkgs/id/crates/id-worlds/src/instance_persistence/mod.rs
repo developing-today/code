@@ -559,6 +559,7 @@ fn validate_backup_id(backup_id: &str) -> Result<(), WorldPersistenceError> {
 
 /// Receipt returned by [`HostedBackupSyncClient::push_backup`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostedBackupPushReceipt {
     /// Backup identifier accepted by the hosted service.
     pub backup_id: String,
@@ -574,6 +575,7 @@ pub struct HostedBackupPushReceipt {
 
 /// Receipt returned by [`HostedBackupSyncClient::pull_backup`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostedBackupPullReceipt {
     /// Backup identifier pulled from the hosted service.
     pub backup_id: String,
@@ -972,5 +974,38 @@ mod proptests {
             prop_assert!(validate_backup_id(&format!("{head}/{tail}")).is_err(), "slash in backup id must be rejected");
             prop_assert!(validate_backup_id(&"a".repeat(128 + extra)).is_err());
         }
+    }
+
+    #[test]
+    fn hosted_backup_receipts_reject_unknown_fields() {
+        let push = HostedBackupPushReceipt {
+            backup_id: "backup-01".to_owned(),
+            manifest_digest: "0".repeat(64),
+            archive_blake3: "1".repeat(64),
+            archive_bytes: 1024,
+            custody: None,
+        };
+        let mut push_val = serde_json::to_value(&push).expect("serialize HostedBackupPushReceipt");
+        assert_eq!(
+            serde_json::from_value::<HostedBackupPushReceipt>(push_val.clone())
+                .expect("roundtrip HostedBackupPushReceipt"),
+            push
+        );
+        push_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<HostedBackupPushReceipt>(push_val)
+            .expect_err("HostedBackupPushReceipt must reject unknown fields");
+        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+
+        let pull_err = serde_json::from_str::<HostedBackupPullReceipt>(
+            r#"{"unexpected_extra":true,"backup_id":"backup-01","output_path":"/tmp/backup.idbundle","verification":{}}"#,
+        )
+        .expect_err("HostedBackupPullReceipt must reject unknown fields");
+        assert!(
+            pull_err.to_string().contains("unknown field"),
+            "unexpected error: {pull_err}"
+        );
     }
 }
