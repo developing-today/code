@@ -38,7 +38,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/stdio/build.
 
 ## Manifest metadata (`app.toml`)
 
-- **App:** `elevator-dispatch` (`Elevator Dispatch`, `0.1.0`), web adapter route `/elevator-dispatch`
+- **App:** `elevator-dispatch` (`Elevator Dispatch`, `0.1.0`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/elevator-dispatch"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/elevator-dispatch-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`; 36 `expect` tests in `game/Game.roc`)
