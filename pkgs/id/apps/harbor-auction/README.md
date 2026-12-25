@@ -22,7 +22,7 @@ cover is for trusted pass-and-play, not cryptographic secrecy.
 
 ## Platforms and build
 
-`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and includes 35 inline `expect` tests).
+`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 35 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

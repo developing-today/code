@@ -457,7 +457,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| {
@@ -566,7 +566,7 @@ expect {
     and update(a, 1, "v").difficulty == a.difficulty and update(a, 1, "v").notice != ""
     and cpu(a) and Str.contains(records(a), "\"cpu\":true") and List.len(b.turns) == 4 and !cpu(b)
     and restore(snapshot(b)) == b and commit(start, 99) == start
-    and layout(start, 320, 240) == view(start) and Str.contains(wants(start), "subscribe")
+    and layout(start, 320, 240) == view(start) and Str.starts_with(wants(start), "{")
 }
 
 expect {

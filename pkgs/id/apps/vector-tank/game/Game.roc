@@ -810,7 +810,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.phase == "play" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" } else { "{}" }
 
 ## ---- records, snapshot and restore ---------------------------------------------
 
@@ -1043,7 +1043,7 @@ expect {
     refused = update(over, 0, "x")
     over.phase == "lost"
     and refused.tick == over.tick and refused.log == over.log and Str.contains(refused.notice, "rematch")
-    and Str.contains(wants(over), "[]") and Str.contains(wants(init(0)), "time.tick")
+    and (wants(over) == "{}") and Str.contains(wants(init(0)), "time.tick")
 }
 ## Rejected input used to return the model untouched and silent; now it
 ## returns it untouched except for a notice naming the way on.
@@ -1091,7 +1091,7 @@ expect {
         and update(paused, 0, "{\"v\":1,\"cap\":\"time.tick\"}") == paused
         and update(paused, 0, "x").tick == paused.tick and Str.contains(update(paused, 0, "x").notice, "Paused")
         and update(paused, 0, " ").tick == paused.tick and Str.contains(update(paused, 0, " ").notice, "Paused")
-        and Str.contains(wants(paused), "[]")
+        and (wants(paused) == "{}")
         and Str.contains(wants(active), "time.tick")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(records(paused), "\"paused\":true")

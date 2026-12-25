@@ -88,6 +88,7 @@ pub mod membrane;
 pub mod owner_review;
 pub mod parcel;
 pub mod performance_rank;
+pub mod pinned_deps;
 pub mod platform_declaration;
 pub mod platform_performance;
 pub mod platform_performance_fixture;

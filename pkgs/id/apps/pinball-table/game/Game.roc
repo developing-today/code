@@ -725,7 +725,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.phase == "play" { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{}" }
 
 ## ---- records, snapshot and restore ---------------------------------------------
 
@@ -978,7 +978,7 @@ expect {
     # Intentionally changed: input after game over now answers with a notice
     # (tick/score/log untouched) instead of silently returning the model.
     blocked = update(over, 0, "l")
-    blocked.tick == over.tick and blocked.log == over.log and Str.contains(blocked.notice, "rematch") and Str.contains(update(over, 0, "launch").notice, "next") and Str.contains(wants(over), "[]") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and Str.contains(wants(init(0)), "[]")
+    blocked.tick == over.tick and blocked.log == over.log and Str.contains(blocked.notice, "rematch") and Str.contains(update(over, 0, "launch").notice, "next") and (wants(over) == "{}") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and (wants(init(0)) == "{}")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(play(init(5), ["l"]), ["restart"]) == init(5)
 # Intentionally changed: invalid input is no longer silent - it sets a

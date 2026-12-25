@@ -46,6 +46,7 @@ note_text = |code|
     else if code == 11 { "Next/rematch is available after the match ends." }
     else if code == 12 { "Pass is only available while bidding." }
     else if code == 13 { "Your turn - the CPU has no seat to run right now." }
+    else if code == 14 { "Nothing to select while ordering - X orders the upcard, Z passes, F goes alone." }
     else { "" }
 
 # A successful commit always appends one journal digit; a rejected one
@@ -356,57 +357,89 @@ cpu_all = |m| List.fold(List.repeat("", 64), m, |acc, _step|
     if cpu(acc) { commit(acc, bot(acc)) } else { acc })
 
 
+# Reset/next keep the chosen setup (humans, CPU level, hint) instead
+# of silently dropping back to one human on Normal.
+restart : Model, U64 -> Model
+restart = |m, seed| {
+    ..init(seed), humans: m.humans, difficulty: m.difficulty,
+    hint: m.hint, hidden: m.humans > 1,
+}
+
+# Every declared label works verbatim: the bracketed Buttons row
+# ("[X order]", "[C cpu]", "[Hint]"), the bare label ("X order"),
+# the word ("pass"), and upper/lower case forms all reach the same
+# action in text and terminal hosts alike.
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" or key == "Reset" or key == "RESET" { init(m.seed) }
-    else if key == "h" or key == "H" or key == "hint" or key == "Hint" or key == "HINT" {
+    if key == "reset" or key == "Reset" or key == "RESET" or key == "[Reset]" { restart(m, m.seed) }
+    else if key == "h" or key == "H" or key == "hint" or key == "Hint" or key == "HINT" or key == "[Hint]" {
         { ..m, hint: !m.hint, note: 0 }
     }
-    else if key == "w" or key == "W" or key == "undo" or key == "Undo" or key == "UNDO" { undo(m) }
+    else if key == "w" or key == "W" or key == "undo" or key == "Undo" or key == "UNDO" or key == "[Undo]" { undo(m) }
     else if m.stage == "over" {
-        if key == "next" or key == "n" or key == "N" or key == "Next" or key == "NEXT"
-            or key == "rematch" or key == "Rematch" or key == "REMATCH" { init(m.seed + 1) }
+        if key == "next" or key == "n" or key == "N" or key == "Next" or key == "NEXT" or key == "[Next]"
+            or key == "rematch" or key == "Rematch" or key == "REMATCH" or key == "[Rematch]" { restart(m, m.seed + 1) }
         else { { ..m, note: 10 } }
     }
-    else if key == "u" or key == "U" {
+    else if key == "u" or key == "U" or key == "humans" or key == "Humans" or key == "HUMANS"
+        or key == "U humans" or key == "[U humans]" {
         if m.journal == "" {
             humans = m.humans % 4 + 1
             { ..m, humans: humans, hidden: humans > 1, note: 0 }
         } else { { ..m, note: 7 } }
     }
-    else if key == "v" or key == "V" {
+    else if key == "v" or key == "V" or key == "difficulty" or key == "Difficulty" or key == "DIFFICULTY"
+        or key == "V cpu" or key == "[V cpu]" {
         if m.journal == "" { { ..m, difficulty: m.difficulty % 3 + 1, note: 0 } }
         else { { ..m, note: 7 } }
     }
-    else if key == "b" or key == "B" { { ..commit(m, bot(m)), note: 0 } }
-    else if key == "c" or key == "C" or key == "cpu" or key == "Cpu" or key == "CPU" {
-        if cpu(m) { { ..cpu_all(m), note: 0 } } else { { ..m, note: 13 } }
+    else if key == "b" or key == "B" {
+        # Practice shortcut must not act for a hidden hotseat hand.
+        if m.hidden { { ..m, note: 6 } } else { { ..commit(m, bot(m)), note: 0 } }
     }
-    else if cpu(m) { { ..m, note: 5 } }
     else if m.hidden {
-        if key == "x" or key == "X" or key == "reveal" or key == "Reveal" {
+        if key == "x" or key == "X" or key == "reveal" or key == "Reveal" or key == "REVEAL"
+            or key == "X reveal" or key == "[X reveal]" {
             { ..m, hidden: Bool.False, note: 0 }
         } else { { ..m, note: 6 } }
     }
-    else if key == "a" or key == "d" or key == "A" or key == "D" or key == "<" or key == ">"
-        or key == "left" or key == "right" or key == "Left" or key == "Right" {
-        n = choices(m)
-        pos = if key == "a" or key == "A" or key == "<" or key == "left" or key == "Left" {
-            (m.pos + n - 1) % n
-        } else { (m.pos + 1) % n }
-        { ..m, pos: pos, note: 0 }
+    else if key == "c" or key == "C" or key == "cpu" or key == "Cpu" or key == "CPU"
+        or key == "C cpu" or key == "[C cpu]" {
+        if cpu(m) { { ..cpu_all(m), note: 0 } } else { { ..m, note: 13 } }
     }
-    else if key == "x" or key == "X" or key == "play" or key == "Play" or key == "call" or key == "Call" {
+    else if cpu(m) { { ..m, note: 5 } }
+    else if key == "a" or key == "d" or key == "A" or key == "D" or key == "<" or key == ">"
+        or key == "[<]" or key == "[>]"
+        or key == "left" or key == "right" or key == "Left" or key == "Right"
+        or key == "LEFT" or key == "RIGHT" {
+        if m.stage == "order" { { ..m, note: 14 } }
+        else {
+            n = choices(m)
+            pos = if key == "a" or key == "A" or key == "<" or key == "[<]"
+                or key == "left" or key == "Left" or key == "LEFT" {
+                (m.pos + n - 1) % n
+            } else { (m.pos + 1) % n }
+            { ..m, pos: pos, note: 0 }
+        }
+    }
+    else if key == "x" or key == "X" or key == "play" or key == "Play" or key == "PLAY"
+        or key == "call" or key == "Call" or key == "CALL"
+        or key == "X order" or key == "[X order]" or key == "X call" or key == "[X call]"
+        or key == "X discard" or key == "[X discard]" or key == "X play" or key == "[X play]"
+        or key == "X reveal" or key == "[X reveal]" {
         try_commit(m, m.pos, 2)
     }
-    else if key == "z" or key == "Z" or key == "pass" or key == "Pass" {
+    else if key == "z" or key == "Z" or key == "pass" or key == "Pass" or key == "PASS"
+        or key == "Z pass" or key == "[Z pass]" {
         try_commit(m, 9, if m.stage == "order" or m.stage == "name" { 3 } else { 12 })
     }
-    else if key == "f" or key == "F" or key == "alone" or key == "Alone" {
+    else if key == "f" or key == "F" or key == "alone" or key == "Alone" or key == "ALONE"
+        or key == "F alone" or key == "[F alone]" {
         if m.stage == "order" or m.stage == "name" { try_commit(m, 6 + m.pos, 4) }
         else { { ..m, note: 4 } }
     }
-    else if key == "next" or key == "n" or key == "rematch" or key == "Next" or key == "Rematch" {
+    else if key == "next" or key == "n" or key == "N" or key == "Next" or key == "NEXT" or key == "[Next]"
+        or key == "rematch" or key == "Rematch" or key == "REMATCH" or key == "[Rematch]" {
         { ..m, note: 11 }
     }
     else { { ..m, note: 1 } }
@@ -429,10 +462,10 @@ prompt = |m| {
     if m.stage == "over" { if m.p1 > m.p2 { "P1 + P3 win!  [Next] [Reset]" } else { "P2 + P4 win!  [Next] [Reset]" } }
     else if cpu(m) { "${who} CPU   [C cpu] runs to your turn" }
     else if m.hidden { "Pass to ${who}. X to reveal." }
-    else if m.stage == "order" { "${who}   [X order ${suit(m.up % 4)}]   [Z pass]   hand value ${bid_value(m, m.up % 4).to_str()}\n[F alone]  (12+ usually calls, 21+ alone)" }
+    else if m.stage == "order" { "${who}   [X order] ${suit(m.up % 4)}   [Z pass]   hand value ${bid_value(m, m.up % 4).to_str()}\n[F alone]  (12+ usually calls, 21+ alone)" }
     else if m.stage == "name" {
         option = if can_pass(m) { "z pass" } else { "Dealer must call" }
-        "${who}   [<][>] suit   [X call ${suit(candidate(m, m.pos))}]   hand value ${bid_value(m, candidate(m, m.pos)).to_str()}\n[F alone]  ${option}"
+        "${who}   [<][>] suit   [X call] ${suit(candidate(m, m.pos))}   hand value ${bid_value(m, candidate(m, m.pos)).to_str()}\n[F alone]  ${option}"
     }
     else if m.stage == "discard" { "${who}   [<][>] card   [X discard]" }
     else if legal(hand(m), m.trump, m.lead, at(hand(m), m.pos)) { "${who}   [<][>] card (* = legal)   [X play]" }
@@ -506,18 +539,37 @@ hint_line = |m|
         }
     }
 
+# End-of-match grade by winning margin; a solo loss grades F.
+grade_line : Model -> Str
+grade_line = |m|
+    if m.stage != "over" { "" }
+    else {
+        margin = if m.p1 > m.p2 { m.p1 - m.p2 } else { m.p2 - m.p1 }
+        grade =
+            if m.humans == 1 and m.p2 > m.p1 { "F" }
+            else if margin >= 8 { "S" }
+            else if margin >= 5 { "A" }
+            else if margin >= 3 { "B" }
+            else { "C" }
+        winner = if m.p1 > m.p2 { "P1+3 won" } else { "P2+4 won" }
+        deals_word = if m.deals == 1 { "deal" } else { "deals" }
+        "\nGrade ${grade} - ${winner} by ${margin.to_str()} in ${m.deals.to_str()} ${deals_word}. Next/rematch or Reset to play again."
+    }
+
 buttons : Model -> Str
-buttons = |m|
+buttons = |m| {
+    setup = if m.journal == "" and m.stage != "over" and !cpu(m) { "[U humans] [V cpu] " } else { "" }
     if m.stage == "over" { "Buttons: [Next] [Rematch] [Reset] [Undo] [Hint]" }
     else if cpu(m) { "Buttons: [C cpu] [Hint] [Undo] [Reset]" }
-    else if m.hidden { "Buttons: [X reveal] [Hint] [Undo] [Reset]" }
-    else if m.stage == "order" { "Buttons: [X order] [Z pass] [F alone] [Hint] [Undo] [Reset]" }
+    else if m.hidden { "Buttons: ${setup}[X reveal] [Hint] [Undo] [Reset]" }
+    else if m.stage == "order" { "Buttons: ${setup}[X order] [Z pass] [F alone] [Hint] [Undo] [Reset]" }
     else if m.stage == "name" {
         if can_pass(m) { "Buttons: [<] [>] [X call] [Z pass] [F alone] [Hint] [Undo] [Reset]" }
         else { "Buttons: [<] [>] [X call] [F alone] [Hint] [Undo] [Reset]" }
     }
     else if m.stage == "discard" { "Buttons: [<] [>] [X discard] [Hint] [Undo] [Reset]" }
     else { "Buttons: [<] [>] [X play] [Hint] [Undo] [Reset]" }
+}
 
 view : Model -> Str
 view = |m| {
@@ -527,16 +579,16 @@ view = |m| {
     round = "Hand ${m.deals.to_str()}  ${contract}  Tricks ${m.odd.to_str()}-${m.even.to_str()}"
     detail = "Dealer P${m.dealer.to_str()}   Up ${face(m.up)}   Trump ${suit(m.trump)}"
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    setup = if m.journal == "" { "\nu humans ${m.humans.to_str()}   v CPU ${level}" } else { "" }
+    setup = if m.journal == "" and m.stage != "over" and !cpu(m) { "\n[U humans] ${m.humans.to_str()}   [V cpu] ${level}" } else { "" }
     note_line = if m.note == 0 { "" } else { "\n! ${note_text(m.note)}" }
-    "${score}\n${goal_line(m)}\n${round}\n${detail}\n${m.report}\n${m.last}\nTable${m.table}\n${rack(m)}\n${prompt(m)}${hint_line(m)}${note_line}\n${buttons(m)}${setup}"
+    "${score}\n${goal_line(m)}\n${round}\n${detail}\n${m.report}\n${m.last}\nTable${m.table}\n${rack(m)}\n${prompt(m)}${grade_line(m)}${hint_line(m)}${note_line}\n${buttons(m)}${setup}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| {
@@ -616,7 +668,7 @@ restore = |text| {
                 } else if tail.seen { 99 } else { 0 }
             saved = { ..replay, pos: pos, hidden: veil, hint: hint_flag, note: note_code }
             if (veil and !replay.hidden) or ((veil or cpu(replay)) and pos != 0)
-                or pos >= choices(replay) or note_code > 13
+                or pos >= choices(replay) or note_code > 14
                 or (tail.seen and (List.len(tail_bytes) < 2 or List.len(tail_bytes) > 3
                     or number(tail_bytes, 0, 1) > 1))
                 or snapshot(saved) != text { init(0) }
@@ -682,7 +734,7 @@ expect {
     solo = play(init(37), "uuuxzxf")
     solo.maker == 2 and solo.sleeping == 4 and solo.stage == "play" and solo.seat == 1
     and next_seat(3, 4) == 1 and next_seat(4, 1) == 2
-    and play(solo, "bbb").count == 0 and play(solo, "bbb").odd + play(solo, "bbb").even == 1
+    and play(solo, "xbxbxb").count == 0 and play(solo, "xbxbxb").odd + play(solo, "xbxbxb").even == 1
 }
 
 # Oracle: each seat holds exactly one card in this last trick. JD beats
@@ -720,7 +772,7 @@ expect {
     and play(automatic, "adxfz").note == 5
     and List.len(Str.to_utf8(play(automatic, "b").journal)) == List.len(Str.to_utf8(automatic.journal)) + 1 and !cpu(play(automatic, "c"))
     and play(automatic, "c").stage == "play" and restore(snapshot(play(automatic, "c"))) == play(automatic, "c")
-    and Str.contains(records(automatic), "\"cpu\":true") and Str.contains(wants(automatic), "requests")
+    and Str.contains(records(automatic), "\"cpu\":true") and Str.starts_with(wants(automatic), "{")
 }
 expect {
     start = init(62)
@@ -777,7 +829,7 @@ expect {
     and Str.contains(view(danger_game), "P1+3 leads by 2")
     and Str.contains(view(danger_game), "DANGER: P1+3 at match point")
     and Str.contains(view(danger_game), "one more euchres the call")
-    and Str.contains(view(start), "Buttons: [X order] [Z pass] [F alone] [Hint] [Undo] [Reset]")
+    and Str.contains(view(start), "Buttons: [U humans] [V cpu] [X order] [Z pass] [F alone] [Hint] [Undo] [Reset]")
     and Str.contains(records(danger_game), "\"leader\":\"p1\"")
     and Str.contains(records(danger_game), "\"danger\":true")
     and Str.contains(records(start), "\"leader\":\"tied\"")
@@ -836,4 +888,63 @@ expect {
     and update(playing, 1, "cpu").note == 13
     and { ..update(playing, 1, "alone"), note: 0 } == playing
     and Str.contains(view(update(start, 1, "?")), "! Unknown key")
+}
+
+# Oracle: declared labels work verbatim (bracketed, bare, capitalized),
+# setup is a declared button row before the first decision, the
+# practice shortcut and CPU key cannot act on a hidden hotseat hand,
+# and selecting while ordering explains itself (note 14 round-trips).
+expect {
+    start = init(0)
+    setup = update(update(start, 1, "[U humans]"), 1, "[V cpu]")
+    hotseat = play(init(12), "uuuxz")
+    cpu_turn = play(init(39), "x")
+    playing = play(start, "xc")
+    setup.humans == 2 and setup.difficulty == 3 and setup.hidden
+    and !update(setup, 1, "[X reveal]").hidden
+    and update(start, 1, "X order") == update(start, 1, "x")
+    and update(start, 1, "[Z pass]") == update(start, 1, "z")
+    and update(start, 1, "F alone") == update(start, 1, "f")
+    and update(cpu_turn, 1, "[C cpu]") == update(cpu_turn, 1, "c")
+    and update(playing, 1, "PLAY") == update(playing, 1, "x")
+    and update(playing, 1, "PASS").note == 12 and update(playing, 1, "ALONE").note == 4
+    and Str.contains(view(update(start, 1, "[Hint]")), "Hint for P1 only:")
+    and update(start, 1, "N").note == 11 and update(start, 1, "[Next]").note == 11
+    and update(start, 1, "REMATCH").note == 11
+    and update(start, 1, "a").note == 14
+    and { ..update(start, 1, "a"), note: 0 } == start
+    and restore(snapshot(update(start, 1, "a"))) == update(start, 1, "a")
+    and hotseat.hidden and update(hotseat, 1, "b").note == 6
+    and update(hotseat, 1, "b").journal == hotseat.journal
+    and update(hotseat, 1, "c").note == 6
+    and !update(hotseat, 1, "REVEAL").hidden
+}
+
+# Oracle: solo win and solo loss both played to completion (last
+# trick, CPU replies via c), graded, and Next/Reset keep the setup.
+expect {
+    fresh = init(51)
+    won = play({
+        ..fresh, difficulty: 3, hint: Bool.True, stage: "play", maker: 1, trump: 0,
+        odd: 2, even: 2, p1: 9,
+        pile: [12, 0, 0, 0, 0, 4, 0, 0, 0, 0, 24, 0, 0, 0, 0, 13, 0, 0, 0, 0],
+    }, "xc")
+    lost = play({
+        ..fresh, difficulty: 3, hint: Bool.True, stage: "play", maker: 2, trump: 0,
+        odd: 2, even: 2, p2: 9,
+        pile: [4, 0, 0, 0, 0, 12, 0, 0, 0, 0, 24, 0, 0, 0, 0, 13, 0, 0, 0, 0],
+    }, "xc")
+    rematch = update(won, 1, "[Rematch]")
+    reset_hot = update({ ..won, humans: 4 }, 1, "[Reset]")
+    won.stage == "over" and won.outcome == "p1" and won.p1 == 10
+    and Str.contains(view(won), "Grade S - P1+3 won by 10")
+    and lost.stage == "over" and lost.outcome == "p2" and lost.p2 == 10
+    and Str.contains(view(lost), "Grade F - P2+4 won by 10")
+    and Str.contains(records(lost), "\"outcome\":\"p2\"")
+    and rematch.seed == won.seed + 1 and rematch.stage == "order"
+    and rematch.humans == 1 and rematch.difficulty == 3 and rematch.hint
+    and rematch.p1 == 0 and rematch.p2 == 0
+    and update(lost, 1, "next").difficulty == 3 and update(lost, 1, "next").hint
+    and reset_hot.seed == won.seed and reset_hot.humans == 4 and reset_hot.hidden
+    and reset_hot.difficulty == 3 and reset_hot.hint
 }

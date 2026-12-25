@@ -1,9 +1,11 @@
 # Colony
 
-A platform-agnostic Roc colony hauling simulation on a 4x2 board.
-Haul ore from `(2,1)` and `(3,1)` one unit at a time to the stockpile at `(0,1)` with event-id deduplication and succession snapshots.
+A platform-agnostic Roc colony hauling simulation: a 4x2 outpost prologue
+that expands into a seeded 16x10 frontier colony. Haul ore one unit at a
+time to the stockpile, then keep the frontier crew fed through the seasons,
+with event-id deduplication and succession snapshots.
 
-- Pure game logic: `game/Game.roc` (`33` inline `expect` tests; `wants = |_model| "{}"`)
+- Pure game logic: `game/Game.roc` (`84` inline `expect` tests; `wants = |_model| "{}"`)
 - `roc-world` target: `program/main.roc` (`bash program/build.sh` → `program/colony.wasm`)
 - `roc-web-wasm` target: `web/main.roc` (`bash web/build.sh` → `web/colony-web.wasm`)
 - `roc-stdio` line target: `stdio/main.roc` (`bash stdio/build.sh` → `stdio/colony-stdio`)
@@ -25,28 +27,40 @@ Haul ore from `(2,1)` and `(3,1)` one unit at a time to the stockpile at `(0,1)`
 
 ## Text Controls, Goal, Win/Lose
 
-Both modes are fully playable by keyboard/buttons (button labels like `[mine]`
-are accepted verbatim); `hint` sets the outcome to the next suggested move and
-`help` lists commands in either mode.
+Both modes are fully playable by keyboard/buttons. The view declares
+state-aware verbatim `Buttons:` rows (only currently-valid orders, exact
+command tokens), and the same commands work typed in the text box or
+terminal. Input is case/bracket/whitespace-insensitive (`[Mine East]`,
+`MINE east` and `mine east` are one order); every rejected order answers
+with an explanatory `NOTICE ...` and changes nothing. The view always
+shows `GOAL:`, `DANGER` and `GRADE` lines. `hint` costs 15 score (max
+3/round, charged as debt even at score 0); `undo` costs 10 (max 3/round,
+never refunds hints, cannot undo a finished round); `quit`/`abandon`
+records a loss; `reset` preserves the seed (and frontier level).
 
-- **Prologue** (`init(0/1)`, 4x2): walk with `w/a/s/d`, `up/down/left/right`,
-  `north/south/east/west`, `^/<v/>`, or `walk <dir>`; `mine <dir>` /
-  `harvest <dir>`, or bare `mine`/`harvest`/`x` for adjacent ore (E, W, N, S
-  order); `deposit`/`drop`/`enter`/`space` at the stockpile. Goal: store
-  2 ore (`score = stored*100 + pack*25`, goal score 200) — phase becomes
-  `supplied` (further moves answer `already-supplied`), then `next` starts
-  the frontier. `next` before that answers `next: supply goal first`.
-  View (32x7) shows pack/stored/score, `goal=2`, and a button row
-  `[^][<][v][>][mine][drop][hint]` (`[next] start frontier` once supplied).
-- **Frontier** (`init(seed>=2)`, 16x10): same walk keys/words plus
-  `walk/mine/harvest <dir>` (words or `N/S/E/W`), bare `mine`/`x` harvests an
-  adjacent resource, `build <kind>`, `select <id>`, `succession [name]`,
-  `day`/`end-day`, and `next` = end day. Goal: score 500 or survive to
-  year 2 (`thriving` = win); all crew starved/exhausted is `collapsed`
-  (lose). When thriving/collapsed, `next` founds a new frontier at
-  `seed+1`. View (40x17 boxed) shows `goal=500`, a danger/goal line
-  (`DANGER food low…`, `DANGER winter coming, no hearth…`, `WIN/LOSE … type
-  next…`), and buttons `[next][hint][day][build farm]`.
-- **Records** add `play_score`, `goal_score` (200 prologue / 500 frontier),
-  and `danger` (`""`, `food-low`, `winter-no-hearth`, `thriving`,
-  `collapsed`) alongside the existing fields.
+- **Prologue** (`init(0/1)`, 4x2): walk with `w/a/s/d`, arrows or
+  `walk <dir>`; `mine [dir]` / `harvest [dir]` / `x` beside an ore vein;
+  `drop`/`deposit` at the stockpile (pack holds 1). Goal: store 2 ore
+  (score 200) for the `supplied` win, then `next` starts the frontier;
+  `next` before that explains itself. Declared buttons cover the valid
+  walks, `mine`/`drop` when usable, `hint`, `undo`, `help`, `reset`,
+  `quit` — a button-only win is covered by an `expect`.
+- **Frontier** (`init(seed>=2)`, 16x10): same walk/mine orders plus
+  `build farm|workshop|hearth|stockpile|watchtower` (at your tile,
+  costs shown in refusal notices), `select <id>`, `succession [name]`
+  (once per day; repeats earn nothing), and `day`/`next` to end the day.
+  Resources are auto-stored up to the storage cap; foraged ground is
+  spent once harvested. Goal: score 500 or survive to year 2
+  (`thriving` = win); a crew starved to hunger 100 is `collapsed`
+  (lose) — idling without food production loses before year 2. A
+  finished colony mints no further points by text or JSON. `next`
+  after a win founds seed+1 at the next level (goal +100, starting
+  food -2, capped at level 5); after a loss/abandon it retries seed+1
+  at the same level.
+- **Records** add `play_score` (net of hint/undo debt), `goal_score`
+  (200 prologue / 500+ frontier by level), `danger`, `grade`,
+  `hints`, `undos`, `level` and `quit` alongside the existing fields.
+  Snapshots stay v2 with additive `hints`/`undos`/`level`/`quit`/
+  `history` fields, so legacy v1/v2 saves still restore; forged
+  snapshots are clamped to reachable states (a restored win needs
+  the goal score or year 2, a collapse needs a starved crew).

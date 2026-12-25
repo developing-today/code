@@ -189,7 +189,7 @@ milestone_bonus = |prev_score, raw_total, target|
     }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 init : U64 -> Model
 init = |seed| {

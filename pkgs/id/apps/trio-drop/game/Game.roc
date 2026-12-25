@@ -521,7 +521,7 @@ view = |model| {
 
 ## Subscribes to the host tick clock while the game is on.
 wants : Model -> Str
-wants = |model| if model.phase != "play" or model.held == "pause" { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
+wants = |model| if model.phase != "play" or model.held == "pause" { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -790,7 +790,7 @@ expect {
 # Quarter fixes: pause freezes ticks/actions and round-trips; clock stops
 # when over/paused; next deals a fresh well only after game over.
 expect run(1, ["p", "tick", "tick", "x", "a"]) == run(1, ["p"]) and run(1, ["p", "p", "tick"]).ticks == 1
-expect restore(snapshot(run(1, ["p"]))) == run(1, ["p"]) and Str.contains(wants(run(1, ["p"])), "\"subscribe\":[]") and Str.contains(wants(over_game), "\"subscribe\":[]")
+expect restore(snapshot(run(1, ["p"]))) == run(1, ["p"]) and (wants(run(1, ["p"])) == "{}") and (wants(over_game) == "{}")
 expect update(over_game, 1, "next") == init(2) and Str.contains(run(1, ["next"]).notice, "only after the round ends") and Str.contains(view(run(1, ["p"])), "PAUSED")
 
 # Arcade-quarter regressions: the declared Buttons row is verbatim in the

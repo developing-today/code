@@ -1467,7 +1467,7 @@ expect restore("${snapshot(finish)}x") == init(0)
 expect restore("RR104") == init(0) and restore("RR152?") == init(0)
 expect restore("RR102vv") == init(0) and restore("bad") == init(0)
 expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
-expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect (wants(init(0)) == "{}")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
 
@@ -1480,7 +1480,7 @@ expect {
     paused.paused
     and paused.phase == "paused"
     and after_tick.turns == started.turns
-    and Str.contains(wants(paused), "\"subscribe\":[]")
+    and (wants(paused) == "{}")
     and !resumed.paused
     and resumed.phase == "in_progress"
     and Str.contains(wants(resumed), "time.tick:420")
@@ -1492,7 +1492,7 @@ expect {
     closed = update(helped, 1, "Escape")
     helped.show_help
     and ticked.turns == started.turns
-    and Str.contains(wants(helped), "\"subscribe\":[]")
+    and (wants(helped) == "{}")
     and Str.contains(view(helped), "HELP & LEGEND")
     and !closed.show_help
     and !closed.paused
@@ -1587,11 +1587,11 @@ expect {
     full_fruit = restore("RR2{\"v\":2,\"stage\":1,\"fruit\":6,\"turns\":10,\"lives\":1,\"phase\":\"in_progress\"}")
     full_fruit_paused = restore("RR2{\"v\":2,\"stage\":1,\"fruit\":6,\"turns\":10,\"lives\":1,\"paused\":true,\"phase\":\"in_progress\"}")
     expired.phase == "lost"
-    and Str.contains(wants(expired), "\"subscribe\":[]")
+    and (wants(expired) == "{}")
     and expired_paused.phase == "lost"
     and !expired_paused.paused
     and full_fruit.phase == "won"
-    and Str.contains(wants(full_fruit), "\"subscribe\":[]")
+    and (wants(full_fruit) == "{}")
     and full_fruit_paused.phase == "won"
     and !full_fruit_paused.paused
 }
@@ -1629,7 +1629,7 @@ expect {
     and unguarded_after.last_fruit_turn == 2
     and !help_closed.show_help
     and !List.contains(help_closed.cues, "resume")
-    and Str.contains(wants(help_closed), "\"subscribe\":[]")
+    and (wants(help_closed) == "{}")
 }
 
 

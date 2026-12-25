@@ -822,7 +822,7 @@ wants = |model|
     if model.running {
         "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
     } else {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     }
 
 records : Model -> Str

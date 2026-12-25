@@ -82,9 +82,10 @@ update = |model, _pid, raw| {
         Commands.fail(model, "Usage: reset")
     } else if List.len(words) > 1 and List.contains(help_aliases, head) {
         Commands.fail(model, "Usage: help")
-    } else if List.len(words) == 1 and (head == "example" or head == "demo") {
-        # Intercepted here because Commands.dispatch answers a bare
-        # "example" itself, bypassing apply and its calculator lock.
+    } else if head == "example" or head == "demo" {
+        # Intercepted here (with or without arguments) because
+        # Commands.dispatch answers "example" itself, bypassing apply,
+        # its usage check and its calculator lock.
         apply(model, words)
     } else {
         Commands.dispatch(model, raw, 160, full_help, { reset: init, example, apply })
@@ -119,7 +120,7 @@ ChallengeState : {
 title = "Gear & Pulley Ratio"
 app_id = "gear-pulley-ratio"
 help = "Enter the driving and driven gear teeth and the input RPM, like gear 12 36 900. For pulleys, enter the driving and driven diameters in millimetres, the input RPM and optionally the centre distance, like pulley 100 300 1500 500. Or type challenge for arcade rounds."
-challenge_help = "Challenge (arcade): challenge/next/hint/undo/reset/help, case-insensitive (aliases play/skip/clue/back/restart); answer with a plain number. 3 tries/lives, correct +100 plus 10 per streak, 10 per unused try and 10 per round past the first (cap +50); hint -25 once per round, skipping a live round -25, goal 300 then +300. Every 4th round is reverse: find the input RPM. The calculator is locked while a round is live, and undo cannot take back a hint, guess or skip. next banks your score into a harder round."
+challenge_help = "Challenge (arcade): challenge/next/hint/undo/reset/help, case-insensitive (aliases play/skip/clue/back/restart); answer with a plain number. 3 tries/lives, correct +100 plus 10 per streak, 10 per unused try and 10 per round past the first (cap +50); hint -25 once per round, skipping a live round -25, goal 300 then +300. Every 4th round is reverse: find the input RPM. The calculator is locked while a round is live, and undo cannot take back a hint, guess or skip. next banks your score into a harder round. Undo is single-step."
 full_help = "The first gear or pulley drives the second. Teeth are whole numbers; pulley diameters and the centre distance are millimetres. ${help} ${challenge_help}"
 buttons = "[Challenge] [Hint] [Next] [Undo] [Reset] [Help]"
 locked_message = "Calculator locked while a round is live, so it cannot give the answer away. Answer with a plain number, buy a hint (-25), skip with next (-25), or reset. It unlocks when the round ends."
@@ -508,6 +509,23 @@ win_grade = |state|
         "C"
     }
 
+## Points for winning from this (live) state.
+gain_for : ChallengeState -> I64
+gain_for = |state|
+    100 + state.streak.to_i64_wrap() * 10
+    + (if state.tries == 3 { 20 } else if state.tries == 2 { 10 } else { 0 })
+    + capped(state.round - 1, 5).to_i64_wrap() * 10
+
+## Most score a player can carry into this round: every earlier round
+## won first-try with the streak and round bonuses maxed.
+pre_max_score : U64 -> I64
+pre_max_score = |round| {
+    n = if round == 0 { 0 } else { round - 1 }
+    m = if n == 0 { 0 } else { n - 1 }
+    capped_sum = if n <= 6 { n * m / 2 } else { 5 * n - 15 }
+    (120 * n + 5 * n * m + 10 * capped_sum).to_i64_wrap()
+}
+
 bump_goal : I64, U64 -> U64
 bump_goal = |score, goal| if score >= goal.to_i64_wrap() { bump_goal(score, goal + goal_points) } else { goal }
 
@@ -523,9 +541,10 @@ guess_challenge = |model, token| {
         Commands.fail(model, "Answer with a plain whole number above 0, like 450. No try used.")
     } else if guess.value == state.answer {
         bonus = state.streak.to_i64_wrap() * 10
+        tries_bonus : I64
         tries_bonus = if state.tries == 3 { 20 } else if state.tries == 2 { 10 } else { 0 }
         round_bonus = capped(state.round - 1, 5).to_i64_wrap() * 10
-        gain = 100 + bonus + tries_bonus + round_bonus
+        gain = gain_for(state)
         score = state.score + gain
         goal = bump_goal(score, state.goal)
         reached = if goal != state.goal { " Goal reached! New goal: ${goal.to_str()}." } else { "" }
@@ -560,8 +579,12 @@ undo_challenge = |model|
                 if restored.challenge.status == 1 and model.challenge.status != 2 {
                     Commands.fail(model, "Undo cannot take back a hint, guess or skip - that information is already revealed. Undo works after a win, a start, or a next.")
                 } else {
-                    challenge = { ..restored.challenge, prev: List.drop_first(model.challenge.prev, 1) }
-                    { ..restored, challenge, ok: Bool.True, message: "Undone - score and tries restored. Challenge Score: ${challenge.score.to_str()}." }
+                    # Single-step only: keeping the rest of the stack
+                    # would let a second undo (win -> live -> idle or
+                    # the previous round) refund a hint or wrong guess
+                    # whose information is already revealed.
+                    challenge = { ..restored.challenge, prev: [] }
+                    { ..restored, challenge, ok: Bool.True, message: "Undone (single-step) - score and tries restored. Challenge Score: ${challenge.score.to_str()}." }
                 }
             }
             Err(_) => Commands.fail(model, "Nothing to undo. Make a challenge move first.")
@@ -612,11 +635,15 @@ challenge_lines = |model| {
     List.concat(List.concat(base, feedback), hint_line)
 }
 
-## Challenge lines ride above the calculator result, so both stay visible;
-## with no challenge this is exactly the calculator result as before.
+## Challenge lines ride above the calculator result once the round ends;
+## while it is live the old result is hidden, since calculating the
+## round's own numbers beforehand would leave the answer on screen.
+## With no challenge this is exactly the calculator result as before.
 lines : Model -> List(Str)
 lines = |model|
-    if model.challenge.status != 0 {
+    if model.challenge.status == 1 {
+        challenge_lines(model)
+    } else if model.challenge.status != 0 {
         List.concat(challenge_lines(model), model.lines)
     } else {
         model.lines
@@ -645,7 +672,7 @@ decode_message = |text|
         Ok("")
     } else {
         parts = Str.split_on(text, ",")
-        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) > 255) {
+        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) < 32 or amount_at([part], 0) > 126) {
             Err(Bad)
         } else {
             Ok(Str.from_utf8_lossy(List.map(parts, |part| amount_at([part], 0).to_u8_wrap())))
@@ -693,15 +720,40 @@ decode_state = |text| {
         # could actually have produced - forged snapshots are rejected.
         expected = make_round(seed, round, 0, 0, goal_points)
         seeded = kind == expected.kind and driver == expected.driver and driven == expected.driven and input == expected.input and answer == expected.answer
-        streak_ok = if status == 2 { streak >= 1 and streak <= round } else if status == 3 { streak == 0 } else { streak < round }
-        score_ok = if round > 100000 { Bool.False } else { score >= 0 - (50 * round).to_i64_wrap() and score <= (170 * round + 5 * round * round).to_i64_wrap() }
+        # A wrong guess resets the streak, so a win after one has
+        # streak exactly 1 and a live round with tries spent has 0.
+        streak_ok =
+            if status == 2 {
+                streak >= 1 and streak <= round and (tries == 3 or streak == 1)
+            } else if status == 3 {
+                streak == 0
+            } else if status == 1 {
+                if tries == 3 { streak < round } else { streak == 0 }
+            } else {
+                streak == 0
+            }
+        # Score must be reachable: earlier rounds bank at most
+        # pre_max_score (at least -50 each, hint plus skip), this
+        # round's hint is already deducted, and a win adds exactly
+        # the gain its streak/tries/round earn.
+        hint_cost = if hint_num == 1 { 25 } else { 0 }
+        pre_max = pre_max_score(round)
+        pre_min = if round == 0 { 0 } else { 0 - (50 * (round - 1)).to_i64_wrap() }
+        streak_before = if streak == 0 { 0 } else { streak - 1 }
+        gain_current = 100 + streak_before.to_i64_wrap() * 10 + (if tries == 3 { 20 } else if tries == 2 { 10 } else { 0 }) + capped(if round == 0 { 0 } else { round - 1 }, 5).to_i64_wrap() * 10
+        score_low = if status == 2 { pre_min - hint_cost + gain_current } else { pre_min - hint_cost }
+        score_high = if status == 2 { pre_max - hint_cost + gain_current } else { pre_max - hint_cost }
+        score_ok = score >= score_low and score <= score_high
+        # The goal only rises past a score actually reached.
+        historical_max = if status == 2 { score_high } else { pre_max }
+        goal_ok = goal >= goal_points and (goal == goal_points or (goal - goal_points).to_i64_wrap() <= historical_max)
         consistent =
             if !ranges {
                 Bool.False
             } else if status == 0 {
                 round == 0 and score == 0 and streak == 0 and tries == 3 and hint_num == 0 and kind == 0 and driver == 0 and driven == 0 and input == 0 and answer == 0 and goal == goal_points and last_guess == 0
             } else {
-                round >= 1 and seeded and streak_ok and score_ok and ((status == 1 and tries >= 1 and last_guess != answer and (tries == 3) == (last_guess == 0)) or (status == 2 and tries >= 1 and last_guess == answer) or (status == 3 and tries == 0 and last_guess >= 1 and last_guess != answer))
+                round >= 1 and seeded and streak_ok and score_ok and goal_ok and ((status == 1 and tries >= 1 and last_guess != answer and (tries == 3) == (last_guess == 0)) or (status == 2 and tries >= 1 and last_guess == answer) or (status == 3 and tries == 0 and last_guess >= 1 and last_guess != answer))
             }
         if !consistent {
             Err(Bad)
@@ -725,6 +777,35 @@ decode_state = |text| {
     }
 }
 
+## One genuine challenge move, older state to newer, on challenge fields
+## alone: help, errors and calculator work between moves change only the
+## message/command, never these fields. Used to validate the undo stack
+## in a restored snapshot, so undo cannot jump to an unrelated state.
+valid_step : Model, Model -> Bool
+valid_step = |older, newer| {
+    o = older.challenge
+    n = newer.challenge
+    fresh = n.tries == 3 and !n.hint_used and n.last_guess == 0
+    start = o.status != 1 and n.status == 1 and n.round == 1 and n.score == 0 and n.streak == 0 and n.goal == goal_points and fresh
+    skip = o.status == 1 and n.status == 1 and n.round == o.round + 1 and n.score == o.score - 25 and n.streak == 0 and n.goal == o.goal and fresh
+    advance = (o.status == 2 or o.status == 3) and n.status == 1 and n.round == o.round + 1 and n.score == o.score and n.streak == (if o.status == 2 { o.streak } else { 0 }) and n.goal == o.goal and fresh
+    hint = o.status == 1 and !o.hint_used and n.status == 1 and n.round == o.round and n.score == o.score - 25 and n.streak == o.streak and n.tries == o.tries and n.hint_used and n.goal == o.goal and n.last_guess == o.last_guess
+    wrong = o.status == 1 and o.tries >= 1 and n.round == o.round and n.score == o.score and n.streak == 0 and n.tries == o.tries - 1 and n.hint_used == o.hint_used and n.goal == o.goal and n.last_guess >= 1 and n.last_guess != o.answer and ((n.tries == 0 and n.status == 3) or (n.tries >= 1 and n.status == 1))
+    correct = o.status == 1 and n.status == 2 and n.round == o.round and n.tries == o.tries and n.hint_used == o.hint_used and n.streak == o.streak + 1 and n.last_guess == o.answer and n.score == o.score + gain_for(o) and n.goal == bump_goal(n.score, o.goal)
+    older.seed == newer.seed and (start or skip or advance or hint or wrong or correct)
+}
+
+valid_chain : Model, List(Str) -> Bool
+valid_chain = |newer, entries|
+    if List.is_empty(entries) {
+        Bool.True
+    } else {
+        match decode_state(Commands.arg(entries, 0)) {
+            Ok(older) => valid_step(older, newer) and valid_chain(older, List.drop_first(entries, 1))
+            Err(_) => Bool.False
+        }
+    }
+
 snapshot : Model -> Str
 snapshot = |model|
     if model.ok and model.challenge.status == 0 and model.seed == 0 and List.is_empty(model.challenge.prev) {
@@ -744,7 +825,7 @@ restore = |text|
                 Err(_) => init(0)
                 Ok(model) => {
                     prev = if Commands.arg(parts, 2) == "" { [] } else { Str.split_on(Commands.arg(parts, 2), "~") }
-                    if List.len(prev) > 50 or List.any(prev, |entry| match decode_state(entry) { Ok(_) => Bool.False Err(_) => Bool.True }) {
+                    if List.len(prev) > 50 or !valid_chain(model, prev) {
                         init(0)
                     } else {
                         { ..model, challenge: { ..model.challenge, prev } }
@@ -995,4 +1076,92 @@ expect {
     and !bad_neg.ok and bad_neg.challenge.tries == 3 and Str.contains(bad_neg.message, "plain number")
     and skipped.challenge.round == 2 and skipped.challenge.score == -25
     and update(init(0), 1, "[Help]").ok and update(init(0), 1, "[Reset]").ok
+}
+expect {
+    # Undo is single-step: undoing a hinted win cannot be followed by
+    # undoing to idle, which would refund the hint with its range known.
+    start = update(init(0), 1, "challenge")
+    won = update(update(start, 1, "hint"), 1, "450")
+    unwon = update(won, 1, "undo")
+    again = update(unwon, 1, "undo")
+    reworn = update(unwon, 1, "450")
+    clean = update(start, 1, "450")
+    clean_back = update(clean, 1, "undo")
+    clean_again = update(clean_back, 1, "undo")
+    unwon.challenge.status == 1 and unwon.challenge.score == -25 and unwon.challenge.hint_used
+    and !again.ok and again.challenge.score == -25 and reworn.challenge.score == 95
+    and clean_back.challenge.status == 1 and !clean_again.ok
+    and update(clean_back, 1, "450").challenge.score == 120
+}
+expect {
+    # A calculator result made before the round is hidden while it is
+    # live (it could be the round's own numbers) and returns at the win;
+    # "example" with arguments is a usage error, never a lock bypass.
+    calc = update(init(0), 1, "pulley 180 240 600")
+    playing = update(calc, 1, "challenge")
+    bad_example = update(playing, 1, "example 1")
+    won = update(playing, 1, "450")
+    Str.contains(Str.join_with(lines(calc), "\n"), "Output 450 RPM")
+    and !Str.contains(Str.join_with(lines(playing), "\n"), "Output 450 RPM")
+    and !bad_example.ok and bad_example.challenge.tries == 3 and bad_example.challenge.score == 0
+    and Str.contains(Str.join_with(lines(won), "\n"), "Output 450 RPM")
+    and !update(init(0), 1, "example 1").ok and update(init(0), 1, "[Example]").ok
+    and restore(snapshot(playing)) == playing
+}
+expect {
+    # Forged scores/streaks/goals/messages beyond what play can reach
+    # are rejected; the genuine round-1 win (120) restores.
+    genuine = restore("challenge1|0,1,2,1,0,120,1,3,0,1,180,240,600,450,300,450;;|")
+    forged_score = restore("challenge1|0,1,2,1,0,175,1,3,0,1,180,240,600,450,300,450;;|")
+    forged_live = restore("challenge1|0,1,1,1,0,120,0,3,0,1,180,240,600,450,300,0;;|")
+    forged_goal = restore("challenge1|0,1,2,1,0,120,1,3,0,1,180,240,600,450,600,450;;|")
+    forged_streak = restore("challenge1|0,1,2,1,0,120,2,2,0,1,180,240,600,450,300,450;;|")
+    forged_message = restore("challenge1|0,1,1,1,0,0,0,3,0,1,180,240,600,450,300,0;;65,10,66|")
+    genuine.challenge.status == 2 and genuine.challenge.score == 120
+    and forged_score == init(0) and forged_live == init(0) and forged_goal == init(0)
+    and forged_streak == init(0) and forged_message == init(0)
+    and pre_max_score(1) == 0 and pre_max_score(2) == 120 and pre_max_score(4) == 420
+}
+expect {
+    # The undo stack must be a genuine move chain: a win whose stack
+    # jumps straight from idle, or an idle state carrying a won stack,
+    # is forged, while the real pre-win state restores and undoes once.
+    genuine = restore("challenge1|0,1,2,1,0,120,1,3,0,1,180,240,600,450,300,450;;|0,1,1,1,0,0,0,3,0,1,180,240,600,450,300,0;;")
+    forged_jump = restore("challenge1|0,1,2,1,0,120,1,3,0,1,180,240,600,450,300,450;;|0,1,0,0,0,0,0,3,0,0,0,0,0,0,300,0;;")
+    forged_idle = restore("challenge1|0,1,0,0,0,0,0,3,0,0,0,0,0,0,300,0;;|0,1,2,1,0,120,1,3,0,1,180,240,600,450,300,450;;")
+    back = update(genuine, 1, "[Undo]")
+    genuine.challenge.status == 2 and forged_jump == init(0) and forged_idle == init(0)
+    and back.challenge.status == 1 and back.challenge.score == 0 and !update(back, 1, "undo").ok
+}
+expect {
+    # Win completion through every button verbatim: hinted win banks
+    # 95, next round win banks 140 more, undo/re-win banks it once.
+    start = update(init(0), 1, "[Challenge]")
+    hinted = update(start, 1, "[Hint]")
+    won = update(hinted, 1, "450")
+    round2 = update(won, 1, "[Next]")
+    won2 = update(round2, 1, "300")
+    back = update(won2, 1, "[Undo]")
+    reworn = update(back, 1, "300")
+    helped = update(reworn, 1, "[Help]")
+    reset = update(helped, 1, "[Reset]")
+    won.challenge.score == 95 and round2.challenge.round == 2 and won2.challenge.score == 235
+    and back.challenge.status == 1 and back.challenge.round == 2 and back.challenge.score == 95
+    and reworn.challenge.score == 235 and helped.ok and helped.challenge.score == 235
+    and reset.challenge.status == 0 and reset.challenge.score == 0
+}
+expect {
+    # Lose completion: three wrong guesses lose round 1, next is a
+    # harder round 2 that can also be lost, then challenge restarts.
+    start = update(init(0), 1, "challenge")
+    lost = update(update(update(start, 1, "500"), 1, "100"), 1, "999")
+    unlost = update(lost, 1, "[Undo]")
+    round2 = update(lost, 1, "[Next]")
+    lost2 = update(update(update(round2, 1, "1"), 1, "2"), 1, "3")
+    restarted = update(lost2, 1, "[Challenge]")
+    lost.challenge.status == 3 and lost.challenge.score == 0 and !unlost.ok
+    and round2.challenge.round == 2 and round2.challenge.tries == 3 and round2.challenge.answer == 300
+    and lost2.challenge.status == 3 and lost2.challenge.tries == 0 and lost2.challenge.streak == 0
+    and Str.contains(lost2.message, "Grade: F")
+    and restarted.challenge.round == 1 and restarted.challenge.score == 0 and restarted.challenge.answer == 450
 }

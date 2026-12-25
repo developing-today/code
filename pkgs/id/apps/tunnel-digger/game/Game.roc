@@ -539,7 +539,7 @@ records = |m| RocJson.encode_or(RocJson.Object([
 ]), "{}")
 
 wants : Model -> Str
-wants = |m| if m.phase == "play" { "{\"subscribe\":[\"time.tick:400\"]}" } else { "{\"subscribe\":[]}" }
+wants = |m| if m.phase == "play" { "{\"subscribe\":[\"time.tick:400\"]}" } else { "{}" }
 
 snapshot : Model -> Str
 snapshot = |m| RocJson.encode_or(RocJson.Object([
@@ -713,7 +713,7 @@ expect {
     over = run(0, "1112221233555555")
     dead = { ..over, lives: 1 }
     gone = die(dead)
-    gone.phase == "over" and update(gone, 0, "s") == { ..gone, notice: 4 } and update(gone, 0, "s").tick == gone.tick and Str.contains(wants(gone), "[]") and Str.contains(wants(init(0)), "time.tick")
+    gone.phase == "over" and update(gone, 0, "s") == { ..gone, notice: 4 } and update(gone, 0, "s").tick == gone.tick and (wants(gone) == "{}") and Str.contains(wants(init(0)), "time.tick")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(run(5, "22"), ["restart"]) == init(5)
 expect {

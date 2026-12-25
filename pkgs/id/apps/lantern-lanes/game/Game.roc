@@ -395,7 +395,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # Rows 0..3 hold the rack. Rows 4..8 preview the full released
 # trajectory, including the drift and the selected hook.
@@ -522,7 +522,7 @@ expect {
     and Str.contains(view(start), "Buttons: [left] [right] [power] [spin] [roll] [auto] [cpu] [humans] [skill] [hint] [reset] [next]")
     and Str.contains(view(start), "Grade marks") and Str.contains(view(start), "Stage: settle")
     and Str.contains(update(side, 1, "left").notice, "left edge")
-    and layout(start, 50, 30) == view(start) and Str.contains(wants(start), "subscribe")
+    and layout(start, 50, 30) == view(start) and Str.starts_with(wants(start), "{")
 }
 
 # Full-match oracle: four players, each throwing twelve strikes.

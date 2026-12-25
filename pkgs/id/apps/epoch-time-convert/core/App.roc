@@ -51,7 +51,7 @@ stdio_view = |model| "${Panel.text(panel(model))}\n${buttons}"
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-full_help = "Epochs count seconds from 1970-01-01T00:00:00Z. ${help} Arcade: challenge (or play), answer <text> (or guess), hint (-25, or clue), next after a round; goal 400 in 5 rounds, 3 attempts in rounds 1-3 and 2 in pressure rounds 4-5; no undo or free skip, challenge cannot restart mid-game, and challenge off or lab quits and forfeits the score. Commands ignore case; reset keeps the seed and question rotation."
+full_help = "Epochs count seconds from 1970-01-01T00:00:00Z. ${help} Arcade: challenge (or play), answer <text> (or guess), hint (-25, or clue), next after a round or a win/loss; goal 400 in 5 rounds, 3 attempts in rounds 1-3 and 2 in pressure rounds 4-5; no undo or free skip, challenge cannot restart mid-game, the converter, example and reset are locked during a challenge, and challenge off or lab quits and forfeits the score. Commands ignore case; reset keeps the seed and question rotation."
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| dispatch_line(model, raw, Bool.False)
@@ -148,13 +148,23 @@ max_offset = 14 * 60
 init : U64 -> Model
 init = |seed| { mode: 0, value: 0, east: Bool.True, offset: 0, message: help, ok: Bool.True, game: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, qbase: seed % 8, plays: 0, seed: seed % 8 }
 
-## Reset clears the conversion and any challenge, but keeps the seed
-## offset and games played so it cannot reroll the question rotation.
+## A challenge in progress (playing, solved or missed, before the next
+## round) locks the converter, example and reset: the converter would
+## answer most questions outright, and reset would be a silent forfeit.
+## Lab is the one documented way out, and it forfeits the score.
+in_challenge : Model -> Bool
+in_challenge = |model| model.game >= 1 and model.game <= 3
+
+locked : Model -> Model
+locked = |model| Commands.fail(model, "Locked during a challenge: answer, hint, next after the round, or lab to quit and forfeit the score.")
+
+## Reset clears the conversion, but keeps the seed offset and games
+## played so it cannot reroll the question rotation.
 reset_model : Model -> Model
-reset_model = |model| { ..init(model.seed), plays: model.plays }
+reset_model = |model| if in_challenge(model) { locked(model) } else { { ..init(model.seed), plays: model.plays } }
 
 example : Model -> Model
-example = |model| apply(model, ["epoch", "0"], Bool.False)
+example = |model| if in_challenge(model) { locked(model) } else { apply(model, ["epoch", "0"], Bool.False) }
 
 ## Every accepted command leaves a message that depends only on the state,
 ## so a restored snapshot reads exactly like the session that made it.
@@ -193,6 +203,8 @@ apply = |model, raw_words, restoring| {
         restore_game(model, words)
     } else if command == "game" {
         Commands.fail(model, "Challenge state is restored from a snapshot, not typed: enter challenge to play.")
+    } else if in_challenge(model) and List.contains(["epoch", "seconds", "millis", "milliseconds", "ms", "iso", "duration", "span", "zone", "offset"], command) {
+        locked(model)
     } else if List.contains(["epoch", "seconds"], command) and count == 2 {
         instant(model, digits(Str.to_utf8(Commands.arg(words, 1)), 12), 1000)
     } else if List.contains(["millis", "milliseconds", "ms"], command) and count == 2 {
@@ -466,6 +478,43 @@ next_game = |model| {
     }
 }
 
+## Best score reachable on entering a round: perfect play through the
+## earlier rounds, except entering round 5 caps at 395 because 400
+## would already have won (a hinted second-attempt solve in round 4
+## after perfect early rounds reaches exactly 395).
+entering_cap : U64 -> I64
+entering_cap = |round_no| match round_no {
+    2 => 100
+    3 => 210
+    4 => 330
+    5 => 395
+    _ => 0
+}
+
+cumulative_cap : U64 -> I64
+cumulative_cap = |round_no| match round_no {
+    1 => 100
+    2 => 210
+    3 => 330
+    4 => 460
+    _ => 535
+}
+
+## Perfect gains for a run of consecutive solves starting a fresh streak.
+streak_gain : U64 -> I64
+streak_gain = |streak| if streak == 0 { 0 } else { U64.to_i64_wrap(streak * 100 + 5 * streak * (streak - 1)) }
+
+## Best score on entering `round_no` carrying `streak` consecutive solves:
+## a shorter streak means the round before the run was missed, which
+## caps what the rounds before that miss could have banked.
+prior_cap : U64, U64 -> I64
+prior_cap = |round_no, streak|
+    if streak + 1 >= round_no {
+        entering_cap(round_no)
+    } else {
+        entering_cap(round_no - streak - 1) + streak_gain(streak)
+    }
+
 ## Canonical snapshot segment, replayed by restore: phase, round, score
 ## biased by 10000 so it stays unsigned, streak, tries, hinted, question
 ## offset and games played. Ranges and phase consistency are checked, so a
@@ -482,18 +531,31 @@ restore_game = |model, words| {
     plays = digits(Str.to_utf8(Commands.arg(words, 8)), 9)
     score = U64.to_i64_wrap(biased.value) - 10000
     parsed = phase.ok and round_no.ok and biased.ok and streak.ok and tries.ok and hinted.ok and qbase.ok and plays.ok
-    ranged = phase.value <= 5 and round_no.value <= 5 and biased.value >= 9000 and biased.value <= 11000 and streak.value <= 5 and tries.value <= 3 and hinted.value <= 1 and qbase.value <= 7
-    ## Reachable states only. The win threshold accepts 300 so a legacy
-    ## snapshot of a game won under the old goal still restores as a win,
-    ## and a legacy off state carries qbase 0 (seed offset 0).
-    floored = score + 25 * U64.to_i64_wrap(round_no.value) >= 0
+    ranged = phase.value <= 5 and round_no.value <= 5 and biased.value >= 9000 and biased.value <= 11000 and streak.value <= 5 and tries.value <= 3 and hinted.value <= 1 and qbase.value <= 7 and score % 5 == 0
+    ## Reachable states only: tries never exceed the round's allowance,
+    ## and the score never exceeds what the rounds, streak, tries and
+    ## paid hint so far could have banked (nor undercuts hinting and
+    ## missing every earlier round). The win threshold accepts 300 so a
+    ## legacy snapshot of a game won under the old goal still restores
+    ## as a win, and a legacy off state carries qbase 0 (seed offset 0).
+    hint_cost = if hinted.value == 1 { 25 } else { 0 }
+    wrongs = if tries.value >= max_tries(round_no.value) { 0 } else { max_tries(round_no.value) - tries.value }
+    base_points = match wrongs {
+        0 => 100
+        1 => 60
+        _ => 30
+    }
+    bonus_steps = if streak.value == 0 { 0 } else if streak.value - 1 > 4 { 4 } else { streak.value - 1 }
+    gain = U64.to_i64_wrap(base_points + bonus_steps * 10)
+    prior_streak = if streak.value == 0 { 0 } else { streak.value - 1 }
+    floor_score = -25 * (U64.to_i64_wrap(round_no.value) - 1) - hint_cost
     shaped = match phase.value {
         0 => round_no.value == 0 and score == 0 and streak.value == 0 and tries.value == 0 and hinted.value == 0
-        1 => plays.value >= 1 and round_no.value >= 1 and tries.value >= 1 and streak.value < round_no.value and score < goal_points and floored
-        2 => plays.value >= 1 and round_no.value >= 1 and round_no.value < 5 and streak.value >= 1 and streak.value <= round_no.value and tries.value >= 1 and score < goal_points and floored
-        3 => plays.value >= 1 and round_no.value >= 1 and round_no.value < 5 and streak.value == 0 and tries.value == 0 and score < goal_points and floored
-        4 => plays.value >= 1 and round_no.value >= 1 and streak.value >= 1 and streak.value <= round_no.value and tries.value >= 1 and score >= 300 and score <= 540
-        _ => plays.value >= 1 and round_no.value == 5 and score < goal_points and floored and ((tries.value == 0 and streak.value == 0) or (tries.value >= 1 and streak.value >= 1))
+        1 => plays.value >= 1 and round_no.value >= 1 and tries.value >= 1 and tries.value <= max_tries(round_no.value) and streak.value < round_no.value and score < goal_points and score <= prior_cap(round_no.value, streak.value) - hint_cost and score >= floor_score
+        2 => plays.value >= 1 and round_no.value >= 1 and round_no.value < 5 and streak.value >= 1 and streak.value <= round_no.value and tries.value >= 1 and tries.value <= max_tries(round_no.value) and score < goal_points and score <= cumulative_cap(round_no.value) and score - gain <= prior_cap(round_no.value, prior_streak) - hint_cost and score - gain >= floor_score
+        3 => plays.value >= 1 and round_no.value >= 1 and round_no.value < 5 and streak.value == 0 and tries.value == 0 and score < goal_points and score <= entering_cap(round_no.value) - hint_cost and score >= floor_score
+        4 => plays.value >= 1 and round_no.value >= 3 and streak.value >= 1 and streak.value <= round_no.value and tries.value >= 1 and tries.value <= max_tries(round_no.value) and score >= 300 and score <= cumulative_cap(round_no.value) and score - gain <= prior_cap(round_no.value, prior_streak) - hint_cost and score - gain >= floor_score
+        _ => plays.value >= 1 and round_no.value == 5 and score < goal_points and tries.value <= 2 and ((tries.value == 0 and streak.value == 0 and score <= entering_cap(5) - hint_cost and score >= floor_score) or (tries.value >= 1 and streak.value >= 1 and score - gain <= prior_cap(5, prior_streak) - hint_cost and score - gain >= floor_score))
     }
     ## Recover the seed offset: off states store it in qbase, in-game
     ## states encode it through qbase and the games already started.
@@ -713,7 +775,15 @@ lines = |model| {
         ]
         _ => []
     }
-    if model.game == 0 { shown } else { List.concat(shown, game_lines(model)) }
+    ## A conversion made before the challenge stays hidden until the
+    ## game ends, so it cannot sit on screen answering a round.
+    if model.game == 0 {
+        shown
+    } else if in_challenge(model) {
+        game_lines(model)
+    } else {
+        List.concat(shown, game_lines(model))
+    }
 }
 
 game_lines : Model -> List(Str)
@@ -764,10 +834,22 @@ snapshot = |m| {
 restore : Str -> Model
 restore = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
-    replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
-        known = Str.starts_with(part, "zone ") or Str.starts_with(part, "millis ") or Str.starts_with(part, "duration ") or Str.starts_with(part, "game ")
+    ## Only the canonical segment order snapshot writes: an optional
+    ## zone, an optional shown conversion, an optional game segment.
+    ## Duplicates and a conversion replayed after the game segment
+    ## (which would unlock the converter mid-round) are refused.
+    kinds = List.map(parts, |part| if Str.starts_with(part, "zone ") { "zone" } else if Str.starts_with(part, "millis ") { "millis" } else if Str.starts_with(part, "duration ") { "duration" } else if Str.starts_with(part, "game ") { "game" } else { "other" })
+    canonical = List.contains(
+        [
+            [], ["zone"], ["millis"], ["duration"], ["game"],
+            ["zone", "millis"], ["zone", "duration"], ["zone", "game"],
+            ["millis", "game"], ["duration", "game"],
+            ["zone", "millis", "game"], ["zone", "duration", "game"],
+        ],
+        kinds)
+    replayed = List.fold(parts, { model: init(0), good: canonical }, |acc, part| {
         next = dispatch_line(acc.model, part, Bool.True)
-        { model: next, good: acc.good and known and next.ok }
+        { model: next, good: acc.good and next.ok }
     })
     if replayed.good { replayed.model } else { init(0) }
 }
@@ -870,12 +952,12 @@ expect List.fold(["challenge", "answer tue", "next", "answer 946684800", "next",
 expect List.fold(["challenge", "lab", "challenge"], init(0), |m, c| update(m, 1, c)).qbase == 5
 expect List.contains(lines(List.fold(["challenge", "lab", "challenge"], init(0), |m, c| update(m, 1, c))), "Q: Epoch seconds for 2024-02-29 at midnight UTC?")
 expect List.fold(["challenge", "lab", "challenge", "answer 1709164800", "next", "answer September", "next", "answer ns", "next", "answer tuesday"], init(0), |m, c| update(m, 1, c)).message == "WIN! 460 pts in 4 rounds: grade S. Enter challenge to play again, or lab to exit."
-# Exiting, invalid arcade commands and converting mid-game.
+# Exiting, invalid arcade commands and the locked converter mid-game.
 expect update(update(init(0), 1, "challenge"), 1, "challenge off").game == 0 and lines(update(update(init(0), 1, "challenge"), 1, "lab")) == []
 expect snapshot(update(update(init(0), 1, "challenge"), 1, "lab")) == "game 0 0 10000 0 0 0 0 1"
 expect !update(init(0), 1, "answer tuesday").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "next").ok
 expect !update(update(init(0), 1, "challenge"), 1, "next").ok
-expect List.first(lines(update(update(init(0), 1, "challenge"), 1, "epoch 0"))) == Ok("UTC: 1970-01-01T00:00:00Z")
+expect !update(update(init(0), 1, "challenge"), 1, "epoch 0").ok
 expect update(update(init(0), 1, "challenge"), 1, "epoch 0").game == 1
 expect Str.contains(view(init(0)), "[example] [challenge] [hint] [next] [help] [reset]")
 expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Challenge: goal 400 | score 0 | round 1/5 | streak 0")
@@ -930,3 +1012,35 @@ expect restore("game 4 3 10330 3 3 0 0 1").game == 4
 expect restore("game 4 3 10330 3 3 0 0 1").message == "WIN! 330 pts in 3 rounds: grade S. Enter challenge to play again, or lab to exit."
 expect restore("game 1 1 10400 0 3 0 0 1") == init(0) and restore("game 2 1 10100 5 3 0 0 1") == init(0)
 expect restore("game 5 5 10000 0 2 0 0 1") == init(0)
+
+# The converter, example and reset are locked during a challenge, so a
+# round cannot be answered by converting it, a conversion made before
+# the challenge cannot sit on screen, and reset is no silent forfeit.
+# Locked attempts cost no tries or points; lab is the way out.
+expect !update(update(init(0), 1, "challenge"), 1, "iso 2000-01-01T00:00:00Z").ok
+expect List.fold(["challenge", "epoch 1700000000", "duration 31622400", "zone +05:30", "example", "reset"], init(0), |m, c| update(m, 1, c)).tries == 3
+expect List.fold(["challenge", "epoch 1700000000", "duration 31622400", "zone +05:30", "example", "reset"], init(0), |m, c| update(m, 1, c)).score == 0
+expect lines(List.fold(["epoch 946684800", "challenge"], init(0), |m, c| update(m, 1, c))) == lines(update(init(0), 1, "challenge"))
+expect List.first(lines(List.fold(["epoch 946684800", "challenge", "lab"], init(0), |m, c| update(m, 1, c)))) == Ok("UTC: 2000-01-01T00:00:00Z")
+expect !List.fold(["challenge", "answer tue", "iso 2000-01-01T00:00:00Z"], init(0), |m, c| update(m, 1, c)).ok
+expect !List.fold(["challenge", "answer tue", "next", "epoch 946684800"], init(0), |m, c| update(m, 1, c)).ok
+expect !update(update(init(0), 1, "challenge"), 1, "[RESET]").ok and !update(update(init(0), 1, "challenge"), 1, "[Example]").ok
+expect update(update(init(0), 1, "challenge"), 1, "[help]").ok
+expect Str.contains(update(update(init(0), 1, "challenge"), 1, "epoch 1700000000").message, "Locked during a challenge")
+# Win and lose played to completion with locked converter, example and
+# reset attempts interleaved; both unlock the converter afterwards.
+expect List.fold(["challenge", "epoch 1700000000", "answer tue", "next", "iso 2000-01-01T00:00:00Z", "answer 946684800", "next", "millis 1700000000000", "answer ms", "next", "duration 31622400", "answer 366 days"], init(0), |m, c| update(m, 1, c)).message == "WIN! 460 pts in 4 rounds: grade S. Enter challenge to play again, or lab to exit."
+expect List.first(lines(List.fold(["challenge", "answer tue", "next", "answer 946684800", "next", "answer ms", "next", "answer 366 days", "epoch 0"], init(0), |m, c| update(m, 1, c)))) == Ok("UTC: 1970-01-01T00:00:00Z")
+expect List.fold(["challenge", "reset", "example", "answer nope", "answer nope", "answer nope", "next", "epoch 0", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "next", "answer nope", "answer nope"], init(0), |m, c| update(m, 1, c)).message == "LOSE: 0 pts after 5 rounds (goal 400), grade F. The answer was 2100. Enter challenge to retry, or lab to exit."
+expect List.fold(["challenge", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "next", "answer nope", "answer nope", "next"], init(0), |m, c| update(m, 1, c)).round_no == 1
+# Snapshot states no real game can reach are refused: banked points
+# the rounds and streak cannot explain, extra pressure-round tries,
+# a win before round 3, duplicate segments and a conversion replayed
+# after the game segment. Tight but reachable states still restore.
+expect restore("game 1 1 10395 0 3 0 0 1") == init(0) and restore("game 1 2 10100 0 3 0 0 1") == init(0)
+expect restore("game 2 2 10210 1 3 0 0 1") == init(0) and restore("game 1 5 10000 0 3 0 0 1") == init(0)
+expect restore("game 4 1 10460 1 3 0 0 1") == init(0) and restore("game 1 1 10001 0 3 0 0 1") == init(0)
+expect restore("millis 0; millis 1") == init(0) and restore("zone +05:30; zone +01:00") == init(0)
+expect restore("game 1 1 10000 0 3 0 0 1; millis 946684800000") == init(0)
+expect restore("game 1 1 10000 0 3 0 0 1; game 4 4 10460 4 2 0 0 1") == init(0)
+expect restore("game 1 5 10395 4 2 0 0 1").score == 395 and restore("game 5 5 10395 0 0 0 0 1").game == 5

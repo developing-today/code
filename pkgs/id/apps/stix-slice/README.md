@@ -47,7 +47,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Identity**: `id = "stix-slice"`, `name = "Stix Slice"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "replay-overlay"]`.
 - **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/stix-slice"`).
 - **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/stix-slice-web.wasm"`.
-- **Capabilities**: `purity = "pure"`, `permissions = []`; `game/Game.roc` exports `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and defines 48 inline `expect` checks.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `game/Game.roc` exports `wants = |_m| "{}"` and defines 48 inline `expect` checks.
 
 ## Verification
 

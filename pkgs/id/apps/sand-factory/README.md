@@ -175,7 +175,7 @@ Declared in `app.toml`:
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/sand-factory"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sand-factory-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` — passive `graph_triples` are emitted in `records`, with 61 inline `expect` tests)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{}"` — passive `graph_triples` are emitted in `records`, with 61 inline `expect` tests)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
 
 Lane SW: arrow/word cursor aliases, `run` (= step 10), declared
