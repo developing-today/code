@@ -15,7 +15,7 @@ Amounts use exact thousandths; the calculator uses integer ceiling division and 
 Per `app.toml` (`id = "yarn-yardage-scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/yarn-yardage-scaler"`, `wasm_bundle = "web/yarn-yardage-scaler-web.wasm"`), this pure, permission-free app (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `core/App.roc`, `default_surface = "semantic"`, `line_mode = true`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package. Run the in-source calculation, validation, and save/restore oracles or build any target from this app directory:
 
 ```sh
-roc test core/main.roc        # 7 in-source expect checks in core/App.roc
+roc test core/main.roc        # 34 in-source expect checks in core/App.roc
 bash program/build.sh         # builds program/yarn-yardage-scaler.wasm (roc-world)
 bash web/build.sh             # builds web/yarn-yardage-scaler-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/yarn-yardage-scaler-stdio (roc-stdio)
