@@ -96,7 +96,7 @@ minted when the home is provisioned; see the runbook).
 
 This directory covers the live D1 -> D1 backup leg and the retired
 Turso -> D1 rollback path. The repo legs live in `infra/github-backup`
-(R2 bundles, plain org mirrors and their schedules). The Cloudflare rehost leg (`infra/github-backup/rehost/`) and freshness
+(Drive bundles via `github-backup-drive.timer` replacing retired R2 bundles, plain org mirrors, and their schedules). The Cloudflare rehost leg (`infra/github-backup/rehost/`) and freshness
 probe (`infra/github-backup/systemd/github-backup-freshness.timer`) are
 now shipped in-repo; remaining live rollout and enablement work is
 tracked on #8584 and in `doc/fleet-schedule-registry.md`.
