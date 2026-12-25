@@ -94,9 +94,9 @@ class TimerEvidence(unittest.TestCase):
 
     def test_live_lease_mirror_and_orphan_oracle(self):
         self.db.executescript("""
-            CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error);
+            CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error, ready_condition);
             CREATE TABLE leases(task_id, worker_id, lease_until);
-            INSERT INTO tasks VALUES (1, 'claimed', 'a', 1, 15, NULL);
+            INSERT INTO tasks VALUES (1, 'claimed', 'a', 1, 15, NULL, NULL);
         """)
         self.assertFalse(check.live_checks(self.read)["consistent"])
         self.db.execute("INSERT INTO leases VALUES (1, 'a', 1)")
@@ -112,13 +112,17 @@ class TimerEvidence(unittest.TestCase):
     def test_sparse_marker_under_bounded_like_limit(self):
         # Oracle: only in-range priorities blocked by the retired claim validator.
         self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)
-        self.db.execute("CREATE TABLE tasks(priority,status,last_error)")
+        self.db.execute("CREATE TABLE tasks(priority,status,last_error,ready_condition)")
         reason = "quarantined by claim path: packet.priority: 15 is not on the design scale"
-        self.db.executemany("INSERT INTO tasks VALUES (?,?,?)", [
-            (15, "blocked", reason), (1000, "blocked", reason),
-            (15, "done", reason), (15, "blocked", "other reason"),
+        self.db.executemany("INSERT INTO tasks VALUES (?,?,?,?)", [
+            (15, "blocked", reason, None), (1000, "blocked", reason, None),
+            (15, "done", reason, None), (15, "blocked", "other reason", None),
+            (15, "blocked", reason, '{"kind":"external"}'),
+            (15, "blocked", reason, "malformed"),
         ])
-        self.assertEqual(self.read(check.QUARANTINES), [{"priority": 15, "blocked": 1}])
+        self.assertEqual(self.read(check.QUARANTINES), [
+            {"priority": 15, "blocked": 3, "external_waits": 1}
+        ])
 
     def test_release_remains_visible_until_a_new_claim(self):
         # Oracle: a pre-quarantine claim cannot demonstrate post-release service.
