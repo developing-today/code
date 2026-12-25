@@ -27,6 +27,15 @@ import rng.Rng
 ## Every move is a pure transition. An illegal move (a given cell, out of
 ## range, malformed, no change, or any move after the win) returns the
 ## state unchanged.
+##
+## Score is live: 10 per placed digit that clashes with nothing, 25 per
+## completed cage the player touched, and a win bonus of 200 per level,
+## less 15 per mistake and 30 per hint, never below zero. It is worked
+## out from the board, so it never leaks whether a quiet digit is right.
+## `hint` fills the selected cell (or the first cell still needing its
+## digit) with the solution digit for that 30-point cost; the cost stays
+## even if the hint is undone. `undo` takes back the last move, and
+## `next` after a win deals the next seed at the same level.
 
 Model : {
     seed : U64,
@@ -39,6 +48,7 @@ Model : {
     notes : List(U64),
     selected : U64,
     mistakes : U64,
+    hints : U64,
     history : List(Str),
     won : Bool,
 }
@@ -148,6 +158,7 @@ fresh = |seed, level, solution, cages, givens| {
         notes: List.repeat(0, 81),
         selected: no_cell,
         mistakes: 0,
+        hints: 0,
         history: [],
         won: Bool.False,
     }
@@ -423,18 +434,14 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "undo" and List.len(args) == 1 {
-        if List.is_empty(model.history) {
-            model
-        } else {
-            List.fold(List.drop_last(model.history, 1), fresh(model.seed, model.level, model.solution, cages_of(model), model.givens), |m, move| apply_move(m, move))
-        }
+    if command == "reset" and List.len(args) == 1 {
+        if List.is_empty(model.history) { model } else { fresh(model.seed, model.level, model.solution, cages_of(model), model.givens) }
     } else if command == "hint" and List.len(args) == 1 {
         hint_move(model)
+    } else if command == "undo" and List.len(args) == 1 {
+        undo_move(model)
     } else if command == "next" and List.len(args) == 1 {
-        if model.won { deal(model.seed + 1, if model.level < 3 { model.level + 1 } else { 3 }) } else { model }
-    } else if command == "reset" and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { fresh(model.seed, model.level, model.solution, cages_of(model), model.givens) }
+        if model.won { deal(if model.seed == 18446744073709551615 { 0 } else { model.seed + 1 }, model.level) } else { model }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", RocText.lowercase(List.get(args, 2) ?? "easy"))
     } else if command == "" {
@@ -448,33 +455,45 @@ update = |model, _player, raw| {
     }
 }
 
-## Live arcade score: 25 per correct non-given digit, -10 per mistake
-## (floored at zero), 500 for the solve.
-score : Model -> U64
-score = |model| {
-    correct = List.len(List.keep_if(RocList.range(0, 81), |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != 0 and (List.get(model.cells, i) ?? 0) == (List.get(model.solution, i) ?? 9)))
-    minus(correct * 25 + (if model.won { 500 } else { 0 }), model.mistakes * 10)
-}
-
-## Hint: place the solution digit in the selected cell when it is empty
-## or wrong, else the first such cell. Recorded as the canonical place.
+## Fill one cell with its solution digit: the selected cell when it still
+## needs it, otherwise the first such cell in reading order. Recorded as
+## the canonical `hint <row> <col> <digit>` move so snapshots replay it.
 hint_move : Model -> Model
 hint_move = |model| {
-    if model.won {
+    needs = |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != (List.get(model.solution, i) ?? 0)
+    first = List.fold(RocList.range(0, 81), no_cell, |acc, i| if acc == no_cell and needs(i) { i } else { acc })
+    target = if model.selected != no_cell and needs(model.selected) { model.selected } else { first }
+    if model.won or target == no_cell {
         model
     } else {
-        needy = |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != (List.get(model.solution, i) ?? 9)
-        target =
-            if model.selected != no_cell and needy(model.selected) {
-                Ok(model.selected)
-            } else {
-                List.find_first(RocList.range(0, 81), needy)
-            }
-        match target {
-            Ok(i) => apply_move(model, "place ${(i / 9 + 1).to_str()} ${(i % 9 + 1).to_str()} ${(List.get(model.solution, i) ?? 0).to_str()}")
-            Err(_) => model
-        }
+        apply_move(model, "hint ${(target / 9 + 1).to_str()} ${(target % 9 + 1).to_str()} ${(List.get(model.solution, target) ?? 0).to_str()}")
     }
+}
+
+## Take back the last recorded move by replaying the rest of the history
+## from the deal. Hints already paid for stay paid.
+undo_move : Model -> Model
+undo_move = |model| {
+    if List.is_empty(model.history) {
+        model
+    } else {
+        replayed = List.fold(List.drop_last(model.history, 1), fresh(model.seed, model.level, model.solution, cages_of(model), model.givens), |m, move| apply_move(m, move))
+        { ..replayed, hints: if model.hints > replayed.hints { model.hints } else { replayed.hints } }
+    }
+}
+
+## Live score from the board alone (see the header): clash-free placed
+## digits and completed cages earn, mistakes and hints cost.
+score : Model -> U64
+score = |model| {
+    bad = conflicts(model.cells, cages_of(model))
+    placed = List.len(List.keep_if(RocList.range(0, 81), |i| (List.get(model.cells, i) ?? 0) != 0 and (List.get(model.givens, i) ?? 0) == 0 and !(List.contains(bad, i))))
+    done_cages = List.len(List.keep_if(RocList.range(0, List.len(model.sums)), |k| {
+        mine = members(cages_of(model), k)
+        List.all(mine, |j| (List.get(model.cells, j) ?? 0) != 0 and !(List.contains(bad, j))) and List.any(mine, |j| (List.get(model.givens, j) ?? 0) == 0)
+    }))
+    earned = placed * 10 + done_cages * 25 + (if model.won { model.level * 200 } else { 0 })
+    minus(earned, model.mistakes * 15 + model.hints * 30)
 }
 
 new_game : Model, Str, Str -> Model
@@ -551,6 +570,15 @@ next_state = |model, move| {
             cages = cages_of(model)
             mistake = conflicted(cells, cages, i)
             Ok({ ..model, cells, notes: RocList.replace_at(model.notes, i, 0), mistakes: if mistake { model.mistakes + 1 } else { model.mistakes }, won: solved(cells, cages) })
+        }
+    } else if command == "hint" and List.len(args) == 4 {
+        d_text = List.get(args, 3) ?? ""
+        d = U64.from_str(d_text) ?? 0
+        if given or !(is_digit_text(d_text)) or current == d or d != (List.get(model.solution, i) ?? 0) {
+            Err(Illegal)
+        } else {
+            cells = RocList.replace_at(model.cells, i, d)
+            Ok({ ..model, cells, notes: RocList.replace_at(model.notes, i, 0), selected: i, hints: model.hints + 1, won: solved(cells, cages_of(model)) })
         }
     } else if command == "note" and List.len(args) == 4 {
         d_text = List.get(args, 3) ?? ""
@@ -653,9 +681,16 @@ view = |model| {
     filled = List.len(List.keep_if(model.cells, |v| v != 0))
     status =
         if model.won {
-            "SOLVED in ${List.len(model.history).to_str()} moves with ${model.mistakes.to_str()} mistakes - score ${score(model).to_str()} - type next"
+            "SOLVED in ${List.len(model.history).to_str()} moves with ${model.mistakes.to_str()} mistakes and ${model.hints.to_str()} hints - score ${score(model).to_str()} - [Next] deals the next seed at ${level_name(model.level)}"
         } else {
-            "Score ${score(model).to_str()} - filled ${filled.to_str()}/81 - mistakes ${model.mistakes.to_str()} - moves ${List.len(model.history).to_str()}"
+            "Filled ${filled.to_str()}/81 - score ${score(model).to_str()} - mistakes ${model.mistakes.to_str()} - hints ${model.hints.to_str()} - moves ${List.len(model.history).to_str()}"
+        }
+    conflict_line =
+        if List.is_empty(bad) {
+            "No conflicts"
+        } else {
+            spots = Str.join_with(List.map(bad, |i| "r${(i / 9 + 1).to_str()}c${(i % 9 + 1).to_str()}"), ", ")
+            "Conflicts (!) at ${spots}: a digit repeats in its row, column, box or cage, or its cage total is broken - clear or change it"
         }
     selected_line =
         if model.selected == no_cell {
@@ -671,8 +706,10 @@ view = |model| {
             cage_text = "cage ${cage_label(k)} total ${target.to_str()} over ${size.to_str()} cells, ${progress.placed.to_str()} placed, ${minus(target, progress.placed).to_str()} to go in ${progress.open.to_str()} empty"
             "Selected row ${(model.selected / 9 + 1).to_str()} col ${(model.selected % 9 + 1).to_str()}: ${kind}; ${cage_text}"
         }
-    help = "[Undo] [Hint] [Next] [Reset] - select|clear <row> <col>, place|note <row> <col> <1-9>, 1-9 or 0 or n<1-9> on the selected cell, undo, hint, next, reset, new <seed> [easy|medium|hard]"
-    Str.join_with(List.concat(List.concat(List.concat([title, header], lines), total_lines), [status, selected_line, help]), "\n")
+    goal = "Goal: every row, column and box holds 1-9 once each; cage digits never repeat and add up to the cage total"
+    buttons = "[Hint] [Undo] [Next] [Reset]"
+    help = "select|clear <row> <col>, place|note <row> <col> <1-9>, 1-9 or 0 or n<1-9> on the selected cell, hint (-30 score), undo, next (after a win), reset, new <seed> [easy|medium|hard]"
+    Str.join_with(List.concat(List.concat(List.concat([title, goal, header], lines), total_lines), [status, conflict_line, selected_line, buttons, help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -700,6 +737,7 @@ records = |model| RocJson.encode_or(
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, cages_of(model)), |i| RocJson.Number(i.to_str()))) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
@@ -710,7 +748,7 @@ records = |model| RocJson.encode_or(
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("${level_name(model.level)} in ${List.len(model.history).to_str()} moves, ${model.mistakes.to_str()} mistakes") },
+                { key: "summary", value: RocJson.String("${level_name(model.level)} in ${List.len(model.history).to_str()} moves, ${model.mistakes.to_str()} mistakes, ${model.hints.to_str()} hints, score ${score(model).to_str()}") },
             ]),
         },
     ]),
@@ -720,7 +758,9 @@ records = |model| RocJson.encode_or(
 ## ---- snapshot and restore ------------------------------------------------------
 
 ## Canonical complete state: seed and level fix the deal and the history
-## replays the moves. Cells, mistakes and won are kept as checks.
+## replays the moves. Cells, mistakes, hints and won are kept as checks;
+## hints is optional on restore, so snapshots written before hints
+## existed (no hints field, no hint moves) still restore.
 snapshot : Model -> Str
 snapshot = |model| snapshot_with(model, grid_rows(model.givens))
 
@@ -734,6 +774,7 @@ snapshot_with = |model, givens_rows| RocJson.encode_or(
         { key: "history", value: RocJson.from_strings(model.history) },
         { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
     "{}",
@@ -742,7 +783,8 @@ snapshot_with = |model, givens_rows| RocJson.encode_or(
 ## Rebuild the seed's solution and cages and the saved givens, then replay.
 ## The givens must be digits of that solution and at least the level's count.
 ## Any move that does not apply, or a check field that disagrees with the
-## replay, restores a fresh seed-zero game.
+## replay, restores a fresh seed-zero game. Saved hints may exceed the
+## replayed count, since undoing a hint does not refund it.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
@@ -765,8 +807,9 @@ restore = |text| match RocJson.decode(text) {
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = clues_fit and replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(m.cells) and RocJson.has_number_u64(doc, "mistakes") and RocJson.get_number_u64_or(doc, "mistakes", 0) == m.mistakes and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
-            if consistent { m } else { init(0) }
+            saved_hints = RocJson.get_number_u64_or(doc, "hints", m.hints)
+            consistent = clues_fit and replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(m.cells) and RocJson.has_number_u64(doc, "mistakes") and RocJson.get_number_u64_or(doc, "mistakes", 0) == m.mistakes and saved_hints >= m.hints and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
+            if consistent { { ..m, hints: saved_hints } } else { init(0) }
         }
     }
     Err(_) => init(0)
@@ -890,6 +933,9 @@ expect {
             "new x",
             "new 1 expert",
             "reset",
+            "undo",
+            "next",
+            "hint x",
             "{\"type\":\"pointer\"}",
         ],
         |bad| update(g, 0, bad) == g,
@@ -1002,15 +1048,114 @@ expect {
     Str.contains(records(play(g, solving_moves(g))), "\"outcome\":\"won\"") and Str.contains(view(g), "KILLER SUDOKU easy seed=0") and Str.contains(view(g), "Cage totals: a=")
 }
 
-## Arcade flow: hint places a correct digit, undo replays one move
-## shorter, next deals a harder puzzle only once solved.
+## Live score, goal and button row in the view, score in the records, and
+## a named conflict line when a placement clashes. The line names every
+## clashing cell in reading order, so the given the placement repeats can
+## come before the placed cell itself.
 expect {
     g = deal(2, 1)
-    hinted = update(g, 0, "hint")
-    List.len(hinted.history) == 1 and score(hinted) == 25 and update(hinted, 0, "undo") == g and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]") and restore(snapshot(hinted)) == hinted
+    e = first_empty(g)
+    placed = update(g, 0, List.first(solving_moves(g)) ?? "")
+    row_cell = first_where(RocList.range(0, 9), 0, |k| (List.get(g.givens, (e.r - 1) * 9 + k) ?? 0) != 0)
+    row_digit = List.get(g.givens, (e.r - 1) * 9 + row_cell) ?? 0
+    bad = update(g, 0, "place ${e.r.to_str()} ${e.c.to_str()} ${row_digit.to_str()}")
+    score(g) == 0
+    and score(placed) > 0
+    and score(bad) == 0
+    and Str.contains(view(g), "Goal: every row, column and box")
+    and Str.contains(view(g), "[Hint] [Undo] [Next] [Reset]")
+    and Str.contains(view(placed), "score ${score(placed).to_str()}")
+    and Str.contains(view(g), "No conflicts")
+    and Str.contains(view(bad), "Conflicts (!) at ")
+    and Str.contains(view(bad), "r${e.r.to_str()}c${e.c.to_str()}")
+    and Str.contains(view(bad), "r${e.r.to_str()}c${(row_cell + 1).to_str()}")
+    and Str.contains(records(placed), "\"score\":${score(placed).to_str()}")
+    and Str.contains(records(placed), "\"hints\":0")
 }
+
+## Hint fills the first cell still needing its digit, or the selected
+## one, records the canonical move, and costs score against placing the
+## same digit by hand.
 expect {
-    g = deal(2, 1)
-    done = List.fold(RocList.range(0, 81), g, |m, _i| update(m, 0, "hint"))
-    done.won and update(done, 0, "next").level == 2 and update(done, 0, "next").seed == 3 and !(update(done, 0, "undo").won)
+    g = deal(3, 1)
+    e = first_empty(g)
+    hinted = update(g, 0, "hint")
+    manual = update(g, 0, List.first(solving_moves(g)) ?? "")
+    other = first_where(RocList.range(0, 81), 81, |k| k != e.i and (List.get(g.givens, k) ?? 0) == 0)
+    picked = update(update(g, 0, "select ${(other / 9 + 1).to_str()} ${(other % 9 + 1).to_str()}"), 0, "Hint")
+    (List.get(hinted.cells, e.i) ?? 0) == (List.get(g.solution, e.i) ?? 0)
+    and hinted.hints == 1
+    and hinted.selected == e.i
+    and hinted.history == ["hint ${e.r.to_str()} ${e.c.to_str()} ${(List.get(g.solution, e.i) ?? 0).to_str()}"]
+    and score(manual) > score(hinted)
+    and (List.get(picked.cells, other) ?? 0) == (List.get(g.solution, other) ?? 0)
+    and picked.selected == other
+}
+
+## Undo takes back the last move only, keeps a paid hint paid, and can
+## step back from the win so the last digit can be placed again.
+expect {
+    g = deal(4, 1)
+    e = first_empty(g)
+    spot = "${e.r.to_str()} ${e.c.to_str()}"
+    selected = update(g, 0, "select ${spot}")
+    placed = update(selected, 0, List.first(solving_moves(g)) ?? "")
+    hinted = update(g, 0, "hint")
+    done = play(g, solving_moves(g))
+    stepped_back = update(done, 0, "undo")
+    update(placed, 0, "undo") == selected
+    and update(selected, 0, "undo") == g
+    and update(g, 0, "undo") == g
+    and (List.get(update(hinted, 0, "undo").cells, e.i) ?? 9) == 0
+    and update(hinted, 0, "undo").hints == 1
+    and !(stepped_back.won)
+    and update(stepped_back, 0, List.last(solving_moves(g)) ?? "").won
+}
+
+## Next is refused before the win and deals the next seed at the same
+## level after it; hint is refused after the win.
+expect {
+    g = deal(9, 2)
+    done = play(g, solving_moves(g))
+    fresh_next = update(done, 0, "next")
+    update(g, 0, "next") == g
+    and update(done, 0, "hint") == done
+    and fresh_next == deal(10, 2)
+    and fresh_next.level == 2
+    and !(fresh_next.won)
+    and List.is_empty(fresh_next.history)
+    and score(fresh_next) == 0
+    and Str.contains(view(done), "[Next] deals the next seed")
+}
+
+## Snapshot compatibility: a version-1 snapshot written before hints
+## existed (no hints field) still restores, a hinted and then undone
+## game round-trips with its paid hint, and a hints count below the
+## replayed hint moves is rejected.
+expect {
+    g = deal(5, 1)
+    played = update(g, 0, List.first(solving_moves(g)) ?? "")
+    quoted = |rows| Str.join_with(List.map(rows, |row| "\"${row}\""), ",")
+    old = "{\"version\":1,\"seed\":${g.seed.to_str()},\"level\":\"easy\",\"givens\":[${quoted(grid_rows(g.givens))}],\"history\":[${quoted(played.history)}],\"cells\":[${quoted(grid_rows(played.cells))}],\"mistakes\":0,\"won\":false}"
+    hinted = update(g, 0, "hint")
+    undone = update(hinted, 0, "undo")
+    restore(old) == played
+    and restore(snapshot(hinted)) == hinted
+    and restore(snapshot(undone)) == undone
+    and restore(snapshot({ ..hinted, hints: 0 })) == init(0)
+}
+
+## Play to completion through a hint: the hint plus the remaining
+## solution digits wins, banks the win bonus, and next starts over.
+expect {
+    g = deal(6, 1)
+    done = play(update(g, 0, "hint"), List.drop_first(solving_moves(g), 1))
+    done.won
+    and done.hints == 1
+    and done.mistakes == 0
+    and score(done) > 200
+    and Str.contains(records(done), "\"outcome\":\"won\"")
+    and Str.contains(records(done), "\"score\":${score(done).to_str()}")
+    and Str.contains(view(done), "SOLVED")
+    and update(done, 0, "next") == deal(7, 1)
 }

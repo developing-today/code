@@ -173,6 +173,7 @@ clock = |event|
 update : Model, U64, Str -> Model
 update = |m, player, event|
     if event == "reset" and player > 0 { init(m.seed) }
+    else if event == "help" or event == "?" { m }
     else if event == "n" and player > 0 and m.outcome == "won" {
         { ..m, wave: 4, ticks: 0, runway_free: 0, planes: planes_for(3, m.seed % 3),
             landed: 0, tape: "${m.tape}n", outcome: "in_progress", paused: Bool.False }
@@ -189,6 +190,9 @@ update = |m, player, event|
     else if event == "f" { land(m, 5) }
     else if event == "g" { land(m, 6) }
     else { m }
+
+help_text : Str -> Str
+help_text = |last_key| "Help (?/help): a-${last_key} land arrived plane (2-tick runway cooldown; <=2 fuel gives +5 bonus) | p/P/pause freeze clock | tick step | n endless after win | reset restart"
 
 view : Model -> Str
 view = |m| {
@@ -207,7 +211,7 @@ view = |m| {
         else if m.paused { "PAUSED — p/pause resume  reset restart" }
         else if m.landed == 0 and m.wave > 1 and m.ticks == 0 { "Shift cleared! ${controls}" }
         else { controls }
-    "TOWER CONTROL  Shift ${m.wave.to_str()}${if m.wave <= 3 { "/3" } else { " endless" }}${paused_tag}\nTick ${m.ticks.to_str()}   Score ${m.points.to_str()}   Landed ${m.landed.to_str()}/${(List.len(m.planes)).to_str()}\n${Str.join_with(rows, "\n")}\n${tower}\n${result}"
+    "TOWER CONTROL  Shift ${m.wave.to_str()}${if m.wave <= 3 { "/3" } else { " endless" }}${paused_tag}\nTick ${m.ticks.to_str()}   Score ${m.points.to_str()}   Landed ${m.landed.to_str()}/${(List.len(m.planes)).to_str()}\n${Str.join_with(rows, "\n")}\n${tower}\n${result}\n${help_text(last_key)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -224,8 +228,9 @@ wants = |m| {
 records : Model -> Str
 records = |m| {
     paused_json = if m.paused { "true" } else { "false" }
+    last_key = key(if List.len(m.planes) > 0 { List.len(m.planes) - 1 } else { 0 })
     summary = "Tower Control shift ${m.wave.to_str()}/3 ${m.outcome} / ${m.landed.to_str()} arrivals / ${m.points.to_str()} points"
-    "{\"ticks\":${m.ticks.to_str()},\"wave\":${m.wave.to_str()},\"landed\":${m.landed.to_str()},\"score\":${m.points.to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"atc-sequencing\",\"result_kind\":\"completion\",\"players\":[\"tower\"],\"outcome\":\"${m.outcome}\",\"score\":${m.points.to_str()},\"summary\":\"${summary}\"}}"
+    "{\"ticks\":${m.ticks.to_str()},\"wave\":${m.wave.to_str()},\"landed\":${m.landed.to_str()},\"score\":${m.points.to_str()},\"paused\":${paused_json},\"help\":\"${help_text(last_key)}\",\"app_result\":{\"app_id\":\"atc-sequencing\",\"result_kind\":\"completion\",\"players\":[\"tower\"],\"outcome\":\"${m.outcome}\",\"score\":${m.points.to_str()},\"summary\":\"${summary}\"}}"
 }
 
 snapshot : Model -> Str
@@ -440,6 +445,27 @@ expect {
     and update(m0, 1, "invalid") == m0
     and update(m0, 1, "h") == m0
     and update(m0, 1, "") == m0
+}
+
+# Oracle: help and ? are non-mutating across opening, paused, and won states,
+# and expose accurate shift-specific guidance in view and records.
+expect {
+    opening = init(0)
+    paused = update(opening, 1, "p")
+    v1 = view(opening)
+    v2 = view(solution)
+    v3 = view(shift2_cleared)
+    update(opening, 1, "help") == opening
+    and update(opening, 1, "?") == opening
+    and update(paused, 1, "help") == paused
+    and update(paused, 1, "?") == paused
+    and update(campaign, 1, "help") == campaign
+    and snapshot(update(checkpoint, 1, "help")) == snapshot(checkpoint)
+    and Str.contains(v1, "Help (?/help): a-c land")
+    and Str.contains(v1, "2-tick runway cooldown")
+    and Str.contains(v2, "a-e land")
+    and Str.contains(v3, "a-g land")
+    and Str.contains(records(opening), "\"help\":\"Help (?/help): a-c land")
 }
 
 # Oracle (multi-seed invariant): pause + K ticks + resume + restore matches direct play.

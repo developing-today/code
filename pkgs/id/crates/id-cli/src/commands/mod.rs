@@ -55,6 +55,7 @@
 //! cmd_get_local("my-data", "./output.txt").await?;
 //! ```
 
+pub mod atlas;
 pub mod backup;
 pub mod claim;
 pub mod client;
@@ -104,6 +105,7 @@ pub mod writer_set;
 pub use backup::{cmd_backup, cmd_instance, cmd_restore};
 pub use claim::cmd_claim;
 pub use client::{create_local_client_endpoint, create_local_operator_endpoint};
+pub use atlas::cmd_atlas;
 pub use compact::{
     CompactOptions, DEFAULT_RETAIN_RECENT, cmd_compact, cmd_compact_redb, compact_store, policy_for,
 };

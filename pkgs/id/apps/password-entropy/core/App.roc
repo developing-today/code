@@ -39,8 +39,8 @@ Model : { seed : U64, rng : U64, drawn : List(U64), rate : U64, mode : U64, a : 
 
 title = "Password Entropy & Passphrase Estimator"
 app_id = "password-entropy"
-help = "Try check, then a password, or estimate 12 all. phrase 5 draws a passphrase; dice 16655 looks up a word by dice."
-more = "Commands: check <password>, estimate <length> <classes>, phrase [3-12], dice <five dice 1-6>, seed <n>, rate <guesses a second>. Classes: lower, upper, digits, symbols, space, all."
+help = "Try check, then a password, or estimate 12 all. phrase 5 draws a passphrase; dice 16655 looks up a word by dice. stronger levels up the current result."
+more = "Commands: check <password>, estimate <length> <classes>, phrase [3-12], dice <five dice 1-6>, stronger, seed <n>, rate <guesses a second>. Classes: lower, upper, digits, symbols, space, all."
 note = "Entropy assumes every character or word was picked at random; a password a person makes up is usually much weaker."
 
 wants : Model -> Str
@@ -53,7 +53,27 @@ panel : Model -> Panel.Data
 panel = |model| { app_id: app_id, title: title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${verdict(model)}\n[Example] [Phrase] [Stronger] [Help] [Reset]"
+
+## Arcade verdict: a grade and the 80-bit goal, shown under every result.
+verdict : Model -> Str
+verdict = |model| {
+    if model.mode == 0 {
+        "Goal: reach 80+ bits. Press [Example] or [Phrase], then [Stronger] to level up."
+    } else {
+        found = if model.mode == 1 { estimate_found(model) } else if model.mode == 2 { phrase_found(model) } else { dice_found(model) }
+        whole = shr(found.bits, frac)
+        if whole < 28 {
+            "Grade: DANGER weak (${whole.to_str()} bits). Goal: 80+ bits — press [Stronger]."
+        } else if whole < 50 {
+            "Grade: fair (${whole.to_str()} bits). Goal: 80+ bits — press [Stronger]."
+        } else if whole < 80 {
+            "Grade: strong (${whole.to_str()} bits). Goal: 80+ bits — one [Stronger] may do it."
+        } else {
+            "Grade: excellent (${whole.to_str()} bits). Goal reached: 80+ bits!"
+        }
+    }
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -417,6 +437,24 @@ apply = |model, words| {
         } else {
             refuse(model, "Give five dice from 1 to 6, such as dice 16655.")
         }
+    } else if command == "stronger" and count == 1 {
+        if model.mode == 1 {
+            if model.a >= 200 {
+                refuse(model, "Already at the 200-character maximum.")
+            } else {
+                estimate(model, if model.a + 4 > 200 { 200 } else { model.a + 4 }, model.b)
+            }
+        } else if model.mode == 2 {
+            if List.len(model.words) >= 12 {
+                refuse(model, "Already at the 12-word maximum.")
+            } else {
+                draw(model, List.len(model.words) + 1)
+            }
+        } else if model.mode == 3 {
+            draw(model, 5)
+        } else {
+            estimate(model, 16, 15)
+        }
     } else if command == "seed" and count == 2 {
         start = number(Commands.arg(words, 1))
         cleared = if model.mode == 2 { 0 } else { model.mode }
@@ -528,6 +566,19 @@ expect {
 expect snapshot(restore("phrase 5")) == "seed 0"
 expect snapshot(restore("seed 3\ncheck hunter2")) == "seed 0"
 expect List.len(eff_words) == 7776 and word_at(0) == "abacus" and word_at(7775) == "zoom"
+
+# stronger levels up estimate/phrase/dice/blank; verdict grades; buttons declared.
+expect {
+    up = run(["estimate 8 lower", "stronger"])
+    ph = run(["phrase 5", "stronger"])
+    blank = run(["stronger"])
+    weak = run(["check abc"])
+    up.a == 12 and List.len(ph.words) == 6 and blank.mode == 1 and blank.a == 16 and
+        Str.contains(view(weak), "DANGER weak") and
+        Str.contains(view(up), "[Stronger]") and
+        Str.contains(view(init(0)), "Goal: reach 80+ bits") and
+        snapshot(restore(snapshot(up))) == snapshot(up)
+}
 
 eff_chunks : List(Str)
 eff_chunks = [

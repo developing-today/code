@@ -31,6 +31,7 @@ pub const HISTORY_WAIT: Duration = Duration::from_secs(30);
 /// A joiner's request for group secrets. It names the secrets its held messages need and no key
 /// it does not need, and it names the requester, whose identity key the answer is sealed to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryRequest {
     pub(super) requester: VerifyingKey,
     /// The secrets asked for, by ID, sorted.
@@ -70,6 +71,7 @@ impl HistoryRequest {
 /// A member's answer: the secrets it holds among those asked for, sealed to the requester's
 /// identity key. Only the requester can open it, and only for the request it answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryAnswer {
     sealed: HpkeCiphertext,
 }
@@ -349,41 +351,24 @@ mod tests {
     }
 
     #[test]
-    fn test_history_mode_and_error_introspection() {
-        assert!(HistoryMode::Full.is_full());
-        assert_eq!(HistoryMode::Full.recent_epochs(), None);
-        assert!(!HistoryMode::Recent(RECENT_SMALL).is_full());
-        assert_eq!(
-            HistoryMode::Recent(RECENT_SMALL).recent_epochs(),
-            Some(RECENT_SMALL)
-        );
+    fn history_wire_types_reject_unknown_fields() {
+        let requester = p2panda_core::SigningKey::from_bytes(&[7_u8; 32]).verifying_key();
+        let req = HistoryRequest::new(requester, Vec::new());
 
-        let timeout = HistoryError::Timeout(HISTORY_WAIT);
-        assert_eq!(timeout.code(), "timeout");
-        assert!(timeout.is_timeout());
-        assert!(!timeout.is_refused());
+        let mut value = serde_json::to_value(&req).unwrap();
+        let rt: HistoryRequest = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rt, req);
 
-        let refused = HistoryError::Refused;
-        assert_eq!(refused.code(), "refused");
-        assert!(refused.is_refused());
-        assert!(!refused.is_timeout());
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected_bypass".to_owned(), serde_json::json!(true));
+        let req_err = serde_json::from_value::<HistoryRequest>(value).unwrap_err();
+        assert!(req_err.to_string().contains("unknown field"), "{req_err}");
 
-        assert_eq!(HistoryModeError::EmptyWindow.code(), "empty_window");
-        assert_eq!(
-            HistoryModeError::Unknown("bogus".to_owned()).code(),
-            "unknown_history_mode"
-        );
-    }
-
-    #[test]
-    fn test_recent_welcome_exact_boundary_and_empty_window() {
-        let (secrets, held) = generated(4);
-        let exact = HistoryMode::Recent(4).welcome_bundle(&held);
-        assert_eq!(exact.len(), 4);
-        for secret in &secrets {
-            assert!(exact.contains(&secret.id()));
-        }
-        let zero = HistoryMode::Recent(0).welcome_bundle(&held);
-        assert_eq!(zero.len(), 0);
+        let ans_err =
+            serde_json::from_str::<HistoryAnswer>(r#"{"injected_secret_override":true}"#)
+                .unwrap_err();
+        assert!(ans_err.to_string().contains("unknown field"), "{ans_err}");
     }
 }

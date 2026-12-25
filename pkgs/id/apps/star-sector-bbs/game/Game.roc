@@ -53,6 +53,24 @@ CargoHold : {
     equipment : U64,
 }
 
+HintTrade : {
+    good : Str,
+    dest : U64,
+    buy : U64,
+    sell : U64,
+    qty : U64,
+    profit : U64,
+}
+
+HintSell : {
+    good : Str,
+    qty : U64,
+    here : U64,
+    dest : U64,
+    sell : U64,
+    value : U64,
+}
+
 Model : {
     seed : U64,
     day : U64,
@@ -1099,6 +1117,116 @@ handle_nextday = |m| match require_active(m) {
     }
 }
 
+# --- Hint / next contract ----------------------------------------------------
+
+best_neighbor_sell : Model, Str -> { id : U64, sell : U64 }
+best_neighbor_sell = |m, good|
+    List.fold(sector_links(m.seed, m.sector), { id: 0, sell: 0 }, |acc, n| {
+        sp = sell_price(sector_quotes(m.seed, m.day, n), good)
+        if sp > acc.sell { { id: n, sell: sp } } else { acc }
+    })
+
+best_hint_trade : Model -> HintTrade
+best_hint_trade = |m| {
+    q = sector_quotes(m.seed, m.day, m.sector)
+    free = cargo_cap(m.upgrades) - cargo_used(m.cargo)
+    List.fold(["ore", "organics", "equipment"], { good: "", dest: 0, buy: 0, sell: 0, qty: 0, profit: 0 }, |acc, good| {
+        buy_p = buy_price(q, good)
+        best = best_neighbor_sell(m, good)
+        afford = if buy_p == 0 { 0 } else { pilot_credits(m) / buy_p }
+        qty = if afford < free { afford } else { free }
+        profit = if best.sell > buy_p and qty > 0 { (best.sell - buy_p) * qty } else { 0 }
+        if profit > acc.profit {
+            { good, dest: best.id, buy: buy_p, sell: best.sell, qty, profit }
+        } else {
+            acc
+        }
+    })
+}
+
+best_hint_sell : Model -> HintSell
+best_hint_sell = |m| {
+    q = sector_quotes(m.seed, m.day, m.sector)
+    List.fold(["ore", "organics", "equipment"], { good: "", qty: 0, here: 0, dest: 0, sell: 0, value: 0 }, |acc, good| {
+        held = cargo_of(m.cargo, good)
+        here = sell_price(q, good)
+        best = best_neighbor_sell(m, good)
+        top = if best.sell > here { best.sell } else { here }
+        value = held * top
+        if held > 0 and value > acc.value {
+            { good, qty: held, here, dest: best.id, sell: best.sell, value }
+        } else {
+            acc
+        }
+    })
+}
+
+safe_neighbor : Model -> U64
+safe_neighbor = |m|
+    List.fold(sector_links(m.seed, m.sector), 0, |acc, n| {
+        if acc == 0 or (sector_def(m.seed, acc).hazard > 0 and sector_def(m.seed, n).hazard == 0) { n } else { acc }
+    })
+
+next_seed : Model -> U64
+next_seed = |m| (m.seed + 1) % 1000000
+
+hint_text : Model -> Str
+hint_text = |m| {
+    worth = net_worth(m)
+    fuel_cost = warp_fuel_cost(m.upgrades)
+    if m.phase == "lost" {
+        "Hint: run next for a new contract on seed ${next_seed(m).to_str()} (or reset this seed)."
+    } else if m.contract_met {
+        "Hint: contract met (${worth.to_str()} CR). Run next for seed ${next_seed(m).to_str()}, or keep trading."
+    } else if m.turns_left == 0 {
+        if m.day >= contract_deadline_day {
+            "Hint: deadline day ${contract_deadline_day.to_str()}, out of turns; nextday revokes at ${worth.to_str()}/${contract_goal.to_str()} CR."
+        } else {
+            "Hint: out of turns; run nextday (day ${m.day.to_str()} of ${contract_deadline_day.to_str()}, ${worth.to_str()}/${contract_goal.to_str()} CR)."
+        }
+    } else if m.hull * 4 <= max_hull(m.upgrades) {
+        rate = if m.sector == 4 { 2 } else { 3 }
+        if pilot_credits(m) >= rate {
+            "Hint: repair now (hull ${m.hull.to_str()}/${max_hull(m.upgrades).to_str()}, ${rate.to_str()} CR/HP here) before another hazard warp."
+        } else {
+            "Hint: hull ${m.hull.to_str()}/${max_hull(m.upgrades).to_str()} critical; sell cargo or withdraw savings for repair."
+        }
+    } else if cargo_used(m.cargo) > 0 {
+        s = best_hint_sell(m)
+        if s.sell > s.here and m.fuel >= fuel_cost {
+            "Hint: warp ${s.dest.to_str()}, then sell ${s.qty.to_str()} ${s.good} @${s.sell.to_str()} CR (+${(s.qty * s.sell).to_str()} CR; here @${s.here.to_str()})."
+        } else if s.sell > s.here {
+            "Hint: refuel, warp ${s.dest.to_str()}, then sell ${s.qty.to_str()} ${s.good} @${s.sell.to_str()} CR (+${(s.qty * s.sell).to_str()} CR; here @${s.here.to_str()})."
+        } else {
+            "Hint: sell ${s.qty.to_str()} ${s.good} @${s.here.to_str()} CR here (+${(s.qty * s.here).to_str()} CR); no adjacent port beats it."
+        }
+    } else if m.fuel < fuel_cost {
+        price = sector_def(m.seed, m.sector).fuel_price
+        "Hint: refuel first (fuel ${m.fuel.to_str()}/${fuel_cost.to_str()} needed to warp, ${price.to_str()} CR/u here), then trade."
+    } else {
+        t = best_hint_trade(m)
+        if t.profit > 0 {
+            "Hint: buy ${t.qty.to_str()} ${t.good} @${t.buy.to_str()} CR here, warp ${t.dest.to_str()}, sell @${t.sell.to_str()} CR (+${t.profit.to_str()} CR before fuel)."
+        } else {
+            dest = safe_neighbor(m)
+            if dest == 0 {
+                "Hint: no adjacent spread pays from S${m.sector.to_str()}; run scan for a better port."
+            } else {
+                "Hint: no adjacent spread pays from S${m.sector.to_str()}; warp ${dest.to_str()} (${sector_def(m.seed, dest).name}), run market."
+            }
+        }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |m|
+    if m.contract_met or m.phase == "won" or m.phase == "lost" {
+        fresh = init(next_seed(m))
+        { ..fresh, notice: "New contract on seed ${fresh.seed.to_str()}: reach ${contract_goal.to_str()} CR net worth by day ${contract_deadline_day.to_str()}. Type hint." }
+    } else {
+        { ..m, notice: "Next unlocks at ${contract_goal.to_str()} CR net worth (now ${net_worth(m).to_str()} CR); keep trading or run hint." }
+    }
+
 # --- Update dispatcher -------------------------------------------------------
 
 update : Model, U64, Str -> Model
@@ -1114,10 +1242,12 @@ update = |m, _player, raw_input| {
         # compiler does with a function that has one caller, they made 4.6 MB of
         # code in one piece, and the browser ran out of memory on the first command.
         apart = |step| RocApart.run(m.day == 1, m, step)
-        if List.len(m.history) >= max_history and !List.any(["reset", "records", "map", "m", "scan", "sc", "market", "mkt", "prices", "port", "status", "st", "graph", "help", "?", "legend", "route", "r"], |c| c == cmd) {
+        if List.len(m.history) >= max_history and !List.any(["reset", "records", "map", "m", "scan", "sc", "market", "mkt", "prices", "port", "status", "st", "graph", "help", "?", "legend", "route", "r", "hint", "next"], |c| c == cmd) {
             reply(m, "Command tape full (${max_history.to_str()}). Run reset for a new voyage.")
         } else match cmd {
             "reset" => init(m.seed)
+            "hint" => { ..m, notice: hint_text(m) }
+            "next" => handle_next(m)
             "records" => { ..m, inspect: "records" }
             "map" | "m" => show(m, "map", "Star sector map (12 sectors).")
             "scan" | "sc" => show(m, "scan", "Sector S${m.sector.to_str()} long-range scan.")
@@ -1206,20 +1336,47 @@ latest_chat_line = |m| {
     }
 }
 
-default_view : Model -> Str
-default_view = |m| {
-    bar = "CMD: warp <n> | buy/sell <good> <qty> | market | scan | map | route <n>"
-    bar2 = "     refuel | repair | upgrade <part> | bank | say <msg> | nextday | help"
+danger_line : Model -> Str
+danger_line = |m| {
+    def = sector_def(m.seed, m.sector)
+    fuel_parts = if m.fuel <= warp_fuel_cost(m.upgrades) * 2 {
+        ["fuel ${m.fuel.to_str()}/${max_fuel(m.upgrades).to_str()} refuel"]
+    } else {
+        []
+    }
+    hull_parts = if m.hull * 4 <= max_hull(m.upgrades) {
+        List.append(fuel_parts, "hull ${m.hull.to_str()}/${max_hull(m.upgrades).to_str()} repair")
+    } else {
+        fuel_parts
+    }
+    parts = if def.hazard > 0 {
+        List.append(hull_parts, "S${m.sector.to_str()} hazard ${def.hazard.to_str()} warp out")
+    } else {
+        hull_parts
+    }
+    if List.is_empty(parts) { "" } else { "DANGER: ${Str.join_with(parts, "; ")}" }
+}
+
+button_row : Model -> Str
+button_row = |m| {
+    next_btn = if m.contract_met or m.phase == "won" or m.phase == "lost" { " [next]" } else { "" }
     Str.join_with([
+        "[warp <n>] [buy <g> <q>] [sell <g> <q>] [market] [scan] [map]",
+        "[route <n>] [hint] [refuel] [repair] [upgrade <p>] [bank] [help]${next_btn}",
+    ], "\n")
+}
+
+default_view : Model -> Str
+default_view = |m|
+    Str.join_with(List.keep_if([
         header_block(m),
         radar_line(m),
         market_table(m),
         latest_chat_line(m),
+        danger_line(m),
         ">> ${m.notice}",
-        bar,
-        bar2,
-    ], "\n")
-}
+        button_row(m),
+    ], |line| line != ""), "\n")
 
 map_marker : Model, U64 -> Str
 map_marker = |m, id| {
@@ -1347,7 +1504,7 @@ status_view = |m| {
         "SHIP LOG:",
         Str.join_with(List.map(m.log, |l| "  ${l}"), "\n"),
     ], "\n")
-    Str.join_with([header_block(m), spec, ">> ${m.notice}"], "\n")
+    Str.join_with(List.keep_if([header_block(m), spec, danger_line(m), ">> ${m.notice}", button_row(m)], |line| line != ""), "\n")
 }
 
 help_view : Model -> Str
@@ -1365,6 +1522,8 @@ help_view = |m| {
         "  bank [deposit|withdraw <amt>]  Galactic Bank (0.25%/day interest)",
         "  callsign <name>     Change pilot handle (validated via id-social)",
         "  say <msg>           Post to Global subspace comms (id-social Chat)",
+        "  hint                Best concrete trade/survival move from here (0 turns)",
+        "  next                After contract met (or ship lost): new run, seed+1",
         "  nextday | status | graph | legend | help | records | reset",
     ], "\n")
     Str.join_with([header_block(m), lines, ">> ${m.notice}"], "\n")
@@ -1944,4 +2103,64 @@ expect {
     q2 = sector_quotes(7, 4, 1)
     q1.ore_sell < q1.ore_buy and q2.ore_sell < q2.ore_buy and
         ((q1.ore_buy - q1.ore_sell) != (q2.ore_buy - q2.ore_sell) or q1.org_sell != q2.org_sell)
+}
+
+# Oracle 36: hint names a concrete affordable trade and mutates only the notice
+# (history/snapshot/inspect/turns/credits/sector all preserved).
+expect {
+    m = init(0)
+    h = update(m, 1, "hint")
+    mapped = update(update(m, 1, "map"), 1, "hint")
+    loaded = run_cmds(init(0), ["warp 2", "buy ore 20"])
+    cargo_hint = update(loaded, 1, "hint")
+    Str.contains(h.notice, "Hint: buy 13 ore") and Str.contains(h.notice, "warp 3") and
+        Str.contains(h.notice, "+130 CR") and
+        snapshot(h) == snapshot(m) and List.is_empty(h.history) and
+        h.turns_left == m.turns_left and h.sector == m.sector and
+        pilot_credits(h) == pilot_credits(m) and mapped.inspect == "map" and
+        Str.contains(cargo_hint.notice, "warp 7") and
+        Str.contains(cargo_hint.notice, "sell 20 ore") and
+        snapshot(cargo_hint) == snapshot(loaded)
+}
+
+# Oracle 37: next is locked before the goal, then starts a fresh seed+1 run
+# after contract met or ship lost; the new run snapshots/restores cleanly.
+expect {
+    locked = update(init(0), 1, "next")
+    won = check_contract({ ..init(41), bank: Currency.mint(init_bank, currency_code, acct_pilot, 2500, "test") ?? init_bank })
+    fresh = update(won, 1, "next")
+    replayed = update(fresh, 1, "warp 2")
+    lost_next = update({ ..init(7), phase: "lost" }, 1, "next")
+    locked.seed == 0 and Str.contains(locked.notice, "unlocks at 2500") and
+        snapshot(locked) == "SS1:0:" and
+        fresh.seed == 42 and fresh.sector == 1 and fresh.day == 1 and
+        pilot_credits(fresh) == start_credits and snapshot(fresh) == "SS1:42:" and
+        Str.contains(fresh.notice, "seed 42") and
+        snapshot(restore(snapshot(replayed))) == snapshot(replayed) and
+        lost_next.seed == 8 and lost_next.phase == "in_progress"
+}
+
+# Oracle 38: button row is declared in main and status views within 78 cols,
+# and gains [next] only once the contract is met / ship is lost.
+expect {
+    m = init(0)
+    main_lines = Str.split_on(view(m), "\n")
+    status = view(update(m, 1, "status"))
+    won = check_contract({ ..init(0), bank: Currency.mint(init_bank, currency_code, acct_pilot, 2500, "test") ?? init_bank })
+    Str.contains(view(m), "[warp <n>]") and Str.contains(view(m), "[hint]") and
+        !Str.contains(view(m), "[next]") and
+        Str.contains(status, "[warp <n>]") and Str.contains(status, "[hint]") and
+        Str.contains(view(won), "[next]") and
+        List.all(main_lines, |line| !Str.starts_with(line, "[") or Str.count_utf8_bytes(line) <= 78)
+}
+
+# Oracle 39: DANGER line flags low fuel, low hull, and hazard sectors, and is
+# absent from a healthy launch view.
+expect {
+    hurt = { ..init(0), fuel: 3, hull: 20 }
+    hazard = { ..init(0), sector: 6 }
+    Str.contains(view(hurt), "DANGER: fuel 3/30 refuel; hull 20/100 repair") and
+        Str.contains(view(update(hurt, 1, "status")), "DANGER:") and
+        Str.contains(view(hazard), "DANGER: S6 hazard 14 warp out") and
+        !Str.contains(view(init(0)), "DANGER:")
 }

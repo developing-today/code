@@ -14,7 +14,6 @@ const visible=ink=>!!ink && (ink.length!==9 || parseInt(ink.slice(-2),16)>=128);
 // silhouette intact, using nearest-neighbor sampling for pixel art.
 export function fitPilot(input,span=24) {
   const {name,width,height,frames}=validate(input);
-  if(span===24 && compatible(original,input)) return quantizeSprite(input);
   let left=width,right=-1,top=height,bottom=-1;
   const usable=[];
   for(const frame of frames) {
@@ -28,6 +27,10 @@ export function fitPilot(input,span=24) {
     if(found) usable.push(frame);
   }
   if(!usable.length) throw Error('This sprite is transparent. Add a visible pixel in Studio.');
+  // Even a correctly sized hero may be blank after alpha quantization.
+  // Only preserve its exact framing if every animation step stays visible.
+  if(span===24 && usable.length===frames.length && compatible(original,input))
+    return quantizeSprite(input);
   const w=right-left+1,h=bottom-top+1,scale=span/Math.max(w,h);
   const dw=Math.max(1,Math.round(scale*w)),dh=Math.max(1,Math.round(scale*h));
   const origin=Math.floor((24-dh)/2)*24+Math.floor((24-dw)/2);
@@ -85,6 +88,8 @@ export async function pilotPatch(candidate) {
   const base=art.find(sprite=>sprite.name==='hero/pilot');
   if(!compatible(base,candidate))throw Error('Choose a 24 × 24 hero with eight frames.');
   const sprite=quantizeSprite(candidate);
+  if(!sprite.frames.some(frame=>frame.pixels.some(Boolean)))
+    throw Error('This pilot is transparent. Choose artwork with visible pixels.');
   let best;
   for(const hero of art.filter(s=>s.slot==='hero')){
     const patch=JSON.stringify(await diff(hero,sprite));

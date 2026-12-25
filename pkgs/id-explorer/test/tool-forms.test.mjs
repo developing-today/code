@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createToolForm, fieldType } from "../player/touch/tool-form.mjs";
-import { jobCommands, readJob, tools } from "../player/touch/tools.mjs";
+import { jobCommands, readJob, safeText, tools } from "../player/touch/tools.mjs";
 
 test("a job line gives its name, fields and command", () => {
   const job = readJob("Split a bill: split {Bill|42.50} {People|3} {Tip, %|18}");
@@ -55,4 +55,33 @@ test("every form belongs to an app in the catalog and is complete", async () => 
     }
   }
   assert.equal(createToolForm("chess"), null);
+});
+
+test("oracle: safeText and jobCommands safely handle throwing toString and null-prototype objects", () => {
+  const bomb = () => ({ toString() { throw new Error("boom"); } });
+  const nullProto = Object.create(null);
+  assert.equal(safeText(null), "");
+  assert.equal(safeText(undefined, "fb"), "fb");
+  assert.equal(safeText(42), "42");
+  assert.equal(safeText(bomb(), "fb"), "fb");
+  assert.equal(safeText(nullProto, "fb"), "fb");
+
+  const job = readJob("Pack: pack {Volts|3.7} {Note*|ok}");
+  assert.deepEqual(jobCommands(job, [bomb(), nullProto]), ["pack"]);
+
+  const throwingStartField = {};
+  Object.defineProperty(throwingStartField, "start", { get() { throw new Error("start boom"); } });
+  const throwingLinesField = {};
+  Object.defineProperty(throwingLinesField, "lines", { get() { throw new Error("lines boom"); } });
+  const throwingLargeField = {};
+  Object.defineProperty(throwingLargeField, "large", { get() { throw new Error("large boom"); } });
+  const hostileJob = {
+    name: "Hostile",
+    fields: [throwingStartField, throwingLinesField, throwingLargeField],
+    commands: [
+      ["run ", 0, " ", nullProto, " ", bomb(), " ", 1, " ", 2],
+    ],
+  };
+  assert.deepEqual(jobCommands(hostileJob), ["run"]);
+  assert.deepEqual(jobCommands(hostileJob, ["a", "b", "c"]), ["run a   b c"]);
 });

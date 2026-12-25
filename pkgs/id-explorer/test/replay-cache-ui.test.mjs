@@ -1165,3 +1165,31 @@ test("signed-out device owner oracle • listRuns omits mine=1 when canSync is f
   const playerCss = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
   assert.match(playerCss, /@media \(max-height: 700px\) and \(min-width: 600px\)[\s\S]*?max-width:\s*min\(100%,\s*62dvh\);/);
 });
+
+test("Oracle: one sync switch defaults on for games, protects private-only preferences across reload and excludes Pool", () => {
+  for (const [appId, legacy, eligible] of [["asteroids", false, true], ["asteroids", true, false], ["pool", false, false]]) {
+    const values = new Map();
+    const storage = { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) };
+    if (legacy) values.set("id.runs.consent.v1", JSON.stringify({ privateArchive: true, publicGraph: false }));
+    function panel() {
+      const doc = createStrictMockDocument();
+      const controlsRoot = doc.createElement("div");
+      doc.body.append(controlsRoot);
+      const view = mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+        appId, hosted: true, defaultPrivate: true, storage, deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+        runStore: createLocalRunStore({ idb: null }) });
+      assert.ok(!doc.getElementById("replay-consent-public"));
+      return { view, box: doc.getElementById("replay-consent-private") };
+    }
+    const first = panel();
+    assert.equal(first.box.checked, true);
+    assert.deepEqual(first.view.getConsent(), { privateArchive: true, publicGraph: eligible });
+    first.box.checked = false;
+    first.box.onchange();
+    const next = panel();
+    assert.equal(next.box.checked, false);
+    next.box.checked = true;
+    next.box.onchange();
+    assert.deepEqual(next.view.getConsent(), { privateArchive: true, publicGraph: eligible });
+  }
+});

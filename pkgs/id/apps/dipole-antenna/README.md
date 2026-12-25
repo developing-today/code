@@ -45,7 +45,7 @@ Declared in `app.toml` (`id = "dipole-antenna"`, `version = "0.1.0"`, `primary_g
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/dipole-antenna-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 42 `expect` checks)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 51 `expect` checks)
 
 ## Build and test
 
@@ -59,3 +59,24 @@ bash apps/dipole-antenna/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
+## Challenge mode
+
+Type `play` for an 8-job arcade challenge over this calculator's own
+maths: each job asks for an exact whole-number answer (the calculator's
+own result rounded to a whole cm or metre), from a 146 MHz dipole's total
+length in cm up to the 915 MHz free-space wavelength. Answer with
+`answer <n>` (or `guess <n>` / a bare number), or move the pick with
+`+`/`-` and commit with `answer`. Three tries a job, three lives a
+campaign; the award is 50 + 25 per level + 25 per unused try + 10 per
+streak − 15 per hint, a miss costs 10 points (floored at 0), and three
+staged hints are available per job. `undo` takes back one move, `score`
+shows the campaign state, `next` restarts after a win or loss, `quit`
+leaves, and `reset` clears everything. DANGER warnings flag the last try
+or last life. The calculator (and `save`/`clear`) pauses while a job is
+live; using it after a win or loss clears the campaign. The button row
+`[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]` and matching
+Panel actions drive the same commands as the text box and the Quake
+terminal. Campaign state rides in a `; game ...` snapshot suffix, so
+legacy snapshots restore unchanged, and game rows appear in the
+view/records only during or after a campaign.

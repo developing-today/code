@@ -163,14 +163,34 @@ normalize = |key|
     else if key == "auto" { "b" } else if key == "cpu" { "c" }
     else if key == "humans" { "u" } else if key == "level" { "v" }
     else if key == "hint" { "h" } else if key == "next" { "n" }
+    else if key == "advance" or key == "run" { "r" }
     else { key }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| step(m, normalize(key))
 
+## Advance every CPU seat in a row until a human is to bid or the
+## auction ends, instead of pressing C once per seat.
+run_cpu : Model -> Model
+run_cpu = |m| if cpu(m) { run_cpu(submit(m, policy(m))) } else { m }
+
+leader_line : Model -> Str
+leader_line = |m| {
+    best = high(m.scores)
+    leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+    who = if List.len(leaders) > 1 { "tied" } else { "P${(List.get(leaders, 0) ?? 0).to_str()}" }
+    left = 13 - rounds(m)
+    danger = if m.done { "" }
+        else if pot(m) >= 10 { "  DANGER: big pot — a tie carries it all." }
+        else if left == 1 { "  DANGER: final cargo." }
+        else { "" }
+    "Goal: most cargo  Leader ${who} ${best.to_str()}  Rounds left ${left.to_str()}${danger}"
+}
+
 step : Model, Str -> Model
 step = |m, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { prepare({ ..init(m.seed), humans: m.humans, difficulty: m.difficulty }) }
+    else if key == "r" and cpu(m) { run_cpu(m) }
     else if m.done and key == "n" {
         fresh = init(m.seed + 1)
         prepare({ ..fresh, humans: m.humans, difficulty: m.difficulty })
@@ -216,7 +236,7 @@ view = |m| {
         else if cpu(m) { "Bids stay sealed." }
         else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   X reveal" }
         else { "A/D choose  X bid  H hint" }
-    "${header}\n${standings(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}\n[Left] [Right] [Bid] [Hint] [Auto] [Next]"
+    "${header}\n${standings(m)}\n${leader_line(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}\n[Left] [Right] [Bid] [Hint] [Auto] [Advance] [Next]"
 }
 
 # The cursor and each of 52 bids occupy two decimal digits. A turn
@@ -246,7 +266,7 @@ settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
     if m.done { "${outcome(m)}  /  N next auction  /  reset to replay" }
-    else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
+    else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance  /  Advance runs all CPU seats" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
 }
@@ -357,7 +377,7 @@ expect finish.done and rounds(finish) == 13 and !cpu(finish) and outcome(finish)
 expect List.all(seats, |p| List.is_empty(available(finish, p)))
 expect List.fold(finish.scores, finish.carry, |a, n| a + n) == 91 and List.len(Str.to_utf8(snapshot(finish))) == 121
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
-expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == init(2147483645)
+expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == { ..init(2147483645), difficulty: 3 }
 expect Str.contains(view(finish), "All cargo") and Str.contains(records(finish), "harbor-auction")
 expect List.all([1, 2, 3], |level| List.any(ranks, |r| policy({ ..init(1), difficulty: level }) == r))
 
@@ -368,3 +388,21 @@ expect update(init(5), 1, "right") == update(init(5), 1, "d")
     and Str.contains(view(init(5)), "[Bid] [Hint]")
     and update({ ..init(5), done: Bool.True, humans: 2 }, 1, "next").seed == 6
     and update({ ..init(5), done: Bool.True, humans: 2 }, 1, "next").humans == 2
+
+# Lane UB: reset keeps setup, Advance runs CPU seats, leader/danger line.
+expect {
+    setup = play(init(3), "uuv")
+    reset_game = update(setup, 1, "reset")
+    setup.humans == 3 and reset_game.humans == 3
+        and reset_game.difficulty == setup.difficulty and reset_game.seed == 3
+}
+expect {
+    after_human = play(init(7), "dx")
+    advanced = update(after_human, 1, "advance")
+    cpu(after_human) and advanced.seat == 1 and rounds(advanced) == 1
+        and restore(snapshot(advanced)) == advanced
+        and update(init(7), 1, "advance") == init(7)
+}
+expect Str.contains(view(init(1)), "Goal: most cargo")
+    and Str.contains(view(init(1)), "[Advance]")
+    and Str.contains(view({ ..init(1), carry: 9 }), "DANGER: big pot")

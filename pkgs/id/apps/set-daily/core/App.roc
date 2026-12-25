@@ -26,6 +26,7 @@ Model : {
     sets : List(List(U64)),
     found : List(List(U64)),
     hints : U64,
+    misses : U64,
     journal : List(Str),
     steps : U64,
     last_msg : Str,
@@ -118,6 +119,7 @@ deal = |seed| {
         sets: sets_in(cards),
         found: [],
         hints: 0,
+        misses: 0,
         journal: [],
         steps: 0,
         last_msg: "",
@@ -189,6 +191,8 @@ update = |model, _pid, raw| {
             "set" => handle_set(model, cmd.args)
             "s" => handle_set(model, cmd.args)
             "hint" => handle_hint(model)
+            "undo" => handle_undo(model)
+            "next" => handle_new(model, [])
             "new" => handle_new(model, cmd.args)
             "restart" => restarted(model)
             "help" => { ..model, last_msg: help_text }
@@ -201,7 +205,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: set <three cards> | hint | new [seed] | restart | reset | help | usage | quit. Cards are A to L, as in set A C F or s acf."
+help_text = "COMMANDS: set <three cards> | hint | undo | next | new [seed] | restart | reset | help | usage | quit. Cards are A to L, as in set A C F or s acf."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -268,19 +272,45 @@ handle_set = |model, args| {
     } else if List.any(model.found, |f| f == t) {
         { ..model, last_msg: "ERROR: already_found ${triple_text(t)}" }
     } else if !List.any(model.sets, |s| s == t) {
-        { ..model, last_msg: "ERROR: not_a_set ${triple_text(t)}: ${not_set_reason(model, t)}" }
+        { ..model, misses: model.misses + 1, last_msg: "ERROR: not_a_set ${triple_text(t)}: ${not_set_reason(model, t)}" }
     } else {
         added = { ..model, found: List.append(model.found, t) }
         n = List.len(added.found)
         logged = log(added, "${U64.to_str(n)}. ${triple_text(t)}")
         if solved(logged) {
             done = log(logged, "solved with ${U64.to_str(logged.hints)} hints")
-            { ..done, last_msg: "SOLVED: all 6 sets found with ${U64.to_str(done.hints)} hints" }
+            { ..done, last_msg: "SOLVED: all 6 sets found with ${U64.to_str(done.hints)} hints - score ${U64.to_str(score(done))} grade ${grade(done)} - next for another puzzle" }
         } else {
             { ..logged, last_msg: "FOUND set ${U64.to_str(n)} of 6: ${triple_text(t)}" }
         }
     }
 }
+
+## Live score: 100 a set, a solve bonus, hints and misses cost.
+score : Model -> U64
+score = |model| {
+    raw = List.len(model.found) * 100 + (if solved(model) { 300 } else { 0 })
+    penalty = model.hints * 25 + model.misses * 10
+    if raw > penalty { raw - penalty } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model|
+    if !solved(model) { "" }
+    else if model.hints == 0 and model.misses == 0 { "S" }
+    else if model.hints + model.misses <= 3 { "A" }
+    else if model.hints + model.misses <= 8 { "B" } else { "C" }
+
+## Undo takes back the last set found; hints and misses stay spent.
+handle_undo : Model -> Model
+handle_undo = |model|
+    if List.is_empty(model.found) {
+        { ..model, last_msg: "ERROR: nothing_to_undo" }
+    } else {
+        undone = { ..model, found: List.drop_last(model.found, 1) }
+        logged = log(undone, "undo")
+        { ..logged, last_msg: "UNDO: ${U64.to_str(List.len(logged.found))} of 6 sets found" }
+    }
 
 ## Name the first card of the first set not yet found.
 handle_hint : Model -> Model
@@ -318,7 +348,7 @@ card_lines = |model| List.map_with_index(model.cards, |card, i| {
 status_line : Model -> Str
 status_line = |model| {
     state = if solved(model) { "solved" } else { "playing" }
-    "SET puzzle=${U64.to_str(model.seed)} found=${U64.to_str(List.len(model.found))}/6 hints=${U64.to_str(model.hints)} ${state}"
+    "SET puzzle=${U64.to_str(model.seed)} found=${U64.to_str(List.len(model.found))}/6 hints=${U64.to_str(model.hints)} misses=${U64.to_str(model.misses)} score=${U64.to_str(score(model))} ${state}"
 }
 
 view : Model -> Str
@@ -344,6 +374,8 @@ layout = |model, width, height| {
     Ui.render_json(Ui.doc("Set Daily", root, [
         Ui.action("set", "set", "Set"),
         Ui.action("hint", "hint", "Hint"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("next", "next", "Next puzzle"),
         Ui.action("new", "new", "New puzzle"),
         Ui.action("reset", "reset", "Reset puzzle"),
         Ui.action("help", "help", "Help"),
@@ -354,7 +386,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     body = List.map(card_lines(model), |l| "  ${l}")
     found = List.map(model.found, |t| "  found: ${triple_text(t)}")
-    Line.format_lines(List.append(List.concat(List.prepend(body, status_line(model)), found), model.last_msg))
+    Line.format_lines(List.concat(List.concat(List.prepend(body, status_line(model)), found), [model.last_msg, "[Hint] [Undo] [Next] [Reset]"]))
 }
 
 # --- Records, snapshot, restore -------------------------------------------------
@@ -369,6 +401,8 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
     { key: "sets_total", value: num(set_count) },
     { key: "hints", value: num(model.hints) },
+    { key: "misses", value: num(model.misses) },
+    { key: "score", value: num(score(model)) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
@@ -379,6 +413,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("set-daily") },
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
+            { key: "score", value: num(score(model)) },
             { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.found))} of 6 sets found with ${U64.to_str(model.hints)} hints") },
         ]),
@@ -394,6 +429,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "seed", value: num(model.seed) },
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
     { key: "hints", value: num(model.hints) },
+    { key: "misses", value: num(model.misses) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -423,6 +459,7 @@ restore = |raw| match RocJson.decode(raw) {
                         ..base,
                         found: found,
                         hints: RocJson.get_u64_or(obj, "hints", 0),
+                        misses: RocJson.get_u64_or(obj, "misses", 0),
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(RocJson.as_string_or(v, ""))), max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY set-daily")),
@@ -506,7 +543,7 @@ expect {
 # Illegal guesses are refused with a reason and change nothing else.
 expect {
     m = play(init(1), ["set B D E"])
-    quiet = |r| { ..r, last_msg: "", steps: 0 }
+    quiet = |r| { ..r, last_msg: "", steps: 0, misses: 0 }
     same = |r, msg| r.last_msg == "ERROR: ${msg}" and quiet(r) == quiet(m)
     same(play(m, ["set"]), "usage set <three cards>")
     and same(play(m, ["set A B"]), "need_three_cards got 2")
@@ -522,7 +559,7 @@ expect {
     m = init(1)
     done = play(m, solving(m))
     solved(done)
-    and done.last_msg == "SOLVED: all 6 sets found with 0 hints"
+    and Str.starts_with(done.last_msg, "SOLVED: all 6 sets found with 0 hints - score 900 grade S")
     and play(done, ["set B D E"]).last_msg == "ERROR: solved"
     and play(done, ["hint"]).last_msg == "ERROR: solved"
     and Str.contains(records(done), "\"outcome\":\"solved\"")
@@ -536,7 +573,7 @@ expect {
     m.last_msg == "HINT card B is in a set you have not found"
     and m.hints == 1
     and n.last_msg == "HINT card C is in a set you have not found"
-    and play(play(init(1), ["hint"]), solving(init(1))).last_msg == "SOLVED: all 6 sets found with 1 hints"
+    and Str.starts_with(play(play(init(1), ["hint"]), solving(init(1))).last_msg, "SOLVED: all 6 sets found with 1 hints - score 875 grade A")
 }
 
 # Records name the sets found and never the sets still to find.
@@ -586,4 +623,16 @@ expect {
     and update(m1, 1, "reset") == m0
     and Str.starts_with(bad.last_msg, "ERROR:")
     and Str.contains(view(m0), "\"reset\"")
+}
+
+# Score/undo/next/buttons: misses and hints cost, undo takes back a
+# set, next deals the following puzzle.
+expect {
+    m = play(init(1), ["set A B D", "hint", "set B D E"])
+    m.misses == 1 and m.hints == 1 and score(m) == 65
+    and play(m, ["undo"]).found == [] and score(play(m, ["undo"])) == 0
+    and play(init(1), ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and play(m, ["next"]).seed == 2
+    and restore(snapshot(m)) == m
+    and Str.contains(stdio_view(m), "[Hint]") and Str.contains(status_line(m), "score=65")
 }
