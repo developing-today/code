@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import live.Seed
 import sim.SimSnapshot
@@ -128,12 +129,6 @@ indices : U64 -> List(U64)
 indices = |n|
     if n == 0 { [] }
     else { List.map_with_index(List.repeat(0, n), |_, i| i) }
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound|
@@ -592,7 +587,7 @@ update = |m, _pid, raw| {
         step_tick(m)
     } else if Str.starts_with(cmd, "step ") {
         bs = Str.to_utf8(cmd)
-        arg = bytes_to_str(List.drop_first(bs, 5))
+        arg = RocText.text_of(List.drop_first(bs, 5))
         n = parse_step_n(Str.trim(arg))
         if n > 0 { advance_ticks(m, n) } else { m }
     } else {
@@ -761,7 +756,7 @@ sign_tt1 : Str -> Str
 sign_tt1 = |body| {
     bs = Str.to_utf8(body)
     chk = SimSnapshot.hex_u64(SimSnapshot.fnv1a64(bs))
-    "${bytes_to_str(bs)}|${chk}"
+    "${RocText.text_of(bs)}|${chk}"
 }
 
 snapshot : Model -> Str
@@ -974,7 +969,7 @@ restore = |raw| {
         body_b = List.sublist(bytes, { start: 0, len: sep_idx })
         if (List.get(bytes, sep_idx) ?? 0) != 124
             or !is_lower_hex(chk_b)
-            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != bytes_to_str(chk_b)
+            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != RocText.text_of(chk_b)
         {
             init(0)
         } else {
@@ -1018,7 +1013,7 @@ restore = |raw| {
                                             milestone: ms_c == 1,
                                             notice,
                                         }
-                                        if valid(candidate) and snapshot(candidate) == bytes_to_str(bytes) {
+                                        if valid(candidate) and snapshot(candidate) == RocText.text_of(bytes) {
                                             candidate
                                         } else {
                                             init(0)

@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import live.Seed
 import live.TickLoop
@@ -109,12 +110,6 @@ max_step_batch = 500
 
 abs_diff : U64, U64 -> U64
 abs_diff = |a, b| if a > b { a - b } else { b - a }
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
@@ -800,7 +795,7 @@ json_extract_str = |bs, key_quoted| {
                 if (List.get(bs, p2) ?? 0) != 34 {
                     ""
                 } else {
-                    bytes_to_str(read_until_quote(bs, p2 + 1, n, []))
+                    RocText.text_of(read_until_quote(bs, p2 + 1, n, []))
                 }
             }
         }
@@ -810,7 +805,7 @@ json_extract_str = |bs, key_quoted| {
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd_bytes = trim_end(trim_start(Str.to_utf8(raw)))
-    cmd = bytes_to_str(cmd_bytes)
+    cmd = RocText.text_of(cmd_bytes)
     if cmd == "reset" {
         start(m.seed, m.difficulty)
     } else if cmd == "next" and m.phase == "won" {
@@ -1133,7 +1128,7 @@ sign_df2 : Str -> Str
 sign_df2 = |body| {
     bs = Str.to_utf8(body)
     chk = SimSnapshot.hex_u64(SimSnapshot.fnv1a64(bs))
-    "${bytes_to_str(bs)}|${chk}"
+    "${RocText.text_of(bs)}|${chk}"
 }
 
 snapshot : Model -> Str
@@ -1414,7 +1409,7 @@ restore = |raw| {
         body_b = List.sublist(bytes, { start: 0, len: sep_idx })
         if (List.get(bytes, sep_idx) ?? 0) != 124
             or !is_lower_hex(chk_b)
-            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != bytes_to_str(chk_b)
+            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != RocText.text_of(chk_b)
         {
             init(0)
         } else {

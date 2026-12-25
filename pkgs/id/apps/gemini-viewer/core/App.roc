@@ -1726,12 +1726,12 @@ split_command_and_rest = |raw| {
     } else {
         sp = find_cmd_end(bytes, start, len)
         cmd_raw = List.sublist(bytes, { start: start, len: sp - start })
-        cmd_clean = if List.len(cmd_raw) > 0 and byte_at(cmd_raw, 0) == 47 {
+        cmd_clean = if List.len(cmd_raw) > 0 and RocText.byte_at(cmd_raw, 0) == 47 {
             List.sublist(cmd_raw, { start: 1, len: List.len(cmd_raw) - 1 })
         } else {
             cmd_raw
         }
-        rest_start = if sp < len and (byte_at(bytes, sp) == 32 or byte_at(bytes, sp) == 9) { sp + 1 } else { sp }
+        rest_start = if sp < len and (RocText.byte_at(bytes, sp) == 32 or RocText.byte_at(bytes, sp) == 9) { sp + 1 } else { sp }
         rest_bytes = if rest_start >= len {
             []
         } else {
@@ -1749,7 +1749,7 @@ skip_leading_ws = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 { skip_leading_ws(bytes, idx + 1, len) } else { idx }
     }
 }
@@ -1759,7 +1759,7 @@ find_cmd_end = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 { idx } else { find_cmd_end(bytes, idx + 1, len) }
     }
 }
@@ -1769,7 +1769,7 @@ find_space_or_tab = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 { idx } else { find_space_or_tab(bytes, idx + 1, len) }
     }
 }
@@ -1779,7 +1779,7 @@ skip_space_or_tab = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 { skip_space_or_tab(bytes, idx + 1, len) } else { idx }
     }
 }
@@ -1810,8 +1810,8 @@ unescape_nl_loop = |bytes, idx, len, acc| {
     if idx >= len {
         acc
     } else {
-        b = byte_at(bytes, idx)
-        if b == 92 and idx + 1 < len and byte_at(bytes, idx + 1) == 110 {
+        b = RocText.byte_at(bytes, idx)
+        if b == 92 and idx + 1 < len and RocText.byte_at(bytes, idx + 1) == 110 {
             unescape_nl_loop(bytes, idx + 2, len, List.append(acc, 10))
         } else {
             unescape_nl_loop(bytes, idx + 1, len, List.append(acc, b))
@@ -1823,7 +1823,7 @@ find_byte_from : List(U8), U8, U64, U64 -> U64
 find_byte_from = |bytes, needle, idx, len| {
     if idx >= len {
         len
-    } else if byte_at(bytes, idx) == needle {
+    } else if RocText.byte_at(bytes, idx) == needle {
         idx
     } else {
         find_byte_from(bytes, needle, idx + 1, len)
@@ -1840,7 +1840,7 @@ bytes_match_at : List(U8), List(U8), U64, U64 -> Bool
 bytes_match_at = |hay, prefix, idx, plen| {
     if idx >= plen {
         Bool.True
-    } else if byte_at(hay, idx) == byte_at(prefix, idx) {
+    } else if RocText.byte_at(hay, idx) == RocText.byte_at(prefix, idx) {
         bytes_match_at(hay, prefix, idx + 1, plen)
     } else {
         Bool.False
@@ -1863,7 +1863,7 @@ trim_end_idx = |bytes, end| {
     if end == 0 {
         0
     } else {
-        b = byte_at(bytes, end - 1)
+        b = RocText.byte_at(bytes, end - 1)
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
     }
 }
@@ -1888,9 +1888,6 @@ json_str_list_or = |obj, key| match RocJson.get(obj, key) {
     }
     Err(_) => []
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Inline expect tests ---
 

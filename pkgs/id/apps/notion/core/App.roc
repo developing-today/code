@@ -463,9 +463,6 @@ clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
     if n == 0 { fallback } else if n > 65535 { 65535.U32 } else { n.to_u32_wrap() }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
 # --- Expect tests ----------------------------------------------------------
 
 expect {

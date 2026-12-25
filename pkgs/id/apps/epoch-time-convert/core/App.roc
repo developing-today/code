@@ -379,9 +379,6 @@ digits = |bytes, most| {
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 number_at : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 number_at = |bytes, start, len| {
     if start + len > List.len(bytes) { { ok: Bool.False, value: 0 } } else { digits(List.sublist(bytes, { start, len }), len) }
@@ -393,11 +390,11 @@ parse_zone = |text| {
     if text == "Z" or text == "z" or text == "UTC" or text == "utc" {
         { ok: Bool.True, east: Bool.True, offset: 0 }
     } else {
-        sign = byte_at(bytes, 0)
+        sign = RocText.byte_at(bytes, 0)
         hours = number_at(bytes, 1, 2)
         minutes = number_at(bytes, 4, 2)
         offset = hours.value * 60 + minutes.value
-        if List.len(bytes) != 6 or (sign != 43 and sign != 45) or byte_at(bytes, 3) != 58 or !hours.ok or !minutes.ok or minutes.value > 59 or offset > max_offset {
+        if List.len(bytes) != 6 or (sign != 43 and sign != 45) or RocText.byte_at(bytes, 3) != 58 or !hours.ok or !minutes.ok or minutes.value > 59 or offset > max_offset {
             { ok: Bool.False, east: Bool.True, offset: 0 }
         } else {
             { ok: Bool.True, east: sign == 43 or offset == 0, offset }
@@ -474,8 +471,8 @@ parse_iso = |text| {
     hour = number_at(bytes, 11, 2)
     minute = number_at(bytes, 14, 2)
     second = number_at(bytes, 17, 2)
-    t = byte_at(bytes, 10)
-    has_fraction = byte_at(bytes, 19) == 46
+    t = RocText.byte_at(bytes, 10)
+    has_fraction = RocText.byte_at(bytes, 19) == 46
     places = if has_fraction { fraction_digits(List.drop_first(bytes, 20)) } else { 0 }
     fraction = number_at(bytes, 20, places)
     zone_start = if has_fraction { 20 + places } else { 19 }
@@ -486,7 +483,7 @@ parse_iso = |text| {
         3 => fraction.value
         _ => 0
     }
-    shaped = List.len(bytes) >= 20 and byte_at(bytes, 4) == 45 and byte_at(bytes, 7) == 45 and (t == 84 or t == 116) and byte_at(bytes, 13) == 58 and byte_at(bytes, 16) == 58
+    shaped = List.len(bytes) >= 20 and RocText.byte_at(bytes, 4) == 45 and RocText.byte_at(bytes, 7) == 45 and (t == 84 or t == 116) and RocText.byte_at(bytes, 13) == 58 and RocText.byte_at(bytes, 16) == 58
     fields = year.ok and month.ok and date.ok and hour.ok and minute.ok and second.ok and (!has_fraction or (places >= 1 and places <= 3 and fraction.ok))
     if !shaped or !fields or !zone.ok {
         { ok: Bool.False, value: 0, why: "Write a time like 2024-02-29T12:30:00Z or 2024-02-29T12:30:00.250+05:30." }

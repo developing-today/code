@@ -1,3 +1,4 @@
+import lib.RocText
 # Simultaneous two-rider heat race. Track rounds 4, 8, and 12 are turns;
 # riders never occupy or block one another, so a turn boost may pass cleanly.
 Rider : { distance : U64, heat : U64, choice : U8 }
@@ -188,19 +189,13 @@ snapshot = |m| {
     bytes_to_str(List.concat(pending, encoded_tape), "S1")
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(value) => value
-    Err(_) => 0
-}
-
 replay : Model, List(U8), U64 -> Model
 replay = |m, tape, index|
     if index + 1 >= List.len(tape) {
         m
     } else {
-        action_a = byte_at(tape, index)
-        action_b = byte_at(tape, index + 1)
+        action_a = RocText.byte_at(tape, index)
+        action_b = RocText.byte_at(tape, index + 1)
         next = resolve(m, action_a, action_b)
         if List.len(next.tape) == List.len(m.tape) { m } else { replay(next, tape, index + 2) }
     }
@@ -209,14 +204,14 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n < 4 or n > 100 or n % 2 != 0 or byte_at(bytes, 0) != 83 or byte_at(bytes, 1) != 49 {
+    if n < 4 or n > 100 or n % 2 != 0 or RocText.byte_at(bytes, 0) != 83 or RocText.byte_at(bytes, 1) != 49 {
         init(0)
     } else {
         encoded_tape = List.drop_first(bytes, 4)
         tape = List.map(encoded_tape, decode_choice)
         base = replay(init(0), tape, 0)
-        pending_a = decode_choice(byte_at(bytes, 2))
-        pending_b = decode_choice(byte_at(bytes, 3))
+        pending_a = decode_choice(RocText.byte_at(bytes, 2))
+        pending_b = decode_choice(RocText.byte_at(bytes, 3))
         pending =
             if base.outcome != 0 or (pending_a != 0 and !valid_choice(base.a, base.round, pending_a)) or (pending_b != 0 and !valid_choice(base.b, base.round, pending_b)) {
                 base
