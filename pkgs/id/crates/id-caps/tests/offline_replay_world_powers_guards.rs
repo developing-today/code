@@ -38,7 +38,10 @@ fn attenuation_chain_intersect_never_escalates_powers() {
 
 #[test]
 fn participant_all_scope_implies_no_operator_powers_and_roles_stay_bounded() {
-    assert_eq!(WorldPowers::implied_by(WorldScopes::ALL), WorldPowers::EMPTY);
+    assert_eq!(
+        WorldPowers::implied_by(WorldScopes::ALL),
+        WorldPowers::EMPTY
+    );
 
     let builder_scopes = WorldScopes::from_role("builder").expect("builder role exists");
     let builder_powers = WorldPowers::implied_by(builder_scopes);
