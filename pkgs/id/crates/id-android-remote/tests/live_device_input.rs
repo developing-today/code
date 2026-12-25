@@ -88,8 +88,10 @@ impl WorldProgram for AskOnInput {
     }
 
     fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
+        // Plain text until the form exists, so the join's first view
+        // arrives before the phone has sent anything.
         let Some(token) = self.token.lock().unwrap().clone() else {
-            return Ok(None);
+            return Ok(Some("lobby".to_owned()));
         };
         let mut surface = name_form(Some(&token));
         surface["kind"] = json!("form");
