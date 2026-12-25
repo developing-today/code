@@ -55,25 +55,30 @@ sessions with a viewport render through it (no journal, no sequence change),
 and cropping remains the fallback for programs that return `view(model)`.
 `Screen.fill` and `Screen.rule` cover rect fills and separators.
 
-`Key.parse` helper. Keyboard events are journaled exactly like other world
-input. Resize remains presentation-local and is not sent to shared game state.
-When a session has no viewport or a module does not implement `layout`, the host
-falls back to `view(model)` and crops a structured screen to each participant's
+Apps decode those terminal key bytes with the `Key.parse` helper. Keyboard
+events are journaled exactly like other world input. Resize remains
+presentation-local and is not sent to shared game state. When a session has no
+viewport or a module does not implement `layout`, the host falls back to
+`view(model)` and crops a structured screen to each participant's
 connection-local viewport; modules implementing `layout : model, U64, U64 -> Str`
 receive the connection-local `(width, height)` dimensions during rendering
 without journaling a shared state transition.
-The host crops a structured screen to each participant's connection-local
-viewport; Roc apps still render at their declared dimensions and do not receive
-viewport metadata.
 
 `wants` is the capability protocol: a JSON document of the subscriptions the
 program holds and the one-shot requests it has outstanding
 (`{"v":1,"subscribe":["players","time.tick:5000"],"requests":[{"id":"r1","cap":"time.now"}]}`).
 The host parses wants JSON with duplicate-key rejection
-(`parse_json_without_duplicate_keys`), requires each request's `args` to be a
-JSON object or `null`, caps `loc.watch` subscriptions at `MAX_LOC_WATCHES = 4`
-(minimum interval `MIN_LOC_WATCH_INTERVAL_MS = 5000` ms), and caps host-to-guest
-result events at `MAX_EVENT_BYTES = 65536` (`result_too_large`). The host answers
+(`parse_json_without_duplicate_keys`), enforces the `WANTS_PROTOCOL.md` Section 2
+framing bounds (`MAX_WANTS_BYTES = 65536`, `MAX_WANTS_ENTRIES = 64`,
+`MAX_NAME_BYTES = 64`, `MAX_ARGS_BYTES = 8192`, `MAX_TICK_INTERVALS = 4`,
+`MAX_PENDING_FORMS = 64`), requires each request's `args` to be a JSON object or
+`null`, caps `loc.watch` subscriptions at `MAX_LOC_WATCHES = 4` (minimum
+interval `MIN_LOC_WATCH_INTERVAL_MS = 5000` ms), caps host-to-guest result
+events at `MAX_EVENT_BYTES = 65536` (`result_too_large`), and bounds async
+provider dispatch in `id_worlds::world::provider_broker` to
+`DEFAULT_PROVIDER_DEADLINE_MS = 30_000` ms and `MAX_PROVIDER_IN_FLIGHT = 2`
+(with `client.*` providers requiring an explicit world grant rather than
+`grant_on_use`). The host answers
 each new request with a host event (participant 0) carrying
 `{"cap":"result","id":"r1","ok":true,"value":...}` or `"ok":false` with a
 stable error code (and an optional advisory `"reason"` string on refusals), and
@@ -212,27 +217,11 @@ ROC=/path/to/roc ZIG=zig ./build-host.sh      # rebuilds targets/wasm32/host.was
 roc glue /path/to/roc/src/glue/src/ZigGlue.roc ./out platform.roc
 cp ./out/roc_platform_abi.zig host/src/roc_platform_abi.zig
 ```
-layout   : model, U64, U64 -> Str         # viewport-aware render (width, height); required by platform.roc
-wants    : model -> Str                   # optional: subscriptions and requests (omitted in platform-pure.roc)
-examples/roc-world/       platform (`platform.roc`, `platform-pure.roc`, `package.roc`) + host adapter
-layout   : model, U64, U64 -> Str         # viewport-sized rendering (width, height)
-records  : model -> Str                   # JSON object projection (stub "{}" if unused)
-wants    : model -> Str                   # subscriptions and requests (stub "{}" if unused)
 
 Keep the Roc compiler pinned to the nightly the bindings were generated with
 (see the top of `host/src/roc_platform_abi.zig`); the ABI is pre-1.0 and
 changes between nightlies.
 
-`Ui.roc` and `Line.roc` are also exposed by `platform.roc` (`pf.Ui` for
-semantic `WorldSurface::Semantic` UI trees and `pf.Line` for line-oriented
-render helpers).
-## Native `x64musl` worker (`host/src/native_worker.zig`)
-In addition to the `wasm32` host (`host/src/host.zig`), `platform.roc` supports
-the `x64musl` target using `host/src/native_worker.zig`. The worker speaks a
-length-prefixed binary frame protocol over stdin/stdout (big-endian `u32`
-length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
-`update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
-prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 After regenerating, `./build-host.sh` checks every symbol in the bindings
 against `host/src/host.zig` at compile time. A signature that no longer
 matches stops the build with one message per symbol, naming it, the
@@ -241,6 +230,15 @@ the ownership rule that symbol carries, instead of a bare linker or loader
 error later. Update the host function, or the `HostCalls` entry for an
 entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
 mis-signing `roc_dbg` and `roc_init` in a copy of the host.
+
+## Native `x64musl` worker (`host/src/native_worker.zig`)
+
+In addition to the `wasm32` host (`host/src/host.zig`), `platform.roc` supports
+the `x64musl` target using `host/src/native_worker.zig`. The worker speaks a
+length-prefixed binary frame protocol over stdin/stdout (big-endian `u32`
+length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
+`update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
+prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
 `CLIENT_CATALOG_ENTRIES`) for the full 77-entry catalog — 75 production entries
 (62 runtime host providers across 56 `Request`, 5 `Subscription`, and 1 `Event`
