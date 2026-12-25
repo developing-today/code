@@ -73,7 +73,9 @@ impl WorkDimension {
 }
 
 /// Host units: the host's own cost measure, separate from guest fuel and from payment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub struct HostUnits(pub u64);
 
 /// Work one provider did, by dimension.
@@ -577,7 +579,7 @@ pub fn route(records: Vec<MeteringRecord>) -> BTreeMap<FunctionClass, Vec<Meteri
 mod tests {
     use super::*;
 
-    const SCHEDULE_V1: &str = r#"
+    const SCHEDULE_V1: &str = r"
 version = 1
 
 [providers.graph]
@@ -587,7 +589,7 @@ bytes_hashed = 1
 [providers.media]
 frames_decoded = 4000
 bytes_read = 2
-"#;
+";
 
     fn v1() -> MeteringSchedule {
         MeteringSchedule::from_toml(SCHEDULE_V1).unwrap()
@@ -601,15 +603,27 @@ bytes_read = 2
     fn a_schedule_prices_each_dimension_and_rounds_up() {
         let schedule = v1();
         assert_eq!(schedule.version(), 1);
-        assert_eq!(schedule.rate("graph", WorkDimension::RowsVisited), Some(250));
+        assert_eq!(
+            schedule.rate("graph", WorkDimension::RowsVisited),
+            Some(250)
+        );
         let priced = schedule
             .price(&sample(
                 "graph",
-                &[(WorkDimension::RowsVisited, 10), (WorkDimension::BytesHashed, 1)],
+                &[
+                    (WorkDimension::RowsVisited, 10),
+                    (WorkDimension::BytesHashed, 1),
+                ],
             ))
             .unwrap();
         // 10 * 250 + 1 * 1 = 2501 milli-units, rounded up to 3.
-        assert_eq!(priced, Priced { version: 1, units: HostUnits(3) });
+        assert_eq!(
+            priced,
+            Priced {
+                version: 1,
+                units: HostUnits(3)
+            }
+        );
         let free = schedule.price(&sample("graph", &[])).unwrap();
         assert_eq!(free.units, HostUnits(0));
     }
@@ -629,7 +643,11 @@ bytes_read = 2
             })
         );
         // Zero work in an unlisted dimension costs nothing and is not refused.
-        assert!(schedule.price(&sample("graph", &[(WorkDimension::FramesDecoded, 0)])).is_ok());
+        assert!(
+            schedule
+                .price(&sample("graph", &[(WorkDimension::FramesDecoded, 0)]))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -651,7 +669,10 @@ bytes_read = 2
             "version = 1\nproviders = 3",
         ] {
             assert!(
-                matches!(MeteringSchedule::from_toml(bad), Err(MeteringError::Schedule(_))),
+                matches!(
+                    MeteringSchedule::from_toml(bad),
+                    Err(MeteringError::Schedule(_))
+                ),
                 "{bad}"
             );
         }
@@ -672,13 +693,25 @@ bytes_read = 2
             Err(MeteringError::VersionNotNewer { got: 2, last: 2 })
         );
         let rows = sample("graph", &[(WorkDimension::RowsVisited, 4)]);
-        assert_eq!(history.price(&rows).unwrap(), Priced { version: 2, units: HostUnits(2) });
+        assert_eq!(
+            history.price(&rows).unwrap(),
+            Priced {
+                version: 2,
+                units: HostUnits(2)
+            }
+        );
         assert_eq!(
             history.reprice(1, &rows).unwrap(),
-            Priced { version: 1, units: HostUnits(1) },
+            Priced {
+                version: 1,
+                units: HostUnits(1)
+            },
             "an old record is checked against its own rates"
         );
-        assert_eq!(history.reprice(9, &rows), Err(MeteringError::UnknownVersion(9)));
+        assert_eq!(
+            history.reprice(9, &rows),
+            Err(MeteringError::UnknownVersion(9))
+        );
     }
 
     #[test]
@@ -709,10 +742,22 @@ bytes_read = 2
 
         // Graph rows 5% dearer is inside a 5% tolerance; 6% is not.
         let near = v1().with_rate("graph", WorkDimension::RowsVisited, 262);
-        assert!(calibration.check(&near).iter().all(|d| d.name == "new provider"));
+        assert!(
+            calibration
+                .check(&near)
+                .iter()
+                .all(|d| d.name == "new provider")
+        );
         let far = v1().with_rate("graph", WorkDimension::RowsVisited, 265);
-        let names: Vec<String> = calibration.check(&far).into_iter().map(|d| d.name).collect();
-        assert_eq!(names, vec!["graph scan".to_owned(), "new provider".to_owned()]);
+        let names: Vec<String> = calibration
+            .check(&far)
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["graph scan".to_owned(), "new provider".to_owned()]
+        );
     }
 
     fn priced(units: u64) -> Priced {
@@ -747,7 +792,11 @@ bytes_read = 2
             meter.charge("render", priced(3), 1).refused,
             Some(MeterRefusal::Burst)
         );
-        assert_eq!(meter.available("render", 100), Some(10), "refill stops at the burst size");
+        assert_eq!(
+            meter.available("render", 100),
+            Some(10),
+            "refill stops at the burst size"
+        );
         assert_eq!(
             meter.charge("render", priced(1), 0).tick,
             1,
@@ -776,7 +825,10 @@ bytes_read = 2
         assert!(records.iter().all(|record| record.schedule_version == 1));
         assert_eq!(records[4].refused, Some(MeterRefusal::Unmetered));
         let sinks = route(records);
-        let guest: Vec<u64> = sinks[&FunctionClass::Guest].iter().map(|r| r.units.0).collect();
+        let guest: Vec<u64> = sinks[&FunctionClass::Guest]
+            .iter()
+            .map(|r| r.units.0)
+            .collect();
         assert_eq!(guest, vec![1, 3, 5]);
         assert_eq!(sinks[&FunctionClass::Provider].len(), 1);
         assert_eq!(sinks[&FunctionClass::Maintenance].len(), 1);
