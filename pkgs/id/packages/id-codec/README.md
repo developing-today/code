@@ -25,9 +25,13 @@ consumed, leaving any suffix for the caller. Use
 `Varint.decode_exact(bytes)` (or `decode_signed_exact` for ZigZag)
 for one standalone field. The exact variants reject trailing bytes
 and wrap malformed-prefix errors without changing the prefix APIs.
-The decoder checks at most ten bytes and distinguishes truncated, out-of-range,
-and noncanonical encodings. It is unsigned only; this is not an existing app
-or replay wire migration.
+The unsigned prefix decoder checks at most ten bytes and distinguishes
+truncated, out-of-range, and noncanonical encodings. For sequential fields,
+advance by the returned byte count only after a successful decode. For an
+isolated field, use an exact decoder so an unexpected suffix is not silently
+accepted. Signed fields must use the matching ZigZag decoder: the bytes do
+not identify which interpretation the writer chose. No existing replay
+format or application changes by using these helpers in a new reader.
 
 FrameDelta.between creates sparse byte replacements between equal-length
 frames. FrameDelta.apply requires strictly increasing in-range offsets
@@ -55,6 +59,15 @@ omits bytes restored to their original value and uses the same sorted,
 bounded representation. The caller still chooses the actual base and
 wire encoding; composition does not change either format or identity.
 
+Use `FrameDelta.reverse_edits(old, edits, max_bytes)` to prepare a game
+editor's undo entry before discarding the original frame. It validates
+the forward edits against `old` and returns replacements for just the
+affected bytes, without constructing the new full frame. Apply those
+reverse edits to the immediate result of the forward edit, not to
+`old` or to a later frame of the same length. Keep the editor's revision
+with the undo entry; the codec neither matches revisions nor manages
+history. The existing delta representation is unchanged.
+
 `Rle.normalize(runs, max_bytes)` validates the same expanded length
 as `decode`, then merges adjacent equal runs without expanding
 them. Nonadjacent runs remain in order. The result is the same
@@ -65,6 +78,20 @@ half-open decoded byte window without expanding the surrounding bytes.
 The complete stream must still be valid and fit the expanded-byte
 budget; corruption after the requested window is not ignored. Empty
 windows at the end are allowed. An out-of-bounds window is not clipped.
+
+Use `Rle.slice_runs(runs, offset, length, max_bytes)` if the consumer
+can keep the window compressed. It returns canonical runs for the
+same half-open range. For example, counts of 3 and 2 for the same
+byte form one run of length 3 when slicing offset 2 for three bytes.
+The source's full expanded length still has to fit `max_bytes`;
+a short window does not exempt the rest of the stream from validation.
+This returns run records, not a new wire format.
+
+Use `Rle.byte_at(runs, offset, max_bytes)` for an occasional single-cell
+inspection. It returns one byte, not a one-element list, and rejects
+the end offset rather than returning an empty value. It validates the
+whole stream on each call. For a contiguous viewport row or repeated
+reads, decode or slice one window instead of revalidating for each cell.
 
 `FrameDelta.measure_between(old, next, max_bytes)` reports raw bytes,
 the exact v1 sparse envelope size, and changed-byte count without
@@ -102,3 +129,16 @@ An equal length does not identify the correct base.
 the number of canonical runs after adjacent equal values are coalesced.
 It validates the complete stream but does not allocate decoded bytes or
 a normalized run list. The counts do not imply a serialized wire size.
+
+## Exported functions and nominal types
+
+- `Rle`
+  - Types: `Run := { value : U8, count : U64 }`, `Failure := [OverByteBudget, EmptyRun]`, `Summary := { expanded_bytes : U64, input_runs : U64, canonical_runs : U64 }`, `WindowFailure := [Malformed(Failure), Outside]`.
+  - Functions: `encode`, `decoded_len` (validates run lengths and returns expanded byte count without allocating), `summarize`, `normalize`, `concat` (concatenates two RLE streams into a canonical run list without expanding bytes), `is_canonical` (validates and checks for no adjacent equal byte values without expanding), `count_value` (counts occurrences of a target byte in `O(runs)`), `all_equal` (true when every byte equals `target` in `O(runs)`), `repeat_byte` (`O(1)` canonical stream of `count` copies of `value` without expanding), `contains_value` (`O(runs)` byte membership check), `first_index_of` (first expanded byte index without allocating), `last_index_of` (last expanded byte index without allocating), `map_values` (maps byte values and re-normalizes adjacent equal runs), `replace_value` (replaces occurrences of `from` with `to` and re-normalizes adjacent runs without expanding), `max_run_len` (longest canonical run length, `0` for empty), `distinct_count` (counts distinct byte values without expanding), `decode`, `decode_window`, `slice_runs`, `byte_at`, `budget`.
+  - Functions: `encode`, `decoded_len` (validates run lengths and returns expanded byte count without allocating), `summarize`, `normalize`, `concat` (concatenates two RLE streams into a canonical run list without expanding bytes), `is_canonical` (validates and checks for no adjacent equal byte values without expanding), `count_value` (counts occurrences of a target byte in `O(runs)`), `all_equal` (true when every byte equals `target` in `O(runs)`), `repeat_byte` (`O(1)` canonical stream of `count` copies of `value` without expanding), `contains_value` (`O(runs)` byte membership check), `first_index_of` (first expanded byte index without allocating), `last_index_of` (last expanded byte index without allocating), `reverse` (validates and reverses an RLE stream into canonical form without expanding bytes), `map_values` (maps byte values and re-normalizes adjacent equal runs), `replace_value` (replaces every occurrence of `from` with `to` and re-normalizes adjacent runs without expanding), `max_run_len` (longest canonical run length, or `0` for empty), `distinct_count` (counts distinct byte values without expanding bytes), `decode`, `decode_window`, `slice_runs`, `byte_at`, `budget`.
+- `Varint`
+  - Types: `Decoded := { value : U64, consumed : U64 }`, `SignedDecoded := { value : I64, consumed : U64 }`, `Failure := [Truncated, Overflow, NonCanonical]`, `ExactFailure := [Prefix(Failure), TrailingBytes]`.
+  - Functions: `max_bytes` (`10`), `encoded_len`, `encoded_signed_len`, `encoded_list_len`, `encoded_signed_list_len`, `encode`, `decode_prefix`, `decode_prefix_at` (zero-copy unsigned prefix decode at a byte `offset`), `encode_signed`, `decode_signed_prefix`, `decode_signed_prefix_at` (zero-copy ZigZag prefix decode at a byte `offset`), `decode_exact`, `decode_signed_exact`, `encode_list`, `decode_list`, `encode_signed_list`, `decode_signed_list`, `encode_bytes_framed` (length-prefixed byte payload), `decode_bytes_framed_at` (zero-copy framed byte decode at `offset`), `decode_bytes_framed`, `encode_str_framed` (length-prefixed UTF-8 string), `decode_str_framed_at` (framed UTF-8 decode at `offset`, `[Frame(Failure), BadUtf8]`), `decode_str_framed`, `count_list` (counts canonical varints in a buffer without allocating), `zigzag_encode` (`I64 -> U64`), `zigzag_decode` (`U64 -> I64`), `encoded_bytes_framed_len` (non-allocating byte length of `encode_bytes_framed`), `encoded_str_framed_len` (non-allocating byte length of `encode_str_framed`), `is_valid_list` (`List(U8) -> Bool`, checks contiguous canonical unsigned varints).
+- `FrameDelta`
+  - Types: `Edit := { index : U64, byte : U8 }`, `Envelope := { size : U64, edits : List(Edit) }`, `Failure := [LengthMismatch, OverBudget, Malformed]`, `Storage := [Raw, Sparse]`, `Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }`, `WindowFailure := [InvalidDelta(Failure), Outside]`.
+  - Functions: `between`, `apply`, `reverse_edits`, `encode`, `decode`, `apply_envelope`, `decode_and_apply`, `measure_between`, `encoded_len`, `is_noop`, `changed_count`, `invert`, `compose`, `encode_between`, `apply_window`, `decode_and_apply_window`.

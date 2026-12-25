@@ -1,7 +1,7 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v4";
-const ASSET_CACHE = "id-launchpad-assets-v3";
+const SHELL_CACHE = "id-launchpad-shell-v9";
+const ASSET_CACHE = "id-launchpad-assets-v4";
 
 const PRECACHE_URLS = [
   "/try/store/",
@@ -17,6 +17,9 @@ const PRECACHE_URLS = [
   "/try/community/target.mjs",
   "/try/store/manifest.webmanifest",
   "/try/store/icon.svg",
+  "/try/store/cabinet-icons/genres/default.svg",
+  "/try/store/publish.mjs",
+  "/try/store/collections.mjs",
 ];
 
 const OVERRIDE_KEYS = ["iroh_id", "iroh", "dns", "peer", "server", "graph"];
@@ -242,7 +245,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(ASSET_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
-        const update = fetch(request)
+        // A fresh homepage must not boot yesterday's account dialog or
+        // forum module. Keep the last good copy for network failures.
+        const ui = /^\/try\/(?:store|community)\/.+\.(?:mjs|js|css)$/i.test(decodedPath);
+        const update = fetch(request, ui ? { cache: "no-cache" } : undefined)
           .then((response) => {
             if (
               response.ok &&
@@ -256,6 +262,7 @@ self.addEventListener("fetch", (event) => {
             return response;
           })
           .catch(() => null);
+        if (ui) return (await update) || cached || Response.error();
         if (cached) {
           event.waitUntil(update);
           return cached;

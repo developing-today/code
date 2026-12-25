@@ -154,6 +154,22 @@ Sprites := {}.{
     duration : Asset -> U64
     duration = |asset| List.fold(asset.frames, 0, |total, image| total + bounded_ms(image.ms))
 
+    ## Number of frames in the sprite asset.
+    frame_count : Asset -> U64
+    frame_count = |asset| List.len(asset.frames)
+
+    ## Pixel footprint (`width * height`) of each frame in the asset.
+    pixel_count : Asset -> U64
+    pixel_count = |asset| asset.width * asset.height
+
+    ## True when the asset contains more than one animation frame.
+    is_animated : Asset -> Bool
+    is_animated = |asset| List.len(asset.frames) > 1
+
+    ## Number of non-transparent (non-zero) pixels in a frame.
+    opaque_pixel_count : Frame -> U64
+    opaque_pixel_count = |image| List.fold(image.pixels, 0, |total, color| if color != 0 { total + 1 } else { total })
+
     ## Loop at the natural cadence. Intervals are closed on the left only.
     pose : Asset, U64 -> Frame
     pose = |asset, elapsed_ms| {
@@ -288,6 +304,14 @@ Sprites := {}.{
         ], ","))
         "[${Str.join_with(items, ",")}]"
     }
+
+    ## Whether a frame contains at least one transparent (0) pixel.
+    has_transparency : Frame -> Bool
+    has_transparency = |frame| List.any(frame.pixels, |color| color == 0)
+
+    ## Construct a non-looping layer anchored at start_ms for one-shot effects.
+    once_layer : Asset, U64, U64, U64 -> Layer
+    once_layer = |asset, x, y, start_ms| { asset, x, y, start_ms, looping: Bool.False }
 }
 
 empty_image : FrameData
@@ -410,6 +434,15 @@ expect Sprites.shift({ ms: 1, pixels: [0, 1, 2, 3, 4, 5] }, 2, 4, 4).pixels == [
 expect !Sprites.valid({ ..timing_fixture, frames: [{ ms: 10, pixels: [0, 33] }] })
 expect !Sprites.compatible(timing_fixture, { ..timing_fixture, slot: "other" })
 expect !Sprites.compatible(timing_fixture, { ..timing_fixture, frames: [{ ms: 1, pixels: [1, 0] }] })
+expect Sprites.frame_count(timing_fixture) == 3 and
+    Sprites.pixel_count(timing_fixture) == 2 and
+    Sprites.is_animated(timing_fixture) and
+    Sprites.opaque_pixel_count(Sprites.pose(timing_fixture, 0)) == 1 and
+    Sprites.opaque_pixel_count(Sprites.pose(timing_fixture, 2)) == 2
+expect match Sprites.hold(timing_fixture, 0, 10) {
+    Ok(still) => Sprites.frame_count(still) == 1 and !Sprites.is_animated(still)
+    Err(_) => Bool.False
+}
 
 json_quote : Str -> Str
 json_quote = |text| {

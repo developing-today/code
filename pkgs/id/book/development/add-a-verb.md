@@ -4,23 +4,26 @@ Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/w
 
 "Command" here means a new invocable surface on the `id` binary: a top-level command or a subcommand under an existing family. A command is not done when its handler works. It is done when the parser, the handler, the dispatch, the help text, every surface that mirrors it, the tests and this book all describe the same command — in the same change, per [Keeping this book current](keeping-this-book-current.md).
 
-The second binary, `id-native-shell`, has a hand-rolled argument parser in `crates/id-native-shell/src/main.rs` and no clap. This chapter covers the `id` binary only.
+Other workspace binaries — including the separate shell binaries `id-native-shell` (`crates/id-native-shell/src/main.rs`) and `id-tui-shell` (`crates/id-tui-shell/src/main.rs`), as well as `id-bevy-presenter` and `id-import-atproto` — have hand-rolled argument parsers and no clap. This chapter covers the `id` binary only.
 
 ## 1. The parser: `crates/id-cli/src/cli/`
 
 The clap derive parser lives in the `id-cli` crate, in `src/cli/`:
 
-| File                                                                     | What it declares                                                                                                                              |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cli/mod.rs`                                                             | The `Cli` struct with the global flags, the top-level `Command` enum, the `serve` arguments, and the families that have no file of their own. |
-| `cli/world.rs`                                                           | The `world` family: one argument struct per subcommand.                                                                                       |
-| `cli/tag.rs`                                                             | The `tag` family.                                                                                                                             |
-| `cli/groups.rs`                                                          | The `group` family, plus `delegate` and `revoke`.                                                                                             |
-| `cli/gallery.rs`                                                         | The `gallery` family.                                                                                                                         |
-| `cli/walk.rs`                                                            | The `walk` family.                                                                                                                            |
-| `cli/claim.rs`, `cli/doc.rs`, `cli/writer_sets.rs`, `cli/match_audit.rs` | The `claim`, `doc`, `writer-sets` and `match-audit` families.                                                                                 |
-| `cli/backup.rs`, `cli/graph.rs`, `cli/host.rs`, `cli/hosted.rs`, `cli/login.rs`, `cli/mcp.rs`, `cli/moderation.rs`, `cli/nav.rs`, `cli/petname.rs`, `cli/registry.rs`, `cli/setup.rs`, `cli/shell_listing.rs`, `cli/talk.rs` | Dedicated argument definitions for the `backup`, `graph`, `host`, `hosted`, `login`, `mcp`, `moderation`, `nav`, `petname`, `registry`, `setup`, shell-listing, and `talk` surfaces. |
-| `cli/tests.rs`, `cli/world_limits_args_tests.rs`                         | The parser test suites for the `cli` module and world-limit arguments.                                                                        |
+| File                                                                       | What it declares                                                                                                                              |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cli/mod.rs`                                                               | The `Cli` struct with the global flags, the top-level `Command` enum, the `serve` arguments, and the families that have no file of their own. |
+| `cli/world.rs`                                                             | The `world` family: one argument struct per subcommand.                                                                                       |
+| `cli/graph.rs`                                                             | The `graph` family (`GraphArgs`, `GraphCommand`, and transfer/query argument structs).                                                        |
+| `cli/tag.rs`                                                               | The `tag` family.                                                                                                                             |
+| `cli/groups.rs`                                                            | The `group` family, plus `delegate` and `revoke`.                                                                                             |
+| `cli/host.rs`, `cli/hosted.rs`, `cli/nav.rs`                               | The `host`, `hosted`, and `nav` families.                                                                                                     |
+| `cli/login.rs`, `cli/setup.rs`, `cli/mcp.rs`                               | The `login`, `setup`, and `mcp` families.                                                                                                     |
+| `cli/gallery.rs`, `cli/registry.rs`, `cli/shell_listing.rs`, `cli/walk.rs` | The `gallery`, `registry`, `shell-listing`, and `walk` families.                                                                              |
+| `cli/petname.rs`, `cli/moderation.rs`, `cli/talk.rs`                       | The `petname`, `moderation`, and `talk` families.                                                                                             |
+| `cli/claim.rs`, `cli/doc.rs`, `cli/writer_sets.rs`, `cli/match_audit.rs`   | The `claim`, `doc`, `writer-sets` and `match-audit` families.                                                                                 |
+| `cli/backup.rs`                                                            | The `backup`, `restore`, and `instance` families (`BackupCommand`, `RestoreArgs`, and `InstanceCommand`, #22035 / #22304 / #18437).           |
+| `cli/tests.rs`, `cli/world_limits_args_tests.rs`                           | The parser test suites for the `cli` module and world-limits argument validation.                                                             |
 
 Declare the new command in the file for its family: a variant on the family's command enum, an argument struct with one `#[arg]` field per flag or positional, and doc comments on both. The doc comments are the help text — clap renders them — so each one states what the argument does, its literal default where it has one, and any requirement or conflict a caller would otherwise have to read the handler to learn. Follow the family's existing conventions for the repeated shapes:
 
@@ -35,24 +38,24 @@ If the new syntax interacts with argument rewriting, check `cli::normalize_args`
 
 Choose whether a capability should disappear from the parser or remain discoverable with an explicit unavailable response:
 
-| Shape                                               | Precedent                                                                                                                                                                       | Behaviour in a build without the feature                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Parser variant gated with `#[cfg(feature = "...")]` | `login serve` is only present with `web`; use this when the command itself should be absent from a profile.                                                                     | Clap reports an unrecognized subcommand, and the help tree does not show it.                                                                  |
-| Parser unconditional, dispatch gated                | The `world` family: `Command::World` remains unconditional, and `src/main.rs` carries the `world-state` dispatch plus a fallback arm.                                           | The help tree prints in full, and invocation reports that world-state is unavailable.                                                         |
-| Parser unconditional, handler guard                 | `world template-create`, `template-resume`, `program`, `dev`, `measure`, `replay` and `verify` without `sandbox-exec`; also `serve --web` and `serve --server-config`.          | The command parses; the handler refuses execution and names `sandbox-exec` (or `web`) as the rebuild capability.                              |
+| Shape                                               | Precedent                                                                                                                                                              | Behaviour in a build without the feature                                                                         |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Parser variant gated with `#[cfg(feature = "...")]` | `login serve` is only present with `web`; use this when the command itself should be absent from a profile.                                                            | Clap reports an unrecognized subcommand, and the help tree does not show it.                                     |
+| Parser unconditional, dispatch gated                | The `world` family: `Command::World` remains unconditional, and `src/main.rs` carries the `world-state` dispatch plus a fallback arm.                                  | The help tree prints in full, and invocation reports that world-state is unavailable.                            |
+| Parser unconditional, handler guard                 | `world template-create`, `template-resume`, `program`, `dev`, `measure`, `replay` and `verify` without `sandbox-exec`; also `serve --web` and `serve --server-config`. | The command parses; the handler refuses execution and names `sandbox-exec` (or `web`) as the rebuild capability. |
 
 The feature names are defined in the root `Cargo.toml` and mirrored in `crates/id-cli/Cargo.toml`; the definitions and defaults are in [Building and testing](building.md). Use `sandbox-exec` for program execution and keep world operations that must remain discoverable in the help tree unconditional with a dispatch fallback.
 
 ## 2. The handler: `crates/id-cli/src/commands/`
 
-Handlers live in `src/commands/` in the `id-cli` crate, one file per family: `put.rs`, `get.rs`, `find.rs`, `list.rs`, `tag.rs`, `world.rs` with a `world/` submodule directory, `serve.rs` with a `serve/` submodule directory, `group.rs`, `gallery.rs`, `walk.rs`, and the rest. Add the handler to its family's file, or give a new family its own file, and register the module in `commands/mod.rs`.
+Handlers live in `crates/id-cli/src/commands/`, one file per family: `put.rs`, `get.rs`, `find.rs`, `list.rs`, `tag.rs`, `backup.rs`, `world.rs` with a `world/` submodule directory, `serve.rs` with a `serve/` submodule directory, `group.rs`, `gallery.rs`, `walk.rs`, and the rest. Add the handler to its family's file, or give a new family its own file, and register the module in `commands/mod.rs`.
 
 Handler rules, from the existing code:
 
 - A handler returns `anyhow::Result<()>`. An error propagated out of `main` prints `Error:` followed by the error chain to stderr and exits with status `1`. There is no per-command exit-code table and no `process::exit` call in the `id` binary or in `id-cli`.
 - Multi-target handlers aggregate partial failures into one error instead of failing on the first target. The precedents are `put` and `get`, whose aggregated messages begin `some puts failed:` and `some gets failed:`.
 - Empty input is guarded explicitly, with a message that names the missing input. Precedents: `no files provided`, `no sources provided`.
-- A handler that operates locally and remotely goes through the family's existing chooser instead of opening the store directly. For file commands that is the meta-client layer in `id-cli` (`MetaClient` in `src/meta_client.rs`); the local-serve lock file decides whether operations proxy to a running `serve`.
+- A handler that operates locally and remotely goes through the family's existing chooser instead of opening the store directly. For file commands that is the meta-client layer in `id-cli` (`MetaClient` in `crates/id-cli/src/meta_client.rs`); the local-serve lock file decides whether operations proxy to a running `serve`.
 
 ## 3. The dispatch: `pkgs/id/src/main.rs`
 
@@ -66,7 +69,7 @@ The interactive REPL does not reuse the clap parser. A line is whitespace-split 
 
 Ask, and record the answer in the change: does this command belong in the REPL too?
 
-- The REPL carries the file-operation set only: `list`, `put`, `get`, `cat`, `find`, `search`, `show`, `peek`, the `tag` family, and its own session commands. It has no `serve`, `world`, `group`, `doc`, `claim`, `key`, `keyset`, `gallery` or `walk` commands, and a command from those families does not get a REPL form.
+- The REPL carries the file-operation set only: `list`, `put`, `get`, `cat`, `find`, `search`, `show`, `peek`, the `tag` family, and its own session commands. It has no `serve`, `world`, `group`, `doc`, `claim`, `key`, `keyset`, `gallery`, `walk`, `backup`, `restore` or `instance` commands, and a command from those families does not get a REPL form.
 - If the command is a file operation and it gets a REPL form: add the match arm in `runner.rs`, add any flag parsing to the hand parser the neighbouring commands use — the REPL re-implements each flag itself, and clap defaults do not carry over — and add the command to the REPL's own `help` output in the same file. Note the standing trap: the REPL's internal default for `find` and `search` format is `union`, where the clap commands default to `tag`. A new shared flag must state its default in both parsers, and the two defaults must be the same unless the difference is deliberate and documented in both places.
 - The REPL also has commands with no clap counterpart at all — `delete`, `rename` and `copy` exist only there. A REPL-only command is a legitimate shape for a session operation, but it is a decision, not an accident: the top-level CLI's inability to perform the operation must be stated in the reference chapter.
 

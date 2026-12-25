@@ -1,6 +1,9 @@
 # Pig Picnic: a multi-round risk-reward dice game with hot-streak bonuses,
 # combo hazards, exact milestones, Golden Acorn shields, and AI rivals.
 # Only packed treats are safe; hazards raid your active basket and streak.
+import lib.RocText
+import kit.Tape
+
 
 Rival : [Hotseat, Cautious, Greedy, Adaptive]
 SettleKind : [SafePack, BustAll, BustHalf]
@@ -721,12 +724,6 @@ records = |m| {
     "{\"p1\":${m.p1.to_str()},\"p2\":${m.p2.to_str()},\"score\":${round_score.to_str()},\"match_score\":${score.to_str()},\"p1_match_score\":${p1_total.to_str()},\"p2_match_score\":${p2_total.to_str()},\"round\":${m.round.to_str()},\"target\":${round_target(m.round).to_str()},\"p1_rounds\":${m.p1_rounds.to_str()},\"p2_rounds\":${m.p2_rounds.to_str()},\"p1_acorns\":${m.p1_acorns.to_str()},\"p2_acorns\":${m.p2_acorns.to_str()},\"basket\":${m.basket.to_str()},\"streak\":${m.streak.to_str()},\"shield\":${if m.shield { "true" } else { "false" }},\"hazard_pct\":${haz.pct.to_str()},\"rival\":\"${rival_str}\",\"seat\":${m.seat.to_str()},\"rolls\":${m.total_rolls.to_str()},\"round_rolls\":${m.round_rolls.to_str()},\"app_result\":${result}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 all_digits : List(U8) -> Bool
 all_digits = |bytes|
     List.fold(bytes, Bool.True, |ok, b| ok and b >= 48 and b <= 57)
@@ -736,7 +733,7 @@ parse_seed_4 = |bytes|
     if List.len(bytes) != 4 or !all_digits(bytes) {
         Err("bad_seed")
     } else {
-        match U64.from_str(as_text(bytes)) {
+        match U64.from_str(RocText.text_of(bytes)) {
             Ok(n) =>
                 if n >= 1000 and n < 1000 + max_seed { Ok(n - 1000) }
                 else { Err("seed_range") }
@@ -745,8 +742,7 @@ parse_seed_4 = |bytes|
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 snapshot : Model -> Str
 snapshot = |m| "P2${(m.seed + 1000).to_str()}${m.path}"
@@ -758,14 +754,14 @@ restore = |text| {
     if n < 6 or n > 6 + max_path_len {
         init(0)
     } else {
-        prefix = as_text(List.sublist(bytes, { start: 0, len: 2 }))
+        prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 2 }))
         seed_bytes = List.sublist(bytes, { start: 2, len: 4 })
         if prefix != "P2" {
             init(0)
         } else {
             match parse_seed_4(seed_bytes) {
                 Ok(seed) => {
-                    result = play(init(seed), as_text(List.drop_first(bytes, 6)))
+                    result = play(init(seed), RocText.text_of(List.drop_first(bytes, 6)))
                     if snapshot(result) == text { result } else { init(0) }
                 }
                 Err(_) => init(0)

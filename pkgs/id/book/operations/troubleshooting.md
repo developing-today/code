@@ -18,17 +18,17 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** Two locks, both by design. The blob store is a single-opener redb database: one process holds `.iroh-store/` at a time. While a serve runs, the data directory also holds the serve lock `.iroh-serve.lock`, and the REPL reads that lock at startup to decide its mode — lock present means Remote mode, proxied to the serve. A node directory given to `id walk` is likewise held by one process at a time; `walk serve` holding it is the recorded reason another walk command against the same directory reports it held rather than waiting.
 
-**Fix.** Find and stop the process that owns the directory, then start again. Run the second node in a second data directory (`--data-dir <DIR>` or `--new [<NAME>]`) when two nodes are wanted at once. The lock file is `.iroh-serve.lock` (historical disagreement CLI-5 noted a `serve.rs` module comment spelling it `.id-serve-lock`; `pkgs/id/crates/id-cli/src/commands/serve.rs` now spells it `.iroh-serve.lock`).
+**Fix.** Find and stop the process that owns the directory, then start again. Run the second node in a second data directory (`--data-dir <DIR>` or `--new [<NAME>]`) when two nodes are wanted at once. One naming note while checking: the lock is `.iroh-serve.lock` (a module comment in `serve.rs` once misspelled it `.id-serve-lock`, disagreement CLI-5, now resolved; no file with that name exists).
 
 **A lock left by a dead process.** On Unix the CLI detects and clears a stale serve lock automatically (#3040, #2384): `get_serve_info` (the read path the REPL uses for its mode decision) and `publish_serve_lock_reclaiming_stale_locked` (the `id serve` start path) both probe the recorded `pid` with `is_process_alive` in `pkgs/id/crates/id-cli/src/commands/serve/process.rs` and remove the lock when the probe says the owner is dead. On Linux the probe compares the recorded process start time when both the recorded and current values are available, so a `pid` reused by an unrelated process is treated as dead; where either value is missing it falls back to the existence probe (`kill(pid, 0)`, with EPERM read as alive). On non-Unix platforms `is_process_alive` reports every `pid` alive, so nothing is reclaimed automatically. A lock that is not valid `ServeInfo` JSON is not reclaimed either: the read path ignores it, and the start path cannot parse it, so the no-clobber publish fails. Removal and publication share the stable `.iroh-serve.lock.guard` sidecar lock, so a cleanup cannot unlink a replacement lock published in the meantime; the guard file itself is deliberately permanent and is not stale state. A regression pins the start-path reclaim (`startup_reclaims_a_dead_process_lock_before_no_clobber_publish` in `serve.rs`).
 
 **Manual removal** is the fallback when automatic reclaim cannot run: a non-Unix platform, a lock that is not valid `ServeInfo` JSON, or a copied lock whose recorded `pid` names an unrelated live process. Stop or prevent concurrent serve starts, confirm that no process owns this data directory (the recorded `pid` is not the owner), then delete only `.iroh-serve.lock` and leave `.iroh-serve.lock.guard` in place. Do not delete the lock while a serve owns the directory: the owner still holds the store, and a second serve would then fail on the store's single-opener lock instead.
 
-## The gossip topic is not the one in `--help` (CLI-6)
+## The gossip topic is not the one in `--help` (CLI-6, resolved)
 
-**Symptom.** A node does not discover the peers it was expected to discover, or two nodes started with no topic flags do not meet, and the operator's reading of `--help` says both used the default topic `id-peer-discovery-v1`.
+**Symptom.** A node does not discover the peers it was expected to discover, or two nodes started with no topic flags do not meet, even though both builds list the same fallback topic `id-peer-discovery-v1` in `--help`.
 
-**Cause.** `--help` presents the hardcoded constants as the defaults: topic `id-peer-discovery-v1`, secret `id-public-discovery-v1`. The operative default normally comes first from the embedded `defaults.json` (keys `topic`, `topic_secret`, `bootstrap`, `web_bindings`, and a `mode` of `append` or `replace`). The constants are the fallback, used when the file supplies nothing or when `--no-default-topic` is passed. Two builds with different embedded defaults files therefore start on different topics while both `--help` outputs read the same.
+**Cause.** Current `--help` describes the hardcoded constants (`id-peer-discovery-v1` and `id-public-discovery-v1`) as the fallback (disagreement CLI-6, resolved in `crates/id-cli/src/cli/mod.rs`), though older builds presented them as the default. The operative default comes first from the embedded `defaults.json` (7 keys: `bootstrap`, `topic`, `topic_secret`, `web_bindings`, `relay`, `gossip`, and `mode` of `append` or `replace`). The constants are used only when the file supplies neither or when `--no-default-topic` is passed. Two builds with different embedded defaults files therefore start on different topics while both `--help` outputs read the same.
 
 **Fix.** Compare the defaults source, not the help text: `id --version` prints the provenance line naming the defaults file hash and mode in force. Pass `--topic <TOPIC>` (and `--topic-secret <SECRET>` where a secret is in use) explicitly on every node that must meet, or pass `--no-default-topic` on all of them to force the hardcoded constants on all of them. The same file-first rule applies to bootstrap peers (`--no-default-bootstrap` ignores the file's list) and to web bindings. Full precedence is in [Configuration and environment](../reference/configuration.md).
 
@@ -36,7 +36,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** Startup fails with the error stating that the web interface was requested (`--web`/`--web-listen`/`--port`/`--bind`) but the binary was built without the `web` feature, and naming the rebuild flag.
 
-**Cause.** The web UI is the optional `id-web` crate behind the root `web` feature. The Nix package `id-web` (the default package) is built with `web + sandbox + ssh + world`; the package `id-lib` is built with `sandbox + world` only — no web, no ssh. On an `id-lib` build the serve web flags parse and then fail at runtime with that error. Before the runtime guard existed, `--web` on such a build was silently accepted and served nothing; the loud failure is the fixed behaviour.
+**Cause.** The web UI is the optional `id-web` crate behind the root `web` feature. The Nix package `id-web` (the default package) is built with `web`, `sandbox-exec`, `ssh`, and `world-state` from `composition/variants.toml`; the package `id-lib` is built with `sandbox-exec` and `world-state` only — no web, no ssh (`sandbox` and `world` are compatibility aliases). On an `id-lib` build the serve web flags parse and then fail at runtime with that error. Before the runtime guard existed, `--web` on such a build was silently accepted and served nothing; the loud failure is the fixed behaviour.
 
 **Fix.** Run a build with the `web` feature — the `id-web` package, or a Cargo build with `--features web`. Do not read the error as a configuration fault in the flags themselves. The same build-shape logic explains two neighbours: `--server-config <FILE>` on a build without `world-state` fails at startup naming the missing feature, and `--world-module <FILE>` on a build without `sandbox-exec` fails the same way.
 
@@ -52,7 +52,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** `id group join <INVITE>` parses the invitation ticket and then fails, every time, with the message that group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet, and no group membership was recorded. The process exits `1`.
 
-**Cause.** The handler is a stub by design at this revision. The top-level help summary for `group` lists "join" among its verbs, which is the misleading side (disagreement CLI-9); the subcommand's own help states "Unavailable" as its first line, and the handler matches it. A malformed ticket fails earlier, with the invitation parse error, which is a different failure from the stub message.
+**Cause.** The handler is a stub by design at this revision. The top-level help summary for `group` in `crates/id-cli/src/cli/mod.rs` no longer lists `join` among its verbs (resolving former disagreement CLI-9); the subcommand's own help states "Unavailable" as its first line, and the handler matches it. A malformed ticket fails earlier, with the invitation parse error, which is a different failure from the stub message.
 
 **Fix.** None in the CLI today. Do not retry, do not regenerate the ticket as a remedy for the stub message, and do not script membership on top of `group join`. Groups are created and managed with the other verbs in [Groups, documents, claims and keys](../reference/cli-groups-identity.md); admission by invitation is recorded there as unimplemented.
 
@@ -64,11 +64,11 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Fix.** Identify the build before debugging the command. If state operations are needed, build with `world-state`; for program execution, add `sandbox-exec` (the default profile enables both). Use the default build or the Nix `id-web` package for the full surface. The feature table is in [The id command line](../reference/cli.md).
 
-## REPL: `cat file | head -5` does not pipe (CLI-7)
+## REPL: `cat file | head -5` does not pipe (CLI-7, resolved)
 
-**Symptom.** In the REPL, the line `cat myfile.txt | head -5` — copied from the README's REPL example — does not print the first five lines. It falls through to the REPL's unknown-command handling.
+**Symptom.** In the REPL, typing `cat myfile.txt | head -5` (an example the README once carried) does not print the first five lines. It falls through to the REPL's unknown-command handling.
 
-**Cause.** The REPL has no `|` operator. Its input language has exactly four operators: the heredoc `<<DELIM`, the here-string `<<<`, the pipe-in operator `|>` and `$(…)`/backtick command capture. A plain `|` is just another word: the line is whitespace-split, `cat` receives extra arguments `|`, `head` and `-5`, no dispatch pattern matches, and the line falls to the unknown-command handling. The README example is the wrong side (disagreement CLI-7). Errors of this kind inside the REPL print and continue; the REPL does not exit.
+**Cause.** The REPL has no `|` operator. Its input language has exactly four operators: the heredoc `<<DELIM`, the here-string `<<<`, the pipe-in operator `|>` and `$(…)`/backtick command capture. A plain `|` is just another word: the line is whitespace-split, `cat` receives extra arguments `|`, `head` and `-5`, no dispatch pattern matches, and the line falls to the unknown-command handling. The README now uses the `!` shell escape and `|>` pipe-in instead (disagreement CLI-7, resolved). Errors of this kind inside the REPL print and continue; the REPL does not exit.
 
 **Fix.** Use the operators that exist, in the direction they run. To store a shell command's output: `put $(head -5 myfile.txt) name`, or the pipe-in form `head -5 myfile.txt |> put - name`. To view part of a stored file, use the REPL's `peek <QUERY>` (5 head and 5 tail lines by default; `--lines <N>`, `--head-only` and `--tail-only` adjust it) or `cat` the whole file. The full input language is in [The interactive REPL](../reference/repl.md).
 
@@ -76,7 +76,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** Run locally, the hosted Worker returns 503 with the error `jurisdiction_unavailable` for a request that is fully valid in every other respect.
 
-**Cause.** By design. Local workerd does not implement jurisdiction restrictions, and the Worker fails closed rather than serve a request whose jurisdiction it cannot enforce. The package is a local-only scaffold: its config authorises `wrangler dev` and tests, and no production deployment. Every other `UserDO` route also runs a common guard — routing context present, runtime jurisdiction matching, and the persisted binding and jurisdiction matching the first routed request that bound them — and fails closed when any leg fails.
+**Cause.** By design. Local `workerd` does not implement jurisdiction restrictions, and the Worker fails closed rather than serve a request whose jurisdiction it cannot enforce. The local `wrangler.toml` remains fail-closed for `wrangler dev` and tests; declarative production deployment uses `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686). Every other `UserDO` route also runs a common guard — routing context present, runtime jurisdiction matching, and the persisted binding and jurisdiction matching the first routed request that bound them — and fails closed when any leg fails.
 
 **Fix.** None locally, and none needed: 503 `jurisdiction_unavailable` from a local run is the correct answer, not an outage to clear. There is no flag in the package that turns jurisdiction enforcement off. What the hosted edition is and is not today is stated in [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted Worker API](../reference/hosted-worker.md).
 
@@ -84,16 +84,16 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** Serve exits `1` at startup and the error names a TOML parse problem in the server-config file.
 
-**Cause.** The file given to `--server-config <FILE>` is loaded at startup and a malformed file fails fast, before the node serves anything. An empty file is valid; every table in the format is optional. Two documented keys are easy to miss because the module's own doc comment under-lists them: the `[budgets]` table implements five keys, including `app_inbound_bytes_per_second` and `per_peer_burst_bytes_per_minute`, where the doc comment names three (disagreement WEB-14).
+**Cause.** The file given to `--server-config <FILE>` is loaded at startup and a malformed file fails fast, before the node serves anything. An empty file is valid; every table in the format is optional. The `[budgets]` table implements nine top-level rate/burst keys (`app_inbound_bytes_per_second`, `app_inbound_bytes_per_hour`, `app_outbound_bytes_per_second`, `app_outbound_bytes_per_hour`, `per_peer_bytes_per_hour`, `per_peer_burst_bytes_per_minute`, `per_world_bytes_per_hour`, `per_world_burst_bytes_per_minute`, and `per_ip_bytes_per_hour`) plus `[[budgets.counterparty]]` entries; the module doc comment in `crates/id-cli/src/server_config/mod.rs` now documents all nine scalar keys (resolving the earlier three-of-five under-listing in disagreement WEB-14).
 
-**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
+**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) (which now matches the nine scalar keys documented in `crates/id-cli/src/server_config/mod.rs`). A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
 
 ## Quick checks before filing anything
 
-| Check                                       | What it settles                                                                               |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force. |
-| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                        |
-| The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a stale lock needs reclaim/manual removal (see above).     |
-| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                    |
-| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.            |
+| Check                                       | What it settles                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force.                            |
+| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                                                   |
+| The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a stale lock outlived its process (automatic Unix reclaim / manual fallback, above). |
+| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                                               |
+| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.                                       |

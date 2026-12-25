@@ -37,6 +37,21 @@ pub struct FreezeRequirement {
     pub min_watermark: u64,
 }
 
+impl FreezeRequirement {
+    /// Whether `ack` satisfies every fail-closed check for this requirement.
+    pub fn is_satisfied_by(&self, ack: Option<&FreezeAck>) -> bool {
+        export_may_proceed(ack, self).is_ok()
+    }
+
+    /// Whether both `migration_id` and `source_jurisdiction` contain non-whitespace text.
+    ///
+    /// Useful for pre-flight operator and coordinator validation without altering
+    /// [`export_may_proceed`]'s exact equality semantics.
+    pub fn has_non_empty_labels(&self) -> bool {
+        !self.migration_id.trim().is_empty() && !self.source_jurisdiction.trim().is_empty()
+    }
+}
+
 /// The source's durable freeze acknowledgement: the freeze watermark
 /// is the last applied op-sequence included in the export snapshot,
 /// and `in_flight_drained` records that every in-flight mutation was
@@ -51,6 +66,14 @@ pub struct FreezeAck {
     pub watermark: u64,
     /// True once all in-flight mutations were drained/serialized.
     pub in_flight_drained: bool,
+}
+
+impl FreezeAck {
+    /// How many op-sequences ahead of `required.min_watermark` this ack sits,
+    /// or `None` if the ack watermark is stale (`self.watermark < required.min_watermark`).
+    pub fn watermark_headroom(&self, required: &FreezeRequirement) -> Option<u64> {
+        self.watermark.checked_sub(required.min_watermark)
+    }
 }
 
 /// Every way the freeze gate can refuse an export.
@@ -230,6 +253,48 @@ mod tests {
             ..matching_ack()
         };
         assert_eq!(export_may_proceed(Some(&ack), &req), Ok(()));
+    }
+
+    #[test]
+    fn requirement_satisfaction_and_label_checks_work() {
+        let req = requirement();
+        assert!(req.has_non_empty_labels());
+        assert!(req.is_satisfied_by(Some(&matching_ack())));
+        assert!(!req.is_satisfied_by(None));
+
+        let blank_migration = FreezeRequirement {
+            migration_id: "   ".to_string(),
+            ..req.clone()
+        };
+        assert!(!blank_migration.has_non_empty_labels());
+
+        let blank_jurisdiction = FreezeRequirement {
+            source_jurisdiction: String::new(),
+            ..req
+        };
+        assert!(!blank_jurisdiction.has_non_empty_labels());
+    }
+
+    #[test]
+    fn watermark_headroom_reports_margin_or_none_when_stale() {
+        let req = requirement();
+        let exact = matching_ack();
+        assert_eq!(exact.watermark_headroom(&req), Some(0));
+
+        let ahead = FreezeAck {
+            watermark: u64::MAX,
+            ..exact.clone()
+        };
+        assert_eq!(
+            ahead.watermark_headroom(&req),
+            Some(u64::MAX - req.min_watermark)
+        );
+
+        let stale = FreezeAck {
+            watermark: req.min_watermark - 1,
+            ..exact
+        };
+        assert_eq!(stale.watermark_headroom(&req), None);
     }
 
     // Fail-closed oracle: `Ok` is returned exactly when the ack is

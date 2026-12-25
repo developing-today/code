@@ -633,11 +633,11 @@ pub(super) async fn upload_handler(
     let hash = outcome.hash;
     let hash_str = hash.to_string();
 
-    let (filename, url) =
-        match register_uploaded_blob(&state, hash, &filename, &content_type).await {
-            Ok(registered) => registered,
-            Err(response) => return response,
-        };
+    let (filename, url) = match register_uploaded_blob(&state, hash, &filename, &content_type).await
+    {
+        Ok(registered) => registered,
+        Err(response) => return response,
+    };
 
     Json(UploadResponse {
         hash: hash_str,

@@ -137,7 +137,19 @@ impl RevocationService {
 
     /// Register a live token. `issued_from` names the refresh token
     /// an access token was issued from (its cascade parent).
+    ///
+    /// Revocation is monotonic under duplicate or out-of-order replay:
+    /// re-registering an already-revoked token never resurrects it, and
+    /// registering an access token whose `issued_from` refresh token is
+    /// already revoked records it as revoked immediately.
     pub fn register(&mut self, value: &str, kind: TokenKind, issued_from: Option<&str>) {
+        let already_revoked = self.tokens.get(value).is_some_and(|r| r.revoked);
+        let parent_revoked = kind == TokenKind::Access
+            && issued_from.is_some_and(|parent| {
+                self.tokens
+                    .get(parent)
+                    .is_some_and(|r| r.kind == TokenKind::Refresh && r.revoked)
+            });
         if !self.tokens.contains_key(value) {
             self.registration_order.push(value.to_string());
         }
@@ -146,7 +158,7 @@ impl RevocationService {
             TokenRecord {
                 kind,
                 issued_from: issued_from.map(str::to_string),
-                revoked: false,
+                revoked: already_revoked || parent_revoked,
             },
         );
     }
@@ -186,7 +198,9 @@ impl RevocationService {
                 status: 400,
             });
         }
-        let record = self.tokens.get_mut(value).expect("looked up above");
+        let Some(record) = self.tokens.get_mut(value) else {
+            return Ok(RevokeOutcome::UnknownOrAlreadyRevoked);
+        };
         if record.revoked {
             return Ok(RevokeOutcome::UnknownOrAlreadyRevoked);
         }
@@ -200,13 +214,14 @@ impl RevocationService {
                 if other == value {
                     continue;
                 }
-                let rec = self.tokens.get_mut(other).expect("registered");
-                if rec.kind == TokenKind::Access
-                    && rec.issued_from.as_deref() == Some(value)
-                    && !rec.revoked
-                {
-                    rec.revoked = true;
-                    cascaded.push(other.clone());
+                if let Some(rec) = self.tokens.get_mut(other) {
+                    if rec.kind == TokenKind::Access
+                        && rec.issued_from.as_deref() == Some(value)
+                        && !rec.revoked
+                    {
+                        rec.revoked = true;
+                        cascaded.push(other.clone());
+                    }
                 }
             }
         }
@@ -237,5 +252,40 @@ pub fn http_status(result: &Result<RevokeOutcome, RevokeError>) -> u16 {
     match result {
         Ok(_) => 200,
         Err(e) => e.status,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reregistering_revoked_token_does_not_resurrect_it() {
+        let mut svc = RevocationService::standard();
+        svc.register("at-replay", TokenKind::Access, None);
+        assert!(matches!(
+            svc.revoke_request(Some("at-replay"), None),
+            Ok(RevokeOutcome::Revoked { .. })
+        ));
+        assert!(!svc.is_active("at-replay"));
+
+        // Duplicate/replayed registration must keep revoked state monotonic.
+        svc.register("at-replay", TokenKind::Access, None);
+        assert!(!svc.is_active("at-replay"));
+    }
+
+    #[test]
+    fn access_token_registered_after_parent_refresh_revocation_stays_revoked() {
+        let mut svc = RevocationService::standard();
+        svc.register("rt-1", TokenKind::Refresh, None);
+        assert!(matches!(
+            svc.revoke_request(Some("rt-1"), Some("refresh_token")),
+            Ok(RevokeOutcome::Revoked { .. })
+        ));
+        assert!(!svc.is_active("rt-1"));
+
+        // Out-of-order replay of a child access token issuance must not activate it.
+        svc.register("at-late", TokenKind::Access, Some("rt-1"));
+        assert!(!svc.is_active("at-late"));
     }
 }

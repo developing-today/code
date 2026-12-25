@@ -128,7 +128,9 @@ impl BaselineCache {
             .iter()
             .position(|(candidate, _)| candidate == token)?;
         {
-            let baseline = &self.entries[position].1;
+            let Some((_, baseline)) = self.entries.get(position) else {
+                return None;
+            };
             if baseline.participant != participant
                 || baseline.version != version
                 || baseline.width != width
@@ -166,7 +168,7 @@ impl BaselineCache {
         hasher.update(&now.as_nanos().to_be_bytes());
         self.next_token = self.next_token.wrapping_add(1);
         let digest = hasher.finalize();
-        digest.as_bytes()[..RESUME_TOKEN_SEED_BYTES].iter().fold(
+        digest.as_bytes().iter().take(RESUME_TOKEN_SEED_BYTES).fold(
             String::with_capacity(RESUME_TOKEN_SEED_BYTES * 2),
             |mut hex, byte| {
                 use std::fmt::Write as _;
@@ -189,6 +191,7 @@ impl BaselineCache {
 mod tests {
     use super::*;
     use crate::world_presentation::{ScreenCell, ScreenSurface};
+    use proptest::prelude::*;
 
     fn screen(glyph: &str) -> ScreenSurface {
         ScreenSurface::from_cells(
@@ -348,5 +351,134 @@ mod tests {
             .map(|revision| cache.issue(baseline(1, revision)))
             .collect();
         assert_eq!(tokens.len(), 64);
+    }
+
+    proptest! {
+        #[test]
+        fn cache_never_exceeds_effective_capacity(
+            capacity in 0usize..=16,
+            issue_count in 1usize..=48,
+        ) {
+            let effective_cap = capacity.max(1);
+            let mut cache = BaselineCache::new(capacity, RESUME_BASELINE_TTL);
+            let mut issued = Vec::with_capacity(issue_count);
+            for rev in 0..issue_count {
+                let token = cache.issue(baseline(1, rev as u64));
+                prop_assert!(cache.entries.len() <= effective_cap);
+                issued.push((rev as u64, token));
+            }
+            let evicted_count = issue_count.saturating_sub(effective_cap);
+            for (_, token) in &issued[..evicted_count] {
+                prop_assert!(cache.take_matching(token, 1, 1, 1, 1).is_none());
+            }
+            for (rev, token) in &issued[evicted_count..] {
+                let taken = cache.take_matching(token, 1, 1, 1, 1);
+                prop_assert!(taken.is_some());
+                if let Some(found) = taken {
+                    prop_assert_eq!(found.revision, *rev);
+                }
+            }
+            prop_assert!(cache.entries.is_empty());
+        }
+
+        #[test]
+        fn mismatched_lookup_never_consumes_and_exact_match_is_single_use(
+            participant in any::<u64>(),
+            revision in any::<u64>(),
+            version in any::<u8>(),
+            width in 1u16..=400,
+            height in 1u16..=200,
+            mismatch_mask in 1u8..=15,
+        ) {
+            let mut cache = BaselineCache::default();
+            let token = cache.issue(ScreenBaseline::new(
+                participant,
+                revision,
+                version,
+                width,
+                height,
+                screen("a"),
+            ));
+
+            let bad_participant = if mismatch_mask & 1 != 0 {
+                participant.wrapping_add(1)
+            } else {
+                participant
+            };
+            let bad_version = if mismatch_mask & 2 != 0 {
+                version.wrapping_add(1)
+            } else {
+                version
+            };
+            let bad_width = if mismatch_mask & 4 != 0 {
+                width.wrapping_add(1)
+            } else {
+                width
+            };
+            let bad_height = if mismatch_mask & 8 != 0 {
+                height.wrapping_add(1)
+            } else {
+                height
+            };
+
+            prop_assert!(cache
+                .take_matching(&token, bad_participant, bad_version, bad_width, bad_height)
+                .is_none());
+            prop_assert_eq!(cache.viewport_for(&token, participant.wrapping_add(1)), None);
+            prop_assert_eq!(cache.viewport_for(&token, participant), Some((width, height)));
+
+            let taken = cache.take_matching(&token, participant, version, width, height);
+            prop_assert!(taken.is_some());
+            if let Some(found) = taken {
+                prop_assert_eq!(found.participant, participant);
+                prop_assert_eq!(found.revision, revision);
+                prop_assert_eq!(found.version, version);
+                prop_assert_eq!(found.width, width);
+                prop_assert_eq!(found.height, height);
+            }
+            prop_assert!(cache
+                .take_matching(&token, participant, version, width, height)
+                .is_none());
+            prop_assert_eq!(cache.viewport_for(&token, participant), None);
+        }
+
+        #[test]
+        fn issued_tokens_are_fixed_width_lowercase_hex_and_unique(
+            count in 1usize..=32,
+        ) {
+            let mut cache = BaselineCache::new(64, RESUME_BASELINE_TTL);
+            let mut seen = std::collections::BTreeSet::new();
+            for rev in 0..count {
+                let token = cache.issue(baseline(1, rev as u64));
+                prop_assert_eq!(token.len(), RESUME_TOKEN_SEED_BYTES * 2);
+                prop_assert!(token
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+                prop_assert!(seen.insert(token));
+            }
+        }
+
+        #[test]
+        fn zero_ttl_cache_never_serves_issued_tokens(
+            participant in any::<u64>(),
+            revision in any::<u64>(),
+            version in any::<u8>(),
+            width in 1u16..=400,
+            height in 1u16..=200,
+        ) {
+            let mut cache = BaselineCache::new(4, Duration::ZERO);
+            let token = cache.issue(ScreenBaseline::new(
+                participant,
+                revision,
+                version,
+                width,
+                height,
+                screen("a"),
+            ));
+            prop_assert_eq!(cache.viewport_for(&token, participant), None);
+            prop_assert!(cache
+                .take_matching(&token, participant, version, width, height)
+                .is_none());
+        }
     }
 }

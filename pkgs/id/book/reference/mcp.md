@@ -8,7 +8,7 @@ This chapter documents the MCP bridge **as it stands**. ID also has a separate g
 
 - `id mcp serve` provides newline-delimited JSON-RPC stdio for the general `id_caps::mcp_gateway` surface. It answers initialization, tool listing and built-in management tools, and forwards calls to local MCP servers named with `--stdio`.
 - The stdio host has **no graph-backed publication resolver or endpoint transport yet**. Attach requests fail closed as unresolved, and published endpoint tools cannot be listed or called.
-- There is **no HTTP MCP transport** and **no mcpx or home wiring** for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server; its remote MCP entry is Atlas Search (with a gate token from `services.mcpx.environmentFile`). Neither `home/` nor `nixos/` contains an ID MCP entry.
+- There is **no HTTP MCP transport** and **no mcpx or home wiring** for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server at all; its remote MCP entry is Atlas Search, with a gate token from `services.mcpx.environmentFile`. Neither `home/` nor `nixos/` contains an ID MCP entry.
 - There is **no gate-token environment variable for the ID MCP bridge**. The bridge reads no environment variables. The nearest authentication environment names are the world and web ones in [Configuration and environment](configuration.md) — `ID_WORLD_CAPABILITY`, `ID_WORLD_ADMIN_TOKEN`, `ID_WEB_TOKEN` — and the bridge itself never reads any of them.
 
 ## General gateway command
@@ -91,17 +91,17 @@ Two further rules are enforced in the same layer:
 
 The ceiling and quota come from a `RoleGrant`, set by the owner at grant time and never widened by the session:
 
-| Field            | Meaning                                                       |
-| ---------------- | ------------------------------------------------------------- |
-| `agent_key`      | `[u8; 32]`, the agent's key.                                  |
-| `agent_label`    | The agent's label.                                            |
-| `owner`          | The granting owner.                                           |
-| `world`          | The world the grant covers.                                   |
-| `capability_ref` | The delegation/grant record ID, stamped on every audit event. |
-| `ceiling`        | A `CapabilityCeiling`.                                        |
-| `role`           | Role name the grant was made under (keys the per-role quota ledger). |
-| `quota_class`    | A `QuotaClass` (the role's `Quota` budget and replenishment cadence). |
-| `rate_limits`    | A list of `RateLimit{tool, max_calls, window_secs}`.          |
+| Field            | Meaning                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `agent_key`      | `[u8; 32]`, the agent's key.                                                           |
+| `agent_label`    | The agent's label.                                                                     |
+| `owner`          | The granting owner.                                                                    |
+| `world`          | The world the grant covers.                                                            |
+| `capability_ref` | The delegation/grant record ID, stamped on every audit event.                          |
+| `ceiling`        | A `CapabilityCeiling`.                                                                 |
+| `role`           | The role name (`String`) the grant was made under; keys the per-role quota ledger.     |
+| `quota_class`    | A `QuotaClass` defining the role's `Quota` budget and replenishment cadence (`#8301`). |
+| `rate_limits`    | A list of `RateLimit{tool, max_calls, window_secs}`.                                   |
 
 `CapabilityCeiling` has four sets — `tools`, `worlds`, `object_classes`, `program_allowlist` — all `BTreeSet<String>`. Anything unnamed in the relevant set is outside the ceiling.
 
@@ -135,15 +135,15 @@ as a `ParkEvent{kind: "agent_parked", reason: "quota_exhausted", …}`. Parking 
 
 `AuditOutcome` records what happened to each action:
 
-| Outcome                                          | Meaning                                                                                                               |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `Executed`                                       | The action ran.                                                                                                       |
-| `RefusedCeiling{detail}`                         | Outside the capability ceiling; `detail` explains what was outside.                                                   |
-| `RefusedQuota{axis}`                             | A quota axis could not pay; `axis` names which one.                                                                   |
-| `RefusedParked`                                  | The agent is already parked.                                                                                          |
-| `RefusedStaleInput{token, current}`              | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                             |
-| `RefusedRateLimit{tool, limit, window_secs}`     | The tool's sliding-window limit (`limit` calls per `window_secs`) was hit.                                            |
-| `RefusedBridge{detail}`                          | The underlying bridge returned an error (for example `NotJoined`, `AlreadyJoined` or `UnknownTool`), debug-formatted in `detail`. |
+| Outcome                                      | Meaning                                                                                                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Executed`                                   | The action ran.                                                                                                                               |
+| `RefusedCeiling{detail}`                     | Outside the capability ceiling; `detail` names what fell outside.                                                                             |
+| `RefusedQuota{axis}`                         | A quota axis could not pay; `axis` names which one.                                                                                           |
+| `RefusedParked`                              | The agent is already parked.                                                                                                                  |
+| `RefusedStaleInput{token, current}`          | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                                                     |
+| `RefusedRateLimit{tool, limit, window_secs}` | The tool's sliding-window limit was hit (`limit` is the admitted-calls cap for the window).                                                   |
+| `RefusedBridge{detail}`                      | The policy layer admitted the action and the bridge returned an error (`NotJoined`, `AlreadyJoined`, `UnknownTool`, etc.); the charge stands. |
 
 The agent is the audit subject, never its editor: the audit log and the spend figures are exposed to the agent read-only.
 

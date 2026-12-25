@@ -3,21 +3,23 @@
 }
 :root {
   color-scheme: dark;
-  --bg: #0e1330;
-  --panel: #1a2146;
-  --line: #384369;
-  --ink: #f4f5ff;
-  --mute: #c2cbea;
-  --mint: #9df2d3;
-  --sun: #ffca88;
-  font:
-    16px / 1.5 system-ui,
-    sans-serif;
+  --bg: var(--id-bg, #0e1330);
+  --panel: var(--id-panel, #1a2146);
+  --line: var(--id-border, #384369);
+  --ink: var(--id-text, #f4f5ff);
+  --mute: var(--id-muted, #c2cbea);
+  --mint: var(--id-accent, #9df2d3);
+  --sun: var(--id-warm, #ffca88);
+  font: 16px / 1.5 var(--id-font, system-ui, sans-serif);
   color: var(--ink);
   background: var(--bg);
 }
 body {
   margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
   background: radial-gradient(ellipse 70% 45% at 35% 0%, #252c59, transparent);
 }
 header {
@@ -261,6 +263,7 @@ p:empty {
 #status {
   color: var(--mint);
   margin: 13px 0;
+  min-height: 1.4em;
 }
 .contract {
   border-color: #586293;
@@ -351,6 +354,9 @@ footer {
 }
 #community {
   margin-top: 18px;
+}
+#dock #community {
+  min-height: 8rem;
 }
 .jumps {
   display: flex;

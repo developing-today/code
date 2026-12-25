@@ -1,4 +1,8 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocList
+import lib.RocText
+import rng.Rng
 
 ## Hex Minesweeper: clear a hexagonal board of side `radius + 1` without
 ## revealing a mine. Every cell has up to six neighbours, and a revealed
@@ -73,7 +77,7 @@ init = |seed| board(seed, List.get(radii, seed % List.len(radii)) ?? 3)
 board : U64, U64 -> Model
 board = |seed, radius| {
     span = 2 * radius + 1
-    cells = List.fold(range(0, span), [], |acc, b| List.concat(acc, List.map(List.keep_if(range(0, span), |a| in_board(radius, a, b)), |a| { a, b })))
+    cells = List.fold(RocList.range(0, span), [], |acc, b| List.concat(acc, List.map(List.keep_if(RocList.range(0, span), |a| in_board(radius, a, b)), |a| { a, b })))
     n = List.len(cells)
     adj = List.map(cells, |cell| neighbour_indices(cells, radius, cell))
     {
@@ -101,7 +105,7 @@ index_of = |cells, radius, a, b| {
     if !(in_board(radius, a, b)) {
         List.len(cells)
     } else {
-        before = List.fold(range(0, b), 0, |sum, row| sum + row_len(radius, row))
+        before = List.fold(RocList.range(0, b), 0, |sum, row| sum + row_len(radius, row))
         before + a - row_start(radius, b)
     }
 }
@@ -133,27 +137,19 @@ neighbour_indices = |cells, radius, cell| {
 
 ## ---- seeded mines ----------------------------------------------------------------
 
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             x = List.get(acc.items, i) ?? 0
             y = List.get(acc.items, j) ?? 0
-            { items: set_at(set_at(acc.items, i, y), j, x), state: s }
+            { items: RocList.replace_at(RocList.replace_at(acc.items, i, y), j, x), state: s }
         }
     }).items
 }
@@ -164,10 +160,10 @@ place_mines : Model, U64 -> Model
 place_mines = |model, first| {
     n = List.len(model.cells)
     keep_clear = List.append(List.get(model.adj, first) ?? [], first)
-    allowed = List.keep_if(range(0, n), |i| !(List.contains(keep_clear, i)))
-    order = shuffle(allowed, rng_next(U64.bitwise_xor(U64.bitwise_xor(model.seed, 11400714819323198485), first + 1)))
+    allowed = List.keep_if(RocList.range(0, n), |i| !(List.contains(keep_clear, i)))
+    order = shuffle(allowed, Rng.step(U64.bitwise_xor(U64.bitwise_xor(model.seed, 11400714819323198485), first + 1)))
     chosen = List.take_first(order, mine_count(model.radius))
-    mines = List.map(range(0, n), |i| List.contains(chosen, i))
+    mines = List.map(RocList.range(0, n), |i| List.contains(chosen, i))
     counts = List.map(model.adj, |near| List.len(List.keep_if(near, |j| List.get(mines, j) ?? Bool.False)))
     { ..model, mines, counts }
 }
@@ -187,7 +183,7 @@ open_cells = |model, starts| {
         { ..model, revealed: seeded, hit, status: "lost" }
     } else {
         n = List.len(model.cells)
-        revealed = List.fold(range(0, n), seeded, |shown, _step| {
+        revealed = List.fold(RocList.range(0, n), seeded, |shown, _step| {
             List.map_with_index(shown, |was, i| {
                 was
                 or (
@@ -197,7 +193,7 @@ open_cells = |model, starts| {
                 )
             })
         })
-        safe_left = List.len(List.keep_if(range(0, n), |i| !(is_mine(model, i)) and !(List.get(revealed, i) ?? Bool.False)))
+        safe_left = List.len(List.keep_if(RocList.range(0, n), |i| !(is_mine(model, i)) and !(List.get(revealed, i) ?? Bool.False)))
         { ..model, revealed, status: if safe_left == 0 { "won" } else { "playing" } }
     }
 }
@@ -207,7 +203,7 @@ open_cells = |model, starts| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { board(model.seed, model.radius) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -217,7 +213,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -308,10 +304,11 @@ next_state = |model, move| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        spot = "${(number_field(event, "y") + 1).to_str()} ${(number_field(event, "x") + 1).to_str()}"
-        i = cell_at(model, (number_field(event, "y") + 1).to_str(), (number_field(event, "x") + 1).to_str())
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        spot = "${(tap.y + 1).to_str()} ${(tap.x + 1).to_str()}"
+        i = cell_at(model, (tap.y + 1).to_str(), (tap.x + 1).to_str())
         if !valid or i >= List.len(model.cells) {
             model
         } else if button == "secondary" {
@@ -349,9 +346,9 @@ cell_char = |model, i| {
 row_chars : Model -> List(List(Str))
 row_chars = |model| {
     span = 2 * model.radius + 1
-    List.map(range(0, span), |b| {
-        start = List.fold(range(0, b), 0, |sum, row| sum + row_len(model.radius, row))
-        List.map(range(start, start + row_len(model.radius, b)), |i| cell_char(model, i))
+    List.map(RocList.range(0, span), |b| {
+        start = List.fold(RocList.range(0, b), 0, |sum, row| sum + row_len(model.radius, row))
+        List.map(RocList.range(start, start + row_len(model.radius, b)), |i| cell_char(model, i))
     })
 }
 
@@ -375,7 +372,7 @@ view : Model -> Str
 view = |model| {
     lines = List.map_with_index(row_chars(model), |chars, b| {
         indent = Str.join_with(List.repeat(" ", distance(b, model.radius)), "")
-        "${pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
+        "${RocText.pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
     })
     title = "HEX MINESWEEPER radius=${model.radius.to_str()} seed=${model.seed.to_str()}"
     help = "reveal|flag|chord <row> <place>, reset, new <seed> [3|4|5]"
@@ -391,13 +388,13 @@ wants = |_model| "{}"
 ## The public projection: the board as the player sees it. Mines appear
 ## only once the game has ended.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("hex-minesweeper") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "radius", value: RocJson.Number(model.radius.to_str()) },
         { key: "mines", value: RocJson.Number(mine_count(model.radius).to_str()) },
-        { key: "board", value: json_strings(board_rows(model)) },
+        { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "revealed", value: RocJson.Number(List.len(List.keep_if(model.revealed, |r| r)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "status", value: RocJson.String(model.status) },
@@ -412,6 +409,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -420,32 +418,33 @@ records = |model| encode(
 ## follow from the first reveal in the history. The board and status are
 ## kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "radius", value: RocJson.Number(model.radius.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "board", value: json_strings(board_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "status", value: RocJson.String(model.status) },
     ]),
+    "{}",
 )
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        radius = number_field(doc, "radius")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and List.contains(radii, radius)
+        radius = RocJson.get_number_u64_or(doc, "radius", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and List.contains(radii, radius)
         if !well_formed {
             init(0)
         } else {
-            base = board(number_field(doc, "seed"), radius)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = board(RocJson.get_number_u64_or(doc, "seed", 0), radius)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "board") == board_rows(m) and string_field(doc, "status") == m.status
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "board", []) == board_rows(m) and RocJson.get_string_or(doc, "status", "") == m.status
             if consistent { m } else { init(0) }
         }
     }
@@ -454,47 +453,11 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -510,16 +473,13 @@ play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 ## Reveal every safe cell still hidden, in reading order, using the mines.
 clearing_moves : Model -> List(Str)
 clearing_moves = |model| {
-    safe = List.keep_if(range(0, List.len(model.cells)), |i| !(is_mine(model, i)) and !(List.get(model.revealed, i) ?? Bool.False))
+    safe = List.keep_if(RocList.range(0, List.len(model.cells)), |i| !(is_mine(model, i)) and !(List.get(model.revealed, i) ?? Bool.False))
     List.map(safe, |i| "reveal ${spot(model, i)}")
 }
 
 ## The centre cell of the board.
 centre : Model -> U64
 centre = |model| index_of(model.cells, model.radius, model.radius, model.radius)
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 first_where : List(U64), U64, (U64 -> Bool) -> U64
 first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, value: fallback }, |acc, k| if !acc.found and pass(k) { { found: Bool.True, value: k } } else { acc }).value
@@ -529,7 +489,7 @@ first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, valu
 expect List.len(init(0).cells) == 37 and List.len(init(1).cells) == 61 and List.len(init(2).cells) == 91
 expect List.all(radii, |r| {
     g = board(1, r)
-    symmetric = List.all(range(0, List.len(g.cells)), |i| List.all(List.get(g.adj, i) ?? [], |j| List.contains(List.get(g.adj, j) ?? [], i)))
+    symmetric = List.all(RocList.range(0, List.len(g.cells)), |i| List.all(List.get(g.adj, i) ?? [], |j| List.contains(List.get(g.adj, j) ?? [], i)))
     corners = List.len(List.keep_if(g.adj, |near| List.len(near) == 3))
     symmetric and List.len(List.get(g.adj, centre(g)) ?? []) == 6 and corners == 6 and spot(g, 0) == "1 1" and spot(g, centre(g)) == "${(r + 1).to_str()} ${(r + 1).to_str()}"
 })
@@ -538,7 +498,7 @@ expect List.all(radii, |r| {
 ## the seed and the first cell, and there are the right number of them.
 expect {
     g = board(5, 3)
-    List.all(range(0, 37), |i| {
+    List.all(RocList.range(0, 37), |i| {
         after = update(g, 0, "reveal ${spot(g, i)}")
         after.status != "lost" and List.len(List.keep_if(after.mines, |m| m)) == 6 and List.len(List.keep_if(after.revealed, |r| r)) > List.len(List.get(g.adj, i) ?? [])
     })
@@ -551,9 +511,9 @@ expect {
 ## Illegal moves leave the state unchanged.
 expect {
     g = update(board(3, 3), 0, "reveal 4 4")
-    shown = first_where(range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
+    shown = first_where(RocList.range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
     List.all(
-        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", click("middle", 0, 0), click("primary", 4, 0), "{\"type\":\"pointer\"}"],
+        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", Pointer.click("middle", 0, 0), Pointer.click("primary", 4, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
     )
 }
@@ -562,11 +522,11 @@ expect update(board(3, 3), 0, "reset") == board(3, 3)
 ## Flags block reveals and toggle off; a pointer secondary click flags.
 expect {
     g = update(board(3, 3), 0, "reveal 4 4")
-    hidden = first_where(range(0, 37), 0, |i| !(List.get(g.revealed, i) ?? Bool.False))
+    hidden = first_where(RocList.range(0, 37), 0, |i| !(List.get(g.revealed, i) ?? Bool.False))
     a = update(g, 0, "flag ${spot(g, hidden)}")
     b = update(a, 0, "flag ${spot(g, hidden)}")
     cell = List.get(g.cells, hidden) ?? { a: 0, b: 0 }
-    c = update(g, 0, click("secondary", cell.a - row_start(3, cell.b), cell.b))
+    c = update(g, 0, Pointer.click("secondary", cell.a - row_start(3, cell.b), cell.b))
     (List.get(a.flagged, hidden) ?? Bool.False) and update(a, 0, "reveal ${spot(g, hidden)}") == a and !(List.get(b.flagged, hidden) ?? Bool.True) and c.flagged == a.flagged
 }
 
@@ -574,7 +534,7 @@ expect {
 ## neighbours; with too few flags it is illegal.
 expect {
     g = update(board(11, 4), 0, "reveal 5 5")
-    target = first_where(range(0, 61), 61, |i| {
+    target = first_where(RocList.range(0, 61), 61, |i| {
         near = List.get(g.adj, i) ?? []
         (List.get(g.revealed, i) ?? Bool.False) and (List.get(g.counts, i) ?? 0) > 0 and List.any(near, |j| !(is_mine(g, j)) and !(List.get(g.revealed, j) ?? Bool.False))
     })
@@ -587,7 +547,7 @@ expect {
 ## Revealing a mine loses and shows the mines; nothing moves after.
 expect {
     g = update(board(2, 3), 0, "reveal 4 4")
-    mine = first_where(range(0, 37), 0, |i| is_mine(g, i))
+    mine = first_where(RocList.range(0, 37), 0, |i| is_mine(g, i))
     lost = update(g, 0, "reveal ${spot(g, mine)}")
     lost.status == "lost" and Str.contains(view(lost), "BOOM") and Str.contains(records(lost), "X") and Str.contains(records(lost), "*") and update(lost, 0, "reveal 1 1") == lost and Str.contains(records(lost), "\"outcome\":\"lost\"")
 }
@@ -605,7 +565,7 @@ expect List.all(radii, |r| {
 expect {
     g0 = board(13, 4)
     g = update(g0, 0, "reveal 5 5")
-    flag_spot = spot(g, first_where(range(0, 61), 0, |i| !(List.get(g.revealed, i) ?? Bool.False)))
+    flag_spot = spot(g, first_where(RocList.range(0, 61), 0, |i| !(List.get(g.revealed, i) ?? Bool.False)))
     moves = List.concat(["reveal 5 5", "flag ${flag_spot}", "flag ${flag_spot}"], clearing_moves(g))
     steps = List.fold(moves, [g0], |acc, move| List.append(acc, update(List.last(acc) ?? g0, 0, move)))
     List.all(steps, |s| restore(snapshot(s)) == s) and (List.last(steps) ?? g0).status == "won"

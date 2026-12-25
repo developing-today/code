@@ -8,12 +8,12 @@ A Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RP
 
 ## Multi-Host BBS Fit
 
-Pure, zero-I/O, escape-free line-mode design supporting:
+Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door"`, `route = "/dragon-inn-door"`, `mode = "adapter"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`; `wants` returns `{"v":1,"subscribe":[],"requests":[]}`) supporting:
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
 - `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
-- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`).
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted by `view`, `layout`, or `stdio_view`.
 
@@ -38,29 +38,30 @@ Pure, zero-I/O, escape-free line-mode design supporting:
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `go <inn\|forest\|armory\|bank\|healer\|master\|dragon>` | Travel between town locations (outside combat) |
-| `forest` / `fight` / `f` | Start a seeded forest encounter (costs 1 daily fight) |
-| `attack` / `a` | Strike in forest combat, master duel, or Red Dragon fight |
-| `heal` / `h` | Drink a Red Tonic (or full heal for 15g at Apothecary) |
-| `flee` | Escape combat or forfeit the active duel back to the Inn |
-| `buy <item>` | Buy `dagger`, `short_sword`, `long_sword`, `dragon_bane`, `leather`, `chain`, `plate`, or `tonic` |
-| `equip <item>` | Equip a weapon or armor piece from the bag |
-| `inv` | Toggle inventory & equipped stats view |
-| `bank deposit <amt>` / `bank withdraw <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`) |
-| `rest` | Rest at the Red Dragon Inn (10g full restore, or free hearth nap if broke) |
-| `talk` | Speak with the local NPC; accepts available quests & turns in completed quests |
-| `quests` | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`) |
-| `forage` / `brew` / `repair` / `story` | Daily `id-dragon-inn` tavern turns (3/day) |
-| `order <provisions\|preserves\|crates>` | Dispatch cellar commissions once `renown >= 4` |
-| `challenge` | Duel Master Turgon to advance to the next level |
-| `dragon` | Face Vermithrax the Red (3 phases, enrage tick 18, Flame Breath telegraphs) |
-| `nextday` | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns |
-| `graph` | Toggle `id.dragon-inn-door/v1:...` graph triples view |
-| `legend` / `help` | Toggle town legend or command help |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `reset` | Reset adventure for the current seed |
+| Command                                                     | Effect                                                                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `go <inn\|forest\|armory\|bank\|healer\|master\|dragon>`    | Travel between town locations (outside combat; aliases `tavern`, `woods`, `shop`, `yard`, `lair`) |
+| `forest` / `fight` / `f`                                    | Start a seeded forest encounter (costs 1 daily fight)                                             |
+| `attack` / `a`                                              | Strike in forest combat, master duel, or Red Dragon fight                                         |
+| `heal` / `h`                                                | Drink a Red Tonic (or full heal for 15g at Apothecary)                                            |
+| `flee` / `run`                                              | Escape combat or forfeit the active duel back to the Inn                                          |
+| `buy <item>`                                                | Buy `dagger`, `short_sword`, `long_sword`, `dragon_bane`, `leather`, `chain`, `plate`, or `tonic` |
+| `equip <item>`                                              | Equip a weapon or armor piece from the bag                                                        |
+| `inv` / `inventory` / `bag`                                 | Toggle inventory & equipped stats view                                                            |
+| `bank deposit\|dep\|d <amt>` / `bank withdraw\|wd\|w <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`)                                           |
+| `rest`                                                      | Rest at the Red Dragon Inn (10g full restore, or free hearth nap if broke)                        |
+| `talk`                                                      | Speak with the local NPC; accepts available quests & turns in completed quests                    |
+| `quests` / `journal`                                        | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`)                       |
+| `forage` / `brew` / `repair` / `story`                      | Daily `id-dragon-inn` tavern turns (3/day)                                                        |
+| `order <provisions\|preserves\|crates>`                     | Dispatch cellar commissions once `renown >= 4`                                                    |
+| `challenge`                                                 | Duel Master Turgon to advance to the next level                                                   |
+| `dragon`                                                    | Face Vermithrax the Red (3 phases, enrage tick 18, Flame Breath telegraphs)                       |
+| `nextday` / `next day`                                      | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns                           |
+| `graph`                                                     | Toggle `id.dragon-inn-door/v1:...` graph triples view                                             |
+| `legend` / `map` / `help` / `?`                             | Toggle town legend or command help                                                                |
+| `records`                                                   | Toggle raw JSON export (`stdio_program` and `view`)                                               |
+| `tick`                                                      | No-op (leaves game state unchanged)                                                               |
+| `reset`                                                     | Reset adventure for the current seed                                                              |
 
 ## Progression
 
@@ -69,7 +70,7 @@ Pure, zero-I/O, escape-free line-mode design supporting:
 3. Spend up to 10 daily `forest` fights earning XP and gold, bank spare gold at `bank`, upgrade gear at `armory`, and recover at `inn` or `healer`.
 4. Completing `q_forest` (2 goblin kills) unlocks **Mossbridge Troll Bounty** (`q_troll`) at Hilda's Armory.
 5. When `xp >= level * 40`, run `challenge` to duel **Master Turgon** and level up (`+15 max HP`, `+4 ATK`, `+2 DEF`, `+50g`, `+10 prestige`).
-6. Enter the lair (`dragon`) to fight **Vermithrax the Red** (`140 HP`, 3 phases: *Awakened Wyrm* -> *Crimson Fury* -> *Inferno Ascendant*). Slaying the dragon records `dragon_slain`, sets `app_result.outcome = "won"`, and awards `+200 XP`, `+500g`, `+100 prestige`, and loot drops (`dragon_scale`, `ember_gem`).
+6. Enter the lair (`dragon`) to fight **Vermithrax the Red** (`140 HP`, 3 phases: _Awakened Wyrm_ -> _Crimson Fury_ -> _Inferno Ascendant_). Slaying the dragon records `dragon_slain`, sets `app_result.outcome = "won"`, and awards `+200 XP`, `+500g`, `+100 prestige`, and loot drops (`dragon_scale`, `ember_gem`).
 
 ## Export & Save Schemas
 
@@ -86,17 +87,19 @@ Emits a single valid JSON object including:
 
 ### Canonical Snapshot / Restore
 
-`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`.
-`restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`. Seeds are normalized modulo `1000000`, the command log is capped at `2000` entries (`max_command_log = 2000`; commands are refused at the cap rather than silently dropped), and the event log retains the latest `24` entries (`max_event_log = 24`).
+`restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count` (`<= 2000`), replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Verification
 
+From the repository root (`game/Game.roc` defines 33 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/dragon-inn-door/game/main.roc
-roc check pkgs/id/apps/dragon-inn-door/program/main.roc
-roc check pkgs/id/apps/dragon-inn-door/web/main.roc
-roc check pkgs/id/apps/dragon-inn-door/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/dragon-inn-door/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 ```
 
@@ -104,11 +107,11 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 
 Verified deterministically by `expect` test #33 in `game/Game.roc` (plus `roc check` on all three platforms and `roc_app_census.py --check --app dragon-inn-door`):
 
-| Step | Command | Resulting State |
-| --- | --- | --- |
-| 0 | `init(0)` | Day 1, Inn, HP `40/40`, LVL 1, XP `0/40`, Gold `120g`, Bank `0g`, Fights `10/10`, `conserved=true` |
-| 1 | `talk` | Accepts `q_forest` and `q_dragon` (`q_troll` remains `Locked`) |
-| 2 | `forest` | Fights `9/10`; spawns **Forest Goblin** (`HP 18/18, ATK 7, DEF 1`) |
-| 3 | `a`, `a` | Deals `7` twice (Goblin `4/18`), takes `4` twice (Hero `32/40`) |
-| 4 | `a` | Slays Forest Goblin: `kills=1`, XP `22/40`, Gold `145g`, `conserved=true` |
-| 5 | `bank deposit 40` | Purse `105g`, Vault `40g`, `conserved=true` (`records` emits `"gold":105,"bank":40,"conserved":true,"fights_left":9,"kills":1,"dragon_slain":0`) |
+| Step | Command           | Resulting State                                                                                                                                  |
+| ---- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | `init(0)`         | Day 1, Inn, HP `40/40`, LVL 1, XP `0/40`, Gold `120g`, Bank `0g`, Fights `10/10`, `conserved=true`                                               |
+| 1    | `talk`            | Accepts `q_forest` and `q_dragon` (`q_troll` remains `Locked`)                                                                                   |
+| 2    | `forest`          | Fights `9/10`; spawns **Forest Goblin** (`HP 18/18, ATK 7, DEF 1`)                                                                               |
+| 3    | `a`, `a`          | Deals `7` twice (Goblin `4/18`), takes `4` twice (Hero `32/40`)                                                                                  |
+| 4    | `a`               | Slays Forest Goblin: `kills=1`, XP `22/40`, Gold `145g`, `conserved=true`                                                                        |
+| 5    | `bank deposit 40` | Purse `105g`, Vault `40g`, `conserved=true` (`records` emits `"gold":105,"bank":40,"conserved":true,"fights_left":9,"kills":1,"dragon_slain":0`) |

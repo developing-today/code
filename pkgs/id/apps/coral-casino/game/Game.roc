@@ -1,5 +1,9 @@
 # Six hands of open-table Twenty-One, 24 fictional chips each.
 # A fresh 52-card deck per round and one common S17 dealer.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -25,45 +29,22 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 char_at : Str, U64 -> Str
 char_at = |s, i| match List.get(Str.to_utf8(s), i) {
-    Ok(b) => as_text([b])
+    Ok(b) => RocText.text_of([b])
     Err(_) => ""
 }
 
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
 }
 
 Deck : { cards : List(U64), rng : U64 }
@@ -71,9 +52,9 @@ shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
     order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
     List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = sample(prev.rng, i + 1)
+        pick = Rng.park_miller_sample(prev.rng, i + 1)
         j = pick.index
-        swapped = put(put(prev.cards, i, at(prev.cards, j)), j, at(prev.cards, i))
+        swapped = put(put(prev.cards, i, (List.get(prev.cards, j) ?? 0)), j, (List.get(prev.cards, i) ?? 0))
         { cards: swapped, rng: pick.rng }
     })
 }
@@ -124,9 +105,9 @@ payout = |cards, dealer, chips, stake| {
 settle : Model -> Model
 settle = |m| {
     dealer = List.fold(m.deck, m.dealer, |cards, c| if total(cards) < 17 { List.append(cards, c) } else { cards })
-    scores = List.map(seats, |p| payout(hand(m, p), dealer, at(m.scores, p - 1), at(m.stakes, p - 1)))
+    scores = List.map(seats, |p| payout(hand(m, p), dealer, (List.get(m.scores, p - 1) ?? 0), (List.get(m.stakes, p - 1) ?? 0)))
     changes = List.map_with_index(scores, |n, i| {
-        before = at(m.scores, i)
+        before = (List.get(m.scores, i) ?? 0)
         if n > before { "+${(n - before).to_str()}" }
         else if n < before { "-${(before - n).to_str()}" }
         else { "push" }
@@ -143,14 +124,14 @@ advance : Model, U64 -> Model
 advance = |m, after| {
     waiting = List.keep_if(seats, |p| p > after and !natural(hand(m, p)))
     if natural(m.dealer) or List.is_empty(waiting) { settle(m) }
-    else { { ..m, seat: at(waiting, 0) } }
+    else { { ..m, seat: (List.get(waiting, 0) ?? 0) } }
 }
 
 deal : Model -> Model
 deal = |m| {
     deck = shuffle(List.map_with_index(List.repeat("", 52), |_v, i| i), m.rng)
-    hands = List.map(seats, |p| [at(deck.cards, p - 1), at(deck.cards, p + 4)])
-    dealer = [at(deck.cards, 4), at(deck.cards, 9)]
+    hands = List.map(seats, |p| [(List.get(deck.cards, p - 1) ?? 0), (List.get(deck.cards, p + 4) ?? 0)])
+    dealer = [(List.get(deck.cards, 4) ?? 0), (List.get(deck.cards, 9) ?? 0)]
     advance({
         ..m, hands: hands, dealer: dealer, stakes: [2, 2, 2, 2], rng: deck.rng,
         live: Bool.True, deck: List.drop_first(deck.cards, 10), notice: "Stake 2   Dealer stands on 17",
@@ -178,7 +159,7 @@ act = |m, key| {
     if !m.live { if key == "x" { deal(m) } else { m } }
     else if key == "z" { advance(m, m.seat) }
     else if key == "x" or (key == "d" and List.len(cards) == 2) {
-        drawn = List.append(cards, at(m.deck, 0))
+        drawn = List.append(cards, (List.get(m.deck, 0) ?? 0))
         hands = match List.set(m.hands, m.seat - 1, drawn) {
             Ok(updated) => updated
             Err(_) => m.hands
@@ -199,7 +180,7 @@ update = |m, _pid, key|
     else {
         move =
             if key == "b" or key == "c" {
-                if m.live { policy(hand(m, m.seat), at(m.dealer, 0), m.difficulty) } else { "x" }
+                if m.live { policy(hand(m, m.seat), (List.get(m.dealer, 0) ?? 0), m.difficulty) } else { "x" }
             }
             else { key }
         next = act(m, move)
@@ -211,7 +192,7 @@ view = |m| {
     round = if m.live { m.rounds + 1 } else { m.rounds }
     header = "CORAL CASINO  ${round.to_str()}/6  Play chips"
     dealer =
-        if m.live { "${face(at(m.dealer, 0))} ??" }
+        if m.live { "${face((List.get(m.dealer, 0) ?? 0))} ??" }
         else if m.rounds == 0 { "?? ??" }
         else { "${labels(m.dealer)}  / ${total(m.dealer).to_str()}" }
     rows = List.map(seats, |p| {
@@ -221,7 +202,7 @@ view = |m| {
             if List.is_empty(cards) { "?? ??" }
             else if natural(cards) { "${labels(cards)}  / BJ" }
             else {
-                doubled = if at(m.stakes, p - 1) == 4 { " x2" } else { "" }
+                doubled = if (List.get(m.stakes, p - 1) ?? 0) == 4 { " x2" } else { "" }
                 "${labels(cards)}  / ${total(cards).to_str()}${doubled}"
             }
         "P${p.to_str()}${pointer}  ${status}"
@@ -244,8 +225,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -254,7 +235,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -279,12 +260,12 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Coral Casino ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"coral-casino\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.
@@ -308,7 +289,7 @@ restore = |s| {
         } else {
             start = init(seed - 10000000000)
             ready = { ..start, humans: humans, difficulty: difficulty }
-            candidate = play(ready, as_text(List.drop_first(bytes, 15)))
+            candidate = play(ready, RocText.text_of(List.drop_first(bytes, 15)))
             if snapshot(candidate) == s { candidate } else { init(0) }
         }
     }

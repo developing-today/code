@@ -112,10 +112,10 @@ bounded_history = |history|
 pointer_action : Str -> Str
 pointer_action = |event| match RocJson.decode(event) {
     Ok(doc) => {
-        released = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        clicked = released and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-        x = u64_field(doc, "x")
-        y = u64_field(doc, "y")
+        released = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        clicked = released and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+        x = RocJson.get_number_u64_or(doc, "x", 255)
+        y = RocJson.get_number_u64_or(doc, "y", 255)
         if clicked and x < 24 and y == 0 {
             "switch"
         } else if clicked and x < 24 and y == 1 {
@@ -130,28 +130,6 @@ pointer_action = |event| match RocJson.decode(event) {
 field = |value, key| match RocJson.get(value, key) {
     Ok(found) => found
     Err(_) => RocJson.Null
-}
-
-string_field : RocJson, Str -> Str
-string_field = |value, key| match RocJson.as_string(field(value, key)) {
-    Ok(text) => text
-    Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key| match RocJson.as_bool(field(value, key)) {
-    Ok(flag) => flag
-    Err(_) => Bool.False
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |value, key| match RocJson.as_number(field(value, key)) {
-    Ok(text) =>
-        match U64.from_str(text) {
-            Ok(number) => number
-            Err(_) => 255
-        }
-    Err(_) => 255
 }
 
 view : Model -> Str

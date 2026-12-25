@@ -42,3 +42,8 @@ When a protected resource request fails authentication or authorization, RFC 675
 
 - [RFC 6750: The OAuth 2.0 Authorization Framework: Bearer Token Usage -- RFC Editor](https://www.rfc-editor.org/rfc/rfc6750.html)
 - [RFC 9700: Best Current Practice for OAuth 2.0 Security -- RFC Editor](https://www.rfc-editor.org/info/rfc9700/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Access token leakage into access logs and `Referer` headers | Passing bearer tokens in `?access_token=...` query parameters | Accept bearer tokens strictly via the `Authorization: Bearer` header and reject query-string tokens per RFC 9700 |
+| Clients stuck in infinite token-refresh loops | Returning `401 invalid_token` when the token is valid but lacks the required scope | Return `403 Forbidden` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."` for authorization failures |
+| Token replay over plaintext internal hops | Terminating TLS at an edge proxy and forwarding bearer tokens over untrusted plaintext links without mTLS/sender constraints | Enforce end-to-end TLS and consider sender-constrained tokens (DPoP or mTLS) for high-privilege APIs |

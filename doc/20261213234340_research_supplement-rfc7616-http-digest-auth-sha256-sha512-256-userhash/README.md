@@ -38,3 +38,8 @@ This supplement synthesizes HTTP Digest Access Authentication algorithm upgrades
 
 - [RFC 7616: HTTP Digest Access Authentication -- RFC Editor](https://www.rfc-editor.org/info/rfc7616/)
 - [RFC 8489: STUN (Section 14.4 `USERHASH` & HTTP Digest Normalization Notes) -- RFC Editor](https://www.rfc-editor.org/info/rfc8489/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Weak MD5 downgrade or cleartext username leakage | Advertising `MD5` or omitting `userhash=true` in `WWW-Authenticate` challenges | Advertise `SHA-256` / `SHA-512-256` with `userhash=true` and run HTTP Digest strictly over TLS |
+| Offline password-hash cracking if server DB is compromised | Digest requires unsalted/fast-hash `A1` values instead of Argon2id/scrypt | Prefer modern token/mTLS/OAuth2 auth over TLS for new services; restrict Digest to legacy interoperability |
+| Cross-client auth failures on non-ASCII usernames | Divergent Unicode normalization across clients lacking PRECIS OpaqueString/NFC rules | Enforce `charset=UTF-8` and normalize usernames consistently at account provisioning |

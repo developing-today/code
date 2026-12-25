@@ -45,7 +45,11 @@ export function diffAssetManifests(
  * both go through parseShellManifest, and any invalid side yields
  * "none".
  */
-export function planAssetReload(loadedRaw: unknown, servedRaw: unknown, opts: { draftDirty: boolean }): AssetReloadAction {
+export function planAssetReload(
+  loadedRaw: unknown,
+  servedRaw: unknown,
+  opts: { draftDirty: boolean },
+): AssetReloadAction {
   const loaded = parseShellManifest(loadedRaw);
   const served = parseShellManifest(servedRaw);
   if (!loaded || !served) return { action: "none" };

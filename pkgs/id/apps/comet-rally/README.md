@@ -14,11 +14,11 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 `app.toml` declares `["time.tick", "graph", "graph.read"]`.
 
-| Command | Action |
-| --- | --- |
-| `retry` | Archive the current driver attempt into the overlay timeline and restart the same seed and difficulty |
+| Command | Action                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| `retry` | Archive the current driver attempt into the overlay timeline and restart the same seed and difficulty  |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
-| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan` |
+| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 
 `reset` continues to perform a full clean reset to `init(seed)`.
 `records` preserves all existing fields (including `app_result`) and adds:
@@ -26,3 +26,22 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 - `replay_trace`: `id.replay-overlay/v1` multi-attempt timeline containing prior driver attempts plus current `p1`, `amber`, and `blue` racer trajectories with `(tick=turn, x=lane, y=row, state)` frames and failure markers (`cause: "hull_cracked" | "outpaced" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
 
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `comet-rally` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/comet-rally-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`).
+
+Test and build each target from `pkgs/id`:
+
+```sh
+# Run the 33 inline `expect` tests in game/Game.roc
+roc test apps/comet-rally/game/main.roc
+bash apps/comet-rally/program/build.sh
+bash apps/comet-rally/web/build.sh
+bash apps/comet-rally/stdio/build.sh
+```

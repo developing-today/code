@@ -75,6 +75,35 @@ Cooldown := {}.{
         if !valid(state) { Err(Failure.BadState) }
         else { Ok({ ..state, ready: state.capacity, remaining: 0 }) }
     }
+
+    ## Spend `count` ready charges atomically; zero is a valid no-op on a valid state.
+    spend_many : State, U64 -> Try(State, Failure)
+    spend_many = |state, count| {
+        if !valid(state) { Err(Failure.BadState) }
+        else if count == 0 { Ok(state) }
+        else if count > state.ready { Err(Failure.NoCharge) }
+        else {
+            remaining = if state.ready == state.capacity { state.delay } else { state.remaining }
+            Ok({ ..state, ready: state.ready - count, remaining })
+        }
+    }
+
+    ## Total ticks remaining until all charges are recovered; zero when already full.
+    ticks_until_full : State -> Try(U64, Failure)
+    ticks_until_full = |state| {
+        if !valid(state) { Err(Failure.BadState) }
+        else if state.ready == state.capacity { Ok(0) }
+        else { Ok(state.remaining + (state.capacity - state.ready - 1) * state.delay) }
+    }
+
+    ## Recharge progress of the currently recovering charge in basis points [0, 10000].
+    ## Returns 10000 when already at full capacity.
+    charge_progress_bps : State -> Try(U64, Failure)
+    charge_progress_bps = |state| {
+        if !valid(state) { Err(Failure.BadState) }
+        else if state.ready == state.capacity { Ok(10000) }
+        else { Ok(((state.delay - state.remaining) * 10000) / state.delay) }
+    }
 }
 
 valid : Cooldown.State -> Bool
@@ -115,6 +144,33 @@ expect {
             Cooldown.can_spend(half)
                 and Cooldown.missing_charges(half) == 1
                 and Cooldown.is_full(refilled)
+        _ => Bool.False
+    }
+}
+
+expect {
+    full = Cooldown.start(3, 10) ?? crash "valid cooldown"
+    noop = Cooldown.spend_many(full, 0) ?? crash "zero spend is no-op"
+    spent2 = Cooldown.spend_many(full, 2) ?? crash "spend two charges"
+    mid = Cooldown.advance(spent2, 5) ?? crash "halfway through one charge"
+    match (
+        Cooldown.ticks_until_full(full),
+        Cooldown.ticks_until_full(spent2),
+        Cooldown.ticks_until_full(mid),
+        Cooldown.charge_progress_bps(full),
+        Cooldown.charge_progress_bps(spent2),
+        Cooldown.charge_progress_bps(mid),
+        Cooldown.spend_many(spent2, 2),
+    ) {
+        (Ok(t_full), Ok(t_spent), Ok(t_mid), Ok(p_full), Ok(p_spent), Ok(p_mid), Err(Cooldown.Failure.NoCharge)) =>
+            Cooldown.is_full(noop)
+                and spent2.ready == 1
+                and t_full == 0
+                and t_spent == 20
+                and t_mid == 15
+                and p_full == 10000
+                and p_spent == 0
+                and p_mid == 5000
         _ => Bool.False
     }
 }

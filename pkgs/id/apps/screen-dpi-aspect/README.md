@@ -6,11 +6,28 @@ Width and height are whole pixels from 1 to 16384; diagonal is 0.01 to 1000.00 i
 
 Use `example` to fill the sample, `help` for commands or `reset` to clear. Saves store the last valid measurement, and invalid input retains it. The web, terminal and world adapters use the same pure state and never read or upload anything.
 
+## Workspace commands
+
+This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history, A/B comparison, undo/redo, and safe exports:
+
+- `preset save <name>` / `preset load <name>` / `preset del <name>` / `presets`
+- `history` (newest-first) / `history clear`
+- `pin a` / `pin b` / `compare`
+- `undo` / `redo`
+- `export csv` / `export md` / `export json` / `export graph`
+
+Plain legacy snapshots (for example `screen 1920 1080 24.00 50`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
+
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`.
+Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`):
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web route**: `/screen-dpi-aspect` (WASM bundle `web/screen-dpi-aspect-web.wasm`)
+- **Surface**: `semantic` (`line_mode = true`)
+- **Capabilities**: `purity = "pure"`, `permissions = []`
+
+Build and test commands:
 
 ```sh
 roc test core/main.roc

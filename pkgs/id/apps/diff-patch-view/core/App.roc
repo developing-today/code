@@ -1,5 +1,9 @@
 import kit.Commands
 import kit.Panel
+import graph.Graph
+import lib.Line
+import lib.RocJson
+import graph.Backup
 
 App := {}.{
     State : Model
@@ -43,12 +47,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-records : Model -> Str
-records = |model| Panel.records(panel(model))
-
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 ## One hunk of a unified diff: its header ranges, what it adds and removes,
 ## and its lines as pasted, each with its leading mark.
 Hunk : {
@@ -73,13 +71,15 @@ Model : {
     pending : List(Str),
     mode : Str,
     focus : U64,
+    rev : U64,
+    pinned : Bool,
     message : Str,
     ok : Bool,
 }
 
 title = "Diff & Patch Hunk Viewer"
 app_id = "diff-patch-view"
-help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next and prev move around it. Try example."
+help = "Enter paste, then each line of a unified diff, then end. Then stats, hunk <n>, side <n>, next, prev, pin and unpin work. Try example."
 
 ## Bounds: lines per diff, bytes per pasted line, lines shown in one view.
 max_lines : U64
@@ -91,8 +91,11 @@ max_line_bytes = 400
 max_shown : U64
 max_shown = 40
 
+max_snapshot_bytes : U64
+max_snapshot_bytes = 65536
+
 init : U64 -> Model
-init = |_seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, message: help, ok: Bool.True }
+init = |_seed| { diff: [], files: [], hunks: [], pasting: Bool.False, pending: [], mode: "summary", focus: 0, rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
 
 ## One file, two hunks, five lines added and three removed, worked by hand.
 example_diff : List(Str)
@@ -140,18 +143,22 @@ update = |model, _pid, raw| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     count = List.len(words)
     if verb == "paste" and count == 1 {
         { ..model, pasting: Bool.True, pending: [], ok: Bool.True, message: "Pasting. Send each line of the diff, then end. cancel keeps the previous diff." }
     } else if verb == "clear" and count == 1 {
         init(0)
+    } else if verb == "pin" and count == 1 {
+        { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+    } else if verb == "unpin" and count == 1 {
+        { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
     } else if List.is_empty(model.hunks) {
         fail(model, "Paste a diff first: enter paste, the diff lines, then end. Or try example.")
     } else if (verb == "stats" or verb == "summary") and count == 1 {
         shown(model, "summary", 0)
     } else if (verb == "hunk" or verb == "side") and count <= 2 {
-        n = if count == 1 { if model.focus == 0 { 1 } else { model.focus } } else { number(Str.to_utf8(arg(words, 1))) }
+        n = if count == 1 { if model.focus == 0 { 1 } else { model.focus } } else { number(Str.to_utf8(Commands.arg(words, 1))) }
         if n == 0 or n > List.len(model.hunks) {
             fail(model, "Choose a hunk from 1 to ${List.len(model.hunks).to_str()}.")
         } else {
@@ -210,10 +217,43 @@ without_cr = |text| {
     if (List.last(bytes) ?? 0) == 13 { Str.from_utf8_lossy(List.drop_last(bytes, 1)) } else { text }
 }
 
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bs| match Str.from_utf8(bs) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+escaped_byte_len : U8 -> U64
+escaped_byte_len = |b|
+    if b == 34 or b == 92 or b == 10 or b == 13 or b == 9 or b == 8 or b == 12 { 2 }
+    else if b < 32 { 6 }
+    else { 1 }
+
+double_escaped_byte_len : U8 -> U64
+double_escaped_byte_len = |b|
+    if b == 34 or b == 92 { 4 }
+    else if b == 10 or b == 13 or b == 9 or b == 8 or b == 12 { 3 }
+    else if b < 32 { 7 }
+    else { 1 }
+
+lines_fit_snapshot_and_graph : List(Str) -> Bool
+lines_fit_snapshot_and_graph = |items| {
+    # Conservative fixed overhead for schema/v/app_id/rev/pinned/mode/focus JSON
+    # and for the 7 Graph.plan_with_limits operations wrapping ws_json.
+    totals = List.fold(items, { ws: 200, gp: 800, idx: 0 }, |acc, item| {
+        bs = Str.to_utf8(item)
+        sep : U64
+        sep = if acc.idx == 0 { 0 } else { 1 }
+        ws_item = List.fold(bs, 2 + sep, |s, b| s + escaped_byte_len(b))
+        gp_item = List.fold(bs, 4 + sep, |s, b| s + double_escaped_byte_len(b))
+        { ws: acc.ws + ws_item, gp: acc.gp + gp_item, idx: acc.idx + 1 }
+    })
+    totals.ws <= max_snapshot_bytes and totals.gp <= max_snapshot_bytes
+}
+
 paste_line : Model, Str -> Model
 paste_line = |model, line| {
     count = List.len(model.pending)
-    bytes = Str.to_utf8(line)
     if line == "end" {
         if List.is_empty(model.pending) {
             fail(model, "Nothing was pasted, so the previous diff is kept.")
@@ -222,14 +262,22 @@ paste_line = |model, line| {
         }
     } else if line == "cancel" {
         { ..model, pasting: Bool.False, pending: [], ok: Bool.True, message: "Paste cancelled. The previous diff is kept." }
-    } else if List.len(bytes) > max_line_bytes {
-        fail(model, "Line ${(count + 1).to_str()} is over ${max_line_bytes.to_str()} bytes. The paste was dropped and the previous diff is kept.")
-    } else if List.any(bytes, |b| b < 32 and b != 9) {
-        fail(model, "Line ${(count + 1).to_str()} has a control character, which a diff line cannot hold. The paste was dropped.")
-    } else if count >= max_lines {
-        fail(model, "A diff can have up to ${max_lines.to_str()} lines here. The paste was dropped and the previous diff is kept.")
     } else {
-        { ..model, pending: List.append(model.pending, line), ok: Bool.True, message: "Pasting: ${plural(count + 1, "line")} so far. Send end when done, or cancel." }
+        bytes = Str.to_utf8(line)
+        if List.len(bytes) > max_line_bytes {
+            fail(model, "Line ${(count + 1).to_str()} is over ${max_line_bytes.to_str()} bytes. The paste was dropped and the previous diff is kept.")
+        } else if List.any(bytes, |b| b < 32 and b != 9) {
+            fail(model, "Line ${(count + 1).to_str()} has a control character, which a diff line cannot hold. The paste was dropped.")
+        } else if count >= max_lines {
+            fail(model, "A diff can have up to ${max_lines.to_str()} lines here. The paste was dropped and the previous diff is kept.")
+        } else {
+            next_pending = List.append(model.pending, bytes_to_str(bytes))
+            if !(lines_fit_snapshot_and_graph(next_pending)) {
+                fail(model, "Line ${(count + 1).to_str()} exceeds the ${max_snapshot_bytes.to_str()}-byte snapshot limit (after JSON escaping). The paste was dropped and the previous diff is kept.")
+            } else {
+                { ..model, pending: next_pending, ok: Bool.True, message: "Pasting: ${plural(count + 1, "line")} so far. Send end when done, or cancel." }
+            }
+        }
     }
 }
 
@@ -238,7 +286,7 @@ paste_line = |model, line| {
 load : Model, List(Str) -> Model
 load = |model, diff| match parse(diff) {
     Bad(why) => fail(model, "${why} The previous diff is kept.")
-    Parsed(found) => shown({ ..model, diff: diff, files: found.files, hunks: found.hunks }, "summary", 0)
+    Parsed(found) => shown({ ..model, diff: diff, files: found.files, hunks: found.hunks, rev: model.rev + 1 }, "summary", 0)
 }
 
 # --- Parsing -------------------------------------------------------------------
@@ -345,9 +393,9 @@ scan = |s, line| {
 header : Scan, Str -> Scan
 header = |s, line| {
     words = List.keep_if(Str.split_on(line, " "), |w| w != "")
-    old = range(arg(words, 1), 45)
-    new = range(arg(words, 2), 43)
-    if arg(words, 0) != "@@" or arg(words, 3) != "@@" or !(old.ok) or !(new.ok) {
+    old = range(Commands.arg(words, 1), 45)
+    new = range(Commands.arg(words, 2), 43)
+    if Commands.arg(words, 0) != "@@" or Commands.arg(words, 3) != "@@" or !(old.ok) or !(new.ok) {
         { ..s, error: "Line ${s.line_no.to_str()} is not a hunk header of the form @@ -a,b +c,d @@." }
     } else if old.len == 0 and new.len == 0 {
         { ..s, error: "Line ${s.line_no.to_str()} starts a hunk with no lines." }
@@ -355,7 +403,7 @@ header = |s, line| {
         files = if List.is_empty(s.files) { ["(unnamed)"] } else { s.files }
         hunk = {
             file: List.len(files) - 1,
-            header: "@@ ${arg(words, 1)} ${arg(words, 2)} @@",
+            header: "@@ ${Commands.arg(words, 1)} ${Commands.arg(words, 2)} @@",
             old_start: old.start,
             old_len: old.len,
             new_start: new.start,
@@ -372,8 +420,8 @@ range : Str, U8 -> { ok : Bool, start : U64, len : U64 }
 range = |word, sign| {
     bytes = Str.to_utf8(word)
     parts = Str.split_on(Str.from_utf8_lossy(List.drop_first(bytes, 1)), ",")
-    start = number(Str.to_utf8(arg(parts, 0)))
-    len = if List.len(parts) == 1 { 1 } else { number(Str.to_utf8(arg(parts, 1))) }
+    start = number(Str.to_utf8(Commands.arg(parts, 0)))
+    len = if List.len(parts) == 1 { 1 } else { number(Str.to_utf8(Commands.arg(parts, 1))) }
     ok = (List.first(bytes) ?? 0) == sign and List.len(parts) <= 2 and start != bad and len != bad and len <= max_lines
     { ok: ok, start: start, len: len }
 }
@@ -509,22 +557,156 @@ row = |left, right| "${fit(left, cell_width)} | ${clip(right, cell_width)}"
 # --- Snapshots -----------------------------------------------------------------
 
 ## `dpv1 <mode> <focus> <lines>`: the lines joined by \n, with \ written \\.
+persistence_hint : Model -> Str
+persistence_hint = |model|
+    if model.pinned {
+        "pinned_permanent"
+    } else if model.rev > 0 or !List.is_empty(model.hunks) {
+        "auto_saved"
+    } else {
+        "ephemeral"
+    }
+
+jbool : Bool -> Str
+jbool = |b| if b { "true" } else { "false" }
+
+jobj : List(Str) -> Str
+jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
+
+workspace_snapshot_json : Model -> Str
+workspace_snapshot_json = |model| jobj([
+    "\"schema\":\"id.workspace/v1\"",
+    "\"v\":1",
+    "\"app_id\":${jq(app_id)}",
+    "\"rev\":${U64.to_str(model.rev)}",
+    "\"pinned\":${jbool(model.pinned)}",
+    "\"mode\":${jq(model.mode)}",
+    "\"focus\":${U64.to_str(model.focus)}",
+    "\"diff\":${jarr(List.map(model.diff, jq))}",
+])
+
 snapshot : Model -> Str
 snapshot = |m| {
-    if List.is_empty(m.hunks) {
+    if List.is_empty(m.hunks) and !m.pinned and m.rev == 0 {
         ""
     } else {
-        body = Str.join_with(List.map(m.diff, |l| Str.join_with(Str.split_on(l, "\\"), "\\\\")), "\\n")
-        "dpv1 ${m.mode} ${m.focus.to_str()} ${body}"
+        workspace_snapshot_json(m)
     }
 }
 
-restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
+parse_u64_str : Str -> Try(U64, [Bad])
+parse_u64_str = |s| {
+    bs = Str.to_utf8(s)
+    n = List.len(bs)
+    if n == 0 or n > 18 {
+        Err(Bad)
+    } else {
+        List.fold(bs, Ok(0), |acc, b| match acc {
+            Err(_) => Err(Bad)
+            Ok(v) =>
+                if b >= 48 and b <= 57 {
+                    Ok(v * 10 + U8.to_u64(b - 48))
+                } else {
+                    Err(Bad)
+                }
+        })
+    }
+}
+
+j_str : RocJson, Str -> Try(Str, [Bad])
+j_str = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => Ok(s)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+j_u64 : RocJson, Str -> Try(U64, [Bad])
+j_u64 = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(ns) => parse_u64_str(ns)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+j_bool : RocJson, Str -> Try(Bool, [Bad])
+j_bool = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => Ok(b)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+j_arr : RocJson, Str -> Try(List(RocJson), [Bad])
+j_arr = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(arr) => Ok(arr)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+decode_diff_lines : List(RocJson) -> Try(List(Str), [Bad])
+decode_diff_lines = |arr|
+    if List.len(arr) > max_lines {
+        Err(Bad)
+    } else {
+        List.fold(arr, Ok([]), |acc, item| match acc {
+            Err(_) => Err(Bad)
+            Ok(out) => match RocJson.as_string(item) {
+                Ok(s) => {
+                    bs = Str.to_utf8(s)
+                    if List.len(bs) <= max_line_bytes and !List.any(bs, |b| b < 32 and b != 9) {
+                        Ok(List.append(out, bytes_to_str(bs)))
+                    } else {
+                        Err(Bad)
+                    }
+                }
+                _ => Err(Bad)
+            }
+        })
+    }
+
+restore_workspace_json : RocJson -> Model
+restore_workspace_json = |root|
+    match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "mode"), j_u64(root, "focus"), j_arr(root, "diff")) {
+        (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(mode), Ok(focus), Ok(diff_arr)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id =>
+            match decode_diff_lines(diff_arr) {
+                Err(_) => init(0)
+                Ok(diff_lines) =>
+                    if List.is_empty(diff_lines) {
+                        if mode == "summary" and focus == 0 {
+                            { ..init(0), rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { help } }
+                        } else {
+                            init(0)
+                        }
+                    } else {
+                        loaded = load(init(0), diff_lines)
+                        pinned_msg = if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { loaded.message }
+                        if !(loaded.ok) or List.is_empty(loaded.hunks) {
+                            init(0)
+                        } else if mode == "summary" and focus == 0 {
+                            { ..loaded, rev, pinned, message: pinned_msg }
+                        } else if (mode == "hunk" or mode == "side") and focus >= 1 and focus <= List.len(loaded.hunks) {
+                            sh = shown(loaded, mode, focus)
+                            { ..sh, rev, pinned, message: if pinned { pinned_msg } else { sh.message } }
+                        } else {
+                            init(0)
+                        }
+                    }
+            }
+        _ => init(0)
+    }
+
+restore_legacy_dpv1 : Str -> Model
+restore_legacy_dpv1 = |text| {
     if !(Str.starts_with(text, "dpv1 ")) {
         init(0)
     } else {
+        bytes = Str.to_utf8(text)
         rest = List.drop_first(bytes, 5)
         mode_end = first_space(rest)
         mode = Str.from_utf8_lossy(List.take_first(rest, mode_end))
@@ -543,6 +725,74 @@ restore = |text| {
             init(0)
         }
     }
+}
+
+restore : Str -> Model
+restore = |raw| {
+    if raw == "" or Str.count_utf8_bytes(raw) > max_snapshot_bytes {
+        init(0)
+    } else if Str.starts_with(raw, "{") {
+        match RocJson.decode_bounded(raw, max_snapshot_bytes) {
+            Ok(root) => restore_workspace_json(root)
+            Err(_) => init(0)
+        }
+    } else {
+        restore_legacy_dpv1(raw)
+    }
+}
+
+build_graph_proposal : Model, Str -> Str
+build_graph_proposal = |model, ws_json| {
+    hint = persistence_hint(model)
+    ops = [
+        Document("id.workspace/v1:${app_id}:workspace", ws_json),
+        TextProperty("$0", "schema", "id.workspace/v1"),
+        TextProperty("$0", "app_id", app_id),
+        TextProperty("$0", "persistence_hint", hint),
+        IntProperty("$0", "rev", U64.to_i64_wrap(model.rev)),
+        BoolProperty("$0", "pinned", model.pinned),
+        IntProperty("$0", "hunk_count", U64.to_i64_wrap(List.len(model.hunks))),
+    ]
+    match Graph.plan_with_limits(ops, { operations: 64, bytes: 65536 }) {
+        Ok(plan_json) => plan_json
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
+build_backup_manifest_json : Model, Str, Str -> Str
+build_backup_manifest_json = |model, gp_str, ws_str|
+    Backup.manifest_json(app_id, "${app_id}-rev-${U64.to_str(model.rev)}", [
+        Backup.artifact("instances/${app_id}/graph-proposal.json", "application/json", gp_str),
+        Backup.artifact("instances/${app_id}/workspace.json", "application/json", ws_str),
+    ])
+
+records : Model -> Str
+records = |model| {
+    ws_json = workspace_snapshot_json(model)
+    gp_str = build_graph_proposal(model, ws_json)
+    hint = persistence_hint(model)
+    ws_export = jobj([
+        "\"schema\":\"id.workspace/v1\"",
+        "\"app_id\":${jq(app_id)}",
+        "\"rev\":${U64.to_str(model.rev)}",
+        "\"pinned\":${jbool(model.pinned)}",
+        "\"mode\":${jq(model.mode)}",
+        "\"focus\":${U64.to_str(model.focus)}",
+        "\"file_count\":${U64.to_str(List.len(model.files))}",
+        "\"hunk_count\":${U64.to_str(List.len(model.hunks))}",
+    ])
+    backup_obj = build_backup_manifest_json(model, gp_str, ws_json)
+    jobj([
+        "\"app_id\":${jq(app_id)}",
+        "\"message\":${jq(model.message)}",
+        "\"ok\":${jbool(model.ok)}",
+        "\"lines\":${jarr(List.map(lines(model), jq))}",
+        "\"workspace_schema\":\"id.workspace/v1\"",
+        "\"persistence_hint\":${jq(hint)}",
+        "\"workspace_export\":${ws_export}",
+        "\"graph_proposal\":${jq(gp_str)}",
+        "\"backup_manifest\":${backup_obj}",
+    ])
 }
 
 first_space : List(U8) -> U64
@@ -565,6 +815,8 @@ unescape = |bytes| {
             }
         } else if b == 92 {
             { ..s, slash: Bool.True }
+        } else if b < 32 and b != 9 {
+            { ..s, ok: Bool.False }
         } else {
             { ..s, cur: List.append(s.cur, b) }
         }
@@ -740,7 +992,7 @@ expect {
 
 # Snapshots restore the same state and view.
 expect snapshot(init(0)) == "" and restore("") == init(0) and restore("junk") == init(0)
-expect snapshot(example(init(0))) == Str.concat("dpv1 summary 0 ", Str.join_with(example_diff, "\\n"))
+expect Str.contains(snapshot(example(init(0))), "\"schema\":\"id.workspace/v1\"") and Str.contains(snapshot(example(init(0))), "\"app_id\":\"diff-patch-view\"")
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect {
     states = [run(example(init(0)), ["hunk 2"]), run(example(init(0)), ["side 1"]), run(example(init(0)), ["next", "next", "side"])]
@@ -755,3 +1007,103 @@ expect restore("dpv1 summary 0 @@ -1 +1 @@\\n-a\\x") == init(0)
 expect restore("dpv1 side 1 @@ -1 +1 @@\\n-a\\n+b").mode == "side"
 expect Str.contains(view(example(init(0))), "Diff & Patch Hunk Viewer") and Str.contains(records(example(init(0))), "greet.txt: 2 hunks, +5 -3")
 expect Str.contains(stdio_view(run(example(init(0)), ["hunk 1"])), "+friend")
+
+# R24-M4 persistence parity: wants, persistence_hint, id.workspace/v1, id.backup/v2 BLAKE3 digest, bounded tamper-reject restore
+expect wants(init(0)) == "{}"
+expect {
+    m0 = init(0)
+    m_edit = example(m0)
+    m1 = run(m_edit, ["pin"])
+    m2 = run(m1, ["unpin"])
+    persistence_hint(m0) == "ephemeral"
+    and persistence_hint(m_edit) == "auto_saved"
+    and persistence_hint(m1) == "pinned_permanent"
+    and persistence_hint(m2) == "auto_saved"
+    and restore(snapshot(m1)) == m1
+}
+expect {
+    restore("{corrupt") == init(0)
+    and restore("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":0,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[]}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[]}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"@@ -1 +1 @@\",\"+a\\u0000b\"]}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"diff-patch-view\",\"rev\":1,\"pinned\":false,\"mode\":\"summary\",\"focus\":0,\"diff\":[\"@@ -1 +1 @@\",\"+a\\u001bb\"]}") == init(0)
+    and restore(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
+}
+expect {
+    # 220-line legal diff (~71 KB) is refused cleanly during paste without silently wiping restore(snapshot(m))
+    base = example(init(0))
+    big_line = Str.concat("+line_", Str.from_utf8_lossy(List.repeat(65, 310)))
+    big_diff = List.concat(["--- /dev/null", "+++ b/big.txt", "@@ -0,0 +1,220 @@"], List.repeat(big_line, 220))
+    m = run(base, List.concat(["paste"], List.append(big_diff, "end")))
+    !m.ok and m.diff == base.diff and m.hunks == base.hunks and m.rev == base.rev and restore(snapshot(m)) == base
+}
+expect {
+    # 100-line backslash diff (~70.5 KB JSON-escaped) is refused cleanly during paste without silently wiping restore(snapshot(m))
+    base = example(init(0))
+    bs_line = Str.concat("+", Str.from_utf8_lossy(List.repeat(92, 350)))
+    bs_diff = List.concat(["--- /dev/null", "+++ b/bs.txt", "@@ -0,0 +1,100 @@"], List.repeat(bs_line, 100))
+    m = run(base, List.concat(["paste"], List.append(bs_diff, "end")))
+    !m.ok and m.diff == base.diff and m.hunks == base.hunks and m.rev == base.rev and restore(snapshot(m)) == base
+}
+expect {
+    m = run(example(init(0)), ["pin"])
+    r = records(m)
+    Str.contains(r, "\"workspace_schema\":\"id.workspace/v1\"")
+    and Str.contains(r, "\"persistence_hint\":\"pinned_permanent\"")
+    and Str.contains(r, "\"graph_proposal\":")
+    and (match RocJson.decode(r) {
+        Err(_) => Bool.False
+        Ok(obj) => {
+            gp_ok = match j_str(obj, "graph_proposal") {
+                Ok(gp) => Str.contains(gp, "\"operations\"")
+                Err(_) => Bool.False
+            }
+            bm_ok = match RocJson.get(obj, "backup_manifest") {
+                Err(_) => Bool.False
+                Ok(bm) => match (j_str(bm, "schema"), j_str(bm, "manifest_digest"), j_arr(bm, "entries")) {
+                    (Ok(sc), Ok(dg), Ok(ents)) => sc == "id.backup/v2" and List.len(Str.to_utf8(dg)) == 64 and List.len(ents) == 2
+                    _ => Bool.False
+                }
+            }
+            gp_ok and bm_ok
+        }
+    })
+}
+
+# Iter 3 regressions: accepted boundary diff (162-line & pinned cliff + 18-digit rev) emits non-empty graph_proposal; legacy dpv1 rejects \x00 and \x1b
+expect {
+    hdr = ["--- /dev/null", "+++ b/a.txt", "@@ -0,0 +1,162 @@"]
+    body = List.append(List.repeat(Str.concat("+", Str.from_utf8_lossy(List.repeat(65, 395))), 161), Str.concat("+", Str.from_utf8_lossy(List.repeat(65, 313))))
+    diff162 = List.concat(hdr, body)
+    m = pasted(diff162)
+    !m.ok and m.hunks == [] and snapshot(m) == "" and restore(snapshot(m)) == init(0)
+}
+expect {
+    # Largest accepted 162-line diff with gp: 800 stays inside Graph.plan_with_limits even when pinned and with 18-digit rev
+    hdr = ["--- /dev/null", "+++ b/a.txt", "@@ -0,0 +1,162 @@"]
+    body = List.append(List.repeat(Str.concat("+", Str.from_utf8_lossy(List.repeat(65, 395))), 161), Str.concat("+", Str.from_utf8_lossy(List.repeat(65, 100))))
+    diff162_ok = List.concat(hdr, body)
+    m0 = pasted(diff162_ok)
+    m_pin = { ..update(m0, 1, "pin"), rev: 100000000000000000 }
+    ws = snapshot(m_pin)
+    gp = build_graph_proposal(m_pin, ws)
+    r = records(m_pin)
+    m0.ok
+    and gp != "{\"operations\":[]}"
+    and Str.contains(gp, "\"op\":\"document\"")
+    and Str.count_utf8_bytes(gp) <= max_snapshot_bytes
+    and Str.contains(r, "\"graph_proposal\":")
+    and !Str.contains(r, "\"graph_proposal\":\"{\\\"operations\\\":[]}\"")
+    and restore(ws) == m_pin
+}
+expect {
+    nul_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([0], Str.to_utf8("b"))))
+    esc_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([27], Str.to_utf8("b"))))
+    restore(nul_dpv1) == init(0) and restore(esc_dpv1) == init(0)
+}
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

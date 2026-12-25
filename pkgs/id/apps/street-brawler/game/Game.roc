@@ -976,6 +976,16 @@ do_move = |m, dir| {
     }
 }
 
+# Boss phases are real in the live fight, not just shadow Combat state:
+# below 65% HP the boss hits +25% and gains +1 defense, below 35% +50%/+2,
+# on top of the stage boss_def.
+boss_phase : Enemy -> { atk_pct : U64, def_bonus : U64 }
+boss_phase = |e|
+    if !e.is_boss or e.max_hp == 0 { { atk_pct: 0, def_bonus: 0 } }
+    else if e.hp * 100 <= e.max_hp * 35 { { atk_pct: 50, def_bonus: 2 } }
+    else if e.hp * 100 <= e.max_hp * 65 { { atk_pct: 25, def_bonus: 1 } }
+    else { { atk_pct: 0, def_bonus: 0 } }
+
 apply_hit_to_enemy : Model, Enemy, U64, Bool, Bool, U64, U64, Str -> Model
 apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, next_chain, move_name| {
     spec = fighter_spec(m.fighter)
@@ -988,11 +998,13 @@ apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, ne
     counter_bonus = if m.player.counter_ticks > 0 { 8 } else { 0 }
     juggle_bonus = if is_juggle { base_dmg / 2 } else { 0 }
     raw_total = base_dmg + counter_bonus + juggle_bonus
-    final_dmg = if is_guarded and !breaks_guard {
+    guarded_dmg = if is_guarded and !breaks_guard {
         if raw_total / 2 == 0 { 1 } else { raw_total / 2 }
     } else {
         raw_total
     }
+    boss_armor = if target.is_boss { stage_def(m.stage).boss_def + (boss_phase(target)).def_bonus } else { 0 }
+    final_dmg = if guarded_dmg > boss_armor { guarded_dmg - boss_armor } else { 1 }
     new_hp = sat_sub(target.hp, final_dmg)
     new_intent =
         if launches and !target.is_boss { Launched(2) }
@@ -1005,7 +1017,8 @@ apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, ne
     )
     extra_kb = if has_bat_equipped(m.player.inventory) and knockback > 0 { 1 } else { 0 }
     kb_res = if new_hp > 0 {
-        apply_knockback(damaged_list, target.id, m.player.facing_right, knockback + extra_kb)
+        # Bosses cannot be knockback-juggled at range: they hold their ground.
+        apply_knockback(damaged_list, target.id, m.player.facing_right, if target.is_boss { 0 } else { knockback + extra_kb })
     } else {
         { enemies: damaged_list, bowling_hits: 0 }
     }
@@ -1078,6 +1091,15 @@ do_jab = |m| {
 
 do_heavy : Model -> Model
 do_heavy = |m| {
+    # Heavy costs stamina (regen 4/tick): holding one button cannot statue-win.
+    match Health.spend_stamina(m.player.health, 15) {
+        Err(_) => { ..m, notice: "Too tired for Heavy Hook! Jab, move, or wait (P)." }
+        Ok(h_spent) => do_heavy_paid({ ..m, player: { ..m.player, health: h_spent } })
+    }
+}
+
+do_heavy_paid : Model -> Model
+do_heavy_paid = |m| {
     spec = fighter_spec(m.fighter)
     w_bonus = weapon_attack_bonus(m.player.inventory)
     match find_front_target(m.enemies, m.player.lane, m.player.col, m.player.facing_right, 2) {
@@ -1164,6 +1186,14 @@ do_roll = |m| {
 
 do_throw : Model -> Model
 do_throw = |m| {
+    match Health.spend_stamina(m.player.health, 12) {
+        Err(_) => { ..m, notice: "Too tired to throw! Jab, move, or wait (P)." }
+        Ok(h_spent) => do_throw_paid({ ..m, player: { ..m.player, health: h_spent } })
+    }
+}
+
+do_throw_paid : Model -> Model
+do_throw_paid = |m| {
     spec = fighter_spec(m.fighter)
     match find_front_target(m.enemies, m.player.lane, m.player.col, m.player.facing_right, 1) {
         Err(_) => { ..m, player: { ..m.player, stance: "GRAB" }, notice: "Throw whiffed! Step adjacent." }
@@ -1306,7 +1336,7 @@ tick_single_enemy = |m, e|
                     m_updated = { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, col: final_col, intent: reset_i, cooldown: 1 } } else { x }) }
                     if in_range {
                         lbl = if e.is_boss { stage_def(m.stage).boss_telegraph } else if e.kind == Biker { "Nitro Charge" } else { "Strike" }
-                        dmg = if e.is_boss { e.attack + 4 } else { e.attack }
+                        dmg = if e.is_boss { ((e.attack + 4) * (100 + (boss_phase(e)).atk_pct)) / 100 } else { e.attack }
                         hurt_player(m_updated, e, dmg, lbl)
                     } else {
                         m_updated
@@ -1331,7 +1361,7 @@ tick_single_enemy = |m, e|
                 same_lane = e.lane == m.player.lane
                 if e.cooldown > 0 {
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, cooldown: e.cooldown - 1 } } else { x }) }
-                } else if same_lane and dist_x <= 1 {
+                } else if same_lane and dist_x <= (if e.is_boss { 2 } else { 1 }) {
                     next_intent = if e.kind == Grappler { GrabReady } else { Windup(1) }
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, intent: next_intent } } else { x }) }
                 } else if e.kind == Biker and same_lane and dist_x <= 5 {
@@ -1437,9 +1467,15 @@ decay_player_timers = |p| {
 # Command Parsing & Update Loop
 # ---------------------------------------------------------------------------
 
+ascii_lower : Str -> Str
+ascii_lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+    Ok(lowered) => lowered
+    Err(_) => s
+}
+
 canonical_cmd : Str -> Try(Str, [Unknown])
 canonical_cmd = |raw| {
-    c = Str.trim(raw)
+    c = ascii_lower(Str.trim(raw))
     if c == "w" or c == "up" { Ok("w") }
     else if c == "a" or c == "left" { Ok("a") }
     else if c == "s" or c == "down" { Ok("s") }
@@ -1488,7 +1524,7 @@ step_turn = |m, tok| {
 
 handle_setup_cmd : Model, Str -> Try(Model, [NotSetup])
 handle_setup_cmd = |m, cmd| {
-    trimmed = Str.trim(cmd)
+    trimmed = ascii_lower(Str.trim(cmd))
     if trimmed == "reset" {
         Ok(reset_keep_meta(m, m.seed, m.mode, m.fighter))
     } else if trimmed == "help" {
@@ -2179,4 +2215,18 @@ expect {
     v = view(m)
     Str.contains(v, "L0|") and Str.contains(v, "L1|") and Str.contains(v, "L2|") and
         Str.contains(v, "BOSS Viper King") and Str.contains(v, "FOES:")
+}
+
+# 36. Quarter fixes: advertised uppercase controls work; boss armor/phase are
+# real; heavy spam cannot statue-win at full HP.
+expect update(init(0), 1, "J") == update(init(0), 1, "j") and update(init(0), 1, "RESET").phase == "in_progress"
+expect {
+    boss = { ..make_enemy(1, Boss, 1, 3, 1), hp: 75, max_hp: 75 }
+    m1 = update({ ..init(0), enemies: [boss] }, 1, "j")
+    # Kira jab 12 - stage-1 boss_def 2 = 10 damage, and no knockback.
+    match List.get(m1.enemies, 0) { Ok(b) => b.hp == 65 and b.col == 3, Err(_) => Bool.False }
+}
+expect {
+    m = play(init(0), List.repeat("k", 80))
+    m.phase != "won" and m.player.health.hp < m.player.health.max_hp
 }

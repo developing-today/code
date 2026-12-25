@@ -9,43 +9,43 @@ replays via `id-roguelike` (`RunHistory`) and `id-replay-overlay` (`Overlay`).
 
 ## Controls
 
-| Command | Action |
-| --- | --- |
-| `w` / `up`, `s` / `down` | Shift depth lane (`L0` back, `L1` mid, `L2` front) |
-| `a` / `left`, `d` / `right` | Move horizontally and face direction |
-| `j` / `jab` | Light jab (range 1, builds combo & meter, cancels into `j -> j -> k -> u`) |
-| `k` / `heavy` | Heavy hook (range 2, breaks `[ ]` guard, knockback bowling) |
-| `u` / `special` | Special / uppercut (meter cost, launches, AoE for Brutus) |
-| `b` / `block` / `parry` | Guard + 1-tick parry window (negates hit, stuns foe, opens counter!) |
-| `r` / `roll` / `dodge` | Dodge roll (12 STM, up to 2 cols, 1 invulnerability frame) |
-| `t` / `throw` / `grapple` | Throw (range 1, ignores guard, 3-col knockback bowling) |
-| `e` / `pickup` | Equip weapon on current cell (`+` food and `$` tokens auto-collect) |
-| `p` / `wait` | Catch breath (+15 STM, +5 meter) |
-| `char kira\|brutus\|vex` | Select fighter (preserves best score & history) |
-| `mode arcade\|duel` | Switch between 3-stage Arcade and Best-of-3 Arena Duel |
-| `seed <0..999999>` | Switch deterministic seed (preserves best score & history) |
-| `reset` | Restart current seed/mode/fighter (preserves best score & history) |
-| `help` / `legend` | Show command reference or symbol legend |
+| Command                     | Action                                                                     |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `w` / `up`, `s` / `down`    | Shift depth lane (`L0` back, `L1` mid, `L2` front)                         |
+| `a` / `left`, `d` / `right` | Move horizontally and face direction                                       |
+| `j` / `jab`                 | Light jab (range 1, builds combo & meter, cancels into `j -> j -> k -> u`) |
+| `k` / `heavy`               | Heavy hook (range 2, breaks `[ ]` guard, knockback bowling)                |
+| `u` / `special`             | Special / uppercut (meter cost, launches, AoE for Brutus)                  |
+| `b` / `block` / `parry`     | Guard + 1-tick parry window (negates hit, stuns foe, opens counter!)       |
+| `r` / `roll` / `dodge`      | Dodge roll (12 STM, up to 2 cols, 1 invulnerability frame)                 |
+| `t` / `throw` / `grapple`   | Throw (range 1, ignores guard, 3-col knockback bowling)                    |
+| `e` / `pickup`              | Equip weapon on current cell (`+` food and `$` tokens auto-collect)        |
+| `p` / `wait`                | Catch breath (+15 STM, +5 meter)                                           |
+| `char kira\|brutus\|vex`    | Select fighter (preserves best score & history)                            |
+| `mode arcade\|duel`         | Switch between 3-stage Arcade and Best-of-3 Arena Duel                     |
+| `seed <0..999999>`          | Switch deterministic seed (preserves best score & history)                 |
+| `reset`                     | Restart current seed/mode/fighter (preserves best score & history)         |
+| `help` / `legend`           | Show command reference or symbol legend                                    |
 
 ## Fighters
 
-| Fighter | Glyph | HP | STM | ATK | DEF | SPD | Special (Cost / DMG) | Role |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: | --- | --- |
-| **Kira** | `K` | 90 | 60 | 12 | 3 | 8 | *Crescent Flurry* (40 / 28) | Fast combo rushdown |
-| **Brutus** | `B` | 125 | 50 | 16 | 6 | 5 | *Seismic Slam* (45 / 26 AoE) | Heavy armor grappler |
-| **Vex** | `V` | 100 | 55 | 14 | 4 | 7 | *Tempest Counter* (35 / 25, +10 on counter) | Counter / parry specialist |
+| Fighter    | Glyph | HP  | STM | ATK | DEF | SPD | Special (Cost / DMG)                        | Role                       |
+| ---------- | :---: | :-: | :-: | :-: | :-: | :-: | ------------------------------------------- | -------------------------- |
+| **Kira**   |  `K`  | 90  | 60  | 12  |  3  |  8  | _Crescent Flurry_ (40 / 28)                 | Fast combo rushdown        |
+| **Brutus** |  `B`  | 125 | 50  | 16  |  6  |  5  | _Seismic Slam_ (45 / 26 AoE)                | Heavy armor grappler       |
+| **Vex**    |  `V`  | 100 | 55  | 14  |  4  |  7  | _Tempest Counter_ (35 / 25, +10 on counter) | Counter / parry specialist |
 
 ## Combo, Style & Pickups
 
-| Sequence / Mechanic | Effect |
-| --- | --- |
-| `j` -> `j` | Double Jab (+2 dmg) |
-| `j` -> `j` -> `k` | Chain Hook cancel (+6 dmg, guard break, knockback 2) |
-| `... -> k -> u` | Combo Finisher (+12 dmg, launch; special spends meter with 0 refund) |
-| Parry Counter (`b` then strike) | +8 counter dmg, +20/+30 meter on parry, +25 style |
-| Juggle (`*` dizzy / `^` launched) | +50% dmg bonus |
-| Knockback Bowling | Knocking a foe into a trailing foe deals 6 dmg & dizzy to both |
-| Style Ranks | `D` -> `C` (20) -> `B` (45) -> `A` (75, 2x) -> `S` (115, 2x) -> `SS` (165, 3x) |
+| Sequence / Mechanic               | Effect                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `j` -> `j`                        | Double Jab (+2 dmg)                                                            |
+| `j` -> `j` -> `k`                 | Chain Hook cancel (+6 dmg, guard break, knockback 2)                           |
+| `... -> k -> u`                   | Combo Finisher (+12 dmg, launch; special spends meter with 0 refund)           |
+| Parry Counter (`b` then strike)   | +8 counter dmg, +20/+30 meter on parry, +25 style                              |
+| Juggle (`*` dizzy / `^` launched) | +50% dmg bonus                                                                 |
+| Knockback Bowling                 | Knocking a foe into a trailing foe deals 6 dmg & dizzy to both                 |
+| Style Ranks                       | `D` -> `C` (20) -> `B` (45) -> `A` (75, 2x) -> `S` (115, 2x) -> `SS` (165, 3x) |
 
 **Pickups**: `+` Ramen Bowl (+25 HP), `|` Iron Pipe (+6 ATK, 8 uses), `/` Slugger Bat (+9 ATK, +1 KB, 6 uses), `$` Gold Token (+150 pts, +25 meter).
 
@@ -54,11 +54,11 @@ replays via `id-roguelike` (`RunHistory`) and `id-replay-overlay` (`Overlay`).
 - `b` Brawler, `n` Knife Striker, `s` Shield Guard (`[s]` halves jabs — use `k` or `t`!), `g` Grappler (`G` grab range), `r` Rush Biker (`!` straight-line charge — sidestep or parry!).
 - `!x!` windup, `[x]` guard, `*x*` dizzy, `GxG` grab ready, `^x^` launched, `x` KO ghost marker from prior failed runs on the same stage and seed.
 
-| Stage | Boss | HP / Phases | Signature Telegraph | Tactic |
-| --- | --- | --- | --- | --- |
-| 1. **Neon Alley** | Viper King | 75 HP / 2 phases (P2 <=50% Frenzy) | *Alley Sweeper* (AoE) | Parry `!` windups or sidestep lanes; grab Iron Pipe in W1 |
-| 2. **Subway Platform** | Iron Knuckle | 95 HP / 3 phases (P2 Iron Plate, P3 Overdrive) | *Rail Charge* | Break his P2 DEF bonus with Slugger Bat + Chain Hook |
-| 3. **Rooftop Dojo** | Shogun Kuro | 120 HP / 3 phases (P2 Blade Stance, P3 Dragon Soul) | *Crimson Tempest* (AoE) | Roll `r` through telegraphs or counter `b` into finisher `u` |
+| Stage                  | Boss         | HP / Phases                                         | Signature Telegraph     | Tactic                                                       |
+| ---------------------- | ------------ | --------------------------------------------------- | ----------------------- | ------------------------------------------------------------ |
+| 1. **Neon Alley**      | Viper King   | 75 HP / 2 phases (P2 <=50% Frenzy)                  | _Alley Sweeper_ (AoE)   | Parry `!` windups or sidestep lanes; grab Iron Pipe in W1    |
+| 2. **Subway Platform** | Iron Knuckle | 95 HP / 3 phases (P2 Iron Plate, P3 Overdrive)      | _Rail Charge_           | Break his P2 DEF bonus with Slugger Bat + Chain Hook         |
+| 3. **Rooftop Dojo**    | Shogun Kuro  | 120 HP / 3 phases (P2 Blade Stance, P3 Dragon Soul) | _Crimson Tempest_ (AoE) | Roll `r` through telegraphs or counter `b` into finisher `u` |
 
 ## Verified Seed-0 Run
 
@@ -84,8 +84,20 @@ Snapshot: `SB1:0:A:K:d,d,d,e,j,j,k` (strictly validated on `restore`; malformed 
 
 ## Verification
 
+From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
+
 ```sh
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/street-brawler/game/main.roc
+roc test pkgs/id/apps/street-brawler/game/main.roc   # 35 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 ```
+
+## Platforms & Capabilities
+
+Declared in `app.toml` (`id = "street-brawler"`, `name = "Street Brawler"`, `version = "0.1.0"`, `primary_genre = "beat-em-up"`, `genres = ["beat-em-up", "arcade", "fighting"]`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+
+- **Route:** `/street-brawler` (`[interfaces.web] mode = "adapter"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/street-brawler-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)

@@ -117,6 +117,12 @@ proptest = "1.12"
 # ed25519-dalek is a [dependencies] entry (moved up for #8214); the
 # test_forgeries fixtures (step 5 of the crate split, #4408) use it too.
 
+# Deterministic instruction-count workloads for the hot-path gate
+# (scripts/core_icount.py, #23063). Hand-rolled main, no harness crate.
+[[bench]]
+name = "core_icount"
+harness = false
+
 [lints.rust]
 # Rust compiler lints
 unsafe_code = "warn"

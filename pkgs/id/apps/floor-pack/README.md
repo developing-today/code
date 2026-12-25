@@ -14,3 +14,20 @@ Use `example` for the sample or `reset` to clear it. Saved inputs restore the la
 - `undo`, `redo` — step backward and forward through committed calculations.
 - `export csv`, `export md`, `export json`, `export graph` — export workspace state.
 
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "floor-pack"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/floor-pack`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/floor-pack-web.wasm"`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface, execution & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 27 inline `expect` checks)
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/floor-pack/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/floor-pack/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/floor-pack/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/floor-pack/stdio/build.sh
+```

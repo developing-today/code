@@ -1,6 +1,6 @@
 # Kakuro (kakuro)
 
-Kakuro cross-sum puzzles on `roc-world`, `roc-web-wasm` and `roc-stdio`. Black clue cells give the sum of the white run to their right and the white run below them. Fill every white cell with a digit from 1 to 9 so that each run adds up to its clue and no digit appears twice in one run.
+Kakuro cross-sum puzzles declaring all eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. Black clue cells give the sum of the white run to their right and the white run below them. Fill every white cell with a digit from 1 to 9 so that each run adds up to its clue and no digit appears twice in one run.
 
 The app is pure: it reads no clock and no random source. Each puzzle's grid and digits come from the match seed and the puzzle number, so the same commands give the same puzzles on every platform. The seed is the world seed, or the number given to `new <seed>`.
 
@@ -20,14 +20,35 @@ The puzzle's own digits are never shown. Views and records carry the shape, the 
 
 ## Commands
 
-| Command                       | Effect                                       |
-| ----------------------------- | -------------------------------------------- |
-| `as p1\|spectator`            | Choose the viewer                            |
-| `set <row> <col> <digit>`     | Fill a white cell with 1 to 9                |
-| `clear <row> <col>`           | Empty a white cell                           |
-| `mark <row> <col> <digits>`   | Toggle pencil marks, such as `mark 1 2 357`  |
-| `check`                       | Count right runs and name the broken ones    |
-| `hint`                        | Fill the first empty or wrong cell           |
-| `next`                        | Deal the next puzzle once this one is solved |
-| `new <seed>`                  | Start a new match                            |
-| `help`, `quit`                | Show the commands, or end the session        |
+| Command                     | Effect                                       |
+| --------------------------- | -------------------------------------------- |
+| `as p1\|spectator`          | Choose the viewer                            |
+| `set <row> <col> <digit>`   | Fill a white cell with 1 to 9                |
+| `clear <row> <col>`         | Empty a white cell                           |
+| `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
+| `check`                     | Count right runs and name the broken ones    |
+| `hint`                      | Fill the first empty or wrong cell           |
+| `next`                      | Deal the next puzzle once this one is solved |
+| `new <seed>`                | Start a new match                            |
+| `help`, `quit`              | Show the commands, or end the session        |
+
+## Build and test
+
+From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/kakuro/core/main.roc
+bash apps/kakuro/program/build.sh
+bash apps/kakuro/web/build.sh
+bash apps/kakuro/stdio/build.sh
+```
+
+The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
+## Manifest contract (`app.toml`)
+
+- **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/kakuro"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/kakuro-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 19 inline `expect` tests)
+- **Adapter build outputs:** `program/kakuro.wasm`, `web/kakuro-web.wasm`, and `stdio/kakuro-stdio`

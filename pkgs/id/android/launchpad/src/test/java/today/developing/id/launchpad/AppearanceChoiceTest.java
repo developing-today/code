@@ -126,6 +126,37 @@ public class AppearanceChoiceTest {
         return 0.2126 * linear(color >>> 16) + 0.7152 * linear(color >>> 8) + 0.0722 * linear(color);
     }
 
+    @Test public void validationResolutionAndValueSemanticsStayConsistent() throws Exception {
+        assertTrue(AppearanceChoice.isValidTheme("auto"));
+        assertTrue(AppearanceChoice.isValidTheme("oled"));
+        assertFalse(AppearanceChoice.isValidTheme(null));
+        assertFalse(AppearanceChoice.isValidTheme("neon"));
+
+        assertTrue(AppearanceChoice.isValidFace("theme"));
+        assertTrue(AppearanceChoice.isValidFace("condensed"));
+        assertFalse(AppearanceChoice.isValidFace(null));
+        assertFalse(AppearanceChoice.isValidFace("comic"));
+
+        assertEquals(15, AppearanceChoice.paletteNames().size());
+        assertTrue(AppearanceChoice.paletteNames().contains("app"));
+        assertFalse(AppearanceChoice.paletteNames().contains("auto"));
+
+        AppearanceChoice auto = theme("auto");
+        assertEquals("sky", auto.resolvedTheme(false));
+        assertEquals("midnight", auto.resolvedTheme(true));
+        assertEquals("oled", theme("oled").resolvedTheme(false));
+
+        AppearanceChoice decodedDefault = AppearanceChoice.decode(AppearanceChoice.DEFAULT.encode());
+        assertNotNull(decodedDefault);
+        assertTrue(AppearanceChoice.DEFAULT.isDefault());
+        assertTrue(decodedDefault.isDefault());
+        assertEquals(AppearanceChoice.DEFAULT, decodedDefault);
+        assertEquals(AppearanceChoice.DEFAULT.hashCode(), decodedDefault.hashCode());
+        assertFalse(auto.isDefault());
+        assertNotEquals(AppearanceChoice.DEFAULT, auto);
+        assertTrue(auto.toString().contains("theme=auto"));
+    }
+
     private static double contrast(int a, int b) {
         double x = luminance(a), y = luminance(b);
         return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);

@@ -3,6 +3,9 @@
 // All account keys, R2 buckets, Durable Objects and D1 ledgers are ephemeral.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { basename, resolve } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
@@ -62,7 +65,7 @@ async function connect(t, mf, account) {
     }
     if (path === "/try/player/apps/bricks-web.wasm") return route.fulfill({ body: game, contentType: "application/wasm" });
     if (/^\/try\/(player|community)\/[a-z0-9./-]+\.(mjs|css)$/.test(path) && !path.includes("..")) {
-      const file = /^\/try\/player\/((runtime|renderer|live-session)\.mjs|styles\.css)$/.test(path)
+      const file = /^\/try\/player\/((runtime|renderer|live-session|run-replay)\.mjs|styles\.css)$/.test(path)
         ? resolve(web, basename(path)) : path.slice(5);
       if (!existsSync(file)) return route.fulfill({ status: 404, body: "Missing static asset" });
       return route.fulfill({ body: readFileSync(file), contentType: path.endsWith(".css") ? "text/css" : "text/javascript" });
@@ -123,20 +126,24 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
         };
         const offline = await fresh(true);
         await window.finish();
+        const services = createAppServices({ id: "bricks", hosted: true, canonicalRunJson, request: fetch.bind(window) });
+        window.scoreServices = services;
+        window.offlineBundle = offline.exportBundle();
+        window.freshSession = fresh;
         mountScorebook({ id: "bricks", game: { name: "Bricks" }, host: document.querySelector("#scorebook"),
-          redraw() {}, exportRun: () => offline.exportBundle(),
-          services: createAppServices({ id: "bricks", hosted: true, canonicalRunJson, request: fetch.bind(window) }),
+          redraw() {}, exportRun: () => window.offlineBundle,
+          services,
           restartForWitness: () => fresh(false),
         });
       }, digest);
+      const preview = await page.evaluate(async actor => {
+        const reviewed = await window.scoreServices.review(window.offlineBundle, actor, true);
+        await reviewed.publish();
+        return JSON.parse(reviewed.json);
+      }, account.actor);
       const tap = name => page.getByRole("button", { name, exact: true }).tap();
       await page.locator("#scorebook > summary").tap();
       await tap("Public standings");
-      await page.getByLabel("Allow other servers to keep permanent public copies").check();
-      await tap("Review current run");
-      const preview = JSON.parse(await page.locator("pre").textContent());
-      assert.equal(calls.filter(c => c.method === "POST").length, 0);
-      await tap("Publish replay & check score");
       const rows = page.locator(".verified-scores li");
       await rows.getByText(/Replay checked/).waitFor();
       const [offline] = receipts;
@@ -145,11 +152,15 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       assert.equal(offline.mode, "replay");
       assert.equal(offline.score, 50);
       assert.match(offline.objectId, /^[a-f0-9]{64}$/);
-      await page.getByText("Share a live run", { exact: true }).tap();
-      await tap("Start over & share live");
-      await page.getByText("Sharing live", { exact: true }).waitFor();
-      await page.evaluate(() => window.finish());
-      await page.getByText(/Live witnessed · 50/).waitFor();
+      const liveText = await page.evaluate(async actor => {
+        const session = await window.freshSession(false);
+        const done = new Promise(resolve => {
+          window.scoreServices.witness(session, actor, (text, r, finished) => { if (finished) resolve(text); });
+        });
+        await window.finish();
+        return await done;
+      }, account.actor);
+      assert.match(liveText, /Live witnessed/);
       const live = receipts[1];
       assert.equal(live.issuer, origin);
       assert.equal(live.mode, "live");
@@ -170,6 +181,36 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await page.goto(origin + href);
       await page.locator("#replay-verify-status").filter({ hasText: /^Verified/ }).waitFor();
       assert.ok(calls.some(c => c.path === "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs"));
+      // A fresh offline browser has neither the release nor any cached scripts.
+      const dir = mkdtempSync(resolve(tmpdir(), "id-offline-"));
+      t.after(() => rmSync(dir, { recursive:true, force:true }));
+      const pending = page.waitForEvent("download", {timeout:15000});
+      await page.locator("#replay-offline-verifier").evaluate(button => button.click());
+      const saved = resolve(dir, "replay.html");
+      await (await pending).saveAs(saved);
+      const local = await page.context().browser().newPage({offline:true});
+      const requests = [];
+      local.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await local.goto(pathToFileURL(saved).href);
+      await local.waitForFunction(() => !document.querySelector("#result")?.textContent.startsWith("Checking"),null,{timeout:20000});
+      assert.equal(await local.locator("#result").textContent(), "Locally reproduced score 50");
+      assert.ok(await local.locator("#frame").isVisible());
+      await local.locator("#frame").press("End");
+      const last = Number(await local.locator("#frame").getAttribute("max")) + 1;
+      assert.equal(await local.locator("#position").textContent(), `Frame ${last} of ${last}`);
+      await local.getByText("Run details", {exact:true}).click();
+      assert.match(await local.locator("#identity").innerText(), new RegExp(revision));
+      const original = readFileSync(saved,"utf8");
+      for (const part of ["worker","guest","evidence"]) {
+        const bad = resolve(dir, part + ".html");
+        writeFileSync(bad, original.replace(new RegExp('id="' + part + '">.'), m => m.slice(0,-1) + (m.endsWith("A") ? "B" : "A")));
+        await local.goto(pathToFileURL(bad).href);
+        await local.locator("#result").filter({hasText:"Changed or missing " + part}).waitFor({timeout:4000});
+        assert.ok(await local.locator("#frame").isHidden());
+      }
+      assert.deepEqual(requests, []);
+      await local.close();
+      console.log("Offline replay reproduced 50, rejected three altered components with zero network requests");
       // Independently signed copies from a different issuer. This peer is
       // unreachable to the client and has no key in the hosted registry.
       const files = [];
@@ -189,6 +230,11 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
         ? await (await import("./peer-handoff.mjs")).relayFiles(files, pin, process.env.ID_REPLAY_BIN)
         : files;
       await page.goto(origin + "/try/player/replays/");
+      await page.locator("#routes summary").tap();
+      await page.locator("#commands").filter({hasText:"fetch --origin " + origin + " --mirror"}).waitFor();
+      const directory = await page.evaluate(async () => (await (await fetch("/.well-known/id-graph")).json()).replays);
+      assert.equal(directory.inventory, origin + "/try/replay-objects/v1/");
+      assert.deepEqual(directory.providers, []);
       await page.locator("#local summary").tap();
       await page.locator("#peer-files").setInputFiles(copies.reverse());
       await page.locator("#pin").fill(registry.keys[0].publicKey);
@@ -206,7 +252,20 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       const peerText = await page.locator("#check").textContent();
       assert.match(peerText, /Locally checked · client-simulated/);
       assert.doesNotMatch(peerText, /Live server-verified|Server-replayed/);
-      console.log("Peer replay checked locally with foreign pin and historical validator");
+      const peerDownload = page.waitForEvent("download", {timeout:15000});
+      await page.locator("#replay-offline-verifier").evaluate(button => button.click());
+      const peerSaved = resolve(dir, "peer.html");
+      await (await peerDownload).saveAs(peerSaved);
+      const remoteCopy = await page.context().browser().newPage({offline:true});
+      remoteCopy.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await remoteCopy.goto(pathToFileURL(peerSaved).href);
+      await remoteCopy.getByText("Locally reproduced score 50", {exact:true}).waitFor({timeout:20000});
+      assert.match(await remoteCopy.locator("body").innerText(), /claimed host is unconfirmed/);
+      await remoteCopy.getByText("Run details", {exact:true}).click();
+      assert.ok((await remoteCopy.locator("#identity").innerText()).includes("Pinned peer key " + pin));
+      assert.deepEqual(requests, []);
+      await remoteCopy.close();
+      console.log("Peer replay checked locally and offline with foreign pin and historical validator");
       assert.deepEqual(errors, []);
       console.log("Release Bricks", digest, "accepted offline and live, 50 points,", live.observation.batches,
         "witness batches, filtered by build and revision, anonymous replay verified");

@@ -1,4 +1,8 @@
 //! Shared Study Cards state for the optional Slint presenter.
+//! ABI reference: drives an in-process Wasm guest via `id_roc_web_guest::Guest`
+//! (`../../roc-web-wasm/ABI.md`, `../../roc-web-wasm/platform.roc`, 14 `web_*`
+//! exports + linear `memory`, `web_abi_version() -> 1`; peer to
+//! `../../roc-world/ABI.md`).
 use anyhow::{Context, Result, ensure};
 use id_roc_web_guest::Guest;
 use serde_json::Value;

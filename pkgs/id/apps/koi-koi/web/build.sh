@@ -14,3 +14,5 @@ mv koi-koi-web.wasm.opt koi-koi-web.wasm
 $WASM_TOOLS strip koi-koi-web.wasm -o koi-koi-web.wasm.stripped
 mv koi-koi-web.wasm.stripped koi-koi-web.wasm
 $WASM_TOOLS validate koi-koi-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget koi-koi koi-koi-web.wasm

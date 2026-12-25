@@ -241,3 +241,150 @@ expect {
         }
     }))
 }
+
+expect match (
+    AsciiWords.slug_preview("HTTPServer2Mode", 15, 12),
+    AsciiWords.slug_preview("HTTPServer2Mode", 15, 11),
+    AsciiWords.slug_preview("big tiny x", 10, 1),
+    AsciiWords.slug_preview(" -- ", 4, 0),
+    AsciiWords.slug_preview("a", 1, 0),
+    AsciiWords.slug_preview("ab", 1, 0),
+    AsciiWords.slug_preview("a—b", 5, 18446744073709551615),
+) {
+    (Ok(at_boundary), Ok(below_boundary), Ok(no_skip), Ok(empty_slug), Ok(zero_output), Err(OverByteBudget), Ok(uncapped)) =>
+        at_boundary.slug == "http-server2" and at_boundary.omitted_words == 1
+        and below_boundary.slug == "http" and below_boundary.omitted_words == 2
+        and no_skip.slug == "" and no_skip.omitted_words == 3
+        and empty_slug.slug == "" and empty_slug.omitted_words == 0
+        and zero_output.slug == "" and zero_output.omitted_words == 1
+        and uncapped.slug == "a-b" and uncapped.omitted_words == 0
+    _ => Bool.False
+}
+
+expect {
+    fixture_texts = ["", "---", "blue", "short verylong x", "HTTPServer2Mode", "a—b_2", "A_B-C.D", "room42Next"]
+    budgets = List.map_with_index(List.repeat(Bool.True, 31), |_, i| i)
+    List.all(fixture_texts, |source_text| match AsciiWords.split(source_text, 64) {
+        Ok(words) => {
+            lengths = List.map_with_index(List.repeat(Bool.True, List.len(words) + 1), |_, i| i)
+            List.all(budgets, |byte_cap| {
+                whole_prefix = List.fold(lengths, 0.U64, |best_count, candidate_count| {
+                    candidate_slug = Str.join_with(List.take_first(words, candidate_count), "-")
+                    if Str.count_utf8_bytes(candidate_slug) <= byte_cap { candidate_count } else { best_count }
+                })
+                match AsciiWords.slug_preview(source_text, 64, byte_cap) {
+                    Ok(preview) => preview.slug == Str.join_with(List.take_first(words, whole_prefix), "-")
+                        and preview.omitted_words == List.len(words) - whole_prefix
+                    _ => Bool.False
+                }
+            })
+        }
+        _ => Bool.False
+    })
+}
+
+expect {
+    browser_text = "aé🙂z"
+    boundaries = [(0.U64, 0.U64), (1, 1), (3, 2), (7, 4), (8, 5)]
+    List.all(boundaries, |(bytes_at, units_at)|
+        match (EditSpan.byte_to_utf16(browser_text, bytes_at), EditSpan.utf16_to_byte(browser_text, units_at)) {
+            (Ok(actual_units), Ok(actual_bytes)) => actual_units == units_at and actual_bytes == bytes_at
+            _ => Bool.False
+        })
+        and match (
+            EditSpan.byte_to_utf16(browser_text, 2),
+            EditSpan.byte_to_utf16(browser_text, 9),
+            EditSpan.utf16_to_byte(browser_text, 3),
+            EditSpan.utf16_to_byte(browser_text, 6),
+            EditSpan.utf16_to_byte("", 0),
+            EditSpan.utf16_to_byte("€", 1),
+        ) {
+            (Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange),
+                Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange), Ok(0), Ok(3)) => Bool.True
+            _ => Bool.False
+        }
+}
+
+expect {
+    # ASCII, two-byte combining mark, three-byte symbol, then a ZWJ emoji.
+    mixed_text = "é€👩‍💻!"
+    boundaries = [(0.U64, 0.U64), (1, 1), (3, 2), (6, 3), (10, 5), (13, 6), (17, 8), (18, 9)]
+    byte_offsets = List.map_with_index(List.repeat(Bool.True, 19), |_, offset| offset)
+    unit_offsets = List.map_with_index(List.repeat(Bool.True, 10), |_, offset| offset)
+    List.all(byte_offsets, |offset| {
+        matches = List.keep_if(boundaries, |(bytes_at, _)| bytes_at == offset)
+        match (List.first(matches), EditSpan.byte_to_utf16(mixed_text, offset)) {
+            (Ok((_, expected_units)), Ok(actual_units)) => expected_units == actual_units
+            (Err(_), Err(EditSpan.ReplaceFailure.SplitScalar)) => Bool.True
+            _ => Bool.False
+        }
+    }) and List.all(unit_offsets, |offset| {
+        matches = List.keep_if(boundaries, |(_, units_at)| units_at == offset)
+        match (List.first(matches), EditSpan.utf16_to_byte(mixed_text, offset)) {
+            (Ok((expected_bytes, _)), Ok(actual_bytes)) => expected_bytes == actual_bytes
+            (Err(_), Err(EditSpan.ReplaceFailure.SplitScalar)) => Bool.True
+            _ => Bool.False
+        }
+    })
+}
+
+expect {
+    exactly_max = Str.join_with(List.repeat("🙂", 1024), "")
+    oversized = Str.concat(exactly_max, "z")
+    match (
+        EditSpan.utf16_to_byte(exactly_max, 2048),
+        EditSpan.byte_to_utf16(exactly_max, 4096),
+        EditSpan.utf16_to_byte(exactly_max, 2047),
+        EditSpan.byte_to_utf16(exactly_max, 4095),
+        EditSpan.utf16_to_byte(oversized, 0),
+        EditSpan.byte_to_utf16(oversized, 0),
+    ) {
+        (Ok(4096), Ok(2048), Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.SplitScalar),
+            Err(EditSpan.ReplaceFailure.TooManyBytes), Err(EditSpan.ReplaceFailure.TooManyBytes)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    selection_text = "aé🙂z"
+    match (
+        EditSpan.utf16_range_to_bytes(selection_text, 2, 4),
+        EditSpan.utf16_range_to_bytes(selection_text, 4, 4),
+        EditSpan.utf16_range_to_bytes(selection_text, 0, 5),
+        EditSpan.utf16_range_to_bytes(selection_text, 4, 2),
+        EditSpan.utf16_range_to_bytes(selection_text, 3, 4),
+        EditSpan.utf16_range_to_bytes(selection_text, 2, 3),
+        EditSpan.utf16_range_to_bytes(selection_text, 4, 6),
+    ) {
+        (Ok(emoji_range), Ok(cursor), Ok(full_range), Err(EditSpan.ReplaceFailure.InvalidRange),
+            Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.SplitScalar),
+            Err(EditSpan.ReplaceFailure.InvalidRange)) =>
+                emoji_range.start == 3 and emoji_range.stop == 7
+                    and cursor.start == 7 and cursor.stop == 7
+                    and full_range.start == 0 and full_range.stop == 8
+                    and match EditSpan.slice_exact(selection_text, emoji_range.start, emoji_range.stop) {
+                        Ok(piece) => piece == "🙂"
+                        _ => Bool.False
+                    }
+        _ => Bool.False
+    }
+}
+
+expect {
+    browser_fixture = "aé🙂€z"
+    conversion_table = [0.U64, 1, 3, 99, 7, 10, 11]
+    browser_points = [0.U64, 1, 2, 3, 4, 5, 6, 7]
+    List.all(browser_points, |lo| List.all(browser_points, |hi| {
+        expected_start = List.get(conversion_table, lo) ?? 100
+        expected_stop = List.get(conversion_table, hi) ?? 100
+        match EditSpan.utf16_range_to_bytes(browser_fixture, lo, hi) {
+            Ok(range) => lo <= hi and expected_start < 99 and expected_stop < 99
+                and range.start == expected_start and range.stop == expected_stop
+            Err(EditSpan.ReplaceFailure.InvalidRange) => lo > hi or expected_start == 100
+                or (expected_start < 99 and expected_stop == 100)
+            Err(EditSpan.ReplaceFailure.SplitScalar) => lo <= hi and expected_start < 100
+                and (expected_start == 99 or expected_stop == 99)
+            _ => Bool.False
+        }
+    }))
+}

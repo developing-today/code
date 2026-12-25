@@ -143,6 +143,9 @@ jobs:
       - name: Roc module tests
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-test.sh
 
+      - name: Every app entrypoint compiles and every app and shared package passes its tests
+        run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-check-apps.sh --jobs 4 --tests
+
       - name: Game tests (incl. the playthrough smoke expects)
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/space-invaders/program/main.roc
 
@@ -316,6 +319,12 @@ jobs:
       - name: Paddle Ball tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
 
+      - name: Snake Arena tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/snake-arena/game/main.roc
+
+      - name: Tetromino Well tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/tetromino-well/game/main.roc
+
       - name: Bricks tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
 
@@ -338,7 +347,7 @@ jobs:
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
 
       - name: Cart Runner replay and restore tests
-        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
 
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc
@@ -518,6 +527,9 @@ jobs:
 
       - name: Drive all 4 built *-web.wasm modules through web/runtime.mjs
         run: node pkgs/id/examples/roc-web-wasm/test/smoke.mjs
+
+      - name: Check every built web app against the shared contract
+        run: node pkgs/id/examples/roc-web-wasm/test/web-contract.mjs
 
       - name: Run roc-web-wasm renderer tests
         run: node --test pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs

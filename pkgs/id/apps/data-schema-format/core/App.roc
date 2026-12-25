@@ -1,5 +1,7 @@
 import kit.Commands
 import kit.Panel
+import graph.Graph
+import graph.Backup
 
 App := {}.{
     State : Model
@@ -42,11 +44,11 @@ Problem : { at : U64, msg : Str }
 ## being edited. `action` is the last successful operation: "" shows the
 ## draft, "format", "minify" and "check" show their result, and "from json"
 ## (or toml, kdl) shows a document converted from that syntax.
-Model : { syntax : U64, lines : List(Str), action : Str, output : List(Str), message : Str, ok : Bool }
+Model : { syntax : U64, lines : List(Str), action : Str, output : List(Str), rev : U64, pinned : Bool, message : Str, ok : Bool }
 
 title = "JSON, KDL & TOML Formatter"
 app_id = "data-schema-format"
-help = "Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, or convert with to json, to toml or to kdl."
+help = "Enter json, toml or kdl and a one-line document, or add more lines with add. Then enter format, minify or check, convert with to json, to toml or to kdl, or pin/unpin."
 
 max_line : U64
 max_line = 1000
@@ -59,6 +61,9 @@ max_bytes = 16000
 
 max_depth : U64
 max_depth = 64
+
+max_snapshot_bytes : U64
+max_snapshot_bytes = 65536
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -75,11 +80,8 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-records : Model -> Str
-records = |model| Panel.records(panel(model))
-
 init : U64 -> Model
-init = |_seed| { syntax: 0, lines: [], action: "", output: [], message: help, ok: Bool.True }
+init = |_seed| { syntax: 0, lines: [], action: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
 
 example : Model -> Model
 example = |model| {
@@ -89,16 +91,13 @@ example = |model| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, max_line) {
-    TooLong => refuse(model, "Use at most ${max_line.to_str()} UTF-8 bytes on one line. Add longer documents line by line with add.")
-    Multiline => refuse(model, "Enter one line at a time. Add each line of a longer document with add.")
+    TooLong => Commands.fail(model, "Use at most ${max_line.to_str()} UTF-8 bytes on one line. Add longer documents line by line with add.")
+    Multiline => Commands.fail(model, "Enter one line at a time. Add each line of a longer document with add.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => example(model)
     Submit(_words) => apply(model, raw)
 }
-
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
 
 syntax_name : U64 -> Str
 syntax_name = |syntax| if syntax == 1 { "TOML" } else if syntax == 2 { "KDL" } else { "JSON" }
@@ -110,12 +109,16 @@ syntax_of : Str -> U64
 syntax_of = |word| if word == "json" { 0 } else if word == "toml" { 1 } else if word == "kdl" { 2 } else { 3 }
 
 ## The command word and the rest of the line, with its spacing kept.
-split_command : Str -> { command : Str, rest : Str }
+split_command : Str -> { command : Str, rest : Str, rest_bad_ctl : Bool }
 split_command = |raw| {
     bytes = drop_trailing_space(drop_leading_space(Str.to_utf8(raw)))
     word = List.take_first(bytes, first_space(bytes, 0))
     rest = drop_leading_space(List.drop_first(bytes, List.len(word)))
-    { command: lower_ascii(bytes_to_str(word)), rest: bytes_to_str(rest) }
+    {
+        command: lower_ascii(bytes_to_str(word)),
+        rest: bytes_to_str(rest),
+        rest_bad_ctl: List.any(rest, |b| b < 32 and b != 9),
+    }
 }
 
 first_space : List(U8), U64 -> U64
@@ -141,22 +144,30 @@ apply = |model, raw| {
     if chosen < 3 {
         if rest == "" {
             settled(model, { ..model, syntax: chosen, action: "" })
+        } else if parts.rest_bad_ctl {
+            Commands.fail(model, "Control characters other than tabs are not allowed in a document line.")
         } else {
             settled(model, { ..model, syntax: chosen, lines: [rest], action: "" })
         }
     } else if command == "add" {
         total = List.fold(model.lines, Str.count_utf8_bytes(rest), |sum, line| sum + Str.count_utf8_bytes(line) + 1)
-        if List.len(model.lines) >= max_lines or total > max_bytes {
-            refuse(model, "A document holds at most ${max_lines.to_str()} lines and ${max_bytes.to_str()} bytes.")
+        if parts.rest_bad_ctl {
+            Commands.fail(model, "Control characters other than tabs are not allowed in a document line.")
+        } else if List.len(model.lines) >= max_lines or total > max_bytes {
+            Commands.fail(model, "A document holds at most ${max_lines.to_str()} lines and ${max_bytes.to_str()} bytes.")
         } else {
             settled(model, { ..model, lines: List.append(model.lines, rest), action: "" })
         }
     } else if command == "undo" and rest == "" {
         if List.is_empty(model.lines) {
-            refuse(model, "There is no line to remove.")
+            Commands.fail(model, "There is no line to remove.")
         } else {
             settled(model, { ..model, lines: List.drop_last(model.lines, 1), action: "" })
         }
+    } else if command == "pin" and rest == "" {
+        { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+    } else if command == "unpin" and rest == "" {
+        { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
     } else if command == "clear" and rest == "" {
         settled(model, { ..model, lines: [], action: "" })
     } else if (command == "format" or command == "minify" or command == "check") and rest == "" {
@@ -164,17 +175,22 @@ apply = |model, raw| {
     } else if command == "to" {
         target = syntax_of(lower_ascii(rest))
         if target >= 3 {
-            refuse(model, "Convert with to json, to toml or to kdl.")
+            Commands.fail(model, "Convert with to json, to toml or to kdl.")
         } else if target == model.syntax {
-            refuse(model, "The document is already ${syntax_name(target)}. Enter format to tidy it.")
+            Commands.fail(model, "The document is already ${syntax_name(target)}. Enter format to tidy it.")
         } else {
             match convert(model.syntax, target, model.lines) {
-                Ok(lines) => settled(model, { ..model, syntax: target, lines, action: "from ${syntax_word(model.syntax)}" })
-                Err(message) => refuse(model, message)
+                Ok(lines) =>
+                    if List.len(lines) > max_lines or doc_total_bytes(lines) > max_bytes or List.any(lines, |l| Str.count_utf8_bytes(l) > max_line) {
+                        Commands.fail(model, "Converted document exceeds the ${max_lines.to_str()}-line, ${max_line.to_str()}-byte/line, or ${max_bytes.to_str()}-byte document limit.")
+                    } else {
+                        settled(model, { ..model, syntax: target, lines, action: "from ${syntax_word(model.syntax)}" })
+                    }
+                Err(message) => Commands.fail(model, message)
             }
         }
     } else {
-        refuse(model, "Unknown command. Enter help to see the commands.")
+        Commands.fail(model, "Unknown command. Enter help to see the commands.")
     }
 }
 
@@ -182,8 +198,8 @@ apply = |model, raw| {
 ## keep the previous state and report the problem.
 settled : Model, Model -> Model
 settled = |previous, next| match settle(next) {
-    Ok(model) => model
-    Err(message) => refuse(previous, message)
+    Ok(model) => { ..model, rev: previous.rev + 1 }
+    Err(message) => Commands.fail(previous, message)
 }
 
 ## The output and message depend only on the syntax, the lines and the
@@ -1499,54 +1515,231 @@ is_scalar = |value| match value {
 
 # --- snapshots ------------------------------------------------------------------
 
-## A snapshot is the syntax, the lines and the last action, as JSON.
-snapshot : Model -> Str
-snapshot = |model| json_min(Value.Obj([
-    { key: "v", value: Value.Num("1") },
-    { key: "syntax", value: Value.Text(syntax_word(model.syntax)) },
-    { key: "action", value: Value.Text(model.action) },
-    { key: "lines", value: Value.Arr(List.map(model.lines, |line| Value.Text(line))) },
-]))
-
-restore : Str -> Model
-restore = |text| match json_document(Str.to_utf8(text)) {
-    Ok(doc) => {
-        fields = object_fields(doc)
-        syntax = syntax_of(text_of(lookup(fields, "syntax")))
-        action = text_of(lookup(fields, "action"))
-        lines = match lookup(fields, "lines") {
-            Ok(Value.Arr(items)) => List.map(items, |item| text_of(Ok(item)))
-            _ => []
-        }
-        lines_ok = match lookup(fields, "lines") {
-            Ok(Value.Arr(items)) => List.all(items, |item| match item {
-                Value.Text(line) => Str.count_utf8_bytes(line) <= max_line
-                _ => Bool.False
-            })
-            _ => Bool.False
-        }
-        version_ok = match lookup(fields, "v") {
-            Ok(Value.Num(version)) => version == "1"
-            _ => Bool.False
-        }
-        actions = ["", "format", "minify", "check", "from json", "from toml", "from kdl"]
-        valid = version_ok and syntax < 3 and lines_ok and List.len(lines) <= max_lines and List.contains(actions, action)
-        if valid {
-            match settle({ syntax, lines, action, output: [], message: "", ok: Bool.True }) {
-                Ok(model) => model
-                Err(_) => init(0)
-            }
-        } else {
-            init(0)
-        }
+persistence_hint : Model -> Str
+persistence_hint = |model|
+    if model.pinned {
+        "pinned_permanent"
+    } else if model.rev > 0 or !List.is_empty(model.lines) {
+        "auto_saved"
+    } else {
+        "ephemeral"
     }
-    Err(_) => init(0)
+
+jbool : Bool -> Str
+jbool = |b| if b { "true" } else { "false" }
+
+jobj : List(Str) -> Str
+jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
+
+workspace_snapshot_json : Model -> Str
+workspace_snapshot_json = |model| jobj([
+    "\"schema\":\"id.workspace/v1\"",
+    "\"v\":1",
+    "\"app_id\":${jq(app_id)}",
+    "\"rev\":${U64.to_str(model.rev)}",
+    "\"pinned\":${jbool(model.pinned)}",
+    "\"syntax\":${jq(syntax_word(model.syntax))}",
+    "\"action\":${jq(model.action)}",
+    "\"lines\":${jarr(List.map(model.lines, jq))}",
+])
+
+## A snapshot holds id.workspace/v1 metadata plus syntax, lines, and last action.
+snapshot : Model -> Str
+snapshot = |model| workspace_snapshot_json(model)
+
+parse_u64_str : Str -> Try(U64, [Bad])
+parse_u64_str = |s| {
+    bs = Str.to_utf8(s)
+    n = List.len(bs)
+    if n == 0 or n > 18 {
+        Err(Bad)
+    } else {
+        List.fold(bs, Ok(0), |acc, b| match acc {
+            Err(_) => Err(Bad)
+            Ok(v) =>
+                if b >= 48 and b <= 57 {
+                    Ok(v * 10 + U8.to_u64(b - 48))
+                } else {
+                    Err(Bad)
+                }
+        })
+    }
 }
 
-text_of : Try(Value, [Missing]) -> Str
-text_of = |found| match found {
-    Ok(Value.Text(text)) => text
-    _ => ""
+has_key : Value, Str -> Bool
+has_key = |v, k| match v {
+    Value.Obj(fields) => List.any(fields, |f| f.key == k)
+    _ => Bool.False
+}
+
+v_get : Value, Str -> Try(Value, [Bad])
+v_get = |v, k| match v {
+    Value.Obj(fields) => {
+        matches = List.keep_if(fields, |f| f.key == k)
+        match matches {
+            [only] => Ok(only.value)
+            _ => Err(Bad)
+        }
+    }
+    _ => Err(Bad)
+}
+
+j_str : Value, Str -> Try(Str, [Bad])
+j_str = |j, k| match v_get(j, k) {
+    Ok(Value.Text(s)) => Ok(s)
+    _ => Err(Bad)
+}
+
+j_u64 : Value, Str -> Try(U64, [Bad])
+j_u64 = |j, k| match v_get(j, k) {
+    Ok(Value.Num(ns)) => parse_u64_str(ns)
+    _ => Err(Bad)
+}
+
+j_bool : Value, Str -> Try(Bool, [Bad])
+j_bool = |j, k| match v_get(j, k) {
+    Ok(Value.Bool(b)) => Ok(b)
+    _ => Err(Bad)
+}
+
+j_arr : Value, Str -> Try(List(Value), [Bad])
+j_arr = |j, k| match v_get(j, k) {
+    Ok(Value.Arr(arr)) => Ok(arr)
+    _ => Err(Bad)
+}
+
+decode_doc_lines : List(Value) -> Try(List(Str), [Bad])
+decode_doc_lines = |arr|
+    if List.len(arr) > max_lines {
+        Err(Bad)
+    } else {
+        List.fold(arr, Ok([]), |acc, item| match acc {
+            Err(_) => Err(Bad)
+            Ok(out) => match item {
+                Value.Text(s) => {
+                    bs = Str.to_utf8(s)
+                    if List.len(bs) <= max_line and !List.any(bs, |b| b < 32 and b != 9) {
+                        Ok(List.append(out, bytes_to_str(bs)))
+                    } else {
+                        Err(Bad)
+                    }
+                }
+                _ => Err(Bad)
+            }
+        })
+    }
+
+doc_total_bytes : List(Str) -> U64
+doc_total_bytes = |lines|
+    List.fold(lines, { sum: 0, idx: 0 }, |acc, line| {
+        sep : U64
+        sep = if acc.idx == 0 { 0 } else { 1 }
+        { sum: acc.sum + Str.count_utf8_bytes(line) + sep, idx: acc.idx + 1 }
+    }).sum
+
+settle_restored : U64, List(Str), Str, U64, Bool -> Model
+settle_restored = |syntax, lines, action, rev, pinned| {
+    actions = ["", "format", "minify", "check", "from json", "from toml", "from kdl"]
+    if syntax >= 3 or List.len(lines) > max_lines or doc_total_bytes(lines) > max_bytes or !List.contains(actions, action) {
+        init(0)
+    } else {
+        match settle({ syntax, lines, action, output: [], rev, pinned, message: "", ok: Bool.True }) {
+            Ok(model) =>
+                if pinned {
+                    { ..model, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+                } else {
+                    model
+                }
+            Err(_) => init(0)
+        }
+    }
+}
+
+restore : Str -> Model
+restore = |raw| {
+    bytes = Str.to_utf8(raw)
+    n = List.len(bytes)
+    if n == 0 or n > max_snapshot_bytes {
+        init(0)
+    } else {
+        match json_document(bytes) {
+            Err(_) => init(0)
+            Ok(root) =>
+                if has_key(root, "schema") {
+                    match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "syntax"), j_str(root, "action"), j_arr(root, "lines")) {
+                        (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(syn_s), Ok(action), Ok(l_arr)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id =>
+                            match decode_doc_lines(l_arr) {
+                                Ok(lines) => settle_restored(syntax_of(syn_s), lines, action, rev, pinned)
+                                Err(_) => init(0)
+                            }
+                        _ => init(0)
+                    }
+                } else {
+                    # Legacy v1 JSON migration (only when "schema" key is truly absent)
+                    match (j_u64(root, "v"), j_str(root, "syntax"), j_str(root, "action"), j_arr(root, "lines")) {
+                        (Ok(ver), Ok(syn_s), Ok(action), Ok(l_arr)) if ver == 1 =>
+                            match decode_doc_lines(l_arr) {
+                                Ok(lines) => settle_restored(syntax_of(syn_s), lines, action, 0, Bool.False)
+                                Err(_) => init(0)
+                            }
+                        _ => init(0)
+                    }
+                }
+        }
+    }
+}
+
+build_graph_proposal : Model, Str -> Str
+build_graph_proposal = |model, ws_json| {
+    hint = persistence_hint(model)
+    ops = [
+        Document("id.workspace/v1:${app_id}:workspace", ws_json),
+        TextProperty("$0", "schema", "id.workspace/v1"),
+        TextProperty("$0", "app_id", app_id),
+        TextProperty("$0", "persistence_hint", hint),
+        IntProperty("$0", "rev", U64.to_i64_wrap(model.rev)),
+        BoolProperty("$0", "pinned", model.pinned),
+        TextProperty("$0", "syntax", syntax_word(model.syntax)),
+    ]
+    match Graph.plan_with_limits(ops, { operations: 64, bytes: 65536 }) {
+        Ok(plan_json) => plan_json
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
+build_backup_manifest_json : Model, Str, Str -> Str
+build_backup_manifest_json = |model, gp_str, ws_str|
+    Backup.manifest_json(app_id, "${app_id}-rev-${U64.to_str(model.rev)}", [
+        Backup.artifact("instances/${app_id}/graph-proposal.json", "application/json", gp_str),
+        Backup.artifact("instances/${app_id}/workspace.json", "application/json", ws_str),
+    ])
+
+records : Model -> Str
+records = |model| {
+    ws_json = workspace_snapshot_json(model)
+    gp_str = build_graph_proposal(model, ws_json)
+    hint = persistence_hint(model)
+    ws_export = jobj([
+        "\"schema\":\"id.workspace/v1\"",
+        "\"app_id\":${jq(app_id)}",
+        "\"rev\":${U64.to_str(model.rev)}",
+        "\"pinned\":${jbool(model.pinned)}",
+        "\"syntax\":${jq(syntax_word(model.syntax))}",
+        "\"action\":${jq(model.action)}",
+        "\"line_count\":${U64.to_str(List.len(model.lines))}",
+    ])
+    backup_obj = build_backup_manifest_json(model, gp_str, ws_json)
+    jobj([
+        "\"app_id\":${jq(app_id)}",
+        "\"message\":${jq(model.message)}",
+        "\"ok\":${jbool(model.ok)}",
+        "\"lines\":${jarr(List.map(model.output, jq))}",
+        "\"workspace_schema\":\"id.workspace/v1\"",
+        "\"persistence_hint\":${jq(hint)}",
+        "\"workspace_export\":${ws_export}",
+        "\"graph_proposal\":${jq(gp_str)}",
+        "\"backup_manifest\":${backup_obj}",
+    ])
 }
 
 # --- small helpers -------------------------------------------------------------
@@ -1677,9 +1870,164 @@ expect {
     ]
     List.all(states, |m| restore(snapshot(m)) == m and view(restore(snapshot(m))) == view(m))
 }
-expect snapshot(run(["json {\"a\":1}", "format"])) == "{\"v\":1,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{\\\"a\\\":1}\"]}"
+expect snapshot(run(["json {\"a\":1}", "format"])) == "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":2,\"pinned\":false,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{\\\"a\\\":1}\"]}"
 expect restore("not json") == init(0)
 expect restore("{\"v\":1,\"syntax\":\"json\",\"action\":\"format\",\"lines\":[\"{oops\"]}") == init(0)
 expect restore("{\"v\":1,\"syntax\":\"toml\",\"action\":\"from json\",\"lines\":[\"b = 1\",\"a = 1\"]}") != init(0)
 expect restore("{\"v\":2,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
 expect Str.contains(records(example(init(0))), "Formatted JSON")
+
+# R24-M4 persistence parity: wants, persistence_hint, id.workspace/v1, id.backup/v2 BLAKE3 digest, bounded tamper-reject restore
+expect wants(init(0)) == "{}"
+expect {
+    m0 = init(0)
+    m_edit = run(["json {\"a\":1}"])
+    m1 = run(["json {\"a\":1}", "format", "pin"])
+    m2 = update(m1, 1, "unpin")
+    persistence_hint(m0) == "ephemeral"
+    and persistence_hint(m_edit) == "auto_saved"
+    and persistence_hint(m1) == "pinned_permanent"
+    and persistence_hint(m2) == "auto_saved"
+    and restore(snapshot(m1)) == m1
+}
+expect {
+    restore("{corrupt") == init(0)
+    and restore("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":0,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[]}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"a\\u0000b\"]}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"a\\u001bb\"]}") == init(0)
+    and restore(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
+}
+expect {
+    m = run(["json {\"a\":1}", "format", "pin"])
+    r = records(m)
+    Str.contains(r, "\"workspace_schema\":\"id.workspace/v1\"")
+    and Str.contains(r, "\"persistence_hint\":\"pinned_permanent\"")
+    and (match json_document(Str.to_utf8(r)) {
+        Err(_) => Bool.False
+        Ok(obj) => {
+            gp_ok = match j_str(obj, "graph_proposal") {
+                Ok(gp) => Str.contains(gp, "\"operations\"")
+                Err(_) => Bool.False
+            }
+            bm_ok = match v_get(obj, "backup_manifest") {
+                Err(_) => Bool.False
+                Ok(bm) => match (j_str(bm, "schema"), j_str(bm, "manifest_digest"), j_arr(bm, "entries")) {
+                    (Ok(sc), Ok(dg), Ok(ents)) => sc == "id.backup/v2" and List.len(Str.to_utf8(dg)) == 64 and List.len(ents) == 2
+                    _ => Bool.False
+                }
+            }
+            gp_ok and bm_ok
+        }
+    })
+}
+
+# Iter 3 regressions: duplicate "schema" fails closed, live control bytes refused, restored >16 KB raw doc fails closed
+expect {
+    dup_v99 = "{\"schema\":\"id.workspace/v99\",\"schema\":\"evil\",\"v\":1,\"app_id\":\"other-app\",\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"{\\\"pwned\\\":1}\"]}"
+    dup_v1_v99 = "{\"schema\":\"id.workspace/v1\",\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"other\",\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"{\\\"a\\\":1}\"]}"
+    dup_both_v99 = "{\"schema\":\"id.workspace/v99\",\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"other\",\"rev\":99,\"pinned\":true,\"syntax\":\"json\",\"action\":\"\",\"lines\":[\"{\\\"hijack\\\":true}\"]}"
+    restore(dup_v99) == init(0)
+    and restore(dup_v1_v99) == init(0)
+    and restore(dup_both_v99) == init(0)
+}
+expect {
+    base = run(["json {\"a\":1}"])
+    ctl_add_soh = update(base, 1, Str.from_utf8_lossy([97, 100, 100, 32, 97, 1, 98]))
+    ctl_add_esc = update(base, 1, Str.from_utf8_lossy([97, 100, 100, 32, 97, 27, 98]))
+    ctl_json_soh = update(base, 1, Str.from_utf8_lossy([106, 115, 111, 110, 32, 34, 97, 1, 98, 34]))
+    ctl_json_esc = update(base, 1, Str.from_utf8_lossy([106, 115, 111, 110, 32, 34, 97, 27, 98, 34]))
+    !ctl_add_soh.ok and ctl_add_soh.lines == base.lines
+    and !ctl_add_esc.ok and ctl_add_esc.lines == base.lines
+    and !ctl_json_soh.ok and ctl_json_soh.lines == base.lines
+    and !ctl_json_esc.ok and ctl_json_esc.lines == base.lines
+}
+expect {
+    bs_900 = Str.from_utf8_lossy(List.repeat(92, 1800))
+    arr_items = Str.join_with(List.repeat("\"${bs_900}\"", 20), ",")
+    over_16k = "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"data-schema-format\",\"rev\":1,\"pinned\":false,\"syntax\":\"json\",\"action\":\"\",\"lines\":[${arr_items}]}"
+    Str.count_utf8_bytes(over_16k) < max_snapshot_bytes and restore(over_16k) == init(0)
+}
+
+# Iter 4 regressions (rev2 Finding 1): convert() enforces max_lines, max_line, and max_bytes before settled()
+expect {
+    hdr = "toml [${Str.join_with(List.repeat("a", 40), ".")}]"
+    x90 = Str.from_utf8_lossy(List.repeat(120, 90))
+    adds = List.map_with_index(List.repeat(0, 100), |_, i| "add k${i.to_str()}=\"${x90}\"")
+    loaded = run(List.concat([hdr], adds))
+    res = update(loaded, 1, "to json")
+    loaded.ok
+    and !res.ok
+    and Str.contains(res.message, "Converted document exceeds")
+    and res.syntax == loaded.syntax
+    and res.lines == loaded.lines
+    and res.action == loaded.action
+    and res.output == loaded.output
+    and res.rev == loaded.rev
+    and restore(snapshot(res)) == loaded
+}
+expect {
+    hdr = "json ${Str.join_with(List.repeat("{\"a\":", 40), "")}{"
+    x90 = Str.from_utf8_lossy(List.repeat(120, 90))
+    adds = List.map_with_index(List.repeat(0, 100), |_, i| if i < 99 { "add \"k${i.to_str()}\":\"${x90}\"," } else { "add \"k${i.to_str()}\":\"${x90}\"" })
+    close = "add ${Str.from_utf8_lossy(List.repeat(125, 41))}"
+    loaded = run(List.concat([hdr], List.concat(adds, [close])))
+    res = update(loaded, 1, "to kdl")
+    loaded.ok
+    and !res.ok
+    and Str.contains(res.message, "Converted document exceeds")
+    and res.syntax == loaded.syntax
+    and res.lines == loaded.lines
+    and res.action == loaded.action
+    and res.output == loaded.output
+    and res.rev == loaded.rev
+    and restore(snapshot(res)) == loaded
+}
+expect {
+    hdr = "toml [${Str.join_with(List.repeat("a", 40), ".")}]"
+    x90 = Str.from_utf8_lossy(List.repeat(120, 90))
+    adds = List.map_with_index(List.repeat(0, 65), |_, i| "add k${i.to_str()}=\"${x90}\"")
+    loaded = run(List.concat([hdr], adds))
+    res = update(loaded, 1, "to json")
+    loaded.ok
+    and res.ok
+    and res.syntax == 0
+    and doc_total_bytes(res.lines) <= max_bytes
+    and List.len(res.lines) <= max_lines
+    and restore(snapshot(res)) == res
+}
+expect {
+    nums = Str.join_with(List.map_with_index(List.repeat(0, 205), |_, i| i.to_str()), ",")
+    loaded = run(["toml a=[${nums}]"])
+    res = update(loaded, 1, "to json")
+    loaded.ok
+    and !res.ok
+    and Str.contains(res.message, "Converted document exceeds")
+    and res.syntax == loaded.syntax
+    and res.lines == loaded.lines
+    and res.action == loaded.action
+    and res.output == loaded.output
+    and res.rev == loaded.rev
+    and restore(snapshot(res)) == loaded
+}
+expect {
+    s60 = Str.from_utf8_lossy(List.repeat(120, 60))
+    items = List.map_with_index(List.repeat(0, 20), |_, i| if i < 19 { "add \"${s60}\"," } else { "add \"${s60}\"" })
+    loaded = run(List.concat(["json {\"a\":["], List.concat(items, ["add ]}"])))
+    res = update(loaded, 1, "to toml")
+    loaded.ok
+    and !res.ok
+    and Str.contains(res.message, "Converted document exceeds")
+    and res.syntax == loaded.syntax
+    and res.lines == loaded.lines
+    and res.action == loaded.action
+    and res.output == loaded.output
+    and res.rev == loaded.rev
+    and restore(snapshot(res)) == loaded
+}
+
+jq : Str -> Str
+jq = |s| json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

@@ -4,13 +4,13 @@ Source: https://github.com/developing-today/code/blob/main/pkgs/id/worker-poc/d1
 
 `id-d1-journal-poc` is a **local-only fit probe, not a service and not a production path**. It is a subfolder of `pkgs/id/worker-poc/` — the package covered in [id-worker-poc: the World Durable Object proof of concept](worker-poc.md) — with its own Wrangler configuration and its own Worker name, which is why it is covered under that exact name here. [The hosted Worker API](hosted-worker.md) and [The hosted edition](../concepts/hosted.md) mention it in passing; this chapter is its full record.
 
-| Item               | Value                                                                                                                                                                  |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker name        | `id-d1-journal-poc`                                                                                                                                                    |
-| Source             | `pkgs/id/worker-poc/d1-journal-poc/` — entry point `worker.mjs`                                                                                                        |
-| Compatibility date | `2025-03-01`                                                                                                                                                           |
+| Item               | Value                                                                                                                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker name        | `id-d1-journal-poc`                                                                                                                                                                                                                               |
+| Source             | `pkgs/id/worker-poc/d1-journal-poc/` — entry point `worker.mjs`                                                                                                                                                                                   |
+| Compatibility date | `2025-03-01`                                                                                                                                                                                                                                      |
 | Database           | Three local-only D1 bindings in `wrangler.toml`: `DB` (`id-d1-journal-poc`, `00000000-0000-0000-0000-000000000001`), plus `TENANT_A_DB` (`...00a1`) and `TENANT_B_DB` (`...00b1`) — **placeholders**, used only by local Wrangler with `--local`. |
-| Status             | A completed probe with a passing local smoke. It is never deployed: its harness always supplies its own temporary persistence directory and the `--local` flag.        |
+| Status             | A completed probe with a passing local smoke. It is never deployed: its harness always supplies its own temporary persistence directory and the `--local` flag.                                                                                   |
 
 ## What it was for, and what it proved
 
@@ -34,9 +34,9 @@ It is an ordinal-allocation and exact-byte fit probe. Its own README is explicit
 
 Three local-only D1 bindings, from `wrangler.toml`:
 
-| Binding | Value |
-| --- | --- |
-| `DB` | D1 database, database name `id-d1-journal-poc`, placeholder database ID `00000000-0000-0000-0000-000000000001`. |
+| Binding       | Value                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DB`          | D1 database, database name `id-d1-journal-poc`, placeholder database ID `00000000-0000-0000-0000-000000000001`.                                               |
 | `TENANT_A_DB` | Per-tenant event-store D1 database `id-d1-journal-poc-tenant-a` (`00000000-0000-0000-0000-0000000000a1`) for `#15538` slice-3 binding-isolation verification. |
 | `TENANT_B_DB` | Per-tenant event-store D1 database `id-d1-journal-poc-tenant-b` (`00000000-0000-0000-0000-0000000000b1`) for `#15538` slice-3 binding-isolation verification. |
 
@@ -44,15 +44,15 @@ There are no routes, no Durable Objects, no secrets and no environment variables
 
 Seven HTTP routes, from `worker.mjs`:
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/health` | Answers the plain text `ok`. Does not touch the database or create the schema. |
-| POST | `/append` | Append one journal entry (shape below) to `DB`. Answers `{world_id, ordinal, bookmark}`. |
-| GET | `/snapshot` | Every entry for the world from `DB`, in ordinal order, as one JSONL body. |
-| GET | `/tail` | Entries from `DB` after the `?after=` ordinal (default `0`), in ordinal order, as one JSONL body. |
-| POST | `/tenant-append` | Append `{author, seq, id, bytes_hex}` into the selected `?tenant=` DB (`bridge_events`/`bridge_chains`), enforcing contiguous `next_seq` (`422` on gap). |
-| GET | `/tenant-event` | Read `{id, bytes_hex}` by `?tenant=&author=&seq=` from the tenant's isolated D1 database. |
-| GET | `/tenant-head` | Read `{next_seq, head}` for `?tenant=&author=` from the tenant's isolated `bridge_chains` table. |
+| Method | Path             | Purpose                                                                                                                                                  |
+| ------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`        | Answers the plain text `ok`. Does not touch the database or create the schema.                                                                           |
+| POST   | `/append`        | Append one journal entry (shape below) to `DB`. Answers `{world_id, ordinal, bookmark}`.                                                                 |
+| GET    | `/snapshot`      | Every entry for the world from `DB`, in ordinal order, as one JSONL body.                                                                                |
+| GET    | `/tail`          | Entries from `DB` after the `?after=` ordinal (default `0`), in ordinal order, as one JSONL body.                                                        |
+| POST   | `/tenant-append` | Append `{author, seq, id, bytes_hex}` into the selected `?tenant=` DB (`bridge_events`/`bridge_chains`), enforcing contiguous `next_seq` (`422` on gap). |
+| GET    | `/tenant-event`  | Read `{id, bytes_hex}` by `?tenant=&author=&seq=` from the tenant's isolated D1 database.                                                                |
+| GET    | `/tenant-head`   | Read `{next_seq, head}` for `?tenant=&author=` from the tenant's isolated `bridge_chains` table.                                                         |
 
 Any other method/path combination is `404 {"error":"not found"}`.
 
@@ -82,12 +82,12 @@ The append runs in a `first-primary` session: the insert computes the next ordin
 
 Failure shapes, all JSON `{"error": ...}`:
 
-| Status | Cause                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Status | Cause                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `400`  | The body is not exactly one newline-terminated entry; the line is not valid UTF-8 JSON or not a JSON object; a `created` entry names another world or a version other than `1`; a `caps_granted` entry's `granted` is not a string array; the entry kind is neither of the two; or `after` on `/tail` (or tenant parameters on `/tenant-*`) are invalid. Each refusal's message names its specific cause. |
-| `404`  | Any other method/path combination (`{"error":"not found"}`), or a missing `/tenant-event` record.                                                                                                                                                                                                                                                                                         |
-| `422`  | `sequence_gap` returned by `POST /tenant-append` when `seq` does not match the author's contiguous `next_seq` in `bridge_chains`.                                                                                                                                                                                                                                                           |
-| `500`  | Anything else, including a D1 result the code cannot interpret — for example an append that returns no ordinal or no session bookmark, or a stored value that is not a byte array, an `ArrayBuffer` or a typed-array view when read back. The message is the thrown error's message.                                                                                                       |
+| `404`  | Any other method/path combination (`{"error":"not found"}`), or a missing `/tenant-event` record.                                                                                                                                                                                                                                                                                                         |
+| `422`  | `sequence_gap` returned by `POST /tenant-append` when `seq` does not match the author's contiguous `next_seq` in `bridge_chains`.                                                                                                                                                                                                                                                                         |
+| `500`  | Anything else, including a D1 result the code cannot interpret — for example an append that returns no ordinal or no session bookmark, or a stored value that is not a byte array, an `ArrayBuffer` or a typed-array view when read back. The message is the thrown error's message.                                                                                                                      |
 
 ## Running its proof
 
@@ -97,10 +97,10 @@ From `pkgs/id/worker-poc/`:
 node d1-journal-poc/smoke.mjs
 ```
 
-The harness needs Node.js 22 or newer and `wrangler` on `PATH`, and enforces a strict zero-argument interface (any supplied argument exits with status `2` before creating temporary state or starting Wrangler). It starts its own local Wrangler Worker on a free ephemeral port with a unique temporary D1 persistence directory, runs the checks — one synthetic world, the version-1 `created` and `caps_granted` entries, a bookmark carried from an append to a separate request, snapshot bytes plus a later tail compared byte-for-byte against the submitted JSONL, and the `#15538` slice-3 per-tenant binding-isolation round-trip (`TENANT_A_DB` vs `TENANT_B_DB`) — and stops and removes both the Worker and the directory on exit. It does not use the parent package's Wrangler configuration or its Durable Object database.
+The harness needs Node.js 22 or newer and `wrangler` on `PATH`. It starts its own local Wrangler Worker on a free ephemeral port with a unique temporary D1 persistence directory, runs both the journal-fit checks (one synthetic world, the version-1 `created` and `caps_granted` entries, a bookmark carried from an append to a separate request, snapshot bytes plus a later tail compared byte-for-byte against the submitted JSONL) and the `#15538` slice-3 per-tenant binding-isolation checks (appending and reading an event/head through `TENANT_A_DB` via `?tenant=a` while asserting `TENANT_B_DB` via `?tenant=b` returns `404` on `/tenant-event` and `{next_seq: 0, head: null}` on `/tenant-head`), and stops and removes both the Worker and the directory on exit. It does not use the parent package's Wrangler configuration or its Durable Object database.
 
 ## Where its ideas landed, and what it is not
 
 - The probe is evidence for the serverless storage question, not a component of the answer in production form. The design thread it feeds — D1 versus Turso for the serverless edition (#5681), the D1 journal fit design and spike (#5864, from #5681), and the #5863 storage contract it names as still open — is carried in this book's research and design chapters, including [Adopt the IndexedDB request-batch profile](../research/store.md) and [Design: hosted and serverless editions](../design/hosted-editions.md). [Data stores and schemas](data-stores.md) records its journal header beside the other stores: version `1`, entries `created` and `caps_granted`, and the note that a D1 bookmark is not a stream cursor.
-- Nothing references it as a dependency: although the hosted Worker (`pkgs/id/hosted-worker`) now binds its own provisioned `TENANCY_DB` D1 database (`id-hosted-tenancy`) alongside Durable Object SQLite storage and R2, it does not import or depend on `id-d1-journal-poc`, and no NixOS module, host configuration or workflow deploys or invokes this Worker. Its three placeholder database IDs name no real databases.
+- Nothing references it as a dependency: the hosted Worker (`pkgs/id/hosted-worker`) uses four SQLite-backed Durable Object classes (`UserDO` for per-user key-value data, blob references, and bridge store; `TenantOpsDO` for tenancy provisioning; `PublicPlaneDO` for the public plane and GC sweeper; and `BlobHolderDO` / `BLOB_HOLDERS` migration `v4` for the plaintext blob holder ledger, `#29536`), stores blobs in R2, and binds its own Cloudflare D1 database (`TENANCY_DB` / `id-hosted-tenancy`, migrations in `tenancy/migrations`) for tenancy metadata rather than using this probe's `journal_entries` table. No NixOS module, host configuration or workflow deploys or invokes `id-d1-journal-poc`, and its placeholder database IDs name no real databases.
 - It is not a second journal implementation to build on. A reader who needs the journal's production semantics starts from the native event store and the signed-journal design records, not from this probe's `journal_entries` table.

@@ -35,7 +35,7 @@ never move again.
 
 ## State and replay overlay export
 
-`app.toml` declares `["graph", "graph.read"]`.
+`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 34 `expect` checks).
 `snapshot` holds the seed and the history of every step, undo, restart and
 episode change; `restore` replays it from the seed and restores a fresh
 seed-zero game if any command does not apply or the board disagrees.

@@ -57,9 +57,19 @@ east, 1 west, 2 south, 3 north; turn is the intersection where it turns, or
 a 32-bit FNV-1a `hash` of the whole state. Snapshots hold the full state
 with that hash, and `restore` refuses one whose hash does not match.
 
+## Platforms & Manifest
+
+Declared in `app.toml` (`id = "traffic-flow-sim"`, `name = "Traffic Flow"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/traffic-flow-sim`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/traffic-flow-sim-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`)**: `game/Game.roc` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `m.tick < horizon` (400) and `{"v":1,"subscribe":[],"requests":[]}` once the horizon is reached.
+- **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+
 ## Tests
 
-- `roc test apps/traffic-flow-sim/game/main.roc` checks the demand and
+- `roc test apps/traffic-flow-sim/game/main.roc` runs 22 inline `expect` tests in `game/Game.roc` checking the demand and
   replay hashes against a reference model, turning, the horizon, plan edits,
   clicks, illegal input and snapshots.
 - `node test-web.mjs` runs the browser WASM against an independent model

@@ -58,6 +58,12 @@ impl Placement {
             Self::ObjectStore => "object_store",
         }
     }
+
+    /// Whether records in this placement target the bound object store.
+    #[must_use]
+    pub const fn is_object_store(self) -> bool {
+        matches!(self, Self::ObjectStore)
+    }
 }
 
 /// One tier's policy as written. Every key is optional; an absent key or
@@ -92,6 +98,12 @@ impl ResolvedTier {
             Some(Retention::Days(days)) => Some(days),
             Some(Retention::Indefinite) | None => None,
         }
+    }
+
+    /// Whether this tier retains records with no expiry (`indefinite`).
+    #[must_use]
+    pub fn is_indefinite(&self) -> bool {
+        self.retention == RETENTION_INDEFINITE
     }
 }
 
@@ -147,6 +159,18 @@ impl TierLookup<'_> {
     pub const fn allows_placement_dependent_operation(&self) -> bool {
         matches!(self, Self::Mapped(_))
     }
+
+    /// Whether the tier identifier was explicitly present in the resolved map.
+    #[must_use]
+    pub const fn is_mapped(&self) -> bool {
+        matches!(self, Self::Mapped(_))
+    }
+
+    /// Whether an unknown tier identifier was held safely in `default`.
+    #[must_use]
+    pub const fn is_held_in_default(&self) -> bool {
+        matches!(self, Self::HeldInDefault(_))
+    }
 }
 
 impl ResolvedTiers {
@@ -173,6 +197,33 @@ impl ResolvedTiers {
             || TierLookup::HeldInDefault(self.default_tier()),
             TierLookup::Mapped,
         )
+    }
+
+    /// Total number of effective tiers in the map (always at least 1 for `default`).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the resolved map holds no tiers at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether `tier` is explicitly defined in the resolved map.
+    #[must_use]
+    pub fn contains_tier(&self, tier: &str) -> bool {
+        self.0.contains_key(tier)
+    }
+
+    /// Number of tiers configured for [`Placement::ObjectStore`].
+    #[must_use]
+    pub fn object_store_tier_count(&self) -> usize {
+        self.0
+            .values()
+            .filter(|tier| tier.placement.is_object_store())
+            .count()
     }
 }
 
@@ -239,4 +290,44 @@ pub(crate) fn validate(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolved_tiers_introspection_and_lookup_predicates() {
+        let mut raw = BTreeMap::new();
+        raw.insert(
+            "archive".to_owned(),
+            TierPolicy {
+                placement: Some(Placement::ObjectStore),
+                retention: Some("365d".to_owned()),
+            },
+        );
+        let tiers = resolved(&raw);
+        assert_eq!(tiers.len(), 2);
+        assert!(tiers.contains_tier(DEFAULT_TIER));
+        assert!(tiers.contains_tier("archive"));
+        assert!(!tiers.contains_tier("unknown"));
+        assert_eq!(tiers.object_store_tier_count(), 1);
+
+        let default_lookup = tiers.lookup(DEFAULT_TIER);
+        assert!(default_lookup.is_mapped());
+        assert!(!default_lookup.is_held_in_default());
+        assert!(default_lookup.policy().is_indefinite());
+        assert!(!default_lookup.policy().placement.is_object_store());
+
+        let archive_lookup = tiers.lookup("archive");
+        assert!(archive_lookup.is_mapped());
+        assert_eq!(archive_lookup.policy().retention_days(), Some(365));
+        assert!(!archive_lookup.policy().is_indefinite());
+        assert!(archive_lookup.policy().placement.is_object_store());
+
+        let unknown_lookup = tiers.lookup("legacy-tier");
+        assert!(!unknown_lookup.is_mapped());
+        assert!(unknown_lookup.is_held_in_default());
+        assert!(!unknown_lookup.allows_placement_dependent_operation());
+    }
 }

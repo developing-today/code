@@ -187,7 +187,11 @@ let
     # Playwright's TypeScript config loader uses Node ESM hooks; Bun installs
     # the package but does not load that config path yet.
     pkgs.nodejs
-  ];
+  ]
+  # cachegrind counts instructions for the id-core hot-path gate
+  # (scripts/core_icount.py, #23063). Shell only: no check derivation
+  # needs it, and Valgrind supports Linux hosts only.
+  ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.valgrind ];
 in
 {
   inherit

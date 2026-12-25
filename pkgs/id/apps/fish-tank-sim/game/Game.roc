@@ -1,4 +1,8 @@
 import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
 
 # Fish Tank: keep a small aquarium healthy for eight days.
 #
@@ -53,27 +57,6 @@ last_beat = 240
 day_length : U64
 day_length = 30
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 cap : U64 -> U64
 cap = |v| if v > 100 { 100 } else { v }
 
@@ -100,13 +83,13 @@ Stocking : { rng : U64, fish : List(Fish), plants : List(U64), placed : U64 }
 stock : U64, Stocking -> Stocking
 stock = |difficulty, s|
     if List.len(s.fish) < fish_count(difficulty) {
-        x = sample(s.rng, columns)
-        y = sample(x.rng, water_rows)
-        d = sample(y.rng, 2)
-        h = sample(d.rng, 30)
+        x = Rng.park_miller_sample(s.rng, columns)
+        y = Rng.park_miller_sample(x.rng, water_rows)
+        d = Rng.park_miller_sample(y.rng, 2)
+        h = Rng.park_miller_sample(d.rng, 30)
         stock(difficulty, { ..s, rng: h.rng, fish: List.append(s.fish, { x: x.index, y: y.index, dir: d.index, hunger: h.index }) })
     } else if s.placed < 2 {
-        c = sample(s.rng, columns)
+        c = Rng.park_miller_sample(s.rng, columns)
         if (List.get(s.plants, c.index) ?? 1) == 0 {
             stock(difficulty, { ..s, rng: c.rng, plants: List.set(s.plants, c.index, 1) ?? s.plants, placed: s.placed + 1 })
         } else {
@@ -175,7 +158,7 @@ swim_one = |clock, middle, acc, f, i| {
                 if p.x != f.x { { rng: acc.rng, x: toward(f.x, p.x), y: f.y, dir: f.dir } }
                 else { { rng: acc.rng, x: f.x, y: toward(f.y, p.y), dir: f.dir } }
             } else {
-                turn = sample(acc.rng, 12)
+                turn = Rng.park_miller_sample(acc.rng, 12)
                 dir0 = if turn.index == 0 { 1 - f.dir } else { f.dir }
                 across =
                     if (clock + i) % 2 == 0 {
@@ -185,7 +168,7 @@ swim_one = |clock, middle, acc, f, i| {
                             if f.x > 0 { { x: f.x - 1, dir: dir0 } } else { { x: f.x + 1, dir: 0 } }
                         }
                     } else { { x: f.x, dir: dir0 } }
-                drift = sample(turn.rng, 4)
+                drift = Rng.park_miller_sample(turn.rng, 4)
                 y =
                     if drift.index == 0 { toward(f.y, middle) }
                     else if drift.index == 1 { if f.y > 0 { f.y - 1 } else { f.y + 1 } }
@@ -281,7 +264,7 @@ points = |m| 100 * List.len(m.fish) + 50 * m.born + 10 * List.fold(m.plants, 0, 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## A fish shows the way it swims (> or <), or } when it is hungry; a pellet is
 ## *. Dirty water shows dots. Plants show their height in the sand.
@@ -297,8 +280,8 @@ cell = |m, x, y| {
 
 tank : Model -> Str
 tank = |m| {
-    pointer = Str.join_with(List.map(indices(columns), |x| if x == m.cursor { "v" } else { " " }), "")
-    water = List.map(indices(water_rows), |y| "|${Str.join_with(List.map(indices(columns), |x| cell(m, x, y)), "")}|")
+    pointer = Str.join_with(List.map(RocList.indices(columns), |x| if x == m.cursor { "v" } else { " " }), "")
+    water = List.map(RocList.indices(water_rows), |y| "|${Str.join_with(List.map(RocList.indices(columns), |x| cell(m, x, y)), "")}|")
     sand = Str.join_with(List.map(m.plants, |h| if h == 0 { "_" } else { h.to_str() }), "")
     Str.join_with(List.concat(List.prepend(water, " ${pointer}"), ["|${sand}|"]), "\n")
 }
@@ -329,39 +312,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"fish-tank-sim\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Fish Tank ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"fish\":${List.len(m.fish).to_str()},\"born\":${m.born.to_str()},\"lost\":${m.died.to_str()},\"dirt\":${m.dirt.to_str()},\"ticks\":${m.clock.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "fish-tank-sim", title: "Fish Tank", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "fish", value: List.len(m.fish) }, { name: "born", value: m.born }, { name: "lost", value: m.died }, { name: "dirt", value: m.dirt }, { name: "ticks", value: m.clock }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the tank beat by beat.
 snapshot : Model -> Str
-snapshot = |m| "FT1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("FT1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("FT1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "FT1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -372,7 +344,7 @@ repeat : Str, U64 -> Str
 repeat = |text, n| Str.join_with(List.repeat(text, n), "")
 
 planted : Model -> List(U64)
-planted = |m| List.keep_if(indices(columns), |c| (List.get(m.plants, c) ?? 0) > 0)
+planted = |m| List.keep_if(RocList.indices(columns), |c| (List.get(m.plants, c) ?? 0) > 0)
 
 ## Seed 0 on Normal: two more plants, then three pellets every 25 beats.
 route_zero : Str

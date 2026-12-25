@@ -133,10 +133,43 @@ impl HostingPoolInner {
         pool
     }
 
+    pub(crate) fn hydrate_lan_controller(&self) -> id_worlds::instance_pool::LanGameHostController {
+        let mut pool =
+            InstancePoolOrchestrator::new("web-local-node", InstancePoolConfig::default());
+        pool.set_overload_level(self.overload);
+        for reg in &self.registrations {
+            pool.register_game(reg.clone());
+        }
+        let mut ctrl = id_worlds::instance_pool::LanGameHostController::from_pool(pool);
+        for hosted in &self.hosted_games {
+            let Some(live) = self
+                .instances
+                .iter()
+                .find(|inst| inst.instance_id == hosted.instance.instance_id)
+            else {
+                // Skip drained instances so telemetry/graduation cannot resurrect them.
+                continue;
+            };
+            let mut merged = hosted.clone();
+            merged.instance = live.clone();
+            let _ = ctrl.restore_hosted_game(merged);
+        }
+        for inst in &self.instances {
+            let _ = ctrl.pool_mut().restore_instance(inst.clone());
+        }
+        ctrl.set_next_instance_seq(self.next_instance_seq);
+        ctrl
+    }
+
     pub(crate) fn sync_instances_from_pool(&mut self, pool: &InstancePoolOrchestrator) {
         self.next_instance_seq = pool.next_instance_seq();
         self.overload = pool.overload_level();
         self.instances = pool.instances().into_iter().cloned().collect();
+        for hosted in &mut self.hosted_games {
+            if let Some(live) = pool.instance(&hosted.instance.instance_id) {
+                hosted.instance = live.clone();
+            }
+        }
     }
 }
 
@@ -174,6 +207,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/hosting/lan/games", get(handlers::api_lan_games_get))
         .route("/api/hosting/lan/host", post(handlers::api_lan_host_post))
         .route(
+            "/api/hosting/lan/telemetry",
+            post(handlers::api_lan_telemetry_post),
+        )
+        .route(
             "/api/hosting/pool/instances",
             get(handlers::api_pool_instances_get),
         )
@@ -185,6 +222,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/hosting/pool/scale",
             post(handlers::api_pool_scale_post),
         )
+        .route("/api/hosting/pool/load", post(handlers::api_pool_load_post))
         .route(
             "/api/hosting/sync/custody",
             get(handlers::api_sync_custody_get),

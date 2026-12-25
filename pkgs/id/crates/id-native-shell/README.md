@@ -3,11 +3,10 @@
 Native reference shell for `id` — F13.6, design
 `doc/2026-11-01_design_id788.md` (issue #788). A Bevy client speaking
 the F13.1 shell contract (`pkgs/id/contract/shell-contract.v1.json`):
-it renders the host's `view` frames and emits only the client frames
-the contract already names (`join`, `input`, `paste`, `resize`,
-`chat`, `screen_subscribe`, `form_result`, `provider_offer`,
-`provider_reply`). It
-adds no frame kinds and needs no host change.
+it renders the host's `view` frames and emits only client frames the
+contract already names (`join`, `screen_subscribe`, `input`, `paste`,
+`resize`, `chat`, `form_result`, `provider_offer`, `provider_reply`).
+It adds no frame kinds and needs no host change.
 
 This crate is a workspace member but deliberately **not** a default
 member, so the ordinary `id` build never acquires Bevy or
@@ -61,31 +60,22 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
   graphical list renders line for line. Richer directory
   surfaces (presence detail, counted/uncounted writer sides)
   remain later #5782 slices.
-- Additional landed modules in this crate:
-  - trusted form presentation (`src/form.rs`, `tests/form_widgets.rs`,
-    #8938): `FormPresenter` renders form surfaces carrying a
-    presentation token whose fields match this presenter's keyboard
-    input manifest, emitting `form_result` frames and re-presenting
-    on `form_result_status` rejections with a fresh token;
-  - local F13.7 provider adapter (`src/providers.rs`,
-    `tests/provider_file_read_e2e.rs`): per-world opt-in,
-    `LocalBounds`, immediate revoke, and local audit entries for
-    `CLIENT_FILE_READ_PROVIDER` (`FileReadExecutor`, enabled per
-    world when `ID_SHELL_FILE_READ_ROOT` is set) and
-    `CLIENT_NOTIFY_PROVIDER` (`NotifyExecutor`, `notify_needs_resync`);
-  - optional paged graph viewer command (`src/commands/graph_view.rs`,
-    `tests/graph_view.rs`, #10235): builds `GraphViewReport` from
-    authorized `id_core::graph::query::run` pages (`MIN_PAGES = 1`)
-    without a second graph store;
-  - offline working-set readiness projection
-    (`src/offline_working_set.rs`, `tests/offline_working_set.rs`):
-    request-scoped readiness status codes (`Request`, `Observation`)
-    without exposing unselected record data;
-  - local-only Ollama tag suggestions (`src/tag_suggestions.rs`):
-    explicitly invoked via `--suggest-tags <one-file>` with
-    `MAX_FILE_BYTES = 32 * 1024` and `MAX_SUGGESTIONS = 12`, keeping
-    selected file bytes outside the world provider API and requiring
-    fresh consent.
+- Additional shipped modules and tests:
+  - trusted form widgets (`src/form.rs`, `tests/form_widgets.rs`,
+    #8938): pure form rendering and `form_result` / presentation-token
+    handling;
+  - client capability provider grant and local audit adapter
+    (`src/providers.rs`, `tests/provider_file_read_e2e.rs`, F13.7);
+  - optional graph neighborhood viewer command
+    (`src/commands/graph_view.rs`, `tests/graph_view.rs`, #10235);
+  - request-scoped offline working-set readiness projection
+    (`src/offline_working_set.rs`, `tests/offline_working_set.rs`);
+  - local-only Ollama tag suggestion boundary (`src/tag_suggestions.rs`,
+    `tests/tag_suggestions_contract.rs`, invoked via
+    `--suggest-tags <one-file>`);
+  - module contract integration suites (`tests/audio_contract.rs`,
+    `tests/directory_contract.rs`, `tests/events_contract.rs`,
+    `tests/render_contract.rs`, `tests/scene_contract.rs`).
 
 ## Recorded shells v1 capability statements
 
@@ -145,7 +135,12 @@ recents persist in `directory-marks.json` beside the client key
 file. The graphical list renders exactly the lines of the
 directory's accessible text table (`DirectoryApp::text_table`).
 Without `--node`/`--capability` the window opens without a
-session and the startup line on stdout says so.
+session and the startup line on stdout says so. Passing
+`--suggest-tags <one-file>` runs the separate interactive local-only
+Ollama tag-suggestion mode (`src/tag_suggestions.rs`, showing a
+disclosure and requiring explicit consent before sending file bytes
+locally); it cannot be combined with `--node`, `--capability`,
+`--world`, `--addr`, or `--no-relay`.
 
 Inside a session, key presses go to the world as the terminal's own
 `input` bytes. Ctrl+Shift+V and Shift+Insert paste the system

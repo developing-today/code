@@ -87,6 +87,10 @@ import {
   outboxListSql,
   readOutbox,
   taskPageSql,
+  recheckSql,
+  SESSION_TASK_SQL,
+  readSessionTask,
+  guardRecheck,
   leaseRowsSql,
   needsUserRowsSql,
   readLaneShareRow,
@@ -334,6 +338,16 @@ export class HranaQueueStore implements QueueStore {
     return rows.map((r) => readTask(r as Record<string, unknown>));
   }
 
+  async latestSessionTask(sessionId: string) {
+    const { rows } = await this.exec(SESSION_TASK_SQL, sessionId, sessionId);
+    return readSessionTask(rows[0]);
+  }
+
+  async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
+    const { rows } = await this.exec(recheckSql(kind), Math.max(0, limit));
+    return rows.map((r) => readTask(r as Record<string, unknown>));
+  }
+
   async liveIdentityCandidates(kind: string, statuses: string[]): Promise<TaskRow[]> {
     if (statuses.length === 0) return [];
     const placeholders = statuses.map(() => "?").join(", ");
@@ -540,7 +554,12 @@ export class HranaQueueStore implements QueueStore {
     return rows.map((r) => readLaneShareRow(r as Record<string, unknown>));
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const grec = guard as Record<string, unknown>;
     const srec = set as Record<string, unknown>;
     const setCols = Object.keys(srec);
@@ -550,6 +569,7 @@ export class HranaQueueStore implements QueueStore {
     const guardCols = Object.keys(grec);
     const conds: string[] = ["id = ?"];
     const condArgs: SqlParam[] = [id];
+    if (recheck) guardRecheck(conds, condArgs, recheck);
     for (const c of guardCols) {
       const v = grec[c] ?? null;
       if (v === null) {

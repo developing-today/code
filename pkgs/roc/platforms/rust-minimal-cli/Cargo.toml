@@ -18,6 +18,9 @@ version = "0.0.1"
 
 [profile.release]
 lto = true
+# Explicit (#27331): release wraps on integer overflow while
+# tests panic; the divergence is chosen, not inherited.
+overflow-checks = false
 strip = "debuginfo"
 # You can comment this out if you hit a segmentation fault similar to the one in see issue github.com/roc-lang/roc/issues/6121
 # Setting this to 1 should improve execution speed by making things easier to optimize for LLVM.

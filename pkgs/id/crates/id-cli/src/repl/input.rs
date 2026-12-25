@@ -216,7 +216,7 @@ pub enum ShellCaptureError {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// let output = shell_capture("echo hello")?;
 /// assert_eq!(output, "hello");
 /// ```
@@ -687,7 +687,7 @@ fn remap_spans(
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// // Simple command passes through
 /// assert!(matches!(
 ///     preprocess_repl_line("list")?,

@@ -80,28 +80,33 @@ public class PlayerHistoryTest {
         assertNull(empty.current());
     }
 
-    @Test public void peekPreviousMembershipAndClearKeepHistoryQueriesConsistent() {
-        PlayerHistory history = new PlayerHistory(Set.of("chess", "notebook", "sketch"), "chess", null);
+    @Test public void peekPreviousMembershipAndClearWorkWithoutBreakingHistory() {
+        PlayerHistory history = new PlayerHistory(
+                new java.util.HashSet<>(Arrays.asList("chess", "notebook", "vault")), "chess", null);
+        assertFalse(history.isEmpty());
         assertTrue(history.isInstalled("chess"));
+        assertTrue(history.isInstalled("vault"));
         assertFalse(history.isInstalled("gone"));
         assertFalse(history.isInstalled(null));
-        assertNull(history.peekPrevious());
         assertTrue(history.contains("chess"));
         assertFalse(history.contains("notebook"));
         assertFalse(history.contains(null));
+        assertNull(history.peekPrevious());
 
         assertTrue(history.visit(OfflineAssets.page("notebook")));
         assertEquals("chess", history.peekPrevious());
         assertEquals("notebook", history.current());
-        assertTrue(history.contains("notebook"));
         assertEquals(2, history.size());
+        assertTrue(history.contains("notebook"));
 
         history.clear();
+        assertTrue(history.isEmpty());
         assertEquals(0, history.size());
         assertNull(history.current());
         assertNull(history.peekPrevious());
         assertFalse(history.canGoBack());
         assertFalse(history.contains("chess"));
-        assertTrue(history.isInstalled("chess"));
+        assertTrue(history.visit(OfflineAssets.page("vault")));
+        assertEquals("vault", history.current());
     }
 }

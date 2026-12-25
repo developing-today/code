@@ -137,7 +137,7 @@ async fn read_all(store: &Store, hash: Hash) -> Vec<u8> {
 fn holder_names(provenance: &[String]) -> std::collections::BTreeSet<String> {
     provenance
         .iter()
-        .filter_map(|line| line.rsplit(" <- holder ").next().map(str::to_string))
+        .filter_map(|line| line.rsplit(" <- holder ").next().map(str::to_owned))
         .collect()
 }
 
@@ -155,8 +155,8 @@ async fn two_holders_split_ranges_live() {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("a".to_string(), HeldRanges::Complete),
-            ("b".to_string(), HeldRanges::Complete),
+            ("a".to_owned(), HeldRanges::Complete),
+            ("b".to_owned(), HeldRanges::Complete),
         ],
     );
     let (stats, provenance) = drive_with_accounting(&mut sched, blob_size, |h, r| {
@@ -212,9 +212,9 @@ async fn downloaded_partial_holder_can_re_serve_its_ranges_live() {
     let mut scheduler = Scheduler::new(
         blob_size,
         vec![
-            ("source".to_string(), HeldRanges::Complete),
+            ("source".to_owned(), HeldRanges::Complete),
             (
-                "middle".to_string(),
+                "middle".to_owned(),
                 HeldRanges::Ranges(vec![(partial.start, partial.end)]),
             ),
         ],
@@ -255,8 +255,8 @@ async fn holder_leaving_mid_fetch_live() {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("a".to_string(), HeldRanges::Complete),
-            ("b".to_string(), HeldRanges::Complete),
+            ("a".to_owned(), HeldRanges::Complete),
+            ("b".to_owned(), HeldRanges::Complete),
         ],
     );
 
@@ -265,7 +265,7 @@ async fn holder_leaving_mid_fetch_live() {
     // genuinely served bytes before it dies and remaining work is left
     // for the driver. Every fetch here is a real `execute_get`.
     let first = sched.assignments();
-    assert!(!first.is_empty());
+    assert_ne!(first, [] as [id_core::swarm::Assignment; 0]);
     let mut b_served_first = false;
     for a in &first {
         for (i, r) in a.ranges.iter().enumerate() {

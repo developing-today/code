@@ -90,7 +90,8 @@ try {
   await expectReady(host,"invite");
   const invite = await host.evaluate(() => window.result.invite);
   assert.ok(invite.startsWith("i1.lantern-boxes."));
-  console.log("Iroh host connected to n0 relay");
+  assert.equal(invite.split(".")[4],"4");
+  console.log("Iroh host connected to operator relay");
   await guest.evaluate(start,invite);
   await Promise.all([expectReady(guest,"open"),expectReady(host,"open")]);
   const state = {snapshot:"🌕".repeat(3950)};

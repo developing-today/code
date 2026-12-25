@@ -74,6 +74,7 @@ pub struct CheckedSurface {
 /// One registry record as the resolver needs it: the manifest, plus
 /// the manifest hashes of the library's dependencies as the registry
 /// recorded them at upload/registration time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryEntry<'a> {
     /// The library's parsed, validated manifest.
     pub manifest: &'a LibraryManifest,
@@ -134,6 +135,23 @@ pub enum ResolutionOutcome {
     Refused(ResolutionRefusal),
 }
 
+impl ResolutionOutcome {
+    /// Whether the closure resolved cleanly.
+    #[must_use]
+    pub const fn is_resolved(&self) -> bool {
+        matches!(self, Self::Resolved)
+    }
+
+    /// The structured refusal when resolution was refused, or `None` when resolved.
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&ResolutionRefusal> {
+        match self {
+            Self::Resolved => None,
+            Self::Refused(refusal) => Some(refusal),
+        }
+    }
+}
+
 /// One manifest of the resolved closure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosureEntry {
@@ -178,6 +196,49 @@ pub struct ResolutionRecord {
     pub checked_surface: Option<CheckedSurface>,
     /// The outcome: resolved, or refused with the reason named.
     pub outcome: ResolutionOutcome,
+}
+
+impl ResolutionRecord {
+    /// Whether the dependency closure resolved cleanly.
+    #[must_use]
+    pub const fn is_resolved(&self) -> bool {
+        self.outcome.is_resolved()
+    }
+
+    /// The structured refusal when resolution was refused.
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&ResolutionRefusal> {
+        self.outcome.refusal()
+    }
+
+    /// Number of manifests recorded in the visited closure.
+    #[must_use]
+    pub const fn closure_len(&self) -> usize {
+        self.closure.len()
+    }
+
+    /// Whether the import resolved cleanly with zero transitive platform requirements.
+    #[must_use]
+    pub const fn is_pure(&self) -> bool {
+        self.is_resolved() && self.transitive_requirements.is_empty()
+    }
+
+    /// Whether the resolved transitive requirements include `name`.
+    #[must_use]
+    pub fn requires(&self, name: &str) -> bool {
+        self.transitive_requirements
+            .iter()
+            .any(|req| req.name == name)
+    }
+
+    /// The pinned catalog version for `name` if required and pinned.
+    #[must_use]
+    pub fn pinned_version(&self, name: &str) -> Option<u32> {
+        self.transitive_requirements
+            .iter()
+            .find(|req| req.name == name)
+            .and_then(|req| req.version_pin)
+    }
 }
 
 /// Resolve one import against a registry view and produce its
@@ -644,5 +705,40 @@ mod tests {
         assert_eq!(record.checked_surface, Some(surface));
         assert_eq!(record.importing_world, "world:test");
         assert_eq!(record.manifest_hash, "h-root");
+    }
+
+    #[test]
+    fn resolution_record_and_outcome_query_helpers_cover_resolved_pure_and_refused() {
+        let mut registry = TestRegistry::default();
+        registry.add(manifest("pure-root", "h-pure", &[]), &[]);
+        registry.add(
+            manifest("app", "h-app", &[("time.now", Some(2)), ("chat.say", None)]),
+            &["h-pure"],
+        );
+
+        let pure = resolve_import(&registry, &request("h-pure"), None);
+        assert!(pure.is_resolved());
+        assert!(pure.refusal().is_none());
+        assert!(pure.is_pure());
+        assert_eq!(pure.closure_len(), 1);
+        assert!(!pure.requires("time.now"));
+        assert_eq!(pure.pinned_version("time.now"), None);
+
+        let app = resolve_import(&registry, &request("h-app"), None);
+        assert!(app.is_resolved());
+        assert!(!app.is_pure());
+        assert_eq!(app.closure_len(), 2);
+        assert!(app.requires("time.now"));
+        assert!(app.requires("chat.say"));
+        assert_eq!(app.pinned_version("time.now"), Some(2));
+        assert_eq!(app.pinned_version("chat.say"), None);
+
+        let missing = resolve_import(&registry, &request("h-unknown"), None);
+        assert!(!missing.is_resolved());
+        assert!(!missing.is_pure());
+        assert!(matches!(
+            missing.refusal(),
+            Some(ResolutionRefusal::UnknownManifest { hash }) if hash == "h-unknown"
+        ));
     }
 }

@@ -12,8 +12,8 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -175,7 +175,10 @@ fn spec_table_file_policy_epoch_corrupt_records_never_overwritten() {
     // Valid canonical text without trailing newline is also accepted
     let no_nl = temp_epoch_path("no-nl");
     fs::write(&no_nl, "123").unwrap();
-    assert_eq!(FilePolicyEpochSource::new(no_nl.clone()).current_epoch(), Ok(123));
+    assert_eq!(
+        FilePolicyEpochSource::new(no_nl.clone()).current_epoch(),
+        Ok(123)
+    );
     let _ = fs::remove_dir_all(no_nl.parent().unwrap());
 }
 
@@ -222,14 +225,22 @@ fn spec_table_durable_epoch_reauthorizer_fail_closed_and_delegation() {
     assert_eq!(reauth.policy_epoch(), POLICY_EPOCH_UNREADABLE);
     let missing_err = reauth.reauthorize(&receipt, &ctx).unwrap_err();
     assert_eq!(missing_err.class(), "policy");
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "inner must not run when epoch missing");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "inner must not run when epoch missing"
+    );
 
     // Case 2: Corrupt epoch -> sentinel POLICY_EPOCH_UNREADABLE, reauthorize fails closed before inner
     fs::write(&path, "not-a-u64\n").unwrap();
     assert_eq!(reauth.policy_epoch(), POLICY_EPOCH_UNREADABLE);
     let corrupt_err = reauth.reauthorize(&receipt, &ctx).unwrap_err();
     assert_eq!(corrupt_err.class(), "policy");
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "inner must not run when epoch corrupt");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "inner must not run when epoch corrupt"
+    );
 
     // Case 3: Valid epoch -> reports durable epoch (not inner's 999) and delegates to inner
     fs::remove_file(&path).unwrap();

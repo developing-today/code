@@ -50,14 +50,12 @@ so the ancestor / on-origin checks read fresh refs.
 
 ## Schedule
 
-`systemd/worktree-janitor.timer` (user systemd,
-`OnCalendar=*-*-* 01,07,13,19:23:00`, `Persistent=true`,
-`RandomizedDelaySec=10m`, invoking `%h/.local/bin/worktree-janitor --apply`)
-via `systemd/install-units.sh`, which installs the script as
-`~/.local/bin/worktree-janitor` and enables the timer — the same shape as
-the cargo-target-janitor. Both the laptop timer and the nightly
-deletion-safety CI workflow (`.github/workflows/worktree-janitor.yml`,
-`29 7 * * *` UTC, 5-minute timeout) are registered in
+`systemd/worktree-janitor.timer` (user systemd, every 6 hours at
+`OnCalendar=*-*-* 01,07,13,19:23:00` + `RandomizedDelaySec=10m`,
+`Persistent=true`) via
+`systemd/install-units.sh`, which installs the script as
+`~/.local/bin/worktree-janitor` and enables the timer — the same
+shape as the cargo-target-janitor. Registered in
 `doc/fleet-schedule-registry.md`.
 
 ## Tests

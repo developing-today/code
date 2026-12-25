@@ -1,3 +1,9 @@
+// Browser-runtime ABI v1 oracle (`../roc-web-wasm/ABI.md`): drives the
+// import-free `wasm32` guests built from `../../apps/study/web/main.roc` and
+// `../../apps/checklist/web/main.roc` against `../roc-web-wasm/platform.roc`
+// via `WebWasmApp` (`../roc-web-wasm/web/runtime.mjs`: `web_abi_version() -> 1`,
+// `web_init`, `web_update`, `web_view`, `web_records`, `web_out_len`; see
+// `README.md`) to compare JSON projections against the native test host.
 // Use the browser runtime on the exact two guests the native integration test sees.
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../roc-web-wasm/web/runtime.mjs";

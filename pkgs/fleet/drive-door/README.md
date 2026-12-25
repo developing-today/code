@@ -55,10 +55,16 @@ the fallback; the exchange contract itself is unchanged.
 
 ## Deploy / rollback
 
-CF-1 versions standard only:
-`.github/workflows/cf-worker-versions-release.yml`, worker row
-`drive-door` (versions upload → versions deploy → `/health` gate;
-rollback is a version promotion in the same workflow).
+CF-1 versions standard only: pushes to `main` touching
+`pkgs/fleet/drive-door/**` or `.github/workflows/drive-door-deploy.yml`
+(plus `workflow_dispatch`) run `.github/workflows/drive-door-deploy.yml`,
+which delegates to `.github/workflows/cf-worker-versions-release.yml`
+(`worker: drive-door`, `operation: deploy`,
+`record_workflow: drive-door-deploy.yml`). The shared workflow runs
+`bun test && bun run typecheck`, stages the exact merge commit, gates on
+`/health` (`"service":"drive-door"`) and `/version`, promotes, and records
+the deployed SHA; rollback is a version promotion in
+`.github/workflows/cf-worker-versions-release.yml`.
 `wrangler deploy` is refused by the package script. Caller
 provisioning installs the `CALLER_TOKEN_SHA256` table (a secret
 text binding in the versions model):
@@ -76,6 +82,15 @@ answering `503 credential_not_configured` until the secret lands;
 children listing as the union of all pages; content streamed with
 its upstream bytes and content type; a refused token exchange
 answering 502 and caching nothing.
+
+## Schedule / cron posture
+
+`wrangler.toml` declares no `[triggers]` / `crons` and `src/index.ts`
+exports no `scheduled` handler — `drive-door` is strictly a
+request-driven read door. There is no separate nightly CI schedule for
+this package; tests and typechecks run inside
+`.github/workflows/cf-worker-versions-release.yml` on deploy. Fleet-wide
+recurring schedules are tracked in `doc/fleet-schedule-registry.md`.
 
 ## Follow-up (owed once the service account exists)
 

@@ -56,3 +56,8 @@ Martin Fowler's feature-toggle taxonomy distinguishes four categories with very 
 3. [The Cargo Book: Features](https://doc.rust-lang.org/cargo/reference/features.html)
 4. [Martin Fowler: Feature Toggles](https://martinfowler.com/articles/feature-toggles.html)
 5. [cargo-hack Crate Documentation](https://docs.rs/cargo-hack/latest/cargo_hack/)
+| Toggle Category | Implementation Mechanism for ID | Guardrail |
+| :--- | :--- | :--- |
+| Optional crates / targets | Additive Cargo features (`Cargo.toml`) | Keep count small; validate key combinations in CI with `cargo-hack` |
+| Short-lived rollout flags | Runtime flag registry (local config / OpenFeature provider) | Mandatory expiry/removal issue; remove branch once rollout hits 100% |
+| Operational kill switches | Runtime config reloadable without recompile | Must fail safe offline using explicit compiled-in default |

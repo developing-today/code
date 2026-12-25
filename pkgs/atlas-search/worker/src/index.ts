@@ -37,7 +37,7 @@ import { RetainedObjectError } from "./retained_object";
 import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCycle } from "./retention_report";
 import { recordSearch, validSession } from "./search_history";
 import { recordArchivedAnswer, type ArchiveSink } from "./query_archive";
-import { CEILING, CONTEXT, EMBED_MODEL } from "./space";
+import { CEILING, CONTEXT, EMBED_MODEL, isLaunchpadUser } from "./space";
 import { versionAnswer } from "./version";
 import { WatermarkCoordinator } from "./watermark_do";
 
@@ -211,7 +211,14 @@ export default {
       if (raw === null) {
         return errorJson(413, "payload_too_large", "body is larger than the 64 KiB limit");
       }
-      let body: { query?: unknown; k?: unknown; session?: unknown; no_cache?: unknown; realtime?: unknown };
+      let body: {
+        query?: unknown;
+        k?: unknown;
+        session?: unknown;
+        no_cache?: unknown;
+        realtime?: unknown;
+        launchpad_user?: unknown;
+      };
       try {
         body = JSON.parse(raw) as typeof body;
       } catch {
@@ -242,10 +249,24 @@ export default {
       if (body.realtime !== undefined && typeof body.realtime !== "boolean") {
         return errorJson(400, "bad_request", "realtime must be a boolean");
       }
+      // The Launchpad scope (#30921): this route is gate-token
+      // only, and the gate holder (the Launchpad door) is the
+      // one caller that may state a user. A stated user must be
+      // a well-formed identity — a malformed one is refused,
+      // never silently dropped into an unscoped search.
+      if (body.launchpad_user !== undefined && !isLaunchpadUser(body.launchpad_user)) {
+        return errorJson(
+          400,
+          "bad_request",
+          "launchpad_user must be a valid identity (1-128 chars of [A-Za-z0-9._:-])",
+        );
+      }
+      const launchpadUser = body.launchpad_user as string | undefined;
       const k = clampK(body.k);
       const { status, payload } = await executeSearch(env, query, k, {
         noCache: body.no_cache === true,
         realtime: body.realtime === true,
+        ...(launchpadUser === undefined ? {} : { launchpadUser }),
       });
       if (status === 200) {
         // Query archive (#9099 §4, slice G3) is best effort and covers
@@ -255,7 +276,13 @@ export default {
           await recordArchivedAnswer(env.RETAINED, env.ARCHIVE_SINK, {
             queryId: `q-${crypto.randomUUID()}`,
             query,
-            parameters: { k, ceiling: CEILING, context: CONTEXT, corpora: [] },
+            parameters: {
+              k,
+              ceiling: launchpadUser === undefined ? CEILING : "secret-bearing",
+              context: CONTEXT,
+              corpora: [],
+              ...(launchpadUser === undefined ? {} : { launchpad_user: launchpadUser }),
+            },
             versions: {
               search_build: null,
               worker: versionAnswer(env).version,

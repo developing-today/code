@@ -1,4 +1,7 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 # A two-player game of Backgammon with seeded dice.
 #
@@ -97,7 +100,7 @@ init = |seed| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if model.winner != "" {
@@ -121,8 +124,8 @@ update = |model, _pid, ev| {
 ## the turn at once and is noted.
 roll : Model -> Model
 roll = |model| {
-    first = xorshift(model.rng)
-    second = xorshift(first)
+    first = Rng.step(model.rng)
+    second = Rng.step(first)
     a = 1 + first % 6
     b = 1 + second % 6
     dice = if a == b { [a, a, a, a] } else { [a, b] }
@@ -199,10 +202,10 @@ play = |model, source, target| {
     left = remove_one(model.dice, used)
     mine = board(model, model.turn)
     theirs = board(model, other(model.turn))
-    lifted = if source == bar_code { mine } else { set_at(mine, source, at(mine, source) - 1) }
-    landed = if target == off_code { lifted } else { set_at(lifted, target, at(lifted, target) + 1) }
+    lifted = if source == bar_code { mine } else { RocList.replace_at(mine, source, at(mine, source) - 1) }
+    landed = if target == off_code { lifted } else { RocList.replace_at(lifted, target, at(lifted, target) + 1) }
     hit = target != off_code and at(theirs, target) == 1
-    cleared = if hit { set_at(theirs, target, 0) } else { theirs }
+    cleared = if hit { RocList.replace_at(theirs, target, 0) } else { theirs }
     from_bar = if source == bar_code { 1 } else { 0 }
     borne = if target == off_code { 1 } else { 0 }
     sent = if hit { 1 } else { 0 }
@@ -317,13 +320,6 @@ at = |counts, index|
         Err(_) => 0
     }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
-    }
-
 ## `dice` without its first `d`.
 remove_one : List(U64), U64 -> List(U64)
 remove_one = |dice, d| {
@@ -387,7 +383,7 @@ cell = |model, p| {
 left_pad : Str -> Str
 left_pad = |text| {
     short = 4 - List.len(Str.to_utf8(text))
-    spaces = bytes_to_str(List.drop_last(four_spaces, 4 - short), "")
+    spaces = RocText.text_of(List.drop_last(four_spaces, 4 - short))
     "${text}${spaces}"
 }
 
@@ -492,10 +488,10 @@ snapshot = |model| {
     }
     blocked = if model.blocked == "" { "-" } else { model.blocked }
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
-    padding = bytes_to_str(List.drop_last(twenty_zeros, 16 + List.len(model.dice)), "")
-    xs = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.x, p), 2)}")
-    os = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.o, p), 2)}")
-    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${pad(model.x_bar, 2)}${pad(model.o_bar, 2)}${pad(model.x_off, 2)}${pad(model.o_off, 2)}${pad(model.selected, 2)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    padding = RocText.text_of(List.drop_last(twenty_zeros, 16 + List.len(model.dice)))
+    xs = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.x, p), 2)}")
+    os = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.o, p), 2)}")
+    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${RocText.zero_pad(model.x_bar, 2)}${RocText.zero_pad(model.o_bar, 2)}${RocText.zero_pad(model.x_off, 2)}${RocText.zero_pad(model.o_off, 2)}${RocText.zero_pad(model.selected, 2)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: fifteen checkers a
@@ -575,76 +571,12 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "backgammon attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -654,10 +586,10 @@ byte_str = |bytes, index|
 ## Only the click-classified primary `release` counts.
 click_target : RocJson -> Str
 click_target = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     column = x / 4
     upper = 13 + column
     lower = if column < 12 { 12 - column } else { 0 }
@@ -702,13 +634,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model

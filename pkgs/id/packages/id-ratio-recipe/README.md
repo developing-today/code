@@ -1,64 +1,80 @@
 # ID ratio recipe
 
-Zero-dependency proportional whole-unit batch allocation and integer inventory planning. Exposes `Batch` and `Stock` (`package.roc`).
+`Batch.allocate(weights, units)` apportions whole units using the largest
+fractional remainders. For example, `[1, 1, 1]` and `2` yields
+`[1, 1, 0]` because ties favor earlier entries. Outputs sum to the exact
+requested total on success. Zero weights get zero; input order is retained.
 
-This package performs integer proportional allocation and inventory planning only; it does not convert physical units or modify existing app behavior.
+Supply at most 64 weights and at least one positive weight. A zero-sized
+batch with positive weights produces zeros. If adding the weights or
+multiplying any weight by the requested units would exceed `U64`, the
+function returns `Overflow`. A caller with large common factors can reduce
+the weights first. The helper does not convert physical units or change
+existing app behavior.
 
-## Public API
+Use `Batch.allocate_reduced` to reduce large, proportional weights before
+allocating. It divides all weights by their common divisor without
+changing order, ties, zero weights or quotas. This can avoid intermediate
+overflow for inputs such as two equal maximum weights. If the reduced
+sum or a reduced product still exceeds `U64`, it returns `Overflow`.
+The original `Batch.allocate` keeps its existing checked-input behavior.
 
-### `Batch` (`Batch.roc`)
+Use `Stock.fit` to plan whole batches from available ingredients.
+For example, stock of 7 clay and 5 fiber with requirements of 3 and 2
+per batch produces two batches with one clay and one fiber left. Stock
+is returned in input order. Zero-requirement entries retain all available
+stock; a recipe needs at least one nonzero requirement and at most 64
+entries. This is integer inventory planning, not unit conversion.
 
-- Types:
-  - `Failure := [TooManyParts, NoPositiveWeight, Overflow]`
-- `Batch.allocate : List(U64), U64 -> Try(List(U64), Failure)`
-  - Call as `Batch.allocate(weights, units)`.
-  - Apportions `units` whole units in proportion to `weights` using largest fractional remainders, preserving input order. Tied remainders favor earlier entries; zero weights receive `0`; outputs sum to `units` on success.
-  - Accepts at most 64 weights (`TooManyParts`) and requires at least one positive weight (`NoPositiveWeight`; empty or all-zero lists fail with `NoPositiveWeight`). A zero-sized batch (`units == 0`) with valid positive weights returns all zeros.
-  - Returns `Err(Failure.Overflow)` if summing `weights` or multiplying any weight by `units` exceeds `U64`.
-  - Example: `Batch.allocate([1, 1, 1], 2)` returns `Ok([1, 1, 0])`.
-- `Batch.allocate_reduced : List(U64), U64 -> Try(List(U64), Failure)`
-  - Call as `Batch.allocate_reduced(weights, units)`.
-  - Checks `List.len(weights) <= 64` (`TooManyParts`), divides all weights by their greatest common divisor (`NoPositiveWeight` if the GCD is `0`), and delegates to `Batch.allocate`.
-  - Preserves order, ties, zero weights, and quotas while avoiding intermediate overflow when weights share large common factors. Still returns `Err(Failure.Overflow)` if the reduced sum or a reduced `weight * units` product exceeds `U64`.
+`Stock.shortages(ingredients, batches)` returns the additional stock
+needed to reach a chosen whole-batch count, in the original ingredient
+order. With 7 clay and 5 fiber and respective requirements of 3 and 2,
+a target of 3 batches returns shortages of 2 clay and 1 fiber. Optional
+and already-covered ingredients return zero. The same recipe validation
+applies, and an unrepresentable total requirement returns `Overflow`
+rather than a partial answer.
 
-### `Stock` (`Stock.roc`)
+`Stock.consume(ingredients, batches)` returns stock left after exactly
+that many batches. It preserves stock order and optional entries.
+If any ingredient cannot cover the request, the whole plan returns
+`InsufficientStock`; nothing is partially consumed. A valid recipe at
+zero batches returns all original amounts unchanged.
 
-- Types:
-  - `Ingredient := { per_batch : U64, available : U64 }`
-  - `ReservedIngredient := { per_batch : U64, available : U64, reserved : U64 }`
-  - `Plan := { batches : U64, remaining : List(U64) }`
-  - `Failure := [TooManyParts, NoRequirement]`
-  - `ShortageFailure := [TooManyParts, NoRequirement, Overflow]`
-  - `ConsumeFailure := [TooManyParts, NoRequirement, InsufficientStock]`
-  - `ReserveFailure := [TooManyParts, NoRequirement, ReserveExceedsStock]`
-  - `ReservedConsumeFailure := [TooManyParts, NoRequirement, ReserveExceedsStock, InsufficientStock]`
-- Common recipe validation: at most 64 entries (`TooManyParts`) and at least one entry with `per_batch > 0` (`NoRequirement`). Entries with `per_batch == 0` are optional and retain their stock. Outputs preserve input order.
-- `Stock.fit : List(Ingredient) -> Try(Plan, Failure)`
-  - Plans the maximum whole batches from `available` stock and returns `Ok({ batches, remaining })`.
-  - Example: 7 clay (`per_batch: 3`) and 5 fiber (`per_batch: 2`) yield `batches: 2` and `remaining: [1, 1]`.
-- `Stock.shortages : List(Ingredient), U64 -> Try(List(U64), ShortageFailure)`
-  - Call as `Stock.shortages(ingredients, batches)`.
-  - Returns the additional stock needed for each ingredient to reach `batches` whole batches (`0` for optional or already-covered entries).
-  - Example: 7 clay (`per_batch: 3`) and 5 fiber (`per_batch: 2`) targeting `3` batches return `Ok([2, 1])`.
-  - Returns `Err(ShortageFailure.Overflow)` if any `per_batch * batches` exceeds `U64`.
-- `Stock.consume : List(Ingredient), U64 -> Try(List(U64), ConsumeFailure)`
-  - Call as `Stock.consume(ingredients, batches)`.
-  - Returns remaining stock after consuming exactly `batches` whole batches, or `Err(ConsumeFailure.InsufficientStock)` if any required ingredient cannot cover the request (no partial consumption). Zero batches on a valid recipe return original `available` amounts unchanged.
-- `Stock.fit_reserving : List(ReservedIngredient) -> Try(Plan, ReserveFailure)`
-  - Validates `List.len(ingredients) <= 64` (`TooManyParts`), then checks that no entry has `reserved > available` (`ReserveExceedsStock`, including optional entries), then requires at least one entry with `per_batch > 0` (`NoRequirement`).
-  - Plans whole batches using spendable stock (`available - reserved`) and returns `remaining` including the protected `reserved` amounts.
-- `Stock.consume_reserving : List(ReservedIngredient), U64 -> Try(List(U64), ReservedConsumeFailure)`
-  - Call as `Stock.consume_reserving(ingredients, batches)`.
-  - Validates via `fit_reserving` (propagating `TooManyParts`, `ReserveExceedsStock`, and `NoRequirement`), then returns `Err(ReservedConsumeFailure.InsufficientStock)` if `batches > plan.batches`. Remaining amounts include reserves. Zero batches still validate ingredients and reserves.
-- `Stock.shortages_reserving : List(ReservedIngredient), U64 -> Try(List(U64), ShortageFailure)`
-  - Call as `Stock.shortages_reserving(ingredients, batches)`.
-  - Computes additional stock needed to satisfy `reserved + per_batch * batches` for each ingredient. An underfunded reserve (`reserved > available`) is reported as a positive shortage rather than an error, including on optional ingredients or at zero batches.
-  - Returns `Err(ShortageFailure.Overflow)` if `reserved + per_batch * batches` exceeds `U64` for any required ingredient.
+`Stock.fit_reserving(ingredients)` plans whole batches while protecting a
+`reserved` amount for each ingredient. It returns all remaining stock,
+including reserves, in the original order. A reserve larger than available
+stock is invalid, including for an optional ingredient.
 
-## Verification
+`Stock.consume_reserving(ingredients, batches)` spends exactly that many
+whole batches while protecting every reserve. Remaining numbers include
+reserved stock and preserve input order. It refuses the entire request
+if that many batches would draw on a reserve. A zero request still
+validates the ingredients and reserves.
 
-Run the consumer test package with the repository-pinned Roc compiler:
+`Stock.shortages_reserving(ingredients, batches)` gives the additional
+stock needed for the chosen batches and each ingredient's protected
+reserve. A missing reserve is a shortfall even on an optional ingredient
+or at zero batches. An unrepresentable combined requirement is refused.
 
-```sh
-cd pkgs/id && roc test packages/id-ratio-recipe/tests/package.roc
-```
+`Stock.fit_with_limits(ingredients)` returns the ordinary whole-batch
+plan and the zero-based input indices of all equally limiting required
+ingredients. With 7 clay and 5 fiber for requirements of 3 and 2,
+both indices are limiting because each supports exactly two batches.
+Optional ingredients are excluded even when their stock is zero.
+Restock every limiting ingredient to raise the current batch ceiling;
+use `shortages` to calculate quantities for a chosen target.
+
+Use `Stock.fit_reserving_with_limits` when stock includes protected
+reserves. Capacity is calculated from stock above the reserve, while
+the returned remaining stock includes the reserve. An ingredient may
+be limiting even when plenty remains on the shelf. If there is no
+reserve, this reports the same limiting indices as `fit_with_limits`.
+
+## Exported modules and API
+
+- **`Batch`** (`Batch.roc`)
+  - Types: `Failure := [TooManyParts, NoPositiveWeight, Overflow]`.
+  - Functions: `allocate : List(U64), U64 -> Try(List(U64), Failure)`, `allocate_reduced : List(U64), U64 -> Try(List(U64), Failure)`, `weight_sum : List(U64) -> Try(U64, Failure)` (checked sum rejecting empty, all-zero, or overflowing inputs), `reduce_weights : List(U64) -> Try(List(U64), Failure)` (divides every weight by the list GCD while preserving order), and `active_parts : List(U64) -> U64` (counts strictly positive weights).
+- **`Stock`** (`Stock.roc`)
+  - Types: `Ingredient := { per_batch : U64, available : U64 }`, `Plan := { batches : U64, remaining : List(U64) }`, `ExplainedPlan := { plan : Plan, limiting_indices : List(U64) }`, `ReservedIngredient := { per_batch : U64, available : U64, reserved : U64 }`, `Failure := [TooManyParts, NoRequirement]`, `ShortageFailure := [TooManyParts, NoRequirement, Overflow]`, `ConsumeFailure := [TooManyParts, NoRequirement, InsufficientStock]`, `ReserveFailure := [TooManyParts, NoRequirement, ReserveExceedsStock]`, and `ReservedConsumeFailure := [TooManyParts, NoRequirement, ReserveExceedsStock, InsufficientStock]`.
+  - Functions: `fit`, `fit_with_limits`, `shortages`, `consume`, `fit_reserving`, `fit_reserving_with_limits`, `consume_reserving`, and `shortages_reserving`.

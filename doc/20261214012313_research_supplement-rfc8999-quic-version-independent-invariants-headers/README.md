@@ -37,3 +37,7 @@ This supplement synthesizes the minimal, permanent wire-format invariants guaran
 ## 5. Sources
 
 - [RFC 8999: Version-Independent Properties of QUIC -- RFC Editor](https://www.rfc-editor.org/info/rfc8999/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Misrouted Short Header packets across backend replicas | Failing to coordinate server-chosen DCID length/encoding between QUIC servers and L4 load balancers | Embed a consistent server-ID encoding within a known-length server DCID (as Short Headers carry no length field) |
+| Breaking future QUIC version negotiation | Dropping Long Header packets with unknown 32-bit Version fields or `Version == 0` | Pass unknown Long Header versions through to endpoints so RFC 8999 Version Negotiation completes cleanly |

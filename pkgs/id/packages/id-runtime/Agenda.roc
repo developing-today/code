@@ -1,7 +1,13 @@
 ## Schedule, replace and cancel keyed work with deterministic dispatch order.
 Agenda := {}.{
-    Job := { key : Str, due : U64, payload : Str }.{}
-    Batch := { ready : List(Job), pending : List(Job) }.{}
+    Job := { key : Str, due : U64, payload : Str }.{
+        is_eq : Job, Job -> Bool
+        is_eq = |a, b| a.key == b.key and a.due == b.due and a.payload == b.payload
+    }
+    Batch := { ready : List(Job), pending : List(Job) }.{
+        is_eq : Batch, Batch -> Bool
+        is_eq = |a, b| a.ready == b.ready and a.pending == b.pending
+    }
 
     ## A new job replaces any pending job under its key and moves to the back.
     schedule : List(Job), Job -> List(Job)
@@ -9,28 +15,6 @@ Agenda := {}.{
 
     cancel : List(Job), Str -> List(Job)
     cancel = |jobs, key| List.keep_if(jobs, |job| job.key != key)
-
-    ## True when a job with the given key is currently scheduled.
-    has_key : List(Job), Str -> Bool
-    has_key = |jobs, key| !List.is_empty(List.keep_if(jobs, |job| job.key == key))
-
-    ## Look up the scheduled job for a key without removing it.
-    get : List(Job), Str -> Try(Job, [NotFound])
-    get = |jobs, key| match List.first(List.keep_if(jobs, |job| job.key == key)) {
-        Ok(job) => Ok(job)
-        Err(_) => Err(NotFound)
-    }
-
-    ## Look up the absolute deadline for a scheduled key.
-    next_due : List(Job), Str -> Try(U64, [NotFound])
-    next_due = |jobs, key| match get(jobs, key) {
-        Ok(job) => Ok(job.due)
-        Err(NotFound) => Err(NotFound)
-    }
-
-    ## Count how many jobs are due at or before `now` without allocating a batch.
-    ready_count : List(Job), U64 -> U64
-    ready_count = |jobs, now| List.fold(jobs, 0, |count, job| if job.due <= now { count + 1 } else { count })
 
     ## Dispatch in insertion order. Keep only pending jobs in the next state.
     drain : List(Job), U64 -> Batch
@@ -46,39 +30,35 @@ Agenda := {}.{
         Ok(first) => At(List.fold(jobs, first.due, |best, job|
             if job.due < best { job.due } else { best }))
     }
+
+    ## Whether a pending job is currently scheduled under `key`.
+    has_key : List(Job), Str -> Bool
+    has_key = |jobs, key| List.fold(jobs, Bool.False, |seen, job|
+        if seen { Bool.True } else { job.key == key })
+
+    ## Look up the pending job scheduled under `key`.
+    find : List(Job), Str -> Try(Job, [NotFound])
+    find = |jobs, key| List.fold_until(jobs, Err(NotFound), |acc, job|
+        if job.key == key { Break(Ok(job)) } else { Continue(acc) })
+
+    ## Count jobs due at or before `now` without allocating drain batches.
+    due_count : List(Job), U64 -> U64
+    due_count = |jobs, now| List.fold(jobs, 0, |count, job|
+        if job.due <= now { count + 1 } else { count })
+
+    ## Relative wait duration from `now` until the earliest deadline.
+    next_delay : List(Job), U64 -> [Idle, ReadyNow, Wait(U64)]
+    next_delay = |jobs, now| match Agenda.wake(jobs) {
+        Idle => Idle
+        At(deadline) => if deadline <= now { ReadyNow } else { Wait(deadline - now) }
+    }
 }
 
-expect {
-    empty : List(Agenda.Job)
-    empty = []
-    !Agenda.has_key(empty, "sync")
-        and Agenda.ready_count(empty, 100) == 0
-        and match Agenda.wake(empty) {
-            Idle => Bool.True
-            At(_) => Bool.False
-        }
-}
-
-expect {
-    q = []
-        |> Agenda.schedule({ key: "save", due: 10, payload: "v1" })
-        |> Agenda.schedule({ key: "sync", due: 25, payload: "s1" })
-        |> Agenda.schedule({ key: "save", due: 15, payload: "v2" })
-    Agenda.has_key(q, "save")
-        and !Agenda.has_key(q, "missing")
-        and Agenda.ready_count(q, 14) == 0
-        and Agenda.ready_count(q, 15) == 1
-        and Agenda.ready_count(q, 25) == 2
-        and match Agenda.get(q, "save") {
-            Ok(job) => job.due == 15 and job.payload == "v2"
-            Err(_) => Bool.False
-        }
-        and match Agenda.next_due(q, "sync") {
-            Ok(due) => due == 25
-            Err(_) => Bool.False
-        }
-        and match Agenda.next_due(q, "missing") {
-            Err(NotFound) => Bool.True
-            Ok(_) => Bool.False
-        }
-}
+expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "sync") == Bool.True
+expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "other") == Bool.False
+expect (match Agenda.find([{ key: "sync", due: 10, payload: "p" }], "sync") { Ok(got__) => got__.key == "sync" and got__.due == 10 and got__.payload == "p", _ => Bool.False })
+expect (match Agenda.find([], "sync") { Err(NotFound) => Bool.True, _ => Bool.False })
+expect Agenda.due_count([{ key: "a", due: 5, payload: "" }, { key: "b", due: 12, payload: "" }], 5) == 1
+expect Agenda.next_delay([], 10) == Idle
+expect Agenda.next_delay([{ key: "a", due: 5, payload: "" }], 10) == ReadyNow
+expect Agenda.next_delay([{ key: "a", due: 25, payload: "" }, { key: "b", due: 18, payload: "" }], 10) == Wait(8)

@@ -79,6 +79,32 @@ Fog := {}.{
         }
     }
 
+    ViewAddressFailure := [InvalidBounds, InvalidRegion, OutsideViewport].{}
+
+    ## Convert a map cell to the local row-major offset used by view_region.
+    ## Geometry only: this does not load tile data or make an access decision.
+    view_offset : GridLine.Bounds, Region, GridLine.Cell -> Try(U64, ViewAddressFailure)
+    view_offset = |bounds, region, map_cell| {
+        if !valid(bounds) { Err(ViewAddressFailure.InvalidBounds) }
+        else if !valid_viewport(bounds, region) { Err(ViewAddressFailure.InvalidRegion) }
+        else if map_cell.x < region.x or map_cell.y < region.y { Err(ViewAddressFailure.OutsideViewport) }
+        else {
+            dx = map_cell.x - region.x
+            dy = map_cell.y - region.y
+            if dx >= region.width or dy >= region.height { Err(ViewAddressFailure.OutsideViewport) }
+            else { Ok(dy * region.width + dx) }
+        }
+    }
+
+    ## Convert a local row-major offset to its map cell.
+    view_cell : GridLine.Bounds, Region, U64 -> Try(GridLine.Cell, ViewAddressFailure)
+    view_cell = |bounds, region, offset| {
+        if !valid(bounds) { Err(ViewAddressFailure.InvalidBounds) }
+        else if !valid_viewport(bounds, region) { Err(ViewAddressFailure.InvalidRegion) }
+        else if offset >= region.width * region.height { Err(ViewAddressFailure.OutsideViewport) }
+        else { Ok({ x: region.x + offset % region.width, y: region.y + offset / region.width }) }
+    }
+
     Change := { cell : GridLine.Cell, tile : Tile }.{}
     DeltaFailure := [InvalidBounds, InvalidState, DifferentBounds, ChangeLimit].{}
 
@@ -144,6 +170,19 @@ Fog := {}.{
                 }
             })
         }
+    }
+
+    ViewChange := { offset : U64, tile : Tile }.{}
+
+    ## Dirty cells as local row-major indices, ready for a view_region buffer.
+    ## Keep the same map base and viewport; this is not a synchronization delta.
+    view_changes : State, State, Region, U64 -> Try(List(ViewChange), RegionDeltaFailure)
+    view_changes = |before, after, viewport, maximum| match changes_region(before, after, viewport, maximum) {
+        Err(reason) => Err(reason)
+        Ok(found) => Ok(List.map(found, |entry| {
+            offset: (entry.cell.y - viewport.y) * viewport.width + (entry.cell.x - viewport.x),
+            tile: entry.tile,
+        }))
     }
 
     ApplyFailure := [InvalidBounds, InvalidState, ChangeLimit, Outside, Unordered, Unchanged].{}
@@ -267,6 +306,64 @@ Fog := {}.{
             Err(_) => Err(Failure.InvalidState)
         } }
     }
+
+    ## Total tiles represented by a summary across all three disjoint states.
+    total_tiles : Summary -> U64
+    total_tiles = |summary| summary.unseen + summary.explored_only + summary.visible
+
+    ## Tiles that are either currently visible or previously explored.
+    known_tiles : Summary -> U64
+    known_tiles = |summary| summary.explored_only + summary.visible
+
+    ## Whether every tile in the summary has been seen at least once.
+    is_fully_explored : Summary -> Bool
+    is_fully_explored = |summary| summary.unseen == 0
+
+    ## Whether no tile in the summary has ever been seen.
+    is_unexplored : Summary -> Bool
+    is_unexplored = |summary| summary.explored_only == 0 and summary.visible == 0
+
+    ## Whether `cell` is currently visible in `state`.
+    is_visible : State, GridLine.Cell -> Try(Bool, Failure)
+    is_visible = |state, cell| match at(state, cell) {
+        Err(reason) => Err(reason)
+        Ok(Tile.Visible) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
+
+    ## Whether `cell` is either explored or currently visible in `state`.
+    is_known : State, GridLine.Cell -> Try(Bool, Failure)
+    is_known = |state, cell| match at(state, cell) {
+        Err(reason) => Err(reason)
+        Ok(Tile.Unseen) => Ok(Bool.False)
+        Ok(_) => Ok(Bool.True)
+    }
+
+    ## Whether `cell` was previously explored but is not currently visible.
+    is_explored_only : State, GridLine.Cell -> Try(Bool, Failure)
+    is_explored_only = |state, cell| match at(state, cell) {
+        Err(reason) => Err(reason)
+        Ok(Tile.Explored) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
+
+    ## Demote all currently visible cells to explored while preserving exploration history.
+    clear_sight : State -> Try(State, Failure)
+    clear_sight = |state| observe(state, [])
+
+    ## Return all currently visible cells in row-major order.
+    visible_cells : State -> Try(List(GridLine.Cell), Failure)
+    visible_cells = |state| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            Ok(List.fold_with_index(state.tiles, [], |acc, tile, index| match tile {
+                Tile.Visible => List.append(acc, { x: index % bounds.columns, y: index / bounds.columns })
+                _ => acc
+            }))
+        }
+    }
 }
 
 valid : GridLine.Bounds -> Bool
@@ -307,5 +404,79 @@ tally_region = |state, region, row, column, counts| {
         next = tally(counts, List.get(state.tiles, index) ?? Fog.Tile.Unseen)
         if column + 1 == region.width { tally_region(state, region, row + 1, 0, next) }
         else { tally_region(state, region, row, column + 1, next) }
+    }
+}
+
+expect {
+    bounds : GridLine.Bounds
+    bounds = { columns: 2, rows: 2 }
+    match Fog.empty(bounds) {
+        Err(_) => Bool.False
+        Ok(blank) => match Fog.summarize(blank) {
+            Err(_) => Bool.False
+            Ok(s0) =>
+                Fog.total_tiles(s0) == 4
+                    and Fog.known_tiles(s0) == 0
+                    and Fog.is_unexplored(s0)
+                    and !Fog.is_fully_explored(s0)
+        }
+    }
+}
+
+expect {
+    bounds : GridLine.Bounds
+    bounds = { columns: 2, rows: 1 }
+    c0 : GridLine.Cell
+    c0 = { x: 0, y: 0 }
+    c1 : GridLine.Cell
+    c1 = { x: 1, y: 0 }
+    match Fog.empty(bounds) {
+        Err(_) => Bool.False
+        Ok(blank) => match Fog.observe(blank, [c0]) {
+            Err(_) => Bool.False
+            Ok(step1) => match Fog.observe(step1, [c1]) {
+                Err(_) => Bool.False
+                Ok(step2) => match Fog.summarize(step2) {
+                    Err(_) => Bool.False
+                    Ok(summary) =>
+                        Fog.is_fully_explored(summary)
+                            and Fog.known_tiles(summary) == 2
+                            and match (Fog.is_visible(step2, c0), Fog.is_known(step2, c0), Fog.is_visible(step2, c1)) {
+                                (Ok(Bool.False), Ok(Bool.True), Ok(Bool.True)) => Bool.True
+                                _ => Bool.False
+                            }
+                }
+            }
+        }
+    }
+}
+
+expect {
+    bounds : GridLine.Bounds
+    bounds = { columns: 2, rows: 1 }
+    c0 : GridLine.Cell
+    c0 = { x: 0, y: 0 }
+    c1 : GridLine.Cell
+    c1 = { x: 1, y: 0 }
+    match Fog.empty(bounds) {
+        Err(_) => Bool.False
+        Ok(blank) => match Fog.observe(blank, [c0]) {
+            Err(_) => Bool.False
+            Ok(seen) => {
+                vis_ok = match Fog.visible_cells(seen) {
+                    Ok(cells) => List.len(cells) == 1
+                    Err(_) => Bool.False
+                }
+                clear_ok = match Fog.clear_sight(seen) {
+                    Err(_) => Bool.False
+                    Ok(cleared) =>
+                        match (Fog.is_explored_only(cleared, c0), Fog.is_explored_only(cleared, c1), Fog.visible_cells(cleared)) {
+                            (Ok(Bool.True), Ok(Bool.False), Ok(cells)) => List.is_empty(cells)
+                            _ => Bool.False
+                        }
+                }
+                vis_ok and clear_ok
+            }
+        }
     }
 }

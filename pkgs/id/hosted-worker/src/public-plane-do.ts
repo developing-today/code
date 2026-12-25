@@ -47,7 +47,7 @@ import {
   type BlobsEnv,
   type Jurisdiction,
 } from "./routing.ts";
-import { ReferenceStore, type Partition } from "./references.ts";
+import { parseContentId, ReferenceStore, type Partition } from "./references.ts";
 import { ReferenceIndex } from "./reference-index.ts";
 import { GcSweeper } from "./gc-sweep.ts";
 import { PublicationService } from "./publication.ts";
@@ -66,6 +66,8 @@ export const HDR_PUBLICATION_SWEEP = "x-publication-sweep";
 const MAX_BODY_BYTES = 4096;
 const PATH_PREFIX = "/v1/publications/";
 const SWEEP_PATH = "/v1/internal/publications/gc-sweep";
+const TEXT_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 export interface PublicPlaneEnv extends BlobsEnv {
   /** HMAC key for read capabilities and (unless PUBLICATION_CDN_KEY
@@ -105,7 +107,7 @@ function json(body: unknown, status = 200): Response {
 
 function keyBytes(raw: string | undefined): Uint8Array | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
-  return new TextEncoder().encode(raw);
+  return TEXT_ENCODER.encode(raw);
 }
 
 /** Bounded JSON-object body reader, the migration-operator shape:
@@ -113,22 +115,32 @@ function keyBytes(raw: string | undefined): Uint8Array | null {
  *  route logic reads it. */
 async function bodyObject(req: Request): Promise<Record<string, unknown>> {
   const declared = req.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
-    throw new FailClosed(413, "body_too_large", "publication request body exceeds 4096 bytes");
+  if (declared !== null) {
+    const trimmed = declared.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new FailClosed(400, "invalid_body", "content-length must be a non-negative integer");
+    }
+    if (Number(trimmed) > MAX_BODY_BYTES) {
+      throw new FailClosed(413, "body_too_large", "publication request body exceeds 4096 bytes");
+    }
   }
   const reader = req.body?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (reader) {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        await reader.cancel();
-        throw new FailClosed(413, "body_too_large", "publication request body exceeds 4096 bytes");
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new FailClosed(413, "body_too_large", "publication request body exceeds 4096 bytes");
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
+    } finally {
+      reader.releaseLock();
     }
   }
   const bytes = new Uint8Array(size);
@@ -139,7 +151,7 @@ async function bodyObject(req: Request): Promise<Record<string, unknown>> {
   }
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    value = JSON.parse(UTF8_DECODER.decode(bytes));
   } catch {
     throw new FailClosed(400, "invalid_body", "publication request body must be JSON");
   }
@@ -150,7 +162,10 @@ async function bodyObject(req: Request): Promise<Record<string, unknown>> {
 }
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): void {
-  if (Object.keys(value).some((key) => !keys.includes(key)) || keys.some((key) => !(key in value))) {
+  if (
+    Object.keys(value).some((key) => !keys.includes(key)) ||
+    keys.some((key) => !Object.prototype.hasOwnProperty.call(value, key))
+  ) {
     throw new FailClosed(400, "invalid_body", `request body must contain exactly: ${keys.join(", ")}`);
   }
 }
@@ -348,9 +363,10 @@ export class PublicPlaneDO {
     });
   }
 
-  private async read(req: Request, contentId: string): Promise<Response> {
+  private async read(req: Request, rawContentId: string): Promise<Response> {
     this.publisher(req);
     const { publication } = this.plane();
+    const contentId = parseContentId(rawContentId);
     const etag = `"${contentId}"`;
     // Publications are revocable/unpublishable by contentId, so avoid immutable
     // 1-year caching here; epoch-gated immutable delivery awaits a CDN-eligible adapter.

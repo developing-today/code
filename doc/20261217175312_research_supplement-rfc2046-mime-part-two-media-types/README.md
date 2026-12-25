@@ -39,3 +39,11 @@ Every `multipart/*` `Content-Type` header **requires** a `boundary` parameter:
 | `multipart/alternative` | Equivalent representations ordered from simplest to richest; client displays best-supported one | `text/plain` paired with `text/html` |
 | `multipart/digest`      | Bundle of messages (default part type changes to `message/rfc822`)                              | Mailing list digests                 |
 | `multipart/parallel`    | Parts intended to be displayed simultaneously where hardware permits                            | Synchronized media                   |
+- **Composite types**:
+  6. `message`: Encapsulated messages (e.g., `message/rfc822`).
+  7. `multipart`: Multiple independent or related body parts separated by boundary delimiters.
+| Subtype | Semantics | Typical Usage |
+| --- | --- | --- |
+| `multipart/mixed` | Independent parts presented sequentially | Email body plus file attachments |
+| `multipart/digest` | Bundle of messages (default part type changes to `message/rfc822`) | Mailing list digests |
+| `multipart/parallel` | Parts intended to be displayed simultaneously where hardware permits | Synchronized media |

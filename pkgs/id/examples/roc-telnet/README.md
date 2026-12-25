@@ -8,23 +8,8 @@ Serves pure Roc apps natively over Telnet (`id-worlds::world_telnet`) with IAC `
 roc test pkgs/id/examples/roc-telnet/demo.roc
 ```
 
-## Platform contract and host security gate
+## ABI contract
 
-Verified against `platform.roc`, `demo.roc`, and `pkgs/id/crates/id-worlds/src/world_telnet.rs`:
+[`platform.roc`](platform.roc) shares `inputs_dir: "../roc-world/targets/"` (native `libhost.a` and Wasm32 `host.wasm`) and the eight `roc_*` host callbacks (`roc_init`, `roc_update`, `roc_view`, `roc_layout`, `roc_records`, `roc_wants`, `roc_snapshot`, `roc_restore`) with the Plaza guest ABI v1 host, while apps import shared modules (`Ui`, `Screen`, `Key`, `Line`, `RocJson`, `Term`, etc.) from [`../roc-world/package.roc`](../roc-world/package.roc).
 
-- **Platform interface (`platform.roc`)**: requires `program` with 8 callbacks
-  (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`),
-  provides `roc_*` host hooks, and targets `x64musl` and `wasm32` from
-  `../roc-world/targets/` with all 14 `plaza_*` Wasm exports (`plaza_abi_version`,
-  `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view`,
-  `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot`,
-  `plaza_restore`, `plaza_out_len`, `plaza_error_ptr`, `plaza_error_len`).
-- **Demo app (`demo.roc`)**: `Model : { count : U64 }` increments on `ev == "inc"`,
-  renders a `Ui.render_json` semantic document with a `/next` link and `inc`
-  action, emits `records` JSON `{"platform":"roc-telnet","count":<N>}`,
-  returns `"{}"` for `wants`, and resets to `{ count: 0 }` in `restore`.
-- **Host Telnet server (`id-worlds::world_telnet`)**: negotiates `OPT_ECHO` (1),
-  `OPT_SGA` (3), `OPT_TTYPE` (24), and `OPT_NAWS` (31) via IAC bytes (`IAC = 255`,
-  `WILL = 251`, `WONT = 252`, `DO = 253`, `DONT = 254`, `SB = 250`, `SE = 240`).
-  `TelnetSecurityPolicy::check_peer` rejects non-loopback peers by default unless
-  `allow_encrypted_overlay_plaintext` is explicitly set to `true`.
+`targets.wasm32.exports` in [`platform.roc`](platform.roc) exports all 16 Plaza ABI v1 functions defined in [`../roc-world/ABI.md`](../roc-world/ABI.md): `plaza_abi_version`, the paired guest-profile getters (`plaza_compiler_dialect_version` -> `1` for `roc-v1`, `plaza_state_codec_version` -> `1` for `utf8-text-v1`), `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view`, `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot`, `plaza_restore`, `plaza_out_len`, `plaza_error_ptr`, and `plaza_error_len`. Wasm32 builds from this platform are therefore admitted as profiled `roc-v1` / `utf8-text-v1` guests in `id-worlds::sandbox`.

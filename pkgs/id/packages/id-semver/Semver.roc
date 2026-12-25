@@ -92,44 +92,229 @@ Semver := {}.{
         }
     }
 
-    ListFailure := [EmptyList, TooManyVersions, InvalidVersionAt(U64)].{}
+    ## True when the string is a valid SemVer 2.0.0 version (including optional build metadata).
+    is_valid : Str -> Bool
+    is_valid = |text| match parse_version(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 
-    ## Return the highest-precedence version string from 1–256 candidates.
-    ## Ties keep the earliest candidate; invalid entries report their index.
-    highest : List(Str) -> Try(Str, ListFailure)
-    highest = |versions| select_extreme(versions, Newer)
+    ## True when two valid versions have identical SemVer 2.0.0 precedence.
+    is_equal : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_equal = |left, right| match compare(left, right) {
+        Ok(Same) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
 
-    ## Return the lowest-precedence version string from 1–256 candidates.
-    ## Ties keep the earliest candidate; invalid entries report their index.
-    lowest : List(Str) -> Try(Str, ListFailure)
-    lowest = |versions| select_extreme(versions, Older)
+    ## True when the left version has strictly higher precedence than the right version.
+    is_newer : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_newer = |left, right| match compare(left, right) {
+        Ok(Newer) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
 
-    select_extreme : List(Str), Precedence -> Try(Str, ListFailure)
-    select_extreme = |versions, preferred| {
-        if List.is_empty(versions) {
-            Err(ListFailure.EmptyList)
-        } else if List.len(versions) > 256 {
-            Err(ListFailure.TooManyVersions)
-        } else {
-            picked = List.fold_with_index(versions, Ok(NoBest), |acc, text, index| match acc {
-                Err(reason) => Err(reason)
-                Ok(current) => match parse_version(text) {
-                    Err(_) => Err(ListFailure.InvalidVersionAt(index))
-                    Ok(parsed) => match current {
-                        NoBest => Ok(Best(text, parsed))
-                        Best(best_text, best_version) =>
-                            if order(parsed, best_version) == preferred {
-                                Ok(Best(text, parsed))
-                            } else {
-                                Ok(Best(best_text, best_version))
-                            }
+    ## True when the left version has strictly lower precedence than the right version.
+    is_older : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_older = |left, right| match compare(left, right) {
+        Ok(Older) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## Return a copy of a parsed version with prerelease identifiers cleared.
+    strip_prerelease : Version -> Version
+    strip_prerelease = |version| { ..version, prerelease: [] }
+
+    ## Return the higher-precedence version string, preserving original spelling.
+    ## When both versions have equal precedence, `left` is returned deterministically.
+    max : Str, Str -> Try(Str, [InvalidLeft, InvalidRight])
+    max = |left, right| match compare(left, right) {
+        Ok(Older) => Ok(right)
+        Ok(Same) => Ok(left)
+        Ok(Newer) => Ok(left)
+        Err(reason) => Err(reason)
+    }
+
+    ## Return the lower-precedence version string, preserving original spelling.
+    ## When both versions have equal precedence, `left` is returned deterministically.
+    min : Str, Str -> Try(Str, [InvalidLeft, InvalidRight])
+    min = |left, right| match compare(left, right) {
+        Ok(Newer) => Ok(right)
+        Ok(Same) => Ok(left)
+        Ok(Older) => Ok(left)
+        Err(reason) => Err(reason)
+    }
+
+    ## True when two valid versions share the same non-zero major version.
+    ## Under SemVer 2.0.0, 0.x.y development releases are never major-compatible.
+    is_compatible_major : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_compatible_major = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => Ok(a.major != "0" and a.major == b.major)
+        }
+    }
+
+    ## Return the leading prerelease identifier (e.g. "alpha", "rc", "beta"),
+    ## or Err(NoPrerelease) for stable versions.
+    prerelease_tag : Str -> Try(Str, [InvalidVersion, NoPrerelease])
+    prerelease_tag = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(version) => match List.first(version.prerelease) {
+            Ok(tag) => Ok(tag)
+            Err(_) => Err(NoPrerelease)
+        }
+    }
+
+    ## Return validated dot-separated build metadata identifiers, or `[]` when absent.
+    build_metadata : Str -> Try(List(Str), [InvalidVersion])
+    build_metadata = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(_) => {
+            parts = Str.split_on(text, "+")
+            match List.get(parts, 1) {
+                Ok(meta) => Ok(Str.split_on(meta, "."))
+                Err(_) => Ok([])
+            }
+        }
+    }
+
+    ## True when two valid versions share the same major and minor numbers.
+    ## Unlike `is_compatible_major`, this also matches `0.x.y` development series.
+    is_compatible_minor : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_compatible_minor = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => Ok(a.major == b.major and a.minor == b.minor)
+        }
+    }
+
+    ## True when `version` lies within the inclusive SemVer 2.0.0 range `[min_ver, max_ver]`.
+    ## Returns `Ok(Bool.False)` if `min_ver` has higher precedence than `max_ver`.
+    in_range : Str, Str, Str -> Try(Bool, [InvalidVersion, InvalidMin, InvalidMax])
+    in_range = |version, min_ver, max_ver| match parse_version(version) {
+        Err(_) => Err(InvalidVersion)
+        Ok(v) => match parse_version(min_ver) {
+            Err(_) => Err(InvalidMin)
+            Ok(lo) => match parse_version(max_ver) {
+                Err(_) => Err(InvalidMax)
+                Ok(hi) => {
+                    above_lo = order(v, lo) != Older
+                    below_hi = order(v, hi) != Newer
+                    Ok(above_lo and below_hi)
+                }
+            }
+        }
+    }
+
+    ## Clamp `version` to `[min_ver, max_ver]`, preserving the winning operand's spelling.
+    clamp : Str, Str, Str -> Try(Str, [InvalidVersion, InvalidMin, InvalidMax, InvertedBounds])
+    clamp = |version, min_ver, max_ver| match parse_version(version) {
+        Err(_) => Err(InvalidVersion)
+        Ok(v) => match parse_version(min_ver) {
+            Err(_) => Err(InvalidMin)
+            Ok(lo) => match parse_version(max_ver) {
+                Err(_) => Err(InvalidMax)
+                Ok(hi) => {
+                    if order(lo, hi) == Newer {
+                        Err(InvertedBounds)
+                    } else if order(v, lo) == Older {
+                        Ok(min_ver)
+                    } else if order(v, hi) == Newer {
+                        Ok(max_ver)
+                    } else {
+                        Ok(version)
                     }
                 }
-            })
-            match picked {
-                Err(reason) => Err(reason)
-                Ok(Best(best_text, _)) => Ok(best_text)
-                Ok(NoBest) => Err(ListFailure.EmptyList)
+            }
+        }
+    }
+
+    ## True when the valid SemVer string carries `+...` build metadata.
+    has_build_metadata : Str -> Try(Bool, [InvalidVersion])
+    has_build_metadata = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(_) => Ok(List.len(Str.split_on(text, "+")) == 2)
+    }
+
+    ## Return a validated SemVer string with any `+...` build metadata removed.
+    strip_build_metadata : Str -> Try(Str, [InvalidVersion])
+    strip_build_metadata = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(_) => Ok(List.first(Str.split_on(text, "+")) ?? text)
+    }
+
+    ## True for initial development releases (`0.y.z`, major == "0").
+    is_development : Version -> Bool
+    is_development = |version| version.major == "0"
+
+    ## Compare only the `MAJOR.MINOR.PATCH` numeric cores, ignoring prerelease and build metadata.
+    compare_core : Str, Str -> Try(Precedence, [InvalidLeft, InvalidRight])
+    compare_core = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => Ok(order(strip_prerelease(a), strip_prerelease(b)))
+        }
+    }
+
+    ## True when two valid versions share identical `MAJOR.MINOR.PATCH` cores.
+    same_core : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    same_core = |left, right| match compare_core(left, right) {
+        Ok(Same) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## Return validated dot-separated prerelease identifiers, or `[]` for stable versions.
+    prerelease_identifiers : Str -> Try(List(Str), [InvalidVersion])
+    prerelease_identifiers = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(version) => Ok(version.prerelease)
+    }
+
+    ## True when all three numeric core fields are zero (`0.0.0`, with or without prerelease).
+    is_zero : Version -> Bool
+    is_zero = |version| version.major == "0" and version.minor == "0" and version.patch == "0"
+
+    ## True when a valid SemVer 2.0.0 string carries one or more prerelease identifiers.
+    has_prerelease : Str -> Try(Bool, [InvalidVersion])
+    has_prerelease = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(version) => Ok(!List.is_empty(version.prerelease))
+    }
+
+    ## Promote a prerelease version to its release core (`X.Y.Z`), or bump patch if already stable.
+    next_stable : Str -> Try(Str, BumpFailure)
+    next_stable = |text| match parse_version(text) {
+        Err(_) => Err(BumpFailure.InvalidVersion)
+        Ok(version) => {
+            if !List.is_empty(version.prerelease) {
+                Ok(format_core(version))
+            } else {
+                bump_core(text, CorePart.Patch)
+            }
+        }
+    }
+
+    ## Compare only prerelease precedence between two valid versions (stable > prerelease),
+    ## ignoring `MAJOR.MINOR.PATCH` cores and build metadata.
+    compare_prerelease_only : Str, Str -> Try(Precedence, [InvalidLeft, InvalidRight])
+    compare_prerelease_only = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => {
+                left_stable = List.is_empty(a.prerelease)
+                right_stable = List.is_empty(b.prerelease)
+                if left_stable and right_stable { Ok(Same) }
+                else if left_stable { Ok(Newer) }
+                else if right_stable { Ok(Older) }
+                else { Ok(prerelease_order(a.prerelease, b.prerelease, 0)) }
             }
         }
     }
@@ -276,3 +461,82 @@ order = |a, b| match number_order(a.major, b.major) {
     }
     major => major
 }
+
+expect Semver.is_valid("1.2.3-alpha.1+build.42") == Bool.True
+expect Semver.is_valid("01.2.3") == Bool.False
+expect Semver.is_equal("1.2.3+a", "1.2.3+b") == Ok(Bool.True)
+expect Semver.is_newer("1.2.3", "1.2.3-rc.1") == Ok(Bool.True)
+expect Semver.is_older("1.2.3-alpha.1", "1.2.3-alpha.2") == Ok(Bool.True)
+expect match Semver.parse("2.4.6-beta.1") {
+    Ok(v) => Semver.format(Semver.strip_prerelease(v)) == "2.4.6"
+    Err(_) => Bool.False
+}
+expect Semver.max("1.2.3", "1.2.4") == Ok("1.2.4")
+expect Semver.max("1.2.3+a", "1.2.3+b") == Ok("1.2.3+a")
+expect Semver.max("bad", "1.0.0") == Err(InvalidLeft)
+expect Semver.min("1.2.3", "1.2.3-rc.1") == Ok("1.2.3-rc.1")
+expect Semver.min("1.2.3+a", "1.2.3+b") == Ok("1.2.3+a")
+expect Semver.min("1.0.0", "bad") == Err(InvalidRight)
+expect Semver.is_compatible_major("1.2.0", "1.9.4") == Ok(Bool.True)
+expect Semver.is_compatible_major("1.2.0", "2.0.0") == Ok(Bool.False)
+expect Semver.is_compatible_major("0.5.0", "0.5.1") == Ok(Bool.False)
+expect Semver.prerelease_tag("1.0.0-rc.2+build.9") == Ok("rc")
+expect Semver.prerelease_tag("1.0.0-0.3.7") == Ok("0")
+expect Semver.prerelease_tag("1.0.0") == Err(NoPrerelease)
+expect Semver.prerelease_tag("01.0.0") == Err(InvalidVersion)
+expect Semver.build_metadata("1.2.3+exp.sha.5114f85") == Ok(["exp", "sha", "5114f85"])
+expect Semver.build_metadata("1.2.3-rc.1") == Ok([])
+expect Semver.build_metadata("1.2.3+bad!") == Err(InvalidVersion)
+expect Semver.is_compatible_minor("0.5.0", "0.5.9") == Ok(Bool.True)
+expect Semver.is_compatible_minor("0.5.0", "0.6.0") == Ok(Bool.False)
+expect Semver.is_compatible_minor("bad", "0.5.0") == Err(InvalidLeft)
+expect Semver.in_range("1.2.3", "1.0.0", "2.0.0") == Ok(Bool.True)
+expect Semver.in_range("1.0.0-rc.1", "1.0.0", "2.0.0") == Ok(Bool.False)
+expect Semver.in_range("1.5.0", "2.0.0", "1.0.0") == Ok(Bool.False)
+expect Semver.in_range("bad", "1.0.0", "2.0.0") == Err(InvalidVersion)
+expect Semver.clamp("0.9.0", "1.0.0", "2.0.0") == Ok("1.0.0")
+expect Semver.clamp("1.4.0+meta", "1.0.0", "2.0.0") == Ok("1.4.0+meta")
+expect Semver.clamp("3.0.0", "1.0.0", "2.0.0") == Ok("2.0.0")
+expect Semver.clamp("1.5.0", "2.0.0", "1.0.0") == Err(InvertedBounds)
+expect Semver.has_build_metadata("1.2.3+sha.abc") == Ok(Bool.True)
+expect Semver.has_build_metadata("1.2.3-alpha.1") == Ok(Bool.False)
+expect Semver.has_build_metadata("01.2.3") == Err(InvalidVersion)
+expect Semver.strip_build_metadata("1.2.3-rc.1+build.9") == Ok("1.2.3-rc.1")
+expect Semver.strip_build_metadata("1.2.3") == Ok("1.2.3")
+expect Semver.strip_build_metadata("1.2.3+bad!") == Err(InvalidVersion)
+expect match Semver.parse("0.4.2-alpha.1") {
+    Ok(v) => Semver.is_development(v) == Bool.True
+    Err(_) => Bool.False
+}
+expect match Semver.parse("1.0.0") {
+    Ok(v) => Semver.is_development(v) == Bool.False
+    Err(_) => Bool.False
+}
+expect Semver.compare_core("1.2.3-alpha.1", "1.2.3+build.9") == Ok(Same)
+expect Semver.compare_core("1.2.3", "1.2.4-rc.1") == Ok(Older)
+expect Semver.compare_core("bad", "1.0.0") == Err(InvalidLeft)
+expect Semver.same_core("2.0.0-rc.1", "2.0.0") == Ok(Bool.True)
+expect Semver.same_core("2.0.0", "2.0.1") == Ok(Bool.False)
+expect Semver.prerelease_identifiers("1.0.0-rc.2.build+meta") == Ok(["rc", "2", "build"])
+expect Semver.prerelease_identifiers("1.0.0") == Ok([])
+expect Semver.prerelease_identifiers("01.0.0") == Err(InvalidVersion)
+
+expect match Semver.parse("0.0.0-alpha.1") {
+    Ok(v) => Semver.is_zero(v) == Bool.True
+    Err(_) => Bool.False
+}
+expect match Semver.parse("0.0.1") {
+    Ok(v) => Semver.is_zero(v) == Bool.False
+    Err(_) => Bool.False
+}
+expect Semver.has_prerelease("1.2.3-rc.1+build.4") == Ok(Bool.True)
+expect Semver.has_prerelease("1.2.3+build.4") == Ok(Bool.False)
+expect Semver.has_prerelease("01.2.3") == Err(InvalidVersion)
+expect Semver.next_stable("1.2.3-rc.1+build.4") == Ok("1.2.3")
+expect Semver.next_stable("1.2.3+build.4") == Ok("1.2.4")
+expect Semver.next_stable("bad") == Err(BumpFailure.InvalidVersion)
+expect Semver.compare_prerelease_only("1.0.0", "2.0.0") == Ok(Same)
+expect Semver.compare_prerelease_only("1.0.0", "9.9.9-rc.1") == Ok(Newer)
+expect Semver.compare_prerelease_only("9.9.9-alpha.1", "1.0.0-alpha.2") == Ok(Older)
+expect Semver.compare_prerelease_only("bad", "1.0.0") == Err(InvalidLeft)
+expect Semver.compare_prerelease_only("1.0.0", "bad") == Err(InvalidRight)

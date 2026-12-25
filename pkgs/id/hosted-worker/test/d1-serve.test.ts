@@ -314,7 +314,11 @@ test("D1 usage drives the tenant step, refuses DO growth, and preserves append a
   assert.equal(refusal.refusal.backend, "d1", "the refusal names the plane that shed the write");
   assert.equal(refusal.refusal.step, "refused");
 
-  assert.equal((await metered.fetch(routed("/v1/kv/recover", { method: "DELETE" }))).status, 200, "reclaim stays available");
+  assert.equal(
+    (await metered.fetch(routed("/v1/kv/recover", { method: "DELETE" }))).status,
+    200,
+    "reclaim stays available",
+  );
   assert.equal((await metered.fetch(routed("/v1/export"))).status, 200, "the exit path stays available");
   const append = await signEvent(author, {
     seq: 64,
@@ -335,10 +339,7 @@ test("DO usage independently drives the tenant step while D1 journal append rema
   // Oracle: #15538's dual-plane budget criterion and #5868 decision 3;
   // a refused DO plane must not consume the D1 journal append reserve.
   const { db, userDo, open, peer, author, events } = await setup();
-  assert.equal(
-    (await userDo.fetch(routed("/v1/kv/large", { method: "PUT", body: "d".repeat(8_192) }))).status,
-    200,
-  );
+  assert.equal((await userDo.fetch(routed("/v1/kv/large", { method: "PUT", body: "d".repeat(8_192) }))).status, 200);
   assert.equal((await migrate(userDo, "/v1/migration/rehome-d1")).status, 200);
   assert.equal((await migrate(userDo, "/v1/migration/event-log/serve-d1")).status, 200);
 
@@ -366,5 +367,9 @@ test("DO usage independently drives the tenant step while D1 journal append rema
     kind: "message",
     body: new TextEncoder().encode("reserved append"),
   });
-  assert.deepEqual(await push(metered, peer, [append]), ["accepted"], "a refused DO plane reserves capacity for D1 journal writes");
+  assert.deepEqual(
+    await push(metered, peer, [append]),
+    ["accepted"],
+    "a refused DO plane reserves capacity for D1 journal writes",
+  );
 });

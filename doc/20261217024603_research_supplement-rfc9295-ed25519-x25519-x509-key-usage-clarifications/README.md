@@ -27,3 +27,10 @@ RFC 8410 defined `SubjectPublicKeyInfo` algorithm identifiers (`id-X25519`, `id-
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It captures RFC 9295 normative X.509 validation rules for PKI and certificate-linter reference without modifying repository code or claiming compiled verification.
+- **Primary Source**: IETF RFC 9295, *Clarifications for Ed25519, Ed448, X25519, and X448 Algorithm Identifiers*, September 2022 (`https://www.rfc-editor.org/info/rfc9295/`)
+| SubjectPublicKeyInfo Algorithm & Certificate Role | MUST Be Present | MAY Be Present | MUST NOT Be Present |
+| :--- | :--- | :--- | :--- |
+| `id-X25519` or `id-X448` (any certificate) | `keyAgreement` | At most one of `encipherOnly`, `decipherOnly` | `digitalSignature`, `nonRepudiation`, `keyEncipherment`, `dataEncipherment`, `keyCertSign`, `cRLSign` |
+| `id-Ed25519` or `id-Ed448` (end-entity certificate) | At least one of `nonRepudiation`, `digitalSignature`, `cRLSign` | Other bits from the required set | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `keyCertSign`, `encipherOnly`, `decipherOnly` |
+| `id-Ed25519` or `id-Ed448` (CRL issuer certificate) | `cRLSign` (plus `keyCertSign` if also a CA) | Zero or more of `nonRepudiation`, `digitalSignature` | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `encipherOnly`, `decipherOnly` |
+| `id-Ed25519` or `id-Ed448` (CA certificate) | `keyCertSign` | Zero or more of `nonRepudiation`, `digitalSignature`, `cRLSign` | `keyEncipherment`, `dataEncipherment`, `keyAgreement`, `encipherOnly`, `decipherOnly` |

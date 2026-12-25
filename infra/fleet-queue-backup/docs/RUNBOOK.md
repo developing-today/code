@@ -1,5 +1,27 @@
 # fleet-queue-backup runbook
 
+## Verify without writing
+
+Run `gh workflow run fleet-queue-backup-d1.yml --ref main -f verify_only=true`.
+Omitting the input starts a real export. The read-only checks run at 10:45,
+16:45 and 22:45 UTC and after the 02:15 UTC Actions export. Check the run
+history even if the backup is fresh. The laptop timer below also runs and
+can mask a missed cloud schedule. Neither process owns a shared lock.
+
+Treat a missing, future or older-than-24-hour manifest, missing core table,
+changed generation or count mismatch as a failed backup. Check both the
+Actions log and laptop journal. If an export overlaps the check, wait for
+completion and repeat the read-only command. Preserve the last good copy
+and time-travel bookmark before any repair. A logical export traverses
+tables over time. Equal counts alone cannot prove transactional consistency.
+
+For a D1 recovery use `python3 bin/restore_drill_d1.py --create-scratch
+--scratch-name fleet-queue-restore-drill-YYYYMMDD-HHMM` from this package
+with a unique name. Keep the result. Check source and restored manifests,
+foreign keys, active leases and representative task histories before
+considering a traffic change. Never use the live name as a drill target.
+Do not select the older Turso copy as an automatic write fallback.
+
 ## What is backed up, and how fresh it must be
 
 Keep the live queue and its backup copy distinct:

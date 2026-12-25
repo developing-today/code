@@ -4,13 +4,13 @@
 
 A profile has one public avatar selection. Anyone viewing the profile can also open **ID presets** to see all three generated pictures and names, even if the owner chose a photo or alias. Clients derive all presets locally for every public ID, regardless of account age.
 
-| Stored avatar | Display | Behavior on upgrade |
-| --- | --- | --- |
-| Empty string | Follow latest, currently v2 | May change when the default edition changes |
-| `p1` | Original mirrored seven-row ID mark | Keeps the v1 pattern |
-| `p2:` and eight digits | Pinned preset or customized v2 portrait | Keeps all eight v2 choices |
-| `p3:` and ten digits | Pinned v3 portrait | Keeps eight shared traits plus frame and crest |
-| Allowed symbol or 32 × 32 RGB picture | Owner’s chosen image | Independent of portrait generation |
+| Stored avatar                                                                                                                                                                     | Display                                 | Behavior on upgrade                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------------- |
+| Empty string                                                                                                                                                                      | Follow latest, currently v2             | May change when the default edition changes    |
+| `p1`                                                                                                                                                                              | Original mirrored seven-row ID mark     | Keeps the v1 pattern                           |
+| `p2:` and eight digits                                                                                                                                                            | Pinned preset or customized v2 portrait | Keeps all eight v2 choices                     |
+| `p3:` and ten digits                                                                                                                                                              | Pinned v3 portrait                      | Keeps eight shared traits plus frame and crest |
+| One of 12 allowed symbols (`🌱`, `🦊`, `🐙`, `🦉`, `🐝`, `🐢`, `🌻`, `🪐`, `🌙`, `🌊`, `🍄`, `🦋`) or a 4,096-char Base64 (`[A-Za-z0-9+/]`) 32 × 32 raw RGB picture (3,072 bytes) | Owner’s chosen image                    | Independent of portrait generation             |
 
 For a favorite dolphin wizard, choose **Keep my v2 preset** and save. To try different costumes, lock **Animal** and **Headwear**, reroll, then save the combination you like. Locks apply during the editing session. Saving persists the resulting choices, including unlocked ones. The roll and the lock checkboxes are transient. **Revert** restores the last saved selection while editing.
 
@@ -21,8 +21,8 @@ A pin fixes the art and palette family. The profile’s chosen hue and the viewe
 Use the complete public ID, `u-` followed by 64 lowercase hexadecimal digits with a nonzero value. The canonical seed is zero. Rerolls use a nonzero random unsigned 32-bit integer. Compute each channel independently using ASCII, unsigned right shifts and multiplication modulo 2³².
 
 ```text
-mix(id, seed, channel):
-    input = "portrait/2/" + id + "/" + decimal(seed) + "/" + channel
+mix(id, channel, seed, edition = 2):
+    input = "portrait/" + decimal(edition) + "/" + id + "/" + decimal(seed) + "/" + channel
     h = 2166136261
     for byte in input:
         h = u32((h XOR byte) * 16777619)
@@ -30,22 +30,22 @@ mix(id, seed, channel):
     h = u32((h XOR (h >> 15)) * 0x846ca68b)
     return h XOR (h >> 16)
 
-digit(channel) = lowercase_base36(mix(id, seed, channel) mod size(channel))
+digit(channel) = lowercase_base36(mix(id, channel, seed) mod size(channel))
 ```
 
 Append one zero-based digit per channel after `p2:`, following the frozen [v2 catalog](../../id-explorer/community/portraits.mjs).
 
 | Channel | base | hat | outfit | gear | pose | effect | background | palette |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Size | 36 | 16 | 12 | 12 | 8 | 8 | 10 | 16 |
+| ------- | ---- | --- | ------ | ---- | ---- | ------ | ---------- | ------- |
+| Size    | 36   | 16  | 12     | 12   | 8    | 8      | 10         | 16      |
 
 For example, `p2:11000000` selects Dolphin, Wizard and the first option in each remaining slot. Require exactly eight ASCII digits from `0-9a-z`. Reject out-of-range indices, extra characters, uppercase digits and unknown editions on write. Unassigned values remain reserved. Never reduce an incoming index modulo the catalog size. Modulo applies only during generation. The [compatibility tests](../../id-explorer/test/portraits.test.mjs) include an independent arithmetic oracle and boundary examples.
 
 ## Names and color
 
-The [identity module](../../id-explorer/player/club/identity.mjs) reads the last six hex digits as a number N. The true hue is N modulo 360. The generated name retains the old mapping through 649999. Higher values select a modifier and stem using floor(N / 10000) − 65. The decimal suffix is N modulo 10000. A private nickname takes precedence for its viewer, then a public alias, then the generated name. **Use name** copies a preset into the alias field for the owner to save separately.
+The [identity module](../../id-explorer/player/club/identity.mjs) reads the last six hex digits as a number N. The true hue is N modulo 360. Through 649999, `legacyAlias(N)` uses `names[N mod 8]` for `N < 10000` and `names[floor(N / 10000) mod 64]` for `10000..649999` (64 stems). Higher values pair 26 modifiers (`floor(index / 64)`) and 64 stems (`index mod 64`) where `index = floor(N / 10000) − 65`. The decimal suffix is N modulo 10000. A private nickname takes precedence for its viewer, then a public alias (`validName`: 1–20 chars matching `[\p{L}\p{N}][\p{L}\p{N} ._-]{0,19}`), then the generated name; `validAbout` caps bio text at 180 chars with no control, surrogate, bidi-control, or `U+2028`/`U+2029` characters. **Use name** copies a preset into the alias field for the owner to save separately.
 
-The primary hue follows the profile unless the viewer requires true colors. The secondary and three accents use the palette family and full-ID `tone` channel at seed zero. Similar colors and repeated names remain possible. Keep the short ID visible and compare full IDs for identity checks.
+The primary hue follows the profile unless the viewer requires true colors (`strict`). The secondary and three accents use the palette family and full-ID `tone` channel at seed zero (`portraitColors` supports `mode` values `"standard"` with `s = 78`, `"soft"` with `s = 52` and `+8` lightness, and `"bold"` with `s = 94`, over base lightness `58 + ((tone >>> 9) mod 9)`; `colorCSS` uses `[75, 65]`, `[54, 76]`, and `[94, 58]` with up to `+12` lightness lift around hue `240`). Similar colors and repeated names remain possible. Keep the short ID visible and compare full IDs for identity checks.
 
 ## Opt-in v3 migration
 

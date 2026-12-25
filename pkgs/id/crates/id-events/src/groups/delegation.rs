@@ -144,7 +144,11 @@ impl Engine {
         if delegate.scope == Role::Admin {
             return Ok(Err(Refusal::BadScope));
         }
-        if target.is_some_and(|world| world.is_empty() || delegate.scope > Role::Write) {
+        if target.is_some_and(|world| {
+            world.trim().is_empty()
+                || world.chars().any(char::is_control)
+                || delegate.scope > Role::Write
+        }) {
             return Ok(Err(Refusal::NotCrossable));
         }
         if delegate.grantee == author || delegate.grantee == event.author {
@@ -442,7 +446,10 @@ impl Engine {
                 // including for cross-world crossings). Under Transfer delegation the
                 // link stands until a removal disposes of it. A group-anchored grant
                 // (from: None) has no grantor to demote.
-                if self.groups[&group].policy.delegation_mode() == Delegation::Cascade
+                if self
+                    .groups
+                    .get(&group)
+                    .is_some_and(|entry| entry.policy.delegation_mode() == Delegation::Cascade)
                     && let Some(grantor) = grant.from
                     && !self.holds(group, grantor, grant.scope, after)?
                 {
@@ -479,6 +486,11 @@ impl Engine {
                 })
                 .collect();
             if !transfers.is_empty() {
+                // Issue #169: a grantee removed under KeepPrior and re-added starts clean,
+                // so a pre-removal received grant must not revive via a reissued link.
+                if self.member_cut_by_readd(by_id, &grant, Some(grant.to), &removals, &past) {
+                    continue;
+                }
                 for (removal, successor) in transfers {
                     let successors = self.successors_of(by_id, group, removal, successor);
                     // The nested chain into the successor is judged at the removal's own
@@ -518,6 +530,11 @@ impl Engine {
                 .iter()
                 .any(|removal| removal.mode == RemoveMode::ReassignToGroup)
             {
+                // Issue #169: a grantee removed under KeepPrior and re-added starts clean,
+                // even when the grantor's earlier removal re-anchored the grant at the group.
+                if self.member_cut_by_readd(by_id, &grant, Some(grant.to), &removals, &past) {
+                    continue;
+                }
                 links.push(Link {
                     origin: grant.id,
                     from: None,
@@ -565,25 +582,37 @@ impl Engine {
         removals: &[Removal],
         past: &BTreeSet<Hash>,
     ) -> bool {
-        [grant.from, Some(grant.to)].iter().any(|member| {
-            removals
-                .iter()
-                .filter(|removal| {
-                    Some(removal.member) == *member
-                        && removal.mode == RemoveMode::KeepPrior
-                        && causal_past(by_id, &[removal.id]).contains(&grant.id)
+        [grant.from, Some(grant.to)]
+            .iter()
+            .any(|member| self.member_cut_by_readd(by_id, grant, *member, removals, past))
+    }
+
+    /// Whether `member` was removed under `KeepPrior` after `grant` and later re-added in `past`.
+    fn member_cut_by_readd(
+        &self,
+        by_id: &BTreeMap<Hash, &Event>,
+        grant: &Grant,
+        member: Option<Key>,
+        removals: &[Removal],
+        past: &BTreeSet<Hash>,
+    ) -> bool {
+        removals
+            .iter()
+            .filter(|removal| {
+                Some(removal.member) == member
+                    && removal.mode == RemoveMode::KeepPrior
+                    && causal_past(by_id, &[removal.id]).contains(&grant.id)
+            })
+            .any(|removal| {
+                past.iter().any(|id| {
+                    self.settled.contains(id)
+                        && by_id.get(id).is_some_and(|event| {
+                            event.group == Some(grant.group)
+                                && added_member(event) == member
+                                && causal_past(by_id, &[*id]).contains(&removal.id)
+                        })
                 })
-                .any(|removal| {
-                    past.iter().any(|id| {
-                        self.settled.contains(id)
-                            && by_id.get(id).is_some_and(|event| {
-                                event.group == Some(grant.group)
-                                    && added_member(event) == *member
-                                    && causal_past(by_id, &[*id]).contains(&removal.id)
-                            })
-                    })
-                })
-        })
+            })
     }
 
     /// Whether a settled removal of the grantor is concurrent with the grant: neither is in the

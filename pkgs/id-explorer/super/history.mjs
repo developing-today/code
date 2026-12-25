@@ -173,7 +173,7 @@ export async function owner() {
 }
 
 export async function privatePage(id, command, body, send=fetch) {
-  if (!account(id)) throw Error('Sign in for private backups')
+  if (!account(id)) throw Error('Sign in to sync with Cloudflare')
   const header = encodeURIComponent(JSON.stringify({...command,owner:id,kind:'app'}))
   const res = await send('/try/store/saves',{...options,signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/octet-stream','x-id-save':header},body})
@@ -192,7 +192,9 @@ export async function privatePage(id, command, body, send=fetch) {
 // Each database contains one owner's records. Page keys are assigned in
 // transaction order even if two tabs or two clocks produce the same timestamp.
 export function memoryPages(limit=maxPages,retentionDays=30) {
-  let rows = [], next = 0, cap = limit, maxAgeMs = retentionDays * 86400000
+  const clampCap = v => Number.isFinite(v) ? Math.max(1, Math.min(2048, Math.round(v))) : maxPages
+  const clampAgeMs = d => (Number.isFinite(d) ? Math.max(0, Math.min(365, Math.round(d))) : 30) * 86400000
+  let rows = [], next = 0, cap = clampCap(limit), maxAgeMs = clampAgeMs(retentionDays)
   function prune(now=Date.now()) {
     let evicted = 0
     if (maxAgeMs > 0) {
@@ -219,8 +221,10 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
       return prune()
     },
     add(row) {
-      rows.push({...row,at:row.at??Date.now(),key:++next})
-      return prune(row.at??Date.now()) || undefined
+      if (!row || typeof row !== 'object') return undefined
+      const ts = Number.isFinite(row.at) ? row.at : Date.now()
+      rows.push({...row,at:ts,key:++next})
+      return prune(ts) || undefined
     },
     read(before=Infinity) { return rows.filter(r=>r.key<before).at(-1) },
     pending() { return rows.find(r=>r.pending) },
@@ -317,7 +321,7 @@ export async function uploadOne(db,id,send=fetch) {
 }
 
 export function history(api) {
-  const scenes=recentScene()
+  const scenes=recentScene({windowMs:REVIEW_WINDOW_MS})
   const run = crypto.randomUUID()
   let seq=0, events=[], status='', busy=false, closed=false, generation=0
   let state={controls:{},seat:null},initial=state
@@ -342,7 +346,7 @@ export function history(api) {
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
   })()
-  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,false) === true
+  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,true) !== false
   async function sync() {
     if (busy || !api.online() || !sameOwner()) return
     busy = true
@@ -351,7 +355,7 @@ export function history(api) {
       const start = generation
       for (let i=0;i<4 && enabled(id) && start===generation && api.online() && sameOwner();i++) {
         if (!await uploadOne(db,id)) break
-        status = 'Saved privately'
+        status = 'Synced to Cloudflare'
       }
     } catch (err) { status = err.message+' · upload pending' }
     finally { busy=false }
@@ -516,7 +520,7 @@ export function history(api) {
       }
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more local pages. ')+status
+      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more cached pages. ')+status
       if(row) {
         try {
           play(decodeReplay(row.bytes,row.name,codec))
@@ -530,7 +534,7 @@ export function history(api) {
       }
       if(cancel||revision!==v||fenceLost())return
       if(before)button(nav,'Latest',()=>localPage())
-      if (account(id)) button(nav,'Private archive',()=>cloudPage(prefix))
+      if (account(id)) button(nav,'Cloud archive',()=>cloudPage(prefix))
     }
     async function cloudPage(cursor) {
       const v=++revision
@@ -544,7 +548,7 @@ export function history(api) {
       if(cancel||revision!==v||!sameOwner())return
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent='Private archive · select a route'
+      note.textContent='Cloud archive · select a route'
       for(const item of items) {
         if(item.deleted || !item.name.startsWith(prefix) || item.size>maxBytes) continue
         const {name,rev}=item
@@ -566,7 +570,7 @@ export function history(api) {
       }
       if(!view.childElementCount)node(view,'p','No recordings here.')
       if(next?.startsWith(prefix))button(nav,'Older',()=>cloudPage(next))
-      button(nav,'This device',()=>localPage())
+      button(nav,'Cached locally',()=>localPage())
     }
     ready.then(async({id,db})=>{
       if(cancel||!sameOwner()){
@@ -574,7 +578,7 @@ export function history(api) {
         return
       }
       if(account(id)) {
-        const label=()=>enabled(id)?'Pause private backup':'Back up new routes privately'
+        const label=()=>enabled(id)?'Pause Cloudflare sync':'Auto-sync routes to Cloudflare'
         button(tools,label(),async b=>{
           if(fenceLost())return
           await flush()
@@ -584,7 +588,7 @@ export function history(api) {
           if(enabled(id))void sync()
         })
       } else node(tools,'small',id==='unverified'?'Could not confirm this profile. Journal stays in memory until reload.':
-        api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
+        api.place?'This room has a separate cached journal in this browser.':'Guest cache on this browser. Sign in to sync routes to Cloudflare.')
       button(tools,"Around me",()=>{if(fenceLost())return;reviewScene(api,scenes.read(performance.now()),show,sameOwner)})
       const stats=await db.stats?.()??{count:0,bytes:0,pendingCount:0}
       if(cancel||fenceLost())return
@@ -647,7 +651,7 @@ export function history(api) {
         api.save?.('history-cloud-'+id,false)
         if(cancel||fenceLost())return
         b.textContent='Clear local cache & journal'
-        status='Local cache & journal cleared; automatic cloud backup paused. Cloud archive, contacts and blocks unchanged.'
+        status='Local cache & journal cleared; automatic Cloudflare sync paused. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       await localPage()
@@ -661,19 +665,65 @@ export function history(api) {
 
 // A short, volatile movement review. No participant identifier, name, chat,
 // typed text, profile, shared state or replay packet enters a route page.
-export function recentScene() {
+//
+// Frames are kept as relative deltas against the previous frame, with a full
+// checkpoint every `checkpointEvery` frames and always at the front of the
+// window, so a still crowd costs almost nothing per frame and a ten-minute
+// window costs far less than ten one-minute rings (#27765). `read` decodes
+// the same full frames the review has always drawn.
+export const REVIEW_WINDOW_MS = 600000
+const CAPTURE_INTERVAL_MS = 200
+const REVIEW_ACTORS = 96
+const actorKeys = ['x','y','face','seat','jump','color','emote','playing']
+const sameSeat = (a,b)=>a===b || (!!a && !!b && a.x===b.x && a.y===b.y)
+function actorDelta(prev,next){
+  let delta=null
+  for(const k of actorKeys){
+    const same=k==='seat'?sameSeat(prev[k],next[k]):prev[k]===next[k]
+    if(same)continue
+    delta??={}
+    delta[k]=k==='seat'&&next.seat===undefined?null:next[k]
+  }
+  return delta
+}
+function applyDelta(actor,delta){
+  const out={...actor,...delta}
+  if(delta.seat===null)delete out.seat
+  return out
+}
+function frameOf(entry,actors){
+  return {at:entry.at,actors,offline:entry.offline,...(entry.controls?{controls:entry.controls}:{})}
+}
+export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
+  const winMs = Number.isFinite(windowMs) && windowMs >= 0 ? windowMs : 60000
+  const every = Number.isInteger(checkpointEvery) && checkpointEvery >= 1 ? checkpointEvery : 25
   const ring=[]
-  let last=-Infinity
+  let last=-Infinity,prev=[],sinceCheckpoint=0
+  // ring[0] is always a checkpoint, so the window can be decoded from its front.
+  function decodeNext(actors,entry){
+    if(entry.actors)return entry.actors
+    const out=actors.slice(0,entry.n)
+    for(const [i,delta] of entry.set)out[i]=i<actors.length&&i<out.length?applyDelta(out[i],delta):applyDelta({},delta)
+    return out
+  }
   function expire(at) {
-    while(ring.length && at-ring[0].at>60000)ring.shift()
+    while(ring.length && at-ring[0].at>winMs){
+      if(ring.length>1 && !ring[1].actors){
+        const next=ring[1]
+        ring[1]={at:next.at,offline:next.offline,...(next.controls?{controls:next.controls}:{}),actors:decodeNext(ring[0].actors,next)}
+      }
+      ring.shift()
+    }
+    if(!ring.length){prev=[];sinceCheckpoint=0}
   }
   function capture(at,me,others,online,preferences) {
-    if(at<last+200)return
+    if(!Number.isFinite(at))return
+    if(Number.isFinite(last)&&at>=last&&at<last+CAPTURE_INTERVAL_MS)return
     last=at
     expire(at)
     const actors=[]
     for(const p of [me,...(online?others:[])]) {
-      if(actors.length===96)break
+      if(actors.length===REVIEW_ACTORS)break
       if(Math.abs(p.x-me.x)>480||Math.abs(p.y-me.y)>270)continue
       const seat=p.emote==='sit'&&!p.ride&&cushion(p,p.seat?.x,p.seat?.y)
       actors.push({x:Math.round(p.x),y:Math.round(p.y),face:p.face===-1?-1:1,
@@ -682,9 +732,34 @@ export function recentScene() {
         emote:(gestures.includes(p.emote)||stickers.includes(p.emote)||['fall','sit'].includes(p.emote))?p.emote:'',
         playing:!!p.game})
     }
-    ring.push({at,actors,offline:!online,...(preferences?{controls:controls(preferences)}:{})})
+    const head={at,offline:!online,...(preferences?{controls:controls(preferences)}:{})}
+    if(!ring.length || sinceCheckpoint+1>=every){
+      ring.push({...head,actors})
+      sinceCheckpoint=0
+    }else{
+      const set=[]
+      for(let i=0;i<actors.length;i++){
+        const delta=i<prev.length?actorDelta(prev[i],actors[i]):{...actors[i]}
+        if(delta)set.push([i,delta])
+      }
+      ring.push({...head,n:actors.length,set})
+      sinceCheckpoint++
+    }
+    prev=actors
   }
-  return {capture,read(at){expire(at);return ring.slice()},clear(){ring.length=0;last=-Infinity}}
+  function read(at){
+    if(Number.isFinite(at))expire(at)
+    const frames=[]
+    let actors=[]
+    for(const entry of ring){
+      actors=decodeNext(actors,entry)
+      frames.push(frameOf(entry,actors))
+    }
+    return frames
+  }
+  // The stored size in JSON characters, for capacity checks.
+  const size=()=>JSON.stringify(ring).length
+  return {capture,read,size,clear(){ring.length=0;last=-Infinity;prev=[];sinceCheckpoint=0}}
 }
 
 function reviewScene(api,frames,back,sameOwner) {
@@ -695,7 +770,7 @@ function reviewScene(api,frames,back,sameOwner) {
     root.append(el)
     return el
   }
-  append('small','The last minute of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
+  append('small','The last ten minutes of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
   if(!frames.length) {append('p','Walk around to start a new clip.');return}
   const canvas=append('canvas'),c=canvas.getContext('2d')
   canvas.width=960;canvas.height=540
@@ -1024,12 +1099,26 @@ export function createIdentityWatcher({
         })
         return pendingFollowUp
       }
+      // If connectivity returns during a failing focus/visibility probe,
+      // wait for its result. Count the trigger only once, when we know
+      // whether it reused this result or needs a fresh check.
+      if (safeReason === 'online' && lastReason !== 'online') {
+        return inFlight.then(result => {
+          if (result.transient) return check('online')
+          coalesced += 1
+          return result
+        })
+      }
       coalesced += 1
       return inFlight
     }
 
     const elapsed = lastProbeAt === null ? Infinity : now() - lastProbeAt
-    if (!force && elapsed >= 0 && elapsed < intervalMs) {
+    // A brief offline foreground visit can lock the private controls. One
+    // reconnect probe can recover before cooldown, but repeated online events
+    // after a failed reconnect must still be throttled.
+    const reconnect = safeReason === 'online' && status === 'transient' && lastReason !== 'online'
+    if (!force && !reconnect && elapsed >= 0 && elapsed < intervalMs) {
       coalesced += 1
       return Promise.resolve({
         scope: currentScope,

@@ -58,3 +58,10 @@ trusting `Access-Control-Allow-Origin: null`).
 - MDN Web Docs -- `Access-Control-Allow-Credentials` & `Access-Control-Max-Age`:
   https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Credentials
   https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Max-Age
+| CORS Header | Strict Browser Rule | Common Misconfiguration |
+| --- | --- | --- |
+| **`Access-Control-Allow-Credentials: true`** | Exact lowercase `"true"` is the only valid directive; omit header entirely if credentials are not allowed | Emitting `false` or assuming cookies/TLS client certs work without `true` |
+| **`Access-Control-Allow-Origin`** | MUST echo a **single explicit origin** (never `*`) whenever credentials are included (`fetch(..., { credentials: "include" })` or `XMLHttpRequest.withCredentials = true`) | Returning `*` with `Allow-Credentials: true` causes the browser to fail the request with a network error |
+| **Preflight (`OPTIONS`) Credentials** | Browser **never** sends cookies or `Authorization` headers on the preflight `OPTIONS` request itself | Requiring authentication middleware on `OPTIONS` preflight endpoints breaks all cross-origin credentialed requests |
+| **`Access-Control-Allow-Origin: null`** | Non-hierarchical schemes (`data:`, `file:`) and sandboxed iframes serialize their origin as `"null"` | Allowing `null` lets **any** attacker origin spawn a sandboxed iframe and read credentialed responses |
+  form content types) execute on the server *without* a preflight and only

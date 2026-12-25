@@ -128,6 +128,55 @@ export interface SweepResult {
   waiting: string[];
 }
 
+/** O(1)-memory backlog and audit summary for GC observability dashboards. */
+export interface GcBacklogStats {
+  counts: Record<CandidateState, number>;
+  dueCount: number;
+  totalAuditRows: number;
+  totalErasureNotes: number;
+  latestEpoch: string | null;
+}
+
+/** Compact numeric summary of one `sweep()` pass for metrics and alerting. */
+export interface GcSweepSummary {
+  total: number;
+  rescued: number;
+  deleted: number;
+  waiting: number;
+  /** Fraction of grace-elapsed candidates deleted (`0` when none were eligible). */
+  deletionRate: number;
+}
+
+/** Single-pass SQL count breakdown of `gc_candidate` states at a given instant. */
+export interface GcBacklogCounts {
+  candidateDue: number;
+  candidateWaiting: number;
+  live: number;
+  fenced: number;
+  deleted: number;
+  total: number;
+}
+
+/** True when a candidate state is past the point of rescue (`fenced` or `deleted`). */
+export function isTerminalCandidateState(state: CandidateState): boolean {
+  return state === "fenced" || state === "deleted";
+}
+
+/** Summarizes counts and eligible deletion rate for a `SweepResult`. */
+export function summarizeSweepResult(result: SweepResult): GcSweepSummary {
+  const rescued = result.rescued.length;
+  const deleted = result.deleted.length;
+  const waiting = result.waiting.length;
+  const eligible = rescued + deleted;
+  return {
+    total: rescued + deleted + waiting,
+    rescued,
+    deleted,
+    waiting,
+    deletionRate: eligible === 0 ? 0 : deleted / eligible,
+  };
+}
+
 export interface AdmitResult {
   /** `proceed`: create the reference as usual. `restage`: the bytes
    *  were fenced for delete before this reference arrived; the writer
@@ -166,6 +215,7 @@ export const GC_SCHEMA_STATEMENTS: readonly string[] = [
   CHECK (state IN ('candidate','live','fenced','deleted'))
 )`,
   `CREATE INDEX IF NOT EXISTS idx_gc_candidate_state ON gc_candidate (state, content_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_gc_candidate_state_grace ON gc_candidate (state, grace_until, content_id)`,
   `CREATE TABLE IF NOT EXISTS gc_sequence (
   id  INTEGER PRIMARY KEY,
   seq INTEGER NOT NULL,
@@ -378,21 +428,33 @@ export class GcSweeper {
     const epoch = this.openEpoch(now);
     const graceUntil = new Date(nowMs + this.policy.graceMs).toISOString();
 
+    // Load existing candidate states once in O(1) SQL queries to avoid
+    // an N+1 point-SELECT loop over every unreferenced content ID.
+    const existingStates = new Map<string, CandidateState>();
+    const activeIds: string[] = [];
+    for (const row of this.sql.exec("SELECT content_id, state FROM gc_candidate ORDER BY content_id").toArray()) {
+      const contentId = String(row.content_id);
+      const state = String(row.state) as CandidateState;
+      existingStates.set(contentId, state);
+      if (state === "candidate") activeIds.push(contentId);
+    }
+
     const cleared: string[] = [];
-    for (const c of this.activeCandidates()) {
-      if (this.index.lookup(c.contentId).referencingDbs.length > 0) {
-        this.setState(c.contentId, "live", now);
-        cleared.push(c.contentId);
+    for (const contentId of activeIds) {
+      if (this.index.lookup(contentId).referencingDbs.length > 0) {
+        this.setState(contentId, "live", now);
+        existingStates.set(contentId, "live");
+        cleared.push(contentId);
       }
     }
 
     const marked: string[] = [];
     for (const contentId of this.index.unreferencedContent()) {
-      const existing = this.candidate(contentId);
-      if (existing?.state === "candidate" || existing?.state === "fenced") continue;
+      const existingState = existingStates.get(contentId);
+      if (existingState === "candidate" || existingState === "fenced") continue;
       // Content already deleted comes back only when it was published
       // again; otherwise there is nothing left to collect.
-      if (existing?.state === "deleted" && !this.hasFreshLocation(contentId)) continue;
+      if (existingState === "deleted" && !this.hasFreshLocation(contentId)) continue;
       this.sql.exec(
         `INSERT INTO gc_candidate (content_id, state, epoch, marked_at, grace_until, fence_seq, updated_at)
          VALUES (?, 'candidate', ?, ?, ?, NULL, ?)
@@ -405,6 +467,7 @@ export class GcSweeper {
         graceUntil,
         now,
       );
+      existingStates.set(contentId, "candidate");
       marked.push(contentId);
     }
     this.sql.exec("UPDATE gc_epoch SET marked = ? WHERE epoch = ?", marked.length, epoch);
@@ -471,6 +534,7 @@ export class GcSweeper {
     reverifiedAt: string,
     reason: "grace" | "erasure",
     stores: ReferenceStore[],
+    precomputedDbsJson?: string,
   ): Promise<GcAuditRow> {
     const fenceSeq = this.nextSeq();
     this.setState(contentId, "fenced", reverifiedAt, fenceSeq);
@@ -483,7 +547,7 @@ export class GcSweeper {
       deletedAt: reverifiedAt,
       existed: deleted,
     };
-    const dbs = [...new Set(stores.map((s) => s.dbId))].sort();
+    const dbsJson = precomputedDbsJson ?? JSON.stringify([...new Set(stores.map((s) => s.dbId))].sort());
     this.sql.exec(
       `INSERT INTO gc_audit
          (content_id, jurisdiction, sensitivity_tier, epoch, reverified_at, deleted_at, existed, fence_seq, reason, dbs_reverified)
@@ -497,7 +561,7 @@ export class GcSweeper {
       deleted ? 1 : 0,
       fenceSeq,
       reason,
-      JSON.stringify(dbs),
+      dbsJson,
     );
     this.index.noteDeleted(audit, this.locator);
     this.setState(contentId, "deleted", reverifiedAt, fenceSeq);
@@ -516,6 +580,7 @@ export class GcSweeper {
     if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
       throw new FailClosed(400, "gc_invalid_limit", "sweep limit must be a positive safe integer");
     }
+    const dbsJson = JSON.stringify([...new Set(stores.map((s) => s.dbId))].sort());
     const result: SweepResult = { rescued: [], deleted: [], waiting: [] };
     for (const c of this.activeCandidates()) {
       if (parseTime(c.graceUntil, "grace deadline") > nowMs) {
@@ -530,10 +595,105 @@ export class GcSweeper {
       if (opts.limit !== undefined && result.deleted.length >= opts.limit) {
         continue;
       }
-      await this.fencedDelete(c.contentId, c.epoch, now, "grace", stores);
+      await this.fencedDelete(c.contentId, c.epoch, now, "grace", stores, dbsJson);
       result.deleted.push(c.contentId);
     }
     return result;
+  }
+
+  /** Aggregate candidate-table counts by state in O(1) memory for GC backlog telemetry. */
+  candidateCounts(): Record<CandidateState, number> {
+    const counts: Record<CandidateState, number> = {
+      candidate: 0,
+      live: 0,
+      fenced: 0,
+      deleted: 0,
+    };
+    const rows = this.sql.exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state").toArray();
+    for (const row of rows) {
+      const state = String(row.state) as CandidateState;
+      if (state in counts) counts[state] = Number(row.n);
+    }
+    return counts;
+  }
+
+  /** Count active GC candidates whose grace deadline has elapsed at `now` in O(1) memory. */
+  dueCandidateCount(opts: { now?: string } = {}): number {
+    const now = opts.now ?? new Date().toISOString();
+    const nowIso = new Date(parseTime(now, "now")).toISOString();
+    const rows = this.sql
+      .exec("SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?", nowIso)
+      .toArray();
+    return rows.length > 0 ? Number(rows[0].n) : 0;
+  }
+
+  /** Return active candidates whose grace deadline has elapsed at `now`, ordered
+   *  oldest-deadline-first using `idx_gc_candidate_state_grace`. */
+  dueCandidates(opts: { now?: string; limit?: number } = {}): CandidateRow[] {
+    const now = opts.now ?? new Date().toISOString();
+    const nowIso = new Date(parseTime(now, "now")).toISOString();
+    if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
+      throw new FailClosed(400, "gc_invalid_limit", "due candidate limit must be a positive safe integer");
+    }
+    const rows =
+      opts.limit !== undefined
+        ? this.sql
+            .exec(
+              "SELECT * FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ? ORDER BY grace_until, content_id LIMIT ?",
+              nowIso,
+              opts.limit,
+            )
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT * FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ? ORDER BY grace_until, content_id",
+              nowIso,
+            )
+            .toArray();
+    return rows.map(toCandidate);
+  }
+
+  /** Indexed due-only sweep: queries only candidates whose grace deadline has
+   *  elapsed (`idx_gc_candidate_state_grace`) and stops immediately once `limit`
+   *  deletes complete, avoiding full-table hydration of waiting candidates. */
+  async sweepDue(stores: ReferenceStore[], opts: { now?: string; limit?: number } = {}): Promise<SweepResult> {
+    this.requireStores(stores);
+    const now = opts.now ?? new Date().toISOString();
+    parseTime(now, "now");
+    if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
+      throw new FailClosed(400, "gc_invalid_limit", "sweep limit must be a positive safe integer");
+    }
+    const dbsJson = JSON.stringify([...new Set(stores.map((s) => s.dbId))].sort());
+    const result: SweepResult = { rescued: [], deleted: [], waiting: [] };
+    for (const c of this.dueCandidates({ now })) {
+      if (opts.limit !== undefined && result.deleted.length >= opts.limit) {
+        break;
+      }
+      if (this.hasLiveReference(c.contentId, stores)) {
+        this.setState(c.contentId, "live", now);
+        result.rescued.push(c.contentId);
+        continue;
+      }
+      await this.fencedDelete(c.contentId, c.epoch, now, "grace", stores, dbsJson);
+      result.deleted.push(c.contentId);
+    }
+    return result;
+  }
+
+  /** Aggregate GC backlog, audit, erasure-note, and epoch telemetry in O(1) memory. */
+  sweepStats(opts: { now?: string } = {}): GcBacklogStats {
+    const counts = this.candidateCounts();
+    const dueCount = this.dueCandidateCount(opts);
+    const auditRows = this.sql.exec("SELECT COUNT(*) AS n FROM gc_audit").toArray();
+    const erasureRows = this.sql.exec("SELECT COUNT(*) AS n FROM gc_erasure_note").toArray();
+    const epochRows = this.sql.exec("SELECT epoch FROM gc_epoch ORDER BY ordinal DESC LIMIT 1").toArray();
+    return {
+      counts,
+      dueCount,
+      totalAuditRows: auditRows.length > 0 ? Number(auditRows[0].n) : 0,
+      totalErasureNotes: erasureRows.length > 0 ? Number(erasureRows[0].n) : 0,
+      latestEpoch: epochRows.length > 0 ? String(epochRows[0].epoch) : null,
+    };
   }
 
   /** Sole-referencer erasure in `tenant-restricted` (design section 6).
@@ -613,5 +773,38 @@ export class GcSweeper {
     );
     const audit = await this.fencedDelete(id, epoch, now, "erasure", stores);
     return { erased: true, outcome: "deleted", audit };
+  }
+
+  /**
+   * Computes a single-pass SQL breakdown of candidate states (including due vs.
+   * grace-waiting candidates at `now`) without loading candidate rows into JS memory.
+   */
+  backlogCounts(now = new Date().toISOString()): GcBacklogCounts {
+    parseTime(now, "now");
+    const row = this.sql
+      .exec(
+        `SELECT
+           COALESCE(SUM(CASE WHEN state = 'candidate' AND grace_until <= ? THEN 1 ELSE 0 END), 0) AS candidate_due,
+           COALESCE(SUM(CASE WHEN state = 'candidate' AND grace_until > ? THEN 1 ELSE 0 END), 0) AS candidate_waiting,
+           COALESCE(SUM(CASE WHEN state = 'live' THEN 1 ELSE 0 END), 0) AS live,
+           COALESCE(SUM(CASE WHEN state = 'fenced' THEN 1 ELSE 0 END), 0) AS fenced,
+           COALESCE(SUM(CASE WHEN state = 'deleted' THEN 1 ELSE 0 END), 0) AS deleted,
+           COUNT(*) AS total
+         FROM gc_candidate`,
+        now,
+        now,
+      )
+      .toArray()[0];
+    if (!row) {
+      return { candidateDue: 0, candidateWaiting: 0, live: 0, fenced: 0, deleted: 0, total: 0 };
+    }
+    return {
+      candidateDue: Number(row.candidate_due ?? 0),
+      candidateWaiting: Number(row.candidate_waiting ?? 0),
+      live: Number(row.live ?? 0),
+      fenced: Number(row.fenced ?? 0),
+      deleted: Number(row.deleted ?? 0),
+      total: Number(row.total ?? 0),
+    };
   }
 }

@@ -1,4 +1,4 @@
-import wipCaps from "./wip-caps.json";
+import wipCaps from "./wip-caps.json" with { type: "json" };
 import { applyBoardDonePolicy } from "./board-policy.ts";
 import type { BoardItem, ProjectPoolItem } from "./model.ts";
 

@@ -26,10 +26,19 @@ Before opening the socket, the presenter requests the selected world's
 requires a valid `active_module_hash` and binds the contract's JSON `join`
 frame to it via `expected_module_hash`. This binds the current module, not a
 signed publisher identity. The presenter sends the capability and world and
-then an initial `resize` frame, requests full text views, and polls the Godot `WebSocketPeer` once per frame,
-reads at most 32 pending packets in one frame, and displays each `view.data`
-frame. This baseline ignores binary view patches and does not send app input;
-those are later parity work.
+then an initial `resize` frame (clamped to `width` `1..500` from
+`roundi(size.x / 8.0)` and `height` `1..200` from `roundi(size.y / 16.0)` in
+`main.gd`), requests full text views, and polls the Godot `WebSocketPeer` once
+per frame, reads at most 32 pending packets in one frame, and displays each
+`view.data` frame. Binary WebSocket frames are explicitly rejected with an
+error status (`Unexpected binary frame; this baseline requests JSON views`),
+while other text contract frames (`event`, `reply`, etc.) are ignored and this
+read-only baseline does not send app input; those are later parity work.
+
+For non-interactive smoke runs, `main.gd` also reads `window.__ID_GODOT_SMOKE`
+on web builds (deleting the property immediately when connecting) or
+`ID_GODOT_SMOKE=1` with `ID_WORLD_WS_URL`, `ID_WORLD_CAPABILITY`, and optional
+`ID_WORLD_NAME` (default `lobby`) on desktop builds.
 
 ## Reproducible paths
 

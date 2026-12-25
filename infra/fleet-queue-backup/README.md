@@ -30,9 +30,6 @@ decisions.
   counts against the counts the export recorded in the copy's
   `_fleet_queue_backup_meta` table.
 - `bin/fq_common.py` — the shared clients and the dump builder.
-- `bin/delta_to_d1.py` — brings a D1 copy of a Turso store up to date for a
-  cutover after a full `export_to_d1.py` copy, with read-back row-count
-  verification.
 - `bin/export_d1_to_d1.py` — the active CF-3 leg (#14943): a full
   logical export of the live D1 `fleet-queue` plane into the backup
   D1 `fleet-queue-backup`, through `fq_common.D1SourceClient` (the D1
@@ -57,21 +54,21 @@ decisions.
   (`fleet-queue-backup-export-d1.timer`, 02:15 + up to 30 min
   randomized delay) exports live D1 `fleet-queue` to D1
   `fleet-queue-backup`; the weekly
-  (`fleet-queue-backup-d1-home.timer`, Sundays 03:40) copies that
-  backup to its Turso backup home. The former daily
-  `fleet-queue-backup-export.timer` is retired and disabled. Wrappers
-  fetch credentials from Bitwarden by name at runtime. Both daily
-  export services first run `systemd/update-checkout.sh` as ExecStartPre,
-  which brings the service-owned checkout they were installed from
-  to origin/main (refusing a dirty tree; warning and continuing on a
-  fetch failure), so the units follow main and never depend on a
-  working directory. Install with `systemd/install-units.sh` from a
-  dedicated checkout on the laptop. The daily D1-to-D1 export is also
-  declared as a GitHub Actions workflow
-  (`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` UTC +
-  `workflow_dispatch`, 45-minute timeout) so backups keep running even
-  when `amd-6` is offline. All schedules are tracked in
-  `doc/fleet-schedule-registry.md`.
+  (`fleet-queue-backup-d1-home.timer`, Sundays 03:40 + up to 30 min
+  randomized delay) copies that backup to its Turso backup home. The
+  former daily `fleet-queue-backup-export.timer` is retired and
+  disabled. Wrappers fetch credentials from Bitwarden by name at
+  runtime. All three export services (`fleet-queue-backup-export-d1.service`,
+  `fleet-queue-backup-export.service`, and `fleet-queue-backup-d1-home.service`)
+  first run `systemd/update-checkout.sh` as ExecStartPre, which brings
+  the service-owned checkout they were installed from to origin/main
+  (refusing a dirty tree; warning and continuing on a fetch failure), so
+  the units follow main and never depend on a working directory. Install
+  with `systemd/install-units.sh` from a dedicated checkout on the
+  laptop (note: `install-units.sh` currently still enables the retired
+  `fleet-queue-backup-export.timer` rather than
+  `fleet-queue-backup-export-d1.timer`, so verify timer enablement
+  against `docs/RUNBOOK.md` after running it).
 - `docs/RUNBOOK.md` — the restore path, the drill procedure, and the
   freshness target.
 - `tests/` — hermetic tests; sqlite3 is the oracle. Run every
@@ -99,10 +96,10 @@ minted when the home is provisioned; see the runbook).
 
 This directory covers the live D1 -> D1 backup leg and the retired
 Turso -> D1 rollback path. The repo legs live in `infra/github-backup`
-(R2 bundles, plain org mirrors and their schedules). Still outstanding
-for #8584: the Cloudflare rehost leg and the unified five-copy
-freshness/lag readout with automatic issue filing; both are recorded
-on the issue.
+(R2 bundles, plain org mirrors and their schedules). The Cloudflare rehost leg (`infra/github-backup/rehost/`) and freshness
+probe (`infra/github-backup/systemd/github-backup-freshness.timer`) are
+now shipped in-repo; remaining live rollout and enablement work is
+tracked on #8584 and in `doc/fleet-schedule-registry.md`.
 
 ## Status against #13458 (mesh class D)
 

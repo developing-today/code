@@ -62,6 +62,20 @@ with an independent cell budget for each route. An individual outside,
 unreachable, malformed route chain or over-budget start does not discard
 the others. Invalid shared bounds or field indexing fail the whole batch.
 
+### Refresh a cached flow field
+
+Reuse a field while bounds, entry costs and destination set are unchanged,
+even when a unit's starting cell changes. On a three-cell corridor with
+the goal at the far end, a unit starting at the near end needs a route
+budget of three cells; a unit starting at the middle needs two.
+
+If the middle cell becomes blocked, the old field can still describe
+a structurally valid route through it. Recompute on that map change:
+the near end is now unreachable. Route reconstruction only checks the
+supplied field; it does not read fresh terrain costs. If you validate a
+reconstructed walk against current costs instead, a passing validation
+still does not prove that the walk remains cheapest.
+
 `GridPath.route_cost(bounds, route, costs)` validates and prices a supplied
 walk on the current weighted grid without searching. The starting cell
 must be passable but costs nothing. Each later cardinal entry is charged,
@@ -72,3 +86,41 @@ out-of-grid, blocked, and non-cardinal routes are refused.
 affordable prefix of a supplied walk, including the free starting cell.
 It validates the whole walk before returning a preview, including steps
 beyond the budget. It never searches for a different or cheaper route.
+
+### Preview a walk with a movement allowance
+
+On a one-row grid with entry costs `[9, 2, 7, 1]`, the walk from the
+first cell through the fourth costs 10: it charges 2, 7, and 1, but not
+the starting cell's 9.
+
+- With a movement allowance of 8, `route_prefix` returns the first two
+  cells and cost 2. It stops before the third cell because entering
+  it would bring the total to 9. It cannot skip the third cell to
+  reach the cheap fourth cell.
+- With allowance 9, the prefix includes the third cell. This is still
+  a preview of the supplied route, not a new search.
+- Use `GridPath.walk_budget` to explain why a prefix ended. On the same
+  walk with allowance 8, it returns 6 unspent points and `NeedMore(1)`:
+  the next entry costs 7. That one point is the shortfall for the next
+  cell, not for the entire route. `Fits` means every step is affordable.
+  The full walk is validated even when the budget would stop early.
+- Use `reachable` to highlight every cell the unit could reach on a
+  different walk, or `cheapest` to find a new route to one destination.
+  Their separate settlement budget limits search work, not movement
+  cost. A settlement refusal does not mean that the unit ran out of
+  movement.
+
+Keep the grid snapshot consistent between display and any later move.
+If the map changes, validate the route again against current costs.
+
+### Grid geometry, walk-budget helpers, and exported types
+
+- **Geometry & walk helpers**:
+  - `GridPath.in_bounds(bounds, cell)` — whether `cell` lies within `[0, bounds.columns) x [0, bounds.rows)`.
+  - `GridPath.cell_count(bounds)` — total number of cells (`columns * rows`), or `0` when empty.
+  - `GridPath.manhattan_distance(a, b)` — exact L1 cardinal distance between two cells.
+  - `GridPath.is_cardinal_adjacent(a, b)` — whether `manhattan_distance(a, b) == 1`.
+  - `GridPath.step_count(cells)` — number of cardinal transitions (`len - 1`, or `0` for `0..1` cells).
+  - `GridPath.walk_fits_budget(summary)` — whether `summary.stop` is `WalkStop.Fits`.
+  - `GridPath.budget_shortfall(summary)` — additional budget required for the first unaffordable entry, or `0` when the full walk fits.
+- **Exported nominal types**: `Bounds`, `Cell`, `Failure`, `WeightedFailure`, `WeightedPath`, `Reach`, `Direction`, `Flow`, `MultiFailure`, `FlowRouteFailure`, `BatchRouteFailure`, `RouteCostFailure`, `WalkStop`, and `WalkBudget`.

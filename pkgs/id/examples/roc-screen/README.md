@@ -1,14 +1,8 @@
 # Roc Screen Example
 
-A minimal example demonstrating the `id` portable screen presentation protocol (`../roc-world/Screen.roc`, imported as `pf.Screen`) and terminal key parsing (`../roc-world/Key.roc`, imported as `pf.Key`) via `../roc-world/platform.roc`.
+A minimal example demonstrating the `id` portable screen presentation protocol (`pf.Screen`) and terminal key parsing (`pf.Key`).
 
-The program maintains an `I64` counter (`count`, initialized to `0`) and exports the full eight-callback `roc-world` program record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`):
-
-- **`update`** ignores participant IDs (`_pid`) and parses incoming events with `Key.parse(ev)`, incrementing `count` once for every `Char("+")` key event present in `ev` and ignoring other keys.
-- **`view`** renders a `20x3` bordered box titled `"counter"` via `Screen.boxed` / `Screen.render_json`, placing `"count=<n>"` at `(2, 1)` (`fg: 0`, `bg: 0`, `bold: Bool.False`).
-- **`layout`** reflows the same box to width `30` when `width >= 30` (otherwise `20`) while keeping height `3` (`h = if height >= 4 3 else 3`).
-- **`records`** emits `{"count":<n>}` and **`wants`** returns `{}`.
-- **`snapshot` / `restore`** serialize `count` as its decimal string (`model.count.to_str()`) and parse it back with `I64.from_str`, falling back to `{ count: 0 }` on invalid input.
+The program maintains a counter that increments for each `+` key parsed by `Key.parse`, renders a bordered `"counter"` box via `Screen.render_json` (20x3 in `view`, reflowing to 30x3 in `layout` when `width >= 30`), publishes `{"count": N}` via `records`, returns `"{}"` for `wants`, and snapshots/restores the counter as decimal text.
 
 Adapters (SSH ANSI presenter, browser DOM presenter) render the structured screen contract natively without executing arbitrary markup.
 
@@ -18,11 +12,16 @@ Adapters (SSH ANSI presenter, browser DOM presenter) render the structured scree
 ./build.sh
 ```
 
-`build.sh` sources `../roc-toolchain.sh` (pinned Roc `nightly-2026-10-04-130536d`), rebuilds `../roc-world/build-host.sh`, compiles `main.roc` with `--target=wasm32 --wasm-memory=8454144`, optimizes with `wasm-opt -Os --all-features`, strips DWARF/custom sections while keeping the name section, and validates `roc-screen.wasm` with `wasm-tools validate` as an import-free Wasm module.
+`build.sh` sources `../roc-toolchain.sh` (enforcing `../../nix/roc-version`),
+builds `../roc-world/build-host.sh`, compiles `main.roc` with
+`--target=wasm32 --wasm-memory=8454144`, shrinks with
+`wasm-opt -Os --all-features` and `wasm-tools strip` (keeping `name` for
+Wasmtime trap traces, targeting `<= 400 KB`), and validates `roc-screen.wasm`
+with `wasm-tools validate`. The resulting import-free module exports all 16
+[Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
 
 ## Run
-
-From `pkgs/id/`:
 
 ```bash
 id serve --data-dir ./data --world --world-admin-token "$ADMIN" \

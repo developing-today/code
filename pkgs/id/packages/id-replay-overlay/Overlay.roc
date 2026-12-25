@@ -314,6 +314,55 @@ Overlay := {}.{
             "\"attempts\":[${attempts_json}]}",
         ], ",")
     }
+
+    ## Number of attempts currently retained in the timeline.
+    attempt_count : Timeline -> U64
+    attempt_count = |timeline| List.len(timeline.attempts)
+
+    ## Whether the timeline contains no attempts.
+    is_empty : Timeline -> Bool
+    is_empty = |timeline| List.is_empty(timeline.attempts)
+
+    ## Remove all retained attempts while preserving max_attempts capacity.
+    clear_attempts : Timeline -> Timeline
+    clear_attempts = |timeline| { ..timeline, attempts: [] }
+
+    ## Count of attempts with a Cleared outcome without allocating a filtered list.
+    cleared_count : Timeline -> U64
+    cleared_count = |timeline|
+        List.fold(timeline.attempts, 0, |acc, attempt| match attempt.outcome {
+            Cleared => acc + 1
+            Failed(_) => acc
+        })
+
+    ## Count of attempts with a Failed outcome without allocating a filtered list.
+    failed_count : Timeline -> U64
+    failed_count = |timeline|
+        List.fold(timeline.attempts, 0, |acc, attempt| match attempt.outcome {
+            Cleared => acc
+            Failed(_) => acc + 1
+        })
+
+    ## Whether the playhead has reached or passed the given timeline duration.
+    is_at_end : Control, U64 -> Bool
+    is_at_end = |ctrl, duration| ctrl.playhead_ticks_x100 >= sat_mul_u64(duration, 100)
+
+    ## Rewind the playhead to tick 0 and pause playback.
+    reset_playhead : Control -> Control
+    reset_playhead = |ctrl| { ..ctrl, playhead_ticks_x100: 0, playing: Bool.False }
+
+    ## Integer fixed-point playback progress in permille [0, 1000]. Returns 0 for zero duration.
+    progress_permille : Control, U64 -> U64
+    progress_permille = |ctrl, duration| {
+        dur_x100 = sat_mul_u64(duration, 100)
+        if dur_x100 == 0 {
+            0
+        } else if ctrl.playhead_ticks_x100 >= dur_x100 {
+            1000
+        } else {
+            mul_div_floor_u64(ctrl.playhead_ticks_x100, 1000, dur_x100)
+        }
+    }
 }
 
 max_u64 : U64
@@ -423,50 +472,27 @@ ensure_sorted_frames = |frames| {
     }
 }
 
+## Insert by tick, after any equal tick, by splitting the sorted list in two.
+## Written without a recursive index search: the pinned compiler's dev backend
+## (which Chomper Maze and Bloodline Ascent need) builds that search wrongly,
+## and opening the replay trace crashed with an out-of-bounds read.
 insert_frame_stable : List(Overlay.Frame), Overlay.Frame -> List(Overlay.Frame)
 insert_frame_stable = |sorted, frame| {
-    split = find_frame_insert_idx(sorted, frame.tick, 0)
-    prefix = List.sublist(sorted, { start: 0, len: split })
-    suffix = List.sublist(sorted, { start: split, len: List.len(sorted) - split })
-    List.concat(List.append(prefix, frame), suffix)
-}
-
-find_frame_insert_idx : List(Overlay.Frame), U64, U64 -> U64
-find_frame_insert_idx = |sorted, tick, idx| {
-    match List.get(sorted, idx) {
-        Err(_) => idx
-        Ok(item) =>
-            if item.tick > tick {
-                idx
-            } else {
-                find_frame_insert_idx(sorted, tick, idx + 1)
-            }
-    }
+    before = List.keep_if(sorted, |item| item.tick <= frame.tick)
+    after = List.keep_if(sorted, |item| item.tick > frame.tick)
+    List.concat(List.append(before, frame), after)
 }
 
 sort_markers_by_tick : List(Overlay.FailureMarker) -> List(Overlay.FailureMarker)
 sort_markers_by_tick = |markers|
     List.fold(markers, [], insert_marker_stable)
 
+## The same split as insert_frame_stable, for the same reason.
 insert_marker_stable : List(Overlay.FailureMarker), Overlay.FailureMarker -> List(Overlay.FailureMarker)
 insert_marker_stable = |sorted, marker| {
-    split = find_marker_insert_idx(sorted, marker.tick, 0)
-    prefix = List.sublist(sorted, { start: 0, len: split })
-    suffix = List.sublist(sorted, { start: split, len: List.len(sorted) - split })
-    List.concat(List.append(prefix, marker), suffix)
-}
-
-find_marker_insert_idx : List(Overlay.FailureMarker), U64, U64 -> U64
-find_marker_insert_idx = |sorted, tick, idx| {
-    match List.get(sorted, idx) {
-        Err(_) => idx
-        Ok(item) =>
-            if item.tick > tick {
-                idx
-            } else {
-                find_marker_insert_idx(sorted, tick, idx + 1)
-            }
-    }
+    before = List.keep_if(sorted, |item| item.tick <= marker.tick)
+    after = List.keep_if(sorted, |item| item.tick > marker.tick)
+    List.concat(List.append(before, marker), after)
 }
 
 attempt_duration : Overlay.Attempt -> U64
@@ -642,3 +668,50 @@ quote_json = |text| {
 
 hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
+
+expect Overlay.is_empty(Overlay.empty) == Bool.True
+expect Overlay.attempt_count(Overlay.empty) == 0
+expect Overlay.cleared_count(Overlay.empty) == 0
+expect Overlay.failed_count(Overlay.empty) == 0
+
+expect {
+    t0 = Overlay.empty_with_cap(8)
+    a1 = {
+        attempt_id: "a1",
+        player_id: "p1",
+        label: "Run 1",
+        seed: 1,
+        frames: [{ tick: 0, x: 0, y: 0, state: "run" }, { tick: 10, x: 10, y: 0, state: "win" }],
+        outcome: Cleared,
+    }
+    a2 = {
+        attempt_id: "a2",
+        player_id: "p1",
+        label: "Run 2",
+        seed: 2,
+        frames: [{ tick: 0, x: 0, y: 0, state: "run" }],
+        outcome: Failed({ tick: 6, x: 5, y: 0, cause: "spike" }),
+    }
+    t2 = Overlay.add_attempt(Overlay.add_attempt(t0, a1), a2)
+    cleared = Overlay.clear_attempts(t2)
+    !Overlay.is_empty(t2)
+    and Overlay.attempt_count(t2) == 2
+    and Overlay.cleared_count(t2) == 1
+    and Overlay.failed_count(t2) == 1
+    and Overlay.is_empty(cleared)
+    and cleared.max_attempts == 8
+}
+
+expect {
+    c0 = Overlay.control_init
+    c_mid = Overlay.seek(Overlay.play(c0), 25)
+    c_end = Overlay.seek(c_mid, 100)
+    c_reset = Overlay.reset_playhead(c_end)
+    Overlay.progress_permille(c_mid, 0) == 0
+    and Overlay.progress_permille(c_mid, 100) == 250
+    and Overlay.progress_permille(c_end, 100) == 1000
+    and !Overlay.is_at_end(c_mid, 100)
+    and Overlay.is_at_end(c_end, 100)
+    and !c_reset.playing
+    and Overlay.playhead_tick(c_reset) == 0
+}

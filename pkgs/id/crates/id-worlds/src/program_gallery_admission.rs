@@ -76,7 +76,7 @@ pub const MAX_TOMBSTONE_BYTES: usize = 4_096;
 pub const MAX_SIGNED_TOMBSTONE_FILE_BYTES: usize = 8 * 1024;
 
 /// Maximum byte size accepted when loading `operator/tombstones.jsonl` from disk.
-const MAX_TOMBSTONES_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_TOMBSTONES_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Why the operator stopped listing a record (G6). The classes are coarse
 /// on purpose: the list is auditable without publishing the details of an
@@ -190,13 +190,13 @@ pub struct AdmissionConfig {
 
 impl AdmissionConfig {
     /// Validate configuration fields, ensuring every entry in
-    /// [`Self::trusted_tombstone_keys`] is a 64-char lowercase hex Ed25519
-    /// verifying key.
+    /// [`Self::trusted_tombstone_keys`] is a canonical, non-weak 64-char
+    /// lowercase hex Ed25519 verifying key.
     ///
     /// # Errors
     ///
-    /// Returns [`AdmissionError::Data`] if any trusted tombstone key is malformed
-    /// or is not a valid Ed25519 verifying key.
+    /// Returns [`AdmissionError::Data`] if any trusted tombstone key is malformed,
+    /// weak/small-order, non-canonically encoded, or not a valid Ed25519 verifying key.
     pub fn validate(&self) -> Result<(), AdmissionError> {
         validate_trusted_tombstone_keys(&self.trusted_tombstone_keys)
     }
@@ -368,7 +368,7 @@ impl TransparencyList {
         let end = start
             .saturating_add(limit.min(MAX_TRANSPARENCY_PAGE))
             .min(self.entries.len());
-        &self.entries[start..end]
+        self.entries.get(start..end).unwrap_or_default()
     }
 
     /// The latest decision about the record with `content_hash`.
@@ -408,12 +408,15 @@ impl TransparencyList {
             return Err(data("is out of sequence"));
         }
         check_identity(&entry.record).map_err(|e| data(&e))?;
-        if entry
-            .note
-            .as_ref()
-            .is_some_and(|n| n.len() > MAX_NOTE_BYTES)
-        {
-            return Err(data("note is too long"));
+        if let Some(note) = &entry.note {
+            if note.len() > MAX_NOTE_BYTES {
+                return Err(data("note is too long"));
+            }
+            if note.chars().any(is_forbidden_note_char) {
+                return Err(data(
+                    "note must not contain control or formatting characters",
+                ));
+            }
         }
         let latest = self.latest(&entry.record.content_hash);
         match entry.action {
@@ -877,7 +880,9 @@ pub enum TombstoneError {
     },
     /// The tombstone set reached [`MAX_TOMBSTONES`] (or [`MAX_AUTHOR_TOMBSTONES`]
     /// for new distinct author tombstones, preserving operator headroom).
-    #[error("tombstone set capacity reached (max {MAX_TOMBSTONES}, author max {MAX_AUTHOR_TOMBSTONES})")]
+    #[error(
+        "tombstone set capacity reached (max {MAX_TOMBSTONES}, author max {MAX_AUTHOR_TOMBSTONES})"
+    )]
     Capacity,
     /// The bundle matches an active tombstone and cannot be installed or published.
     #[error("bundle {0} is tombstoned")]
@@ -912,7 +917,9 @@ fn tombstone_message(tombstone_json: &str) -> Vec<u8> {
 }
 
 fn is_lower_hex_of_len(text: &str, bytes: usize) -> bool {
-    text.len() == bytes * 2
+    bytes
+        .checked_mul(2)
+        .is_some_and(|expected| text.len() == expected)
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -922,10 +929,12 @@ fn is_forbidden_note_char(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,
-            '\u{200B}'
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
                 | '\u{2028}'
                 | '\u{2029}'
                 | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'
                 | '\u{2066}'..='\u{2069}'
                 | '\u{FEFF}'
         )
@@ -977,8 +986,8 @@ impl SignedProgramTombstone {
                 "signing key does not match tombstone issuer".to_owned(),
             ));
         }
-        let json = serde_json::to_string(tombstone)
-            .map_err(|e| TombstoneError::Invalid(e.to_string()))?;
+        let json =
+            serde_json::to_string(tombstone).map_err(|e| TombstoneError::Invalid(e.to_string()))?;
         let signature = signing_key.sign(&tombstone_message(&json));
         Ok(Self {
             tombstone: json,
@@ -1014,6 +1023,12 @@ impl SignedProgramTombstone {
             .ok_or(TombstoneError::Signature)?;
         let verifying_key =
             VerifyingKey::from_bytes(&issuer_bytes).map_err(|_| TombstoneError::Signature)?;
+        if verifying_key.is_weak()
+            || verifying_key.to_bytes() != issuer_bytes
+            || !is_canonical_ed25519_encoding(&issuer_bytes)
+        {
+            return Err(TombstoneError::Signature);
+        }
         let signature = Signature::from_bytes(&sig_bytes);
         verifying_key
             .verify_strict(&tombstone_message(&self.tombstone), &signature)
@@ -1049,6 +1064,27 @@ struct StoredTombstone {
     role: TombstoneRole,
     record: ProgramIdentity,
     seq: u64,
+}
+
+/// Undo record capturing the single `(content_hash, issuer)` slot mutated by
+/// [`TombstoneSet::apply_parsed_staged`], enabling O(log T) rollback on I/O
+/// failure without cloning the entire set.
+pub(crate) struct TombstoneUndo {
+    hash: String,
+    issuer: String,
+    prev_entry: Option<StoredTombstone>,
+    prev_author_count: usize,
+    inserted_by_hash_hash: bool,
+    inserted_by_hash_issuer: bool,
+}
+
+/// Physical file statistics for `operator/tombstones.jsonl` returned alongside
+/// [`TombstoneSet::load_with_stats`] so [`crate::program_gallery::Gallery`] can
+/// compact before exceeding line or byte limits (`PROBE_2d`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TombstoneLogStats {
+    pub(crate) non_empty_lines: usize,
+    pub(crate) file_bytes: u64,
 }
 
 /// Convergent, bounded, monotonic set of verified signed program tombstones
@@ -1100,19 +1136,40 @@ impl TombstoneSet {
         )
     }
 
-    pub(crate) fn apply_parsed(
+    pub(crate) fn apply_parsed_staged(
         &mut self,
         signed: SignedProgramTombstone,
         parsed: ProgramTombstone,
         trusted_operators: &BTreeSet<String>,
-    ) -> Result<bool, TombstoneError> {
-        self.apply_parsed_with_caps(
+    ) -> Result<Option<TombstoneUndo>, TombstoneError> {
+        self.apply_parsed_staged_with_caps(
             signed,
             parsed,
             trusted_operators,
             MAX_TOMBSTONES,
             MAX_AUTHOR_TOMBSTONES,
         )
+    }
+
+    pub(crate) fn rollback(&mut self, undo: TombstoneUndo) {
+        let key = (undo.hash.clone(), undo.issuer.clone());
+        match undo.prev_entry {
+            Some(prev) => {
+                self.entries.insert(key, prev);
+            }
+            None => {
+                self.entries.remove(&key);
+            }
+        }
+        self.author_count = undo.prev_author_count;
+        if undo.inserted_by_hash_issuer
+            && let Some(issuers) = self.by_hash.get_mut(&undo.hash)
+        {
+            issuers.remove(&undo.issuer);
+            if undo.inserted_by_hash_hash && issuers.is_empty() {
+                self.by_hash.remove(&undo.hash);
+            }
+        }
     }
 
     pub(crate) fn first_untrusted_active_operator_key(
@@ -1135,40 +1192,50 @@ impl TombstoneSet {
         max_author_entries: usize,
     ) -> Result<bool, TombstoneError> {
         let parsed = signed.verify_authorized(trusted_operators)?;
-        self.apply_parsed_with_caps(
+        self.apply_parsed_staged_with_caps(
             signed,
             parsed,
             trusted_operators,
             max_entries,
             max_author_entries,
         )
+        .map(|undo| undo.is_some())
     }
 
-    fn apply_parsed_with_caps(
+    pub(crate) fn apply_parsed_staged_with_caps(
         &mut self,
         signed: SignedProgramTombstone,
         parsed: ProgramTombstone,
         trusted_operators: &BTreeSet<String>,
         max_entries: usize,
         max_author_entries: usize,
-    ) -> Result<bool, TombstoneError> {
+    ) -> Result<Option<TombstoneUndo>, TombstoneError> {
         let hash = parsed.record.content_hash.clone();
         let issuer = parsed.issuer.clone();
         let key = (hash.clone(), issuer.clone());
         let prev_role = if let Some(existing) = self.entries.get(&key) {
             let existing_parsed = existing.signed.verify_authorized(trusted_operators)?;
             if parsed.seq < existing_parsed.seq {
-                return Ok(false);
+                return Ok(None);
             }
             if parsed.seq == existing_parsed.seq {
                 if existing.signed == signed {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 return Err(TombstoneError::Equivocation {
                     content_hash: hash,
                     issuer,
                     seq: parsed.seq,
                 });
+            }
+            // Dual-role Operator -> Author downgrade consumes an author slot;
+            // enforce the author quota so author_count never exceeds max_author_entries
+            // (PROBE_3c).
+            if existing.role == TombstoneRole::Operator
+                && parsed.role == TombstoneRole::Author
+                && self.author_count >= max_author_entries
+            {
+                return Err(TombstoneError::Capacity);
             }
             Some(existing.role)
         } else {
@@ -1187,7 +1254,8 @@ impl TombstoneSet {
             record: parsed.record,
             seq: parsed.seq,
         };
-        self.entries.insert(key, stored);
+        let prev_author_count = self.author_count;
+        let prev_entry = self.entries.insert(key, stored);
         match (prev_role, role) {
             (None, TombstoneRole::Author)
             | (Some(TombstoneRole::Operator), TombstoneRole::Author) => {
@@ -1198,8 +1266,20 @@ impl TombstoneSet {
             }
             _ => {}
         }
-        self.by_hash.entry(hash).or_default().insert(issuer);
-        Ok(true)
+        let inserted_by_hash_hash = !self.by_hash.contains_key(&hash);
+        let inserted_by_hash_issuer = self
+            .by_hash
+            .entry(hash.clone())
+            .or_default()
+            .insert(issuer.clone());
+        Ok(Some(TombstoneUndo {
+            hash,
+            issuer,
+            prev_entry,
+            prev_author_count,
+            inserted_by_hash_hash,
+            inserted_by_hash_issuer,
+        }))
     }
 
     /// Atomically merge all tombstones from `other` into `self`, verifying each
@@ -1219,7 +1299,7 @@ impl TombstoneSet {
         let mut changed = 0_usize;
         for stored in other.entries.values() {
             if next.apply(stored.signed.clone(), trusted_operators)? {
-                changed += 1;
+                changed = changed.saturating_add(1);
             }
         }
         if changed > 0 {
@@ -1322,6 +1402,13 @@ impl TombstoneSet {
 
     /// Load and fail-closed re-verify `operator/tombstones.jsonl`.
     ///
+    /// Entries are applied strictly in file order: a lower-`seq` line appearing
+    /// *after* a higher-`seq` line for the same `(content_hash, issuer)` is
+    /// ignored as stale (even if it would have equivocated with an earlier
+    /// same-`seq` entry that was superseded before replay, `PROBE_2c`). A
+    /// conflicting same-`seq` line appearing before a higher-`seq` line is
+    /// rejected as [`TombstoneError::Equivocation`].
+    ///
     /// # Errors
     ///
     /// Returns [`TombstoneError`] if the file exceeds bounds, cannot be read,
@@ -1331,30 +1418,34 @@ impl TombstoneSet {
         operator_dir: &Path,
         trusted_operators: &BTreeSet<String>,
     ) -> Result<Self, TombstoneError> {
-        Self::load_with_line_count(operator_dir, trusted_operators).map(|(set, _)| set)
+        Self::load_with_stats(operator_dir, trusted_operators).map(|(set, _)| set)
     }
 
-    /// Internal loader returning `(set, non_empty_line_count)` so [`crate::program_gallery::Gallery`]
-    /// knows when to compact `operator/tombstones.jsonl`.
-    pub(crate) fn load_with_line_count(
+    /// Internal loader returning `(set, TombstoneLogStats)` so [`crate::program_gallery::Gallery`]
+    /// knows when to compact `operator/tombstones.jsonl` by either line count
+    /// or physical byte size (`PROBE_2d`).
+    pub(crate) fn load_with_stats(
         operator_dir: &Path,
         trusted_operators: &BTreeSet<String>,
-    ) -> Result<(Self, usize), TombstoneError> {
+    ) -> Result<(Self, TombstoneLogStats), TombstoneError> {
         let path = operator_dir.join(TOMBSTONES_FILE);
         let file = match std::fs::File::open(&path) {
             Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Self::default(), 0)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Self::default(), TombstoneLogStats::default()));
+            }
             Err(e) => {
                 return Err(TombstoneError::Storage(format!("{}: {e}", path.display())));
             }
         };
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
-            &mut std::io::Read::take(file, MAX_TOMBSTONES_FILE_BYTES + 1),
+            &mut std::io::Read::take(file, MAX_TOMBSTONES_FILE_BYTES.saturating_add(1)),
             &mut bytes,
         )
         .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
-        if bytes.len() as u64 > MAX_TOMBSTONES_FILE_BYTES {
+        let file_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if file_bytes > MAX_TOMBSTONES_FILE_BYTES {
             return Err(TombstoneError::Storage(format!(
                 "{} exceeds {MAX_TOMBSTONES_FILE_BYTES} bytes",
                 path.display()
@@ -1368,26 +1459,44 @@ impl TombstoneSet {
             if line.trim().is_empty() {
                 continue;
             }
-            non_empty_lines += 1;
+            non_empty_lines = non_empty_lines.saturating_add(1);
             let signed: SignedProgramTombstone =
                 id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
-                    |e| TombstoneError::Invalid(format!("{}:{}: {e}", path.display(), idx + 1)),
+                    |e| {
+                        TombstoneError::Invalid(format!(
+                            "{}:{}: {e}",
+                            path.display(),
+                            idx.saturating_add(1)
+                        ))
+                    },
                 )?;
             set.apply(signed, trusted_operators)?;
         }
-        Ok((set, non_empty_lines))
+        Ok((
+            set,
+            TombstoneLogStats {
+                non_empty_lines,
+                file_bytes,
+            },
+        ))
     }
 
     /// Append a single verified tombstone line durably to `operator/tombstones.jsonl`
-    /// (`sync_all` on file, plus parent directory `sync_all` on creation).
+    /// (`sync_all` on file, plus parent directory `sync_all` on creation) only if
+    /// the resulting physical file length stays within `max_file_bytes`.
+    ///
+    /// Returns `Ok(Some(new_file_bytes))` when appended, or `Ok(None)` without
+    /// writing if appending would exceed `max_file_bytes` (signaling the caller
+    /// to compact instead, `PROBE_2d`).
     ///
     /// # Errors
     ///
     /// Returns [`TombstoneError::Storage`] on I/O or serialization failure.
-    pub(crate) fn append_one(
+    pub(crate) fn append_one_within_limit(
         operator_dir: &Path,
         signed: &SignedProgramTombstone,
-    ) -> Result<(), TombstoneError> {
+        max_file_bytes: u64,
+    ) -> Result<Option<u64>, TombstoneError> {
         let path = operator_dir.join(TOMBSTONES_FILE);
         std::fs::create_dir_all(operator_dir)
             .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
@@ -1414,12 +1523,16 @@ impl TombstoneSet {
         } else {
             false
         };
-        let mut out = Vec::with_capacity(line.len() + 2);
+        let mut out = Vec::with_capacity(line.len().saturating_add(2));
         if needs_leading_newline {
             out.push(b'\n');
         }
         out.extend_from_slice(&line);
         out.push(b'\n');
+        let new_len = len.saturating_add(out.len() as u64);
+        if new_len > max_file_bytes {
+            return Ok(None);
+        }
         std::io::Write::write_all(&mut file, &out)
             .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
         file.sync_all()
@@ -1427,10 +1540,23 @@ impl TombstoneSet {
         if created {
             std::fs::File::open(operator_dir)
                 .and_then(|dir| dir.sync_all())
-                .map_err(|e| {
-                    TombstoneError::Storage(format!("{}: {e}", operator_dir.display()))
-                })?;
+                .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
         }
+        Ok(Some(new_len))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn append_one(
+        operator_dir: &Path,
+        signed: &SignedProgramTombstone,
+    ) -> Result<(), TombstoneError> {
+        Self::append_one_within_limit(operator_dir, signed, MAX_TOMBSTONES_FILE_BYTES)?
+            .ok_or_else(|| {
+                TombstoneError::Storage(format!(
+                    "{} would exceed {MAX_TOMBSTONES_FILE_BYTES} bytes",
+                    operator_dir.join(TOMBSTONES_FILE).display()
+                ))
+            })?;
         Ok(())
     }
 
@@ -1441,6 +1567,10 @@ impl TombstoneSet {
     ///
     /// Returns [`TombstoneError::Storage`] on I/O or serialization failure.
     pub fn save(&self, operator_dir: &Path) -> Result<(), TombstoneError> {
+        self.save_with_bytes(operator_dir).map(|_| ())
+    }
+
+    pub(crate) fn save_with_bytes(&self, operator_dir: &Path) -> Result<u64, TombstoneError> {
         let path = operator_dir.join(TOMBSTONES_FILE);
         std::fs::create_dir_all(operator_dir)
             .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
@@ -1450,6 +1580,13 @@ impl TombstoneSet {
                 .map_err(|e| TombstoneError::Storage(e.to_string()))?;
             buf.extend_from_slice(&line);
             buf.push(b'\n');
+        }
+        let written = buf.len() as u64;
+        if written > MAX_TOMBSTONES_FILE_BYTES {
+            return Err(TombstoneError::Storage(format!(
+                "{} would exceed {MAX_TOMBSTONES_FILE_BYTES} bytes",
+                path.display()
+            )));
         }
         let mut staged = tempfile::NamedTempFile::new_in(operator_dir)
             .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
@@ -1465,7 +1602,7 @@ impl TombstoneSet {
         std::fs::File::open(operator_dir)
             .and_then(|dir| dir.sync_all())
             .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
-        Ok(())
+        Ok(written)
     }
 }
 
@@ -1767,7 +1904,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join(ADMISSION_FILE),
-            format!(r#"{{"posture":"open","trusted_tombstone_keys":["{}"]}}"#, good.to_uppercase()),
+            format!(
+                r#"{{"posture":"open","trusted_tombstone_keys":["{}"]}}"#,
+                good.to_uppercase()
+            ),
         )
         .unwrap();
         assert!(Admission::load(root.path()).is_err());
@@ -1788,7 +1928,13 @@ mod tests {
         let mut set = TombstoneSet::default();
 
         let t1 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, None);
-        let t1_v2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 2, Some("updated".into()));
+        let t1_v2 = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            2,
+            Some("updated".into()),
+        );
         let t2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('b'), 1, None);
         let t3 = make_signed_tombstone(&author, TombstoneRole::Author, identity('c'), 1, None);
         let op1 = make_signed_tombstone(&operator, TombstoneRole::Operator, identity('d'), 1, None);
@@ -1853,7 +1999,10 @@ mod tests {
 
         TombstoneSet::append_one(root.path(), &t2).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
-        assert!(!raw.contains("}{"), "records must be newline-separated: {raw}");
+        assert!(
+            !raw.contains("}{"),
+            "records must be newline-separated: {raw}"
+        );
         assert!(raw.ends_with('\n'));
         let loaded = TombstoneSet::load(root.path(), &trusted).unwrap();
         assert_eq!(loaded.len(), 2);
@@ -1864,7 +2013,13 @@ mod tests {
         // Oracle: verify() rejects payloads > MAX_TOMBSTONE_BYTES before parse
         // and check_tombstone_fields rejects control, bidi, separator, and zero-width chars in note.
         let author = SigningKey::from_bytes(&[1; 32]);
-        let mut valid = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, Some("ok".into()));
+        let mut valid = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            1,
+            Some("ok".into()),
+        );
         assert!(valid.verify().is_ok());
 
         let padded = format!("{}{}", valid.tombstone, " ".repeat(MAX_TOMBSTONE_BYTES));
@@ -1876,7 +2031,13 @@ mod tests {
             "cr\rhere",
             "nul\0byte",
             "\x1b[31mansi",
+            "alm\u{061C}here",
             "zwsp\u{200B}here",
+            "zwnj\u{200C}here",
+            "zwj\u{200D}here",
+            "lrm\u{200E}here",
+            "rlm\u{200F}here",
+            "wj\u{2060}here",
             "rlo\u{202E}here",
             "lre\u{202A}here",
             "lri\u{2066}here",
@@ -1902,6 +2063,385 @@ mod tests {
                 matches!(err, TombstoneError::Invalid(_)),
                 "expected forbidden note {bad_note:?} rejected, got {err:?}"
             );
+
+            // Oracle (#28216): TransparencyEntry::note enforces the same
+            // control and bidi/format character ban as ProgramTombstone::note.
+            let mut admission = Admission::default();
+            let adm_err = admission
+                .remove(
+                    identity('a'),
+                    ReasonClass::Policy,
+                    1,
+                    Some(bad_note.to_owned()),
+                    None,
+                )
+                .unwrap_err();
+            assert!(
+                matches!(adm_err, AdmissionError::Data(ref msg) if msg.contains("control or formatting")),
+                "expected TransparencyEntry forbidden note {bad_note:?} rejected, got {adm_err:?}"
+            );
+            assert!(admission.list().is_empty());
+        }
+    }
+
+    #[test]
+    fn signed_tombstone_verify_rejects_non_canonical_and_weak_keys() {
+        // Oracle (#28216): SignedProgramTombstone::verify enforces the same
+        // canonical/non-weak Ed25519 encoding invariant as validate_trusted_tombstone_keys.
+        let mut non_canon_y = [0xff_u8; 32];
+        non_canon_y[0] = 0xed;
+        let non_canon_hex = encode_hex(&non_canon_y);
+        let mut id_point = [0_u8; 32];
+        id_point[0] = 0x01;
+        let weak_hex = encode_hex(&id_point);
+        for bad_issuer in [non_canon_hex, weak_hex] {
+            let tombstone_json = serde_json::to_string(&ProgramTombstone {
+                record: identity('a'),
+                role: TombstoneRole::Operator,
+                issuer: bad_issuer.clone(),
+                seq: 1,
+                issued_at: 1_800_000_001,
+                reason: ReasonClass::Malware,
+                note: None,
+            })
+            .unwrap();
+            let signed = SignedProgramTombstone {
+                tombstone: tombstone_json,
+                signature: "00".repeat(64),
+            };
+            assert_eq!(
+                signed.verify(),
+                Err(TombstoneError::Signature),
+                "expected bad issuer {bad_issuer} to fail verify()"
+            );
+        }
+    }
+
+    #[test]
+    fn dual_role_operator_to_author_downgrade_respects_author_quota_probe_3c() {
+        // Oracle (PROBE_3c, #28216): downgrading a dual-role key from
+        // Some(Operator) to Author consumes an author slot and must return
+        // TombstoneError::Capacity when author_count >= max_author_entries.
+        let dual = SigningKey::from_bytes(&[1; 32]);
+        let other_author = SigningKey::from_bytes(&[2; 32]);
+        let trusted = BTreeSet::from([encode_hex(dual.verifying_key().as_bytes())]);
+        let mut set = TombstoneSet::default();
+
+        let op_dual = make_signed_tombstone(&dual, TombstoneRole::Operator, identity('a'), 1, None);
+        let mut id_b = identity('b');
+        id_b.author = encode_hex(other_author.verifying_key().as_bytes());
+        let auth_b = make_signed_tombstone(&other_author, TombstoneRole::Author, id_b, 1, None);
+        let downgrade = make_signed_tombstone(&dual, TombstoneRole::Author, identity('a'), 2, None);
+
+        assert!(set.apply_with_caps(op_dual, &trusted, 4, 1).unwrap());
+        assert!(set.apply_with_caps(auth_b, &trusted, 4, 1).unwrap());
+        assert_eq!(set.author_count, 1);
+
+        let before = set.clone();
+        assert_eq!(
+            set.apply_with_caps(downgrade, &trusted, 4, 1),
+            Err(TombstoneError::Capacity)
+        );
+        assert_eq!(set, before, "failed downgrade must not mutate set");
+    }
+
+    #[test]
+    fn tombstone_undo_rollback_restores_exact_prior_state() {
+        // Oracle (#28216): staging a single entry and rolling back via
+        // TombstoneUndo must leave the set bit-for-bit equal to a snapshot
+        // taken before staging across insert, seq bump, downgrade, and upgrade.
+        let dual = SigningKey::from_bytes(&[1; 32]);
+        let trusted = BTreeSet::from([encode_hex(dual.verifying_key().as_bytes())]);
+        let mut set = TombstoneSet::default();
+
+        let seq1_auth = make_signed_tombstone(&dual, TombstoneRole::Author, identity('a'), 1, None);
+        let seq2_op = make_signed_tombstone(&dual, TombstoneRole::Operator, identity('a'), 2, None);
+        let seq3_auth = make_signed_tombstone(&dual, TombstoneRole::Author, identity('a'), 3, None);
+
+        // New insert rollback.
+        let snap0 = set.clone();
+        let parsed1 = seq1_auth.verify_authorized(&trusted).unwrap();
+        let undo1 = set
+            .apply_parsed_staged(seq1_auth.clone(), parsed1.clone(), &trusted)
+            .unwrap()
+            .unwrap();
+        set.rollback(undo1);
+        assert_eq!(set, snap0);
+
+        // Keep seq1_auth, then roll back upgrade to Operator.
+        set.apply_parsed_staged(seq1_auth, parsed1, &trusted)
+            .unwrap()
+            .unwrap();
+        let snap1 = set.clone();
+        let parsed2 = seq2_op.verify_authorized(&trusted).unwrap();
+        let undo2 = set
+            .apply_parsed_staged(seq2_op.clone(), parsed2.clone(), &trusted)
+            .unwrap()
+            .unwrap();
+        assert_eq!(set.author_count, 0);
+        set.rollback(undo2);
+        assert_eq!(set, snap1);
+
+        // Keep seq2_op, then roll back downgrade to Author.
+        set.apply_parsed_staged(seq2_op, parsed2, &trusted)
+            .unwrap()
+            .unwrap();
+        let snap2 = set.clone();
+        let parsed3 = seq3_auth.verify_authorized(&trusted).unwrap();
+        let undo3 = set
+            .apply_parsed_staged(seq3_auth, parsed3, &trusted)
+            .unwrap()
+            .unwrap();
+        assert_eq!(set.author_count, 1);
+        set.rollback(undo3);
+        assert_eq!(set, snap2);
+    }
+
+    #[test]
+    fn append_one_within_limit_refuses_write_past_cap_probe_2d() {
+        // Oracle (PROBE_2d, #28216): externally whitespace-padded JSONL near
+        // max_file_bytes must cause append_one_within_limit to return Ok(None)
+        // without extending the file past the cap.
+        let root = tempfile::tempdir().unwrap();
+        let author = SigningKey::from_bytes(&[1; 32]);
+        let t1 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, None);
+        let t2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('b'), 1, None);
+        let path = root.path().join(TOMBSTONES_FILE);
+        let mut initial = serde_json::to_vec(&t1).unwrap();
+        initial.push(b'\n');
+        initial.extend(std::iter::repeat_n(b'\n', 128));
+        std::fs::write(&path, &initial).unwrap();
+
+        let cap = initial.len() as u64 + 10;
+        let result = TombstoneSet::append_one_within_limit(root.path(), &t2, cap).unwrap();
+        assert_eq!(result, None);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            initial.len() as u64
+        );
+
+        let (_, stats) = TombstoneSet::load_with_stats(root.path(), &BTreeSet::new()).unwrap();
+        assert_eq!(stats.non_empty_lines, 1);
+        assert_eq!(stats.file_bytes, initial.len() as u64);
+    }
+
+    #[test]
+    fn load_ignores_stale_equivocation_behind_higher_seq_probe_2c() {
+        // Oracle (PROBE_2c, #28216): file-order replay ignores a stale seq=1
+        // line appearing after seq=2, while rejecting equivocating seq=1
+        // lines appearing before seq=2.
+        let root = tempfile::tempdir().unwrap();
+        let author = SigningKey::from_bytes(&[1; 32]);
+        let trusted = BTreeSet::new();
+        let t1a = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            1,
+            Some("a".into()),
+        );
+        let t1b = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            1,
+            Some("b".into()),
+        );
+        let t2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 2, None);
+
+        let path = root.path().join(TOMBSTONES_FILE);
+        let stale_after = format!(
+            "{}\n{}\n",
+            serde_json::to_string(&t2).unwrap(),
+            serde_json::to_string(&t1b).unwrap()
+        );
+        std::fs::write(&path, stale_after).unwrap();
+        let loaded = TombstoneSet::load(root.path(), &trusted).unwrap();
+        assert_eq!(loaded.entries_vec(), vec![t2.clone()]);
+
+        let equiv_before = format!(
+            "{}\n{}\n{}\n",
+            serde_json::to_string(&t1a).unwrap(),
+            serde_json::to_string(&t1b).unwrap(),
+            serde_json::to_string(&t2).unwrap()
+        );
+        std::fs::write(&path, equiv_before).unwrap();
+        assert!(matches!(
+            TombstoneSet::load(root.path(), &trusted),
+            Err(TombstoneError::Equivocation { .. })
+        ));
+    }
+
+    mod proptest_invariants {
+        use ed25519_dalek::SigningKey;
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn reason_strategy() -> impl Strategy<Value = ReasonClass> {
+            prop_oneof![
+                Just(ReasonClass::Malware),
+                Just(ReasonClass::Spam),
+                Just(ReasonClass::Policy),
+                Just(ReasonClass::IllegalContent),
+            ]
+        }
+
+        fn posture_strategy() -> impl Strategy<Value = AdmissionPosture> {
+            prop_oneof![
+                Just(AdmissionPosture::Open),
+                Just(AdmissionPosture::Reviewed),
+            ]
+        }
+
+        fn action_strategy() -> impl Strategy<Value = AdmissionAction> {
+            prop_oneof![
+                Just(AdmissionAction::Removed),
+                Just(AdmissionAction::Refused),
+                Just(AdmissionAction::Reinstated),
+            ]
+        }
+
+        fn author_identity(seed: u8, hash_char: char) -> (SigningKey, ProgramIdentity) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let id = ProgramIdentity {
+                author: crate::world_session::encode_hex(key.verifying_key().as_bytes()),
+                name: format!("app-{seed}"),
+                version: 1,
+                content_hash: hash_char.to_string().repeat(64),
+            };
+            (key, id)
+        }
+
+        proptest! {
+            #[test]
+            fn prop_enums_and_config_serde_roundtrip(
+                posture in posture_strategy(),
+                reason in reason_strategy(),
+                action in action_strategy(),
+                hours in 1u32..=168,
+            ) {
+                let r_json = serde_json::to_string(&reason).unwrap();
+                prop_assert_eq!(serde_json::from_str::<ReasonClass>(&r_json).unwrap(), reason);
+
+                let a_json = serde_json::to_string(&action).unwrap();
+                prop_assert_eq!(serde_json::from_str::<AdmissionAction>(&a_json).unwrap(), action);
+
+                let config = AdmissionConfig {
+                    posture,
+                    response_hours: BTreeMap::from([(reason, hours)]),
+                    trusted_tombstone_keys: BTreeSet::new(),
+                };
+                let c_json = serde_json::to_string(&config).unwrap();
+                prop_assert_eq!(serde_json::from_str::<AdmissionConfig>(&c_json).unwrap(), config);
+            }
+
+            #[test]
+            fn prop_transparency_list_page_never_panics_and_respects_bounds(
+                count in 0usize..=10,
+                after in prop_oneof![0u64..=15, Just(u64::MAX)],
+                limit in prop_oneof![0usize..=20, Just(MAX_TRANSPARENCY_PAGE), Just(usize::MAX)],
+            ) {
+                let hex_chars = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+                let mut admission = Admission::default();
+                for (i, ch) in hex_chars.into_iter().take(count).enumerate() {
+                    admission
+                        .remove(identity(ch), ReasonClass::Spam, i as u64, None, None)
+                        .unwrap();
+                }
+                let page = admission.list().page(after, limit);
+                prop_assert!(page.len() <= limit.min(MAX_TRANSPARENCY_PAGE));
+                for entry in page {
+                    prop_assert!(entry.sequence > after);
+                }
+            }
+
+            #[test]
+            fn prop_remove_reinstate_cycles_roundtrip_through_from_entries(
+                reasons in prop::collection::vec(reason_strategy(), 1..=5),
+                base_at in 1u64..1_000_000,
+            ) {
+                let mut admission = Admission::default();
+                let rec = identity('a');
+                let hash = rec.content_hash.clone();
+                let mut ts = base_at;
+
+                for reason in reasons {
+                    prop_assert!(admission.lists(&hash));
+                    admission.remove(rec.clone(), reason, ts, None, None).unwrap();
+                    prop_assert!(!admission.lists(&hash));
+                    ts = ts.saturating_add(1);
+                    admission.reinstate(&hash, ts, None, None).unwrap();
+                    prop_assert!(admission.lists(&hash));
+                    ts = ts.saturating_add(1);
+                }
+
+                let rebuilt = TransparencyList::from_entries(
+                    admission.list().entries().iter().cloned(),
+                )
+                .unwrap();
+                prop_assert_eq!(&rebuilt, admission.list());
+            }
+
+            #[test]
+            fn prop_tombstone_set_merge_is_commutative_and_idempotent(
+                seq_a in 1u64..=100,
+                seq_b in 1u64..=100,
+                issued_a in 1u64..1_000_000,
+                issued_b in 1u64..1_000_000,
+                reason_a in reason_strategy(),
+                reason_b in reason_strategy(),
+            ) {
+                let (key_a, id_a) = author_identity(11, 'a');
+                let (key_b, id_b) = author_identity(22, 'b');
+                let trusted = BTreeSet::new();
+
+                let signed_a = SignedProgramTombstone::sign(
+                    &ProgramTombstone {
+                        record: id_a.clone(),
+                        role: TombstoneRole::Author,
+                        issuer: id_a.author.clone(),
+                        seq: seq_a,
+                        issued_at: issued_a,
+                        reason: reason_a,
+                        note: None,
+                    },
+                    &key_a,
+                )
+                .unwrap();
+                let signed_b = SignedProgramTombstone::sign(
+                    &ProgramTombstone {
+                        record: id_b.clone(),
+                        role: TombstoneRole::Author,
+                        issuer: id_b.author.clone(),
+                        seq: seq_b,
+                        issued_at: issued_b,
+                        reason: reason_b,
+                        note: None,
+                    },
+                    &key_b,
+                )
+                .unwrap();
+
+                let mut set_a = TombstoneSet::default();
+                set_a.apply(signed_a.clone(), &trusted).unwrap();
+                let mut set_b = TombstoneSet::default();
+                set_b.apply(signed_b.clone(), &trusted).unwrap();
+
+                let mut ab = set_a.clone();
+                ab.merge(&set_b, &trusted).unwrap();
+                let mut ba = set_b.clone();
+                ba.merge(&set_a, &trusted).unwrap();
+
+                prop_assert_eq!(&ab, &ba);
+                prop_assert_eq!(ab.merge(&set_b, &trusted).unwrap(), 0);
+                prop_assert!(ab.is_identity_tombstoned(&id_a));
+                prop_assert!(ab.is_identity_tombstoned(&id_b));
+
+                let mut wrong_name = id_a.clone();
+                wrong_name.name = "other-app".to_owned();
+                prop_assert!(!ab.is_identity_tombstoned(&wrong_name));
+            }
         }
     }
 }

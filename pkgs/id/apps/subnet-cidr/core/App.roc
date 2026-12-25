@@ -1,5 +1,10 @@
 import kit.Commands
 import kit.Panel
+import graph.Graph
+import lib.Line
+import lib.RocJson
+import lib.RocList
+import graph.Backup
 
 ## Subnet, CIDR & IPv6 Calculator (#26032).
 ##
@@ -41,13 +46,16 @@ App := {}.{
 
 ## `command` is the last command that worked, as typed; `output` is its
 ## result. A failed command keeps both and only changes the message.
-Model : { command : Str, output : List(Str), message : Str, ok : Bool }
+Model : { command : Str, output : List(Str), rev : U64, pinned : Bool, message : Str, ok : Bool }
 
 Outcome : { lines : List(Str), note : Str }
 
 title = "Subnet Calculator"
 app_id = "subnet-cidr"
-help = "Enter a network such as 192.168.1.0/26, split 192.168.1.0/24 26, aggregate 10.0.0.0/24 10.0.1.0/24, range 10.0.0.1 10.0.0.9, mask 255.255.255.192, hosts 500 or an IPv6 address such as 2001:db8::1/64"
+help = "Enter a network such as 192.168.1.0/26, split 192.168.1.0/24 26, aggregate 10.0.0.0/24 10.0.1.0/24, range 10.0.0.1 10.0.0.9, mask 255.255.255.192, hosts 500, an IPv6 address such as 2001:db8::1/64, pin or unpin"
+
+max_snapshot_bytes : U64
+max_snapshot_bytes = 65536
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -64,58 +72,49 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-records : Model -> Str
-records = |model| Panel.records(panel(model))
-
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
-init = |_seed| { command: "", output: [], message: help, ok: Bool.True }
+init = |_seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => fail(model, "Use at most 300 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}" }
-    Reset => init(0)
-    Example => apply(model, ["192.168.1.0/26"])
-    Submit(words) => apply(model, words)
-}
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}", { reset: init, example: |m| apply(m, ["192.168.1.0/26"]), apply })
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match run(words) {
-    Ok(result) => { command: Str.join_with(words, " "), output: result.lines, message: result.note, ok: Bool.True }
-    Err(message) => fail(model, message)
-}
+apply = |model, words|
+    if List.len(words) == 1 and Commands.arg(words, 0) == "pin" {
+        { ..model, pinned: Bool.True, rev: model.rev + 1, ok: Bool.True, message: "Workspace pinned (persistence_hint: pinned_permanent)." }
+    } else if List.len(words) == 1 and Commands.arg(words, 0) == "unpin" {
+        { ..model, pinned: Bool.False, rev: model.rev + 1, ok: Bool.True, message: "Workspace unpinned (persistence_hint: auto_saved)." }
+    } else {
+        match run(words) {
+            Ok(result) => { ..model, command: Str.join_with(words, " "), output: result.lines, rev: model.rev + 1, message: result.note, ok: Bool.True }
+            Err(message) => Commands.fail(model, message)
+        }
+    }
 
 run : List(Str) -> Try(Outcome, Str)
 run = |words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if count == 1 and Str.contains(command, ":") {
         ipv6(command)
     } else if count == 1 and Str.contains(command, ".") {
         network(command)
     } else if (command == "cidr" or command == "ipv4") and count == 2 {
-        network(arg(words, 1))
+        network(Commands.arg(words, 1))
     } else if command == "ipv6" and count == 2 {
-        ipv6(arg(words, 1))
+        ipv6(Commands.arg(words, 1))
     } else if command == "split" and count == 3 {
-        split(arg(words, 1), arg(words, 2))
+        split(Commands.arg(words, 1), Commands.arg(words, 2))
     } else if command == "aggregate" and count >= 2 and count <= 17 {
         aggregate(List.drop_first(words, 1))
     } else if command == "aggregate" and count > 17 {
         Err("Aggregate at most 16 networks at a time.")
     } else if command == "range" and count == 3 {
-        cover(arg(words, 1), arg(words, 2))
+        cover(Commands.arg(words, 1), Commands.arg(words, 2))
     } else if command == "mask" and count == 2 {
-        mask(arg(words, 1))
+        mask(Commands.arg(words, 1))
     } else if command == "hosts" and count == 2 {
-        hosts(arg(words, 1))
+        hosts(Commands.arg(words, 1))
     } else {
         Err(help)
     }
@@ -123,11 +122,8 @@ run = |words| {
 
 ## ---- numbers and text ---------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 pow2 : U64 -> U64
-pow2 = |k| List.fold(range(0, k), 1, |acc, _i| acc * 2)
+pow2 = |k| List.fold(RocList.range(0, k), 1, |acc, _i| acc * 2)
 
 all_v4 : U64
 all_v4 = 4294967296
@@ -150,7 +146,7 @@ group : Str -> Str
 group = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    grouped = List.fold(range(0, n), [], |acc, i| {
+    grouped = List.fold(RocList.range(0, n), [], |acc, i| {
         b = List.get(bytes, i) ?? 48
         if i > 0 and (n - i) % 3 == 0 { List.concat(acc, [44, b]) } else { List.append(acc, b) }
     })
@@ -164,7 +160,7 @@ commas = |n| group(n.to_str())
 power_text : U64 -> Str
 power_text = |n| {
     ## Little-endian decimal digits.
-    digits = List.fold(range(0, n), [1], |acc, _i| {
+    digits = List.fold(RocList.range(0, n), [1], |acc, _i| {
         doubled = List.fold(acc, { out: [], carry: 0 }, |st, d| {
             v = d * 2 + st.carry
             { out: List.append(st.out, v % 10), carry: v / 10 }
@@ -172,7 +168,7 @@ power_text = |n| {
         if doubled.carry > 0 { List.append(doubled.out, doubled.carry) } else { doubled.out }
     })
     len = List.len(digits)
-    Str.join_with(List.map(range(0, len), |i| List.get(hex_chars, List.get(digits, len - 1 - i) ?? 0) ?? "0"), "")
+    Str.join_with(List.map(RocList.range(0, len), |i| List.get(hex_chars, List.get(digits, len - 1 - i) ?? 0) ?? "0"), "")
 }
 
 ## ---- IPv4 -----------------------------------------------------------------------
@@ -299,7 +295,7 @@ split = |text, new_text| match parse_cidr(text) {
             net = c.addr / size * size
             count = pow2(p - c.prefix)
             step = block(p)
-            listed = List.map(range(0, if count < shown { count } else { shown }), |i| {
+            listed = List.map(RocList.range(0, if count < shown { count } else { shown }), |i| {
                 sub = net + i * step
                 "${dotted(sub)}/${p.to_str()}: hosts ${dotted(first_host(sub, p))} to ${dotted(last_host(sub, p))}"
             })
@@ -338,7 +334,7 @@ blocks = |start, stop, acc| {
     if start > stop {
         acc
     } else {
-        bits = List.fold(range(0, 33), 0, |best, k| {
+        bits = List.fold(RocList.range(0, 33), 0, |best, k| {
             size = pow2(k)
             if start % size == 0 and start + size - 1 <= stop { k } else { best }
         })
@@ -408,7 +404,7 @@ mask = |text| {
             Err(e) => Err(e)
             Ok(m) => {
                 size = all_v4 - m
-                found = List.fold(range(0, 33), 99, |acc, k| if pow2(k) == size { 32 - k } else { acc })
+                found = List.fold(RocList.range(0, 33), 99, |acc, k| if pow2(k) == size { 32 - k } else { acc })
                 if found == 99 {
                     Err("${text} is not a netmask: its one bits must come first, with no gaps, as in 255.255.255.192.")
                 } else {
@@ -430,7 +426,7 @@ hosts = |text| match whole(text, 10) {
     Ok(n) => if n < 1 or n > all_v4 - 2 {
         Err("Enter how many hosts you need, from 1 to 4,294,967,294.")
     } else {
-        prefix = List.fold(range(0, 33), 0, |best, p| if usable(p) >= n { p } else { best })
+        prefix = List.fold(RocList.range(0, 33), 0, |best, p| if usable(p) >= n { p } else { best })
         need = if n == 1 { "host needs" } else { "hosts need" }
         noun = if n == 1 { "host" } else { "hosts" }
         Ok({
@@ -517,7 +513,7 @@ expanded = |groups| Str.join_with(List.map(groups, hex4), ":")
 ## more zero groups (the first, on a tie) written as "::".
 compressed : List(U64) -> Str
 compressed = |groups| {
-    zeros = List.fold(range(0, 8), { best_at: 0, best: 0, at: 0, len: 0 }, |st, i| {
+    zeros = List.fold(RocList.range(0, 8), { best_at: 0, best: 0, at: 0, len: 0 }, |st, i| {
         if (List.get(groups, i) ?? 1) == 0 {
             at = if st.len == 0 { i } else { st.at }
             len = st.len + 1
@@ -580,13 +576,180 @@ ipv6 = |text| {
 
 ## ---- snapshot and restore ------------------------------------------------------
 
-snapshot : Model -> Str
-snapshot = |model| model.command
+persistence_hint : Model -> Str
+persistence_hint = |model|
+    if model.pinned {
+        "pinned_permanent"
+    } else if model.rev > 0 or model.command != "" {
+        "auto_saved"
+    } else {
+        "ephemeral"
+    }
 
-restore : Str -> Model
-restore = |text| {
+jbool : Bool -> Str
+jbool = |b| if b { "true" } else { "false" }
+
+jobj : List(Str) -> Str
+jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
+
+workspace_snapshot_json : Model -> Str
+workspace_snapshot_json = |model| jobj([
+    "\"schema\":\"id.workspace/v1\"",
+    "\"v\":1",
+    "\"app_id\":${jq(app_id)}",
+    "\"rev\":${U64.to_str(model.rev)}",
+    "\"pinned\":${jbool(model.pinned)}",
+    "\"command\":${jq(model.command)}",
+])
+
+snapshot : Model -> Str
+snapshot = |model|
+    if model.command == "" and !model.pinned and model.rev == 0 {
+        ""
+    } else {
+        workspace_snapshot_json(model)
+    }
+
+parse_u64_str : Str -> Try(U64, [Bad])
+parse_u64_str = |s| {
+    bs = Str.to_utf8(s)
+    n = List.len(bs)
+    if n == 0 or n > 18 {
+        Err(Bad)
+    } else {
+        List.fold(bs, Ok(0), |acc, b| match acc {
+            Err(_) => Err(Bad)
+            Ok(v) =>
+                if b >= 48 and b <= 57 {
+                    Ok(v * 10 + U8.to_u64(b - 48))
+                } else {
+                    Err(Bad)
+                }
+        })
+    }
+}
+
+j_str : RocJson, Str -> Try(Str, [Bad])
+j_str = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => Ok(s)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+j_u64 : RocJson, Str -> Try(U64, [Bad])
+j_u64 = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(ns) => parse_u64_str(ns)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+j_bool : RocJson, Str -> Try(Bool, [Bad])
+j_bool = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => Ok(b)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+j_arr : RocJson, Str -> Try(List(RocJson), [Bad])
+j_arr = |j, k| match RocJson.get(j, k) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(arr) => Ok(arr)
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
+restore_legacy_command : Str -> Model
+restore_legacy_command = |text| {
     restored = update(init(0), 1, text)
     if text != "" and restored.ok and restored.command == text { restored } else { init(0) }
+}
+
+restore_workspace_json : RocJson -> Model
+restore_workspace_json = |root|
+    match (j_str(root, "schema"), j_u64(root, "v"), j_str(root, "app_id"), j_u64(root, "rev"), j_bool(root, "pinned"), j_str(root, "command")) {
+        (Ok(sc), Ok(ver), Ok(aid), Ok(rev), Ok(pinned), Ok(command)) if sc == "id.workspace/v1" and ver == 1 and aid == app_id =>
+            if command == "" {
+                { ..init(0), rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { help } }
+            } else {
+                restored = update(init(0), 1, command)
+                if restored.ok and restored.command == command {
+                    { ..restored, rev, pinned, message: if pinned { "Workspace pinned (persistence_hint: pinned_permanent)." } else { restored.message } }
+                } else {
+                    init(0)
+                }
+            }
+        _ => init(0)
+    }
+
+restore : Str -> Model
+restore = |raw|
+    if raw == "" or Str.count_utf8_bytes(raw) > max_snapshot_bytes {
+        init(0)
+    } else if Str.starts_with(raw, "{") {
+        match RocJson.decode_bounded(raw, max_snapshot_bytes) {
+            Ok(root) => restore_workspace_json(root)
+            Err(_) => init(0)
+        }
+    } else {
+        restore_legacy_command(raw)
+    }
+
+build_graph_proposal : Model, Str -> Str
+build_graph_proposal = |model, ws_json| {
+    hint = persistence_hint(model)
+    ops = [
+        Document("id.workspace/v1:${app_id}:workspace", ws_json),
+        TextProperty("$0", "schema", "id.workspace/v1"),
+        TextProperty("$0", "app_id", app_id),
+        TextProperty("$0", "persistence_hint", hint),
+        IntProperty("$0", "rev", U64.to_i64_wrap(model.rev)),
+        BoolProperty("$0", "pinned", model.pinned),
+        TextProperty("$0", "command", model.command),
+    ]
+    match Graph.plan_with_limits(ops, { operations: 64, bytes: 65536 }) {
+        Ok(plan_json) => plan_json
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
+build_backup_manifest_json : Model, Str, Str -> Str
+build_backup_manifest_json = |model, gp_str, ws_str|
+    Backup.manifest_json(app_id, "${app_id}-rev-${U64.to_str(model.rev)}", [
+        Backup.artifact("instances/${app_id}/graph-proposal.json", "application/json", gp_str),
+        Backup.artifact("instances/${app_id}/workspace.json", "application/json", ws_str),
+    ])
+
+records : Model -> Str
+records = |model| {
+    ws_json = workspace_snapshot_json(model)
+    gp_str = build_graph_proposal(model, ws_json)
+    hint = persistence_hint(model)
+    ws_export = jobj([
+        "\"schema\":\"id.workspace/v1\"",
+        "\"app_id\":${jq(app_id)}",
+        "\"rev\":${U64.to_str(model.rev)}",
+        "\"pinned\":${jbool(model.pinned)}",
+        "\"command\":${jq(model.command)}",
+    ])
+    backup_obj = build_backup_manifest_json(model, gp_str, ws_json)
+    jobj([
+        "\"app_id\":${jq(app_id)}",
+        "\"message\":${jq(model.message)}",
+        "\"ok\":${jbool(model.ok)}",
+        "\"lines\":${jarr(List.map(model.output, jq))}",
+        "\"workspace_schema\":\"id.workspace/v1\"",
+        "\"persistence_hint\":${jq(hint)}",
+        "\"workspace_export\":${ws_export}",
+        "\"graph_proposal\":${jq(gp_str)}",
+        "\"backup_manifest\":${backup_obj}",
+    ])
 }
 
 ## ---- oracles: hand calculation and published reference values -----------------
@@ -700,8 +863,58 @@ expect lines_of("1:2:3:4:5:6:7::") == ["Compressed: 1:2:3:4:5:6:7:0", "Expanded:
 expect List.all(["192.168.1.0/26", "split 192.168.1.0/24 26", "aggregate 10.0.0.0/24 10.0.1.0/24", "range 10.0.0.1 10.0.0.9", "mask 255.255.255.192", "hosts 500", "2001:db8::1/64"], |command| {
     m = update(init(0), 1, command)
     r = restore(snapshot(m))
-    snapshot(m) == command and r == m and view(r) == view(m)
+    Str.contains(snapshot(m), "\"schema\":\"id.workspace/v1\"") and Str.contains(snapshot(m), "\"app_id\":\"subnet-cidr\"") and r == m and view(r) == view(m)
 })
 expect restore("") == init(0) and restore("help") == init(0) and restore("bogus") == init(0) and restore("reset") == init(0)
+expect restore("192.168.1.0/26").command == "192.168.1.0/26"
 expect lines_of("example") == lines_of("192.168.1.0/26") and init(0).output == [] and init(0).ok
 expect Str.contains(view(update(init(0), 1, "example")), "Broadcast: 192.168.1.63")
+
+## R24-M4 persistence parity: wants, persistence_hint, id.workspace/v1, id.backup/v2 BLAKE3 digest, bounded tamper-reject restore
+expect wants(init(0)) == "{}"
+expect {
+    m0 = init(0)
+    m_edit = update(m0, 1, "192.168.1.0/26")
+    m1 = update(m_edit, 1, "pin")
+    m2 = update(m1, 1, "unpin")
+    persistence_hint(m0) == "ephemeral"
+    and persistence_hint(m_edit) == "auto_saved"
+    and persistence_hint(m1) == "pinned_permanent"
+    and persistence_hint(m2) == "auto_saved"
+    and restore(snapshot(m1)) == m1
+}
+expect {
+    restore("{corrupt") == init(0)
+    and restore("{\"schema\":\"id.workspace/v99\",\"v\":1,\"app_id\":\"subnet-cidr\",\"rev\":0,\"pinned\":false,\"command\":\"\"}") == init(0)
+    and restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"other-app\",\"rev\":0,\"pinned\":false,\"command\":\"\"}") == init(0)
+    and restore(Str.from_utf8_lossy(List.repeat(120, 65537))) == init(0)
+}
+expect {
+    m = update(update(init(0), 1, "192.168.1.0/26"), 1, "pin")
+    r = records(m)
+    Str.contains(r, "\"workspace_schema\":\"id.workspace/v1\"")
+    and Str.contains(r, "\"persistence_hint\":\"pinned_permanent\"")
+    and (match RocJson.decode(r) {
+        Err(_) => Bool.False
+        Ok(obj) => {
+            gp_ok = match j_str(obj, "graph_proposal") {
+                Ok(gp) => Str.contains(gp, "\"operations\"")
+                Err(_) => Bool.False
+            }
+            bm_ok = match RocJson.get(obj, "backup_manifest") {
+                Err(_) => Bool.False
+                Ok(bm) => match (j_str(bm, "schema"), j_str(bm, "manifest_digest"), j_arr(bm, "entries")) {
+                    (Ok(sc), Ok(dg), Ok(ents)) => sc == "id.backup/v2" and List.len(Str.to_utf8(dg)) == 64 and List.len(ents) == 2
+                    _ => Bool.False
+                }
+            }
+            gp_ok and bm_ok
+        }
+    })
+}
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

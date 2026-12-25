@@ -12,14 +12,14 @@ fi
 script_path="$(readlink -f -- "$0")"
 root="$(dirname "$script_path")/.."
 target="$(readlink -f -- "$1")"
-if [[ ! -f "$target" ]]; then
+if [[ ! -f $target ]]; then
   echo "roc-expect-count: target must be an existing local file" >&2
   exit 2
 fi
 
 pinned="$(cat "$root/nix/roc-version")"
 actual="$(LC_ALL=C roc version)"
-if [[ "$actual" != "Roc compiler version $pinned" ]]; then
+if [[ $actual != "Roc compiler version $pinned" ]]; then
   echo "roc-expect-count: expected pinned Roc compiler $pinned" >&2
   exit 2
 fi
@@ -40,7 +40,7 @@ count="$(awk '
   }
   END { if (summaries == 1) print number }
 ' "$work/log")"
-if [[ "$count" != "$2" ]]; then
+if [[ $count != "$2" ]]; then
   echo "roc-expect-count: expected $2 tests, got ${count:-no unique summary}" >&2
   exit 1
 fi

@@ -69,10 +69,10 @@ prompts before leaving an unsaved notebook.
 
 ### Release and preview installs
 
-| Build | Installed application ID |
-| --- | --- |
-| Release | `today.developing.id.launchpad` |
-| Debug | `today.developing.id.launchpad.debug` |
+| Build                                      | Installed application ID                            |
+| ------------------------------------------ | --------------------------------------------------- |
+| Release                                    | `today.developing.id.launchpad`                     |
+| Debug                                      | `today.developing.id.launchpad.debug`               |
 | Debug with `-PlaunchpadDebugSlot=notebook` | `today.developing.id.launchpad.debug.slot.notebook` |
 
 Slots take 1–16 lowercase ASCII letters or digits starting with a letter.
@@ -123,15 +123,42 @@ browser approval in both the hosted store and a live discussion.
   shell contract and `WorldClient`, keeps the transport endpoint in a Rust
   runtime thread, exposes explicit connection errors, and never starts a host
   or listener.
-- The capability is used for the join only, is not logged or persisted, and
-  the UI field does not save its contents. The APK requests only Android's
-  normal `INTERNET` permission; it does not request `VpnService`.
+- The join descriptor (host address, world, and capability) is held in
+  memory only for the life of the session—never logged or persisted, and
+  the UI field does not save its contents—so a dropped relay stream can
+  trigger bounded automatic resume (`RESUME_BACKOFF = [500 ms, 1 s, 2 s]`
+  in `pkgs/id/crates/id-android-remote/src/resume.rs`, #26044). During
+  reconnect the snapshot reports `"resuming"` while keeping the last
+  validated view, returns to `"connected"` with a resumed notice on
+  success, and surfaces `"relay dropped and 3 reconnect attempts failed"`
+  if the budget is spent; host refusals and contract violations still end
+  the session immediately. The APK requests Android's
+  `INTERNET` and `NFC` permissions (`android.hardware.nfc` is optional,
+  with an `NDEF_DISCOVERED` filter for `id:` URIs); it does not request
+  `VpnService`.
 - `check-android-shell.sh`: SDK-free structural check for manifest permission
   shape, JNI wiring, and explicit disconnected/error states.
 
-Tap/drag/scroll relay, cell mapping, ID-record storage/serving, and live-screen
-click-through remain later work on #1831. The presence of a connected view does
-not claim that input relay works.
+The shell and `id-android-remote` bridge now implement v1 single-touch, drag,
+and release-only fling relay (`nativeTouch`, `nativeFling`) with surface-cell
+mapping and producer-side refusal notices for unsupported gestures such as
+multitouch, plus `id:` URI NDEF validation (`nativeValidateIdUri`). ID-record
+storage/serving and full live-screen click-through remain later work on #1831.
+
+Under the live surface the shell can also type into the app (#29615, #29708):
+
+- **Text field and Send:** sends the text as one `paste` frame (at most 4096
+  UTF-8 bytes), then Enter.
+- **Key row:** ←, ↑, ↓, →, Backspace, Tab and Esc send the same `input`
+  bytes the terminal shells send (`nativeKey`).
+- **Paste:** sends the clipboard's text as one `paste` frame.
+- **Grid size:** the surface's measured cell grid goes to the host as a
+  `resize` frame on connect and on layout changes (`nativeResize`), clamped to
+  the contract's 500 × 200.
+
+The frames are built and contract-checked in
+`pkgs/id/crates/id-android-remote/src/text_input.rs`. A refused frame shows its
+reason as the session notice instead of being dropped.
 
 ### Build
 
@@ -143,7 +170,21 @@ NDK r27+; then run from this directory:
 ```sh
 gradle :app:assembleDebug
 bash check-android-shell.sh
+python3 -m unittest discover -s tests
+python3 check-16kb-alignment.py app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The JNI module (`android_jni.rs`) only loads on Android, but
+`just test-android-remote` in `pkgs/id` also compiles it on the host with
+`--features host-jni-check` (#29689), so a broken JNI signature fails Linux CI
+before the APK build.
+
+Android Rust targets (`aarch64-linux-android` and `x86_64-linux-android`)
+link with `-Wl,-z,max-page-size=16384` in `pkgs/id/.cargo/config.toml`
+(#29451). `check-16kb-alignment.py` is a stdlib-only gate that verifies
+every native library has 16 KB-aligned `PT_LOAD` segments and a
+`PT_GNU_RELRO` segment, and that stored `.so` entries start on a 16 KB
+boundary inside the APK (exiting `1` on check failure, `2` on usage error).
 
 Fleet CI uses the `ghcr.io/cirruslabs/android-sdk:35-ndk` image and installs
 the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
@@ -157,6 +198,32 @@ the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 - **Join capability:** supplied by the operator for this session; it is not
   saved by the app.
 
-The view is the host's latest validated text projection. The native session
+The view is the host's latest validated text projection. When the view carries
+a `screen` surface, its xterm-256 colors and bold are drawn as spans over the
+same monospace text, one character per cell (#29663, `styled.rs`).
+
+When the view presents a `form/1` surface, the app shows it above the screen as
+native controls (#29878, `form.rs`). Text, number and date fields get boxes,
+choices get radio buttons and confirms get a checkbox. A field behind a branch
+shows only while its earlier answer matches. Each action gets a button, which
+is disabled while an answer waits for the host. An answer is checked against
+the form and the shell contract before it is sent, so a malformed one stays on
+the phone with its reason. An accepted form closes. A form the host presents
+again under a fresh token keeps what was typed.
+
+Under the screen the app shows the world's chat, the last six of up to 50
+lines, each named by the participant's display name from the join's snapshot
+(or `#id` for someone who joined later), the way the TUI's chatroom names them
+(#30232, `chat.rs`). The chat box sends one line as a `chat` frame. An empty,
+multi-line or over-2048-byte line stays on the phone with its reason, and a
+line the host rate-limits shows as a refusal while the session stays connected.
+
+The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.
+
+## Scheduled release & nightly CI
+
+- **Auto-publish timer (Surface 2b)**: `pkgs/id/android/launchpad/id-launchpad-release.timer` runs `id-launchpad-release.service` (`pkgs/id/android/launchpad/publish.py`) on a 5-minute cadence (`OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `WantedBy=timers.target`); see `pkgs/id/android/launchpad/RELEASE.md` for install and verification details.
+- **Nightly Android tests (Surface 4)**: `.github/workflows/id-launchpad-android-tests.yml` runs on a daily `29 7 * * *` (07:29 UTC) schedule and manual `workflow_dispatch` (no `push` or `pull_request` trigger; see `.github/ci-policy.md`).
+- **Registry**: Both schedules are tracked in `doc/fleet-schedule-registry.md` (Surfaces 2b and 4).

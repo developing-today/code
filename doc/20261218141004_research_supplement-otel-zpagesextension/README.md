@@ -35,3 +35,4 @@ Key configuration fields in `zpagesextension`:
   2. Verify `/debug/vars` returns `404` when `expvar.enabled` is `false` (default) and returns `200` JSON when `expvar.enabled: true`.
   3. Verify `zpages` declared in `extensions:` without `service.extensions: [zpages]` does not open port `55679`.
   4. Verify invalid `endpoint` syntax fails Collector config validation at startup.
+- **Primary Source**: OpenTelemetry Collector Core, *zPages Extension (`zpagesextension`)* -- https://github.com/open-telemetry/opentelemetry-collector/tree/main/extension/zpagesextension

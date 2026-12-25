@@ -40,3 +40,8 @@ This supplement synthesizes OpenTelemetry Collector `batchprocessor` configurati
 
 - [OpenTelemetry Collector Batch Processor (`batchprocessor/README.md`) -- GitHub](https://github.com/open-telemetry/opentelemetry-collector/blob/main/processor/batchprocessor/README.md)
 - [`batchprocessor` Package Documentation -- Go Packages](https://pkg.go.dev/go.opentelemetry.io/collector/processor/batchprocessor)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Downstream gRPC/HTTP 413 payload-too-large rejections | Setting `send_batch_size: 8192` while leaving `send_batch_max_size: 0` (no splitting of oversized incoming batches) | Set an explicit `send_batch_max_size` (`>= send_batch_size`) aligned with exporter payload limits |
+| Batcher exhaustion or memory bloat from spoofed tenant headers | Enabling `metadata_keys` on untrusted ingress without validating header values | Pair `metadata_keys` with an Auth extension and alert on `otelcol_processor_batch_metadata_cardinality` approaching `metadata_cardinality_limit` |
+| Wasted batching work on dropped spans | Placing `batch` before `memory_limiter` or sampling processors | Always order pipelines `memory_limiter` -> sampling/filtering -> `batch` (or exporter `queue_batch`) |

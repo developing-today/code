@@ -24,9 +24,9 @@
     ],
     "playStyle": "async-multiplayer",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/abyss-ledger.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -62,9 +62,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/akari-lightup.png",
     "tags": [
       "cli",
       "game",
@@ -95,9 +95,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/anagram-arena.png",
     "tags": [
       "cli",
       "game",
@@ -128,9 +128,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ant-colony-sim.png",
     "tags": [
       "cli",
       "real-time",
@@ -162,9 +162,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/aquarium-stocking.png",
     "tags": [
       "calculator",
       "cli",
@@ -176,6 +176,86 @@
       "world"
     ],
     "title": "Aquarium Stocking & Water-Change Calculator"
+  },
+  "arc-sling": {
+    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "arcade",
+      "physics",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "arc-sling",
+    "mechanics": [
+      "slingshot-ballistics",
+      "wind",
+      "destructible-blocks",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "physics",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Arc Sling"
+  },
+  "archivists-conspiracy": {
+    "cabinetIcon": "/try/store/cabinet-icons/archivists-conspiracy.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "deduction",
+      "mystery",
+      "puzzle"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "archivists-conspiracy",
+    "mechanics": [
+      "forensic-notebook",
+      "multi-case",
+      "evidence-graph",
+      "hints",
+      "undo"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "deduction",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "cli",
+      "deduction",
+      "game",
+      "id-graph",
+      "mystery",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Archivist's Conspiracy"
   },
   "artillery-wind": {
     "cabinetIcon": "/try/store/cabinet-icons/artillery-wind.svg",
@@ -195,9 +275,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/artillery-wind.png",
     "tags": [
       "cli",
       "game",
@@ -230,9 +310,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/asteroids.png",
     "tags": [
       "action",
       "arcade",
@@ -265,9 +345,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/atc-sequencing.png",
     "tags": [
       "cli",
       "real-time",
@@ -298,9 +378,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 20,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/atlas-notes.png",
     "tags": [
       "dev-tool",
       "productivity",
@@ -311,25 +391,34 @@
   },
   "aurora-reach": {
     "cabinetIcon": "/try/store/cabinet-icons/aurora-reach.svg",
-    "category": "utility",
-    "era": "utility",
-    "genres": [],
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "adventure"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "aurora-reach",
-    "mechanics": [],
-    "playStyle": "tool",
-    "players": "1",
+    "mechanics": [
+      "high-score",
+      "rescue",
+      "shared-ocean"
+    ],
+    "playStyle": "live-multiplayer",
+    "players": "1+",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
-    "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/aurora-reach.png",
+    "qualityTier": "warehouse",
     "tags": [
+      "adventure",
+      "arcade",
       "cli",
+      "game",
+      "live-multiplayer",
       "seeded",
       "semantic-ui",
-      "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -354,9 +443,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/awg-wire-drop.png",
     "tags": [
       "calculator",
       "cli",
@@ -391,9 +480,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/axiom-blocks.png",
     "tags": [
       "cli",
       "game",
@@ -428,9 +517,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/backgammon.png",
     "tags": [
       "board",
       "cli",
@@ -463,9 +552,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/basalt-borough.png",
     "tags": [
       "adventure",
       "cli",
@@ -498,9 +587,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/base-encoding-inspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -534,9 +623,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bastion-turn.png",
     "tags": [
       "cli",
       "game",
@@ -571,9 +660,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/battery-pack-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -605,9 +694,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/battleship.png",
     "tags": [
       "board",
       "cli",
@@ -640,9 +729,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bellhop-peak.png",
     "tags": [
       "adventure",
       "cli",
@@ -675,9 +764,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/berzerk-rooms.png",
     "tags": [
       "cli",
       "game",
@@ -713,9 +802,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/bill-split.png",
     "tags": [
       "calculator",
       "cli",
@@ -750,9 +839,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/binairo.png",
     "tags": [
       "cli",
       "game",
@@ -765,6 +854,46 @@
       "world"
     ],
     "title": "Binairo"
+  },
+  "bloodline-ascent": {
+    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "roguelike",
+      "rpg",
+      "lineage"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "bloodline-ascent",
+    "mechanics": [
+      "lineage-inheritance",
+      "death-ghosts",
+      "boss-fights",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "roguelike",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "lineage",
+      "progression",
+      "replay-overlay",
+      "roguelike",
+      "rpg",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Bloodline Ascent"
   },
   "body-metrics-calc": {
     "cabinetIcon": "/try/store/cabinet-icons/body-metrics-calc.svg",
@@ -785,9 +914,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/body-metrics-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -818,13 +947,14 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/boids-flock.png",
     "tags": [
       "cli",
       "game",
       "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -851,9 +981,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bomber-arena.png",
     "tags": [
       "cli",
       "game",
@@ -885,9 +1015,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bookmarks.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -919,9 +1049,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/brass-darts.png",
     "tags": [
       "cli",
       "dice",
@@ -934,6 +1064,45 @@
       "world"
     ],
     "title": "Brass Darts"
+  },
+  "brass-lantern-if": {
+    "cabinetIcon": "/try/store/cabinet-icons/brass-lantern-if.svg",
+    "category": "game",
+    "era": "1980s-text",
+    "genres": [
+      "interactive-fiction",
+      "bbs-door",
+      "adventure"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "brass-lantern-if",
+    "mechanics": [
+      "text-parser",
+      "multi-episode",
+      "checkpoints",
+      "inventory",
+      "undo"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "interactive-fiction",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "adventure",
+      "bbs-door",
+      "cli",
+      "game",
+      "interactive-fiction",
+      "progression",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Brass Lantern IF"
   },
   "bricks": {
     "cabinetIcon": "/try/store/cabinet-icons/bricks.svg",
@@ -954,9 +1123,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bricks.png",
     "tags": [
       "action",
       "arcade",
@@ -989,9 +1158,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/bridge.png",
     "tags": [
       "card",
       "cli",
@@ -1023,9 +1192,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bridge-builder.png",
     "tags": [
       "cli",
       "real-time",
@@ -1057,9 +1226,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/btu-sizing.png",
     "tags": [
       "calculator",
       "cli",
@@ -1091,9 +1260,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/bulls-and-cows.png",
     "tags": [
       "cli",
       "game",
@@ -1127,9 +1296,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 79,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/burrow.png",
     "tags": [
       "adventure",
       "canvas-screen",
@@ -1162,9 +1331,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/burrow-bell.png",
     "tags": [
       "adventure",
       "cli",
@@ -1178,6 +1347,43 @@
       "world"
     ],
     "title": "Burrow Bell"
+  },
+  "cage-sudoku": {
+    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg",
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "cage-sudoku",
+    "mechanics": [
+      "arithmetic-cages",
+      "pencil-notes",
+      "hints",
+      "undo",
+      "multiple-sizes"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Cage Sudoku"
   },
   "cairn": {
     "cabinetIcon": "/try/store/cabinet-icons/cairn.svg",
@@ -1198,9 +1404,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cairn.png",
     "tags": [
       "board",
       "cli",
@@ -1232,9 +1438,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cal-personal.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1264,9 +1470,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cal-shared.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1297,9 +1503,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-basic.png",
     "tags": [
       "calculator",
       "cli",
@@ -1331,9 +1537,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-graph.png",
     "tags": [
       "calculator",
       "cli",
@@ -1365,9 +1571,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-prog.png",
     "tags": [
       "calculator",
       "cli",
@@ -1399,9 +1605,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-sci-rpn.png",
     "tags": [
       "calculator",
       "cli",
@@ -1433,9 +1639,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-units-fx.png",
     "tags": [
       "calculator",
       "cli",
@@ -1466,9 +1672,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/canasta.png",
     "tags": [
       "cli",
       "game",
@@ -1500,9 +1706,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/capacitor-code.png",
     "tags": [
       "calculator",
       "cli",
@@ -1514,6 +1720,40 @@
       "world"
     ],
     "title": "Capacitor and Inductor Code Decoder"
+  },
+  "cart-runner": {
+    "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg",
+    "category": "game",
+    "era": "1980s-arcade",
+    "genres": [
+      "arcade",
+      "indie"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "cart-runner",
+    "mechanics": [
+      "high-score",
+      "reflexes",
+      "waves"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Cart Runner"
   },
   "case-slug-convert": {
     "cabinetIcon": "/try/store/cabinet-icons/case-slug-convert.svg",
@@ -1534,9 +1774,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/case-slug-convert.png",
     "tags": [
       "calculator",
       "cli",
@@ -1568,9 +1808,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cave-copter.png",
     "tags": [
       "action",
       "arcade",
@@ -1605,9 +1845,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cells.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -1639,9 +1879,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/centipede-trail.png",
     "tags": [
       "cli",
       "game",
@@ -1654,6 +1894,44 @@
       "world"
     ],
     "title": "Centipede Trail"
+  },
+  "chain-blobs": {
+    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg",
+    "category": "game",
+    "era": "1990s-arcade",
+    "genres": [
+      "arcade",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "chain-blobs",
+    "mechanics": [
+      "gravity-chains",
+      "flood-fill-pops",
+      "nuisance-clearing",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Chain Blobs"
   },
   "checkers": {
     "cabinetIcon": "/try/store/cabinet-icons/checkers.svg",
@@ -1674,9 +1952,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 95,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/checkers.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -1709,9 +1987,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/checklist.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1743,9 +2021,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chess.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -1778,9 +2056,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/chip8.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -1810,9 +2088,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/chmod-bitmask.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1846,9 +2124,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chomper-maze.png",
     "tags": [
       "arcade",
       "cli",
@@ -1866,21 +2144,28 @@
   },
   "chord-scale-finder": {
     "cabinetIcon": "/try/store/cabinet-icons/chord-scale-finder.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "music",
+      "utility"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "chord-scale-finder",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "presets"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "music",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/chord-scale-finder.png",
     "tags": [
       "cli",
+      "music",
       "semantic-ui",
       "tool",
       "utility",
@@ -1907,9 +2192,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cistern-keep.png",
     "tags": [
       "cli",
       "game",
@@ -1943,9 +2228,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/citadel-race.png",
     "tags": [
       "board",
       "cli",
@@ -1977,9 +2262,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cloud-cobbler.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2012,9 +2297,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/codenames.png",
     "tags": [
       "calculator",
       "cli",
@@ -2050,9 +2335,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/coffee-brew-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -2086,9 +2371,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/colony.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2102,24 +2387,31 @@
   },
   "color-contrast-palette": {
     "cabinetIcon": "/try/store/cabinet-icons/color-contrast-palette.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "color-contrast-palette",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/color-contrast-palette.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -2144,9 +2436,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/comet-rally.png",
     "tags": [
       "action",
       "arcade",
@@ -2182,9 +2474,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/compass-flip.png",
     "tags": [
       "cli",
       "game",
@@ -2217,9 +2509,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/compost-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -2251,9 +2543,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/compound-growth.png",
     "tags": [
       "calculator",
       "cli",
@@ -2285,9 +2577,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/concrete-gravel-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -2319,9 +2611,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/connect-four.png",
     "tags": [
       "board",
       "cli",
@@ -2354,9 +2646,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 77,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/contacts.png",
     "tags": [
       "cli",
       "collaboration",
@@ -2386,9 +2678,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/copper-current.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2420,9 +2712,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/coral-casino.png",
     "tags": [
       "cli",
       "dice",
@@ -2458,9 +2750,9 @@
     ],
     "playStyle": "async-multiplayer",
     "players": "1-2",
+    "primaryGenre": "programming",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/core-arena.png",
     "tags": [
       "async-multiplayer",
       "bot-wars",
@@ -2496,9 +2788,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 87,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/core-graph.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2530,9 +2822,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/crank-castle.png",
     "tags": [
       "cli",
       "game",
@@ -2567,9 +2859,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/craps.png",
     "tags": [
       "cli",
       "dice",
@@ -2601,9 +2893,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/crest-tricks.png",
     "tags": [
       "card",
       "cli",
@@ -2635,9 +2927,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cribbage.png",
     "tags": [
       "card",
       "cli",
@@ -2669,9 +2961,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cron-explain.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2702,9 +2994,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/crown-crossing.png",
     "tags": [
       "board",
       "cli",
@@ -2736,9 +3028,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cryptogram.png",
     "tags": [
       "cli",
       "game",
@@ -2770,9 +3062,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cube-drills.png",
     "tags": [
       "cli",
       "game",
@@ -2786,26 +3078,72 @@
     ],
     "title": "Doubling Cube Drills"
   },
+  "daily-lexicon": {
+    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "word",
+      "daily",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "daily-lexicon",
+    "mechanics": [
+      "daily-seed",
+      "duplicate-aware-feedback",
+      "streaks",
+      "clues",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "word",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "cli",
+      "daily",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "word",
+      "world"
+    ],
+    "title": "Daily Lexicon"
+  },
   "data-schema-format": {
     "cabinetIcon": "/try/store/cabinet-icons/data-schema-format.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "data-schema-format",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/data-schema-format.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -2815,19 +3153,28 @@
     "cabinetIcon": "/try/store/cabinet-icons/date-business-days.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "date-business-days",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/date-business-days.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -2858,9 +3205,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "deckbuilder",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/deck-delver.png",
     "tags": [
       "cli",
       "deckbuilder",
@@ -2895,9 +3242,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/decks.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2927,9 +3274,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/default-view.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2960,9 +3307,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/defender-scroll.png",
     "tags": [
       "cli",
       "game",
@@ -2994,9 +3341,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/delta-works.png",
     "tags": [
       "cli",
       "game",
@@ -3010,6 +3357,40 @@
       "world"
     ],
     "title": "Delta Works"
+  },
+  "dice-notation-lab": {
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
+    "category": "utility",
+    "era": "utility",
+    "genres": [
+      "dice",
+      "calculator"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "dice-notation-lab",
+    "mechanics": [
+      "dice-notation",
+      "exact-probability",
+      "seeded-rolls"
+    ],
+    "playStyle": "tool",
+    "players": "1",
+    "primaryGenre": "dice",
+    "qualityScore": 70,
+    "qualityTier": "utility",
+    "tags": [
+      "calculator",
+      "cli",
+      "dice",
+      "semantic-ui",
+      "tool",
+      "utility",
+      "wasm",
+      "world"
+    ],
+    "title": "Dice Notation & Probability Lab"
   },
   "diff-patch-view": {
     "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
@@ -3029,9 +3410,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/diff-patch-view.png",
     "tags": [
       "cli",
       "sandbox",
@@ -3041,6 +3422,45 @@
       "world"
     ],
     "title": "Diff & Patch Hunk Viewer"
+  },
+  "diplomacy-at-dawn": {
+    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "strategy",
+      "diplomacy",
+      "espionage"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "diplomacy-at-dawn",
+    "mechanics": [
+      "simultaneous-orders",
+      "treaties-betrayal",
+      "espionage",
+      "currency-conservation"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "strategy",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "diplomacy",
+      "espionage",
+      "game",
+      "id-graph",
+      "progression",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Diplomacy at Dawn"
   },
   "dipole-antenna": {
     "cabinetIcon": "/try/store/cabinet-icons/dipole-antenna.svg",
@@ -3061,9 +3481,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/dipole-antenna.png",
     "tags": [
       "calculator",
       "cli",
@@ -3095,9 +3515,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/dockyard-dash.png",
     "tags": [
       "action",
       "arcade",
@@ -3130,9 +3550,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/docs-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3163,9 +3583,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/domino-docks.png",
     "tags": [
       "board",
       "cli",
@@ -3198,9 +3618,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/domino-topple.png",
     "tags": [
       "board",
       "cli",
@@ -3238,9 +3658,9 @@
     ],
     "playStyle": "async-multiplayer",
     "players": "1+",
+    "primaryGenre": "bbs-door",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/dragon-inn-door.png",
     "tags": [
       "adventure",
       "async-multiplayer",
@@ -3275,9 +3695,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/drift-salvage.png",
     "tags": [
       "adventure",
       "cli",
@@ -3296,13 +3716,17 @@
     "cabinetIcon": "/try/store/cabinet-icons/drive-time.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "drive-time",
     "mechanics": [
       "ab-compare",
+      "exact-math",
       "export",
       "history",
       "presets",
@@ -3310,11 +3734,13 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/drive-time.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "export",
       "presets",
       "semantic-ui",
@@ -3348,9 +3774,9 @@
     ],
     "playStyle": "async-multiplayer",
     "players": "1",
+    "primaryGenre": "precision-platformer",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/echo-spire.png",
     "tags": [
       "arcade",
       "async-multiplayer",
@@ -3386,9 +3812,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/eight-queens.png",
     "tags": [
       "cli",
       "game",
@@ -3420,9 +3846,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/eights.png",
     "tags": [
       "card",
       "cli",
@@ -3454,9 +3880,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/elevator-dispatch.png",
     "tags": [
       "cli",
       "sandbox",
@@ -3467,6 +3893,46 @@
       "world"
     ],
     "title": "Elevator Dispatch"
+  },
+  "ember-engine-idle": {
+    "cabinetIcon": "/try/store/cabinet-icons/ember-engine-idle.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "incremental",
+      "bbs-door",
+      "strategy"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "ember-engine-idle",
+    "mechanics": [
+      "unfolding-phases",
+      "resource-conservation",
+      "expeditions",
+      "beacon-victory",
+      "meta-progression"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "incremental",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "bbs-door",
+      "cli",
+      "game",
+      "id-graph",
+      "incremental",
+      "progression",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Ember Engine"
   },
   "emberhold": {
     "cabinetIcon": "/try/store/cabinet-icons/emberhold.svg",
@@ -3487,9 +3953,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/emberhold.png",
     "tags": [
       "adventure",
       "cli",
@@ -3506,24 +3972,31 @@
   },
   "env-config-audit": {
     "cabinetIcon": "/try/store/cabinet-icons/env-config-audit.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "env-config-audit",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/env-config-audit.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -3547,9 +4020,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/epidemic-grid.png",
     "tags": [
       "cli",
       "sandbox",
@@ -3580,9 +4053,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/epoch-time-convert.png",
     "tags": [
       "calculator",
       "cli",
@@ -3613,9 +4086,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/euchre-table.png",
     "tags": [
       "card",
       "cli",
@@ -3648,9 +4121,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ev-charging-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -3681,9 +4154,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/falling-sand-lab.png",
     "tags": [
       "cli",
       "id-graph",
@@ -3716,9 +4189,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/farkle.png",
     "tags": [
       "cli",
       "dice",
@@ -3751,9 +4224,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/faultline.png",
     "tags": [
       "cli",
       "game",
@@ -3787,9 +4260,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/fence-post-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -3821,9 +4294,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fifteen-puzzle.png",
     "tags": [
       "cli",
       "game",
@@ -3856,9 +4329,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 85,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/file-drop-share.png",
     "tags": [
       "cli",
       "collaboration",
@@ -3888,9 +4361,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/file-explorer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3921,9 +4394,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fillomino.png",
     "tags": [
       "cli",
       "game",
@@ -3955,9 +4428,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fish-tank-sim.png",
     "tags": [
       "cli",
       "real-time",
@@ -3988,9 +4461,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fleet-five.png",
     "tags": [
       "cli",
       "game",
@@ -4026,9 +4499,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/floor-pack.png",
     "tags": [
       "calculator",
       "cli",
@@ -4066,9 +4539,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/focus-blocks.png",
     "tags": [
       "calculator",
       "cli",
@@ -4103,9 +4576,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/frame-mitre-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -4136,9 +4609,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/freecell.png",
     "tags": [
       "card",
       "cli",
@@ -4171,9 +4644,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/futoshiki.png",
     "tags": [
       "cli",
       "game",
@@ -4206,9 +4679,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/galley-rush.png",
     "tags": [
       "action",
       "arcade",
@@ -4241,9 +4714,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gauntlet-crawl.png",
     "tags": [
       "adventure",
       "cli",
@@ -4276,9 +4749,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gear-pulley-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -4309,9 +4782,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gemini-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4322,6 +4795,46 @@
       "world"
     ],
     "title": "Gemini Viewer"
+  },
+  "ghost-armada": {
+    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "tactics",
+      "strategy",
+      "id-graph",
+      "replay-overlay"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "ghost-armada",
+    "mechanics": [
+      "fleet-formations",
+      "budget-cap",
+      "rival-ghosts",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "tactics",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Ghost Armada"
   },
   "gilded-draw": {
     "cabinetIcon": "/try/store/cabinet-icons/gilded-draw.svg",
@@ -4341,9 +4854,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gilded-draw.png",
     "tags": [
       "card",
       "cli",
@@ -4375,9 +4888,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/gin-rummy.png",
     "tags": [
       "card",
       "cli",
@@ -4409,9 +4922,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1-4",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/glass-orchard.png",
     "tags": [
       "cli",
       "game",
@@ -4444,9 +4957,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/glimmer-otter.png",
     "tags": [
       "cli",
       "game",
@@ -4480,9 +4993,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/go.png",
     "tags": [
       "board",
       "cli",
@@ -4514,9 +5027,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gopher-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4547,9 +5060,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/grade-gpa-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -4580,9 +5093,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/graph-explorer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4613,9 +5126,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gravity-slalom.png",
     "tags": [
       "action",
       "arcade",
@@ -4659,9 +5172,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "MMO",
+    "primaryGenre": "mmorpg",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/guildhall-frontier.png",
     "tags": [
       "cli",
       "economy",
@@ -4697,9 +5210,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hanabi.png",
     "tags": [
       "card",
       "cli",
@@ -4731,9 +5244,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/harbor-auction.png",
     "tags": [
       "cli",
       "game",
@@ -4766,9 +5279,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/harbor-hex.png",
     "tags": [
       "board",
       "cli",
@@ -4800,9 +5313,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/hash-checksum.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4832,9 +5345,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hashi-bridges.png",
     "tags": [
       "card",
       "cli",
@@ -4865,9 +5378,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/hearts.png",
     "tags": [
       "card",
       "cli",
@@ -4880,6 +5393,47 @@
       "world"
     ],
     "title": "Hearts"
+  },
+  "heirloom-bazaar": {
+    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "economy",
+      "auction",
+      "rpg",
+      "social"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "heirloom-bazaar",
+    "mechanics": [
+      "auction-house",
+      "escrow-trades",
+      "provenance-graph",
+      "currency-conservation"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "economy",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "async-multiplayer",
+      "auction",
+      "cli",
+      "economy",
+      "game",
+      "id-graph",
+      "progression",
+      "rpg",
+      "social",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Heirloom Bazaar"
   },
   "hex-minesweeper": {
     "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg",
@@ -4900,9 +5454,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hex-minesweeper.png",
     "tags": [
       "cli",
       "game",
@@ -4914,6 +5468,39 @@
       "world"
     ],
     "title": "Hex Minesweeper"
+  },
+  "hex-tactics": {
+    "cabinetIcon": "/try/store/cabinet-icons/hex-tactics.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "tactics",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "hex-tactics",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "tactics",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "cli",
+      "game",
+      "solo",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Hex Tactics"
   },
   "hitori": {
     "cabinetIcon": "/try/store/cabinet-icons/hitori.svg",
@@ -4933,9 +5520,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hitori.png",
     "tags": [
       "cli",
       "game",
@@ -4953,7 +5540,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "board",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -4966,15 +5553,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "board",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/hnefatafl.png",
     "tags": [
+      "board",
       "canvas-screen",
+      "cli",
       "game",
-      "indie",
       "solo",
       "strategy",
+      "wasm",
       "world"
     ],
     "title": "Hnefatafl"
@@ -4997,9 +5586,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/holdem.png",
     "tags": [
       "card",
       "cli",
@@ -5032,9 +5621,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/honey-run.png",
     "tags": [
       "action",
       "arcade",
@@ -5068,9 +5657,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/horde-survival.png",
     "tags": [
       "action",
       "arcade",
@@ -5106,9 +5695,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "bullet-heaven",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/horde-vanguard.png",
     "tags": [
       "action-roguelike",
       "bullet-heaven",
@@ -5143,9 +5732,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/html-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5159,24 +5748,31 @@
   },
   "http-request-craft": {
     "cabinetIcon": "/try/store/cabinet-icons/http-request-craft.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "http-request-craft",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/http-request-craft.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -5200,9 +5796,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/http-status-ref.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5233,9 +5829,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ice-crown.png",
     "tags": [
       "board",
       "cli",
@@ -5267,9 +5863,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/image-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5300,9 +5896,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/instagram.png",
     "tags": [
       "cli",
       "collaboration",
@@ -5334,9 +5930,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/irc.png",
     "tags": [
       "cli",
       "collaboration",
@@ -5369,9 +5965,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/jira.png",
     "tags": [
       "cli",
       "collaboration",
@@ -5402,9 +5998,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/joust-flap.png",
     "tags": [
       "cli",
       "game",
@@ -5436,9 +6032,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/jwt-inspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5469,9 +6065,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kakuro.png",
     "tags": [
       "cli",
       "game",
@@ -5503,9 +6099,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kenken.png",
     "tags": [
       "cli",
       "game",
@@ -5537,9 +6133,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/killer-sudoku.png",
     "tags": [
       "cli",
       "game",
@@ -5571,9 +6167,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/knight-tour.png",
     "tags": [
       "cli",
       "game",
@@ -5589,24 +6185,33 @@
   },
   "koi-koi": {
     "cabinetIcon": "/try/store/cabinet-icons/koi-koi.svg",
-    "category": "utility",
-    "era": "utility",
-    "genres": [],
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "card",
+      "tabletop"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "koi-koi",
-    "mechanics": [],
-    "playStyle": "tool",
-    "players": "1",
+    "mechanics": [
+      "seeded-deal",
+      "set-collection",
+      "deck-management"
+    ],
+    "playStyle": "pvp",
+    "players": "1-2",
+    "primaryGenre": "card",
     "qualityScore": 70,
-    "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/koi-koi.png",
+    "qualityTier": "warehouse",
     "tags": [
+      "card",
       "cli",
+      "game",
+      "pvp",
       "semantic-ui",
-      "tool",
-      "utility",
+      "tabletop",
       "wasm",
       "world"
     ],
@@ -5630,9 +6235,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kuromasu.png",
     "tags": [
       "cli",
       "game",
@@ -5664,9 +6269,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-boxes.png",
     "tags": [
       "board",
       "cli",
@@ -5699,9 +6304,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-karts.png",
     "tags": [
       "action",
       "arcade",
@@ -5734,9 +6339,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-lanes.png",
     "tags": [
       "cli",
       "game",
@@ -5769,9 +6374,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-logic.png",
     "tags": [
       "cli",
       "game",
@@ -5803,9 +6408,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/launchpad.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5839,9 +6444,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/laundry-symbols.png",
     "tags": [
       "calculator",
       "cli",
@@ -5859,21 +6464,28 @@
   },
   "layout": {
     "cabinetIcon": "/try/store/cabinet-icons/layout.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "productivity",
+      "utility"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "layout",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/layout.png",
     "tags": [
       "cli",
+      "productivity",
       "semantic-ui",
       "tool",
       "utility",
@@ -5900,9 +6512,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lemming-rescue.png",
     "tags": [
       "cli",
       "game",
@@ -5920,19 +6532,26 @@
     "cabinetIcon": "/try/store/cabinet-icons/lending.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "utility",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "lending",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "utility",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lending.png",
     "tags": [
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -5959,9 +6578,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/letter-lattice.png",
     "tags": [
       "cli",
       "game",
@@ -5973,6 +6592,46 @@
       "world"
     ],
     "title": "Letter Lattice"
+  },
+  "lexicon-ledger": {
+    "cabinetIcon": "/try/store/cabinet-icons/lexicon-ledger.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "puzzle",
+      "adventure",
+      "language"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "lexicon-ledger",
+    "mechanics": [
+      "conlang-glyphs",
+      "hypothesis-journal",
+      "confirmation-waves",
+      "hints",
+      "undo"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "adventure",
+      "cli",
+      "game",
+      "id-graph",
+      "language",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Lexicon Ledger"
   },
   "liars-dice": {
     "cabinetIcon": "/try/store/cabinet-icons/liars-dice.svg",
@@ -5993,9 +6652,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/liars-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -6027,9 +6686,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/light-trails.png",
     "tags": [
       "cli",
       "game",
@@ -6062,9 +6721,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lights-out.png",
     "tags": [
       "cli",
       "game",
@@ -6096,9 +6755,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/loan-debt-amortizer.png",
     "tags": [
       "calculator",
       "cli",
@@ -6113,24 +6772,31 @@
   },
   "log-trace-slicer": {
     "cabinetIcon": "/try/store/cabinet-icons/log-trace-slicer.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "log-trace-slicer",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/log-trace-slicer.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -6154,9 +6820,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/loom-loop.png",
     "tags": [
       "cli",
       "game",
@@ -6188,9 +6854,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1-4",
+    "primaryGenre": "roguelike",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/loomdeep.png",
     "tags": [
       "adventure",
       "cli",
@@ -6211,19 +6877,28 @@
     "cabinetIcon": "/try/store/cabinet-icons/lora-link-budget.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "lora-link-budget",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lora-link-budget.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -6251,9 +6926,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 60,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lounge.png",
     "tags": [
       "cli",
       "collaboration",
@@ -6286,9 +6961,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lumber-boardfoot.png",
     "tags": [
       "calculator",
       "cli",
@@ -6300,6 +6975,39 @@
       "world"
     ],
     "title": "Lumber Board-Foot"
+  },
+  "lunar-lander": {
+    "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "lunar-lander",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "indie",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Lunar Lander"
   },
   "mahjong-solitaire": {
     "cabinetIcon": "/try/store/cabinet-icons/mahjong-solitaire.svg",
@@ -6319,9 +7027,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mahjong-solitaire.png",
     "tags": [
       "card",
       "cli",
@@ -6353,9 +7061,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mancala.png",
     "tags": [
       "board",
       "cli",
@@ -6387,9 +7095,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/marble-roll.png",
     "tags": [
       "cli",
       "game",
@@ -6422,9 +7130,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/markdown-table-pivot.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -6455,9 +7163,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mastermind.png",
     "tags": [
       "cli",
       "game",
@@ -6490,9 +7198,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/masyu.png",
     "tags": [
       "cli",
       "game",
@@ -6525,9 +7233,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/maze-race.png",
     "tags": [
       "cli",
       "game",
@@ -6560,9 +7268,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/media-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -6593,9 +7301,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 20,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/meeting-planner.png",
     "tags": [
       "calculator",
       "everyday-tool",
@@ -6624,9 +7332,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/metronome-tap-tempo.png",
     "tags": [
       "calculator",
       "cli",
@@ -6641,25 +7349,34 @@
   },
   "mexican-train": {
     "cabinetIcon": "/try/store/cabinet-icons/mexican-train.svg",
-    "category": "utility",
-    "era": "utility",
-    "genres": [],
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "board",
+      "tabletop"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "mexican-train",
-    "mechanics": [],
-    "playStyle": "tool",
-    "players": "1",
+    "mechanics": [
+      "turn-based",
+      "seeded-deal",
+      "dominoes"
+    ],
+    "playStyle": "pvp",
+    "players": "2-4",
+    "primaryGenre": "board",
     "qualityScore": 90,
-    "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mexican-train.png",
+    "qualityTier": "arcade",
     "tags": [
+      "board",
       "cli",
+      "game",
+      "pvp",
       "seeded",
       "semantic-ui",
-      "tool",
-      "utility",
+      "tabletop",
       "wasm",
       "world"
     ],
@@ -6683,9 +7400,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mind-map.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -6716,9 +7433,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/minesweeper.png",
     "tags": [
       "cli",
       "game",
@@ -6751,9 +7468,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mini-crossword.png",
     "tags": [
       "cli",
       "game",
@@ -6785,9 +7502,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mirror-lasers.png",
     "tags": [
       "cli",
       "game",
@@ -6799,6 +7516,73 @@
       "world"
     ],
     "title": "Mirror Lasers"
+  },
+  "mirror-market": {
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "mirror-market",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "indie",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Mirror Market"
+  },
+  "missile-command": {
+    "cabinetIcon": "/try/store/cabinet-icons/missile-command.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "action"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "missile-command",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Missile Command"
   },
   "moon-wheel": {
     "cabinetIcon": "/try/store/cabinet-icons/moon-wheel.svg",
@@ -6819,9 +7603,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/moon-wheel.png",
     "tags": [
       "cli",
       "game",
@@ -6854,9 +7638,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/morris-mill.png",
     "tags": [
       "board",
       "cli",
@@ -6889,9 +7673,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mortgage-refinance.png",
     "tags": [
       "calculator",
       "cli",
@@ -6908,19 +7692,28 @@
     "cabinetIcon": "/try/store/cabinet-icons/moving-load-estimator.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "moving-load-estimator",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/moving-load-estimator.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -6947,9 +7740,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/night-ferryman.png",
     "tags": [
       "cli",
       "game",
@@ -6983,9 +7776,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/nonogram-picross.png",
     "tags": [
       "cli",
       "game",
@@ -7017,9 +7810,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/notebook.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7034,24 +7827,31 @@
   },
   "notes-wall": {
     "cabinetIcon": "/try/store/cabinet-icons/notes-wall.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "productivity",
+      "collaboration"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "notes-wall",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/notes-wall.png",
     "tags": [
       "cli",
+      "collaboration",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -7059,25 +7859,32 @@
   },
   "notion": {
     "cabinetIcon": "/try/store/cabinet-icons/notion.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "productivity",
+      "collaboration"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "notion",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/notion.png",
     "tags": [
       "cli",
+      "collaboration",
+      "productivity",
       "seeded",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -7101,9 +7908,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/nurikabe.png",
     "tags": [
       "cli",
       "game",
@@ -7134,9 +7941,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/obsidian.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7168,9 +7975,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/oh-hell.png",
     "tags": [
       "card",
       "cli",
@@ -7203,9 +8010,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ohms-led-divider.png",
     "tags": [
       "calculator",
       "cli",
@@ -7217,6 +8024,47 @@
       "world"
     ],
     "title": "Ohm, LED and Divider"
+  },
+  "orb-merge": {
+    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "casual",
+      "physics",
+      "merge",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "orb-merge",
+    "mechanics": [
+      "drop-physics",
+      "tier-merge",
+      "combos",
+      "multi-replay-overlay",
+      "high-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "casual",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "merge",
+      "physics",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Orb Merge"
   },
   "orbit": {
     "cabinetIcon": "/try/store/cabinet-icons/orbit.svg",
@@ -7236,9 +8084,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/orbit.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -7270,9 +8118,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orbit-arcade.png",
     "tags": [
       "cli",
       "game",
@@ -7305,9 +8153,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orbit-sweep.png",
     "tags": [
       "cli",
       "game",
@@ -7340,9 +8188,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orchard-eights.png",
     "tags": [
       "card",
       "cli",
@@ -7375,9 +8223,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/pacifism.png",
     "tags": [
       "action",
       "arcade",
@@ -7411,9 +8259,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/paddle-ball.png",
     "tags": [
       "action",
       "arcade",
@@ -7450,9 +8298,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paint-plan.png",
     "tags": [
       "calculator",
       "cli",
@@ -7487,9 +8335,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pair-paths.png",
     "tags": [
       "cli",
       "game",
@@ -7521,9 +8369,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pairs-parlor.png",
     "tags": [
       "card",
       "cli",
@@ -7556,9 +8404,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/paper-comet.png",
     "tags": [
       "action",
       "arcade",
@@ -7594,9 +8442,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paper-size-ref.png",
     "tags": [
       "calculator",
       "cli",
@@ -7627,9 +8475,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/particle-playground.png",
     "tags": [
       "cli",
       "real-time",
@@ -7644,24 +8492,31 @@
   },
   "password-entropy": {
     "cabinetIcon": "/try/store/cabinet-icons/password-entropy.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "password-entropy",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/password-entropy.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -7685,9 +8540,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pastebin.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7717,9 +8572,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pastebin-snippet.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7749,9 +8604,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/patience.png",
     "tags": [
       "card",
       "cli",
@@ -7769,19 +8624,28 @@
     "cabinetIcon": "/try/store/cabinet-icons/paycheck-estimator.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "paycheck-estimator",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paycheck-estimator.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -7809,9 +8673,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pebble-sow.png",
     "tags": [
       "board",
       "cli",
@@ -7843,9 +8707,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/peg-solitaire.png",
     "tags": [
       "card",
       "cli",
@@ -7878,9 +8742,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pentomino-tiling.png",
     "tags": [
       "cli",
       "game",
@@ -7913,9 +8777,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pet-feeding-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -7947,9 +8811,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/phpbb.png",
     "tags": [
       "cli",
       "collaboration",
@@ -7981,9 +8845,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "dice",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/pig-picnic.png",
     "tags": [
       "cli",
       "dice",
@@ -8017,9 +8881,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pinball-table.png",
     "tags": [
       "action",
       "arcade",
@@ -8052,9 +8916,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/pinochle.png",
     "tags": [
       "card",
       "cli",
@@ -8086,9 +8950,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pinwheel-pier.png",
     "tags": [
       "cli",
       "game",
@@ -8122,9 +8986,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pipe-puzzle.png",
     "tags": [
       "cli",
       "game",
@@ -8158,9 +9022,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/poker-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -8193,9 +9057,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 77,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/poll.png",
     "tags": [
       "cli",
       "collaboration",
@@ -8226,9 +9090,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pool-chemistry.png",
     "tags": [
       "calculator",
       "cli",
@@ -8263,9 +9127,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/power-cost.png",
     "tags": [
       "calculator",
       "cli",
@@ -8303,9 +9167,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/print-fit.png",
     "tags": [
       "calculator",
       "cli",
@@ -8320,6 +9184,45 @@
       "world"
     ],
     "title": "Print Fit"
+  },
+  "prism-match": {
+    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "puzzle",
+      "match-3",
+      "casual"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "prism-match",
+    "mechanics": [
+      "cascade-combos",
+      "auto-shuffle",
+      "hints",
+      "stage-targets",
+      "high-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "match-3",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Prism Match"
   },
   "prism-quay": {
     "cabinetIcon": "/try/store/cabinet-icons/prism-quay.svg",
@@ -8340,9 +9243,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/prism-quay.png",
     "tags": [
       "cli",
       "game",
@@ -8375,9 +9278,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pwm-frequency.png",
     "tags": [
       "calculator",
       "cli",
@@ -8409,9 +9312,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pyramid-sun.png",
     "tags": [
       "cli",
       "game",
@@ -8444,9 +9347,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/qotd.png",
     "tags": [
       "cli",
       "collaboration",
@@ -8477,9 +9380,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/qr.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8510,9 +9413,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/quarry-four.png",
     "tags": [
       "board",
       "cli",
@@ -8544,15 +9447,17 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/quiet-march.png",
     "tags": [
       "canvas-screen",
+      "cli",
       "game",
       "indie",
       "solo",
       "strategy",
+      "wasm",
       "world"
     ],
     "title": "Quiet March"
@@ -8579,9 +9484,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/race-pace-splits.png",
     "tags": [
       "calculator",
       "cli",
@@ -8616,9 +9521,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rain-diver.png",
     "tags": [
       "action",
       "arcade",
@@ -8652,9 +9557,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/rain-harvest-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -8689,9 +9594,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/reading-pace.png",
     "tags": [
       "calculator",
       "cli",
@@ -8711,13 +9616,17 @@
     "cabinetIcon": "/try/store/cabinet-icons/recipe-scaler.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "recipe-scaler",
     "mechanics": [
       "ab-compare",
+      "exact-math",
       "export",
       "history",
       "presets",
@@ -8725,11 +9634,13 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/recipe-scaler.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "export",
       "presets",
       "semantic-ui",
@@ -8743,24 +9654,31 @@
   },
   "recommendations": {
     "cabinetIcon": "/try/store/cabinet-icons/recommendations.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "productivity",
+      "collaboration"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "recommendations",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/recommendations.png",
     "tags": [
       "cli",
+      "collaboration",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -8785,9 +9703,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/reef-rush.png",
     "tags": [
       "action",
       "arcade",
@@ -8819,9 +9737,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/regex-glob-test.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8855,9 +9773,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/rent-affordability.png",
     "tags": [
       "calculator",
       "cli",
@@ -8892,9 +9810,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/resistor-code.png",
     "tags": [
       "calculator",
       "cli",
@@ -8926,9 +9844,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/reversi.png",
     "tags": [
       "board",
       "cli",
@@ -8961,9 +9879,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rhythm-lanes.png",
     "tags": [
       "action",
       "arcade",
@@ -8997,9 +9915,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ribbon-rush.png",
     "tags": [
       "action",
       "arcade",
@@ -9013,6 +9931,44 @@
       "world"
     ],
     "title": "Ribbon Rush"
+  },
+  "riichi-mahjong": {
+    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg",
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "board",
+      "tabletop",
+      "multiplayer"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "riichi-mahjong",
+    "mechanics": [
+      "sha256-wall-commit",
+      "yaku-scoring",
+      "shanghai-solitaire",
+      "points-conservation"
+    ],
+    "playStyle": "pvp",
+    "players": "1-4",
+    "primaryGenre": "board",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "board",
+      "cli",
+      "game",
+      "multiplayer",
+      "progression",
+      "pvp",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Riichi Mahjong"
   },
   "river-crossing": {
     "cabinetIcon": "/try/store/cabinet-icons/river-crossing.svg",
@@ -9033,9 +9989,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/river-crossing.png",
     "tags": [
       "cli",
       "game",
@@ -9069,9 +10025,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rogue-fov-dungeon.png",
     "tags": [
       "adventure",
       "cli",
@@ -9103,9 +10059,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/roof-pitch-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -9136,9 +10092,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/rummy-500.png",
     "tags": [
       "card",
       "cli",
@@ -9171,9 +10127,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "roguelike",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/rune-caverns.png",
     "tags": [
       "adventure",
       "cli",
@@ -9211,9 +10167,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sale-price.png",
     "tags": [
       "calculator",
       "cli",
@@ -9251,9 +10207,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "falling-sand",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/sand-factory.png",
     "tags": [
       "automation",
       "cli",
@@ -9291,9 +10247,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/savings-goal.png",
     "tags": [
       "calculator",
       "cli",
@@ -9311,24 +10267,31 @@
   },
   "screen-dpi-aspect": {
     "cabinetIcon": "/try/store/cabinet-icons/screen-dpi-aspect.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "dev-tool",
+      "productivity"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "screen-dpi-aspect",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "dev-tool",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/screen-dpi-aspect.png",
     "tags": [
       "cli",
+      "dev-tool",
+      "productivity",
       "semantic-ui",
       "tool",
-      "utility",
       "wasm",
       "world"
     ],
@@ -9353,9 +10316,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 74,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/seed-germination-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -9388,9 +10351,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/semver-range.png",
     "tags": [
       "calculator",
       "cli",
@@ -9421,9 +10384,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/serial-baud-timing.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -9454,9 +10417,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/set-daily.png",
     "tags": [
       "cli",
       "game",
@@ -9488,9 +10451,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sheets.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -9524,9 +10487,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/shift-hours.png",
     "tags": [
       "calculator",
       "cli",
@@ -9561,9 +10524,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/shikaku.png",
     "tags": [
       "cli",
       "game",
@@ -9596,9 +10559,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/shoe-size-convert.png",
     "tags": [
       "calculator",
       "cli",
@@ -9630,9 +10593,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/shogi.png",
     "tags": [
       "board",
       "cli",
@@ -9665,9 +10628,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/shutter-nine.png",
     "tags": [
       "cli",
       "game",
@@ -9699,9 +10662,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/skat.png",
     "tags": [
       "card",
       "cli",
@@ -9733,9 +10696,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sketch.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -9766,9 +10729,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 69,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sky-courier.png",
     "tags": [
       "cli",
       "game",
@@ -9800,9 +10763,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/skyscrapers-puzzle.png",
     "tags": [
       "cli",
       "game",
@@ -9834,9 +10797,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/slipstream-sleds.png",
     "tags": [
       "action",
       "arcade",
@@ -9869,9 +10832,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/slitherlink.png",
     "tags": [
       "cli",
       "game",
@@ -9884,6 +10847,39 @@
       "world"
     ],
     "title": "Slitherlink"
+  },
+  "snake-arena": {
+    "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "snake-arena",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "indie",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Snake Arena"
   },
   "sokoban": {
     "cabinetIcon": "/try/store/cabinet-icons/sokoban.svg",
@@ -9904,9 +10900,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/sokoban.png",
     "tags": [
       "cli",
       "game",
@@ -9941,9 +10937,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/solar-tilt-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -9974,9 +10970,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1-4",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sonar-hunt.png",
     "tags": [
       "cli",
       "game",
@@ -10012,9 +11008,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sourdough-hydration.png",
     "tags": [
       "calculator",
       "cli",
@@ -10049,9 +11045,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/space-invaders.png",
     "tags": [
       "action",
       "arcade",
@@ -10084,9 +11080,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/spades.png",
     "tags": [
       "card",
       "cli",
@@ -10118,9 +11114,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/spider-solitaire.png",
     "tags": [
       "card",
       "cli",
@@ -10152,9 +11148,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sprite-studio.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -10185,9 +11181,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ssh-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10218,9 +11214,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/stair-stringer.png",
     "tags": [
       "calculator",
       "cli",
@@ -10255,9 +11251,9 @@
     ],
     "playStyle": "async-multiplayer",
     "players": "1+",
+    "primaryGenre": "bbs-door",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/star-sector-bbs.png",
     "tags": [
       "async-multiplayer",
       "bbs-door",
@@ -10275,21 +11271,28 @@
   },
   "sticky-didit": {
     "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg",
-    "category": "utility",
+    "category": "tool",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "productivity",
+      "utility"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "sticky-didit",
-    "mechanics": [],
+    "mechanics": [
+      "offline-first",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sticky-didit.png",
     "tags": [
       "cli",
+      "productivity",
       "seeded",
       "semantic-ui",
       "tool",
@@ -10303,19 +11306,28 @@
     "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "stitch-row-counter",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/stitch-row-counter.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",
@@ -10323,6 +11335,44 @@
       "world"
     ],
     "title": "Stitch & Row Counter"
+  },
+  "stix-slice": {
+    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg",
+    "category": "game",
+    "era": "1980s-arcade",
+    "genres": [
+      "arcade",
+      "action",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "stix-slice",
+    "mechanics": [
+      "area-capture",
+      "fast-slow-draw",
+      "qix-hazards",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Stix Slice"
   },
   "street-brawler": {
     "cabinetIcon": "/try/store/cabinet-icons/street-brawler.svg",
@@ -10346,9 +11396,9 @@
     ],
     "playStyle": "solo",
     "players": "1-2",
+    "primaryGenre": "beat-em-up",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/street-brawler.png",
     "tags": [
       "arcade",
       "beat-em-up",
@@ -10383,9 +11433,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/study.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10415,13 +11465,14 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/stunt-bike-trials.png",
     "tags": [
       "cli",
       "game",
       "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -10449,9 +11500,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/subnet-cidr.png",
     "tags": [
       "calculator",
       "cli",
@@ -10483,9 +11534,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sudoku.png",
     "tags": [
       "cli",
       "game",
@@ -10516,9 +11567,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-4",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/summit-bluff.png",
     "tags": [
       "card",
       "cli",
@@ -10551,9 +11602,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/summit-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -10587,9 +11638,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/switchback.png",
     "tags": [
       "cli",
       "game",
@@ -10622,9 +11673,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tangram.png",
     "tags": [
       "cli",
       "game",
@@ -10655,9 +11706,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/telnet-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10668,6 +11719,39 @@
       "world"
     ],
     "title": "Telnet Viewer"
+  },
+  "tempest-tunnel": {
+    "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "tempest-tunnel",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "indie",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Tempest Tunnel"
   },
   "tents-and-trees": {
     "cabinetIcon": "/try/store/cabinet-icons/tents-and-trees.svg",
@@ -10688,9 +11772,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tents-and-trees.png",
     "tags": [
       "cli",
       "game",
@@ -10723,9 +11807,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/territory.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -10762,9 +11846,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/tetromino-well.png",
     "tags": [
       "arcade",
       "cli",
@@ -10802,9 +11886,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/text-counter.png",
     "tags": [
       "calculator",
       "cli",
@@ -10839,9 +11923,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tic-tac-toe.png",
     "tags": [
       "board",
       "cli",
@@ -10873,9 +11957,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tidal-abbey.png",
     "tags": [
       "cli",
       "game",
@@ -10908,9 +11992,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tide-lines.png",
     "tags": [
       "board",
       "cli",
@@ -10943,9 +12027,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tide-merge.png",
     "tags": [
       "cli",
       "game",
@@ -10978,9 +12062,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/tile-grout-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -11011,9 +12095,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/timers.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -11043,9 +12127,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tower-defense-grid.png",
     "tags": [
       "cli",
       "game",
@@ -11078,9 +12162,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/traffic-flow-sim.png",
     "tags": [
       "cli",
       "real-time",
@@ -11112,9 +12196,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/traffic-jam.png",
     "tags": [
       "cli",
       "game",
@@ -11146,9 +12230,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/trio-drop.png",
     "tags": [
       "cli",
       "game",
@@ -11185,9 +12269,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/trip-cost.png",
     "tags": [
       "calculator",
       "cli",
@@ -11221,9 +12305,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tunnel-digger.png",
     "tags": [
       "cli",
       "game",
@@ -11257,9 +12341,9 @@
     ],
     "playStyle": "pvp",
     "players": "1-2",
+    "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twelve-bridges.png",
     "tags": [
       "board",
       "cli",
@@ -11291,9 +12375,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twin-banco.png",
     "tags": [
       "card",
       "cli",
@@ -11326,9 +12410,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/twinstick-arena.png",
     "tags": [
       "action",
       "arcade",
@@ -11362,9 +12446,9 @@
     ],
     "playStyle": "live-multiplayer",
     "players": "1+",
+    "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twitter.png",
     "tags": [
       "cli",
       "collaboration",
@@ -11396,9 +12480,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/tyre-size-compare.png",
     "tags": [
       "calculator",
       "cli",
@@ -11433,9 +12517,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/unit-price.png",
     "tags": [
       "calculator",
       "cli",
@@ -11470,9 +12554,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ups-runtime.png",
     "tags": [
       "calculator",
       "cli",
@@ -11504,9 +12588,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/url-codec.png",
     "tags": [
       "calculator",
       "cli",
@@ -11537,9 +12621,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/uuid-ulid-inspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -11570,9 +12654,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/vault-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -11585,6 +12669,46 @@
       "world"
     ],
     "title": "Vault Dice"
+  },
+  "vaultbreak": {
+    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "stealth-puzzle",
+      "strategy",
+      "cyberpunk"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "vaultbreak",
+    "mechanics": [
+      "vault-builder",
+      "shadowcast-fov",
+      "pathfinding-check",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "stealth-puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "cyberpunk",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "stealth-puzzle",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Vaultbreak"
   },
   "vector-tank": {
     "cabinetIcon": "/try/store/cabinet-icons/vector-tank.svg",
@@ -11605,9 +12729,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/vector-tank.png",
     "tags": [
       "action",
       "arcade",
@@ -11640,9 +12764,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/velvet-twenty-one.png",
     "tags": [
       "card",
       "cli",
@@ -11674,9 +12798,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/volt-vault.png",
     "tags": [
       "cli",
       "game",
@@ -11710,9 +12834,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/wallpaper-rolls.png",
     "tags": [
       "calculator",
       "cli",
@@ -11743,9 +12867,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/whiteboard.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -11775,9 +12899,9 @@
     ],
     "playStyle": "sandbox",
     "players": "1",
+    "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/wildfire-spread.png",
     "tags": [
       "cli",
       "sandbox",
@@ -11807,9 +12931,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/window-tax.png",
     "tags": [
       "cli",
       "game",
@@ -11842,9 +12966,9 @@
     ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/wireguard-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -11875,9 +12999,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/wireworld-lab.png",
     "tags": [
       "cli",
       "game",
@@ -11909,9 +13033,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/word-search.png",
     "tags": [
       "cli",
       "game",
@@ -11944,9 +13068,9 @@
     ],
     "playStyle": "solo",
     "players": "1",
+    "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/yacht.png",
     "tags": [
       "cli",
       "dice",
@@ -11964,19 +13088,28 @@
     "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg",
     "category": "utility",
     "era": "utility",
-    "genres": [],
+    "genres": [
+      "calculator",
+      "everyday-tool"
+    ],
     "graphIntegrated": false,
     "hasProgression": false,
     "hasReplayOverlay": false,
     "id": "yarn-yardage-scaler",
-    "mechanics": [],
+    "mechanics": [
+      "exact-math",
+      "presets",
+      "export"
+    ],
     "playStyle": "tool",
     "players": "1",
+    "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/yarn-yardage-scaler.png",
     "tags": [
+      "calculator",
       "cli",
+      "everyday-tool",
       "semantic-ui",
       "tool",
       "utility",

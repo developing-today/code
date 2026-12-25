@@ -10,16 +10,18 @@ Matching is leftmost-first, like JavaScript and Perl, and runs on UTF-8 bytes, s
 
 In globs, `*` matches any characters except `/`, `?` matches one character except `/`, `**` matches across folders and `**/` matches zero or more whole folders. `[abc]`, `[a-z]` and `[!a-z]` match one listed or unlisted character, `{js,ts}` matches either word, and `\` makes the next character literal. A glob must match the whole path. A leading dot needs no special pattern. It makes no network requests.
 
-## Platforms and verification
+## Workbench, Test Suite & Workspace Commands
 
-`app.toml` declares `route = "/regex-glob-test"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/regex-glob-test-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+In addition to one-shot `match`, `glob`, and `explain`, `core/App.roc` implements a stateful workbench, regression suite, and workspace presets:
 
-From this app's directory inside the pinned `pkgs/id` Nix development shell:
+- **Workbench & replacement**: `set-pattern`, `set-glob`, `set-text`, `add-line`, `clear-text`, `run`, and `replace <tpl>`
+- **Regression suite**: `expect-match`, `expect-no-match`, `clear-suite`, and `run-suite` (up to `24` suite cases)
+- **Workspace presets & history**: `save`, `load`, `presets`, `unsave` (up to `16` saved presets), `history` (latest `16` workspace commands), `pin`, and `unpin`
 
-```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
-```
+Single-line commands are capped at `4096` UTF-8 bytes (`max_command_bytes = 4096`), and regex/glob patterns are capped at `160` UTF-8 bytes (`max_pattern_bytes = 160`).
+
+## Manifest & Adapters
+
+`app.toml` declares app ID `regex-glob-test` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+
+Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.

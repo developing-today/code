@@ -8,9 +8,9 @@ The control plane is the crate `id-currency-registry` (`crates/id-currency-regis
 
 Ledger numbers are allocated monotonically and are never recycled. Ledger 0 is never allocated. The ratified split of the number space is: `0x00000001` to `0x000FFFFF` for tenancy and system ledgers, and `0x00100000` upward for currencies (`CURRENCY_RANGE_START`). The allocator is the `Allocator` type, with `allocate` and `reserve_specific`, and its error type `AllocError`. The registry proper is `Registry`, over `CurrencyRecord`, `CurrencyStatus`, `SupplyPolicy`, `RegisterCurrency` and `RegisterAccount`, with `RegistryError`.
 
-Persistence is a Postgres schema with two migrations: `MIGRATION_0001_UP` / `MIGRATION_0001_DOWN` for the four core registry tables (`ledger_allocation`, `currency`, `currency_issuer`, and `account`), and `MIGRATION_0002_UP` / `MIGRATION_0002_DOWN` for the `grant` table and its live-key-hash and pending-window sweep indexes. The crate also ships a `Store` trait with an `InMemoryStore`: the in-memory store enforces the same constraints as the Postgres migration, so acceptance behaviour is testable without a database.
+Persistence is a Postgres schema carried in the crate as two migration pairs: `MIGRATION_0001_UP`/`MIGRATION_0001_DOWN` for the four registry tables (`ledger_allocation`, `currency`, `currency_issuer` and `account`), and `MIGRATION_0002_UP`/`MIGRATION_0002_DOWN` for the `grant` table (refundable grants, with its live-key-hash uniqueness index and pending-window sweep index). The crate ships a `Store` trait with an `InMemoryStore` that enforces the same constraints without a database, plus `PostgresStore` behind the crate's optional `postgres` feature (exposed on the root `id` crate as `currency-registry-postgres`, #10070).
 
-The crate has five always-on public modules (`allocator`, `factory`, `grants`, `registry`, and `store`) plus a sixth feature-gated module, `postgres` (`PostgresStore`), enabled by `id-currency-registry/postgres` (forwarded at the root `id` crate via the opt-in `currency-registry-postgres` feature so ordinary builds keep Postgres out of their dependency graph). It depends on nothing else in the workspace, and nothing at the facade's public surface re-exports it: its only production consumer is the facade's own currency gateway proof of concept, which names it by its crate path (`id_currency_registry::…`). A library consumer who wants the registry names the crate directly.
+The crate has five unconditional public modules (`allocator`, `factory`, `grants`, `registry` and `store`) plus a sixth module, `postgres` (re-exporting `PostgresStore`), gated behind `#[cfg(feature = "postgres")]` (off by default). It depends on nothing else in the workspace, and nothing at the facade's public surface re-exports it: the root crate's `src/currency/` modules (`gateway_poc.rs`, `gateway_service.rs`, `anchored_client.rs`, `conversion.rs` and `reconcile.rs`) name it by its crate path (`id_currency_registry::…`). A library consumer who wants the registry names the crate directly.
 
 ## The account factory
 
@@ -20,25 +20,31 @@ The factory (F2) creates the accounts a currency needs on a ledger cluster. Its 
 
 Three currency artefacts exist beyond the registry crate, and all three are proofs of concept. None of them is a running currency service.
 
-- The facade's currency modules: the root crate owns `currency` and `currency_poc` modules. Beyond the original gateway proof of concept (`src/currency/gateway_poc.rs`, #2321), `src/currency/` now includes `gateway`, `gateway_service` (with `anchored` and `convert`), `anchored_client`, `anchored_root`, `client`, `conversion`, `fold`, `graph`, `offer`, `reconcile` (the supply audit below), `snapshot`, and `swap`. The facade feature `currency-poc-tb` adds the official TigerBeetle Rust client for the #2289 live-cluster proof of concept; the feature has no CLI surface.
+- The facade's currency modules: the root crate owns `currency` and `currency_poc` modules. The gateway proof of concept (`src/currency/gateway_poc.rs`, #2321) composes the registry with a ledger backend. The facade feature `currency-poc-tb` adds the official TigerBeetle Rust client for the #2289 live-cluster proof of concept, and `currency-registry-postgres` forwards to `id-currency-registry/postgres` for `PostgresStore` (#10070); neither feature has a CLI surface.
 - The PoC harness reads one environment variable: `TIGERBEETLE_POC_BINARY` (in `src/currency_poc/harness.rs`). Unset, there is no external TigerBeetle binary. It is a harness setting, not a service configuration.
 - The hosted worker carries a second gateway proof of concept (`src/currency/{gateway,ledger,relay,crypto}.ts`, #2298), described in [The hosted edition](hosted.md): an in-process ledger stub modelled on TigerBeetle, gateway-signed balance snapshots, and a UserDO relay reconciling by request-ID lookup. Its own text states it is not the permanent currency service.
 
-One format from this family is named in the shipped tree: the currency receipt domain, `id.currency.receipt.v1`. Beyond that, the surveys do not enumerate a shipped transfer, issuance or conversion command surface, and this chapter claims none. The design records for the rest — ID currencies v1 (#2043) and its token extension rulings, the conversion engine with linked transfer pairs and RateAuthorisation as a signed graph object (#2063, #2290), refundable grants via pending transfers, graph-native currency contracts, and the TigerBeetle topology investigations — are carried by [Design: currency, tokens and metering](../design/currency-metering.md) (26 records in the survey's mapping).
+One format from this family is named in the shipped tree: the currency receipt domain, `id.currency.receipt.v1`. Beyond that, the surveys do not enumerate a shipped transfer, issuance or conversion command surface, and this chapter claims none. The design records for the rest — ID currencies v1 (#2043) and its token extension rulings, the conversion engine with linked transfer pairs and RateAuthorisation as a signed graph object (#2063, #2290), refundable grants via pending transfers, graph-native currency contracts, and the TigerBeetle topology investigations — are carried by the design chapter currency, tokens and metering (26 records in the survey's mapping).
 
 A toy example, with invented data only: a registry operator registers a currency with symbol `EXM` (an invented example symbol) and is allocated the next free ledger number at or above `0x00100000`; the number, once allocated, is never handed to a second currency, even if the first is retired. The example is an illustration of the allocation rule, not a record of a real currency.
 
 ## Metering: the server budgets
 
-Metering that does ship, and that every operator meets, is the `id serve` budget family in the server configuration TOML (`[budgets]`, in `crates/id-cli/src/server_config/`). Budgets bound inbound traffic per application, per peer and per IP. The surveyed defaults are:
+Metering that does ship, and that every operator meets, is the `id serve` budget family in the server configuration TOML (`[budgets]`, in `crates/id-cli/src/server_config/`). Budgets bound inbound and outbound traffic per application, per peer, per world, and per IP. The defaults from `BudgetPolicy::default` in `crates/id-core/src/abuse.rs` (all nine scalar keys documented in `crates/id-cli/src/server_config/mod.rs`, resolving former disagreement WEB-14) are:
 
-| Key                          | Default                                |
-| ---------------------------- | -------------------------------------- |
-| `app_inbound_bytes_per_hour` | 20 GiB per hour (21,474,836,480 bytes) |
-| `per_peer_bytes_per_hour`    | 100 MiB per hour (104,857,600 bytes)   |
-| `per_ip_bytes_per_hour`      | 250 MiB per hour (262,144,000 bytes)   |
+| Key                                | Default                                |
+| ---------------------------------- | -------------------------------------- |
+| `app_inbound_bytes_per_second`     | 32 MiB per second (33,554,432 bytes)   |
+| `app_inbound_bytes_per_hour`       | 20 GiB per hour (21,474,836,480 bytes) |
+| `app_outbound_bytes_per_second`    | 64 MiB per second (67,108,864 bytes)   |
+| `app_outbound_bytes_per_hour`      | 40 GiB per hour (42,949,672,960 bytes) |
+| `per_peer_bytes_per_hour`          | 100 MiB per hour (104,857,600 bytes)   |
+| `per_peer_burst_bytes_per_minute`  | 8 MiB per minute (8,388,608 bytes)     |
+| `per_world_bytes_per_hour`         | 100 MiB per hour (104,857,600 bytes)   |
+| `per_world_burst_bytes_per_minute` | 8 MiB per minute (8,388,608 bytes)     |
+| `per_ip_bytes_per_hour`            | 250 MiB per hour (262,144,000 bytes)   |
 
-Two further keys are implemented in the parser (`parse.rs`) but missing from the module's own doc table — survey disagreement WEB-14: `app_inbound_bytes_per_second`, default 33,554,432 (32 MiB, 1-second window), and `per_peer_burst_bytes_per_minute`, default 8,388,608 (8 MiB, 60-second window), both from `BudgetPolicy::default` in `crates/id-core/src/abuse.rs` (verified in the source for this book; the reference chapter on configuration is their home). A per-counterparty override table, `[[budgets.counterparty]]` with `peer`, `bytes_per_window`, `window_seconds` and optional `messages_per_window`, replaces — it does not stack on — the per-peer limits for that peer.
+The reference chapter on configuration is their full home. A per-counterparty override table, `[[budgets.counterparty]]` with `peer`, `bytes_per_window`, `window_seconds` and optional `messages_per_window`, replaces — it does not stack on — the per-peer limits for that peer.
 
 World execution is metered separately, at the guest boundary: the sandbox runs guests under fuel budgets, worlds carry per-account charge configuration (`id-worlds` `account_charge`, with `WorldChargeConfig`, `WorldAccountRegistry` and `ChargeMode`), and guest burn budgets are their own module (`guest_burn`). The two-level metering design — a burst bucket plus a hard per-tick ceiling, per function — is a design record (2026-11-10), not a shipped mechanism this chapter can point to in the budget table.
 

@@ -107,8 +107,12 @@ function makeQueueMsg(envelope) {
 // --- SEC-01 & SEC-10 ---
 test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-store and personalized HTML, precaches community CSS, and account signOut clears shell cache", async () => {
   const swSrc = readFileSync(resolve(PKG_DIR, "store/sw.js"), "utf8");
-  assert.match(swSrc, /const SHELL_CACHE = "id-launchpad-shell-v4"/);
-  assert.match(swSrc, /const ASSET_CACHE = "id-launchpad-assets-v3"/);
+  // Exercise the active cache on every release. Reject rollbacks to older
+  // generations without pinning new releases to today's cache names.
+  const shell = swSrc.match(/^const SHELL_CACHE = "(id-launchpad-shell-v([1-9]\d*))";$/m);
+  const assets = swSrc.match(/^const ASSET_CACHE = "(id-launchpad-assets-v([1-9]\d*))";$/m);
+  assert.ok(shell && Number(shell[2]) >= 5, "expected a current Launchpad shell");
+  assert.ok(assets && Number(assets[2]) >= 3, "expected a current Launchpad asset cache");
   for (const css of ["/try/community/audio.css", "/try/community/panel.css", "/try/community/follow.css"]) {
     assert.ok(swSrc.includes(`"${css}"`), `missing precache entry ${css}`);
   }
@@ -118,7 +122,7 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   const precacheMap = new Map([
     ["https://launchpad.test/try/store/", new Response("unpersonalized-shell", { status: 200 })],
   ]);
-  const stores = new Map([["id-launchpad-shell-v4", precacheMap]]);
+  const stores = new Map([[shell[1], precacheMap]]);
   const cachesMock = {
     async open(name) {
       if (!stores.has(name)) stores.set(name, new Map());
@@ -301,8 +305,10 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   const prevCaches = globalThis.caches;
   const prevLoc = globalThis.location;
   const prevLS = globalThis.localStorage;
-  const acctCaches = new Set(["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-launchpad-shell-v4", "id-super-shell-22", "other-cache"]);
-  const acctCaches500 = new Set(["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-launchpad-shell-v4", "id-super-shell-22", "other-cache"]);
+  const preserved = [assets[1], "id-player-midway-v1", "id-super-shell-22", "other-cache"].sort();
+  const initialCaches = ["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-launchpad-shell-v4", shell[1], ...preserved];
+  const acctCaches = new Set(initialCaches);
+  const acctCaches500 = new Set(initialCaches);
   let reloaded = 0;
   try {
     globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -328,8 +334,8 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     globalThis.localStorage = prevLS;
   }
   assert.equal(reloaded, 1);
-  assert.deepEqual([...acctCaches].sort(), ["id-super-shell-22", "other-cache"]);
-  assert.deepEqual([...acctCaches500].sort(), ["id-super-shell-22", "other-cache"]);
+  assert.deepEqual([...acctCaches].sort(), preserved);
+  assert.deepEqual([...acctCaches500].sort(), preserved);
 });
 
 // --- SEC-02 ---
@@ -1381,7 +1387,9 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
   const initial = [{ kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-first", text: "first" } }];
   const concurrent = { kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-concurrent", text: "second" } };
   const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(initial)]]);
-  await vm.runInNewContext(flushBlock, {
+  let reloads = 0;
+  const fixture = {
+    index: { reload() { reloads++; } },
     viewer: OWNER_32,
     room: "chat",
     posted: false,
@@ -1396,9 +1404,25 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
       }
     },
     Set, Array, JSON,
-  });
+  };
+  await vm.runInNewContext(flushBlock, fixture);
   const remaining = JSON.parse(map.get("id.launchpad.outbox.v1") || "[]");
   assert.deepEqual(remaining.map((x) => x.payload.nonce), ["n-concurrent"]);
+  assert.equal(reloads, 1, "the accepted post must refresh the room index once");
+
+  // A session switch during the retry must leave the draft with its owner.
+  let retries = 0;
+  await vm.runInNewContext(flushBlock, {
+    ...fixture,
+    posted: false,
+    request: async () => {
+      retries++;
+      throw Object.assign(new Error("account changed"), { status: 409, accountChanged: true });
+    },
+  });
+  assert.equal(retries, 1);
+  assert.equal(reloads, 1, "no index refresh on account mismatch");
+  assert.deepEqual(JSON.parse(map.get("id.launchpad.outbox.v1")), remaining);
 });
 
 test("Wave 1 #28294/#28327 oracle: save-objects 416 sends accept-ranges: bytes, M20 stale If-Range returns 200, and store Bearer requires single ASCII space", async (t) => {
@@ -1648,16 +1672,20 @@ test("Wave 1 #28294/#28327 oracle: world.mjs oncommand sanitization, surrogate-s
   // 96 corrupt sockets at LIMIT cap are swept on fetch() so callers are not locked out with 503.
   const { db, sql, transactionSync } = makeSqliteStorage();
   t.after(() => db.close());
-  const corrupt96 = Array.from({ length: 96 }, () => ({
+  const corrupt96 = Array.from({ length: 96 }, (_, i) => ({
     readyState: 1,
     code: null,
-    deserializeAttachment() { throw new Error("corrupt"); },
+    deserializeAttachment() {
+      if (i % 6 === 0) throw new Error("corrupt");
+      return [null, null, {}, "bad", {at: NaN}, {at: "0"}][i % 6];
+    },
     serializeAttachment() {},
     close(code) { this.code = code; this.readyState = 3; },
   }));
+  let peers = corrupt96;
   const world = new SuperWorld({
     storage: { sql, transactionSync, getAlarm: async () => null, setAlarm: async () => {} },
-    getWebSockets: () => corrupt96,
+    getWebSockets: () => peers,
     acceptWebSocket() {},
   });
   const prevPair = globalThis.WebSocketPair;
@@ -1680,8 +1708,111 @@ test("Wave 1 #28294/#28327 oracle: world.mjs oncommand sanitization, surrogate-s
     }));
     assert.equal(res.status, 101, "96 corrupt sockets must be reclaimed instead of returning 503 Full");
     assert.ok(corrupt96.every((s) => s.code === 1011));
+    const visit = () => world.fetch(new Request("https://launch.test/api/super/world", {
+      headers: { Upgrade: "websocket", "X-Super-Place": OWNER_32, "X-Super-Actor": VISITOR_32 },
+    }));
+    peers = Array.from({length: 8}, () => makeSocket(VISITOR_32, OWNER_32));
+    assert.equal((await visit()).status, 503);
+    peers[0].serializeAttachment({});
+    assert.equal((await visit()).status, 101);
+    assert.equal(peers.shift().code, 1011);
+    peers[0].serializeAttachment(null);
+    await world.alarm();
+    assert.equal(peers.shift().code, 1011);
+    assert.ok(peers.every(s => s.readyState === 1));
   } finally {
     globalThis.WebSocketPair = prevPair;
     globalThis.Response = prevRes;
+  }
+});
+
+test("parkEdits single-slot hardening (#28327): preserves lastConfirmed across fallbacks, notifies watchers, and parks earlier optimistic edits on failed send", () => {
+  const prevWS = globalThis.WebSocket;
+  const prevWin = globalThis.window;
+  const prevLoc = globalThis.location;
+  const prevNav = globalThis.navigator;
+  let wsInstance = null;
+  class FakeWS {
+    constructor() {
+      this.readyState = 1;
+      this.bufferedAmount = 0;
+      this.sent = [];
+      wsInstance = this;
+    }
+    send(payload) { this.sent.push(JSON.parse(payload)); }
+    close() { this.readyState = 3; }
+  }
+  globalThis.WebSocket = FakeWS;
+  globalThis.location = { href: "https://launch.test/try/super/", origin: "https://launch.test", protocol: "https:", host: "launch.test", search: "" };
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, location: globalThis.location };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+
+  let conn = null;
+  try {
+    const saved = new Map();
+    const arcadeUpdates = [];
+    conn = connect({
+      player: { ...spawn, name: "Parker" },
+      owner: () => "guest",
+      local: (k, d) => (k === "visitor.v1" ? "9".repeat(36) : saved.get(k) ?? d),
+      save: (k, v) => saved.set(k, v),
+      say() {},
+      message() {},
+      onClose() {},
+    });
+    conn.watch("arcade", (v) => arcadeUpdates.push(v));
+    wsInstance.onmessage({
+      data: JSON.stringify({
+        type: "welcome",
+        player: { id: "self", x: spawn.x, y: spawn.y, name: "Parker" },
+        n: 0,
+        state: { arcade: { rev: 1, value: false }, den: { rev: 2, value: true } },
+        people: [],
+        at: Date.now(),
+      }),
+    });
+
+    // Send optimistic edit on arcade, then trigger bufferedAmount overflow on den.
+    assert.equal(conn.write("arcade", true), true);
+    assert.equal(conn.read("arcade", false), true);
+    assert.equal(conn.confirmed("arcade", true), false, "optimistic edit must preserve true lastConfirmed=false regardless of fallback");
+
+    const updatesBeforeFail = arcadeUpdates.length;
+    wsInstance.bufferedAmount = 70000;
+    assert.equal(conn.write("den", false), false, "overflowed send must fail closed");
+    // Earlier in-flight optimistic edit on arcade must be parked immediately (even before onclose fires).
+    assert.equal(conn.read("arcade", false), true, "earlier optimistic edit must not be dropped");
+    assert.equal(conn.syncState("arcade"), "offline-authored*", "earlier optimistic edit must be parked as offline-authored*");
+    assert.ok(arcadeUpdates.length > updatesBeforeFail, "parkEdits must notify watchers for parked keys");
+    assert.equal(conn.confirmed("arcade", true), false, "single-slot parkEdits must still return lastConfirmed=false regardless of caller fallback");
+    assert.equal(conn.confirmed("arcade", false), false);
+    // The failed send on den must not overwrite den's confirmed value.
+    assert.equal(conn.read("den", false), true);
+    assert.equal(conn.confirmed("den", false), true);
+  } finally {
+    conn?.stop();
+    globalThis.WebSocket = prevWS;
+    globalThis.window = prevWin;
+    globalThis.location = prevLoc;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+  }
+});
+
+
+test("#28327 oracle: delayed private pet names reach only the original live session", async (t) => {
+  const { db, sql, transactionSync } = makeSqliteStorage();
+  t.after(() => db.close());
+  const world = new SuperWorld({storage: {sql, transactionSync}, getWebSockets: () => []}, {SUPER_WORLD: {}});
+  for (const change of [null, {denied:true}, {user:VISITOR_32}, {player:{id:VISITOR_32}}, {opened:1}, {at:null}]) {
+    const ws = makeSocket(OWNER_32);
+    ws.serializeAttachment({...ws.deserializeAttachment(), player:{id:OWNER_32}});
+    world._callFriends = async () => {
+      ws.serializeAttachment({...ws.deserializeAttachment(), ...change});
+      return {pet:"private"};
+    };
+    await world.webSocketMessage(ws, JSON.stringify({type:"friends", op:"list_petnames", request:1}));
+    assert.equal(ws.packets.length, change ? 0 : 1);
+    if (!change) assert.equal(ws.packets[0].pet, "private");
+    if (change?.opened) assert.equal(ws.code, 4003);
   }
 });

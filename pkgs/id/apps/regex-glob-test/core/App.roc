@@ -113,9 +113,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     lines: [],
@@ -169,9 +166,6 @@ run_raw = |model, raw, depth| match Commands.read(raw, max_command_bytes) {
 example : Model -> Model
 example = |model| apply_plain(model, ["match", "^(\\w+)@(\\w+)\\.com$", "sam@mail.com"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 done_plain : Model, List(Str), List(Str), Str -> Model
 done_plain = |model, words, result, message| {
     cmd = Str.join_with(words, " ")
@@ -180,47 +174,47 @@ done_plain = |model, words, result, message| {
 }
 
 apply_plain : Model, List(Str) -> Model
-apply_plain = |model, words| match arg(words, 0) {
+apply_plain = |model, words| match Commands.arg(words, 0) {
     "match" => regex_match(model, words)
     "glob" => glob(model, words)
     "explain" => explain_command(model, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 apply_cmd : Model, Str, List(Str), U64 -> Model
-apply_cmd = |model, line, words, depth| match arg(words, 0) {
+apply_cmd = |model, line, words, depth| match Commands.arg(words, 0) {
     "match" | "glob" | "explain" => apply_plain(model, words)
     "set-pattern" => set_pattern(model, words)
     "set-glob" => set_glob(model, words)
     "set-text" => set_text(model, line)
     "add-line" => add_line(model, line)
-    "clear-text" => if List.len(words) == 1 { bump_ws({ ..model, wb_text: "", lines: ["Subject text cleared."], ok: Bool.True, message: "Cleared workbench subject text." }, "clear-text") } else { fail(model, "Enter clear-text on its own.") }
+    "clear-text" => if List.len(words) == 1 { bump_ws({ ..model, wb_text: "", lines: ["Subject text cleared."], ok: Bool.True, message: "Cleared workbench subject text." }, "clear-text") } else { Commands.fail(model, "Enter clear-text on its own.") }
     "run" => run_workbench(model, words)
     "replace" => run_replace(model, line, words)
     "expect-match" => add_suite_case(model, line, Bool.True)
     "expect-no-match" => add_suite_case(model, line, Bool.False)
-    "clear-suite" => if List.len(words) == 1 { bump_ws({ ..model, suite: [], lines: ["Test suite cleared."], ok: Bool.True, message: "Cleared regression test suite." }, "clear-suite") } else { fail(model, "Enter clear-suite on its own.") }
+    "clear-suite" => if List.len(words) == 1 { bump_ws({ ..model, suite: [], lines: ["Test suite cleared."], ok: Bool.True, message: "Cleared regression test suite." }, "clear-suite") } else { Commands.fail(model, "Enter clear-suite on its own.") }
     "run-suite" => run_suite(model, words)
     "save" => save_preset(model, words)
     "load" => load_preset(model, words, depth)
     "presets" => list_presets(model, words)
     "unsave" => unsave_preset(model, words)
     "history" => show_history(model, words)
-    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { fail(model, "Enter pin on its own.") }
-    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { fail(model, "Enter unpin on its own.") }
-    _ => fail(model, help)
+    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
+    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
+    _ => Commands.fail(model, help)
 }
 
 regex_match : Model, List(Str) -> Model
 regex_match = |model, words| {
-    pattern = arg(words, 1)
+    pattern = Commands.arg(words, 1)
     if List.len(words) < 2 {
-        fail(model, "Enter a pattern and the text to search, like match a+ banana")
+        Commands.fail(model, "Enter a pattern and the text to search, like match a+ banana")
     } else if Str.count_utf8_bytes(pattern) > max_pattern_bytes {
-        fail(model, "Pattern must be at most 160 UTF-8 bytes.")
+        Commands.fail(model, "Pattern must be at most 160 UTF-8 bytes.")
     } else {
         match parse(pattern) {
-            Err(problem) => fail(model, problem_message("Pattern", problem))
+            Err(problem) => Commands.fail(model, problem_message("Pattern", problem))
             Ok(parsed) => done_plain(model, words, match_lines(parsed, pattern, Str.join_with(List.drop_first(words, 2), " ")), "Offsets count bytes from 0, and the end offset is not included.")
         }
     }
@@ -228,18 +222,18 @@ regex_match = |model, words| {
 
 glob : Model, List(Str) -> Model
 glob = |model, words| {
-    pattern = arg(words, 1)
+    pattern = Commands.arg(words, 1)
     paths = List.drop_first(words, 2)
     count = List.len(paths)
     if count == 0 {
-        fail(model, "Enter a glob and at least one path, like glob *.roc main.roc main.rs")
+        Commands.fail(model, "Enter a glob and at least one path, like glob *.roc main.roc main.rs")
     } else if count > 10 {
-        fail(model, "Test at most 10 paths at once.")
+        Commands.fail(model, "Test at most 10 paths at once.")
     } else if Str.count_utf8_bytes(pattern) > max_pattern_bytes {
-        fail(model, "Glob pattern must be at most 160 UTF-8 bytes.")
+        Commands.fail(model, "Glob pattern must be at most 160 UTF-8 bytes.")
     } else {
         match glob_node(pattern) {
-            Err(problem) => fail(model, problem_message("Glob", problem))
+            Err(problem) => Commands.fail(model, problem_message("Glob", problem))
             Ok(node) => {
                 prog = assemble(node)
                 hits = List.count_if(paths, |path| globbed(prog, path))
@@ -253,14 +247,14 @@ glob = |model, words| {
 
 explain_command : Model, List(Str) -> Model
 explain_command = |model, words| {
-    pattern = arg(words, 1)
+    pattern = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Enter explain and one pattern, like explain ^(\\w+)@(\\w+)\\.com$")
+        Commands.fail(model, "Enter explain and one pattern, like explain ^(\\w+)@(\\w+)\\.com$")
     } else if Str.count_utf8_bytes(pattern) > max_pattern_bytes {
-        fail(model, "Pattern must be at most 160 UTF-8 bytes.")
+        Commands.fail(model, "Pattern must be at most 160 UTF-8 bytes.")
     } else {
         match parse(pattern) {
-            Err(problem) => fail(model, problem_message("Pattern", problem))
+            Err(problem) => Commands.fail(model, problem_message("Pattern", problem))
             Ok(parsed) => done_plain(model, words, List.concat(["${pattern} means:"], capped(explain(parsed.node, 0))), "A pattern can match anywhere in the text unless ^ or $ anchors it.")
         }
     }
@@ -310,14 +304,14 @@ is_valid_name = |name| {
 
 set_pattern : Model, List(Str) -> Model
 set_pattern = |model, words| {
-    pat = arg(words, 1)
+    pat = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use set-pattern <regex>.")
+        Commands.fail(model, "Use set-pattern <regex>.")
     } else if Str.count_utf8_bytes(pat) > max_pattern_bytes {
-        fail(model, "Pattern must be at most 160 UTF-8 bytes.")
+        Commands.fail(model, "Pattern must be at most 160 UTF-8 bytes.")
     } else {
         match parse(pat) {
-            Err(problem) => fail(model, problem_message("Pattern", problem))
+            Err(problem) => Commands.fail(model, problem_message("Pattern", problem))
             Ok(_) => bump_ws({ ..model, wb_kind: RegexPat, wb_pattern: pat, lines: ["Pattern: ${pat}"], ok: Bool.True, message: "Workbench regex pattern set." }, "set-pattern ${pat}")
         }
     }
@@ -325,14 +319,14 @@ set_pattern = |model, words| {
 
 set_glob : Model, List(Str) -> Model
 set_glob = |model, words| {
-    pat = arg(words, 1)
+    pat = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use set-glob <glob>.")
+        Commands.fail(model, "Use set-glob <glob>.")
     } else if Str.count_utf8_bytes(pat) > max_pattern_bytes {
-        fail(model, "Glob pattern must be at most 160 UTF-8 bytes.")
+        Commands.fail(model, "Glob pattern must be at most 160 UTF-8 bytes.")
     } else {
         match glob_node(pat) {
-            Err(problem) => fail(model, problem_message("Glob", problem))
+            Err(problem) => Commands.fail(model, problem_message("Glob", problem))
             Ok(_) => bump_ws({ ..model, wb_kind: GlobPat, wb_pattern: pat, lines: ["Glob: ${pat}"], ok: Bool.True, message: "Workbench glob pattern set." }, "set-glob ${pat}")
         }
     }
@@ -350,7 +344,7 @@ add_line = |model, line| {
     next_text = if model.wb_text == "" { part } else { "${model.wb_text}\n${part}" }
     line_count = List.len(Str.split_on(next_text, "\n"))
     if line_count > 32 or Str.count_utf8_bytes(next_text) > max_command_bytes {
-        fail(model, "Subject buffer holds at most 32 lines and 4096 bytes.")
+        Commands.fail(model, "Subject buffer holds at most 32 lines and 4096 bytes.")
     } else {
         bump_ws({ ..model, wb_text: next_text, lines: ["Subject now has ${line_count.to_str()} line(s) (${Str.count_utf8_bytes(next_text).to_str()} bytes)."], ok: Bool.True, message: "Appended line to subject buffer." }, line)
     }
@@ -359,16 +353,16 @@ add_line = |model, line| {
 run_workbench : Model, List(Str) -> Model
 run_workbench = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter run on its own.")
+        Commands.fail(model, "Enter run on its own.")
     } else {
         match model.wb_kind {
-            NoPat => fail(model, "Set a pattern first with set-pattern <regex> or set-glob <glob>.")
+            NoPat => Commands.fail(model, "Set a pattern first with set-pattern <regex> or set-glob <glob>.")
             RegexPat => match parse(model.wb_pattern) {
-                Err(problem) => fail(model, problem_message("Pattern", problem))
+                Err(problem) => Commands.fail(model, problem_message("Pattern", problem))
                 Ok(parsed) => bump_ws({ ..model, lines: match_lines(parsed, model.wb_pattern, model.wb_text), ok: Bool.True, message: "Ran regex workbench against subject." }, "run")
             }
             GlobPat => match glob_node(model.wb_pattern) {
-                Err(problem) => fail(model, problem_message("Glob", problem))
+                Err(problem) => Commands.fail(model, problem_message("Glob", problem))
                 Ok(node) => {
                     prog = assemble(node)
                     paths = if model.wb_text == "" { [""] } else { Str.split_on(model.wb_text, "\n") }
@@ -440,13 +434,13 @@ replace_loop = |prog, src, slots, tpl, cursor, count, acc| {
 run_replace : Model, Str, List(Str) -> Model
 run_replace = |model, line, words| {
     if List.len(words) < 2 {
-        fail(model, "Use replace <template> (supports $0, $1..$9, $$) after set-pattern and set-text.")
+        Commands.fail(model, "Use replace <template> (supports $0, $1..$9, $$) after set-pattern and set-text.")
     } else if model.wb_kind != RegexPat or model.wb_pattern == "" {
-        fail(model, "Set a regex pattern first with set-pattern <regex> before replace.")
+        Commands.fail(model, "Set a regex pattern first with set-pattern <regex> before replace.")
     } else {
         tpl = after_one_word(line)
         match parse(model.wb_pattern) {
-            Err(problem) => fail(model, problem_message("Pattern", problem))
+            Err(problem) => Commands.fail(model, problem_message("Pattern", problem))
             Ok(parsed) => {
                 res = replace_loop(assemble(parsed.node), Str.to_utf8(model.wb_text), 2 * (parsed.groups + 1), Str.to_utf8(tpl), 0, 0, [])
                 replaced = Str.from_utf8_lossy(res.out)
@@ -460,7 +454,7 @@ add_suite_case : Model, Str, Bool -> Model
 add_suite_case = |model, line, want| {
     text = after_one_word(line)
     if List.len(model.suite) >= max_suite {
-        fail(model, "Test suite holds at most 24 cases. Use clear-suite first.")
+        Commands.fail(model, "Test suite holds at most 24 cases. Use clear-suite first.")
     } else {
         next_suite = List.append(model.suite, { text, want })
         kind = if want { "expect-match" } else { "expect-no-match" }
@@ -471,14 +465,14 @@ add_suite_case = |model, line, want| {
 run_suite : Model, List(Str) -> Model
 run_suite = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter run-suite on its own.")
+        Commands.fail(model, "Enter run-suite on its own.")
     } else if List.is_empty(model.suite) {
-        fail(model, "Add test cases first with expect-match or expect-no-match.")
+        Commands.fail(model, "Add test cases first with expect-match or expect-no-match.")
     } else {
         match model.wb_kind {
-            NoPat => fail(model, "Set a pattern first with set-pattern <regex> or set-glob <glob>.")
+            NoPat => Commands.fail(model, "Set a pattern first with set-pattern <regex> or set-glob <glob>.")
             RegexPat => match parse(model.wb_pattern) {
-                Err(problem) => fail(model, problem_message("Pattern", problem))
+                Err(problem) => Commands.fail(model, problem_message("Pattern", problem))
                 Ok(parsed) => {
                     prog = assemble(parsed.node)
                     slots = 2 * (parsed.groups + 1)
@@ -497,7 +491,7 @@ run_suite = |model, words| {
                 }
             }
             GlobPat => match glob_node(model.wb_pattern) {
-                Err(problem) => fail(model, problem_message("Glob", problem))
+                Err(problem) => Commands.fail(model, problem_message("Glob", problem))
                 Ok(node) => {
                     prog = assemble(node)
                     results = List.map(model.suite, |tc| {
@@ -520,7 +514,7 @@ run_suite = |model, words| {
 
 save_preset : Model, List(Str) -> Model
 save_preset = |model, words| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     saved_cmd = if model.wb_pattern != "" {
         match model.wb_kind {
             GlobPat => "set-glob ${model.wb_pattern}"
@@ -530,11 +524,11 @@ save_preset = |model, words| {
         model.command
     }
     if List.len(words) != 2 or !is_valid_name(pname) {
-        fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
+        Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
     } else if saved_cmd == "" {
-        fail(model, "Run a match, glob, explain or set-pattern command before saving a preset.")
+        Commands.fail(model, "Run a match, glob, explain or set-pattern command before saving a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
-        fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
+        Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
     } else {
         presets = if List.any(model.presets, |p| p.name == pname) {
             List.map(model.presets, |p| if p.name == pname { { name: pname, command: saved_cmd } } else { p })
@@ -547,14 +541,14 @@ save_preset = |model, words| {
 
 load_preset : Model, List(Str), U64 -> Model
 load_preset = |model, words, depth| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use load <name> to load a saved preset.")
+        Commands.fail(model, "Use load <name> to load a saved preset.")
     } else if depth > 0 {
-        fail(model, "Nested load is not allowed.")
+        Commands.fail(model, "Nested load is not allowed.")
     } else {
         match List.find_first(model.presets, |p| p.name == pname) {
-            Err(_) => fail(model, "No saved preset named '${pname}'.")
+            Err(_) => Commands.fail(model, "No saved preset named '${pname}'.")
             Ok(found) => {
                 replayed = run_raw(model, found.command, depth + 1)
                 if replayed.ok { { ..replayed, message: "Loaded preset '${pname}': ${replayed.message}" } } else { replayed }
@@ -566,7 +560,7 @@ load_preset = |model, words, depth| {
 list_presets : Model, List(Str) -> Model
 list_presets = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter presets on its own.")
+        Commands.fail(model, "Enter presets on its own.")
     } else if List.is_empty(model.presets) {
         { ..model, lines: ["No saved presets."], ok: Bool.True, message: "No saved presets yet. Use save <name>." }
     } else {
@@ -577,11 +571,11 @@ list_presets = |model, words| {
 
 unsave_preset : Model, List(Str) -> Model
 unsave_preset = |model, words| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Use unsave <name> to remove a preset.")
+        Commands.fail(model, "Use unsave <name> to remove a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) {
-        fail(model, "No saved preset named '${pname}'.")
+        Commands.fail(model, "No saved preset named '${pname}'.")
     } else {
         next_presets = List.keep_if(model.presets, |p| p.name != pname)
         bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}")
@@ -591,7 +585,7 @@ unsave_preset = |model, words| {
 show_history : Model, List(Str) -> Model
 show_history = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter history on its own.")
+        Commands.fail(model, "Enter history on its own.")
     } else {
         hist = effective_history(model)
         if List.is_empty(hist) {
@@ -1422,29 +1416,8 @@ workspace_export_str = |model| {
 }
 
 graph_proposal_str : Model -> Str
-graph_proposal_str = |model| {
-    hint = persistence_hint(model)
-    rev = effective_rev(model)
-    base_ops = [
-        Document("id.workspace/v1:${app_id}:active", snapshot(model)),
-        TextProperty("$0", "schema", "id.workspace/v1"),
-        TextProperty("$0", "app_id", app_id),
-        TextProperty("$0", "persistence_hint", hint),
-        IntProperty("$0", "rev", rev.to_i64_wrap()),
-        BoolProperty("$0", "pinned", model.pinned),
-    ]
-    preset_ops = List.fold(model.presets, [], |acc, p| {
-        label = "id.workspace/v1:${app_id}:preset:${p.name}"
-        List.concat(acc, [
-            Document(label, p.command),
-            Link("$0", "has_preset", label, p.name, Bool.False),
-        ])
-    })
-    match Graph.plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
-        Ok(text) => text
-        Err(_) => "{\"operations\":[]}"
-    }
-}
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {

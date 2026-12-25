@@ -263,6 +263,21 @@ expect Rng.advance_park_miller_steps(18446744073709551615.U64, 0) == Ok(18446744
 expect Rng.advance_park_miller_steps(0, 4096) == Ok(0.U64)
 expect Rng.advance_park_miller_steps(42, 4097) == Err(TooManySteps)
 
+park_miller_draws : U64, List(U64) -> { state : U64, indices : List(U64) }
+park_miller_draws = |seed, counts| List.fold(counts, { state: seed, indices: [] }, |acc, count| {
+    drawn = Rng.park_miller_draw(acc.state, count) ?? { state: 0, index: 999 }
+    { state: drawn.state, indices: List.append(acc.indices, drawn.index) }
+})
+
+expect Rng.park_miller_draw(1, 6) == Ok({ state: 48271, index: 0 })
+# 2078669041 - 1 is past the last whole block of 10^9, so it is rejected.
+expect Rng.park_miller_draw(1914720637, 1000000000) == Ok({ state: 407355683, index: 407355682 })
+expect park_miller_draws(42, [6, 10, 3, 52]) == { state: 961371815, indices: [5, 6, 1, 26] }
+expect Rng.park_miller_draw(42, 0) == Err(EmptyRange)
+expect Rng.park_miller_draw(0, 6) == Err(ZeroState) and Rng.park_miller_draw(2147483647, 6) == Err(ZeroState)
+expect Rng.park_miller_draw(42, 2147483647) == Err(RejectionLimit)
+expect Rng.park_miller_draw(42, 2147483646) == Ok({ state: 2027382, index: 2027381 })
+
 expect Rng.balanced_deal_order(0, []) == Ok({ state: 0, cards: [] })
 expect Rng.balanced_deal_order(1, ["solo"]) == Ok({ state: 1082269761, cards: ["solo"] })
 expect Rng.balanced_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
@@ -278,26 +293,11 @@ expect {
     }
 }
 
+## park_miller_sample matches park_miller_draw and keeps going on a refusal.
 expect {
-    seed = Rng.initialize(42)
-    match (
-        Rng.draw_balanced_range(seed, 10, 20),
-        Rng.draw_balanced_range(seed, 7, 7),
-        Rng.draw_balanced_range(seed, 9, 4),
-        Rng.draw_balanced_range(seed, 0, 18446744073709551615.U64),
-        Rng.pick_balanced(seed, ["north", "east", "south", "west"]),
-        Rng.pick_balanced(seed, []),
-    ) {
-        (
-            Ok(ranged),
-            Ok(singleton),
-            Err(InvertedRange),
-            Err(RangeTooLarge),
-            Ok(picked),
-            Err(EmptyList),
-        ) => ranged.value >= 10 and ranged.value <= 20
-            and singleton.value == 7
-            and (picked.item == "north" or picked.item == "east" or picked.item == "south" or picked.item == "west")
-        _ => Bool.False
-    }
+    drawn = Rng.park_miller_draw(7, 6) ?? { state: 0, index: 99 }
+    one = Rng.park_miller_sample(7, 6)
+    one.rng == drawn.state and one.index == drawn.index
+        and Rng.park_miller_sample(7, 0) == { rng: 7, index: 0 }
+        and Rng.park_miller_sample(0, 6) == { rng: 0, index: 0 }
 }

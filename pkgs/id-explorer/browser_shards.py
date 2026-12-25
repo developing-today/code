@@ -1,4 +1,5 @@
 """Partition the same web apps as build-apps.sh and verify run-local outputs."""
+
 from pathlib import Path
 import shutil
 import subprocess
@@ -6,24 +7,39 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent / "id"
 WEB = ROOT / "examples/roc-web-wasm"
-# Spread large compiles across workers. New apps join the regular rotation.
-HEAVY = ("abyss-ledger", "core-arena", "deck-delver", "echo-spire",
-         "guildhall-frontier", "horde-vanguard", "sand-factory", "street-brawler")
+# Observed compile times on main run 51274992831 (#27967). The first
+# two apps alone cost more than a typical whole shard. Start them in the
+# first matrix wave and distribute regular work across the other six.
+HEAVY = (
+    "abyss-ledger",
+    "guildhall-frontier",
+    "dragon-inn-door",
+    "horde-vanguard",
+    "bastion-turn",
+    "street-brawler",
+    "holdem",
+    "patience",
+)
 
 
 def groups(root):
-    names = sorted(p.parent.parent.name for p in (root / "apps").glob("*/web/build.sh")
-                   if p.is_file() and not p.is_symlink())
+    names = sorted(
+        p.parent.parent.name
+        for p in (root / "apps").glob("*/web/build.sh")
+        if p.is_file() and not p.is_symlink()
+    )
     if not names:
         raise ValueError("empty browser catalog")
-    parts = [[] for _ in HEAVY]
-    ordinary = 0
-    for name in names:
-        if name in HEAVY:
-            parts[HEAVY.index(name)].append(name)
-        else:
-            parts[ordinary % len(parts)].append(name)
-            ordinary += 1
+    parts = [[name] if name in names else [] for name in HEAVY]
+    # If an anchor disappears, fill its slot before rotating other apps.
+    # Otherwise an empty shard would break the fixed artifact matrix.
+    empty = [i for i, group in enumerate(parts) if not group]
+    regular = [i for i, group in enumerate(parts) if i >= 2 or not group]
+    ordinary = [name for name in names if name not in HEAVY]
+    for slot, name in zip(empty, ordinary):
+        parts[slot].append(name)
+    for index, name in enumerate(ordinary[len(empty) :]):
+        parts[regular[index % len(regular)]].append(name)
     return parts
 
 
@@ -31,12 +47,17 @@ def outputs(names):
     return {name + "-web.wasm" for name in names}
 
 
-def collect(parts, source, dest):
-    expected = {source / f"roc-web-{i}" / name
-                for i, group in enumerate(parts) for name in outputs(group)}
+def collect(parts, source, dest, apps):
+    expected = {
+        source / f"roc-web-{i}" / name
+        for i, group in enumerate(parts)
+        for name in outputs(group)
+    }
     actual = set(source.glob("*/*"))
     if actual != expected:
-        raise ValueError(f"missing modules {expected - actual}, extra modules {actual - expected}")
+        raise ValueError(
+            f"missing modules {expected - actual}, extra modules {actual - expected}"
+        )
     for path in sorted(expected):
         if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"invalid module {path}")
@@ -44,13 +65,23 @@ def collect(parts, source, dest):
     dest.mkdir(parents=True, exist_ok=True)
     for path in expected:
         shutil.copyfile(path, dest / path.name)
+        # Match build-apps.sh for consumers that load the app-local build.
+        app = path.name.removesuffix("-web.wasm")
+        shutil.copyfile(path, apps / app / "web" / path.name)
 
 
 def main(args):
     parts = groups(ROOT)
     if args == ["collect"]:
-        collect(parts, ROOT.parent / "id-explorer/roc-inputs", WEB / "web/apps")
-    elif len(args) == 2 and args[0] == "build" and args[1] in map(str, range(len(parts))):
+        collect(
+            parts,
+            ROOT.parent / "id-explorer/roc-inputs",
+            WEB / "web/apps",
+            ROOT / "apps",
+        )
+    elif (
+        len(args) == 2 and args[0] == "build" and args[1] in map(str, range(len(parts)))
+    ):
         names = parts[int(args[1])]
         if not names:
             raise ValueError("empty shard")

@@ -3,6 +3,8 @@ id = "media-viewer"
 name = "Media Viewer"
 version = "0.1.0"
 description = "Pure GIF/video/audio media viewer with WebVTT caption parser and active cue sync, graceful audio-absent caption degradation, and MediaStream 256 MiB / 64 KiB frame ceiling enforcement."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

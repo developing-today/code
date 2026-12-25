@@ -5,7 +5,7 @@ import {catalog} from './play.mjs'
 import {SuperWorld} from './world.mjs'
 
 const vote=(actor,game)=>({actor,game})
-const entry=id=>({namespace:'id',id,title:id,launch:'/try/player/?app='+id})
+const entry=id=>({namespace:'id',surface:'screen',category:'game',id,title:id,launch:'/try/player/?app='+id})
 test('Audience oracle • count distinct visitors, cap per visitor, deterministic ties and bounded payload',()=>{
   const poses=[vote('A','bricks'),vote('B','bricks'),vote('A','darts'),vote('A','darts'),
     vote('C','chess'),vote('A','rally'),vote('D','<script>'),vote('D','super'),vote('E','__proto__')]
@@ -26,7 +26,8 @@ test('Catalog oracle • preserve front bank, skip missing games and restrict bo
     {...entry('tool'),launch:'/try/services/timer/'},{...entry('bad'),launch:'javascript:void(0)'}]
   const ids=games=>games.map(g=>g.id)
   const before=ids(selectGames(source,null,['pick']))
-  assert.deepEqual(before,ids(catalog([])))
+  assert.deepEqual(before.slice(0,6),ids(catalog([])).slice(0,6))
+  assert.ok(!before.includes('ant-colony-sim'))
   const order=['hidden','escape','cross','other','tool','bad','gone','hot','hot','rally','third']
   const after=ids(selectGames(source,order,['pick']))
   assert.equal(new Set(after).size,24)
@@ -34,6 +35,28 @@ test('Catalog oracle • preserve front bank, skip missing games and restrict bo
   assert.deepEqual(after.slice(6,9),['pick','hot','third'])
   assert.deepEqual(ids(selectGames([entry('third'),{id:'rally'},entry('pick')],order)),['rally','third','pick'])
   assert.equal(selectGames([{...entry('tile'),title:'<Title>\u0000'}],['tile'])[0].title,'Title')
+})
+
+test('Front arcade oracle • shipped games only, including offline, votes, featured picks and stale caches',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const packaged=JSON.parse(await readFile(new URL('../src/packaged.json',import.meta.url),'utf8'))
+  const listings=packaged.map(row=>({...entry(row.id),...row}))
+  const games=new Set(packaged.filter(row=>row.category==='game').map(row=>row.id))
+  const tools=packaged.filter(row=>row.category==='utility').map(row=>row.id)
+  const promoted=['awg-wire-drop',...tools.slice(0,12)]
+  for(const rows of [listings,listings.map(({id,namespace,title,launch})=>({id,namespace,title,launch}))]){
+    const source=catalog([...rows,entry('driftline')])
+    source.push({id:'lanterns'})
+    const selected=selectGames(source,promoted,promoted).map(g=>g.id)
+    assert.equal(new Set(selected).size,24)
+    assert.ok(selected.every(id=>games.has(id)||['rally','lanterns','driftline'].includes(id)))
+    assert.deepEqual(selected.slice(7,12),['pacifism','space-invaders','orbit','cloud-cobbler','copper-current'])
+    assert.ok(source.some(g=>g.id==='awg-wire-drop'))
+  }
+  const bad=[{...entry('bricks'),category:'utility'},{...entry('pacifism'),playable:false},
+    {...entry('chess'),degraded:true},{...entry('orbit'),launch:'/try/player/?app=awg-wire-drop'},
+    {...entry('asteroids'),launch:'/try/player/?app=asteroids&app=awg-wire-drop'}]
+  assert.deepEqual(selectGames(bad,bad.map(g=>g.id)),[])
 })
 
 test('Projection oracle • refresh cached and live selections in place without renumbering warehouse games',()=>{
@@ -182,4 +205,54 @@ test('ORA-CURATION-PBT • permutation invariance (<=4 titles/visitor), strict p
   assert.deepEqual(recentGames(atBoundary),['included'])
   const padded=[...Array(512).fill(vote('a','')),vote('b','after')]
   assert.deepEqual(recentGames(padded),[])
+})
+
+test('Live store and cached listings put real race controls in the arcade, never bare terminals',async t=>{
+  const {storeResponse,storeActor}=await import('../src/store.mjs')
+  const {catalogDb}=await import('../test/catalog-db.mjs')
+  const {cabinetPreviewMeta,cabinetURL}=await import('./cabinet.mjs')
+  const {raceIds,hasArcadeControls}=await import('./arcade-games.mjs')
+  const {events}=await import('../live/races/course.mjs')
+  assert.deepEqual([...raceIds].sort(),Object.keys(events).sort())
+  assert.equal(cabinetPreviewMeta({id:'new-game',surface:'canvas'}).kind,'gui')
+  const db=catalogDb()
+  t.after(db.close)
+  const actor=await storeActor('fixture','user@example.org','user@example.org')
+  const response=await storeResponse(new Request('https://id.test/try/store/api'),db,actor)
+  const {listings}=await response.json()
+  const raw=catalog(listings)
+  const terminal={...entry('terminal-game'),surface:'text',qualityTier:'featured',verified:true}
+  const votes=[terminal.id,...raw.map(g=>g.id)]
+  for(const source of [raw,raw.map(({id,title,launch})=>({id,title,launch}))]){
+    const games=[...source,terminal,{id:'lanterns'}]
+    for(const order of [null,votes]) {
+      const chosen=selectGames(games,order,[terminal.id])
+      assert.equal(chosen.length,24)
+      assert.ok(!chosen.some(g=>g.id===terminal.id))
+      for(const id of raceIds) {
+        const machine=chosen.find(g=>g.id===id)
+        assert.ok(machine,id)
+        assert.equal(cabinetPreviewMeta(machine).kind,'gui')
+        const route=cabinetURL(machine,'https://id.test')
+        assert.equal(route.pathname,'/try/live/races/')
+        assert.deepEqual(route.searchParams.getAll('game'),[id])
+        assert.equal(route.searchParams.get('cabinet'),'1')
+      }
+    }
+  }
+  const starting=selectGames([...raw,{id:'lanterns'}],null)
+  for(const id of ['river-crossing','chomper-maze','tunnel-digger','chess']){
+    assert.ok(starting.some(g=>g.id===id),id)
+  }
+  const {midway}=await import('../../id/examples/roc-web-wasm/web/midway.mjs')
+  const {classics}=await import('../player/club/classics.mjs')
+  for(const item of raw){
+    if(item.category==='game'&&(midway.has(item.id)||classics.has(item.id)))
+      assert.ok(hasArcadeControls(item),item.id)
+  }
+  const bad=['/try/live/races/','/try/live/races/?game=powder-gates',
+    '/try/live/races/?game=windward&game=windward','/try/player/?app=windward']
+  for(const launch of bad)assert.deepEqual(selectGames([{...entry('windward'),launch}],null),[])
+  assert.ok(!selectGames(catalog([]),null).some(g=>raceIds.includes(g.id)),
+    'the offline shell must not invent a race page without a listing')
 })

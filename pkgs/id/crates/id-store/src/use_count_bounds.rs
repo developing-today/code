@@ -87,6 +87,18 @@ impl LocalUsePolicy {
             max_uses: Some(max_uses),
         }
     }
+
+    /// Whether this policy imposes no local use limit.
+    #[must_use]
+    pub const fn is_unlimited(&self) -> bool {
+        self.max_uses.is_none()
+    }
+
+    /// Whether this policy enforces a finite local use limit.
+    #[must_use]
+    pub const fn is_limited(&self) -> bool {
+        self.max_uses.is_some()
+    }
 }
 
 /// The outcome of one admission decision at one host.
@@ -108,6 +120,20 @@ pub enum UseDecision {
         /// The local limit that was reached.
         limit: u64,
     },
+}
+
+impl UseDecision {
+    /// Whether the use was admitted.
+    #[must_use]
+    pub const fn is_admitted(&self) -> bool {
+        matches!(self, Self::Admitted { .. })
+    }
+
+    /// Whether the use was refused by the host's local limit.
+    #[must_use]
+    pub const fn is_denied(&self) -> bool {
+        matches!(self, Self::DeniedLocalLimit { .. })
+    }
 }
 
 /// One host's local use counter for one grant.
@@ -175,6 +201,26 @@ impl HostUseEnforcer {
             None => true,
             Some(limit) => self.used < limit,
         }
+    }
+
+    /// Remaining local budget before hitting `policy.max_uses`, or `None` if unlimited.
+    #[must_use]
+    pub const fn remaining(&self) -> Option<u64> {
+        match self.policy.max_uses {
+            None => None,
+            Some(limit) => Some(limit.saturating_sub(self.used)),
+        }
+    }
+
+    /// Whether this host has exhausted its local use budget.
+    #[must_use]
+    pub fn is_exhausted(&self) -> bool {
+        !self.would_admit()
+    }
+
+    /// Update this host's local policy without resetting the monotonic `used` counter.
+    pub fn set_policy(&mut self, policy: LocalUsePolicy) {
+        self.policy = policy;
     }
 }
 
@@ -361,5 +407,32 @@ mod tests {
                 remaining: Some(0)
             }
         );
+    }
+
+    #[test]
+    fn policy_decision_and_remaining_helpers_track_monotonic_budget() {
+        let unlimited = LocalUsePolicy::unlimited();
+        let limited = LocalUsePolicy::limited(2);
+        assert!(unlimited.is_unlimited() && !unlimited.is_limited());
+        assert!(limited.is_limited() && !limited.is_unlimited());
+
+        let mut host = HostUseEnforcer::new(&grant(), limited);
+        assert_eq!(host.remaining(), Some(2));
+        assert!(!host.is_exhausted());
+
+        let first = host.record_use();
+        assert!(first.is_admitted() && !first.is_denied());
+        assert_eq!(host.remaining(), Some(1));
+
+        host.set_policy(LocalUsePolicy::limited(1));
+        assert_eq!(host.remaining(), Some(0));
+        assert!(host.is_exhausted());
+        let denied = host.record_use();
+        assert!(denied.is_denied() && !denied.is_admitted());
+
+        host.set_policy(LocalUsePolicy::unlimited());
+        assert_eq!(host.remaining(), None);
+        assert!(!host.is_exhausted());
+        assert_eq!(host.used, 1);
     }
 }

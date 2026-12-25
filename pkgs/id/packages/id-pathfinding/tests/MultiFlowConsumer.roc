@@ -216,3 +216,25 @@ expect {
         Ok(field) => List.all([0.U64, 1, 2, 3, 16], |limit| batch_matches_single(grid, origins, field, limit))
     }
 }
+
+## Reconstructing a cached route does not revalidate terrain after a change.
+expect {
+    corridor = { columns: 3, rows: 1 }
+    open_costs = [1.U64, 3, 2]
+    changed_costs = [1.U64, 0, 2]
+    match (GridPath.flow_to_any(corridor, [c(2)], 3, open_costs),
+        GridPath.flow_to_any(corridor, [c(2)], 3, changed_costs)) {
+        (Ok(cached), Ok(refreshed)) => match (
+            GridPath.route_from_flow(corridor, c(0), 3, cached),
+            GridPath.route_from_flow(corridor, c(0), 3, refreshed)) {
+            (Ok(old_route), Err(GridPath.FlowRouteFailure.Unreachable)) => match (
+                GridPath.route_cost(corridor, old_route.cells, open_costs),
+                GridPath.route_cost(corridor, old_route.cells, changed_costs)) {
+                (Ok(5), Err(GridPath.RouteCostFailure.Blocked)) => old_route.cost == 5
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}

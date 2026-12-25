@@ -955,6 +955,16 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         self.inner.chunk_details(ids)
     }
 
+    fn chunk_owners(
+        &self,
+        ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        if let Some(content) = self.content_if_enabled() {
+            return content.chunk_owners(ids);
+        }
+        self.inner.chunk_owners(ids)
+    }
+
     fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>> {
         if let Some(content) = self.content_if_enabled() {
             return content.chunk_ids_by_hash(canonical_hash);

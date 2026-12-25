@@ -98,32 +98,32 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2026-12-22T14:24:20Z'
-      status: degraded
+      last_seen: '2026-12-24T12:54:22Z'
+      status: unreachable
       checks:
-        reported_at: '2026-12-22T14:24:20Z'
+        reported_at: '2026-12-24T23:25:18Z'
         reachable:
-          state: ok
+          state: failed
           ssh: true
-          opencode_server_http: 200
+          opencode_server_http: null
         load_headroom:
           state: ok
-          load15: 3.5
+          load15: 15.52
           cpu_cores: 16
-          load15_per_core: 0.219
+          load15_per_core: 0.97
         disk_headroom:
-          state: failed
-          volume: worktree (home)
-          total_gb: 3371
-          free_gb: 122
-          free_pct: 3.6
-        sessions:
           state: ok
-          listed: 50
-          active_within_cadence: 1
-          max_sessions: 12
+          volume: worktree (home)
+          total_gb: 250
+          free_gb: 38
+          free_pct: 15.2
+        sessions:
+          state: unknown
+          reason: attach API HTTP None
           source: openchamber attach api
         last_queue_job:
-          state: unknown
-          reason: 'queue store unreachable at token mint: Remote end closed connection without
-            response'
+          state: ok
+          task_id: '29064'
+          queue: repo-health-openchamber-pilot
+          worker: agent-next-25-local
+          completed_at: '2026-12-24T23:11:03Z'

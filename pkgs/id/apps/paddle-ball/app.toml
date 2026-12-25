@@ -3,6 +3,8 @@ id = "paddle-ball"
 name = "Paddle Ball"
 version = "0.1.0"
 description = "A two-player Roc world paddle-and-ball game on the host tick clock, first to five points."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

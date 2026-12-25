@@ -27,6 +27,19 @@ cd pkgs/id && roc test packages/id-feed-reader/tests/package.roc
 
 The legacy `main.roc` entry still works for existing test commands.
 
-Use `parse_feed_with_limit(xml, max_bytes)` to reject oversized source before
-markup processing. The cap includes ignored comments and trailing bytes;
-it does not limit network downloads, which are outside this package.
+Use `App.parse_feed_with_limit(xml, max_bytes)` (`Str, U64 -> Try(Feed, [TooManySourceBytes])`)
+to reject oversized source before markup processing. The cap counts raw UTF-8
+bytes (`Str.count_utf8_bytes`) including ignored comments (`<!--...-->`),
+processing instructions (`<?...?>`), multibyte UTF-8 text, and trailing bytes;
+it does not limit network downloads, which are outside this package. Delimiters
+inside CDATA sections are preserved verbatim.
+
+## Public API (`App`)
+
+- `Entry`: `{ title : Str, link : Str, id : Str, summary : Str }`.
+- `Feed`: `{ title : Str, entries : List(Entry) }`.
+- `App.parse_feed : Str -> Feed` — strips ignored comments and processing
+  instructions, then normalizes up to 100 RSS 2.0 or Atom entries.
+- `App.parse_feed_with_limit : Str, U64 -> Try(Feed, [TooManySourceBytes])` —
+  rejects inputs where `Str.count_utf8_bytes(xml) > max_bytes` with
+  `Err(TooManySourceBytes)` before calling `parse_feed`.

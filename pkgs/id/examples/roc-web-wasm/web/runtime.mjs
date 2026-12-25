@@ -3,8 +3,8 @@
  *
  * Loads any import-free `.wasm` module compiled against
  * `pkgs/id/examples/roc-web-wasm/platform.roc` via `WebAssembly.instantiate`
- * with zero imports, drives its `web_*` ABI, and provides keyboard-to-terminal
- * encoding compatible with `Key.parse`.
+ * with zero imports, drives the `web_*` ABI v1 specified in `../ABI.md`, and
+ * provides keyboard-to-terminal encoding compatible with `Key.parse`.
  */
 
 const encoder = new TextEncoder();
@@ -237,7 +237,10 @@ export class WebWasmApp {
     this.update(0, JSON.stringify(eventObj));
   }
 
-  /** Current view string (either a Screen JSON v1 document or plain text). */
+  /**
+   * Current view string: a versioned JSON surface (`screen/1`, `text/1`,
+   * `semantic/1`, `semantic/2`, `form/1`, `widget/1`) or plain text.
+   */
   view() {
     return this._readOut(this.ex.web_view(this.model));
   }

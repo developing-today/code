@@ -167,6 +167,39 @@ Two other browser guests drew from the same deck, edited and racked the pool tab
 
 [Phone chat and sticker](screenshots/super-online-sticker.png) · [Flipped chess position](screenshots/super-props-chess.png) · [Shared billiards](screenshots/super-props-break.png) · [Nearby motion review](screenshots/super-nearby.png)
 
+### December 23 warehouse and backroom checks
+
+[Warehouse run at 7a5eb656](https://github.com/dezren39/fleet/actions/runs/51286705095) passed 177 Node checks and both Chromium routes. The browser walked east of the reception partition, then north to the warehouse and through the map to 101, 2 and back. The route using a simulated socket checked the saved shortcut and drew a kickable ball on a detached canvas near the west wall. It recorded a rebound at x = −1088. The server suite separately checked the same visitor kicking on either side of y = 220. Two Chromium profiles on local workerd saw 340 peer poses, 343 acknowledgments and four journey phases. Only two peer poses carried a trip receipt. Node tests exercised late joins, interruptions and rejected movement.
+
+[Route benchmark](bench/route-cost.mjs) measured 120 walks per destination in Chromium 153 at 390 × 844 on the Fleet host. The latency samples are the worst steering step in each walk. The retained heap estimate covers an active request after garbage collection, sharing one warm world across 64 requests. It excludes temporary grids and native memory.
+
+| Destination           |      p95 |     p99 | Retained V8 bytes per request |
+| --------------------- | -------: | ------: | ----------------------------: |
+| Reception to shop     |  0.77 ms |  0.8 ms |                         2,879 |
+| Warehouse, 23,040 px  | 0.065 ms | 0.09 ms |                         1,722 |
+| Warehouse, 230,400 px |   0.4 ms | 0.61 ms |                         1,695 |
+
+#27935 still needs a physical phone run and longer validated offline histories. Test the same routes on the device, record peak memory during a section change and verify recovery after a mid-walk disconnect. Extended walks currently stop on disconnect.
+
+[Backroom run at d3fd250c](https://github.com/dezren39/fleet/actions/runs/51287461574) exercises two independent Chromium guests on desktop and portrait 390 × 844 against the local SQLite-backed Worker. Both guests received each of 13 revisions once, covering cards (2), pool (5), chess and checkers (4), and fridge (2). The guests approach the table from opposite sides, switch to checkers and back without losing the chess game, then walk west around the table to reach the fridge. The desktop guest reloads and checks all saved fixture values and revisions. The guests take turns in the computer chair. The monitor stays dark while the desktop guest presses all 71 keys and the mouse, and the portrait guest enlarges the keyboard.
+
+The [floor suite at 05486db6](https://github.com/dezren39/fleet/actions/runs/51287369523) passed 91 checks, including the active chess position after e4, both colors of crowned and ordinary checkers, switching back to chess and a legacy flipped game.
+
+The first successful route opened pool with X on both displays. The [touch trace](https://github.com/dezren39/fleet/actions/runs/51288966744) reproduced an unintended shot in portrait. One tap at (329, 775) released over Play, opened the dialog and generated a click at the same coordinates on Strike. Both guests received a shot at 85% power.
+
+[Touch verification](https://github.com/dezren39/fleet/actions/runs/51289701880) at 8ba15526 repeated that route with the on-screen action button. The button now cancels the extra browser click for touches it handles. Neither profile sent a pool write or received a revision before the first edit. Touch editing, racking and the subsequent deliberate shot still produced exactly five matching pool revisions. The trials used local servers and emulated displays. Production and physical devices require separate verification.
+
+Run the following on Fleet from `pkgs/id-explorer` with Node 24, package dependencies and `CHROME_BIN` set to the Playwright Chromium executable.
+
+```sh
+node --test super/{world,walk,warehouse,tube,floor,atmosphere,backroom,registration,movement,shell-cache,touch}.test.mjs super/table*.test.mjs
+node super/travel-smoke.mjs
+node super/online-smoke.mjs
+node super/prop-smoke.mjs
+node super/phone-smoke.mjs
+node ../../doc/super/bench/route-cost.mjs
+```
+
 ### Durable graph baseline
 
 [Runner and workload](https://github.com/dezren39/fleet/actions/runs/50308177257) · [raw data](durable-baseline.json) · [method](../../pkgs/id-explorer/super/native-durable.md) · #27763

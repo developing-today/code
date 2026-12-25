@@ -1,52 +1,85 @@
 # ID odds helpers
 
-Zero-dependency probability helpers for game rules and fixtures. Exposes `DiceSum` and `WeightedTable` (`package.roc`).
+Zero-dependency pure Roc probability helpers (`package [DiceSum, WeightedTable]
+{}`) for nonmonetary game balancing and deterministic fixtures. Neither module
+rolls dice, samples randomness, or mutates existing games.
 
-This package computes deterministic outcome counts and ticket intervals for nonmonetary game balancing and fixtures; it takes no random input, does not roll dice or model dependent dice, and does not modify existing games.
+## `DiceSum`
 
-## Public API
+`DiceSum.distribution(dice, sides)` counts the possible sums of up to
+`DiceSum.max_dice` (`16`) independent fair dice with `1..=DiceSum.max_sides`
+(`12`) faces. Counts are indexed by `sum - minimum` in `Distribution := {
+minimum : U64, counts : List(U64), total : U64 }`; invalid arguments return
+`Failure := [TooManyDice, InvalidSides]`. Divide a count by `total` if you need
+a probability. For two six-sided dice there are 36 equally likely outcomes, and
+six yield a sum of seven.
 
-### `DiceSum` (`DiceSum.roc`)
+Zero dice produce one outcome at zero. The maximum distribution has 177 bins,
+and all counts and totals fit `U64`.
 
-- Types:
-  - `Distribution := { minimum : U64, counts : List(U64), total : U64 }`
-  - `Failure := [TooManyDice, InvalidSides]`
-  - `RankFailure := [OutsideDistribution]`
-- `DiceSum.distribution : U64, U64 -> Try(Distribution, Failure)`
-  - Call as `DiceSum.distribution(dice, sides)`.
-  - Counts exact sums for `0..=16` independent fair dice with `1..=12` faces (`TooManyDice` if `dice > 16`; `InvalidSides` if `sides == 0` or `sides > 12`).
-  - `counts` is ordered by increasing sum and indexed by `sum - minimum`; `total` is `sides^dice`. Zero dice yield `{ minimum: 0, counts: [1], total: 1 }`. The maximum distribution (`16d12`) has 177 bins, and all counts and totals fit in `U64`.
-  - Example: `DiceSum.distribution(2, 6)` has `total: 36` and `count_at(dist, 7) == 6`.
-- `DiceSum.count_at : Distribution, U64 -> U64`
-  - Call as `DiceSum.count_at(result, target)`.
-  - Returns the outcome count for `target`, or `0` if `target` is outside the distribution's support. Divide by `result.total` for a probability.
-- `DiceSum.count_between : Distribution, U64, U64 -> U64`
-  - Call as `DiceSum.count_between(result, lower, upper)`.
-  - Sums counts in the inclusive range `[lower, upper]` without expanding the stored histogram. Accepts bounds outside the support (including `U64` max); reversed (`lower > upper`) or disjoint intervals return `0`.
-- `DiceSum.sum_at_rank : Distribution, U64 -> Try(U64, RankFailure)`
-  - Call as `DiceSum.sum_at_rank(result, rank)`.
-  - Maps a zero-based `rank` in the sorted outcomes back to its sum without expanding the histogram, returning `Err(RankFailure.OutsideDistribution)` when `rank >= result.total`.
-  - Example for `2d6`: rank `0` is sum `2`, ranks `15..=20` are sum `7`, and rank `35` is sum `12`.
+- `DiceSum.max_dice` (`16`) and `DiceSum.max_sides` (`12`) expose the validated
+  input ceilings.
+- `DiceSum.maximum(dist)` returns the largest achievable sum in a generated
+  distribution.
+- `DiceSum.count_at(dist, target)` returns the outcome count for `target`, or
+  zero outside `[minimum, maximum]`.
+- `DiceSum.count_between(dist, lower, upper)` sums the counts in an inclusive
+  score range from a generated distribution. It accepts bounds outside the
+  support, including the maximum `U64`, without extending the stored histogram.
+  Reversed or wholly disjoint intervals count zero; the denominator for a
+  probability remains the distribution's original `total`.
+- `DiceSum.count_at_least(dist, target)` and `DiceSum.count_at_most(dist,
+target)` query inclusive upper and lower tail counts via `count_between`.
+- `DiceSum.mode_count(dist)` returns the highest outcome multiplicity (mode
+  frequency) in the distribution.
+- `DiceSum.modal_sums(dist)` returns `ModalSums := { ways_per_sum : U64, sums :
+List(U64) }` with all equally likely most-common sums in ascending order.
+  `ways_per_sum` counts each returned sum separately: 2d6 has mode 7 with six
+  outcomes; 1d6 ties across all six sums with one outcome each.
+- `DiceSum.sum_at_rank(dist, rank)` maps a zero-based rank in the sorted
+  outcomes back to its sum without expanding the histogram, returning
+  `RankFailure := [OutsideDistribution]` for ranks at or above `total`. For
+  2d6, rank 0 is sum 2, ranks 15–20 are sum 7, and rank 35 is sum 12.
 
-### `WeightedTable` (`WeightedTable.roc`)
+## `WeightedTable`
 
-- Types:
-  - `Bucket := { index : U64, start : U64, end : U64 }`
-  - `Table := { buckets : List(Bucket), total : U64 }`
-  - `Failure := [InvalidCount, WeightOverflow, NoWeight, Outside]`
-- `WeightedTable.layout : List(U64) -> Try(Table, Failure)`
-  - Call as `WeightedTable.layout(weights)`.
-  - Converts `1..=128` reward weights into half-open `[start, end)` `Bucket` intervals in input order. Zero weights preserve their entry `index` with an empty interval (`start == end`) and can never be selected.
-  - Returns `Err(Failure.InvalidCount)` if `weights` is empty or has more than 128 entries, `Err(Failure.WeightOverflow)` if the cumulative weight sum exceeds `U64`, and `Err(Failure.NoWeight)` if all weights are zero.
-- `WeightedTable.select : List(U64), U64 -> Try(U64, Failure)`
-  - Call as `WeightedTable.select(weights, ticket)`.
-  - Builds the table via `layout(weights)` (propagating `InvalidCount`, `WeightOverflow`, and `NoWeight`) and returns the `index` of the bucket containing `ticket` (`start <= ticket < end`).
-  - Rejects `ticket >= table.total` with `Err(Failure.Outside)` rather than wrapping modulo `total`.
+`WeightedTable.layout(weights)` converts 1–128 reward weights into half-open
+ticket intervals (`Bucket := { index : U64, start : U64, end : U64 }` inside
+`Table := { buckets : List(Bucket), total : U64 }`) in original order. Zero
+weights preserve the entry index with an empty interval and cannot be selected.
+Invalid weight lists return `Failure := [InvalidCount, WeightOverflow,
+NoWeight, Outside]` (`InvalidCount` for empty or >128 weights, `WeightOverflow`
+on `U64` overflow, `NoWeight` when total is zero).
 
-## Verification
+- `WeightedTable.lookup_ticket(table, ticket)` resolves a single ticket in `[0,
+table.total)` directly against a pre-validated `Table`, returning
+  `Failure.Outside` for out-of-range values instead of wrapping.
+- `WeightedTable.select(weights, ticket)` validates `weights` with `layout` and
+  resolves a single ticket via `lookup_ticket`.
+- `WeightedTable.select_many(weights, tickets)` resolves up to 128 tickets
+  against one validated layout, retaining order and repeated tickets, returning
+  `Try(List(Try(U64, Failure)), BatchFailure)` with `BatchFailure :=
+[TooManyTickets, InvalidWeights(Failure)]`. A ticket outside the range fails
+  only its own inner result (`Failure.Outside`); invalid weights or >128
+  tickets fail the outer request. An empty ticket list still validates
+  `weights`.
 
-Run the consumer test package with the repository-pinned Roc compiler:
+### Disabled rewards keep their original indices
+
+For a nonmonetary reward list containing a coin, a disabled key, and a badge,
+weights `[3, 0, 2]` produce five tickets. Tickets 0, 1, and 2 select the coin
+(index 0); tickets 3 and 4 select the badge (index 2). The disabled key still
+occupies index 1 but its ticket interval is empty. Ticket 5 is out of range.
+
+For a deterministic replay, interpret a stored ticket against the same ordered
+reward table used to record it. If rewards or weights change, retain the
+original table or its version so old tickets can still be interpreted. The
+ticket alone does not identify the original reward.
+
+## Testing
+
+From `pkgs/id` with the pinned Roc toolchain:
 
 ```sh
-cd pkgs/id && roc test packages/id-odds/tests/package.roc
+roc test packages/id-odds/tests/package.roc
 ```

@@ -2,14 +2,22 @@
 id = "quiet-march"
 name = "Quiet March"
 version = "0.1.0"
-description = "Pure simultaneous caravan plans with contested bridge bids."
+description = "Two caravans race for one bridge with sealed plans: each round both seal two moves and a bid from a shrinking purse, and the higher bid takes a contested bridge."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"
 source = "program/"
 
+[interfaces.web]
+mode = "adapter"
+route = "/quiet-march"
+
 [platforms]
-supported = ["roc-world"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/quiet-march-web.wasm"
 purity = "pure"
 permissions = []

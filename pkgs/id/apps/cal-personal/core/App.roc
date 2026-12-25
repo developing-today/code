@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocCap
+import lib.RocText
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
@@ -181,11 +182,11 @@ wants = |model| {
     if List.is_empty(requests) {
         "{}"
     } else {
-        encode_json_safe(RocJson.Object([
+        RocJson.encode_or(RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "subscribe", value: RocJson.Array([]) },
             { key: "requests", value: RocJson.Array(requests) },
-        ]))
+        ]), "{}")
     }
 }
 
@@ -201,9 +202,9 @@ update = |model, _pid, raw_ev| {
         body = after_first_word(raw_bytes)
         want_now(done(import_ics(model, body)))
     } else if head == "ICS" {
-        want_now(done(handle_ics_line(model, bytes_to_str(ics_payload(raw_bytes)))))
+        want_now(done(handle_ics_line(model, RocText.text_of(ics_payload(raw_bytes)))))
     } else {
-        cmd = Line.parse_line(bytes_to_str(raw_bytes))
+        cmd = Line.parse_line(RocText.text_of(raw_bytes))
         next = match cmd.command {
             "" => model
             "add" => handle_add(model, cmd.args)
@@ -252,7 +253,7 @@ handle_add : Model, List(Str) -> Model
 handle_add = |model, args| {
     date = parse_dash_date(arg(args, 0))
     time = parse_hhmm(arg(args, 1))
-    minutes = parse_u64_or(arg(args, 2), 0)
+    minutes = RocText.digits_u64_or(arg(args, 2), 12, 0)
     title = join_from(args, 3)
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
@@ -269,7 +270,7 @@ handle_add = |model, args| {
 handle_allday : Model, List(Str) -> Model
 handle_allday = |model, args| {
     date = parse_dash_date(arg(args, 0))
-    days = parse_u64_or(arg(args, 1), 0)
+    days = RocText.digits_u64_or(arg(args, 1), 12, 0)
     title = join_from(args, 2)
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
@@ -348,10 +349,10 @@ repeat_options = |args, acc| {
         value = arg(args, 1)
         rest = List.drop_first(args, 2)
         if key == "every" {
-            n = parse_u64_or(value, 0)
+            n = RocText.digits_u64_or(value, 12, 0)
             if n == 0 { { ..acc, ok: Bool.False, problem: "invalid_every" } } else { repeat_options(rest, { ..acc, interval: n }) }
         } else if key == "count" {
-            n = parse_u64_or(value, 0)
+            n = RocText.digits_u64_or(value, 12, 0)
             if n == 0 { { ..acc, ok: Bool.False, problem: "invalid_count" } } else { repeat_options(rest, { ..acc, count: n }) }
         } else if key == "until" {
             d = parse_dash_date(value)
@@ -422,7 +423,7 @@ show_month = |model, month| {
 handle_agenda : Model, List(Str) -> Model
 handle_agenda = |model, args| {
     date = parse_dash_date(arg(args, 0))
-    days = if arg(args, 1) == "" { 7 } else { parse_u64_or(arg(args, 1), 0) }
+    days = if arg(args, 1) == "" { 7 } else { RocText.digits_u64_or(arg(args, 1), 12, 0) }
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
     } else if days == 0 or days > 366 {
@@ -463,7 +464,7 @@ handle_alarm : Model, List(Str) -> Model
 handle_alarm = |model, args| {
     uid = arg(args, 0)
     value = arg(args, 1)
-    lead = parse_u64_or(value, max_lead + 1)
+    lead = RocText.digits_u64_or(value, 12, max_lead + 1)
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
     } else if value == "off" {
@@ -502,11 +503,11 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(event) => {
-        cap = json_str_or(event, "cap", "")
+        cap = RocJson.get_string_or(event, "cap", "")
         if cap == "result" {
-            id = json_str_or(event, "id", "")
+            id = RocJson.get_string_or(event, "id", "")
             answered = RocCap.answered(model.cap, id)
-            ok = json_bool_or(event, "ok", Bool.False)
+            ok = RocJson.get_bool_or(event, "ok", Bool.False)
             after = { ..model, cap: RocCap.done(model.cap, id) }
             if answered == "time.now" {
                 now = match RocJson.get(event, "value") {
@@ -529,8 +530,8 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             } else {
                 model
             }
-        } else if cap == "schedule" and json_str_or(event, "event", "") == "fired" {
-            sid = json_str_or(event, "id", "")
+        } else if cap == "schedule" and RocJson.get_string_or(event, "event", "") == "fired" {
+            sid = RocJson.get_string_or(event, "id", "")
             match List.find_first(model.scheduled, |a| a.sid == sid) {
                 Err(_) => model
                 Ok(alarm) => {
@@ -1077,7 +1078,7 @@ vtimezone_lines = |name| match zone_named(name) {
 handle_ics_line : Model, Str -> Model
 handle_ics_line = |model, line| {
     pending = List.append(model.pending, line)
-    if upper_str(bytes_to_str(trim_bytes(Str.to_utf8(line)))) == "END:VCALENDAR" {
+    if upper_str(RocText.text_of(trim_bytes(Str.to_utf8(line)))) == "END:VCALENDAR" {
         imported = import_ics({ ..model, pending: [] }, Str.to_utf8(Str.join_with(pending, "\n")))
         imported
     } else {
@@ -1213,9 +1214,9 @@ parse_property = |line| {
     name = upper_bytes(List.first(parts) ?? [])
     params = List.map(List.drop_first(parts, 1), |part| {
         pair = split_once(part, 61)
-        { key: bytes_to_str(upper_bytes(pair.left)), value: bytes_to_str(unquote(pair.right)) }
+        { key: RocText.text_of(upper_bytes(pair.left)), value: RocText.text_of(unquote(pair.right)) }
     })
-    { name: bytes_to_str(name), params: params, value: bytes_to_str(value) }
+    { name: RocText.text_of(name), params: params, value: RocText.text_of(value) }
 }
 
 find_unquoted_colon : List(U8), U64, U64, Bool -> U64
@@ -1294,7 +1295,7 @@ apply_property = |draft, prop| {
         "EXDATE" => {
             values = split_bytes(Str.to_utf8(prop.value), 44)
             List.fold(values, draft, |d, value| {
-                stamp = parse_stamp({ name: "EXDATE", params: prop.params, value: bytes_to_str(value) })
+                stamp = parse_stamp({ name: "EXDATE", params: prop.params, value: RocText.text_of(value) })
                 if stamp.ok {
                     { ..d, ex_raw: List.append(d.ex_raw, { minute: stamp.minute, zone: stamp.zone }) }
                 } else {
@@ -1523,11 +1524,11 @@ parse_rrule = |bytes| {
             acc
         } else {
             pair = split_once(part, 61)
-            key = bytes_to_str(upper_bytes(pair.left))
+            key = RocText.text_of(upper_bytes(pair.left))
             value = upper_bytes(pair.right)
             match key {
                 "FREQ" => {
-                    freq = bytes_to_str(value)
+                    freq = RocText.text_of(value)
                     if freq == "DAILY" or freq == "WEEKLY" or freq == "MONTHLY" or freq == "YEARLY" {
                         { ..acc, freq: freq }
                     } else {
@@ -1535,22 +1536,22 @@ parse_rrule = |bytes| {
                     }
                 }
                 "INTERVAL" => {
-                    n = parse_u64_or(bytes_to_str(value), 0)
+                    n = RocText.digits_u64_or(RocText.text_of(value), 12, 0)
                     if n == 0 { { ..acc, ok: Bool.False, problem: "rrule:INTERVAL" } } else { { ..acc, interval: n } }
                 }
                 "COUNT" => {
-                    n = parse_u64_or(bytes_to_str(value), 0)
+                    n = RocText.digits_u64_or(RocText.text_of(value), 12, 0)
                     if n == 0 { { ..acc, ok: Bool.False, problem: "rrule:COUNT" } } else { { ..acc, count: n } }
                 }
                 "UNTIL" => {
-                    stamp = parse_stamp({ name: "UNTIL", params: [], value: bytes_to_str(value) })
+                    stamp = parse_stamp({ name: "UNTIL", params: [], value: RocText.text_of(value) })
                     if stamp.ok { { ..acc, until: stamp.minute } } else { { ..acc, ok: Bool.False, problem: "rrule:UNTIL" } }
                 }
                 "BYDAY" => {
                     days = parse_byday(value)
                     if days.ok { { ..acc, byday: days.days } } else { { ..acc, ok: Bool.False, problem: "rrule:BYDAY" } }
                 }
-                "WKST" => if bytes_to_str(value) == "MO" { acc } else { { ..acc, ok: Bool.False, problem: "rrule:WKST" } }
+                "WKST" => if RocText.text_of(value) == "MO" { acc } else { { ..acc, ok: Bool.False, problem: "rrule:WKST" } }
                 _ => { ..acc, ok: Bool.False, problem: "rrule:${Line.format_line(key)}" }
             }
         }
@@ -1571,7 +1572,7 @@ parse_byday : List(U8) -> { ok : Bool, days : List(U64) }
 parse_byday = |bytes| {
     parts = split_bytes(bytes, 44)
     List.fold(parts, { ok: !List.is_empty(parts), days: [] }, |acc, part| {
-        code = bytes_to_str(part)
+        code = RocText.text_of(part)
         index = index_of_code(weekday_codes, code, 0)
         if !acc.ok or index >= 7 {
             { ok: Bool.False, days: [] }
@@ -1590,7 +1591,7 @@ index_of_code = |codes, code, idx| match List.get(codes, idx) {
 ## RFC 5545 section 3.3.11: `\\`, `\;`, `\,` and `\n` (or `\N`). A newline
 ## becomes a space, since a summary is one line here.
 unescape_text : Str -> Str
-unescape_text = |text| bytes_to_str(unescape_loop(Str.to_utf8(text), 0, []))
+unescape_text = |text| RocText.text_of(unescape_loop(Str.to_utf8(text), 0, []))
 
 unescape_loop : List(U8), U64, List(U8) -> List(U8)
 unescape_loop = |bytes, idx, acc| {
@@ -1710,7 +1711,7 @@ code_of : U64 -> Str
 code_of = |index| List.get(weekday_codes, index) ?? "MO"
 
 escape_text : Str -> Str
-escape_text = |text| bytes_to_str(escape_loop(Str.to_utf8(text), 0, []))
+escape_text = |text| RocText.text_of(escape_loop(Str.to_utf8(text), 0, []))
 
 escape_loop : List(U8), U64, List(U8) -> List(U8)
 escape_loop = |bytes, idx, acc| {
@@ -1726,7 +1727,7 @@ escape_loop = |bytes, idx, acc| {
 ## Fold one content line: at most 75 octets per physical line, never inside
 ## a UTF-8 sequence, each continuation led by a space (RFC 5545 section 3.1).
 fold_line : Str -> Str
-fold_line = |line| bytes_to_str(fold_loop(Str.to_utf8(line), 0, 75, []))
+fold_line = |line| RocText.text_of(fold_loop(Str.to_utf8(line), 0, 75, []))
 
 fold_loop : List(U8), U64, U64, List(U8) -> List(U8)
 fold_loop = |bytes, start, limit, acc| {
@@ -2048,7 +2049,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     occs = month_occurrences(model.events, model.month)
-    encode_json_safe(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("cal-personal") },
         { key: "month", value: RocJson.String(fmt_month(model.month)) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
@@ -2059,19 +2060,19 @@ records = |model| {
         { key: "alarms_refused", value: RocJson.Number(U64.to_str(model.refused)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "ics", value: RocJson.String(export_ics(model.events)) },
-    ]))
+    ]), "{}")
 }
 
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("CAL1") },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
     { key: "month", value: RocJson.Number(U64.to_str(model.month)) },
     { key: "agenda_from", value: RocJson.Number(U64.to_str(model.agenda_from)) },
     { key: "agenda_days", value: RocJson.Number(U64.to_str(model.agenda_days)) },
-    { key: "pending", value: RocJson.Array(List.map(model.pending, |line| RocJson.String(line))) },
+    { key: "pending", value: RocJson.from_strings(model.pending) },
     { key: "exported", value: RocJson.Bool(model.exported) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -2083,7 +2084,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
     { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
     { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
-]))
+]), "{}")
 
 alarm_json : Alarm -> RocJson
 alarm_json = |a| RocJson.Object([
@@ -2098,9 +2099,9 @@ alarm_json = |a| RocJson.Object([
 ## app could have made.
 alarm_from_json : RocJson -> List(Alarm)
 alarm_from_json = |doc| {
-    sid = json_str_or(doc, "sid", "")
-    req = json_str_or(doc, "req", "")
-    uid = Line.format_line(json_str_or(doc, "uid", ""))
+    sid = RocJson.get_string_or(doc, "sid", "")
+    req = RocJson.get_string_or(doc, "req", "")
+    uid = Line.format_line(RocJson.get_string_or(doc, "uid", ""))
     if Str.starts_with(sid, "alarm-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and uid != "" {
         [{ sid: sid, req: req, uid: uid, at: json_u64_or(doc, "at", 0), start: json_u64_or(doc, "start", 0) }]
     } else {
@@ -2112,11 +2113,11 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "CAL1" {
+        if RocJson.get_string_or(obj, "v", "") != "CAL1" {
             init(0)
         } else {
             base = init(0)
-            imported = import_ics(base, Str.to_utf8(json_str_or(obj, "ics", "")))
+            imported = import_ics(base, Str.to_utf8(RocJson.get_string_or(obj, "ics", "")))
             pending = match RocJson.get(obj, "pending") {
                 Ok(v) => match RocJson.as_array(v) {
                     Ok(items) => List.map(items, |item| match RocJson.as_string(item) {
@@ -2150,11 +2151,11 @@ restore = |raw| match RocJson.decode(raw) {
                 agenda_from: max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
                 agenda_days: if days == 0 or days > 366 { 7 } else { days },
                 pending: pending,
-                exported: json_bool_or(obj, "exported", Bool.False),
+                exported: RocJson.get_bool_or(obj, "exported", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cal-personal")),
+                last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-personal")),
                 cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
-                has_now: json_bool_or(obj, "has_now", Bool.False),
+                has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
                 next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 scheduled: scheduled,
@@ -2256,18 +2257,6 @@ parse_hhmm = |text| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 insert_sorted_unique : List(U64), U64 -> List(U64)
 insert_sorted_unique = |list, value| {
     if List.any(list, |x| x == value) {
@@ -2291,7 +2280,7 @@ first_word_upper : List(U8) -> Str
 first_word_upper = |bytes| {
     trimmed = trim_bytes(bytes)
     end = find_blank(trimmed, 0, List.len(trimmed))
-    bytes_to_str(upper_bytes(List.sublist(trimmed, { start: 0, len: end })))
+    RocText.text_of(upper_bytes(List.sublist(trimmed, { start: 0, len: end })))
 }
 
 ## The text after the `ICS` word and its one delimiter, with only a trailing
@@ -2368,40 +2357,10 @@ upper_bytes : List(U8) -> List(U8)
 upper_bytes = |bytes| List.map(bytes, |b| if b >= 97 and b <= 122 { b - 32 } else { b })
 
 upper_str : Str -> Str
-upper_str = |text| bytes_to_str(upper_bytes(Str.to_utf8(text)))
+upper_str = |text| RocText.text_of(upper_bytes(Str.to_utf8(text)))
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
@@ -2595,7 +2554,7 @@ expect {
 # Oversized numbers are refused rather than overflowing.
 expect !parse_duration(Str.to_utf8("PT99999999999999999999M")).ok
 expect !parse_duration(Str.to_utf8("P99999999W99999999D")).ok
-expect parse_u64_or("99999999999999999999", 7) == 7
+expect RocText.digits_u64_or("99999999999999999999", 12, 7) == 7
 expect parse_wide_or("1796774400000", 7) == 1796774400000 and parse_wide_or("9999999999999999999", 7) == 7
 expect !digits(Str.to_utf8("123456789012345678901234"), 0, 24).ok
 

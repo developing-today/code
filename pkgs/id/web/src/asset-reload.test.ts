@@ -43,7 +43,10 @@ describe("asset reload after reconnect", () => {
       action: "warn",
       pending: "swap-stylesheet",
     });
-    expect(planAssetReload(LOADED, NEW_JS, { draftDirty: true })).toEqual({ action: "warn", pending: "reload-document" });
+    expect(planAssetReload(LOADED, NEW_JS, { draftDirty: true })).toEqual({
+      action: "warn",
+      pending: "reload-document",
+    });
   });
 
   it("treats invalid manifests as a safe no-op", () => {

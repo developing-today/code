@@ -218,10 +218,10 @@ run_watchdog_offsite
 expect_ok offsite-present
 
 # offsite absent (planted) while the record says complete -> non-zero
-# naming the R2 absence: this is the #3914 failure shape
+# naming the backup-Drive absence: this is the #3914 failure shape
 printf '' >"$R2_LISTING"
 run_watchdog_offsite
-expect_named_failure offsite-absent R2
+expect_named_failure offsite-absent "backup Drive"
 
 # offsite check disabled -> the same absence is not a violation
 # (pre-#3914 behavior for jobs/hosts without the opt-in)

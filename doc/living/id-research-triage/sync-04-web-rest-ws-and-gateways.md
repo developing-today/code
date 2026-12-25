@@ -53,3 +53,16 @@
 - **Dedupe evidence**: `#21519` covers `GraphQueryIR` and `#21544`/`#21546` cover REST/WS; GraphQL read/subscription evaluation and per-protocol latency-budget guidance remain un-issued.
 - **Acceptance sketch**:
   1. Benchmark/evaluate GraphQL over `GraphQueryIR` with capability-filtered `graphql-transport-ws` subscriptions and publish per-protocol latency budgets in platform docs.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0193` | 3 | **Clustered -> Packet Y4-A** | Browser quota, eviction, and process-restart proofs (`QuotaExceededError`, full browser relaunch persistence, honest unsynced-draft loss after whole-origin eviction). |
+| `IDEA-0209` | 3 | **Clustered -> Packet Y4-B** | Real-time per-document collaboration sessions in the web UI (save-button sync first, real-time sync + old-version GC later). |
+| `IDEA-0212` | 3 | **Clustered -> Packet Y4-A** | Self-hosted tier differs by adapters only, never by protocol behaviour (`#9087`). |
+| `IDEA-0213` | 3 | **Partially landed / deduped (`#13918`, `#14774` landed; `#17070` open)** | Service-worker offline shell + IndexedDB cache landed; remaining offline-drafts E2E regression is tracked by open `#17070`. |
+| `IDEA-0454` | 3 | **Superseded / split across `#21544`, `#21546`, & Packet Y4-C** | Track E REST/WS/GraphQL audit completed 2026-12-02; REST (`#21544`) and WS (`#21546`) are filed, leaving GraphQL (`IDEA-0467`) and latency-budget docs in Packet Y4-C. |
+| `IDEA-0467` | 3 | **Clustered -> Packet Y4-C** | GraphQL read surface over records/documents/graph queries with `graphql-transport-ws` subscriptions filtered by querier capability. |
+| `IDEA-0575` | 3 | **Deduped -> open `#21533`** | Sender-constrained HTTP/REST/WS capability wire profile (RFC 9421 / RFC 9449 DPoP) and REST-only agent gateway is verbatim `#21533`. |
+| `IDEA-0576` | 3 | **Deduped -> open `#21533`** | Attenuated ActivityPub/Fediverse bridge and zero-install fragment-to-DPoP plain web capability gateway is verbatim `#21533`. |
+| `IDEA-0588` | 3 | **Deduped -> open `#21543`** | Remote credentialed access for `/v1/runs` and `/v1/sessions/*` is verbatim `#21543`. |
+| `IDEA-0589` | 3 | **Deduped -> open `#21544`** | REST API contract standardization (RFC 9457 errors, cursor pagination, `Idempotency-Key`) is verbatim `#21544`. |
+| `IDEA-0591` | 3 | **Deduped -> open `#21546`** | WebSocket hardening (frame caps, `/ws/stream` auth & lag), binary `#5808` postcard frames, and `Sec-WebSocket-Protocol` routing is verbatim `#21546`. |

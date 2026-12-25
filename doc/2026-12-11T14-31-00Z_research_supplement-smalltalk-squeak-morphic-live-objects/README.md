@@ -57,3 +57,10 @@ Newspeak redesigns Smalltalk modularity around object-capability security (see [
 3. [Self Language](https://selflanguage.org/)
 4. [Glamorous Toolkit](https://gtoolkit.com/)
 5. [Newspeak Language](https://newspeaklanguage.org/)
+Glamorous Toolkit extends this tradition into *moldable development*: domain objects define lightweight contextual inspector views (graphs, tables, previews) directly alongside their methods so developers inspect data in domain-appropriate representations rather than raw field dumps (see [Glamorous Toolkit](https://gtoolkit.com/)).
+| System | Persistence Model | Inspection / UI Model | Authority / Modularity | Key Lesson for ID |
+| --- | --- | --- | --- | --- |
+| Pharo / OpenSmalltalk | Snapshot image + source sync | Live browser and debugger | Global class dictionary | Pair live state with reproducible declarative logs |
+| Self / Morphic | Prototype object graph | Direct-manipulation composable morphs | Prototype delegation | Make UI widgets inspectable, composable entities |
+| Glamorous Toolkit | Live image + Git repos | Moldable per-object contextual views | Smalltalk reflection | Let domain types declare custom inspector views |
+| Newspeak | Stateless module classes | Live IDE + object mirrors | Zero globals; injected platform caps | Pass platform capabilities explicitly at instantiation |

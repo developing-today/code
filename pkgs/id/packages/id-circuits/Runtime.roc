@@ -60,4 +60,27 @@ Runtime := {}.{
                 else { Ok(available_mwh - required) }
         } }
     }
+
+    LoadSegment := { duration_min : U64, load_mw : U64 }.{}
+    SequenceFailure := [TooManySegments, EnergyOutOfRange, FractionOutOfRange, SegmentFailed(U64, RemainingFailure)].{}
+
+    ## Run at most 64 ideal constant-load segments using one effective fraction.
+    ## Each segment rounds up independently; errors identify the first index.
+    remaining_after : U64, U64, List(LoadSegment) -> Try(U64, SequenceFailure)
+    remaining_after = |available_mwh, effective_bps, segments| {
+        if List.len(segments) > 64 { Err(SequenceFailure.TooManySegments) }
+        else if available_mwh > 1_000_000_000_000 { Err(SequenceFailure.EnergyOutOfRange) }
+        else if effective_bps == 0 or effective_bps > 10_000 { Err(SequenceFailure.FractionOutOfRange) }
+        else {
+            begin : Try(U64, SequenceFailure)
+            begin = Ok(available_mwh)
+            List.fold_with_index(segments, begin, |current, item, index| match current {
+                Err(_) => current
+                Ok(balance) => match remaining_energy(balance, item.duration_min, item.load_mw, effective_bps) {
+                    Err(reason) => Err(SequenceFailure.SegmentFailed(index, reason))
+                    Ok(remaining) => Ok(remaining)
+                }
+            })
+        }
+    }
 }

@@ -1,7 +1,8 @@
 # Doubling Cube Drills
 
-Backgammon doubling cube drills for `roc-world`, `roc-web-wasm` and
-line-oriented `roc-stdio` (#26258). The existing backgammon app has no cube,
+Backgammon doubling cube drills targeting all eight `app.toml` platforms
+(`roc-world`, `roc-web-wasm`, line-oriented `roc-stdio`, `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`; #26258). The existing backgammon app has no cube,
 so this app trains the cube decision on its own, with no checker play.
 
 Each drill shows ten positions. Both sides have a few checkers left on
@@ -69,3 +70,12 @@ node pkgs/id/apps/cube-drills/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+## Manifest metadata
+
+Declared in `app.toml` (`id = "cube-drills"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cube-drills"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cube-drills-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` defines `wants = |_model| "{}"`)
+- **Tests:** 27 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)

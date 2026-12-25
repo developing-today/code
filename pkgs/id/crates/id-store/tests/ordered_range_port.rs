@@ -18,16 +18,27 @@ const UPPER: &[u8] = b"b";
 type Rows = Vec<(Vec<u8>, i64)>;
 
 fn expected(rows: &[(&[u8], i64)]) -> Rows {
-    rows.iter().map(|(key, value)| (key.to_vec(), *value)).collect()
+    rows.iter()
+        .map(|(key, value)| (key.to_vec(), *value))
+        .collect()
 }
 
 fn assert_range_history(before: Rows, snapshot: Rows, fresh: Rows, reopened: Rows) {
     let initial = expected(&[(b"a", 1), (b"a\0", 2), (b"ab", 3)]);
     let committed = expected(&[(b"a", 9), (b"a\0", 2), (b"ab", 3), (b"ay", 4)]);
-    assert_eq!(before, initial, "range is byte-ordered and excludes the upper bound");
-    assert_eq!(snapshot, initial, "an existing snapshot must not see a later commit");
+    assert_eq!(
+        before, initial,
+        "range is byte-ordered and excludes the upper bound"
+    );
+    assert_eq!(
+        snapshot, initial,
+        "an existing snapshot must not see a later commit"
+    );
     assert_eq!(fresh, committed, "a new reader must see the whole commit");
-    assert_eq!(reopened, committed, "aborted insertion and update must not survive reopen");
+    assert_eq!(
+        reopened, committed,
+        "aborted insertion and update must not survive reopen"
+    );
 }
 
 fn redb_rows(read: &ReadTransaction) -> Rows {
@@ -36,10 +47,14 @@ fn redb_rows(read: &ReadTransaction) -> Rows {
 
 fn redb_range(read: &ReadTransaction, lower: &[u8], upper: &[u8]) -> Rows {
     let table = read.open_table(TABLE).unwrap();
-    table.range(lower..upper).unwrap().map(|row| {
-        let (key, value) = row.unwrap();
-        (key.value().to_vec(), value.value())
-    }).collect()
+    table
+        .range(lower..upper)
+        .unwrap()
+        .map(|row| {
+            let (key, value) = row.unwrap();
+            (key.value().to_vec(), value.value())
+        })
+        .collect()
 }
 
 #[test]
@@ -78,7 +93,12 @@ fn redb_ordered_range_preserves_snapshot_and_abort() {
     drop(reader);
     drop(db);
     let reopened = Database::open(&path).unwrap();
-    assert_range_history(before, snapshot, fresh, redb_rows(&reopened.begin_read().unwrap()));
+    assert_range_history(
+        before,
+        snapshot,
+        fresh,
+        redb_rows(&reopened.begin_read().unwrap()),
+    );
 }
 
 fn sqlite_rows(connection: &Connection) -> Rows {
@@ -89,8 +109,11 @@ fn sqlite_range(connection: &Connection, lower: &[u8], upper: &[u8]) -> Rows {
     let mut statement = connection
         .prepare("SELECT key, value FROM range_witness WHERE key >= ?1 AND key < ?2 ORDER BY key")
         .unwrap();
-    statement.query_map(params![lower, upper], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap().collect::<Result<_, _>>().unwrap()
+    statement
+        .query_map(params![lower, upper], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
 }
 
 #[test]
@@ -99,13 +122,20 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     let path = scratch.path().join("range.sqlite");
     let mut writer = Connection::open(&path).unwrap();
     writer.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
-    let mode: String = writer.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0)).unwrap();
+    let mode: String = writer
+        .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+        .unwrap();
     assert_eq!(mode, "wal");
-    writer.execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)")
+    writer
+        .execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)")
         .unwrap();
     let seed = writer.transaction().unwrap();
     for (key, value) in BASE {
-        seed.execute("INSERT INTO range_witness VALUES (?1, ?2)", params![*key, *value]).unwrap();
+        seed.execute(
+            "INSERT INTO range_witness VALUES (?1, ?2)",
+            params![*key, *value],
+        )
+        .unwrap();
     }
     seed.commit().unwrap();
     let mut reader = Connection::open(&path).unwrap();
@@ -114,15 +144,32 @@ fn sqlite_ordered_range_preserves_snapshot_and_abort() {
     let before = sqlite_rows(&read);
 
     let commit = writer.transaction().unwrap();
-    commit.execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER]).unwrap();
-    commit.execute("INSERT INTO range_witness VALUES (?1, 4)", [b"ay".as_slice()]).unwrap();
+    commit
+        .execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER])
+        .unwrap();
+    commit
+        .execute(
+            "INSERT INTO range_witness VALUES (?1, 4)",
+            [b"ay".as_slice()],
+        )
+        .unwrap();
     commit.commit().unwrap();
     let snapshot = sqlite_rows(&read);
     let fresh = sqlite_rows(&writer);
 
     let abort = writer.transaction().unwrap();
-    abort.execute("UPDATE range_witness SET value = 99 WHERE key = ?1", [LOWER]).unwrap();
-    abort.execute("INSERT INTO range_witness VALUES (?1, 78)", [b"ax".as_slice()]).unwrap();
+    abort
+        .execute(
+            "UPDATE range_witness SET value = 99 WHERE key = ?1",
+            [LOWER],
+        )
+        .unwrap();
+    abort
+        .execute(
+            "INSERT INTO range_witness VALUES (?1, 78)",
+            [b"ax".as_slice()],
+        )
+        .unwrap();
     abort.rollback().unwrap();
     read.commit().unwrap();
     drop(reader);
@@ -169,10 +216,22 @@ fn ordered_range_fixture_writer() {
             let mut db = Connection::open(&path).unwrap();
             db.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
             let tx = db.transaction().unwrap();
-            tx.execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER]).unwrap();
-            tx.execute("INSERT INTO range_witness VALUES (?1, 4)", [b"ay".as_slice()]).unwrap();
+            tx.execute("UPDATE range_witness SET value = 9 WHERE key = ?1", [LOWER])
+                .unwrap();
+            tx.execute(
+                "INSERT INTO range_witness VALUES (?1, 4)",
+                [b"ay".as_slice()],
+            )
+            .unwrap();
             if delete {
-                assert_eq!(tx.execute("DELETE FROM range_witness WHERE key = ?1", [b"a\0".as_slice()]).unwrap(), 1);
+                assert_eq!(
+                    tx.execute(
+                        "DELETE FROM range_witness WHERE key = ?1",
+                        [b"a\0".as_slice()]
+                    )
+                    .unwrap(),
+                    1
+                );
             }
             if commit {
                 tx.commit().unwrap();
@@ -206,11 +265,20 @@ fn ordered_range_recovers_after_writer_process_stop() {
             } else {
                 let db = Connection::open(&path).unwrap();
                 db.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
-                let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+                let mode: String = db
+                    .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+                    .unwrap();
                 assert_eq!(mode, "wal");
-                db.execute_batch("CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)").unwrap();
+                db.execute_batch(
+                    "CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)",
+                )
+                .unwrap();
                 for (key, value) in BASE {
-                    db.execute("INSERT INTO range_witness VALUES (?1, ?2)", params![*key, *value]).unwrap();
+                    db.execute(
+                        "INSERT INTO range_witness VALUES (?1, ?2)",
+                        params![*key, *value],
+                    )
+                    .unwrap();
                 }
             }
 
@@ -218,10 +286,14 @@ fn ordered_range_recovers_after_writer_process_stop() {
                 .args(["--ignored", "--exact", "ordered_range_fixture_writer"])
                 .env("ID_RANGE_FIXTURE_DB", &path)
                 .env("ID_RANGE_FIXTURE_READY", &ready)
-                .env("ID_RANGE_FIXTURE_COMMIT", if committed { "yes" } else { "no" })
+                .env(
+                    "ID_RANGE_FIXTURE_COMMIT",
+                    if committed { "yes" } else { "no" },
+                )
                 .env("ID_RANGE_FIXTURE_BACKEND", backend)
                 .env("ID_RANGE_FIXTURE_DELETE", "yes")
-                .spawn().unwrap();
+                .spawn()
+                .unwrap();
             let until = Instant::now() + Duration::from_secs(10);
             let published = loop {
                 if std::fs::read(&ready).is_ok_and(|bytes| bytes == b"ready") {
@@ -234,7 +306,10 @@ fn ordered_range_recovers_after_writer_process_stop() {
             };
             let _ = child.kill();
             let status = child.wait().unwrap();
-            assert!(published && !status.success(), "{backend}: fixture child must stop after readiness");
+            assert!(
+                published && !status.success(),
+                "{backend}: fixture child must stop after readiness"
+            );
 
             let observed = if backend == "redb" {
                 let db = Database::open(&path).unwrap();
@@ -323,15 +398,20 @@ fn cold_wal_concurrent_readers_2_20_200() {
         {
             let db = Connection::open(&path).unwrap();
             db.busy_timeout(SQLITE_BUSY_TIMEOUT).unwrap();
-            let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0)).unwrap();
+            let mode: String = db
+                .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(mode, "wal");
             db.execute_batch(
                 "CREATE TABLE range_witness (key BLOB PRIMARY KEY, value INTEGER NOT NULL)",
             )
             .unwrap();
             for (key, value) in BASE {
-                db.execute("INSERT INTO range_witness VALUES (?1, ?2)", params![*key, *value])
-                    .unwrap();
+                db.execute(
+                    "INSERT INTO range_witness VALUES (?1, ?2)",
+                    params![*key, *value],
+                )
+                .unwrap();
             }
         }
         // Commit via a child writer that is SIGKILLed immediately after commit so
@@ -357,7 +437,10 @@ fn cold_wal_concurrent_readers_2_20_200() {
         };
         let _ = child.kill();
         let status = child.wait().unwrap();
-        assert!(published && !status.success(), "clients={clients}: writer must stop after commit");
+        assert!(
+            published && !status.success(),
+            "clients={clients}: writer must stop after commit"
+        );
         let wal_path = scratch.path().join("cold-wal.sqlite-wal");
         let wal_meta = std::fs::metadata(&wal_path);
         assert!(
@@ -376,10 +459,18 @@ fn cold_wal_concurrent_readers_2_20_200() {
         let mut armed = Vec::with_capacity(clients);
         for idx in 0..clients {
             let conn = Connection::open(&path);
-            assert!(conn.is_ok(), "clients={clients} reader={idx} open failed: {:?}", conn.err());
+            assert!(
+                conn.is_ok(),
+                "clients={clients} reader={idx} open failed: {:?}",
+                conn.err()
+            );
             let conn = conn.unwrap();
             let bt = conn.busy_timeout(SQLITE_BUSY_TIMEOUT);
-            assert!(bt.is_ok(), "clients={clients} reader={idx} busy_timeout failed: {:?}", bt.err());
+            assert!(
+                bt.is_ok(),
+                "clients={clients} reader={idx} busy_timeout failed: {:?}",
+                bt.err()
+            );
             armed.push(conn);
         }
         let arm_elapsed = arm_start.elapsed();
@@ -434,7 +525,9 @@ fn cold_wal_concurrent_readers_2_20_200() {
             max_reader_elapsed.as_secs_f64() * 1000.0,
             errors.len()
         );
-        assert!(errors.is_empty(), "clients={clients} cold WAL reader errors: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "clients={clients} cold WAL reader errors: {errors:?}"
+        );
     }
 }
-

@@ -96,3 +96,18 @@ The cap and stale threshold can be overridden for a manual run with
 ```sh
 python3 ~/git/code/infra/cargo-target-janitor/tests/test_cargo_target_janitor.py
 ```
+
+## Schedule Registry
+
+Recurring schedules for `cargo-target-janitor` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- **Surface 2b (laptop user systemd timer):** `cargo-target-janitor.timer`
+  (`OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=10m`,
+  triggering `cargo-target-janitor.service`; unit
+  `systemd/cargo-target-janitor.timer`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/cargo-target-janitor.yml`
+  (`17 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever the timer cadence or CI
+schedule changes.

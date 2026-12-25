@@ -52,6 +52,34 @@ export interface CloudflareD1ProviderConfig {
   apiToken: string;
   fetch?: FetchLike;
   apiBase?: string;
+  /** Per-request abort timeout in milliseconds (positive safe integer, default 15_000). */
+  timeoutMs?: number;
+  /** Max pages scanned during exact-name lookup (1..20, default 5). */
+  maxLookupPages?: number;
+}
+
+export interface D1ProviderStats {
+  calls: number;
+  succeeded: number;
+  retryableFailures: number;
+  permanentFailures: number;
+  timeouts: number;
+  lastRetryAfterMs: number | null;
+  totalLatencyMs: number;
+}
+
+/** Parse an HTTP Retry-After header (delta seconds or HTTP-date) into non-negative ms. */
+export function parseRetryAfterMs(header: string | null | undefined, nowMs: number = Date.now()): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (trimmed === "") return null;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isSafeInteger(seconds) ? seconds * 1000 : null;
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isNaN(parsedDate)) return null;
+  return Math.max(0, parsedDate - nowMs);
 }
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
@@ -77,6 +105,10 @@ interface D1Database {
 interface Envelope {
   success?: unknown;
   result?: unknown;
+  result_info?: {
+    page?: unknown;
+    total_pages?: unknown;
+  };
 }
 
 function retryableStatus(status: number): boolean {
@@ -88,6 +120,17 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
   private readonly apiToken: string;
   private readonly fetchFn: FetchLike;
   private readonly apiBase: string;
+  private readonly timeoutMs: number;
+  private readonly maxLookupPages: number;
+  private stats: D1ProviderStats = {
+    calls: 0,
+    succeeded: 0,
+    retryableFailures: 0,
+    permanentFailures: 0,
+    timeouts: 0,
+    lastRetryAfterMs: null,
+    totalLatencyMs: 0,
+  };
 
   constructor(config: CloudflareD1ProviderConfig) {
     if (!ACCOUNT_ID.test(config.accountId)) {
@@ -99,10 +142,36 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
     if (TOKEN_CONTROL_CHARS.test(config.apiToken)) {
       throw new Error("D1 provider: API token contains invalid header characters");
     }
+    const timeoutMs = config.timeoutMs ?? 15_000;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+      throw new RangeError(`D1 provider: timeoutMs must be a positive safe integer, got ${timeoutMs}`);
+    }
+    const maxLookupPages = config.maxLookupPages ?? 5;
+    if (!Number.isSafeInteger(maxLookupPages) || maxLookupPages < 1 || maxLookupPages > 20) {
+      throw new RangeError(`D1 provider: maxLookupPages must be an integer in 1..20, got ${maxLookupPages}`);
+    }
     this.accountId = config.accountId;
     this.apiToken = config.apiToken;
     this.fetchFn = config.fetch ?? ((input, init) => fetch(input, init));
     this.apiBase = (config.apiBase ?? CLOUDFLARE_API_BASE).replace(/\/+$/, "");
+    this.timeoutMs = timeoutMs;
+    this.maxLookupPages = maxLookupPages;
+  }
+
+  getStats(): D1ProviderStats {
+    return { ...this.stats };
+  }
+
+  resetStats(): void {
+    this.stats = {
+      calls: 0,
+      succeeded: 0,
+      retryableFailures: 0,
+      permanentFailures: 0,
+      timeouts: 0,
+      lastRetryAfterMs: null,
+      totalLatencyMs: 0,
+    };
   }
 
   private databasesUrl(): string {
@@ -111,12 +180,20 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
 
   /** One management call. Returns the parsed envelope on success, or
    * the HTTP status for the caller to interpret; throws ProviderError
-   * for network faults and malformed answers. */
+   * for network faults, timeouts, and malformed answers. */
   private async call(
     what: string,
     url: string,
     init: { method: string; body?: unknown },
   ): Promise<{ ok: true; envelope: Envelope } | { ok: false; status: number }> {
+    const startedAt = Date.now();
+    this.stats.calls += 1;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
     let res: Response;
     try {
       res = await this.fetchFn(url, {
@@ -126,20 +203,44 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
           ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         },
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        signal: controller.signal,
       });
     } catch {
+      this.stats.totalLatencyMs += Math.max(0, Date.now() - startedAt);
+      this.stats.retryableFailures += 1;
+      if (timedOut) {
+        this.stats.timeouts += 1;
+        throw new ProviderError(`D1 ${what}: the Cloudflare API timed out after ${this.timeoutMs}ms`, true);
+      }
       throw new ProviderError(`D1 ${what}: the Cloudflare API could not be reached`, true);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) return { ok: false, status: res.status };
+    this.stats.totalLatencyMs += Math.max(0, Date.now() - startedAt);
+    if (!res.ok) {
+      const retryAfterMs = parseRetryAfterMs(res.headers?.get?.("retry-after"));
+      if (retryAfterMs !== null) {
+        this.stats.lastRetryAfterMs = retryAfterMs;
+      }
+      if (retryableStatus(res.status)) {
+        this.stats.retryableFailures += 1;
+      } else if (res.status !== 404 || what !== "drop") {
+        this.stats.permanentFailures += 1;
+      }
+      return { ok: false, status: res.status };
+    }
     let envelope: Envelope;
     try {
       envelope = (await res.json()) as Envelope;
     } catch {
+      this.stats.retryableFailures += 1;
       throw new ProviderError(`D1 ${what}: the Cloudflare API answered with a body that is not JSON`, true);
     }
     if (envelope.success !== true) {
+      this.stats.retryableFailures += 1;
       throw new ProviderError(`D1 ${what}: the Cloudflare API reported failure`, true);
     }
+    this.stats.succeeded += 1;
     return { ok: true, envelope };
   }
 
@@ -178,31 +279,42 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
 
   async findDatabase(requestId: string): Promise<TenantDatabaseHandle | null> {
     const name = tenantDatabaseName(requestId);
-    const url = `${this.databasesUrl()}?name=${encodeURIComponent(name)}&per_page=100`;
-    const answer = await this.call("lookup", url, { method: "GET" });
-    if (!answer.ok) {
-      throw new ProviderError(
-        `D1 lookup: the Cloudflare API refused with HTTP ${answer.status}`,
-        retryableStatus(answer.status),
-      );
+    const matches: D1Database[] = [];
+    for (let page = 1; page <= this.maxLookupPages; page += 1) {
+      const pageParam = page === 1 ? "" : `&page=${page}`;
+      const url = `${this.databasesUrl()}?name=${encodeURIComponent(name)}&per_page=100${pageParam}`;
+      const answer = await this.call("lookup", url, { method: "GET" });
+      if (!answer.ok) {
+        throw new ProviderError(
+          `D1 lookup: the Cloudflare API refused with HTTP ${answer.status}`,
+          retryableStatus(answer.status),
+        );
+      }
+      const result = answer.envelope.result;
+      if (!Array.isArray(result)) {
+        throw new ProviderError("D1 lookup: the answer carries no database list", true);
+      }
+      // The API's name filter is a search, not an equality test: only an
+      // exact name is this request's database. Ignore null or non-object entries
+      // rather than throwing a raw TypeError on malformed API payloads.
+      for (const db of result as unknown[]) {
+        if (typeof db === "object" && db !== null && !Array.isArray(db) && (db as D1Database).name === name) {
+          matches.push(db as D1Database);
+        }
+      }
+      if (matches.length > 1) {
+        // Names are unique within an account; two answers means the
+        // lookup cannot be trusted, so nothing is adopted on a guess.
+        throw new ProviderError("D1 lookup: more than one database carries this tenant's name", false);
+      }
+      const totalPagesRaw = answer.envelope.result_info?.total_pages;
+      const totalPages =
+        typeof totalPagesRaw === "number" && Number.isSafeInteger(totalPagesRaw) && totalPagesRaw >= 1
+          ? totalPagesRaw
+          : 1;
+      if (page >= totalPages || result.length === 0) break;
     }
-    const result = answer.envelope.result;
-    if (!Array.isArray(result)) {
-      throw new ProviderError("D1 lookup: the answer carries no database list", true);
-    }
-    // The API's name filter is a search, not an equality test: only an
-    // exact name is this request's database. Ignore null or non-object entries
-    // rather than throwing a raw TypeError on malformed API payloads.
-    const matches = (result as unknown[]).filter(
-      (db): db is D1Database =>
-        typeof db === "object" && db !== null && !Array.isArray(db) && (db as D1Database).name === name,
-    );
     if (matches.length === 0) return null;
-    if (matches.length > 1) {
-      // Names are unique within an account; two answers means the
-      // lookup cannot be trusted, so nothing is adopted on a guess.
-      throw new ProviderError("D1 lookup: more than one database carries this tenant's name", false);
-    }
     return CloudflareD1Provider.handle(matches[0], "lookup");
   }
 

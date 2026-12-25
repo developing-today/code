@@ -26,6 +26,7 @@ public final class NdefUriDecoderFixtureTest {
         rejectsUnicodeFormatAndSpaceCharsAndPreservesDefensiveCopies();
         verifiesSharedIdUriFixtures();
         verifiesValueSemanticsAndDecodeSingle();
+        verifiesResultAccessorsAndSafePreview();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
 
@@ -270,9 +271,9 @@ public final class NdefUriDecoderFixtureTest {
             throw new AssertionError("identical Record values must be equal with matching hashCode");
         }
         NdefUriDecoder.Result single = NdefUriDecoder.decodeSingle(r1);
-        NdefUriDecoder.Result listRes = NdefUriDecoder.decode(List.of(r2));
+        NdefUriDecoder.Result listRes = NdefUriDecoder.decode(Collections.singletonList(r2));
         if (!single.equals(listRes) || single.hashCode() != listRes.hashCode()) {
-            throw new AssertionError("decodeSingle must match decode(List.of(record)): " + single);
+            throw new AssertionError("decodeSingle must match decode(singletonList(record)): " + single);
         }
         String text = single.toString();
         if (text.contains("secret") || text.contains("hidden") || !text.contains("id://example.test/ns/item")) {
@@ -282,6 +283,35 @@ public final class NdefUriDecoderFixtureTest {
         NdefUriDecoder.Rejected expectedNoRecord = new NdefUriDecoder.Rejected(NdefUriDecoder.Rejection.NO_RECORD);
         if (!expectedNoRecord.equals(nullSingle) || !expectedNoRecord.toString().equals("Rejected[NO_RECORD]")) {
             throw new AssertionError("decodeSingle(null) must yield Rejected[NO_RECORD]: " + nullSingle);
+        }
+    }
+
+    private static void verifiesResultAccessorsAndSafePreview() {
+        String uri = "id://alice:secret@example.test/ns/item?token=hidden#frag";
+        NdefUriDecoder.Record record = NdefUriDecoder.createIdUriRecord(uri);
+        NdefUriDecoder.Result ok = NdefUriDecoder.decodeSingle(record);
+        if (!ok.isCandidate()
+                || ok.isRejected()
+                || !uri.equals(ok.candidateUriOrNull())
+                || ok.rejectionOrNull() != null
+                || !"id://example.test/ns/item".equals(ok.safePreview())
+                || !"id://example.test/ns/item".equals(NdefUriDecoder.safePreview(uri))) {
+            throw new AssertionError("Result candidate accessors and safePreview mismatch: " + ok);
+        }
+
+        NdefUriDecoder.Result bad = NdefUriDecoder.decodeSingle(null);
+        if (bad.isCandidate()
+                || !bad.isRejected()
+                || bad.candidateUriOrNull() != null
+                || bad.rejectionOrNull() != NdefUriDecoder.Rejection.NO_RECORD
+                || !bad.safePreview().isEmpty()) {
+            throw new AssertionError("Result rejected accessors mismatch: " + bad);
+        }
+
+        if (!NdefUriDecoder.isIdUriCandidate("id://example.test/ns/item")
+                || NdefUriDecoder.isIdUriCandidate(null)
+                || NdefUriDecoder.isIdUriCandidate("https://example.test/ns/item")) {
+            throw new AssertionError("isIdUriCandidate failed basic shape checks");
         }
     }
 

@@ -61,3 +61,13 @@
 - **Acceptance sketch**:
   1. Wire `resources.files` loading, confined `program.source` execution, and declared route binding from `app_manifest.rs`.
   2. Add confinement tests proving undeclared routes or file paths outside `resources.files` fail closed.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0381` | 3 | **Clustered -> Packet D2-C** | Discovery v4 follow-ons (§9): default subscription budgets, attestation object format, local reputation computation, hosted delist-transparency practice. |
+| `IDEA-0383` | 3 | **Clustered -> Packet D2-D** | Execute and bind discovered apps (`resources.files`, `program.source`, declared route confinement in `app_manifest.rs:89`). |
+| `IDEA-0384` | 3 | **Clustered -> Packet D2-C** | ID recommendations across all object types (arithmetic v1: signed edges, recency/diversity shaping, popularity cap, hard privacy opt-outs). |
+| `IDEA-0512` | 2 | **Clustered -> Packet D2-C** | Signed content-addressed world/app listing records any host may mirror, with strict private-world non-disclosure rule. |
+| `IDEA-0562` | 3 | **Deduped -> open `#21508` (and `#21470`)** | Jini-leased namespace bindings, UTS #39 confusable guards, anti-squatting, and forkable dispute trails are verbatim `#21508` / `#21470`. |
+| `IDEA-0623` | 3 | **Clustered -> Packet D2-A** | Remix purity-delta re-certification and zero-trust-inheritance gate (`program_bundle.rs` + `cap_diff.rs`). |
+| `IDEA-0629` | 2 | **Clustered -> Packet D2-B** | Thundering-herd-proof namespace resolution (immutable signed snapshots, +/-20% jittered leases, singleflight coalescing, <=16 MiB negative LRU, local petname immunity). |
+| `IDEA-0645` | 2 | **Clustered -> Packet D2-B** | Four-layer zero-monopoly cross-namespace discovery fabric (petnames/friends, DHT+pkarr, public iroh-gossip freshness, competing federated registries). |

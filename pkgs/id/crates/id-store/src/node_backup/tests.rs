@@ -394,3 +394,46 @@ fn restore_rejects_dangling_symlink_target_and_framed_media_type_tamper() {
     assert!(restore_node_backup(&flipped_path, &target, &overwrite).is_err());
     assert_eq!(fs::read(&sentinel).unwrap(), b"UNTOUCHED");
 }
+
+/// #30278: blob-migration sidecars (`hash.metadata` head and
+/// `hash.metadata.<hex>` snapshots) enter the archive and round-trip
+/// through restore; lookalike names do not.
+#[test]
+fn backup_includes_blob_migration_sidecar_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_root = dir.path().join("node-src");
+    fs::create_dir_all(&src_root).unwrap();
+    fs::write(src_root.join("node.json"), r#"{"name":"alpha"}"#).unwrap();
+    let snapshot_name = format!("hash.metadata.{}", "ab".repeat(32));
+    fs::write(src_root.join("hash.metadata"), b"head-bytes").unwrap();
+    fs::write(src_root.join(&snapshot_name), b"snapshot-bytes").unwrap();
+    fs::write(src_root.join("hash.metadata.nothex"), b"nope").unwrap();
+    fs::write(src_root.join("other.metadata"), b"nope").unwrap();
+
+    let archive_path = dir.path().join("node-backup.idb2");
+    let opts = NodeBackupOptions::new("node-alpha", 1_700_000_000_000);
+    create_node_backup(&src_root, &archive_path, &opts).unwrap();
+
+    let verified = verify_node_backup(&archive_path).unwrap();
+    let names: Vec<&str> = verified
+        .manifest
+        .entries
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(names.contains(&"hash.metadata"), "{names:?}");
+    assert!(names.contains(&snapshot_name.as_str()), "{names:?}");
+    assert!(!names.contains(&"hash.metadata.nothex"), "{names:?}");
+    assert!(!names.contains(&"other.metadata"), "{names:?}");
+
+    let dst_root = dir.path().join("node-dst");
+    restore_node_backup(&archive_path, &dst_root, &NodeRestoreOptions::default()).unwrap();
+    assert_eq!(
+        fs::read(dst_root.join("hash.metadata")).unwrap(),
+        b"head-bytes"
+    );
+    assert_eq!(
+        fs::read(dst_root.join(&snapshot_name)).unwrap(),
+        b"snapshot-bytes"
+    );
+}

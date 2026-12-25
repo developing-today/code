@@ -1,7 +1,8 @@
 # Lights Out
 
-A deterministic single-player light-toggling puzzle for `roc-world`,
-`roc-web-wasm` and line-oriented `roc-stdio` (#26148).
+A deterministic single-player light-toggling puzzle targeting all eight
+`app.toml` platforms (`roc-world`, `roc-web-wasm`, line-oriented `roc-stdio`,
+`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`; #26148).
 
 The board is a 5×5 grid of lights. Pressing a light toggles it and its
 orthogonal neighbours. Turn every light off to win.
@@ -51,3 +52,10 @@ node pkgs/id/apps/lights-out/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+## Manifest metadata (`app.toml`)
+
+- **App:** `lights-out` (`Lights Out`, `0.1.0`), web adapter route `/lights-out`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lights-out-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 17 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)

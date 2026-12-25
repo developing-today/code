@@ -31,6 +31,23 @@ AsciiWords := {}.{
         Err(reason) => Err(reason)
     }
 
+    SlugPreview := { slug : Str, omitted_words : U64 }.{}
+
+    ## Keep the largest leading sequence of whole words under the output budget.
+    ## Hyphens count toward output; input validation always uses the full input.
+    slug_preview : Str, U64, U64 -> Try(SlugPreview, [OverByteBudget])
+    slug_preview = |text, input_budget, output_budget| match split(text, input_budget) {
+        Err(reason) => Err(reason)
+        Ok(words) => {
+            picked = List.fold_until(words, { words: [], bytes: 0.U64 }, |state, word| {
+                size = Str.count_utf8_bytes(word) + (if List.is_empty(state.words) { 0 } else { 1 })
+                if size > output_budget - state.bytes { Break(state) }
+                else { Continue({ words: List.append(state.words, word), bytes: state.bytes + size }) }
+            })
+            Ok({ slug: Str.join_with(picked.words, "-"), omitted_words: List.len(words) - List.len(picked.words) })
+        }
+    }
+
     ## Render an already-tokenized list of lowercase ASCII words in the requested style.
     format_words : List(Str), Style -> Str
     format_words = |words, style| match style {
@@ -84,6 +101,55 @@ AsciiWords := {}.{
         }
     }
 
+    ## Whether non-empty text within budget is already in canonical kebab-case.
+    is_kebab_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_kebab_case = |text, limit| match convert(text, limit, Style.Kebab) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical snake_case.
+    is_snake_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_snake_case = |text, limit| match convert(text, limit, Style.Snake) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical CONSTANT_CASE.
+    is_constant_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_constant_case = |text, limit| match convert(text, limit, Style.Constant) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical camelCase.
+    is_camel_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_camel_case = |text, limit| match convert(text, limit, Style.Camel) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical PascalCase.
+    is_pascal_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_pascal_case = |text, limit| match convert(text, limit, Style.Pascal) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical dot.case.
+    is_dot_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_dot_case = |text, limit| match convert(text, limit, Style.Dot) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical Title Case.
+    is_title_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_title_case = |text, limit| match convert(text, limit, Style.Title) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
 }
 
 is_upper : U8 -> Bool
@@ -124,3 +190,20 @@ expect AsciiWords.is_ascii_identifier("_valid_id9", 64) == Ok(Bool.True)
 expect AsciiWords.is_ascii_identifier("9invalid", 64) == Ok(Bool.False)
 expect AsciiWords.is_ascii_identifier("", 64) == Ok(Bool.False)
 expect AsciiWords.is_ascii_identifier("has-dash", 64) == Ok(Bool.False)
+expect AsciiWords.is_kebab_case("http-server2-config", 64) == Ok(Bool.True)
+expect AsciiWords.is_kebab_case("http--server", 64) == Ok(Bool.False)
+expect AsciiWords.is_kebab_case("", 64) == Ok(Bool.False)
+expect AsciiWords.is_snake_case("http_server2_config", 64) == Ok(Bool.True)
+expect AsciiWords.is_snake_case("Http_Server", 64) == Ok(Bool.False)
+expect AsciiWords.is_constant_case("HTTP_SERVER2_CONFIG", 64) == Ok(Bool.True)
+expect AsciiWords.is_constant_case("http_server", 64) == Ok(Bool.False)
+expect AsciiWords.is_camel_case("httpServer2Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_camel_case("HttpServer2Config", 64) == Ok(Bool.False)
+expect AsciiWords.is_pascal_case("HttpServer2Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_pascal_case("httpServer2Config", 64) == Ok(Bool.False)
+expect AsciiWords.is_dot_case("http.server2.config", 64) == Ok(Bool.True)
+expect AsciiWords.is_dot_case("http..server", 64) == Ok(Bool.False)
+expect AsciiWords.is_dot_case("", 64) == Ok(Bool.False)
+expect AsciiWords.is_title_case("Http Server2 Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_title_case("http server2 config", 64) == Ok(Bool.False)
+expect AsciiWords.is_title_case("", 64) == Ok(Bool.False)

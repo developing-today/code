@@ -13,7 +13,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Objects;
 import java.util.function.IntConsumer;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -24,8 +23,6 @@ final class UpdateRelease {
     static final String CERTIFICATE = "9f01e729f56ffc9cbc5bdf5c9eb616c66a99d2ca7d1db7e87d8df9226e87dba5";
     private static final String ORIGIN = "https://github.com/developing-today/code/releases/download/";
     private static final int MAX_METADATA = 4096, MAX_APK = 128 * 1024 * 1024;
-    static final long DAILY_INTERVAL_MS = 24L * 60 * 60_000L;
-    static final long RETRY_INTERVAL_MS = 60L * 60_000L;
 
     final int code, size;
     final String version, hash, commit;
@@ -66,20 +63,20 @@ final class UpdateRelease {
 
     String metadata() { return metadata; }
 
-    static String channelUrl() {
-        return ORIGIN + "id-launchpad-android/latest.json";
-    }
-
     String tag() {
         return "id-launchpad-v" + version;
     }
 
-    String fileName() {
+    String apkFileName() {
         return "ID-Launchpad-" + version + ".apk";
     }
 
+    String shortCommit() {
+        return commit.substring(0, 7);
+    }
+
     String url() {
-        return ORIGIN + tag() + "/" + fileName();
+        return ORIGIN + tag() + "/" + apkFileName();
     }
 
     boolean isNewerThan(long installedCode) {
@@ -93,16 +90,16 @@ final class UpdateRelease {
                 && CERTIFICATE.equals(installedSigner) && CERTIFICATE.equals(apkSigner);
     }
 
-    static long nextCheckDelayMs(boolean enabled, long now, long lastAttempt, long lastSuccess) {
-        if (!enabled) return -1L;
-        long age = now - lastAttempt;
-        long interval = lastAttempt == lastSuccess ? DAILY_INTERVAL_MS : RETRY_INTERVAL_MS;
-        if (lastAttempt <= 0 || age < 0 || age >= interval) return 0L;
-        return interval - age;
+    static long nextCheckAt(long lastAttempt, long lastSuccess) {
+        if (lastAttempt <= 0) return 0L;
+        long interval = lastAttempt == lastSuccess ? 24 * 60 * 60_000L : 60 * 60_000L;
+        return lastAttempt + interval;
     }
 
     static boolean due(boolean enabled, long now, long lastAttempt, long lastSuccess) {
-        return nextCheckDelayMs(enabled, now, lastAttempt, lastSuccess) == 0L;
+        long age = now - lastAttempt;
+        long interval = lastAttempt == lastSuccess ? 24 * 60 * 60_000L : 60 * 60_000L;
+        return enabled && (lastAttempt <= 0 || age < 0 || age >= interval);
     }
 
     static boolean trusted(URL url) {
@@ -113,9 +110,7 @@ final class UpdateRelease {
         String path = url.getPath();
         if (path == null || path.isEmpty() || path.contains("//") || path.contains("/.") || path.contains("..")) return false;
         String lowerPath = path.toLowerCase(java.util.Locale.ROOT);
-        if (lowerPath.contains("%00") || lowerPath.contains("%2e") || lowerPath.contains("%2f") || lowerPath.contains("%5c")) {
-            return false;
-        }
+        if (lowerPath.contains("%2e") || lowerPath.contains("%2f") || lowerPath.contains("%5c")) return false;
         return url.toString().startsWith(ORIGIN)
                 || url.getHost().equals("release-assets.githubusercontent.com")
                 || url.getHost().equals("objects.githubusercontent.com");
@@ -155,7 +150,7 @@ final class UpdateRelease {
 
     static UpdateRelease latest() throws IOException, JSONException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        fetch(channelUrl(), MAX_METADATA, in -> {
+        fetch(ORIGIN + "id-launchpad-android/latest.json", MAX_METADATA, in -> {
             byte[] buffer = new byte[1024];
             for (int n; (n = in.read(buffer)) >= 0;) {
                 if (bytes.size() + n > MAX_METADATA) throw new IOException("Channel too large");
@@ -194,26 +189,9 @@ final class UpdateRelease {
     }
 
     static String hex(byte[] digest) {
-        if (digest == null) return "";
-        StringBuilder value = new StringBuilder(digest.length * 2);
+        StringBuilder value = new StringBuilder();
         for (byte b : digest) value.append(Character.forDigit((b & 255) >>> 4, 16))
                 .append(Character.forDigit(b & 15, 16));
         return value.toString();
-    }
-
-    @Override public boolean equals(Object other) {
-        if (this == other) return true;
-        if (!(other instanceof UpdateRelease)) return false;
-        UpdateRelease that = (UpdateRelease) other;
-        return code == that.code && size == that.size
-                && version.equals(that.version) && hash.equals(that.hash) && commit.equals(that.commit);
-    }
-
-    @Override public int hashCode() {
-        return Objects.hash(code, size, version, hash, commit);
-    }
-
-    @Override public String toString() {
-        return "UpdateRelease{version=" + version + ", code=" + code + ", size=" + size + "}";
     }
 }

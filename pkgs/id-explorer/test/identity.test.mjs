@@ -36,6 +36,9 @@ test("Ed25519 proof, session, logout and independent publishers",async t=>{
       const cookie = result.headers.get("set-cookie").split(";")[0];
       assert.equal((await who(cookie)).id,"u-"+id);
       assert.equal((await who(cookie)).admin,false);
+      assert.equal((await post({op:"key",automatic:true},cookie)).status,409);
+      assert.equal((await post({...command,automatic:true},cookie)).status,409);
+      assert.equal((await who(cookie)).id,"u-"+id);
       assert.equal((await post(command)).status,401);
       await post({op:"logout"},cookie);
       assert.equal((await who(cookie)).guest,true);
@@ -247,4 +250,362 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
   assert.ok((await actor(ac)).guest && (await actor(bc)).guest);
   assert.equal((await choose(fresh,a,b)).status,409);
   assert.deepEqual((await post({op:"ids",owner:b.owner},(await prove(b)).cookie)).peers,[c.owner]);
+});
+
+test("enriched op=ids, link-meta, link-supersede, and readOnly switched view", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const origin = "https://id.test";
+  const post = async (command, cookie = "", extraHeaders = {}) => {
+    const body = JSON.stringify(command);
+    const r = await accounts.handle(new Request(origin + "/try/store/auth", {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(body)),
+        cookie,
+        origin,
+        ...extraHeaders,
+      },
+    }));
+    return { status: r.status, headers: r.headers, cookie: r.headers.get("set-cookie")?.split(";")[0], ...await r.json() };
+  };
+  const key = async () => {
+    const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const id = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
+    return {
+      id,
+      owner: "u-" + id,
+      sign: async ch => Buffer.from(await crypto.subtle.sign("Ed25519", pair.privateKey, Buffer.from(ch))).toString("hex"),
+    };
+  };
+  const prove = async (k, cookie, params = {}) => {
+    const { ticket, options } = await post({ op: "key", ...params }, cookie);
+    return post({ op: "finish", ticket, response: { id: k.id, signature: await k.sign(options.challenge) } }, cookie);
+  };
+  const [a, b] = await Promise.all([key(), key()]);
+  const ac = (await prove(a)).cookie;
+  const v = await prove(a, ac, { step: "verify", owner: a.owner });
+  const s = await prove(b, ac, { step: "second", owner: a.owner, approval: v.approval });
+  assert.equal((await post({ op: "connect", owner: a.owner, peer: s.peer, approval: s.approval }, ac)).status, 200);
+
+  // Direct view: readOnly false.
+  const direct = await post({ op: "ids", owner: a.owner }, ac);
+  assert.equal(direct.ok, true);
+  assert.equal(direct.active, a.owner);
+  assert.equal(direct.readOnly, false);
+  assert.deepEqual(direct.peers, [b.owner]);
+  assert.deepEqual(direct.ids, [a.owner, b.owner]);
+  assert.equal(direct.links.length, 1);
+
+  // Set meta & supersedes via original().
+  assert.equal((await post({ op: "link-meta", owner: a.owner, peer: b.owner, relation: "device", note: "Phone" }, ac)).status, 200);
+  assert.equal((await post({ op: "link-supersede", owner: a.owner, olderId: b.owner, newerId: a.owner, note: "Replaced" }, ac)).status, 200);
+  // Direct cycle rejected 409.
+  assert.equal((await post({ op: "link-supersede", owner: a.owner, olderId: a.owner, newerId: b.owner }, ac)).status, 409);
+
+  // Switch to B: op=ids stays allowed with readOnly=true; link-meta/link-supersede rejected 409.
+  assert.equal((await post({ op: "switch", owner: a.owner, peer: b.owner }, ac)).status, 200);
+  const switched = await post({ op: "ids", owner: b.owner }, ac);
+  assert.equal(switched.status, 200);
+  assert.equal(switched.readOnly, true);
+  assert.equal(switched.active, b.owner);
+  assert.deepEqual(switched.peers, [b.owner]);
+  assert.equal(switched.links[0].relation, "device");
+  assert.equal(switched.links[0].note, "Phone");
+  assert.deepEqual(switched.links[0].supersededBy, [a.owner]);
+  assert.equal((await post({ op: "link-meta", owner: b.owner, peer: a.owner, relation: "alt", note: "nope" }, ac)).status, 409);
+  assert.equal((await post({ op: "link-supersede", owner: b.owner, olderId: b.owner, newerId: a.owner }, ac)).status, 409);
+});
+
+test("same_machine link approval flow (device-key & session-key) and security gates", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const origin = "https://id.test";
+  const post = async (command, { cookie = "", source = origin, contentType = "application/json", secFetchSite = "same-origin" } = {}) => {
+    const body = JSON.stringify(command);
+    const headers = {
+      "content-type": contentType,
+      "content-length": String(Buffer.byteLength(body)),
+      cookie,
+      origin: source,
+    };
+    if (secFetchSite !== null) headers["sec-fetch-site"] = secFetchSite;
+    const r = await accounts.handle(new Request(origin + "/try/store/auth", { method: "POST", body, headers }));
+    return { status: r.status, headers: r.headers, cookie: r.headers.get("set-cookie")?.split(";")[0], ...await r.json() };
+  };
+  const key = async () => {
+    const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const id = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
+    return {
+      id,
+      owner: "u-" + id,
+      sign: async ch => Buffer.from(await crypto.subtle.sign("Ed25519", pair.privateKey, Buffer.from(ch))).toString("hex"),
+    };
+  };
+  const prove = async (k, cookie, params = {}) => {
+    const { ticket, options } = await post({ op: "key", ...params }, { cookie });
+    return post({ op: "finish", ticket, response: { id: k.id, signature: await k.sign(options.challenge) } }, { cookie });
+  };
+  const [a, b, c] = await Promise.all([key(), key(), key()]);
+  const ac = (await prove(a)).cookie;
+  const bc = (await prove(b)).cookie;
+  const cc = (await prove(c)).cookie;
+
+  // callbackPort bounds validation.
+  for (const badPort of [1023, 65536, "8080", 8080.5]) {
+    assert.equal((await post({ op: "link-request-same-machine", owner: a.owner, callbackPort: badPort }, { cookie: ac })).status, 400);
+  }
+  assert.equal((await post({ op: "link-request-same-machine", owner: a.owner, sourceLabel: "x".repeat(61) }, { cookie: ac })).status, 400);
+
+  // Full device-key same_machine flow with loopback callbackPort 8080.
+  const req = await post({ op: "link-request-same-machine", owner: a.owner, sourceLabel: "Desktop App", callbackPort: 8080 }, { cookie: ac });
+  assert.equal(req.status, 200);
+  assert.equal(req.mode, "same_machine");
+  assert.ok(req.expiresAt > Date.now() && req.expiresAt <= Date.now() + 125000);
+
+  // android-purpose reports mode; android-link-review rejects cross-use of same_machine ticket.
+  const purpose = await post({ op: "android-purpose", ticket: req.ticket, owner: b.owner }, { cookie: bc });
+  assert.equal(purpose.link, true);
+  assert.equal(purpose.mode, "same_machine");
+  assert.equal((await post({ op: "android-link-review", ticket: req.ticket, owner: b.owner, response: { code: "123456" } }, { cookie: bc })).status, 409);
+
+  // Same account cannot preview/approve its own link request.
+  assert.equal((await post({ op: "link-pending-preview", ticket: req.ticket }, { cookie: ac })).status, 409);
+
+  // Preview succeeds for B and mints single-use approvalNonce + 2-digit matchBadge.
+  const preview = await post({ op: "link-pending-preview", ticket: req.ticket }, { cookie: bc });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.sourceId, a.owner);
+  assert.equal(preview.targetId, b.owner);
+  assert.equal(preview.sourceLabel, "Desktop App");
+  assert.match(preview.matchBadge, /^[0-9]{2}$/);
+
+  const baseApprove = {
+    op: "link-approve-same-machine",
+    ticket: req.ticket,
+    confirm: true,
+    owner: b.owner,
+    approvalNonce: preview.approvalNonce,
+    relation: "device",
+    note: "My desktop",
+  };
+  // Security rejections: Sec-Fetch-Site, Origin, Content-Type, wrong nonce.
+  assert.equal((await post(baseApprove, { cookie: bc, secFetchSite: null })).status, 403);
+  assert.equal((await post(baseApprove, { cookie: bc, secFetchSite: "cross-site" })).status, 403);
+  assert.equal((await post(baseApprove, { cookie: bc, source: "https://evil.test" })).status, 403);
+  assert.equal((await post(baseApprove, { cookie: bc, contentType: "text/plain" })).status, 403);
+  assert.equal((await post({ ...baseApprove, approvalNonce: "bad" }, { cookie: bc })).status, 409);
+  assert.equal((await post({ ...baseApprove, owner: a.owner }, { cookie: ac })).status, 409);
+  assert.equal((await post({ ...baseApprove, confirm: false }, { cookie: bc })).status, 400);
+
+  // Stale session requires step-up proof.
+  const bHash = await accounts.session(new Request(origin, { headers: { cookie: bc } }));
+  storage.sql.exec("UPDATE web_sessions SET expires=? WHERE hash=?", Date.now() + 3600_000, bHash);
+  const stepUpRes = await post(baseApprove, { cookie: bc });
+  assert.equal(stepUpRes.status, 409);
+  assert.equal(stepUpRes.code, "step_up_required");
+
+  // Fresh step-up approval succeeds and returns strict loopback redirectUrl with zero secrets.
+  const verified = await prove(b, bc, { step: "verify", owner: b.owner });
+  const approved = await post({ ...baseApprove, approval: verified.approval }, { cookie: bc });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.approved, true);
+  assert.equal(approved.redirectUrl, "http://127.0.0.1:8080/callback?ticket=" + req.ticket + "&approved=1");
+
+  // Replay of same approvalNonce fails 409.
+  assert.equal((await post(baseApprove, { cookie: bc })).status, 409);
+
+  // Initiator polls and completes via Ed25519 device-key signature; metadata applied both directions.
+  const polled = await post({ op: "android-link-poll", owner: a.owner, response: { verifier: req.verifier } }, { cookie: ac });
+  assert.equal(polled.status, 200);
+  assert.equal(polled.mode, "same_machine");
+  assert.equal(polled.state, "approved");
+  assert.equal(polled.relation, "device");
+  const connected = await post({
+    op: "android-link-connect",
+    owner: a.owner,
+    peer: b.owner,
+    response: { id: a.id, verifier: req.verifier, signature: await a.sign(polled.challenge) },
+  }, { cookie: ac });
+  assert.equal(connected.status, 200);
+  assert.ok(!connected.cookie);
+  const bLinks = (await post({ op: "ids", owner: b.owner }, { cookie: bc })).links;
+  assert.equal(bLinks.find(x => x.peer === a.owner).relation, "device");
+  assert.equal(bLinks.find(x => x.peer === a.owner).note, "My desktop");
+
+  // Session-key completion path (no signature) works for same_machine self-device with fresh session.
+  const req2 = await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc });
+  const prev2 = await post({ op: "link-pending-preview", ticket: req2.ticket }, { cookie: ac });
+  assert.equal((await post({
+    op: "link-approve-same-machine",
+    ticket: req2.ticket,
+    confirm: true,
+    owner: a.owner,
+    approvalNonce: prev2.approvalNonce,
+    relation: "alt",
+    note: "Second tab",
+  }, { cookie: ac })).status, 200);
+  const sesDone = await post({
+    op: "android-link-connect",
+    owner: c.owner,
+    peer: a.owner,
+    response: { verifier: req2.verifier },
+  }, { cookie: cc });
+  assert.equal(sesDone.status, 200);
+  assert.ok(!sesDone.cookie);
+  assert.equal((await post({ op: "ids", owner: c.owner }, { cookie: cc })).peers.includes(a.owner), true);
+
+  // Expiry rejection (TTL 120s).
+  const req3 = await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc });
+  storage.sql.exec("UPDATE android_id_links SET expires=0 WHERE ticket=?", req3.ticket);
+  assert.equal((await post({ op: "link-pending-preview", ticket: req3.ticket }, { cookie: bc })).status, 409);
+
+  // Rate limit 429 on 128 active rows.
+  for (let i = 0; i < 128; i++) {
+    storage.sql.exec(
+      "INSERT INTO android_id_links(ticket,code,expires,app_hash,app_id,device,mode,state) VALUES(?,NULL,?,?,?,?,'same_machine','pending')",
+      i.toString(16).padStart(64, "0"), Date.now() + 120000, "cap", c.owner, c.owner,
+    );
+  }
+  assert.equal((await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc })).status, 429);
+});
+
+test("device-id automaticRoute allows /try/community/, ?profile=1, and ?account=1 while blocking override/pairing routes", async () => {
+  const { automaticRoute } = await import("../store/device-id.mjs");
+  const ok = [
+    "https://id.test/try/store/",
+    "https://id.test/try/store/?account=1",
+    "https://id.test/try/store/?profile=1",
+    "https://id.test/try/community/",
+    "https://id.test/try/community/index.html",
+    "https://id.test/try/player/",
+    "https://id.test/try/super/",
+  ];
+  for (const u of ok) assert.equal(automaticRoute(new URL(u)), true, `Expected allowed: ${u}`);
+
+  const blocked = [
+    "https://id.test/try/store/?android=" + "a".repeat(64),
+    "https://id.test/try/store/?pair=1",
+    "https://id.test/try/store/?native-google=1",
+    "https://id.test/try/store/?cabinet=1",
+    "https://id.test/try/store/?signin=1",
+    "https://id.test/try/store/?switch=1",
+    "https://id.test/try/store/?logout=1",
+    "https://id.test/try/store/?approve-link=" + "b".repeat(64),
+    "https://id.test/try/store/?iroh_id=abc",
+    "http://id.test/try/community/",
+  ];
+  for (const u of blocked) assert.equal(automaticRoute(new URL(u)), false, `Expected blocked: ${u}`);
+});
+
+test("Round 2 regressions: link-pending-preview nonce cap, auth_buckets 8/3min, stale session-key step-up, mode='code' no-sig reject, malformed signature, normalizeLinkNote", async t => {
+  const { normalizeLinkNote } = await import("../src/linked-ids.mjs");
+  for (const ch of ["\u200B", "\uFEFF", "\u2028", "\u2029"]) {
+    assert.equal(normalizeLinkNote("a" + ch + "b").ok, false, `Expected note rejection for U+${ch.charCodeAt(0).toString(16)}`);
+  }
+
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const origin = "https://id.test";
+  const post = async (command, { cookie = "", bucket = "", secFetchSite = "same-origin" } = {}) => {
+    const body = JSON.stringify(command);
+    const headers = {
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+      cookie,
+      origin,
+      "sec-fetch-site": secFetchSite,
+    };
+    const r = await accounts.handle(new Request(origin + "/try/store/auth", { method: "POST", body, headers }), null, bucket);
+    return { status: r.status, cookie: r.headers.get("set-cookie")?.split(";")[0], ...await r.json() };
+  };
+  const key = async () => {
+    const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const id = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
+    return {
+      id,
+      owner: "u-" + id,
+      sign: async ch => Buffer.from(await crypto.subtle.sign("Ed25519", pair.privateKey, Buffer.from(ch))).toString("hex"),
+    };
+  };
+  const prove = async (k, cookie, params = {}) => {
+    const { ticket, options } = await post({ op: "key", ...params }, { cookie });
+    return post({ op: "finish", ticket, response: { id: k.id, signature: await k.sign(options.challenge) } }, { cookie });
+  };
+  const [a, b, c] = await Promise.all([key(), key(), key()]);
+  const ac = (await prove(a)).cookie;
+  const bc = (await prove(b)).cookie;
+  const cc = (await prove(c)).cookie;
+
+  // 1) Repeated link-pending-preview (520x) keeps <=1 nonce per (ticket, session) so innocent op:key still returns 200.
+  const req = await post({ op: "link-request-same-machine", owner: a.owner }, { cookie: ac });
+  assert.equal(req.status, 200);
+  let lastPreview;
+  for (let i = 0; i < 520; i++) {
+    lastPreview = await post({ op: "link-pending-preview", ticket: req.ticket }, { cookie: bc });
+    assert.equal(lastPreview.status, 200);
+  }
+  const bHash = await accounts.session(new Request(origin, { headers: { cookie: bc } }));
+  const flowRows = storage.sql.exec("SELECT count(*) AS n FROM login_nonce WHERE flow=?", "same-approve:" + req.ticket + ":" + bHash).toArray()[0].n;
+  assert.equal(flowRows, 1);
+  assert.equal((await post({ op: "key" }, { cookie: cc })).status, 200);
+
+  // 2) Malformed response.signature ("" and 123) rejected cleanly with 400 on android-link-connect.
+  assert.equal((await post({
+    op: "link-approve-same-machine",
+    ticket: req.ticket,
+    confirm: true,
+    owner: b.owner,
+    approvalNonce: lastPreview.approvalNonce,
+  }, { cookie: bc })).status, 200);
+  for (const badSig of ["", 123]) {
+    const badRes = await post({
+      op: "android-link-connect",
+      owner: a.owner,
+      peer: b.owner,
+      response: { id: a.id, verifier: req.verifier, signature: badSig },
+    }, { cookie: ac });
+    assert.equal(badRes.status, 400);
+  }
+
+  // 3) Stale-session step_up_required on android-link-connect session-key completion.
+  const aHash = await accounts.session(new Request(origin, { headers: { cookie: ac } }));
+  storage.sql.exec("UPDATE web_sessions SET expires=? WHERE hash=?", Date.now() + 3600_000, aHash);
+  const staleRes = await post({
+    op: "android-link-connect",
+    owner: a.owner,
+    peer: b.owner,
+    response: { verifier: req.verifier },
+  }, { cookie: ac });
+  assert.equal(staleRes.status, 409);
+  assert.equal(staleRes.code, "step_up_required");
+
+  // 4) mode='code' rejects android-link-connect without signature.
+  const codeReq = await post({ op: "android-link-start", owner: c.owner, peer: c.owner }, { cookie: cc });
+  assert.equal(codeReq.status, 200);
+  assert.equal((await post({ op: "android-link-review", ticket: codeReq.ticket, owner: b.owner, response: { code: codeReq.code } }, { cookie: bc })).status, 200);
+  const bVer = await prove(b, bc, { step: "verify", owner: b.owner });
+  assert.equal((await post({ op: "android-link-approve", ticket: codeReq.ticket, owner: b.owner, approval: bVer.approval }, { cookie: bc })).status, 200);
+  const noSigCode = await post({
+    op: "android-link-connect",
+    owner: c.owner,
+    peer: b.owner,
+    response: { verifier: codeReq.verifier },
+  }, { cookie: cc });
+  assert.equal(noSigCode.status, 409);
+
+  // 5) auth_buckets 8-per-3-min rate limit with non-empty bucket on link-request-same-machine.
+  const bucketKey = "ip:203.0.113.42";
+  for (let i = 0; i < 8; i++) {
+    const okReq = await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc, bucket: bucketKey });
+    assert.equal(okReq.status, 200, `Expected attempt ${i + 1} to succeed`);
+  }
+  const limited = await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc, bucket: bucketKey });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.code, "pairing_rate_limited");
 });

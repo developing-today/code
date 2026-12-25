@@ -1,7 +1,8 @@
 # Skyscrapers
 
-A deterministic 5 by 5 Skyscrapers puzzle for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Place a tower of height 1 to 5 in
+A deterministic 5 by 5 Skyscrapers puzzle for Plaza across `roc-world`,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh`. Place a tower of height 1 to 5 in
 every cell so that no height repeats in a row or a column. Each clue around the
 edge counts the towers seen from that side, where a tower hides every shorter
 tower behind it.
@@ -52,3 +53,22 @@ solution never appears in the records or the view.
 A snapshot holds the seed, every accepted command and the hash. Restoring
 replays the commands and refuses the snapshot when the replay hash does not
 match.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with
+`default_surface = "text"`, `line_mode = true`, web route `/skyscrapers-puzzle`,
+`wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`, `purity = "pure"`, and
+`permissions = []` (empty `wants` envelope).
+
+Run these commands in the pinned ID build environment, starting in this app's
+directory:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

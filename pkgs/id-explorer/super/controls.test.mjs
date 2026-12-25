@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {defaults,options,pollGamepad,tapTarget} from './controls.mjs'
-import {cabinetURL} from './cabinet.mjs'
+import {cabinetURL,cabinetBack} from './cabinet.mjs'
 test('oracle: preferred defaults match Screenshot #44 and include dragWalk and gamepad controls',()=>{
   assert.deepEqual(defaults,{
     tapWalk:true,
     leftHanded:false,
-    controlSize:'large',
+    controlSize:'normal',
     runMode:'edge',
     showPad:'auto',
     cameraZoom:.8,
@@ -17,6 +17,7 @@ test('oracle: preferred defaults match Screenshot #44 and include dragWalk and g
     gamepadAction:0,
     gamepadJump:1,
     gamepadRun:5,
+    chatButton:'bottom',
   })
 })
 test('untrusted stale settings cannot lock out all movement or break the camera',()=>{
@@ -105,9 +106,9 @@ test('a cabinet identifies the game and keeps the guest on this origin',()=>{
   const url=(launch,id='bricks')=>cabinetURL({id,launch},'https://example.org')?.href
   for(const bad of ['https://elsewhere.org/try/player/','//other/try/player/','/try/../api/','javascript:alert(1)','https://person@example.org/try/player/'])
     assert.equal(url(bad),undefined)
-  assert.equal(url('/try/player/?app=bricks'),'https://example.org/try/player/?app=bricks&cabinet=1')
-  assert.equal(url('/try/live/?seed=11'),'https://example.org/try/live/?seed=11&cabinet=1')
-  assert.equal(url('/try/player/?app=irc&room=links','irc'),'https://example.org/try/player/?app=irc&room=links')
+  assert.equal(url('/try/player/?app=bricks'),'https://example.org/try/player/?app=bricks&return=super&cabinet=1')
+  assert.equal(url('/try/live/?seed=11'),'https://example.org/try/live/?seed=11&return=super&cabinet=1')
+  assert.equal(url('/try/player/?app=irc&room=links','irc'),'https://example.org/try/player/?app=irc&room=links&return=super')
 })
 
 import {sample} from './history.mjs'
@@ -142,3 +143,34 @@ test('press oracle • commit the original world point only for the pointer that
   assert.deepEqual(hits,[120])
 })
 
+
+test('Back closes the cabinet once in the same hotel and X consumes only its own entry',()=>{
+  for(const native of [true,false]){
+    const host=new EventTarget(), original={room:'hotel'}
+    let count=0,closed=0,release
+    host.history={state:original,pushState(s){this.state=s},back(){
+      count++;this.state=original;host.dispatchEvent(new Event('popstate'))
+    }}
+    const api={onClose(fn){release=fn},close(){closed++;release()}}
+    cabinetBack(api,host)
+    if(native)host.history.back()
+    else api.close()
+    host.dispatchEvent(new Event('popstate'))
+    assert.equal(count,1)
+    assert.equal(closed,1)
+    assert.equal(host.history.state,original)
+  }
+})
+
+test('drag-to-follow zeroes motion when returning inside the deadzone without firing a tap',()=>{
+  const canvas={setPointerCapture(){}}
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>true,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+  const base={pointerId:11,button:0,isPrimary:true,clientX:100,clientY:100}
+  canvas.onpointerdown(base)
+  canvas.onpointermove({...base,clientX:140,clientY:100})
+  canvas.onpointermove({...base,clientX:104,clientY:100})
+  canvas.onpointerup({...base,clientX:104,clientY:100})
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
+})

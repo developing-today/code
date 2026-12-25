@@ -1,10 +1,13 @@
 ## Reduced world platform WITHOUT the capability protocol module
 ## (RocCap): a test fixture for roc-cap-demo negative test A (#5957).
-## It is `platform.roc` with `RocCap` removed from `exposes`/`imports`
-## while retaining the full 16-symbol Plaza ABI v1 export table
-## (`ABI.md`), so a program or library that depends on platform
-## capabilities fails to compile against it. Do not build real worlds
-## on this platform.
+## It is a minimal platform.roc fixture with RocCap (as well as Term, Ui,
+## and Line) omitted from exposes/imports, so a program or library that
+## depends on platform capabilities fails to compile against it. Do not
+## build real worlds on this platform.
+##
+## ABI boundary: verified line-for-line against ./ABI.md (`plaza_*`, v1) and
+## ./platform.roc — exports all 16 `plaza_*` Wasm32 symbols and provides all 8
+## `roc_*` host callbacks while intentionally omitting `RocCap` from `exposes`.
 
 platform ""
     requires {

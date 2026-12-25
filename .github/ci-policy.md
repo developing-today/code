@@ -1,8 +1,9 @@
-# CI policy — automatic CI runs nightly on main
+# CI policy — automatic CI runs nightly on main, with narrow PR exceptions
 
-Owner ruling, 2026-11-13: turn off all push and PR triggers and required
-checks that run CI except on main. This supersedes the fast-PR-tier rules
-from #1779/#7089 and the November 8 PR-only guard dispositions.
+Owner ruling, 2026-11-13: turn off push and PR triggers and required checks
+that run CI except on main, with the narrow PR exceptions recorded below.
+This supersedes the fast-PR-tier rules from #1779/#7089 and the November 8
+PR-only guard dispositions.
 
 ## Nightly main CI (owner ruling, 2026-11-16)
 
@@ -71,14 +72,30 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   above). The only push triggers left are deploys, and any push trigger is
   still restricted to exactly `branches: [main]`.
 - `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
-  triggers are forbidden except for the named app-roster guard below. PR-only
-  venues otherwise become manual-only, not new deployments on main.
+  triggers are forbidden except for the named app-roster and deploy check
+  guards below. PR-only venues otherwise become manual-only, not new
+  deployments on main.
 - **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
   Its `pull_request` trigger is path-limited to app manifests, the generated
   roster, its generator/tests, and the workflow itself. It runs the existing
   docs and roster freshness checks before merge; it does not deploy. The
   agreement checker and workflow tests enforce this exception's file and path
-  boundary. All other PR-derived triggers remain forbidden.
+  boundary. Other PR-derived triggers remain forbidden except the deploy check
+  below.
+- **Narrow exception — `deploy-flake-checks.yml` (#7322, #29500, 2026-12-23).**
+  Its `pull_request` trigger is limited to `pkgs/deploy/**`, `lib/default.nix`,
+  the `pm-aggregator` and `pm-projector` package definitions, and the workflow
+  itself. It runs the `basic: deploy flake checks` job for the two deploy-list checks. This restores
+  the missing suite signal without adding a required status check or a
+  merge-queue trigger; the agreement checker enforces the workflow and path
+  boundary.
+- **App-manifest validation decision (#27652, 2026-12-23):**
+  `app_manifest::tests` remains in the manual ID smoke check, not the id-docs
+  PR exception. It tests the `id-cli` parser rather than generated roster
+  freshness, so keep it in `.github/scripts/id-smoke-check.sh cli` and the
+  nightly/manual `id-check.yml`; do not add it to the `id-docs.yml`
+  `pull_request` paths or job. The #22627 exception remains limited to the
+  generator, roster and freshness checks.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
@@ -161,7 +178,7 @@ never a state that persists by default.
 | workflow-lint             | none                                | yes    |
 | pm-console-android        | main push, path gated               | yes    |
 | proxy-port-fallbacks      | none                                | yes    |
-| fleet-search-parity-guard | none                                | yes    |
+| fleet-search-parity-guard | main push, path gated               | yes    |
 | fleet-rust-tests          | nightly schedule                    | yes    |
 | pmo-contract-conformance  | nightly schedule                    | yes    |
 | fleet-smoke               | main push, path gated               | yes    |
@@ -176,8 +193,9 @@ never a state that persists by default.
 | fleet-delivery            | main push, path gated; 30m fallback | yes    |
 
 Other former PR venues retain their existing main/manual/nightly venues;
-`deploy-flake-checks` remains manually runnable. Historical `basic:` job
-names are retained for compatibility but no longer mean required PR checks.
+`deploy-flake-checks` runs on its narrow PR paths and remains manually
+runnable. Historical `basic:` job names are retained for compatibility but
+do not make a check a required PR status.
 The legacy PR-only job conditions remain unreachable and may be cleaned up
 separately; this change does not silently enable their publication behavior.
 
@@ -189,7 +207,7 @@ separately. Preserve focused local tests, property/model-based invariants,
 manual workflow dispatch and existing main/nightly coverage. Historical
 PR-tier coverage promises are superseded, not represented as passing.
 
-Concurrency, schedules and main failure reporting are unchanged. Existing
+Concurrency, schedules (cataloged across all scheduled workflows in [`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md), Surface 4), and main failure reporting are unchanged. Existing
 cache fallbacks remain performance optimizations, not correctness verdicts.
 The empty `.gitlab-ci.yml` defines no GitLab pipeline here; no cross-provider
 settings or other repositories were changed.
@@ -201,7 +219,9 @@ Decision (2026-11-24, queue task 23293): keep **Magic Nix Cache**
 
 Reasons:
 
-- It is wired into every nix-building workflow already (13 uses on main);
+- It is wired into every nix-building workflow already (46 uses across 29
+  workflows on main as of 2026-12-22 at `65a4ce2`; 13 uses at the time of
+  the 2026-11-24 decision);
   Cachix would need a new secret and a rewrite of each job with no measured
   gain for this repo's CI shape.
 - The known failure (HTTP 418 throttling under load, #774) is handled by
@@ -220,22 +240,27 @@ workflow can build/publish, `.github/scripts/release-gate.sh` requires the
 tag's commit to be the current `main` head and requires a completed
 `success` verdict from every main-tier workflow listed in
 `.github/workflows/main-broken.yml`'s `workflow_run.workflows` trigger,
-judged by trigger class (verified against the workflow files on main,
-2026-11-13):
+judged by trigger class in `.github/scripts/release-gate.sh` (updated
+2026-11-16 under the nightly main CI ruling; verified at `65a4ce2`):
 
-- Unfiltered push workflows (`id`): the latest push-to-main run on the
-  exact release SHA. An older run never judges newer code (Codex P1 on
-  PR #4636).
-- Path-filtered push workflows (`mcpx`, `mcpx conformance`, `mcpx nix
-build`, `go modules build`, `identity build`, `map build`, `id bench`):
-  an exact-SHA push run when one exists, else the latest push-to-main
-  run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
-  latest completed run on main, of any event, whose head SHA is the
-  release SHA or an ancestor of it (decision on #1782, 2026-11-13,
-  option (b) of issue note 6782949534). The judged code is always
-  contained in the release; these workflows have no push runs, so a
-  push-only rule would refuse every tag release permanently.
+- MCPX requires a successful push to main on the exact release SHA. Its
+  path filters include the dated ID Phase 12 exit audit used by the release
+  tool. Merge a fresh audit after the ID fixes so the candidate gets a
+  push run. If main advances, check the new head again. A manual dispatch
+  or an older green push cannot supply this evidence.
+- Workflows eligible for a path fallback (`PATH_FILTERED_WORKFLOWS` is empty since
+  2026-11-16; formerly `mcpx`, `mcpx conformance`, `mcpx nix build`,
+  `go modules build`, `identity build`, `map build`, `id bench`): an
+  exact-SHA push run when one exists, else the latest push-to-main run —
+  a commit outside their paths legitimately never triggered them.
+- Non-push workflows (`NON_PUSH_WORKFLOWS` — currently nine watched
+  workflows: `nix ci`, `id`, `mcpx conformance`, `mcpx nix build`,
+  `go modules build`, `identity build`, `map build`, `id bench`,
+  `pm-console nightly`): the latest completed run on main, of any event,
+  whose head SHA is the release SHA or an ancestor of it (decision on
+  #1782, 2026-11-13, option (b) of issue note 6782949534). The MCPX test job
+  pins its checkout to the event commit so a queued push cannot validate
+  a later main revision.
 
 The script keeps its watched-workflow lists in sync with
 `main-broken.yml` and the workflow triggers explicitly; its

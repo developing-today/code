@@ -33,3 +33,10 @@ UDP-based Jaeger ingestion is loss-prone under burst traffic unless buffer and w
   1. Prefer `grpc` (port `14250`) or `thrift_http` (port `14268`) over UDP Thrift protocols whenever clients can be reconfigured, avoiding silent UDP datagram truncation or queue overflow.
   2. Bind listeners to `localhost` by default (matching Collector security best practices) and enable TLS/mTLS when exposing `grpc` or `thrift_http` across untrusted networks.
   3. Treat `jaegerreceiver` as a transition bridge while migrating instrumented services to native OTLP (`otlp` receiver).
+- **Primary Source**: OpenTelemetry Collector Contrib, *Jaeger Receiver* (`receiver/jaegerreceiver/README.md`), https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/jaegerreceiver/README.md
+| Protocol Key | Transport | Default Endpoint | Typical Producer |
+| --- | --- | --- | --- |
+| `grpc` | gRPC / Protobuf | `localhost:14250` | Jaeger agents, modern Jaeger SDKs |
+| `thrift_binary` | UDP Thrift Binary | `localhost:6832` | Legacy Jaeger clients via UDP |
+| `thrift_compact` | UDP Thrift Compact | `localhost:6831` | Legacy Jaeger clients via compact UDP |
+| `thrift_http` | HTTP Thrift Binary | `localhost:14268` | Direct-to-collector HTTP Jaeger clients |

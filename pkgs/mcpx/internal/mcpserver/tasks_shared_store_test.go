@@ -185,3 +185,98 @@ func TestInjectedStoreKeepsMCPTasksAcrossReopen(t *testing.T) {
 		t.Errorf("working task after reopen: %+v, ok=%v", w, ok)
 	}
 }
+
+func TestMCPTaskConnectionOwnershipSurvivesStoreReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	store, err := tasks.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sharedStoreServer(store)
+	ctx := context.Background()
+	ownerID := "connection-a"
+	owner := s.ConnForTest(ownerID)
+	s.HandleOn(ctx, owner, mcpserver.Request(1, "initialize", map[string]any{
+		"protocolVersion": "2025-11-25",
+	}))
+	created := s.HandleOn(ctx, owner, mcpserver.Request(2, "tools/call", map[string]any{
+		"name":      "mcpx_call",
+		"arguments": map[string]any{"namespace": "alpha", "tool": "t"},
+		"task":      map[string]any{},
+	}))
+	var createdDoc struct {
+		Result struct {
+			Task struct {
+				TaskID string `json:"taskId"`
+			} `json:"task"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(protoJSON(t, created)), &createdDoc); err != nil {
+		t.Fatal(err)
+	}
+	ownedID := createdDoc.Result.Task.TaskID
+	if ownedID == "" {
+		t.Fatalf("MCP task has no ID: %s", protoJSON(t, created))
+	}
+	if _, _, err := store.Result(ctx, ownedID); err != nil {
+		t.Fatalf("complete MCP-owned task: %v", err)
+	}
+
+	ownerless, err := store.Start(tasks.Caller("v1"), 60000, func(context.Context) (any, *tasks.Fault) {
+		return "v1-result", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Result(ctx, ownerless.TaskID); err != nil {
+		t.Fatalf("complete /v1 task: %v", err)
+	}
+	if got, ok := store.MCPConnectionOwner(ownedID); !ok || got != ownerID {
+		t.Fatalf("stored MCP owner = %q, %v; want connection-a", got, ok)
+	}
+	if got, ok := store.MCPConnectionOwner(ownerless.TaskID); ok || got != "" {
+		t.Fatalf("/v1 task acquired an MCP owner %q, %v", got, ok)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := tasks.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	s2 := sharedStoreServer(reopened)
+	other := s2.ConnForTest("connection-b")
+	s2.HandleOn(ctx, other, mcpserver.Request(1, "initialize", map[string]any{
+		"protocolVersion": "2025-11-25",
+	}))
+
+	list := protoJSON(t, s2.HandleOn(ctx, other, mcpserver.Request(2, "tasks/list", nil)))
+	if strings.Contains(list, ownedID) || strings.Contains(list, ownerless.TaskID) {
+		t.Fatalf("another connection's task list contains a task it does not own: %s", list)
+	}
+	for _, method := range []string{"tasks/get", "tasks/result", "tasks/cancel"} {
+		got := protoJSON(t, s2.HandleOn(ctx, other, mcpserver.Request(3, method, map[string]any{"taskId": ownedID})))
+		if !strings.Contains(got, `"code":-32602`) {
+			t.Errorf("%s from connection-b exposed connection-a task: %s", method, got)
+		}
+	}
+	for _, method := range []string{"tasks/get", "tasks/result"} {
+		got := protoJSON(t, s2.HandleOn(ctx, other, mcpserver.Request(4, method, map[string]any{"taskId": ownerless.TaskID})))
+		if strings.Contains(got, `"code":-32602`) {
+			t.Errorf("%s from connection-b rejected ownerless /v1 task: %s", method, got)
+			continue
+		}
+		// tasks/get reports task metadata only; the completed value is
+		// returned by tasks/result. Keep the visibility oracle aligned
+		// with those distinct protocol methods.
+		want := ownerless.TaskID
+		if method == "tasks/result" {
+			want = "v1-result"
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("%s from connection-b omitted ownerless /v1 task data %q: %s", method, want, got)
+		}
+	}
+}

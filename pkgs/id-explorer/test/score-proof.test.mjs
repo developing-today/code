@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RunSession, canonicalRunJson, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { createAppServices } from "../player/club/app-services.mjs";
-import { previewScoreRun, publicScoreRun, verifyScoreReceipt } from "../player/club/score-proof.mjs";
+import { previewScoreRun, publicScoreRun, readRunKeys, verifyScoreReceipt } from "../player/club/score-proof.mjs";
 
 import { guest, recorded, signer, id, build, viewer } from "./score-fixture.mjs";
 
@@ -66,7 +66,9 @@ test("only signed receipts bound to this player, game and replay reach default s
     {format:"id.leaderboard/v1",scope:id,viewer,rows});
   const result=await createAppServices({hosted:true,id,canonicalRunJson,request}).verifiedStandings();
   assert.deepEqual(result.rows,[valid]);
-  assert.equal(result.hidden,rows.length-1);
+  // A self-reported row is left out but makes no claim to be verified, so it
+  // is not counted among the rejected claims.
+  assert.equal(result.hidden,rows.length-2);
 });
 
 test("review never writes and losing the active host cancels publication",async()=>{
@@ -169,7 +171,11 @@ test("history pins signed receipt values and accepts only release, time and mode
     {since:receipt.receivedAt+1},{until:receipt.receivedAt-1}]) {
     assert.equal((await svc.verifiedStandings(false,changed)).rows.length,0);
   }
-  for (const bad of [{trust:"all"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
+  const allTrust=await svc.verifiedStandings(false,{trust:"all"});
+  assert.equal(allTrust.rows.length,1);
+  assert.equal(query.get("trust"),"all");
+  assert.equal(query.get("includeOffline"),"1");
+  for (const bad of [{trust:"everyone"},{trust:"invalid"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
     await assert.rejects(svc.verifiedStandings(false,bad),/Invalid/);
   }
 });
@@ -199,3 +205,25 @@ test("Oracle: even a valid live receipt and matching keyset cannot cross browser
     }
   }
 });
+
+test("Android reads the hosted registry and can still reach a server without the alias",async()=>{
+  const agent="IDLaunchpadAndroid/1.0 IDGoogle/1 IDBuild/15";
+  const player="/try/player/run-keys.json", canonical="/.well-known/id-run-keys.json";
+  const paths=[];
+  const read=async path=>{paths.push(path);return {issuer:"https://wrong.test"}};
+  await readRunKeys(read,agent);
+  assert.deepEqual(paths.splice(0),[player]);
+  await readRunKeys(read,"Mozilla/5.0");
+  assert.deepEqual(paths.splice(0),[canonical]);
+  await readRunKeys(async path=>{
+    await read(path);
+    if(path===player)throw Error("HTTP 404");
+    return {};
+  },agent);
+  assert.deepEqual(paths.splice(0),[player,canonical]);
+  await assert.rejects(readRunKeys(async path=>{
+    await read(path);
+    throw new DOMException("Aborted","AbortError");
+  },agent),{name:"AbortError"});
+  assert.deepEqual(paths,[player]);
+})

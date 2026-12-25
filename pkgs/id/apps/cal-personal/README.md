@@ -1,6 +1,6 @@
 # Personal Calendar (cal-personal)
 
-A personal calendar for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the Starter Conformance Library calendar family (#21552).
+A personal calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `web/cal-personal-web.wasm`), and the first app of the Starter Conformance Library calendar family (#21552).
 
 ## Features
 
@@ -10,6 +10,12 @@ A personal calendar for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the fir
 - A month grid (Monday first) and an agenda list.
 - Alarms: `alarm <uid> <minutes>` reminds that many minutes (up to four weeks) before every instance, and `alarm <uid> off` drops it. At most 32 events carry one. The app asks the host for `time.now`, then keeps each alarmed event's next fire inside the 30 day horizon scheduled with `schedule.at`, cancels fires that no longer apply with `schedule.cancel`, and on a fire shows `ALARM <uid> <title> at <date time>` and schedules the next instance. A platform without these capabilities still stores, imports and exports alarms.
 - The calendar itself is deterministic; only alarms need the host (`purity = "impure"`, permissions `time.now`, `schedule.at` and `schedule.cancel`). Snapshot and restore carry the events as their own `.ics` export, plus the pending requests and scheduled fires.
+
+## Manifest & Capabilities
+
+`app.toml` declares app ID `cal-personal` (`name = "Personal Calendar"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cal-personal` (`mode = "adapter"`, `wasm_bundle = "web/cal-personal-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.now", "schedule.at", "schedule.cancel"]` across all 8 declared platforms.
+
+`core/App.roc` implements `wants : Model -> Str`, returning `"{}"` when idle or a v1 envelope `{"v":1,"subscribe":[],"requests":[...]}` carrying outstanding `time.now`, `schedule.at`, and `schedule.cancel` capability requests.
 
 ## Limits of this slice
 

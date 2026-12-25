@@ -25,6 +25,36 @@ Grid := {}.{
             }
         }
     }
+
+    CandidateFailure := [InvalidInput(Failure), Outside, Occupied].{}
+
+    ## Try at most one digit per value into the selected blank. Return
+    ## only substitutions consistent with the existing checker, in order.
+    candidates : U64, List(Cage), List(U8), U64 -> Try(List(U8), CandidateFailure)
+    candidates = |side, cages, board, cell| match check(side, cages, board) {
+        Err(reason) => Err(CandidateFailure.InvalidInput(reason))
+        Ok(_) => match List.get(board, cell) {
+            Err(_) => Err(CandidateFailure.Outside)
+            Ok(current) => if current != 0 { Err(CandidateFailure.Occupied) }
+                else {
+                    digits = digit_values(side)
+                    block = if side == 4 { 2 } else { 3 }
+                    peer_values = List.keep_if(List.map_with_index(board, |digit, index|
+                        if same_unit(side, block, cell, index) { digit } else { 0 }), |digit| digit != 0)
+                    match List.first(List.keep_if(cages, |cage| List.any(cage.cells, |index| index == cell))) {
+                        Err(_) => Err(CandidateFailure.InvalidInput(Failure.BadPartition))
+                        Ok(cage) => Ok(List.keep_if(List.map(digits, U64.to_u8_wrap), |digit| {
+                            if List.any(peer_values, |placed| placed == digit) { Bool.False }
+                            else {
+                                values = List.map(cage.cells, |index|
+                                    if index == cell { U8.to_u64(digit) } else { U8.to_u64(List.get(board, index) ?? 0) })
+                                cage_feasible(side, digits, cage.target, values)
+                            }
+                        }))
+                    }
+                }
+        }
+    }
 }
 
 partition : U64, U64, List(Grid.Cage), List(U64) -> Try({}, Grid.Failure)
@@ -81,23 +111,30 @@ same_unit = |side, block, a, b| {
     ra == rb or ca == cb or (ra / block == rb / block and ca / block == cb / block)
 }
 
+digit_values : U64 -> List(U64)
+digit_values = |side| List.map_with_index(List.repeat(0.U64, side), |_, i| i + 1)
+
+cage_feasible : U64, List(U64), U64, List(U64) -> Bool
+cage_feasible = |side, digits, target, values| {
+    used = List.keep_if(values, |digit| digit != 0)
+    available = List.keep_if(digits, |digit| !List.any(used, |placed| placed == digit))
+    missing = List.len(values) - List.len(used)
+    sum = total(used)
+    low = sum + total(List.take_first(available, missing))
+    high = sum + total(List.take_last(available, missing))
+    List.len(used) + List.len(available) == side and target >= low and target <= high
+}
+
 check_cages : U64, List(Grid.Cage), List(U8) -> Try({}, Grid.Failure)
 check_cages = |side, cages, board| {
-    digits = List.map_with_index(List.repeat(0.U64, side), |_, i| i + 1)
+    digits = digit_values(side)
     indexed = List.map_with_index(cages, |cage, i| { cage, i })
     List.fold(indexed, Ok({}), |acc, entry| match acc {
         Err(reason) => Err(reason)
         Ok(_) => {
             values = List.map(entry.cage.cells, |cell| U8.to_u64(List.get(board, cell) ?? 0))
-            used = List.keep_if(values, |digit| digit != 0)
-            available = List.keep_if(digits, |digit| !List.any(used, |placed| placed == digit))
-            missing = List.len(values) - List.len(used)
-            sum = total(used)
-            low = sum + total(List.take_first(available, missing))
-            high = sum + total(List.take_last(available, missing))
-            if List.len(used) + List.len(available) != side or entry.cage.target < low or entry.cage.target > high {
-                Err(Grid.Failure.CageConflict(entry.i))
-            } else { Ok({}) }
+            if cage_feasible(side, digits, entry.cage.target, values) { Ok({}) }
+            else { Err(Grid.Failure.CageConflict(entry.i)) }
         }
     })
 }

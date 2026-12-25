@@ -16,9 +16,8 @@ nix develop
 
 The dev shell provides the full tool set the README lists: Rust 1.99.1,
 clippy, rustfmt, cargo-llvm-cov, cargo-audit, cargo-machete, `just`, Bun,
-TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust (crate `edition = "2024"`,
-`rust-version = "1.96"` in `pkgs/id/Cargo.toml`) for the library build, and
-Rust plus Bun for the web build.
+TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust
+for the library build, and Rust plus Bun for the web build.
 
 ## Build with just
 
@@ -40,10 +39,10 @@ serve recipes are `just serve-lib` (which runs
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
 binary under two feature sets:
 
-| Nix package                    | Features                                                                                         | Web UI | World SSH serving |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ | ------ | ----------------- |
-| `id-web` (the default package) | `web`, `sandbox` (alias `sandbox-exec`), `ssh`, `world` (alias `world-state`)                    | yes    | yes               |
-| `id-lib`                       | `sandbox` (alias `sandbox-exec`), `world` (alias `world-state`; built with default features off) | no     | no                |
+| Nix package                    | Features (from `composition/variants.toml`)                        | Web UI | World SSH serving |
+| ------------------------------ | ------------------------------------------------------------------ | ------ | ----------------- |
+| `id-web` (the default package) | `web`, `sandbox-exec`, `ssh`, `world-state`                        | yes    | yes               |
+| `id-lib`                       | `sandbox-exec`, `world-state` (built with `--no-default-features`) | no     | no                |
 
 Build them with `just build-nix` (the web variant) and
 `just build-nix-lib` (which runs `nix build .#id-lib`).
@@ -62,20 +61,18 @@ cargo build --features web
 The root package's feature table is the authority:
 
 - `default = [world-state, sandbox-exec]`. A plain `cargo build` therefore
-  includes durable world state and the Wasmtime/native execution path
-  (`sandbox-exec` implies `world-state`), and excludes the web UI and world
-  SSH serving. Legacy feature aliases `world` and `sandbox` remain available
-  for downstream builds.
-- `web = [world-state, …]` is a separate opt-in feature that implies
-  `world-state`. It is not part of the default set.
+  includes durable world state and the Wasmtime/native execution path, and
+  excludes the web UI and world SSH serving. Legacy feature aliases `world`
+  and `sandbox` remain available for downstream builds.
+- `web` is a separate opt-in feature. It is not part of the default set.
 - `ssh = [world-state, …]` adds world serving over SSH.
 - `dht` adds mainline DHT address lookup. It is off in the default build.
 - `currency-poc-tb` adds the TigerBeetle client for the currency proof of
   concept. It adds no CLI surface.
-- `currency-registry-postgres = [id-currency-registry/postgres]` opts in to
+- `currency-registry-postgres` (`id-currency-registry/postgres`) opts in to
   the durable Postgres adapter for `id-currency-registry`. It is off by
   default so ordinary `id` builds keep Postgres out of their dependency
-  graph.
+  graph, and it adds no CLI surface.
 
 ### The `--no-default-features` trap (disagreement CLI-2, resolved)
 
@@ -112,9 +109,10 @@ What a `--no-default-features` build keeps: the file commands, `tag`,
 feature-gated anywhere and works in every build.
 
 The Nix `id-lib` package is the build the old README command intended: it is
-built with default features off and then re-adds the two legacy aliases —
-`buildNoDefaultFeatures = true` with `buildFeatures = [sandbox, world]`.
-For the same feature set with canonical names, use:
+built with default features off (`buildNoDefaultFeatures = true`) and enables
+the canonical feature list from `composition/variants.toml`
+(`buildFeatures = [sandbox-exec, world-state]`).
+For the same feature set directly with Cargo, use:
 
 ```bash
 cargo build --no-default-features --features world-state,sandbox-exec

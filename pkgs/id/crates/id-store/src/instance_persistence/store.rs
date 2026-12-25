@@ -184,6 +184,20 @@ where
     Ok(out)
 }
 
+fn has_prefix_entry<R: ReadableTable<&'static [u8], &'static [u8]>>(
+    table: &R,
+    prefix: &[u8],
+) -> Result<bool, GamePersistenceStoreError> {
+    let mut iter = table
+        .range((Bound::Included(prefix), Bound::Unbounded))
+        .map_err(storage_err)?;
+    let Some(entry) = iter.next() else {
+        return Ok(false);
+    };
+    let (k, _) = entry.map_err(storage_err)?;
+    Ok(k.value().starts_with(prefix))
+}
+
 fn put_blob_in_txn(
     txn: &redb::WriteTransaction,
     digest: &[u8; 32],
@@ -356,6 +370,58 @@ impl GamePersistenceStore {
         }
         txn.commit().map_err(storage_err)?;
         Ok(record)
+    }
+
+    /// Remove a newly created instance inside a single ACID write transaction
+    /// **only** if it has never been modified (zero policy transitions, zero
+    /// auto-saves, zero replay headers/frames/segments, and matching
+    /// `created_at_mono_ms == updated_at_mono_ms`).
+    ///
+    /// Returns `Ok(true)` if the instance row was removed, or `Ok(false)` if
+    /// the instance does not exist or has already received subsequent writes.
+    /// Leaves every other instance and table row completely untouched.
+    pub fn delete_fresh_instance(
+        &self,
+        instance_id: &str,
+    ) -> Result<bool, GamePersistenceStoreError> {
+        let prefix = composite_prefix(instance_id);
+        let txn = self.db.begin_write().map_err(storage_err)?;
+        let removed = {
+            let mut instances = txn.open_table(GP_INSTANCES).map_err(storage_err)?;
+            let Some(raw) = instances
+                .get(instance_id)
+                .map_err(storage_err)?
+                .map(|g| g.value().to_vec())
+            else {
+                return Ok(false);
+            };
+            let inst: InstanceRecord = serde_json::from_slice(&raw)?;
+            if inst.latest_autosave_seq != 0
+                || inst.policy_transition_seq != 0
+                || inst.updated_at_mono_ms != inst.created_at_mono_ms
+            {
+                return Ok(false);
+            }
+            let history = txn.open_table(GP_POLICY_HISTORY).map_err(storage_err)?;
+            let autosaves = txn.open_table(GP_AUTOSAVES).map_err(storage_err)?;
+            let headers = txn.open_table(GP_REPLAY_HEADERS).map_err(storage_err)?;
+            let frames = txn.open_table(GP_REPLAY_FRAMES).map_err(storage_err)?;
+            let segments = txn.open_table(GP_REPLAY_SEGMENTS).map_err(storage_err)?;
+            if has_prefix_entry(&history, &prefix)?
+                || has_prefix_entry(&autosaves, &prefix)?
+                || headers.get(instance_id).map_err(storage_err)?.is_some()
+                || has_prefix_entry(&frames, &prefix)?
+                || has_prefix_entry(&segments, &prefix)?
+            {
+                return Ok(false);
+            }
+            instances
+                .remove(instance_id)
+                .map_err(storage_err)?
+                .is_some()
+        };
+        txn.commit().map_err(storage_err)?;
+        Ok(removed)
     }
 
     /// Fetch one registered instance record by `instance_id`.

@@ -28,13 +28,20 @@ const STORES = JSON.parse(readFileSync(join(ROOT, "pm-stack", "platform", "store
   stores: { name: string }[];
 };
 
-test("the console names exactly the workflow's choices, and every listed store is one", () => {
+test("the console matches the workflow and never migrates the separately owned mail index", () => {
   const options = WORKFLOW.split("options:")[1]
     .split("\n")
     .map((line) => line.match(/^ {10}- ([a-z0-9-]+)$/)?.[1])
     .filter(Boolean);
   expect(options).toEqual([...MIGRATE_TARGETS]);
-  const listed = STORES.stores.map((store) => store.name).sort();
+  // Agent Inbox is inventoried for visibility. The shared-schema runner
+  // has no authority to change that application's tables.
+  expect(STORES.stores.some((store) => store.name === "muse-meta")).toBe(true);
+  expect(() => storeMigrateRequest({ store: "muse-meta", confirm_store: "muse-meta" })).toThrow();
+  const listed = STORES.stores
+    .map((store) => store.name)
+    .filter((name) => name !== "muse-meta")
+    .sort();
   expect([...MIGRATABLE_STORES].sort()).toEqual(listed);
   expect<string[]>(MIGRATE_TARGETS.filter((target) => target !== "stand-in").sort()).toEqual(listed);
 });

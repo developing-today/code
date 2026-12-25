@@ -4,6 +4,7 @@ import graph.Graph
 import graph.RunGraph
 import live.Seed
 import sim.SimSnapshot
+import lib.RocText
 
 # Cells: Interactive Cellular Automaton Lab (up to 38x16, 4 rules, 7 classic patterns).
 #
@@ -139,7 +140,7 @@ update = |model, pid, ev|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "Step" {
         cnt = clamp(opt_u64_field(cmd, "count") ?? 1, 1, 100)
         step_n(model, cnt)
@@ -170,15 +171,15 @@ apply_json = |model, cmd| {
         h = clamp(opt_u64_field(cmd, "height") ?? lab_height, min_grid, max_height)
         resize_model(model, w, h)
     } else if kind == "SetBoundary" {
-        tor = match RocJson.as_bool(field(cmd, "toroidal")) {
+        tor = match RocJson.as_bool(RocJson.get_or_null(cmd, "toroidal")) {
             Ok(b) => b
             Err(_) => !model.toroidal
         }
         { ..model, toroidal: tor, outcome: if tor { "wrap-on" } else { "wrap-off" } }
     } else if kind == "SetRule" {
-        set_rule(model, string_field(cmd, "rule"))
+        set_rule(model, RocJson.get_string_or(cmd, "rule", ""))
     } else if kind == "Stamp" {
-        pat = string_field(cmd, "pattern")
+        pat = RocJson.get_string_or(cmd, "pattern", "")
         ox = opt_u64_field(cmd, "x") ?? 1
         oy = opt_u64_field(cmd, "y") ?? 1
         stamp_pattern(model, pat, ox, oy)
@@ -193,7 +194,7 @@ apply_json = |model, cmd| {
 
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "step" {
         step_n(model, 1)
     } else if Str.starts_with(trimmed, "step ") {
@@ -774,7 +775,7 @@ snapshot = |model| encode_or_crash(
         { key: "peak_population", value: RocJson.Number(model.peak_population.to_str()) },
         { key: "births", value: RocJson.Number(model.births.to_str()) },
         { key: "deaths", value: RocJson.Number(model.deaths.to_str()) },
-        { key: "recent_hashes", value: RocJson.Array(List.map(model.recent_hashes, |h| RocJson.String(h))) },
+        { key: "recent_hashes", value: RocJson.from_strings(model.recent_hashes) },
         { key: "dynamics", value: RocJson.String(model.dynamics) },
         { key: "cells", value: RocJson.String(cells_to_str(model.cells, model.width, model.height)) },
         { key: "outcome", value: RocJson.String(model.outcome) },
@@ -805,7 +806,7 @@ restore = |text|
 
 restore_v1 : RocJson -> Model
 restore_v1 = |doc| {
-    raw = string_field(doc, "cells")
+    raw = RocJson.get_string_or(doc, "cells", "")
     bytes = Str.to_utf8(raw)
     valid = List.len(bytes) == 25 and List.all(bytes, |b| b == 35 or b == 46)
     if !valid {
@@ -821,7 +822,7 @@ restore_v1 = |doc| {
             peak_population: pop,
             recent_hashes: [grid_hash_hex(cells, 5, 5)],
             dynamics: if pop == 0 { "extinct" } else { "evolving" },
-            outcome: string_field(doc, "outcome"),
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
         }
     }
 }
@@ -830,22 +831,22 @@ restore_v2 : RocJson -> Model
 restore_v2 = |doc| {
     w = clamp(opt_u64_field(doc, "width") ?? 5, min_grid, max_width)
     h = clamp(opt_u64_field(doc, "height") ?? 5, min_grid, max_height)
-    raw = string_field(doc, "cells")
+    raw = RocJson.get_string_or(doc, "cells", "")
     bytes = Str.to_utf8(raw)
     valid = List.len(bytes) == w * h and List.all(bytes, |b| b == 35 or b == 46)
     if !valid {
         initial
     } else {
         cells = List.map(bytes, |b| if b == 35 { 1 } else { 0 })
-        raw_rule = string_field(doc, "rule")
+        raw_rule = RocJson.get_string_or(doc, "rule", "")
         rule = if raw_rule == "highlife" or raw_rule == "seeds" or raw_rule == "daynight" { raw_rule } else { "life" }
-        tor = match RocJson.as_bool(field(doc, "toroidal")) {
+        tor = match RocJson.as_bool(RocJson.get_or_null(doc, "toroidal")) {
             Ok(b) => b
             Err(_) => Bool.False
         }
         hashes = List.take_first(
             List.keep_if(
-                List.map(array_field(doc, "recent_hashes"), |item|
+                List.map(RocJson.get_array_or(doc, "recent_hashes", []), |item|
                     match RocJson.as_string(item) {
                         Ok(s) => s
                         Err(_) => ""
@@ -854,7 +855,7 @@ restore_v2 = |doc| {
             ),
             max_hashes,
         )
-        raw_dyn = string_field(doc, "dynamics")
+        raw_dyn = RocJson.get_string_or(doc, "dynamics", "")
         dyn = if raw_dyn == "" { "evolving" } else { raw_dyn }
         {
             cells: cells,
@@ -871,7 +872,7 @@ restore_v2 = |doc| {
             deaths: opt_u64_field(doc, "deaths") ?? 0,
             recent_hashes: if List.is_empty(hashes) { [grid_hash_hex(cells, w, h)] } else { hashes },
             dynamics: dyn,
-            outcome: string_field(doc, "outcome"),
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
         }
     }
 }
@@ -915,24 +916,6 @@ encode_or_crash = |value|
         Err(_) => crash "cells attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
 opt_u64_field : RocJson, Str -> Try(U64, {})
 opt_u64_field = |value, key|
     match RocJson.get(value, key) {
@@ -962,28 +945,6 @@ opt_i64_field = |value, key|
             }
         Err(_) => Err({})
     }
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 

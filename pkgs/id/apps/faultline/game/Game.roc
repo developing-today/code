@@ -4,6 +4,8 @@
 # miners home to the lift (H) with high structural integrity and minimal bracing.
 # Snapshots are deterministic replays: F1 preserves classic stage-1 saves, while
 # F2 records multi-stage campaign state (stage, fault shift, cleared mask, path).
+import lib.RocText
+
 
 FaultLane : {
     row : U64,
@@ -757,7 +759,7 @@ records = |m| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 # F1<shift:2><path> preserves classic stage-1 replay saves.
 # F2<stage:1><shift:2><cleared:2><path> encodes full multi-stage campaign state.
@@ -769,19 +771,13 @@ snapshot = |m|
         "F2${m.stage.to_str()}${pad2(m.shift)}${pad2(m.cleared)}${m.path}"
     }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 all_digits : List(U8) -> Bool
 all_digits = |bytes| List.all(bytes, |b| b >= 48 and b <= 57)
 
 parse_digits : List(U8) -> U64
 parse_digits = |bytes|
     if all_digits(bytes) {
-        match U64.from_str(as_text(bytes)) {
+        match U64.from_str(RocText.text_of(bytes)) {
             Ok(n) => n
             Err(_) => 999
         }
@@ -797,12 +793,12 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
-    prefix = as_text(List.sublist(bytes, { start: 0, len: 2 }))
+    prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 2 }))
     if prefix == "F1" and len >= 4 and len <= 4 + max_path_bytes {
         shift = parse_digits(List.sublist(bytes, { start: 2, len: 2 }))
         path_bytes = List.drop_first(bytes, 4)
         if shift < grid_w and List.all(path_bytes, is_path_byte) {
-            m = List.fold(path_bytes, init_stage(1, shift, 0), |acc, b| update(acc, 1, as_text([b])))
+            m = List.fold(path_bytes, init_stage(1, shift, 0), |acc, b| update(acc, 1, RocText.text_of([b])))
             if snapshot(m) == text { m } else { init(0) }
         } else {
             init(0)
@@ -813,7 +809,7 @@ restore = |text| {
         cl = parse_digits(List.sublist(bytes, { start: 5, len: 2 }))
         path_bytes = List.drop_first(bytes, 7)
         if stage_num >= 1 and stage_num <= max_stage and shift < grid_w and cl < 32 and List.all(path_bytes, is_path_byte) {
-            m = List.fold(path_bytes, init_stage(stage_num, shift, cl), |acc, b| update(acc, 1, as_text([b])))
+            m = List.fold(path_bytes, init_stage(stage_num, shift, cl), |acc, b| update(acc, 1, RocText.text_of([b])))
             if snapshot(m) == text { m } else { init(0) }
         } else {
             init(0)

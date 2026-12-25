@@ -171,14 +171,19 @@ pub fn publication_continuity(facts: &ListingFacts, now_ms: u64) -> Continuity {
     let window_start = now_ms.saturating_sub(CONTINUITY_WINDOW_DAYS * DAY_MS);
     let listed_before_window = facts.first_listed_at_ms <= window_start;
     // The stretches to measure: window opening → first publication in
-    // the window → … → last publication in the window → now. A channel
-    // with no publication inside the window has one whole-window gap.
+    // the window → … → last publication in the window → now. Sort the
+    // in-window timestamps so continuity is permutation-invariant even if
+    // callers supply unsorted publication histories.
+    let mut in_window: Vec<u64> = facts
+        .publication_times_ms
+        .iter()
+        .copied()
+        .filter(|&published_at| published_at >= window_start && published_at <= now_ms)
+        .collect();
+    in_window.sort_unstable();
     let mut longest_gap_days = 0_u64;
     let mut stretch_start = window_start;
-    for &published_at in &facts.publication_times_ms {
-        if published_at < window_start || published_at > now_ms {
-            continue;
-        }
+    for published_at in in_window {
         longest_gap_days = longest_gap_days.max(age_days(published_at, stretch_start));
         stretch_start = published_at;
     }
@@ -217,15 +222,19 @@ pub fn update_recency(facts: &ListingFacts, now_ms: u64) -> UpdateRecency {
 /// [`TransparencyCompleteness`]. Pure.
 #[must_use]
 pub fn transparency_completeness(facts: &ListingFacts) -> TransparencyCompleteness {
-    let logged = facts
-        .worlds
-        .iter()
-        .filter(|world| facts.transparency_worlds.contains(world))
-        .count() as u64;
+    let worlds = u64::try_from(facts.worlds.len()).unwrap_or(u64::MAX);
+    let logged = u64::try_from(
+        facts
+            .worlds
+            .iter()
+            .filter(|world| facts.transparency_worlds.contains(world))
+            .count(),
+    )
+    .unwrap_or(u64::MAX);
     TransparencyCompleteness {
-        worlds: facts.worlds.len() as u64,
+        worlds,
         logged_worlds: logged,
-        complete: logged == facts.worlds.len() as u64,
+        complete: logged == worlds,
     }
 }
 
@@ -272,6 +281,11 @@ pub struct Discrepancy {
 /// Recompute a listing's signals and compare them with the served
 /// ones. `Ok(())` when the served set is exactly reproducible; the
 /// [`Discrepancy`] otherwise.
+///
+/// # Errors
+///
+/// Returns [`Discrepancy`] naming every signal whose served value does
+/// not match the deterministic recomputation from `facts` at `now_ms`.
 pub fn verify_served(
     served: &PlacementSignals,
     facts: &ListingFacts,
@@ -302,6 +316,8 @@ pub fn verify_served(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const NOW: u64 = 1_795_000_000_000;
@@ -504,5 +520,286 @@ mod tests {
             compute_signals(&reviewed, NOW),
             compute_signals(&fixture(), NOW)
         );
+    }
+
+    proptest! {
+        #[test]
+        fn prop_signals_are_deterministic_and_independent_of_under_review(
+            first_listed_at_ms in any::<u64>(),
+            mut pub_times in proptest::collection::vec(any::<u64>(), 0..24),
+            worlds in proptest::collection::vec("[a-z0-9-]{1,12}", 0..10),
+            transparency_worlds in proptest::collection::vec("[a-z0-9-]{1,12}", 0..10),
+            now_ms in any::<u64>(),
+        ) {
+            pub_times.sort_unstable();
+            let mut facts = fixture();
+            facts.first_listed_at_ms = first_listed_at_ms;
+            facts.publication_times_ms = pub_times;
+            facts.worlds = worlds;
+            facts.transparency_worlds = transparency_worlds;
+            facts.under_review = false;
+
+            let s_false = compute_signals(&facts, now_ms);
+            facts.under_review = true;
+            let s_true = compute_signals(&facts, now_ms);
+
+            prop_assert_eq!(s_false, s_true);
+            prop_assert_eq!(verify_served(&s_false, &facts, now_ms), Ok(()));
+
+            let wire_facts = serde_json::to_string(&facts).unwrap();
+            let round_facts: ListingFacts = serde_json::from_str(&wire_facts).unwrap();
+            prop_assert_eq!(round_facts, facts);
+
+            let wire_signals = serde_json::to_string(&s_false).unwrap();
+            let round_signals: PlacementSignals = serde_json::from_str(&wire_signals).unwrap();
+            prop_assert_eq!(round_signals, s_false);
+        }
+
+        #[test]
+        fn prop_continuity_and_recency_respect_window_and_threshold_invariants(
+            first_listed_at_ms in any::<u64>(),
+            mut pub_times in proptest::collection::vec(any::<u64>(), 0..24),
+            now_ms in any::<u64>(),
+        ) {
+            pub_times.sort_unstable();
+            let mut facts = fixture();
+            facts.first_listed_at_ms = first_listed_at_ms;
+            facts.publication_times_ms = pub_times.clone();
+
+            let cont = publication_continuity(&facts, now_ms);
+            prop_assert_eq!(cont.window_days, CONTINUITY_WINDOW_DAYS);
+            prop_assert!(cont.longest_gap_days <= CONTINUITY_WINDOW_DAYS);
+            prop_assert_eq!(
+                cont.continuous,
+                cont.listed_before_window && cont.longest_gap_days <= CONTINUITY_MAX_GAP_DAYS
+            );
+
+            let rec = update_recency(&facts, now_ms);
+            match rec.age_days {
+                None => {
+                    prop_assert!(pub_times.is_empty());
+                    prop_assert_eq!(rec.recency, Recency::Stale);
+                }
+                Some(age) => {
+                    prop_assert!(!pub_times.is_empty());
+                    let expected = if age <= RECENCY_FRESH_DAYS {
+                        Recency::Fresh
+                    } else if age <= RECENCY_RECENT_DAYS {
+                        Recency::Recent
+                    } else {
+                        Recency::Stale
+                    };
+                    prop_assert_eq!(rec.recency, expected);
+                }
+            }
+        }
+
+        #[test]
+        fn prop_transparency_bounds_and_extra_logged_worlds_invariance(
+            worlds in proptest::collection::vec("[a-z]{1,8}", 0..12),
+            transparency_worlds in proptest::collection::vec("[a-z]{1,8}", 0..12),
+            extra_worlds in proptest::collection::vec("[0-9]{1,8}", 0..8),
+        ) {
+            let mut facts = fixture();
+            facts.worlds = worlds;
+            facts.transparency_worlds = transparency_worlds;
+
+            let tc = transparency_completeness(&facts);
+            prop_assert!(tc.logged_worlds <= tc.worlds);
+            prop_assert_eq!(tc.complete, tc.logged_worlds == tc.worlds);
+
+            facts.transparency_worlds.extend(extra_worlds);
+            prop_assert_eq!(transparency_completeness(&facts), tc);
+        }
+
+        #[test]
+        fn prop_verify_served_reports_exact_mismatched_subset_in_order(
+            flip_cont in any::<bool>(),
+            flip_rec in any::<bool>(),
+            flip_trans in any::<bool>(),
+        ) {
+            let facts = fixture();
+            let exact = compute_signals(&facts, NOW);
+            let mut served = exact;
+            let mut expected = Vec::new();
+            if flip_cont {
+                served.continuity.continuous = !served.continuity.continuous;
+                expected.push(SignalKind::Continuity);
+            }
+            if flip_rec {
+                served.update_recency.recency = Recency::Stale;
+                expected.push(SignalKind::UpdateRecency);
+            }
+            if flip_trans {
+                served.transparency.complete = !served.transparency.complete;
+                expected.push(SignalKind::Transparency);
+            }
+
+            let result = verify_served(&served, &facts, NOW);
+            if expected.is_empty() {
+                prop_assert_eq!(result, Ok(()));
+            } else {
+                let err = result.unwrap_err();
+                prop_assert_eq!(&err.mismatched, &expected);
+                prop_assert_eq!(&err.recomputed, &exact);
+                prop_assert_eq!(&err.served, &served);
+                let json = serde_json::to_string(&err).unwrap();
+                let round: Discrepancy = serde_json::from_str(&json).unwrap();
+                prop_assert_eq!(round, err);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn world_name_strategy() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9-]{0,10}"
+    }
+
+    fn facts_strategy() -> impl Strategy<Value = ListingFacts> {
+        (
+            any::<u64>(),
+            prop::collection::vec(any::<u64>(), 0..=12),
+            prop::collection::vec(world_name_strategy(), 0..=6),
+            prop::collection::vec(world_name_strategy(), 0..=6),
+            any::<bool>(),
+        )
+            .prop_map(
+                |(
+                    first_listed_at_ms,
+                    publication_times_ms,
+                    worlds,
+                    transparency_worlds,
+                    under_review,
+                )| {
+                    ListingFacts {
+                        identity: ProgramIdentity {
+                            author: "aa".repeat(32),
+                            name: "quiz".to_owned(),
+                            version: 1,
+                            content_hash: "bb".repeat(32),
+                        },
+                        first_listed_at_ms,
+                        publication_times_ms,
+                        worlds,
+                        transparency_worlds,
+                        under_review,
+                    }
+                },
+            )
+    }
+
+    proptest! {
+        #[test]
+        fn compute_signals_is_invariant_to_under_review_and_timestamp_order(
+            facts in facts_strategy(),
+            now_ms in any::<u64>(),
+        ) {
+            let base = compute_signals(&facts, now_ms);
+
+            let mut flipped = facts.clone();
+            flipped.under_review = !facts.under_review;
+            prop_assert_eq!(compute_signals(&flipped, now_ms), base);
+
+            let mut reversed = facts;
+            reversed.publication_times_ms.reverse();
+            prop_assert_eq!(compute_signals(&reversed, now_ms), base);
+        }
+
+        #[test]
+        fn verify_served_accepts_recomputed_and_names_exact_mismatches(
+            facts in facts_strategy(),
+            now_ms in any::<u64>(),
+            flip_cont in any::<bool>(),
+            flip_rec in any::<bool>(),
+            flip_trans in any::<bool>(),
+        ) {
+            let recomputed = compute_signals(&facts, now_ms);
+            prop_assert_eq!(verify_served(&recomputed, &facts, now_ms), Ok(()));
+
+            if !(flip_cont || flip_rec || flip_trans) {
+                return Ok(());
+            }
+
+            let mut served = recomputed;
+            let mut expected = Vec::new();
+            if flip_cont {
+                served.continuity.continuous = !served.continuity.continuous;
+                expected.push(SignalKind::Continuity);
+            }
+            if flip_rec {
+                served.update_recency.recency = match served.update_recency.recency {
+                    Recency::Fresh => Recency::Stale,
+                    Recency::Recent | Recency::Stale => Recency::Fresh,
+                };
+                expected.push(SignalKind::UpdateRecency);
+            }
+            if flip_trans {
+                served.transparency.complete = !served.transparency.complete;
+                expected.push(SignalKind::Transparency);
+            }
+
+            let discrepancy = verify_served(&served, &facts, now_ms).unwrap_err();
+            prop_assert_eq!(discrepancy.mismatched, expected);
+            prop_assert_eq!(discrepancy.served, served);
+            prop_assert_eq!(discrepancy.recomputed, recomputed);
+        }
+
+        #[test]
+        fn update_recency_thresholds_and_future_saturation(
+            now_days in 100_u64..=10_000,
+            age_days_val in 0_u64..=90,
+        ) {
+            let now_ms = now_days * DAY_MS;
+            let mut facts = ListingFacts {
+                identity: ProgramIdentity {
+                    author: "aa".repeat(32),
+                    name: "quiz".to_owned(),
+                    version: 1,
+                    content_hash: "bb".repeat(32),
+                },
+                first_listed_at_ms: 0,
+                publication_times_ms: vec![now_ms - age_days_val * DAY_MS],
+                worlds: Vec::new(),
+                transparency_worlds: Vec::new(),
+                under_review: false,
+            };
+            let rec = update_recency(&facts, now_ms);
+            prop_assert_eq!(rec.age_days, Some(age_days_val));
+            let expected_class = if age_days_val <= RECENCY_FRESH_DAYS {
+                Recency::Fresh
+            } else if age_days_val <= RECENCY_RECENT_DAYS {
+                Recency::Recent
+            } else {
+                Recency::Stale
+            };
+            prop_assert_eq!(rec.recency, expected_class);
+
+            // Future publication saturates to 0 days old (Fresh).
+            facts.publication_times_ms = vec![now_ms.saturating_add(age_days_val * DAY_MS)];
+            let future_rec = update_recency(&facts, now_ms);
+            prop_assert_eq!(future_rec.age_days, Some(0));
+            prop_assert_eq!(future_rec.recency, Recency::Fresh);
+        }
+
+        #[test]
+        fn transparency_completeness_bounds_and_extra_world_invariance(
+            mut facts in facts_strategy(),
+            extra in world_name_strategy(),
+        ) {
+            let base = transparency_completeness(&facts);
+            prop_assert!(base.logged_worlds <= base.worlds);
+            prop_assert_eq!(base.complete, base.logged_worlds == base.worlds);
+
+            if !facts.worlds.contains(&extra) {
+                facts.transparency_worlds.push(extra);
+                prop_assert_eq!(transparency_completeness(&facts), base);
+            }
+        }
     }
 }

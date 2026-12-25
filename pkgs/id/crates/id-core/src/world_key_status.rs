@@ -575,7 +575,7 @@ impl KeyHistory {
 
     /// The sequence the next event must carry.
     #[must_use]
-    pub fn next_sequence(&self) -> u64 {
+    pub const fn next_sequence(&self) -> u64 {
         self.last_sequence + 1
     }
 
@@ -736,7 +736,7 @@ impl KeyHistory {
             })
     }
 
-    fn check_chain_time(&self, event: &KeyHistoryEvent) -> Result<(), KeyStatusError> {
+    const fn check_chain_time(&self, event: &KeyHistoryEvent) -> Result<(), KeyStatusError> {
         if event.effective_at < self.chain_effective_at {
             return Err(KeyStatusError::Field {
                 field: "effective_at",
@@ -835,7 +835,7 @@ impl KeyHistory {
     }
 }
 
-fn check_label(field: &'static str, value: &str) -> Result<(), KeyStatusError> {
+const fn check_label(field: &'static str, value: &str) -> Result<(), KeyStatusError> {
     if value.is_empty() {
         return Err(KeyStatusError::Field {
             field,

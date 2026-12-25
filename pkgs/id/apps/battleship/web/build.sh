@@ -14,3 +14,5 @@ mv battleship-web.wasm.opt battleship-web.wasm
 $WASM_TOOLS strip battleship-web.wasm -o battleship-web.wasm.stripped
 mv battleship-web.wasm.stripped battleship-web.wasm
 $WASM_TOOLS validate battleship-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget battleship battleship-web.wasm

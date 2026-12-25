@@ -31,11 +31,26 @@ public class OfflineAssetsTest {
             assertEquals("try/player/" + asset, OfflineAssets.resolve(ROOT + asset, false, IDS));
             assertNull(OfflineAssets.resolve(ROOT + asset, true, IDS));
         }
+        assertEquals("try/player/touch/view.mjs", OfflineAssets.resolve(ROOT + "touch/view.mjs", false, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "touch/view.mjs", true, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "touch/../view.mjs", false, IDS));
         String target = "https://appassets.androidplatform.net/try/community/target.mjs";
         assertEquals("try/community/target.mjs", OfflineAssets.resolve(target, false, IDS));
         assertNull(OfflineAssets.resolve(target, true, IDS));
         assertEquals("application/wasm", OfflineAssets.mime("apps/chess-web.wasm"));
         assertEquals("text/javascript", OfflineAssets.mime("club/openings.mjs"));
+    }
+
+    @Test public void onlyThePinnedPeerImportResolvesAsABundledScript() {
+        // Oracle: the exact cache pin from pair.mjs resolves only as a local subresource.
+        String versioned = ROOT + "club/peers.mjs?v=public1";
+        assertEquals("try/player/club/peers.mjs", OfflineAssets.resolve(versioned, false, IDS));
+        assertNull(OfflineAssets.resolve(versioned, true, IDS));
+        for (String url : Arrays.asList(versioned + "&extra=1", versioned + "#x",
+                ROOT + "club/peers.mjs?v=public2", ROOT + "club/gallery.mjs?v=public1",
+                ROOT + "club/%70eers.mjs?v=public1", "https://example.org/try/player/club/peers.mjs?v=public1")) {
+            assertNull(OfflineAssets.resolve(url, false, IDS));
+        }
     }
 
     @Test public void unrelatedDocumentsAndUnknownAppsStayOutsideThePlayer() {
@@ -84,33 +99,11 @@ public class OfflineAssetsTest {
         assertFalse(OfflineAssets.isValidId("a".repeat(81)));
     }
 
-    @Test public void pageAndModuleBuildersFailClosedOnInvalidInputs() {
-        assertNull(OfflineAssets.page(null));
-        assertNull(OfflineAssets.page(""));
-        assertNull(OfflineAssets.page("chess&room=1"));
-        assertNull(OfflineAssets.page("../chess"));
-
-        assertEquals(ROOT + "?app=chess&offline=1&seed=42", OfflineAssets.page("chess", "42"));
-        assertEquals("try/player/index.html", OfflineAssets.resolve(OfflineAssets.page("chess", "42"), true, IDS));
-        assertNull(OfflineAssets.page("chess", null));
-        assertNull(OfflineAssets.page("chess", ""));
-        assertNull(OfflineAssets.page("chess", "abc"));
-        assertNull(OfflineAssets.page("chess", "12345678901234567"));
-        assertNull(OfflineAssets.page("Upper", "42"));
-
-        assertEquals(ROOT + "apps/chess-web.wasm", OfflineAssets.moduleUrl("chess"));
-        assertEquals("try/player/apps/chess-web.wasm", OfflineAssets.resolve(OfflineAssets.moduleUrl("chess"), false, IDS));
-        assertNull(OfflineAssets.moduleUrl(null));
-        assertNull(OfflineAssets.moduleUrl("../chess"));
-
-        assertTrue(OfflineAssets.isCommunityAsset("https://appassets.androidplatform.net/try/community/audio.mjs"));
-        assertFalse(OfflineAssets.isCommunityAsset("https://appassets.androidplatform.net/try/community/other.mjs"));
-        assertFalse(OfflineAssets.isCommunityAsset(null));
-
-        assertEquals("application/wasm", OfflineAssets.mime("try/player/apps/CHESS-WEB.WASM"));
-        assertEquals("text/html", OfflineAssets.mime("try/player/INDEX.HTML"));
-        assertEquals("text/javascript", OfflineAssets.mime("try/player/PLAYER.MJS"));
-        assertEquals("text/css", OfflineAssets.mime("try/player/STYLES.CSS"));
-        assertEquals("application/json", OfflineAssets.mime("try/player/CATALOG.JSON"));
+    @Test public void localOriginHelperMatchesOnlyAppAssetsOrigin() {
+        assertTrue(OfflineAssets.isLocalOrigin(OfflineAssets.page("chess")));
+        assertTrue(OfflineAssets.isLocalOrigin("https://appassets.androidplatform.net/try/community/target.mjs"));
+        assertFalse(OfflineAssets.isLocalOrigin("https://example.org/try/player/"));
+        assertFalse(OfflineAssets.isLocalOrigin(""));
+        assertFalse(OfflineAssets.isLocalOrigin(null));
     }
 }

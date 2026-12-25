@@ -59,20 +59,10 @@ init : U64 -> Model
 init = |_seed| { kind: 0, letter: 0, acc: 0, item: 0, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Chord qualities: ${quality_names}. Scales: ${scale_names}. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Chord qualities: ${quality_names}. Scales: ${scale_names}. ${help}", { reset: init, example, apply })
 
 example : Model -> Model
 example = |model| apply(model, ["chord", "C"])
-
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
 
 ## Messages depend only on the state, so a restored snapshot reads the same.
 settle : Model -> Model
@@ -92,9 +82,9 @@ apply = |model, words| {
         parsed = parse_root(Str.join_with(List.drop_first(words, 1), ""))
         index = quality_index(parsed.rest)
         if !parsed.ok {
-            refuse(model, "Start the chord with a root from A to G, with # or b if you like, such as chord F#m7.")
+            Commands.fail(model, "Start the chord with a root from A to G, with # or b if you like, such as chord F#m7.")
         } else if index >= List.len(qualities) {
-            refuse(model, "${parsed.rest} is not a chord quality here. Try one of: ${quality_names}.")
+            Commands.fail(model, "${parsed.rest} is not a chord quality here. Try one of: ${quality_names}.")
         } else {
             settle({ ..model, kind: 1, letter: parsed.letter, acc: parsed.acc, item: index })
         }
@@ -103,14 +93,14 @@ apply = |model, words| {
         mode = if List.len(words) > 2 { lower(Str.join_with(List.drop_first(words, 2), "-")) } else { "major" }
         index = scale_index(mode)
         if !parsed.ok or parsed.rest != "" {
-            refuse(model, "Give the scale a root from A to G, with # or b if you like, such as scale Bb major.")
+            Commands.fail(model, "Give the scale a root from A to G, with # or b if you like, such as scale Bb major.")
         } else if index >= List.len(scales) {
-            refuse(model, "That scale is not in this finder. Try one of: ${scale_names}.")
+            Commands.fail(model, "That scale is not in this finder. Try one of: ${scale_names}.")
         } else {
             settle({ ..model, kind: 2, letter: parsed.letter, acc: parsed.acc, item: index })
         }
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 

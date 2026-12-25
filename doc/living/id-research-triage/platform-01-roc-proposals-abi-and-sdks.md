@@ -9,24 +9,24 @@
 
 ## 1. Entry Accounting Table (16 Entries)
 
-| Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                        |
-| ----------- | ---- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IDEA-0297` | 3    | **Clustered -> Packet P1-H** | Fetch and verify URL-import library bytes against pinned hash before elevating beyond declared-not-checked.                                    |
-| `IDEA-0298` | 3    | **Clustered -> Packet P1-E** | Floating-point determinism policy (NaN canonicalization, signed-zero, SIMD inventory, or canonical integer/fixed-point payloads).              |
-| `IDEA-0311` | 3    | **Clustered -> Packet P1-I** | Native tier vs Wasm accepted-platforms variant trade-off ADR.                                                                                  |
-| `IDEA-0342` | 3    | **Clustered -> Packet P1-F** | Use `plaza_abi_version()` return value to negotiate ABI versions rather than only allowlisting it.                                             |
-| `IDEA-0580` | 3    | **Deduped -> open `#21539`** | Graceful-degradation `cap_state` bootstrap event and `RocCap` runtime grant probes are covered by `#21539`.                                    |
-| `IDEA-0581` | 3    | **Clustered -> Packet P1-A** | Terminal + Scoped HTTP (`curl`) custom composed Roc platform profile (`id-term-http-scoped@1`).                                                |
-| `IDEA-0593` | 3    | **Deduped -> open `#21451`** | Pure-Roc `id-graphql-client` layered over `http.request` and `ws.connect` is covered by `#21451`.                                              |
-| `IDEA-0606` | 3    | **Clustered -> Packet P1-D** | Platform-enforced Asset Slot Contract over graph-referenced blobs (`app.toml` + pure Roc `SlotRef` + default packs).                           |
-| `IDEA-0608` | 3    | **Clustered -> Packet P1-A** | Roc Proposal R1: composer-generated typed `CapReq`/`CapResult` capability & purity profiles replacing stringly-typed `RocCap` JSON (`#14056`). |
-| `IDEA-0609` | 3    | **Clustered -> Packet P1-B** | Roc Proposal R2: Plaza ABI v2 per-viewer projections (`view_for`, `layout_for`, `records_for`) and opaque `Secret(a)`.                         |
-| `IDEA-0610` | 3    | **Clustered -> Packet P1-C** | Roc Proposal R3: typed `id-graph` / `id-journal` Roc packages plus `id schema gen-roc` codegen.                                                |
-| `IDEA-0611` | 3    | **Clustered -> Packet P1-D** | Roc Proposal R4: typed declarative component, layout, and asset-slot DSL (`id-ui` v2 replacing string-keyed `Ui.roc`).                         |
-| `IDEA-0612` | 3    | **Clustered -> Packet P1-E** | Roc Proposal R5: deterministic simulation SDK (`id-sim-sdk`: `BitBoard`, `DenseGrid`, `SparseSet` ECS, fixed-point) + fixed-array RFC.         |
-| `IDEA-0613` | 3    | **Clustered -> Packet P1-F** | Roc Proposal R6: upgrade toolchain pin to Roc 0.1.0 + Plaza ABI v2 binary Postcard/CBOR host codec.                                            |
-| `IDEA-0614` | 3    | **Clustered -> Packet P1-G** | Roc Proposal R7 (upstream RFC): stable `roc inspect --json` CLI and exploratory effect-row granularity.                                        |
-| `IDEA-0620` | 3    | **Clustered -> Packet P1-H** | Level 2 (`ReproducibleWithDeps`) pinned content-addressed dependency closure and `dep.read` provider.                                          |
+| Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                                                                  |
+| ----------- | ---- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0297` | 3    | **Clustered -> Packet P1-H** | Fetch and verify URL-import library bytes against pinned hash before elevating beyond declared-not-checked.                                                                                              |
+| `IDEA-0298` | 3    | **Clustered -> Packet P1-E** | Floating-point determinism policy (NaN canonicalization, signed-zero, SIMD inventory, or canonical integer/fixed-point payloads).                                                                        |
+| `IDEA-0311` | 3    | **Clustered -> Packet P1-I** | Native tier vs Wasm accepted-platforms variant trade-off ADR.                                                                                                                                            |
+| `IDEA-0342` | 3    | **Clustered -> Packet P1-F** | Extend landed `plaza_abi_version()` v1 admission checking in `sandbox.rs` (plus paired `plaza_compiler_dialect_version()`/`plaza_state_codec_version()` getters) to multi-version ABI v1/v2 negotiation. |
+| `IDEA-0580` | 3    | **Deduped -> open `#21539`** | Graceful-degradation `cap_state` bootstrap event and `RocCap` runtime grant probes are covered by `#21539`.                                                                                              |
+| `IDEA-0581` | 3    | **Clustered -> Packet P1-A** | Terminal + Scoped HTTP (`curl`) custom composed Roc platform profile (`id-term-http-scoped@1`).                                                                                                          |
+| `IDEA-0593` | 3    | **Deduped -> open `#21451`** | Pure-Roc `id-graphql-client` layered over `http.request` and `ws.connect` is covered by `#21451`.                                                                                                        |
+| `IDEA-0606` | 3    | **Clustered -> Packet P1-D** | Platform-enforced Asset Slot Contract over graph-referenced blobs (`app.toml` + pure Roc `SlotRef` + default packs).                                                                                     |
+| `IDEA-0608` | 3    | **Clustered -> Packet P1-A** | Roc Proposal R1: composer-generated typed `CapReq`/`CapResult` capability & purity profiles replacing stringly-typed `RocCap` JSON (`#14056`).                                                           |
+| `IDEA-0609` | 3    | **Clustered -> Packet P1-B** | Roc Proposal R2: Plaza ABI v2 per-viewer projections (`view_for`, `layout_for`, `records_for`) and opaque `Secret(a)`.                                                                                   |
+| `IDEA-0610` | 3    | **Clustered -> Packet P1-C** | Roc Proposal R3: typed `id-graph` / `id-journal` Roc packages plus `id schema gen-roc` codegen.                                                                                                          |
+| `IDEA-0611` | 3    | **Clustered -> Packet P1-D** | Roc Proposal R4: typed declarative component, layout, and asset-slot DSL (`id-ui` v2 replacing string-keyed `Ui.roc`).                                                                                   |
+| `IDEA-0612` | 3    | **Clustered -> Packet P1-E** | Roc Proposal R5: deterministic simulation SDK (`id-sim-sdk`: `BitBoard`, `DenseGrid`, `SparseSet` ECS, fixed-point) + fixed-array RFC.                                                                   |
+| `IDEA-0613` | 3    | **Clustered -> Packet P1-F** | Roc Proposal R6: upgrade toolchain pin to Roc 0.1.0 + Plaza ABI v2 binary Postcard/CBOR host codec.                                                                                                      |
+| `IDEA-0614` | 3    | **Clustered -> Packet P1-G** | Roc Proposal R7 (upstream RFC): stable `roc inspect --json` CLI and exploratory effect-row granularity.                                                                                                  |
+| `IDEA-0620` | 3    | **Clustered -> Packet P1-H** | Level 2 (`ReproducibleWithDeps`) pinned content-addressed dependency closure and `dep.read` provider.                                                                                                    |
 
 ## 2. Issue-Ready Packets
 
@@ -43,7 +43,7 @@
 
 - **Proposed title**: `feat(plaza-abi): add Plaza ABI v2 per-viewer projections (view_for, layout_for, records_for) and opaque Secret(a) (R2)`
 - **Covers**: `IDEA-0609`
-- **Problem statement**: Hidden-information worlds cannot enforce viewer-scoped projection or secret redaction in the type system without Plaza ABI v2 entrypoints (`Viewer = Seat | Role | Spectator | PublicArchive`) and an opaque `Secret(a)` wrapper.
+- **Problem statement**: Hidden-information worlds cannot enforce viewer-scoped projection or secret redaction in the type system without Plaza ABI v2 entrypoints and an opaque `Secret(a)` wrapper. (`id_worlds::program_bundle::Viewer` now defines the pre-v2 tagged JSON wire contract for `seat`, `role`, `spectator`, and `public_archive` in `pkgs/id/examples/roc-world/ABI.md`, but ABI v2 projection exports `view_for`, `layout_for`, and `records_for` and opaque `Secret(a)` remain unimplemented.)
 - **Acceptance criteria**:
   1. Negotiate optional `view_for`, `layout_for`, and `records_for` entrypoints in Plaza ABI v2.
   2. Provide opaque `Secret(a)` enforcement preventing accidental leakage into public projections.
@@ -79,7 +79,7 @@
 
 - **Proposed title**: `feat(roc-toolchain,plaza-abi): upgrade pin to Roc 0.1.0, negotiate plaza_abi_version(), and add Postcard/CBOR host codec (R6)`
 - **Covers**: `IDEA-0613`, `IDEA-0342`
-- **Problem statement**: The pinned nightly compiler exhibits wasm32 `Str.to_utf8`/`Str.split_on` memory bugs, `plaza_abi_version()` is allowlisted without version negotiation, and JSON host serialization adds avoidable overhead.
+- **Problem statement**: The pinned nightly compiler exhibits wasm32 `Str.to_utf8`/`Str.split_on` memory bugs, `plaza_abi_version()` now enforces v1 admission in `pkgs/id/crates/id-worlds/src/sandbox.rs` (alongside the paired `plaza_compiler_dialect_version()` / `plaza_state_codec_version()` profile getters, rejecting non-`1` returns before `plaza_init`) but does not yet negotiate ABI v1/v2, and JSON host serialization adds avoidable overhead.
 - **Acceptance criteria**:
   1. Upgrade toolchain pin to released Roc 0.1.0 and pass all guest conformance tests.
   2. Use `plaza_abi_version()` for ABI v1/v2 negotiation and wire the Postcard/CBOR binary host codec.
@@ -108,3 +108,23 @@
 - **Problem statement**: Whether to ship an "accepted platforms" native-tier variant (trading Wasm determinism and distribution safety for native speed) remains an unresolved architectural decision.
 - **Acceptance criteria**:
   1. Publish an ADR specifying whether an accepted-platforms native tier is supported, its trust boundary, and conformance criteria.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0297` | 3 | **Clustered -> Packet P1-H** | Fetch and verify URL-import library bytes against pinned hash before elevating beyond declared-not-checked. |
+| `IDEA-0298` | 3 | **Clustered -> Packet P1-E** | Floating-point determinism policy (NaN canonicalization, signed-zero, SIMD inventory, or canonical integer/fixed-point payloads). |
+| `IDEA-0311` | 3 | **Clustered -> Packet P1-I** | Native tier vs Wasm accepted-platforms variant trade-off ADR. |
+| `IDEA-0342` | 3 | **Clustered -> Packet P1-F** | Use `plaza_abi_version()` return value to negotiate ABI versions rather than only allowlisting it. |
+| `IDEA-0580` | 3 | **Deduped -> open `#21539`** | Graceful-degradation `cap_state` bootstrap event and `RocCap` runtime grant probes are covered by `#21539`. |
+| `IDEA-0581` | 3 | **Clustered -> Packet P1-A** | Terminal + Scoped HTTP (`curl`) custom composed Roc platform profile (`id-term-http-scoped@1`). |
+| `IDEA-0593` | 3 | **Deduped -> open `#21451`** | Pure-Roc `id-graphql-client` layered over `http.request` and `ws.connect` is covered by `#21451`. |
+| `IDEA-0606` | 3 | **Clustered -> Packet P1-D** | Platform-enforced Asset Slot Contract over graph-referenced blobs (`app.toml` + pure Roc `SlotRef` + default packs). |
+| `IDEA-0608` | 3 | **Clustered -> Packet P1-A** | Roc Proposal R1: composer-generated typed `CapReq`/`CapResult` capability & purity profiles replacing stringly-typed `RocCap` JSON (`#14056`). |
+| `IDEA-0609` | 3 | **Clustered -> Packet P1-B** | Roc Proposal R2: Plaza ABI v2 per-viewer projections (`view_for`, `layout_for`, `records_for`) and opaque `Secret(a)`. |
+| `IDEA-0610` | 3 | **Clustered -> Packet P1-C** | Roc Proposal R3: typed `id-graph` / `id-journal` Roc packages plus `id schema gen-roc` codegen. |
+| `IDEA-0611` | 3 | **Clustered -> Packet P1-D** | Roc Proposal R4: typed declarative component, layout, and asset-slot DSL (`id-ui` v2 replacing string-keyed `Ui.roc`). |
+| `IDEA-0612` | 3 | **Clustered -> Packet P1-E** | Roc Proposal R5: deterministic simulation SDK (`id-sim-sdk`: `BitBoard`, `DenseGrid`, `SparseSet` ECS, fixed-point) + fixed-array RFC. |
+| `IDEA-0613` | 3 | **Clustered -> Packet P1-F** | Roc Proposal R6: upgrade toolchain pin to Roc 0.1.0 + Plaza ABI v2 binary Postcard/CBOR host codec. |
+| `IDEA-0614` | 3 | **Clustered -> Packet P1-G** | Roc Proposal R7 (upstream RFC): stable `roc inspect --json` CLI and exploratory effect-row granularity. |
+| `IDEA-0620` | 3 | **Clustered -> Packet P1-H** | Level 2 (`ReproducibleWithDeps`) pinned content-addressed dependency closure and `dep.read` provider. |
+- **Problem statement**: Hidden-information worlds cannot enforce viewer-scoped projection or secret redaction in the type system without Plaza ABI v2 entrypoints (`Viewer = Seat | Role | Spectator | PublicArchive`) and an opaque `Secret(a)` wrapper.
+- **Problem statement**: The pinned nightly compiler exhibits wasm32 `Str.to_utf8`/`Str.split_on` memory bugs, `plaza_abi_version()` is allowlisted without version negotiation, and JSON host serialization adds avoidable overhead.

@@ -36,12 +36,16 @@ final class OfflineAssets {
     private static final Pattern VALID_SEED = Pattern.compile("[0-9]{1,16}");
     private static final Pattern PAGE = Pattern.compile("\\?app=(" + ID + ")(?:&offline=1)?(?:&seed=[0-9]{1,16})?");
     private static final Pattern MODULE = Pattern.compile("apps/(" + ID + ")-web\\.wasm");
-    private static final Pattern SCRIPT = Pattern.compile("(?:club/)?[a-z0-9-]+\\.mjs");
+    private static final Pattern SCRIPT = Pattern.compile("(?:(?:club|touch)/)?[a-z0-9-]+\\.mjs");
 
     private OfflineAssets() {}
 
     static boolean isValidId(String id) {
         return id != null && VALID_ID.matcher(id).matches();
+    }
+
+    static boolean isLocalOrigin(String url) {
+        return url != null && url.startsWith(ORIGIN);
     }
 
     static String page(String id) {
@@ -81,6 +85,9 @@ final class OfflineAssets {
         if (!url.startsWith(ROOT)) return null;
         if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
         String file = url.substring(ROOT.length());
+        // pair.mjs pins its peer protocol for browser caches. The matching
+        // script ships under its bare asset name in this APK.
+        if ("club/peers.mjs?v=public1".equals(file)) return PATH + "club/peers.mjs";
         Matcher module = MODULE.matcher(file);
         if (catalog != null && module.matches() && catalog.contains(module.group(1))) return PATH + file;
         if (STATIC_FILES.contains(file) || SCRIPT.matcher(file).matches()) return PATH + file;

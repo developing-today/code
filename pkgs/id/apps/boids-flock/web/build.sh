@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: build.sh accepts no arguments.
 set -euo pipefail
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
@@ -17,3 +20,5 @@ $WASM_TOOLS strip boids-flock-web.wasm -o boids-flock-web.wasm.stripped
 mv boids-flock-web.wasm.stripped boids-flock-web.wasm
 $WASM_TOOLS validate boids-flock-web.wasm
 echo "Built boids-flock-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget boids-flock boids-flock-web.wasm
