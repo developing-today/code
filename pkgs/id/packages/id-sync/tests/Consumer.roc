@@ -15,6 +15,7 @@ import sync.Backpressure
 import sync.RetryWindow
 import sync.BatchCursor
 import sync.CheckpointWindow
+import sync.CompactionPlan
 
 Consumer := {}.{}
 
@@ -458,3 +459,5 @@ expect RetryWindow.init(0, 10_000, 3) == Err(InvalidConfig)
 ## BatchCursor, CheckpointWindow: one public behaviour each, through the package.
 expect BatchCursor.init(100, 0) == Err(InvalidConfig)
 expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
+
+expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)

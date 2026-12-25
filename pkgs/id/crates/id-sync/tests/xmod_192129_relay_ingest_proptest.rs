@@ -25,15 +25,17 @@ fn arb_extreme_metrics() -> impl Strategy<Value = RelayIngestMetrics> {
         arb_extreme_u64(),
         arb_extreme_u64(),
     )
-        .prop_map(|(forwarded, duplicates, decode_refused, boundary_refused, gate_refused)| {
-            RelayIngestMetrics {
-                forwarded,
-                duplicates,
-                decode_refused,
-                boundary_refused,
-                gate_refused,
-            }
-        })
+        .prop_map(
+            |(forwarded, duplicates, decode_refused, boundary_refused, gate_refused)| {
+                RelayIngestMetrics {
+                    forwarded,
+                    duplicates,
+                    decode_refused,
+                    boundary_refused,
+                    gate_refused,
+                }
+            },
+        )
 }
 
 fn arb_bounded_metrics() -> impl Strategy<Value = RelayIngestMetrics> {
@@ -44,15 +46,17 @@ fn arb_bounded_metrics() -> impl Strategy<Value = RelayIngestMetrics> {
         0_u64..=1_000_000_000_u64,
         0_u64..=1_000_000_000_u64,
     )
-        .prop_map(|(forwarded, duplicates, decode_refused, boundary_refused, gate_refused)| {
-            RelayIngestMetrics {
-                forwarded,
-                duplicates,
-                decode_refused,
-                boundary_refused,
-                gate_refused,
-            }
-        })
+        .prop_map(
+            |(forwarded, duplicates, decode_refused, boundary_refused, gate_refused)| {
+                RelayIngestMetrics {
+                    forwarded,
+                    duplicates,
+                    decode_refused,
+                    boundary_refused,
+                    gate_refused,
+                }
+            },
+        )
 }
 
 #[test]

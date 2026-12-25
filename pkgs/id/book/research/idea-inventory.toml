@@ -630,12 +630,12 @@ issues = [22095]
 [[idea]]
 id = "IDEA-0043"
 title = "Program ecosystem ladder v1: share and fork"
-statement = "Ecosystem v1 (#6291) is four operations — export a program as one signed bundle file, import it offline into a world, fork it with structural attribution, and export/import worlds as template packages; no gallery or network participates."
+statement = "Ecosystem v1 (#6291) is the offline share/fork and template workflow. Signed bundle export, verification and attributed fork (#11498), offline sideload with provenance (#11499), and world template export/create/resume (#8282) have landed as separate components. A single end-to-end v1 user flow has not been verified; gallery and network services remain outside this slice."
 area = "discovery"
 kind = "todo"
 size = "M"
 tier = 2
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/design/first-apps.md"]
 depends_on = "bundle records, world fork/provenance (F12.2)"
 unblocks = "ecosystem v2 gallery; IDEA-0623"

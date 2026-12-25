@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::canonical_envelope::{Admitted, CanonicalEnvelopeV1, IngressConsumer, TransportIngress};
+use id_sync::canonical_envelope::{
+    Admitted, CanonicalEnvelopeV1, IngressConsumer, TransportIngress,
+};
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply, reply_for_id_env_ingress};
 use proptest::prelude::*;
 
