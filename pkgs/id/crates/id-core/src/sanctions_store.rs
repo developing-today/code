@@ -761,3 +761,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn sanctions_store_structs_reject_unknown_fields() {
+        let rec = ValidationRecord {
+            supplier_key: "aa".to_owned(),
+            entry_count_delta: 1,
+            previous_version: None,
+        };
+        let mut rec_val = serde_json::to_value(&rec).unwrap();
+        let rec_rt: ValidationRecord = serde_json::from_value(rec_val.clone()).unwrap();
+        assert_eq!(rec_rt, rec);
+        rec_val
+            .as_object_mut()
+            .unwrap()
+            .insert("override_signer".to_owned(), serde_json::json!(true));
+        let rec_err = serde_json::from_value::<ValidationRecord>(rec_val).unwrap_err();
+        assert!(rec_err.to_string().contains("unknown field"));
+
+        let stored_err = serde_json::from_str::<StoredListVersion>(
+            r#"{"injected":true}"#,
+        )
+        .unwrap_err();
+        assert!(stored_err.to_string().contains("unknown field"));
+
+        let empty_store = ListVersionStore::new();
+        let mut store_val = serde_json::to_value(&empty_store).unwrap();
+        let store_rt: ListVersionStore = serde_json::from_value(store_val.clone()).unwrap();
+        assert_eq!(store_rt, empty_store);
+        store_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_lists".to_owned(), serde_json::json!({}));
+        let store_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
+        assert!(store_err.to_string().contains("unknown field"));
+    }
+}
