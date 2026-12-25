@@ -56,7 +56,11 @@ impl CadencedPublisher {
     /// # Errors
     ///
     /// What [`FeedPublisher::new`] refuses.
-    pub fn new(key: SigningKey, params: FeedParams, snapshot_every: usize) -> Result<Self, FeedError> {
+    pub fn new(
+        key: SigningKey,
+        params: FeedParams,
+        snapshot_every: usize,
+    ) -> Result<Self, FeedError> {
         let cadence_seconds = params.cadence_seconds;
         Ok(Self {
             publisher: FeedPublisher::new(key, params)?,
@@ -196,8 +200,8 @@ pub struct FeedReport {
 #[must_use]
 pub fn feed_report(subscription: &Subscription, state: &FeedState, now: u64) -> FeedReport {
     let mut concerns = Vec::new();
-    let matches = subscription.feed == state.feed()
-        && subscription.author_key == state.params().author;
+    let matches =
+        subscription.feed == state.feed() && subscription.author_key == state.params().author;
     if !matches {
         concerns.push(Concern::Mismatched);
     }
@@ -263,7 +267,7 @@ pub fn moderator_report(feeds: &[(&Subscription, &FeedState)], now: u64) -> Vec<
 
 /// The subjects whose decision had feeds disagreeing, in input order.
 #[must_use]
-pub fn conflicts<'a>(decisions: &'a [(Subject, Decision)]) -> Vec<&'a (Subject, Decision)> {
+pub fn conflicts(decisions: &[(Subject, Decision)]) -> Vec<&(Subject, Decision)> {
     decisions
         .iter()
         .filter(|(_, decision)| !decision.disagreeing.is_empty())
@@ -322,7 +326,10 @@ mod tests {
         Subscription {
             feed: publisher.feed(),
             author_key: key(seed).verifying_key().to_bytes(),
-            actions: BTreeMap::from([(Action::Block, LocalAction::Block), (Action::Flag, LocalAction::Flag)]),
+            actions: BTreeMap::from([
+                (Action::Block, LocalAction::Block),
+                (Action::Flag, LocalAction::Flag),
+            ]),
             rank,
             mode: Mode::Enforce,
             locally_revoked: false,
@@ -334,17 +341,25 @@ mod tests {
             Issued::Delta(head, delta) | Issued::Heartbeat(head, delta) => {
                 state.apply(Update::Delta { head, delta }).unwrap()
             }
-            Issued::Snapshot(head, snapshot) => state.apply(Update::Snapshot { head, snapshot }).unwrap(),
+            Issued::Snapshot(head, snapshot) => {
+                state.apply(Update::Snapshot { head, snapshot }).unwrap()
+            }
         }
     }
 
     #[test]
     fn ticks_issue_changes_then_heartbeats_on_cadence() {
         let mut feed = CadencedPublisher::new(key(1), params("phish"), 1_024).unwrap();
-        assert!(matches!(feed.tick(T0).unwrap(), Some(Issued::Heartbeat(..))));
+        assert!(matches!(
+            feed.tick(T0).unwrap(),
+            Some(Issued::Heartbeat(..))
+        ));
         assert!(feed.tick(T0 + 10).unwrap().is_none());
         feed.queue_add(listing("bad.example", Action::Block));
-        assert!(matches!(feed.tick(T0 + 20).unwrap(), Some(Issued::Delta(..))));
+        assert!(matches!(
+            feed.tick(T0 + 20).unwrap(),
+            Some(Issued::Delta(..))
+        ));
         assert!(!feed.has_pending());
         assert_eq!(feed.heartbeat_due_at(), Some(T0 + 20 + HOUR));
         assert!(feed.tick(T0 + 19 + HOUR).unwrap().is_none());
@@ -369,11 +384,15 @@ mod tests {
         assert_eq!(state.entries().count(), 2);
         assert!(feed.tick(T0 + 3).unwrap().is_none());
         assert_eq!(
-            CadencedPublisher::new(key(3), params("x"), 0).unwrap().snapshot_every,
+            CadencedPublisher::new(key(3), params("x"), 0)
+                .unwrap()
+                .snapshot_every,
             1
         );
         assert_eq!(
-            CadencedPublisher::new(key(3), params("x"), usize::MAX).unwrap().snapshot_every,
+            CadencedPublisher::new(key(3), params("x"), usize::MAX)
+                .unwrap()
+                .snapshot_every,
             MAX_UNDO
         );
     }
@@ -394,11 +413,17 @@ mod tests {
         let mut stale = CadencedPublisher::new(key(6), params("stale"), 8).unwrap();
         let mut fresh_state = subscribe(fresh.publisher(), 5);
         let mut stale_state = subscribe(stale.publisher(), 6);
-        apply(&mut fresh_state, &fresh.tick(T0 + 4 * HOUR).unwrap().unwrap());
+        apply(
+            &mut fresh_state,
+            &fresh.tick(T0 + 4 * HOUR).unwrap().unwrap(),
+        );
         apply(&mut stale_state, &stale.tick(T0).unwrap().unwrap());
         let fresh_sub = subscription(fresh.publisher(), 5, 1);
         let stale_sub = subscription(stale.publisher(), 6, 9);
-        let reports = moderator_report(&[(&fresh_sub, &fresh_state), (&stale_sub, &stale_state)], T0 + 4 * HOUR);
+        let reports = moderator_report(
+            &[(&fresh_sub, &fresh_state), (&stale_sub, &stale_state)],
+            T0 + 4 * HOUR,
+        );
         assert_eq!(reports[0].feed, stale.publisher().feed());
         assert_eq!(reports[0].concerns, vec![Concern::Stale]);
         assert!(reports[0].enforcing);
@@ -408,7 +433,11 @@ mod tests {
         assert!(report.concerns.contains(&Concern::Mismatched));
         assert!(!report.enforcing);
         let unborn = subscribe(fresh.publisher(), 5);
-        assert!(feed_report(&fresh_sub, &unborn, T0).concerns.contains(&Concern::NoHead));
+        assert!(
+            feed_report(&fresh_sub, &unborn, T0)
+                .concerns
+                .contains(&Concern::NoHead)
+        );
     }
 
     #[test]
@@ -427,8 +456,26 @@ mod tests {
         let both = Subject::domain("both.example").unwrap();
         let other = Subject::domain("quiet.example").unwrap();
         let decisions = vec![
-            (both.clone(), decide(&both, T0, &LocalLists::default(), &feeds, LocalAction::Allow)),
-            (other.clone(), decide(&other, T0, &LocalLists::default(), &feeds, LocalAction::Allow)),
+            (
+                both.clone(),
+                decide(
+                    &both,
+                    T0,
+                    &LocalLists::default(),
+                    &feeds,
+                    LocalAction::Allow,
+                ),
+            ),
+            (
+                other.clone(),
+                decide(
+                    &other,
+                    T0,
+                    &LocalLists::default(),
+                    &feeds,
+                    LocalAction::Allow,
+                ),
+            ),
         ];
         let found = conflicts(&decisions);
         assert_eq!(found.len(), 1);
