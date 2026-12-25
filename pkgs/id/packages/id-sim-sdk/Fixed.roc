@@ -225,37 +225,6 @@ Fixed := { raw : I32 }.{
         Ok(bits) => Ok({ raw: bits })
         Err(OutOfRange) => Err(Overflow)
     }
-
-    ## Q16.16 zero constant.
-    zero : Fixed
-    zero = { raw: 0 }
-
-    ## Q16.16 unit constant (1.0).
-    one : Fixed
-    one = { raw: 65536 }
-
-    ## Checked absolute value; returns Err(Overflow) on I32 min (-32768.0).
-    abs : Fixed -> Try(Fixed, [Overflow])
-    abs = |value| if value.raw < 0 { negate(value) } else { Ok(value) }
-
-    ## Smaller of two Q16.16 values.
-    min : Fixed, Fixed -> Fixed
-    min = |left, right| if left.raw <= right.raw { left } else { right }
-
-    ## Larger of two Q16.16 values.
-    max : Fixed, Fixed -> Fixed
-    max = |left, right| if left.raw >= right.raw { left } else { right }
-
-    ## Clamp value into the inclusive range [low, high].
-    clamp : Fixed, Fixed, Fixed -> Fixed
-    clamp = |value, low, high|
-        if value.raw < low.raw { low }
-        else if value.raw > high.raw { high }
-        else { value }
-
-    ## Signum of a Q16.16 value: -1, 0, or 1.
-    sign : Fixed -> I64
-    sign = |value| if value.raw < 0 { -1 } else if value.raw > 0 { 1 } else { 0 }
 }
 
 expect Fixed.is_zero(Fixed.zero) == Bool.True
