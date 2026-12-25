@@ -159,6 +159,7 @@ pub mod sync_history;
 pub mod sync_method;
 pub mod text;
 pub mod threat_feed;
+pub mod threat_feed_ops;
 pub mod threat_feed_state;
 pub mod time;
 pub mod transport_advertisement;
