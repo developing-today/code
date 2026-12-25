@@ -1,4 +1,5 @@
 import { figure } from "./motion.mjs";
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "./cli-sprites.mjs";
 
 // Only draw what Roc made public in view(). No model or snapshot access.
 // Return the contiguous range illustrated in place. Keep the surrounding
@@ -1146,15 +1147,96 @@ export function computePlayhouseBoardLayout({
 function defaultBoard(scene, id, lines, style) {
   if (!Array.isArray(lines) || lines.length < 4) return null;
 
-  const isBinairoRow = raw => /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(raw);
-  const isMinesweeperRow = raw => raw.length >= 6 && raw.length % 2 === 0 && /^(?:[ >][#F?.1-8*@x])+$/.test(raw);
+  const isBracketGame = id === "pipe-puzzle" || id === "tents-and-trees" || id === "shikaku" ||
+    id === "window-tax" || id === "lantern-logic";
+  const isBinairoRow = raw => !isBracketGame && /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(raw);
+  const isCursorPairRow = raw => {
+    if (raw.length < 6 || raw.length % 2 !== 0) return false;
+    if (id === "wildfire-spread") return /^(?:[ >][T",o*=.])+$/.test(raw);
+    if (id === "epidemic-grid") return /^(?:[ >][*.o])+$/.test(raw);
+    return /^(?:[ >][#F?.1-8*@x])+$/.test(raw);
+  };
+
+  const BRACKET_CELL_RE = /^(?:\[[^\s]\]|\([^\s][)!]| [^\s] )$/;
+  const parseBracketCells = body => {
+    let b = body;
+    if (b.length % 3 === 2 && b[b.length - 2] === " " && b[b.length - 1] !== " ") {
+      b += " ";
+    }
+    if (b.length < 9 || b.length % 3 !== 0) return null;
+    const cells = [];
+    for (let i = 0; i < b.length; i += 3) {
+      const seg = b.slice(i, i + 3);
+      if (!BRACKET_CELL_RE.test(seg)) return null;
+      cells.push({ token: seg[1], selected: seg[0] === "[", fixed: seg[0] === "(" });
+    }
+    return cells;
+  };
+
+  const parseBracketRow = raw => {
+    if (!isBracketGame) return null;
+    const str = String(raw ?? "").replace(/\r$/, "");
+    if (str.length < 8) return null;
+
+    if (id === "pipe-puzzle") {
+      // Real pipe-puzzle rows wrap 3-char cells with 1-char leading [> ] and trailing [> ] source/drain markers.
+      const hasLeadingMargin = str[0] === ">" || (str[0] === " " && (str[1] === "[" || str[1] === "(" || str[1] === " "));
+      if (hasLeadingMargin) {
+        let rest = str.slice(1);
+        let note = null;
+        if (rest.endsWith(">")) {
+          note = ">";
+          rest = rest.slice(0, -1);
+        } else if (rest.length % 3 === 1 && rest.endsWith(" ")) {
+          rest = rest.slice(0, -1);
+        }
+        const cells = parseBracketCells(rest);
+        if (cells) return { cells, note, hasRowClue: false };
+      }
+      const cells = parseBracketCells(str);
+      return cells ? { cells, note: null, hasRowClue: false } : null;
+    }
+
+    if (id === "lantern-logic" || id === "window-tax") {
+      const m = /^(.*)  (\d+)( !)?\s*$/.exec(str);
+      if (m) {
+        const cells = parseBracketCells(m[1]);
+        if (cells) {
+          return { cells, note: m[3] ? `${m[2]} !` : m[2], hasRowClue: true };
+        }
+      }
+      const cells = parseBracketCells(str);
+      return cells ? { cells, note: null, hasRowClue: false } : null;
+    }
+
+    if (id === "tents-and-trees") {
+      const m = /^(.*) (\d+[!=]?)\s*$/.exec(str);
+      if (m) {
+        const cells = parseBracketCells(m[1]);
+        if (cells) {
+          return { cells, note: m[2], hasRowClue: true };
+        }
+      }
+      const cells = parseBracketCells(str);
+      return cells ? { cells, note: null, hasRowClue: false } : null;
+    }
+
+    const cells = parseBracketCells(str);
+    return cells ? { cells, note: null, hasRowClue: false } : null;
+  };
+
   const stripWaiting = raw => raw.replace(/\s+\d+\s+waiting$/, "");
+  const stripOrbitPrefix = raw => (id === "orbit-arcade" ? raw.replace(/^Ring\s+\d+\s+\([^)]+\)\s+/, "") : raw);
   const isRow = raw => {
-    const cleaned = stripWaiting(String(raw || "").trimEnd());
+    const cleaned = stripOrbitPrefix(stripWaiting(String(raw || "").trimEnd()));
     if (cleaned.length < 4 || cleaned.length > 64) return false;
     if (/^[A-Za-z][A-Za-z0-9 _-]{1,24}:\s/.test(cleaned)) return false;
-    if (/[a-z]{3,}/i.test(cleaned)) return false;
-    return /^[0-9A-Za-z.*#@$%+!~?=<>^v\-_|[\]/\\(){} ]+$/.test(cleaned);
+    const isCompactBoardRow = !/\s/.test(cleaned) && (
+      /[#~=:*+^><|[\](){}/\\,;_]/.test(cleaned) ||
+      (cleaned.match(/\./g) || []).length >= 2
+    );
+    if (!isCompactBoardRow && /[a-z]{3,}/i.test(cleaned)) return false;
+    return /^[0-9A-Za-z.*#@$%+!~?=<>^v\-_|[\]/\\(){},":;│─└┌┐┘┼┃━┗┏┓┛╋ ]+$/.test(cleaned);
   };
 
   let bestStart = -1, bestLen = 0, mode = "generic";
@@ -1187,20 +1269,32 @@ function defaultBoard(scene, id, lines, style) {
     }
   }
 
-  // Generic / binairo / minesweeper / elevator-dispatch contiguous block scan.
+  // Generic / bracket / binairo / cursor-pair / elevator-dispatch contiguous block scan.
   curStart = -1; curLen = 0; curWidth = 0; curMode = "generic";
   if (mode !== "terrain") {
     for (let i = 1; i < lines.length; i++) {
       const untrimmed = String(lines[i] ?? "").replace(/\r$/, "");
       const raw = untrimmed.trimEnd();
-      const cleaned = stripWaiting(raw);
+      const cleaned = stripOrbitPrefix(stripWaiting(raw));
       let rowMode = null;
-      if (isBinairoRow(untrimmed)) rowMode = "binairo";
-      else if (isMinesweeperRow(raw)) rowMode = "minesweeper";
-      else if (isRow(raw)) rowMode = "generic";
+      let bracketParsed = null;
+      if (isBracketGame) {
+        bracketParsed = parseBracketRow(untrimmed);
+        if (bracketParsed) rowMode = bracketParsed.hasRowClue ? "bracket-clue" : "bracket";
+      }
+      if (!rowMode && isBinairoRow(untrimmed)) rowMode = "binairo";
+      else if (!rowMode && isCursorPairRow(raw)) rowMode = "minesweeper";
+      else if (!rowMode && isRow(raw)) rowMode = "generic";
       const ok = rowMode !== null;
-      const comparableLen = rowMode === "binairo" ? untrimmed.replace(/ !$/, "").length : cleaned.length;
-      if (ok && (curLen === 0 || (curMode === rowMode && Math.abs(comparableLen - curWidth) <= 1))) {
+      const comparableLen = (rowMode === "bracket" || rowMode === "bracket-clue")
+        ? bracketParsed.cells.length
+        : rowMode === "binairo"
+          ? untrimmed.replace(/ !$/, "").length
+          : cleaned.length;
+      const widthMatches = (rowMode === "bracket" || rowMode === "bracket-clue")
+        ? comparableLen === curWidth
+        : Math.abs(comparableLen - curWidth) <= 1;
+      if (ok && (curLen === 0 || (curMode === rowMode && widthMatches))) {
         if (curLen === 0) { curStart = i; curWidth = comparableLen; curMode = rowMode; }
         curLen++;
       } else {
@@ -1220,8 +1314,20 @@ function defaultBoard(scene, id, lines, style) {
   const slice = rawSlice.filter(l => !/^\s*[+-]{4,}\s*$/.test(l));
   if (slice.length < 3) return null;
 
+  let usePipeColumns = false;
+  if (mode === "generic") {
+    const strippedLines = slice.map(raw =>
+      stripOrbitPrefix(stripWaiting(String(raw ?? "").trimEnd())).replace(/^\s*\|/, "").replace(/\|\s*$/, "")
+    );
+    const pipeCounts = strippedLines.map(s => (s.match(/\|/g) || []).length);
+    const firstCount = pipeCounts[0];
+    usePipeColumns = id !== "centipede-trail" && firstCount > 0 &&
+      pipeCounts.every(n => n === firstCount) &&
+      strippedLines.every(s => s.split("|").every(cell => cell.trim().length <= 4));
+  }
+
   const rows = slice.map((raw, rIdx) => {
-    const str = String(raw ?? "");
+    const str = String(raw ?? "").replace(/\r$/, "");
     if (mode === "terrain") {
       return [...str].map(ch => ({ token: ch, selected: false, fixed: false }));
     }
@@ -1236,16 +1342,22 @@ function defaultBoard(scene, id, lines, style) {
       return cells;
     }
     if (mode === "minesweeper") {
+      const body = str.trimEnd();
       const cells = [];
-      for (let i = 0; i < str.length; i += 2) {
-        cells.push({ token: str[i + 1] ?? " ", selected: str[i] === ">", fixed: false });
+      for (let i = 0; i < body.length; i += 2) {
+        cells.push({ token: body[i + 1] ?? " ", selected: body[i] === ">", fixed: false });
       }
       return cells;
     }
+    if (mode === "bracket" || mode === "bracket-clue") {
+      const parsed = parseBracketRow(str);
+      if (parsed?.note) waitNotes[rIdx] = parsed.note;
+      return parsed ? parsed.cells : [];
+    }
     const waitMatch = /\s+(\d+)\s+waiting$/.exec(str.trimEnd());
     if (waitMatch) waitNotes[rIdx] = waitMatch[1];
-    const stripped = stripWaiting(str.trimEnd()).replace(/^\s*\|/, "").replace(/\|\s*$/, "");
-    if (stripped.includes("|")) {
+    const stripped = stripOrbitPrefix(stripWaiting(str.trimEnd())).replace(/^\s*\|/, "").replace(/\|\s*$/, "");
+    if (usePipeColumns) {
       return stripped.split("|").map(cell => ({ token: cell.trim() || " ", selected: false, fixed: false }));
     }
     const spaced = stripped.trim().split(/\s+/);
@@ -1280,6 +1392,11 @@ function defaultBoard(scene, id, lines, style) {
   deck(scene, deckX, deckY, deckW, deckH);
   label(c, String(id || "").replaceAll("-", " ").toUpperCase(), left + boardW / 2, top - 12, 11, t.light, boardW);
 
+  const gameType = resolveCliGameType(id, rows.map(row => row.map(cellObj => cellObj.token).join("")));
+  const preserveDigits = id === "binairo" || id === "shikaku" || id === "minesweeper" ||
+    id === "window-tax" || id === "lantern-logic" || id === "marble-roll" || id === "reef-rush";
+  const spriteWallGames = id === "minesweeper" || id === "window-tax" || id === "river-crossing" || id === "reef-rush";
+
   for (let r = 0; r < rowCount; r++) {
     for (let col = 0; col < rows[r].length; col++) {
       const cellObj = rows[r][col];
@@ -1294,47 +1411,63 @@ function defaultBoard(scene, id, lines, style) {
       if (cellObj.selected) {
         box(c, x - cell / 2 + 0.5, y - cell / 2 + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1), corner, gold);
       }
-      if (!token || token === ".") {
+      if (!token || (token === "." && id !== "epidemic-grid")) {
         box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
         if (token === ".") oval(c, x, y, Math.max(1.2, cell * 0.08), Math.max(1.2, cell * 0.08), t.rim + "88");
-      } else if (token === "#" || token === "█") {
+      } else if ((token === "#" || token === "█") && !spriteWallGames) {
         tintTile(scene, x, y, w, h);
-      } else if (token === "~") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, "#185789");
-        line(c, x - w * 0.3, y, x + w * 0.3, y, Math.max(1.5, cell * 0.1), "#77def7");
-      } else if (token === "@" || token === "H" || token === "P") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
-        medallion(scene, 0, x, y, Math.max(5, cell * 0.42));
-      } else if (token === "C") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, "#7c2d3e");
-        label(c, "C", x, y + 0.5, Math.max(8, Math.round(cell * 0.5)), "#ff9b85");
-      } else if (token === "*" || token === "$" || token === "+" || token === "G") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
-        if (token === "*") star(c, x, y, Math.max(4, cell * 0.38), gold);
-        else {
-          box(c, x - w * 0.36, y - h * 0.36, w * 0.72, h * 0.72, corner, token === "+" ? "#68ffcd" : gold);
-          label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), ink);
-        }
-      } else if (token === "!" || token === "X" || token === "F") {
-        box(c, x - w / 2, y - h / 2, w, h, corner, token === "F" ? "#ff9d42" : "#ff4864");
-        label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), white);
       } else {
-        const num = /^\d+$/.test(token) ? Number(token) : -1;
-        const fill = num === 0
-          ? (cellObj.fixed ? "#284472" : "#1f3258")
-          : num === 1
-            ? (cellObj.fixed ? "#49c9ea" : "#68dffa")
-            : num > 1 ? t.haze : t.rim + "44";
-        const fg = num === 1 ? ink : white;
-        if (cellObj.fixed && !cellObj.selected) {
-          box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+        const lookupToken = (id === "elevator-dispatch" && token.length > 1 && /^[A-Z]\d/.test(token)) ? "E" : token;
+        const sprite = (w >= 4 && h >= 4)
+          ? resolveCliSprite(gameType, lookupToken, { id, theme: t, preserveDigits })
+          : null;
+        if (sprite) {
+          if (cellObj.fixed && !cellObj.selected && w >= 6 && h >= 6) {
+            box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+          }
+          box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
+          drawPixelSprite(c, sprite, x - w / 2, y - h / 2, w, h, {
+            pad: Math.max(0.5, Math.min(2, cell * 0.08)),
+          });
+        } else if (token === "#" || token === "█") {
+          tintTile(scene, x, y, w, h);
+        } else if (token === "~") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, "#185789");
+          line(c, x - w * 0.3, y, x + w * 0.3, y, Math.max(1.5, cell * 0.1), "#77def7");
+        } else if (token === "@" || token === "H" || token === "P") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+          medallion(scene, 0, x, y, Math.max(5, cell * 0.42));
+        } else if (token === "C") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, "#7c2d3e");
+          label(c, "C", x, y + 0.5, Math.max(8, Math.round(cell * 0.5)), "#ff9b85");
+        } else if (token === "*" || token === "$" || token === "+" || token === "G") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+          if (token === "*") star(c, x, y, Math.max(4, cell * 0.38), gold);
+          else {
+            box(c, x - w * 0.36, y - h * 0.36, w * 0.72, h * 0.72, corner, token === "+" ? "#68ffcd" : gold);
+            label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), ink);
+          }
+        } else if (token === "!" || token === "X" || token === "F") {
+          box(c, x - w / 2, y - h / 2, w, h, corner, token === "F" ? "#ff9d42" : "#ff4864");
+          label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), white);
+        } else {
+          const num = /^\d+$/.test(token) ? Number(token) : -1;
+          const fill = num === 0
+            ? (cellObj.fixed ? "#284472" : "#1f3258")
+            : num === 1
+              ? (cellObj.fixed ? "#49c9ea" : "#68dffa")
+              : num > 1 ? t.haze : t.rim + "44";
+          const fg = num === 1 ? ink : white;
+          if (cellObj.fixed && !cellObj.selected) {
+            box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+          }
+          box(c, x - w / 2, y - h / 2, w, h, corner, fill);
+          label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, Math.max(1, w - 2));
         }
-        box(c, x - w / 2, y - h / 2, w, h, corner, fill);
-        label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, Math.max(1, w - 2));
       }
     }
     if (waitNotes[r]) {
-      label(c, waitNotes[r], left + boardW + 14, top + r * cell + cell / 2, 11, waitNotes[r] === "!" ? "#ff6878" : gold);
+      label(c, waitNotes[r], left + boardW + 14, top + r * cell + cell / 2, 11, waitNotes[r].includes("!") ? "#ff6878" : gold, 24);
     }
   }
   return [bestStart, bestStart + bestLen - 1];
