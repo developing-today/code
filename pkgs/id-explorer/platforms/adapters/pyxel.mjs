@@ -2100,7 +2100,7 @@ function createPyxelVm(parsed, maxFuel) {
   function toNum(v) {
     if (typeof v === "number") return v;
     if (typeof v === "string") {
-      if (v.length > 16) spendFuel(Math.ceil(v.length / 4));
+      spendFuel(Math.max(1, Math.ceil(v.length / 4)));
       return Number(v);
     }
     if (typeof v === "boolean") return v ? 1 : 0;
@@ -2488,7 +2488,7 @@ function createPyxelVm(parsed, maxFuel) {
         if (typeof a[1] !== "number" && typeof a[1] !== "boolean") {
           throw makeError("type_error", "int() base must be an integer");
         }
-        if (a[0].length > 16) spendFuel(Math.ceil(a[0].length / 4));
+        spendFuel(Math.max(1, Math.ceil(a[0].length / 4)));
         const rawRadix = toNum(a[1]);
         if (!Number.isInteger(rawRadix) || (rawRadix !== 0 && (rawRadix < 2 || rawRadix > 36))) {
           throw makeError("value_error", "int() base must be >= 2 and <= 36, or 0");
@@ -2528,7 +2528,7 @@ function createPyxelVm(parsed, maxFuel) {
         }
         v = parseInt(s, radix) * sign;
       } else if (typeof a[0] === "string") {
-        if (a[0].length > 16) spendFuel(Math.ceil(a[0].length / 4));
+        spendFuel(Math.max(1, Math.ceil(a[0].length / 4)));
         v = parseInt(a[0], 10);
       } else {
         v = Math.trunc(toNum(a[0]));

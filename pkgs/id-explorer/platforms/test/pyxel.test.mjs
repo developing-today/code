@@ -1718,3 +1718,63 @@ test("Pyxel R6 hardening [R5-CRIT-1, R5-HIGH-1, R5-MED-1, R5-MED-2]: O(1) allocU
   }
 });
 
+test("Pyxel R7 hardening [R6-HIGH-1]: toNum() meters <=16-char string parses in min()/max() loops without cliff while preserving exact numeric semantics (oracle: fuel_exhausted, fuelUsed <= 250_000, < 250ms single-frame ceiling, exact min/max numeric results)", () => {
+  const wrapSrc = (src) => makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: src, method: 0 },
+  ]);
+
+  const cases = [
+    ["min-ascii-16", "min", '"1234567890123456"'],
+    ["max-ascii-16", "max", '"1234567890123456"'],
+    ["min-utf16-16", "min", '"\u3000" * 15 + "1"'],
+    ["max-utf16-16", "max", '"\u3000" * 15 + "1"'],
+  ];
+
+  for (const [label, fn, elemExpr] of cases) {
+    const src = [
+      "import pyxel",
+      `lst = [${elemExpr}]`,
+      "for i in range(12):",
+      "    lst = lst + lst",
+      "def u():",
+      "    while True:",
+      `        ${fn}(lst)`,
+      "pyxel.run(u, None)",
+      "",
+    ].join("\n");
+    const a = createPyxelAdapter();
+    assert.equal(a.load(wrapSrc(src)).ok, true, `${label} must load cleanly`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    assert.equal(res.ok, false, `${label} must halt on fuel exhaustion`);
+    assert.equal(res.code, "fuel_exhausted", `${label} must report fuel_exhausted`);
+    const diag = a.getDiagnostics();
+    assert.ok(diag.fuelUsed <= 250_000, `${label} fuelUsed ${diag.fuelUsed} must stay <= 250_000`);
+    assert.ok(elapsed < 250, `${label} runFrame() took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+
+  // Semantic correctness check: min()/max() over 16-char numeric strings and numbers.
+  const aSem = createPyxelAdapter();
+  const semSrc = [
+    "import pyxel",
+    's_ascii = ["0000000000000042", "0000000000000007", "0000000000000099"]',
+    's_utf16 = ["\u3000" * 15 + "5", "\u3000" * 15 + "2", "\u3000" * 15 + "9"]',
+    "nums = [42, 7, 99]",
+    "ok = (",
+    "    min(s_ascii) == 7 and",
+    "    max(s_ascii) == 99 and",
+    "    min(s_utf16) == 2 and",
+    "    max(s_utf16) == 9 and",
+    "    min(nums) == 7 and",
+    "    max(nums) == 99 and",
+    '    int("0000000000000042") == 42 and',
+    '    int("0x10", 0) == 16',
+    ")",
+    "pyxel.save_data(0, 1 if ok else 0)",
+    "",
+  ].join("\n");
+  assert.equal(aSem.load(wrapSrc(semSrc)).ok, true);
+  assert.equal(aSem.getStorage()[0], 1);
+});

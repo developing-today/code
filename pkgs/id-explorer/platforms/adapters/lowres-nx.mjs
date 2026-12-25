@@ -957,7 +957,7 @@ function createLowresNxVm(program, maxFuel) {
   function toNum(v) {
     if (typeof v === "number") return v;
     if (typeof v === "string") {
-      if (v.length > 16) spendFuel(Math.ceil(v.length / 4));
+      spendFuel(Math.max(1, Math.ceil(v.length / 4)));
       return Number(v);
     }
     if (typeof v === "boolean") return v ? 1 : 0;
