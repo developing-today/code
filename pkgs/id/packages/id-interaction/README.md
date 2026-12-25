@@ -93,6 +93,8 @@ anchor and keeps the cursor visible when a final page disappears.
 - **`Shortcut`**: platform-neutral keyboard shortcut normalization, matching, and labels; types `Modifiers`, `Chord`, and `Platform` (`Mac`, `Other`); presets `none`, `primary_only`, `primary_shift`; helpers `normalize_key`, `chord` (`Try(Chord, [EmptyKey])`), `matches`, `conflicts`, `has_modifier`, and `format_label` (`Cmd+`/`Opt+` on `Mac`, `Ctrl+`/`Alt+` on `Other`).
 - **`Filter`**: ASCII case-insensitive substring and multi-token list filtering with `query_tokens`, `starts_with_ci`, `ends_with_ci`, `contains_ci`, `matches_query`, `matching_indices`, `match_count`, `first_match` (`Try(U64, [NoMatch])`), and `filter_items`.
 - **`Pagination`**: 1-indexed pager state with `new` (`InvalidPageSize`), `total_pages`, `offset`, `item_count_on_page`, `has_prev`, `has_next`, `go_to_page`, `next_page`, `prev_page`, `with_total_items`, and `page_window` (`{ start_page, end_page }`).
+- **`ScrollAnchor`**: deterministic scroll viewport and item-reveal anchor calculator (`State`); `init` (`Try(State, [InvalidViewport])`), `max_offset`, `scroll_to`, `scroll_down`, `scroll_up`, `is_at_top`, `is_at_bottom`, `is_near_bottom`, `reveal_item`, and `progress_bps` (`0..10_000`; `10_000` when content fits).
+- **`StepFlow`**: multi-step wizard and onboarding flow state machine (`State`); `init` (`Try(State, [EmptyFlow])`), `is_first`, `is_last`, `can_jump_to`, `next`, `prev`, `jump_to` (`Try(State, [StepLocked])`), `progress_bps` (`0..10_000`), and `format_step` (1-based `"current / total"` indicator).
 
 The importing test package exercises the public API with `roc test
 pkgs/id/packages/id-interaction/tests/package.roc` on the repository's remote runner.
