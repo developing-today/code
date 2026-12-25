@@ -31,7 +31,9 @@ fn optional_retryable_field_accepts_only_boolean_or_null() -> Result<(), String>
             (false, Err(reason)) => {
                 assert_eq!(reason, "`error.retryable` must be a boolean", "{name}");
             }
-            (wanted, result) => panic!("{name}: expected acceptance={wanted}, got {result:?}"),
+            (wanted, result) => {
+                return Err(format!("{name}: expected acceptance={wanted}, got {result:?}"));
+            }
         }
     }
     Ok(())
