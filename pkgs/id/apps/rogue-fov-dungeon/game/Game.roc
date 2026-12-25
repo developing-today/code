@@ -639,7 +639,7 @@ start = |seed, difficulty| {
         pickups: f.pickups,
         phase: "in_progress",
         milestone: Bool.False,
-        notice: "Explore Floor 1/5. Reach > to descend; claim * on Floor 5.",
+        notice: "Explore Floor 1/5. Reach > to descend; claim * on Floor 5. Type hint if lost, help for controls.",
         tape: [],
     }
 }
@@ -942,7 +942,15 @@ try_potion = |m|
         { ..m, notice: "No potions left! Find a ! potion, or press F to scroll-escape." }
     } else {
         healed = if m.hp + 8 > m.max_hp { m.max_hp } else { m.hp + 8 }
-        finish_turn({ ..m, hp: healed, potions: m.potions - 1, milestone: Bool.False, notice: "Drank potion (!): HP ${healed.to_str()}/${m.max_hp.to_str()}." }, 122)
+        # Canonical tape semantics stay legacy-identical (a full-HP potion is
+        # still spent, so old RFD1 tapes replay exactly); say so loudly, and
+        # hint warns before the waste instead of silently eating the potion.
+        msg = if m.hp >= m.max_hp {
+            "Drank potion (!) at full HP - wasted! Save Z until you are hurt (hint warns you)."
+        } else {
+            "Drank potion (!): HP ${healed.to_str()}/${m.max_hp.to_str()}."
+        }
+        finish_turn({ ..m, hp: healed, potions: m.potions - 1, milestone: Bool.False, notice: msg }, 122)
     }
 
 count_adjacent_monsters : Model -> U64
@@ -985,8 +993,11 @@ try_scroll = |m|
         } else {
             ""
         }
+        was_revealed = List.all(m.explored, |e| e == 1)
         msg = if blink.blinked {
             "Read scroll (?): Floor revealed and blinked to safety!${landed}"
+        } else if was_revealed {
+            "Read scroll (?): this floor was already revealed - scroll spent. Save F for dark floors or a surrounded blink."
         } else {
             "Read scroll (?): Entire floor, traps, and mimics revealed!"
         }
@@ -1002,6 +1013,27 @@ try_scroll = |m|
             notice: msg,
         }
         finish_turn(updated, 102)
+    }
+
+## Guard: spend a turn braced (+2 DEF against this turn's foe phase only).
+## New tape byte 'g' (103): unreachable in pre-existing tapes, which rejected
+## it, so legacy RFD1 snapshots replay byte-identically.
+try_guard : Model -> Model
+try_guard = |m| {
+    guarded = finish_turn({ ..m, def: m.def + 2, milestone: Bool.False, notice: "Guarding (+2 DEF) this turn - foes strike softer." }, 103)
+    { ..guarded, def: m.def }
+}
+
+## Take what is underfoot. Movement collects pickups automatically, but a
+## scroll blink can land you on gold/a potion/a shrine without collecting
+## it; without this verb that loot was a walk-off-and-back dead end.
+## New tape byte 't' (116), legacy-safe like guard.
+try_take : Model -> Model
+try_take = |m|
+    if List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py) {
+        finish_turn(check_pickups({ ..m, milestone: Bool.False, notice: "Took what was underfoot." }), 116)
+    } else {
+        { ..m, notice: "Nothing underfoot to take - no turn spent. Move onto $, !, ? or +, or type hint." }
     }
 
 # --- input parsing & update ------------------------------------------------
@@ -1074,16 +1106,127 @@ is_diff_cmd = |cmd|
     cmd == "v" or cmd == "difficulty" or cmd == "easy" or cmd == "normal" or cmd == "hard"
     or cmd == "difficulty 1" or cmd == "difficulty 2" or cmd == "difficulty 3"
 
+is_help_cmd : Str -> Bool
+is_help_cmd = |cmd|
+    cmd == "help" or cmd == "?" or cmd == "commands" or cmd == "controls" or cmd == "keys"
+
+is_hint_cmd : Str -> Bool
+is_hint_cmd = |cmd|
+    cmd == "hint" or cmd == "guide" or cmd == "objective" or cmd == "where" or cmd == "where to go"
+
+help_text : Str
+help_text = "Help: descend the stairs (>) through 5 floors, slay the Depth Warden (W), claim the Amulet (*), then N for the next harder Depth. WASD/hjkl/arrows move or bump-attack, X wait/descend/claim, Z potion (+8 HP), F scroll reveal/blink, G guard (+2 DEF for one foe phase), take collects loot underfoot, hint gives guidance, V or easy/normal/hard picks difficulty before moving, reset replays this seed, new starts a fresh seed. Help, hint and unknown commands spend no turn."
+
+compass_dir : U64, U64, U64, U64 -> Str
+compass_dir = |px, py, tx, ty| {
+    ns = if ty < py { "north" } else if ty > py { "south" } else { "" }
+    ew = if tx > px { "east" } else if tx < px { "west" } else { "" }
+    if ns != "" and ew != "" {
+        Str.concat(Str.concat(ns, "-"), ew)
+    } else if ns != "" {
+        ns
+    } else if ew != "" {
+        ew
+    } else {
+        "here"
+    }
+}
+
+## Nearest still-dark cell, so a hint can point at unexplored ground without
+## leaking the stairs through fog the player has not earned yet.
+nearest_unexplored : Model -> { x : U64, y : U64, dist : U64, found : Bool }
+nearest_unexplored = |m|
+    List.fold(RocList.indices(map_cells), { x: m.px, y: m.py, dist: 999, found: Bool.False }, |acc, idx| {
+        cx = idx % map_w
+        cy = idx / map_w
+        if (List.get(m.explored, idx) ?? 0) == 1 {
+            acc
+        } else {
+            d = manhattan(m.px, m.py, cx, cy)
+            if !acc.found or d < acc.dist {
+                { x: cx, y: cy, dist: d, found: Bool.True }
+            } else {
+                acc
+            }
+        }
+    })
+
+## Free guidance (no turn, no tape byte, notice is not hashed, so snapshots
+## and legacy replay are untouched). Priorities: end state, standing on the
+## goal/loot, survival, adjacent/archer danger, then navigation - to the
+## stairs only once explored, otherwise toward the nearest dark edge.
+hint_text : Model -> Str
+hint_text = |m| {
+    goal_seen = (List.get(m.explored, cell_idx(m.stairs_x, m.stairs_y)) ?? 0) == 1
+    goal_dist = manhattan(m.px, m.py, m.stairs_x, m.stairs_y)
+    goal_dir = compass_dir(m.px, m.py, m.stairs_x, m.stairs_y)
+    low_hp = m.hp * 4 <= m.max_hp
+    loot_here = List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py and (pk.kind != 5 or pk.revealed))
+    foe_adj = List.first(List.keep_if(m.monsters, |mon| mon.hp > 0 and mon.revealed and manhattan(mon.x, mon.y, m.px, m.py) == 1))
+    archer_aim = List.any(m.monsters, |mon| mon.kind == 2 and archer_can_shoot(m.tiles, mon, m.px, m.py))
+    dark = nearest_unexplored(m)
+    goal_name = if m.floor < max_floors { "stairs (>)" } else { "Amulet (*)" }
+    goal_action = if m.floor < max_floors { "stairs (>) and press X" } else { "Amulet (*) and press X" }
+    if m.phase == "won" {
+        "Hint: Amulet claimed, score ${compute_score(m).to_str()} banked on N. Press N for the next harder Depth, reset to replay this seed, or new for a fresh seed."
+    } else if m.phase == "lost" {
+        "Hint: permadeath ends this run at score ${compute_score(m).to_str()}. Press reset to retry this dungeon or new for a fresh seed."
+    } else if m.px == m.stairs_x and m.py == m.stairs_y {
+        if m.floor < max_floors {
+            "Hint: you stand on the stairs (>) - press X to descend and bank +250 score."
+        } else if has_living_warden(m.monsters) {
+            "Hint: you stand on the Amulet (*), but the Depth Warden (W) still guards it - slay the Warden first, then press X."
+        } else {
+            "Hint: you stand on the Amulet (*) - press X to claim it and win this Depth."
+        }
+    } else if loot_here {
+        "Hint: loot is underfoot (a scroll blink can land you on it) - type take to collect it before moving on."
+    } else if low_hp and m.potions > 0 {
+        "Hint: DANGER low HP ${m.hp.to_str()}/${m.max_hp.to_str()} - press Z to drink a potion (+8) before the next foe phase."
+    } else if low_hp and count_adjacent_monsters(m) >= 2 and m.scrolls > 0 {
+        "Hint: DANGER surrounded at low HP with no potions - press F to scroll-blink to safety."
+    } else {
+        match foe_adj {
+            Ok(foe) =>
+                "Hint: DANGER ${monster_name(foe.kind)} adjacent to the ${compass_dir(m.px, m.py, foe.x, foe.y)} with ${foe.hp.to_str()} HP - move into it to bump-attack, G to guard (+2 DEF), or break away."
+            Err(_) =>
+                if archer_aim {
+                    "Hint: DANGER a Skeleton Archer has a clear shot - step out of its row/column to break line of sight, or G to guard."
+                } else if low_hp {
+                    "Hint: DANGER low HP and no potions - hunt a ! potion, guard with G, and avoid bump trades you cannot win."
+                } else if goal_seen and m.floor < max_floors {
+                    "Hint: the stairs (>) lie ${goal_dir}, ${goal_dist.to_str()} steps away as the crow flies - corridors may detour. Descending banks +250 score."
+                } else if goal_seen and has_living_warden(m.monsters) {
+                    "Hint: the Amulet (*) lies ${goal_dir}, ${goal_dist.to_str()} steps away as the crow flies - slay the Depth Warden (W) guarding it, then claim it."
+                } else if goal_seen {
+                    "Hint: the Amulet (*) lies ${goal_dir}, ${goal_dist.to_str()} steps away as the crow flies - reach it and press X to win this Depth."
+                } else if dark.found {
+                    full_note = if m.hp >= m.max_hp and m.potions > 0 { " HP is full, so save Z - a potion now would be wasted." } else { "" }
+                    "Hint: the ${goal_name} are still in the dark. Nearest unexplored ground is ${compass_dir(m.px, m.py, dark.x, dark.y)}, about ${dark.dist.to_str()} steps - explore dark edges, or F to reveal the floor.${full_note}"
+                } else {
+                    "Hint: this floor is fully explored - head for the ${goal_action}."
+                }
+        }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     # Case-insensitive; every alias funnels into the same canonical tape byte
-    # (w/a/s/d/x/z/f, plus n for next depth), so snapshots stay compatible.
+    # (w/a/s/d/x/z/f, plus n next depth and new g guard / t take), so
+    # legacy snapshots stay compatible; help/hint spend no turn or tape.
     cmd = lower_ascii(trim_ascii(raw))
     if cmd == "reset" or cmd == "restart" or cmd == "again" {
         # Restart keeps the chosen difficulty (was: silently back to Normal).
         start(m.seed, m.difficulty)
     } else if cmd == "new" or cmd == "new game" or cmd == "fresh" {
         start(if m.seed == 18446744073709551615 { 0 } else { m.seed + 1 }, m.difficulty)
+    } else if cmd == "" {
+        { ..m, notice: "No command entered - type help for controls or hint for guidance. No turn spent." }
+    } else if is_help_cmd(cmd) {
+        { ..m, notice: help_text }
+    } else if is_hint_cmd(cmd) {
+        { ..m, notice: hint_text(m) }
     } else if is_next_cmd(cmd) and m.phase == "won" {
         if List.len(m.tape) >= max_tape {
             { ..m, notice: "Tape full - this run cannot record a next Depth. Press reset or new." }
@@ -1122,8 +1265,12 @@ update = |m, _pid, raw| {
         try_potion(m)
     } else if cmd == "f" or cmd == "scroll" or cmd == "use scroll" or cmd == "read" or cmd == "reveal" or cmd == "blink" {
         try_scroll(m)
+    } else if cmd == "g" or cmd == "guard" or cmd == "defend" or cmd == "block" {
+        try_guard(m)
+    } else if cmd == "t" or cmd == "take" or cmd == "pickup" or cmd == "pick up" or cmd == "collect" or cmd == "grab" {
+        try_take(m)
     } else {
-        { ..m, notice: "Unknown command '${cmd}'. Use the buttons below - no turn spent." }
+        { ..m, notice: "Unknown command '${cmd}'. Type help or hint, or use the buttons below - no turn spent." }
     }
 }
 
@@ -1199,19 +1346,19 @@ warning_line = |m| {
         ""
     } else {
         low_hp = if m.hp * 4 <= m.max_hp {
-            if m.potions > 0 { "!! LOW HP - press Z to drink a potion !!" }
-            else if m.scrolls > 0 { "!! LOW HP, no potions - F scroll to escape !!" }
-            else { "!! LOW HP - find a ! potion !!" }
+            if m.potions > 0 { "!! DANGER LOW HP - press Z to drink a potion !!" }
+            else if m.scrolls > 0 { "!! DANGER LOW HP, no potions - F scroll to escape !!" }
+            else { "!! DANGER LOW HP - find a ! potion !!" }
         } else {
             ""
         }
         surrounded = if count_adjacent_monsters(m) >= 2 {
-            if m.scrolls > 0 { "!! SURROUNDED - F scroll blinks to safety !!" } else { "!! SURROUNDED - break away !!" }
+            if m.scrolls > 0 { "!! DANGER SURROUNDED - F scroll blinks to safety !!" } else { "!! DANGER SURROUNDED - break away !!" }
         } else {
             ""
         }
         archer = if List.any(m.monsters, |mon| mon.kind == 2 and archer_can_shoot(m.tiles, mon, m.px, m.py)) {
-            "!! Archer has a shot - break line of sight !!"
+            "!! DANGER Archer has a shot - break line of sight !!"
         } else {
             ""
         }
@@ -1234,22 +1381,31 @@ warning_line = |m| {
 
 ## Declared actions for this state, as a button row in the view text.
 button_row : Model -> Str
-button_row = |m|
-    if m.phase == "won" {
+button_row = |m| {
+    base = if m.phase == "won" {
         if List.len(m.tape) >= max_tape {
-            "[reset Replay] [new Fresh Seed]"
+            "[reset Replay] [new Fresh Seed] [help Help]"
         } else {
-            "[N Next Depth] [reset Replay] [new Fresh Seed]"
+            "[N Next Depth] [reset Replay] [new Fresh Seed] [help Help]"
         }
     } else if m.phase == "lost" {
-        "[reset Retry Same Dungeon] [new Fresh Seed]"
+        "[reset Retry Same Dungeon] [new Fresh Seed] [help Help]"
     } else if List.len(m.tape) >= max_tape {
-        "[reset Replay] [new Fresh Seed]"
+        "[reset Replay] [new Fresh Seed] [help Help]"
     } else if m.ticks == 0 {
-        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [V Difficulty: ${diff_label(m.difficulty)}]"
+        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [G Guard] [hint Hint] [V Difficulty: ${diff_label(m.difficulty)}]"
     } else {
-        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [reset]"
+        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [G Guard] [hint Hint] [reset]"
     }
+    loot_here = m.phase == "in_progress"
+        and List.len(m.tape) < max_tape
+        and List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py and (pk.kind != 5 or pk.revealed))
+    if loot_here {
+        Str.concat(base, " [take Take]")
+    } else {
+        base
+    }
+}
 
 view : Model -> Str
 view = |m| {
@@ -1263,7 +1419,7 @@ view = |m| {
     tail0 = [m.notice, goal_line(m)]
     tail1 = if warn == "" { tail0 } else { List.append(tail0, warn) }
     tail2 = if m.ticks == 0 and m.phase == "in_progress" {
-        List.append(tail1, "WASD/hjkl/arrows move/atk  X wait/stairs  Z potion  F scroll  V difficulty (easy/normal/hard)")
+        List.append(tail1, "WASD/hjkl/arrows move/atk  X wait/stairs  Z potion  F scroll  G guard  take loot  hint/help free  V difficulty")
     } else {
         tail1
     }
@@ -1423,7 +1579,10 @@ is_lower_hex = |bs| List.all(bs, |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 
 
 is_valid_tape_byte : U8 -> Bool
 is_valid_tape_byte = |b|
+    # w/a/s/d/x/z/f/n are the legacy bytes; g (guard) and t (take) are new
+    # verbs old tapes could never contain, so legacy snapshots still verify.
     b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 122 or b == 102 or b == 110
+    or b == 103 or b == 116
 
 restore : Str -> Model
 restore = |raw| {
@@ -1899,4 +2058,103 @@ expect {
     and update(capped, 1, "reset") == init(0)
     and max_tape == 1900
     and restore(snapshot(play_keys(init(7), "xxdaws"))) == play_keys(init(7), "xxdaws")
+}
+
+# 36: Help/hint/empty input are free (no turn, tape, or hash change); a hint
+# navigates to explored stairs and never leaks unexplored ones
+expect {
+    m0 = init(0)
+    hinted = update(m0, 1, "hint")
+    helped = update(m0, 1, "help")
+    blank = update(m0, 1, "  ")
+    seen = { ..m0, explored: set_u8(m0.explored, cell_idx(m0.stairs_x, m0.stairs_y), 1), monsters: [], pickups: [] }
+    seen_hint = update(seen, 1, "where")
+    hinted.ticks == 0 and List.is_empty(hinted.tape) and state_hash(hinted) == state_hash(m0)
+    and Str.contains(hinted.notice, "Hint:")
+    and Str.contains(helped.notice, "G guard") and Str.contains(helped.notice, "take collects")
+    and Str.contains(blank.notice, "No command entered") and blank.ticks == 0
+    and Str.contains(seen_hint.notice, "the stairs (>) lie")
+    and Str.contains(view(m0), "[G Guard] [hint Hint]")
+    and update(m0, 1, "?") == helped
+}
+
+# 37: Guard softens one foe phase then DEF restores; take collects loot a
+# blink landed on; new g/t tape bytes snapshot/restore, legacy tapes too
+expect {
+    m0 = init(0)
+    goblin = spawn_monster(91, 1, m0.px + 1, m0.py, 1, 2)
+    arena = { ..m0, hp: 10, tiles: set_u8(m0.tiles, cell_idx(m0.px + 1, m0.py), tile_floor), monsters: [goblin], pickups: [] }
+    guarded = update(arena, 1, "guard")
+    waited = update(arena, 1, "x")
+    loot = { x: m0.px, y: m0.py, kind: 0, value: 15, revealed: Bool.True }
+    taker = { ..m0, monsters: [], pickups: [loot] }
+    took = update(taker, 1, "take")
+    nothing = update({ ..m0, monsters: [], pickups: [] }, 1, "take")
+    played = play_keys(init(7), "gtx")
+    guarded.hp == 9 and waited.hp == 8 and guarded.def == m0.def and List.last(guarded.tape) == Ok(103)
+    and took.gold == 15 and took.ticks == 1 and List.is_empty(took.pickups) and List.last(took.tape) == Ok(116)
+    and nothing.ticks == 0 and Str.contains(nothing.notice, "Nothing underfoot")
+    and Str.contains(view(taker), "[take Take]")
+    and restore(snapshot(played)) == played
+    and restore(snapshot(play_keys(init(7), "xxdaws"))) == play_keys(init(7), "xxdaws")
+}
+
+# 38: Win played to completion - hint on the guarded Amulet, bump-slay the
+# Warden, claim with X, then N into Depth 2
+expect {
+    f5 = setup_floor(7, 5, 2)
+    wx = if f5.stairs_x > 0 { f5.stairs_x - 1 } else { f5.stairs_x + 1 }
+    bump_key = if f5.stairs_x > 0 { "a" } else { "d" }
+    warden = spawn_monster(1, 4, wx, f5.stairs_y, 5, 2)
+    base = {
+        ..init(7),
+        floor: 5,
+        atk: 20,
+        tiles: set_u8(f5.tiles, cell_idx(wx, f5.stairs_y), tile_floor),
+        px: f5.stairs_x,
+        py: f5.stairs_y,
+        stairs_x: f5.stairs_x,
+        stairs_y: f5.stairs_y,
+        monsters: [warden],
+        pickups: [],
+    }
+    hinted = update(base, 1, "hint")
+    slain = update(base, 1, bump_key)
+    won = update(slain, 1, "x")
+    deeper = update(won, 1, "n")
+    Str.contains(hinted.notice, "still guards it")
+    and slain.kills == 1 and List.is_empty(slain.monsters) and slain.phase == "in_progress"
+    and won.phase == "won" and compute_score(won) >= 1000 and Str.contains(view(won), "VICTORY")
+    and deeper.phase == "in_progress" and deeper.depth == 1 and deeper.floor == 1
+    and Str.contains(view(deeper), "DEPTH 2")
+}
+
+# 39: Lose played to completion - guard buys one turn at 2 HP, the next foe
+# phase kills, movement locks, hint/help stay free, reset/new both escape
+expect {
+    m0 = init(0)
+    goblin = spawn_monster(92, 1, m0.px + 1, m0.py, 1, 2)
+    dying = { ..m0, hp: 2, tiles: set_u8(m0.tiles, cell_idx(m0.px + 1, m0.py), tile_floor), monsters: [goblin], pickups: [] }
+    guarded = update(dying, 1, "g")
+    dead = update(guarded, 1, "x")
+    locked = update(dead, 1, "w")
+    hinted = update(dead, 1, "hint")
+    helped = update(dead, 1, "help")
+    guarded.hp == 1 and guarded.phase == "in_progress"
+    and dead.phase == "lost" and dead.hp == 0 and Str.contains(view(dead), "PERMADEATH")
+    and locked.ticks == dead.ticks and Str.contains(hinted.notice, "reset to retry")
+    and helped.ticks == dead.ticks
+    and update(dead, 1, "reset") == init(0)
+    and update(dead, 1, "new") == start(1, 2)
+}
+
+# 40: Waste is called out, never silent - full-HP potion and re-revealing a
+# known floor keep legacy tape semantics but say exactly what was spent
+expect {
+    m0 = init(0)
+    wasted = update({ ..m0, monsters: [] }, 1, "z")
+    revealed = { ..m0, monsters: [], explored: List.repeat(1, map_cells) }
+    spent = update(revealed, 1, "f")
+    wasted.potions == 0 and wasted.ticks == 1 and Str.contains(wasted.notice, "wasted")
+    and spent.scrolls == 0 and spent.ticks == 1 and Str.contains(spent.notice, "already revealed")
 }
