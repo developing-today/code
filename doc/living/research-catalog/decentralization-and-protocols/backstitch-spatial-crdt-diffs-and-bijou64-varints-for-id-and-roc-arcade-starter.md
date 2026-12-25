@@ -34,12 +34,12 @@ In text-serialized game scenes (such as Godot `.tscn` or structured level JSON/T
 
 Per `inkandswitch/bijou` (active December 2026, commit `bd61f82` "Speed up (most) operations (#37)"), **do not add `bijou64` to new Rust manifests**. Use **`bijoux`** (`v0.3.2`) with module-scoped widths (`bijoux::u64`, `bijoux::i64`, `bijoux::u32`, `bijoux::i32`, `bijoux::u128`, `bijoux::i128`) and **`bijoux_wasm`** (`@inkandswitch/bijoux`) for browser/TypeScript consumers ([inkandswitch/bijou](https://github.com/inkandswitch/bijou)).
 
-| Variant | Direct 1-Byte Range | Tag Threshold | Max Encoded Length | Properties & Wire Compatibility |
-| --- | --- | --- | --- | --- |
-| `bijoux::u32` | `0..=251` | `252` (`0xFC..=0xFF`) | 5 bytes | Canonical, bijective, memcomparable; **not wire-compatible** with `u64`/`u128` |
-| `bijoux::u64` | `0..=247` (`0x00..=0xF7`) | `248` (`0xF8..=0xFF`) | 9 bytes | Byte-for-byte identical to legacy `bijou64` (e.g., `300u64` → `[0xF8, 0x34]`); canonical, bijective, memcomparable |
-| `bijoux::u128` | `0..=239` | `240` (`0xF0..=0xFF`) | 17 bytes | Canonical, bijective, memcomparable; **not wire-compatible** with `u32`/`u64` |
-| `bijoux::i64` | `[-124, +123]` (zigzag) | Zigzag + `u64` | 9 bytes | Canonical, bijective, **NOT memcomparable** |
+| Variant        | Direct 1-Byte Range       | Tag Threshold         | Max Encoded Length | Properties & Wire Compatibility                                                                                    |
+| -------------- | ------------------------- | --------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `bijoux::u32`  | `0..=251`                 | `252` (`0xFC..=0xFF`) | 5 bytes            | Canonical, bijective, memcomparable; **not wire-compatible** with `u64`/`u128`                                     |
+| `bijoux::u64`  | `0..=247` (`0x00..=0xF7`) | `248` (`0xF8..=0xFF`) | 9 bytes            | Byte-for-byte identical to legacy `bijou64` (e.g., `300u64` → `[0xF8, 0x34]`); canonical, bijective, memcomparable |
+| `bijoux::u128` | `0..=239`                 | `240` (`0xF0..=0xFF`) | 17 bytes           | Canonical, bijective, memcomparable; **not wire-compatible** with `u32`/`u64`                                      |
+| `bijoux::i64`  | `[-124, +123]` (zigzag)   | Zigzag + `u64`        | 9 bytes            | Canonical, bijective, **NOT memcomparable**                                                                        |
 
 ### 3.2 Security, Runtime & Ecosystem Properties
 
@@ -63,13 +63,16 @@ Per `inkandswitch/bijou` (active December 2026, commit `bd61f82` "Speed up (most
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - Backstitch (Ink & Switch, notebook dated Nov 10, 2025; Paul Sonnentag, Nikita Zatkovich, Lilith Duncan, Geoffrey Litt) uses Automerge to store structured Godot scene trees, guaranteeing loadable scenes after merge, and provides a dual-linked viewport + sidebar visual diff UI; concurrent single-property conflicts and move-vs.-delete / concurrent child-insertion spatial invariants remain open research problems ([Ink & Switch Backstitch Notebook](https://www.inkandswitch.com/project/backstitch/notebook/)).
 - `inkandswitch/bijou` deprecates standalone `bijou32`, `bijou64` (`0.2.x`), and `bijou128` in favor of unified `bijoux` (`v0.3.2`) and `bijoux_wasm` (`@inkandswitch/bijoux`), preserving byte-for-byte wire compatibility with `bijou64` (`0x00..=0xF7` direct, `0xF8..=0xFF` tag + 1–8 BE offset bytes, e.g., `300u64` → `[0xF8, 0x34]`), with non-wire-compatible widths (`u32`: 252/5 B, `u64`: 248/9 B, `u128`: 240/17 B), `no_std`, `#![forbid(unsafe_code)]`, MSRV `1.90.0`, dual MIT/Apache-2.0, non-memcomparable zigzag `i64`, and `bench:shootout` / `bench:gungraun` suites ([inkandswitch/bijou](https://github.com/inkandswitch/bijou)).
 
 ### Vendor / Project Claims
+
 - Endless Studios (June 10, 2026) and the Godot Asset Store listing for Backstitch `v3.0.3-alpha` (Oct 19, 2026) report persistent cross-session history, non-destructive reverts, in-editor branching/merging, offline sync, and one-click shareable playable links ([Endless Studios Blog](https://access.endlessstudios.com/blog/backstitch-real-time-collaboration-plugin-godot), [Godot Asset Store](https://store.godotengine.org/asset/inkandswitch/backstitch/)).
 
 ### Speculation & Open Benchmark Questions
+
 - Throughput of `bijoux::u64` vs. LEB128 and QUIC varints on 1M-entry `id` sync frames in both native Rust and Wasm should be measured directly via `inkandswitch/bijou`'s `bench:shootout` and `bench:gungraun` harnesses before locking in `id`'s v2 envelope codec.
 - Which ROC Arcade level/tilemap schemas justify structured CRDT branching (multi-author level editors, dialogue/item graphs) vs. plain Git commits (single-file `App.roc` game logic) should be scoped to data-heavy cartridges first.
 

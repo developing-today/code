@@ -3,8 +3,10 @@
 Backup path for the fleet-queue store — the Turso (libSQL) database the
 queue broker serves (#6741) — into Cloudflare D1, with a drilled restore
 path back. This is leg 3 of the fleet unification backups slice
-(developing-today/code#8584); the repo-side legs (R2 bundles, plain
-mirrors) live in `infra/github-backup`.
+(developing-today/code#8584); the repo-side legs (Drive bundles via
+`github-backup-drive.timer` replacing retired R2 bundles, plain org
+mirrors, Cloudflare rehost, and freshness probe) live in
+`infra/github-backup`.
 
 Layout:
 

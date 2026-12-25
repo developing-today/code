@@ -26,6 +26,7 @@ revision: 2
 ## 2. Architecture, Standards & 2026 Browser Reality
 
 ### WebTransport (HTTP/3 & QUIC)
+
 - **Baseline Milestone (Verified, March 2026):** As of **March 2026**, WebTransport became **Baseline Newly Available** across all major browsers when **Safari 26.4** and **Safari / WebView on iOS 26.4** shipped full `WebTransport` support alongside **Chrome/Edge 97+** and **Firefox 114+** ([MDN WebTransport API](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_API), [MDN WebTransport Compatibility](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport)).
 - **Constructor Option Fragmentation (Verified, Nov 2026):** While core streams and datagrams work cross-browser, advanced constructor options still vary sharply ([MDN WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport)):
   - `allowPooling` & `congestionControl`: Supported in **Firefox 114+** and **Safari 26.4+**, **not supported** in Chrome/Edge.
@@ -35,20 +36,21 @@ revision: 2
 - **Connection Model:** Strictly **client-server** (HTTPS secure context required); zero ICE/SDP signaling dance—connects in 1-RTT (or 0-RTT on resumption) directly to an HTTP/3 endpoint.
 
 ### WebRTC Data Channels (SCTP / DTLS / ICE)
+
 - **Architecture:** Encapsulates SCTP inside DTLS over UDP (or TCP fallback) negotiated via ICE (STUN/TURN) and out-of-band SDP signaling. Supports configurable reliability per channel (`ordered: false`, `maxRetransmits: 0` for unreliable datagrams, or `maxPacketLifeTime` for bounded-latency frames).
 - **Unique Strength:** Remains the **only** browser-native **direct peer-to-peer** transport across residential NATs without routing media/data through a central server (falling back to TURN only on symmetric NATs or strict firewalls).
 
 ## 3. Comparative Matrix & Design Trade-Offs
 
-| Dimension | WebTransport (HTTP/3 / QUIC) | WebRTC Data Channels (SCTP / DTLS / ICE) |
-| --- | --- | --- |
-| **Topology** | Client -> Server (edge PoP, origin, or homelab node) | Browser <-> Browser P2P (or Browser <-> SFU/Server) |
-| **Setup Latency** | 1-RTT TLS 1.3 + QUIC handshake (no SDP/ICE) | Multi-RTT signaling + ICE candidate gathering + DTLS + SCTP |
-| **Browser Support (Late 2026)** | **All major browsers** (Chrome 97+, Firefox 114+, Safari/iOS 26.4+ since Mar 2026) | Universal Baseline (all desktop & mobile browsers) |
-| **Unreliable Delivery** | Native QUIC Datagrams (`datagrams.writable` / `readable`, RFC 9221) | `ordered: false, maxRetransmits: 0` SCTP channel |
-| **Multiplexing** | Unlimited lightweight QUIC uni/bi streams, zero HoL blocking | Multiple SCTP channels over single DTLS association |
-| **NAT / Firewall Fallback** | Fails on UDP-443-blocked corporate networks -> fall back to HTTP/2 WebSocket or MASQUE (`quic-masque-connect-udp-relays.md`) | Built-in ICE fallback to TURN-TCP / TURN-TLS on port 443 |
-| **Cloudflare Edge Fit** | Terminates cleanly at Cloudflare HTTP/3 edge / Workers (where WebTransport ingress is supported) | Uses Cloudflare Calls / TURN for relay + Durable Object for SDP signaling |
+| Dimension                       | WebTransport (HTTP/3 / QUIC)                                                                                                 | WebRTC Data Channels (SCTP / DTLS / ICE)                                  |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Topology**                    | Client -> Server (edge PoP, origin, or homelab node)                                                                         | Browser <-> Browser P2P (or Browser <-> SFU/Server)                       |
+| **Setup Latency**               | 1-RTT TLS 1.3 + QUIC handshake (no SDP/ICE)                                                                                  | Multi-RTT signaling + ICE candidate gathering + DTLS + SCTP               |
+| **Browser Support (Late 2026)** | **All major browsers** (Chrome 97+, Firefox 114+, Safari/iOS 26.4+ since Mar 2026)                                           | Universal Baseline (all desktop & mobile browsers)                        |
+| **Unreliable Delivery**         | Native QUIC Datagrams (`datagrams.writable` / `readable`, RFC 9221)                                                          | `ordered: false, maxRetransmits: 0` SCTP channel                          |
+| **Multiplexing**                | Unlimited lightweight QUIC uni/bi streams, zero HoL blocking                                                                 | Multiple SCTP channels over single DTLS association                       |
+| **NAT / Firewall Fallback**     | Fails on UDP-443-blocked corporate networks -> fall back to HTTP/2 WebSocket or MASQUE (`quic-masque-connect-udp-relays.md`) | Built-in ICE fallback to TURN-TCP / TURN-TLS on port 443                  |
+| **Cloudflare Edge Fit**         | Terminates cleanly at Cloudflare HTTP/3 edge / Workers (where WebTransport ingress is supported)                             | Uses Cloudflare Calls / TURN for relay + Durable Object for SDP signaling |
 
 ## 4. Failure Modes & Fallback Ladder
 
@@ -67,7 +69,9 @@ revision: 2
 
 - r1 (2026-12-20): Starter draft created during Wave 5 recursive exploration Pass 1.
 - r2 (2026-12-21): Upgraded to Active Baseline in Lane 2 `b009` with RFC 9000/9114/9308 grounding, 0-RTT replay/migration caveats, and Iroh cross-links.
+
 ## Verified References
+
 - [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://datatracker.ietf.org/doc/rfc9000/)
 - [RFC 9114 — HTTP/3](https://datatracker.ietf.org/doc/html/rfc9114)
 - [QUIC & HTTP/3 Security, 0-RTT Replay & Fallback Analysis](https://safeguard.sh/resources/blog/quic-and-http-3-explained-rfc-9000-and-rfc-9114)
@@ -76,7 +80,9 @@ revision: 2
 - **UDP Blocking Fallback Ladder**: RFC 9308 cites measurements showing **3%–5% of networks block all UDP** (enterprise firewalls, captive portals). Production clients must maintain an automatic fallback ladder: Unreliable QUIC/WebRTC datagrams -> reliable WebTransport/WebRTC streams -> WebSockets over TLS (TCP/443) -> HTTP/2/1.1 long-poll or SSE.
 - **0-RTT Replay Hazard**: 0-RTT early data lacks replay protection and forward secrecy; servers must reject non-idempotent state mutations (`425 Too Early`) and accept 0-RTT only for safe reads or explicitly deduplicated tokens.
 - **IP-Based ACL Caveat**: Under QUIC connection migration (RFC 9114 §10.10), client IPs can change mid-connection—authentication and rate-limiting must bind to cryptographic session/endpoint identities rather than source IP alone.
+
 ## 3. State of the Art, Failure Modes & Prior Art
+
 - **WebTransport (HTTP/3 + QUIC)**:
   - Multiplexes independent bidirectional/unidirectional QUIC streams plus unreliable datagrams (`WebTransportDatagramDuplexStream`) over a single 1-RTT TLS 1.3 handshake (with optional 0-RTT resumption restricted to idempotent requests per RFC 8470 / RFC 9114 §10.9).
   - Supports server certificates or pinned `serverCertificateHashes` (14-day max validity) for self-hosted/local endpoints.
@@ -85,7 +91,7 @@ revision: 2
   - Supports true browser-to-browser P2P NAT traversal via ICE (STUN/TURN) with per-channel `ordered` and `maxRetransmits` / `maxPacketLifeTime` configuration.
   - Requires an out-of-band signaling broker (SDP/ICE candidate exchange) and TURN relay infrastructure for symmetric NATs.
 - **Interop & Transport Boundaries**: WebTransport is strictly client-server (no browser-to-browser P2P), whereas WebRTC handles browser-to-browser P2P and Iroh handles native-to-native QUIC P2P with `n0_nat_traversal` + relay fallback.
-WebTransport (built on HTTP/3 [RFC 9114](https://datatracker.ietf.org/doc/html/rfc9114) and QUIC [RFC 9000](https://datatracker.ietf.org/doc/rfc9000/)) and WebRTC Data Channels (SCTP over DTLS/ICE) are the two primary browser-capable transports offering low-latency unreliable datagrams alongside reliable ordered streams without TCP head-of-line blocking.
+  WebTransport (built on HTTP/3 [RFC 9114](https://datatracker.ietf.org/doc/html/rfc9114) and QUIC [RFC 9000](https://datatracker.ietf.org/doc/rfc9000/)) and WebRTC Data Channels (SCTP over DTLS/ICE) are the two primary browser-capable transports offering low-latency unreliable datagrams alongside reliable ordered streams without TCP head-of-line blocking.
 - **Status:** `Active Baseline` (Upgraded in Lane 2 `b009`)
 - MDN WebTransport API Overview & Baseline Status (Nov 2026): https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_API
 - MDN `WebTransport` Interface & Browser Compatibility Matrix (Nov 2026): https://developer.mozilla.org/en-US/docs/Web/API/WebTransport

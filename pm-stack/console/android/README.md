@@ -8,15 +8,15 @@ console changes.
 
 Around the site, the app uses what only an installed app has:
 
-| What                 | How it is used                                                                                                                                                    | Code                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Home-screen widget   | In progress, queued next, needs me, unread instructions, and the task being worked on. Each number opens its screen                                               | `StatusWidget`, `Fleet`             |
-| Dictation            | Long-press the icon and choose Dictate, or tap the "Ask the fleet" quick-settings tile: the words land in the Ask box                                             | `DictateActivity`, `AskTileService` |
+| What                 | How it is used                                                                                                                                                    | Code                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Home-screen widget   | In progress, queued next, needs me, unread instructions, and the task being worked on. Each number opens its screen                                               | `StatusWidget`, `Fleet`               |
+| Dictation            | Long-press the icon and choose Dictate, or tap the "Ask the fleet" quick-settings tile: the words land in the Ask box                                             | `DictateActivity`, `AskTileService`   |
 | Unified search       | Pull down the shade and tap the Search tile: one box over Atlas, the Atlas Ledger, Drive and GitHub, answered by the search door                                  | `SearchActivity`, `SearchTileService` |
-| Share and selection  | Share text from any app, or select text and choose "Ask the fleet": it lands in the Ask box. An enroll command lands in provisioning on the Agents screen instead | `ShareActivity`, `Links`            |
-| Long-press shortcuts | Dictate, Ask, Needs me, Now, Messages. They move the open app to that screen and do not reload it                                                                 | `OpenActivity`, `res/xml/shortcuts` |
-| Notifications        | The site's notifications arrive as the app's own, with its mark in the status bar; the app asks for the permission itself                                         | the helper library's activities     |
-| Links                | `https://pm.security.cab/...` links open in the app                                                                                                               | `PmLauncherActivity`                |
+| Share and selection  | Share text from any app, or select text and choose "Ask the fleet": it lands in the Ask box. An enroll command lands in provisioning on the Agents screen instead | `ShareActivity`, `Links`              |
+| Long-press shortcuts | Dictate, Ask, Needs me, Now, Messages. They move the open app to that screen and do not reload it                                                                 | `OpenActivity`, `res/xml/shortcuts`   |
+| Notifications        | The site's notifications arrive as the app's own, with its mark in the status bar; the app asks for the permission itself                                         | the helper library's activities       |
+| Links                | `https://pm.security.cab/...` links open in the app                                                                                                               | `PmLauncherActivity`                  |
 
 Words handed to the site (shared, selected or dictated) travel after the
 `#` of the address, which a browser never sends to a server; they sit in

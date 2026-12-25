@@ -18,15 +18,15 @@ Choosing between **DuckLake `1.1`** (SQL-catalog lakehouse over Parquet on R2/S3
 
 ## 2. Side-by-Side Decision Matrix
 
-| Criterion | DuckLake `1.1` (Postgres / SQLite + R2 Parquet) | Cloudflare R2 Data Catalog (Apache Iceberg) + R2 SQL |
-| --- | --- | --- |
-| **Metadata Store** | Standard SQL DB (DuckDB, PostgreSQL, SQLite, Quack) | Managed Iceberg REST catalog hosted inside R2 bucket |
-| **Small-Write Handling** | **Data Inlining** enabled by default (`data_inlining_row_limit = 10`) for both inserts and deletes; flush via `ducklake_flush_inlined_data()` | Creates Iceberg snapshots + Parquet files per commit; relies on automatic compaction |
-| **Multi-Table Atomic Tx** | Native SQL ACID transactions across multiple tables in one catalog commit | Single-table Iceberg atomic commits (multi-table requires external coordination) |
-| **Semi-Structured Data** | `VARIANT` inlining in DuckDB, PostgreSQL (`BYTEA`), and SQLite (`BLOB`) in v1.1 (top-level `VARIANT` only; see flush caveat) | Iceberg schema + Parquet types; broad ecosystem reader support |
-| **Published Pricing (above R2 storage/ops)** | **\$0** catalog-operation fees (self-hosted Postgres/SQLite) | **Catalog ops**: \$9.00 / 1M ops (1M/mo free); **Auto-compaction**: \$0.005/GB + \$2.00/1M objects (10 GB + 1M objects/mo free); **R2 SQL**: \$2.50/TB compressed scanned (10 MB min/query, 10 GB/mo free) *(billing notice >=30d prior)* |
-| **Engine Interoperability** | DuckDB 2.0 native (plus emerging DataFusion/dataframe integrations); requires SQL catalog access | Any Iceberg-compatible engine (Spark, Snowflake, Trino, DuckDB, serverless R2 SQL) |
-| **Iceberg Alignment** | v1.1 adds `epoch_year`/`epoch_month`/`epoch_day`/`epoch_hour` partition transforms & multi-snapshot Puffin delete files | Native Apache Iceberg format |
+| Criterion                                    | DuckLake `1.1` (Postgres / SQLite + R2 Parquet)                                                                                               | Cloudflare R2 Data Catalog (Apache Iceberg) + R2 SQL                                                                                                                                                                                      |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Metadata Store**                           | Standard SQL DB (DuckDB, PostgreSQL, SQLite, Quack)                                                                                           | Managed Iceberg REST catalog hosted inside R2 bucket                                                                                                                                                                                      |
+| **Small-Write Handling**                     | **Data Inlining** enabled by default (`data_inlining_row_limit = 10`) for both inserts and deletes; flush via `ducklake_flush_inlined_data()` | Creates Iceberg snapshots + Parquet files per commit; relies on automatic compaction                                                                                                                                                      |
+| **Multi-Table Atomic Tx**                    | Native SQL ACID transactions across multiple tables in one catalog commit                                                                     | Single-table Iceberg atomic commits (multi-table requires external coordination)                                                                                                                                                          |
+| **Semi-Structured Data**                     | `VARIANT` inlining in DuckDB, PostgreSQL (`BYTEA`), and SQLite (`BLOB`) in v1.1 (top-level `VARIANT` only; see flush caveat)                  | Iceberg schema + Parquet types; broad ecosystem reader support                                                                                                                                                                            |
+| **Published Pricing (above R2 storage/ops)** | **\$0** catalog-operation fees (self-hosted Postgres/SQLite)                                                                                  | **Catalog ops**: \$9.00 / 1M ops (1M/mo free); **Auto-compaction**: \$0.005/GB + \$2.00/1M objects (10 GB + 1M objects/mo free); **R2 SQL**: \$2.50/TB compressed scanned (10 MB min/query, 10 GB/mo free) _(billing notice >=30d prior)_ |
+| **Engine Interoperability**                  | DuckDB 2.0 native (plus emerging DataFusion/dataframe integrations); requires SQL catalog access                                              | Any Iceberg-compatible engine (Spark, Snowflake, Trino, DuckDB, serverless R2 SQL)                                                                                                                                                        |
+| **Iceberg Alignment**                        | v1.1 adds `epoch_year`/`epoch_month`/`epoch_day`/`epoch_hour` partition transforms & multi-snapshot Puffin delete files                       | Native Apache Iceberg format                                                                                                                                                                                                              |
 
 ## 3. DuckLake `1.1` Technical Mechanics & Benchmarks
 
@@ -41,14 +41,14 @@ DuckLake `1.0` shipped in April 2026 (reaching `>1.5M` weekly downloads in mid-O
 
 Measured by the DuckLake team on an Apple M5 Pro (48 GB RAM, 8 threads, local PostgreSQL 17, median of 3 fresh-process runs) ([DuckLake 1.1](https://ducklake.select/2026/10/21/ducklake-11/)):
 
-| Operation | Catalog | DuckLake `1.0` | DuckLake `1.1` | Speedup |
-| --- | --- | --- | --- | --- |
-| Attach + `SHOW ALL TABLES` (10,000 tables) | DuckDB | `3.7 s` | `0.52 s` | `7×` |
-| Attach + `SHOW ALL TABLES` (10,000 tables) | PostgreSQL | `21.8 s` | `0.82 s` | `27×` |
-| Attach + query table (3,000 `STRUCT` cols) | DuckDB | `4.2 s` | `0.14 s` | `29×` |
-| Commit 100,000 inlined rows | DuckDB | `4.6 s` | `0.10 s` | `46×` |
-| Commit 100,000 inlined rows | PostgreSQL | `12.8 s` | `0.13 s` | `102×` |
-| Create 5,000 tables in one transaction | PostgreSQL | `117 s` | `1.5 s` | `80×` |
+| Operation                                  | Catalog    | DuckLake `1.0` | DuckLake `1.1` | Speedup |
+| ------------------------------------------ | ---------- | -------------- | -------------- | ------- |
+| Attach + `SHOW ALL TABLES` (10,000 tables) | DuckDB     | `3.7 s`        | `0.52 s`       | `7×`    |
+| Attach + `SHOW ALL TABLES` (10,000 tables) | PostgreSQL | `21.8 s`       | `0.82 s`       | `27×`   |
+| Attach + query table (3,000 `STRUCT` cols) | DuckDB     | `4.2 s`        | `0.14 s`       | `29×`   |
+| Commit 100,000 inlined rows                | DuckDB     | `4.6 s`        | `0.10 s`       | `46×`   |
+| Commit 100,000 inlined rows                | PostgreSQL | `12.8 s`       | `0.13 s`       | `102×`  |
+| Create 5,000 tables in one transaction     | PostgreSQL | `117 s`        | `1.5 s`        | `80×`   |
 
 ## 4. Trade-Offs, Cost Traps & Failure Modes
 
@@ -65,15 +65,18 @@ Measured by the DuckLake team on an Apple M5 Pro (48 GB RAM, 8 threads, local Po
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - DuckLake `1.1` (Oct 21, 2026, DuckDB 2.0) adds nested schemas, `VARIANT` inlining in PostgreSQL (`BYTEA`) and SQLite (`BLOB`), `"NULL"` type, `epoch_*` partition transforms, multi-snapshot Puffin delete files, exact string min/max catalog stats, per-file `row_group_count`, `_ducklake_` prefixed internal columns, DDL `PARTITIONED BY`/`SORTED BY`/`WITH (...)`, windowed compaction, and `7×–102×` catalog speedups on the published Apple M5 Pro benchmark ([DuckLake 1.1](https://ducklake.select/2026/10/21/ducklake-11/)).
 - DuckLake Data Inlining is enabled by default at `10` rows for both inserts and deletes, supports DuckDB/PostgreSQL/SQLite/Quack catalogs, flushes via `ducklake_flush_inlined_data()` (respecting sort order and `auto_compact = false`), and fails on flush/checkpoint if `VARIANT` is nested inside `STRUCT` or `LIST` ([Data Inlining Docs](https://ducklake.select/docs/stable/duckdb/advanced_features/data_inlining)).
 - Cloudflare published pricing (May 28, 2026, with >=30 days notice before billing activation): **R2 Data Catalog** at \$9.00/M catalog ops (1M/mo free) and automatic compaction at \$0.005/GB + \$2.00/M objects (10 GB + 1M objects/mo free); **R2 SQL** at \$2.50/TB (\$0.0025/GB) compressed data scanned with 10 MB minimum billing increment per query and 10 GB/mo free ([R2 Data Catalog Pricing](https://developers.cloudflare.com/changelog/post/2026-05-11-r2-data-catalog-pricing-announced/), [R2 SQL Pricing](https://developers.cloudflare.com/changelog/post/2026-05-11-r2-sql-pricing-announced/)).
 
 ### Vendor / Project Claims
+
 - Cloudflare positions R2 SQL at \$2.50/TB as half the cost of AWS Athena and less than half of Google BigQuery on-demand ([R2 SQL Pricing](https://developers.cloudflare.com/changelog/post/2026-05-11-r2-sql-pricing-announced/)).
 - The DuckDB team reports DuckLake as DuckDB's most downloaded lakehouse solution (`>1.5M` downloads Oct 12–18, 2026) ([DuckLake 1.1](https://ducklake.select/2026/10/21/ducklake-11/)).
 
 ### Speculation & Open Architecture Questions
+
 - End-to-end latency and cost of a hybrid pattern—writing high-frequency Fleet CI/benchmark events into DuckLake `1.1` (Postgres + R2 Parquet with Data Inlining) and periodically exporting compacted Parquet snapshots to R2 Data Catalog Iceberg for external/edge R2 SQL queries—should be validated against actual Fleet event volume.
 
 ## 7. Primary Citations

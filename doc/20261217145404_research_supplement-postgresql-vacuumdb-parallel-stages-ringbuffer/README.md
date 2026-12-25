@@ -31,5 +31,5 @@
 - Pair `pg_upgrade` with `vacuumdb --all --analyze-in-stages -j <n>` (optionally `--missing-stats-only` when running as superuser), and avoid `--analyze-in-stages` on databases that already have warm statistics.
 - Use `--skip-locked` in routine cron/maintenance jobs to prevent lock-queue pileups during peak traffic.
 - Bound shared-buffer churn with `--buffer-usage-limit` when running multi-job `-j` vacuum passes on production primaries.
-  - PostgreSQL Documentation, *`vacuumdb` -- garbage-collect and analyze a PostgreSQL database*: https://www.postgresql.org/docs/current/app-vacuumdb.html
-  - **Caveat on live databases**: Running `--analyze-in-stages` against a database that already has good statistics can *transiently worsen* query plans during the early low-target stages.
+  - PostgreSQL Documentation, _`vacuumdb` -- garbage-collect and analyze a PostgreSQL database_: https://www.postgresql.org/docs/current/app-vacuumdb.html
+  - **Caveat on live databases**: Running `--analyze-in-stages` against a database that already has good statistics can _transiently worsen_ query plans during the early low-target stages.

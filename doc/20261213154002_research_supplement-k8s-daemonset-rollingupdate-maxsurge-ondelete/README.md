@@ -42,7 +42,7 @@ This supplement synthesizes `apps/v1` `DaemonSet` pod lifecycle and rolling roll
 
 - [Perform a Rolling Update on a DaemonSet -- Kubernetes Documentation](https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/)
 - [`DaemonSet` v1 API Reference -- Kubernetes Documentation](https://kubernetes.io/docs/reference/kubernetes-api/apps/daemon-set-v1/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Rapid fleet-wide crashloop rollout | Leaving `minReadySeconds: 0` on a DaemonSet without readiness probes | Configure readiness probes and a non-zero `minReadySeconds` so bad DaemonSet revisions halt early |
-| API validation rejection on rollout config | Setting both `maxUnavailable: 0` and `maxSurge: 0` | Ensure at least one of `maxUnavailable` or `maxSurge` is non-zero |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Rapid fleet-wide crashloop rollout | Leaving `minReadySeconds: 0` on a DaemonSet without readiness probes | Configure readiness probes and a non-zero `minReadySeconds` so bad DaemonSet revisions halt early |
+  | API validation rejection on rollout config | Setting both `maxUnavailable: 0` and `maxSurge: 0` | Ensure at least one of `maxUnavailable` or `maxSurge` is non-zero |

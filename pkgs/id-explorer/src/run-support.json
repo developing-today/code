@@ -13,8 +13,10 @@
     "axiom-blocks",
     "backgammon",
     "basalt-borough",
+    "base-encoding-inspect",
     "bastion-turn",
     "berzerk-rooms",
+    "bill-split",
     "binairo",
     "bloodline-ascent",
     "boids-flock",
@@ -29,9 +31,11 @@
     "burrow",
     "burrow-bell",
     "cage-sudoku",
+    "calc-units-fx",
     "canasta",
     "capacitor-code",
     "cart-runner",
+    "case-slug-convert",
     "cave-copter",
     "cells",
     "centipede-trail",
@@ -74,11 +78,13 @@
     "ember-quest",
     "emberhold",
     "epidemic-grid",
+    "epoch-time-convert",
     "euchre-table",
     "ev-charging-planner",
     "falling-sand-lab",
     "farkle",
     "faultline",
+    "fence-post-calc",
     "fifteen-puzzle",
     "fillomino",
     "fish-tank-sim",
@@ -88,11 +94,13 @@
     "galley-rush",
     "gauntlet-crawl",
     "gear-pulley-ratio",
+    "gemini-viewer",
     "ghost-armada",
     "gilded-draw",
     "gin-rummy",
     "girder-climb",
     "glimmer-otter",
+    "gopher-viewer",
     "gravity-slalom",
     "guildhall-frontier",
     "hanabi",
@@ -109,6 +117,7 @@
     "horde-survival",
     "horde-vanguard",
     "ice-crown",
+    "instagram",
     "joust-flap",
     "kakuro",
     "kenken",
@@ -132,6 +141,7 @@
     "mastermind",
     "masyu",
     "maze-race",
+    "metronome-tap-tempo",
     "mexican-train",
     "minesweeper",
     "mini-crossword",
@@ -172,8 +182,10 @@
     "quiet-march",
     "race-pace-splits",
     "rain-diver",
+    "reading-pace",
     "recipe-scaler",
     "reef-rush",
+    "regex-glob-test",
     "rhythm-lanes",
     "ribbon-rush",
     "riichi-mahjong",
@@ -228,13 +240,8 @@
     "word-search",
     "yacht"
   ],
-  "hasSettings": [
-    "pacifism"
-  ],
-  "hasPauseNextTick": [
-    "asteroids",
-    "defender-scroll"
-  ],
+  "hasSettings": ["pacifism"],
+  "hasPauseNextTick": ["asteroids", "defender-scroll"],
   "impure": [
     "ant-colony-sim",
     "asteroids",
@@ -327,10 +334,7 @@
     "vector-tank",
     "volt-vault"
   ],
-  "unsetPurity": [
-    "atlas-notes",
-    "meeting-planner"
-  ],
+  "unsetPurity": ["atlas-notes", "meeting-planner"],
   "resultKind": {
     "completion": [
       "abyss-ledger",
@@ -525,11 +529,7 @@
       "skyscrapers-puzzle",
       "tangram"
     ],
-    "sandbox": [
-      "boids-flock",
-      "falling-sand-lab",
-      "wireworld-lab"
-    ],
+    "sandbox": ["boids-flock", "falling-sand-lab", "wireworld-lab"],
     "score": [
       "anagram-arena",
       "asteroids",
@@ -575,12 +575,8 @@
       "vector-tank",
       "yacht"
     ],
-    "solo": [
-      "patience"
-    ],
-    "time_trial": [
-      "stunt-bike-trials"
-    ]
+    "solo": ["patience"],
+    "time_trial": ["stunt-bike-trials"]
   },
   "lineModeOff": [
     "ant-colony-sim",
@@ -635,21 +631,7 @@
       "challenge-snapshot",
       "challenge-restore"
     ],
-    "codenames": [
-      "as",
-      "clue",
-      "guess",
-      "end",
-      "reveal"
-    ],
-    "meeting-planner": [
-      "plan",
-      "calendar",
-      "draft",
-      "portable",
-      "review",
-      "prune-expired",
-      "serve"
-    ]
+    "codenames": ["as", "clue", "guess", "end", "reveal"],
+    "meeting-planner": ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]
   }
 }

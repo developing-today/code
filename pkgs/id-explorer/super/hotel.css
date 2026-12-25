@@ -1261,8 +1261,12 @@ html[data-id-theme][data-id-theme]
   :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
   color: #18132c;
 }
-html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)),
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)) {
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)),
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 html[data-id-theme] body[data-shell-mode="super"] :is(a.cabinet-watch-runs, a.cabinet-drawer-runs),
@@ -1287,4 +1291,9 @@ html[data-id-theme][data-id-theme]
 }
 
 /* Chat button lives near the bottom by default (Settings can move it to the top). */
-#controls #talk{align-self:flex-end;gap:7px;min-width:44px;padding:9px}
+#controls #talk {
+  align-self: flex-end;
+  gap: 7px;
+  min-width: 44px;
+  padding: 9px;
+}

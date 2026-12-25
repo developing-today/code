@@ -12,11 +12,18 @@ Four players share a 24-card deck. P1 partners with P3, and P2 partners with P4.
 | `a`, `d` | Move left or right through the allowed suits or cards                                     |
 | `z`      | Pass during bidding, unless the dealer must call                                          |
 | `f`      | Call the displayed suit and play alone                                                    |
-| `c`      | Advance a computer seat by one action                                                     |
-| `b`      | Let the computer choose one action for the current seat, even a human one                 |
-| `reset`  | Return to the opening deal with one human and Normal opponents                            |
+| `c`      | Run every computer seat until a human is to act (or the match ends)                       |
+| `b`      | Let the computer choose one action for the current seat, even a human one (never for a hidden hotseat hand) |
+| `h`, `hint` | Toggle a private hint for the revealed human seat on turn                              |
+| `w`, `undo` | Undo the last human decision and any computer replies after it                         |
+| `next`, `rematch` | After the match, deal a fresh match with the next seed, keeping humans/CPU level/hint |
+| `reset`  | Return to the opening deal, keeping humans/CPU level/hint                                 |
 
 The public browser player advances computer seats automatically and disables the `b` practice shortcut for ranked play. The development player and line host support single-step practice.
+
+Every screen ends with a declared button row for the current phase, such as `Buttons: [<] [>] [X play] [Hint] [Undo] [Reset]`; before the first decision it also declares `[U humans] [V cpu]`. Every declared label works verbatim — bracketed (`[X order]`), bare (`X order`), word (`pass`), or capitalized (`REVEAL`) — in text and terminal hosts alike. The finished match shows a grade by winning margin (S/A/B/C, or F for a solo loss) with the deal count. The goal line under the score always shows the target (first to 10), the leader or a tie, how many points each partnership still needs, and a `DANGER` warning at match point or when the defenders have two tricks and one more would euchre the call. A rejected key explains itself on a `!` line (unknown key, illegal card, dealer must call, alone/pass out of phase, setup locked, and so on) without changing the game.
+
+The hint uses the Hard bot logic on the seat-on-turn's own cards plus the public table. It is shown only to a revealed human seat: during a hotseat handoff or a computer seat it prints a suppression line with no card suggestion, and it never appears in records. Undo replays the journal truncated to just before the last human decision, dropping computer replies after it; the reopened hotseat hand is hidden again until its owner reveals it. Undo also reopens a finished match.
 
 Rank labels are 9, T (ten), J, Q, K and A. H and D are hearts and diamonds. C and S are clubs and spades. Brackets mark the selected card. In hotseat play the next person takes the device before pressing `x` to see their cards. The public table shows each play as a seat number and card, such as `1:9H`. The previous trick ends with the winning seat.
 
@@ -32,13 +39,13 @@ Rank labels are 9, T (ten), J, Q, K and A. H and D are hearts and diamonds. C an
 
 Easy selects the first legal card and bids by a fixed seat and upcard rule. Normal counts trump cards and plays high. Hard values bowers and outside aces, tries lone bids with strong hands, protects a winning partner and spends the cheapest winning card when following. All three use their own cards and the public table. In a practice host, use `b` repeatedly to watch a complete practice match.
 
-Records expose the score of each partnership under both partners' seat names. Outcome `p1` means P1 and P3 won, `p2` means P2 and P4 won. The shared score is the leading partnership's total. There are no draws.
+Records expose the score of each partnership under both partners' seat names, plus the public `goal`, `leader` (`p1`, `p2` or `tied`) and match-point `danger` flag. Records never contain a hand, the hint, or the feedback note. Outcome `p1` means P1 and P3 won, `p2` means P2 and P4 won. The shared score is the leading partnership's total. There are no draws.
 
 ## Saves and verification
 
-The seed selects one of a million deterministic deal sequences. A save contains the version, seed, human count, difficulty, cursor, reveal flag and one digit per accepted decision. Nineteen deals of up to 28 decisions each cap a save at 545 bytes. Restore replays every choice and checks computer decisions. Invalid saves open seed zero. The handoff screen hides cards on display. This is local play, and anyone with the seed or save can reconstruct the deal.
+The seed selects one of a million deterministic deal sequences. A save contains the version, seed, human count, difficulty, cursor, reveal flag and one digit per accepted decision. Nineteen deals of up to 28 decisions each cap a legacy save at 545 bytes. When the hint is on or a feedback note is showing, the save appends a short `|<hint digit><note code>` suffix (at most 549 bytes); with neither, the save is byte-identical to the legacy form, and legacy saves restore unchanged. Restore replays every choice and checks computer decisions. Invalid saves open seed zero. The handoff screen hides cards on display. This is local play, and anyone with the seed or save can reconstruct the deal.
 
-For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four players have passed. P1 is on the handoff screen ready to name a different trump. For a full game use `b` until a partnership wins. Extra actions after the win leave the result unchanged. The Roc expectations in [Game.roc](game/Game.roc) cover the deal, bowers and suit restrictions, handoff, bidding, discards, lone hands, all scoring cases, difficulty levels, restoration and terminal play.
+For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four players have passed. P1 is on the handoff screen ready to name a different trump. For a full game use `b` until a partnership wins, then `next` or `rematch` for a fresh match on the next seed. Extra play actions after the win leave the result unchanged and explain why; `undo` deliberately reopens the last human decision. The Roc expectations in [Game.roc](game/Game.roc) cover the deal, bowers and suit restrictions, handoff, bidding, discards, lone hands, all scoring cases (win and lose), difficulty levels, restoration (including legacy saves), terminal play, the goal/DANGER line, hint privacy, undo, invalid-input feedback, verbatim button labels, setup-preserving restart, and solo win/loss played to completion with grades.
 
 ## Platforms and build
 
@@ -47,10 +54,10 @@ For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four play
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc        # 20 expect checks in game/Game.roc
+roc test game/main.roc        # 28 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
 
-Lane RQ: `[<][>]`/`left`/`right` move, `play`/`pass`/`alone` words, legal cards marked `*`, bidding shows hand value, `c`/`cpu` runs all computer seats to your turn, `next` after a match deals a fresh match (seed+1).
+Aliases: `[<][>]`/`left`/`right` move, `play`/`call`/`pass`/`alone`/`reveal` words, uppercase single letters, legal cards marked `*`, bidding shows hand value, and `c`/`cpu` runs all computer seats to your turn.

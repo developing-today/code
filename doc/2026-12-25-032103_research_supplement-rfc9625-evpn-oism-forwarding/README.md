@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b660` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A874-A876`)
-- **Primary Source**: IETF RFC 9625, *EVPN Optimized Inter-Subnet Multicast (OISM) Forwarding* (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9625/
+- **Primary Source**: IETF RFC 9625, _EVPN Optimized Inter-Subnet Multicast (OISM) Forwarding_ (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9625/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

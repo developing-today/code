@@ -31,22 +31,23 @@ Guest modules export `plaza_wants`, returning a UTF-8 JSON object (`v`, `subscri
 ## 3. Production & Client Capability Catalog (63 + 2 Entries)
 
 - **50 Runtime Providers**:
-  - *Default-Included*: Core world/time/random/players/chat/records/kv/blob/schedule/form/speech.synthesize/layout.self/embed.slot providers.
-  - *Default-Excluded (High-Risk / Sensor / Network / Host Escape)*: `http.fetch`, `http.request`, `net.connect/send/close`, `ws.connect/send/close`, `notify`, `loc.position`, `loc.watch`, `speech.transcribe`, `speech.capture`, `layout.inspect.page/pages/background`, `exec.python`, `ipc.call/subscribe`, `layout.integrate`, `portal.send`, `stream.post`, `clipboard.read/write`, `fs.sandbox.read/write`.
+  - _Default-Included_: Core world/time/random/players/chat/records/kv/blob/schedule/form/speech.synthesize/layout.self/embed.slot providers.
+  - _Default-Excluded (High-Risk / Sensor / Network / Host Escape)_: `http.fetch`, `http.request`, `net.connect/send/close`, `ws.connect/send/close`, `notify`, `loc.position`, `loc.watch`, `speech.transcribe`, `speech.capture`, `layout.inspect.page/pages/background`, `exec.python`, `ipc.call/subscribe`, `layout.integrate`, `portal.send`, `stream.post`, `clipboard.read/write`, `fs.sandbox.read/write`.
 - **13 `PlatformModule`s**: `Key`, `Screen`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, `LayoutPure`, `Qr`, `Pdf` (default-included) and `AudioOut` (default-excluded).
 - **2 Client-Side Entries** (`CLIENT_CATALOG_ENTRIES`): `client.file.read` and `client.notify`, appended without altering the legacy host catalog view.
 
 ## 4. Comparison to External Capability Models
 
-| Model | Enforcement Boundary | Delegation / Attenuation | Primary Difference vs. `id` `wants` |
-| :--- | :--- | :--- | :--- |
-| **`id` `wants` v1** | JSON manifest + host route gate (`403 cap_denied`) + runtime provider ceilings | Static per-world ceiling + actor scope (`actor_denied`) | Simple, auditable JSON wire contract; no transitive capability passing yet |
-| **WASI Preview 2 (WIT)** | Static Wasm Component import/export linking | Host passes typed resource handles | Compile-time WIT interface binding vs. dynamic JSON `wants` requests |
-| **CapTP / Cap'n Web** | Connection-scoped import/export object stubs | First-class transitive delegation & promise pipelining | Eliminates multi-RTT request chains; ideal evolution for `ipc.call` / `portal.send` |
-| **Deno Permissions** | CLI flags (`--allow-net`, `--allow-read`) | Coarse process-wide allowlists | Less granular than per-world/per-actor `id` ceilings |
+| Model                    | Enforcement Boundary                                                           | Delegation / Attenuation                                | Primary Difference vs. `id` `wants`                                                 |
+| :----------------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------ | :---------------------------------------------------------------------------------- |
+| **`id` `wants` v1**      | JSON manifest + host route gate (`403 cap_denied`) + runtime provider ceilings | Static per-world ceiling + actor scope (`actor_denied`) | Simple, auditable JSON wire contract; no transitive capability passing yet          |
+| **WASI Preview 2 (WIT)** | Static Wasm Component import/export linking                                    | Host passes typed resource handles                      | Compile-time WIT interface binding vs. dynamic JSON `wants` requests                |
+| **CapTP / Cap'n Web**    | Connection-scoped import/export object stubs                                   | First-class transitive delegation & promise pipelining  | Eliminates multi-RTT request chains; ideal evolution for `ipc.call` / `portal.send` |
+| **Deno Permissions**     | CLI flags (`--allow-net`, `--allow-read`)                                      | Coarse process-wide allowlists                          | Less granular than per-world/per-actor `id` ceilings                                |
 
 - Spec & contract tests: `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`, `wants_protocol_contract.rs`, `pkgs/id/crates/id-web/tests/runs_manifest_caps.rs`.
 - Open gaps (`#28216`): `0/338` `pkgs/id/apps/*/app.toml` files declare `[capabilities]`; `pkgs/id/examples/roc-world/ABI.md` matches all 16 `plaza_*` exports in `host/src/host.zig`, while its capability catalog drift (11 vs 50 runtime providers, 6 vs 13 platform modules) is tracked separately.
+
 ## 5. Open Gaps & Actionable Next Steps (`#28216`)
 
 1. **Manifest Adoption Gap**: `0/285` `app.toml` files currently declare `[capabilities]`; automating manifest backfill from static `plaza_wants` inspection would unlock pre-spawn enforcement across the catalog.

@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track A (`A883-A885`)
 - **Batch**: `21513-b667` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9663, *Using DHCPv6 Prefix Delegation (DHCPv6-PD) to Allocate Unique IPv6 Prefixes per Client in Large Broadcast Networks* (October 2024, Best Current Practice / Informational), https://www.rfc-editor.org/info/rfc9663/
+- **Primary Source**: IETF RFC 9663, _Using DHCPv6 Prefix Delegation (DHCPv6-PD) to Allocate Unique IPv6 Prefixes per Client in Large Broadcast Networks_ (October 2024, Best Current Practice / Informational), https://www.rfc-editor.org/info/rfc9663/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

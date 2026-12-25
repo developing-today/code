@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track E (`E880-E882`)
 - **Batch**: `21513-b666` (`offset-producer-seat`)
-- **Primary Source**: IETF RFC 9649, *WebP Image Format* (November 2024, Informational), https://www.rfc-editor.org/info/rfc9649/
+- **Primary Source**: IETF RFC 9649, _WebP Image Format_ (November 2024, Informational), https://www.rfc-editor.org/info/rfc9649/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

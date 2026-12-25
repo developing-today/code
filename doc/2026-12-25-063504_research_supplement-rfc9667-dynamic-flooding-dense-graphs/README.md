@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track C (`C883-C885`)
 - **Batch**: `21513-b667` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9667, *Dynamic Flooding on Dense Graphs* (October 2024, Experimental), https://www.rfc-editor.org/info/rfc9667/
+- **Primary Source**: IETF RFC 9667, _Dynamic Flooding on Dense Graphs_ (October 2024, Experimental), https://www.rfc-editor.org/info/rfc9667/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

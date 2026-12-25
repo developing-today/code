@@ -28,7 +28,9 @@ METADATA_FIELDS = (
 )
 
 
-def validate_store_asset_path(app_id: str, field: str, raw: object, store_dir: Path) -> None:
+def validate_store_asset_path(
+    app_id: str, field: str, raw: object, store_dir: Path
+) -> None:
     if not isinstance(raw, str) or not raw:
         raise ValueError(f"invalid {field} for {app_id}: {raw!r}")
     if not raw.startswith("/try/store/") or re.search(r"[\s?#\0\\]", raw):

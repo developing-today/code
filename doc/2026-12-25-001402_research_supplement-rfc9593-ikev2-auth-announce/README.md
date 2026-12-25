@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9593 - Announcing Supported Authentication Methods in IKEv2
 
 - **Batch / Track**: `21513-b654` / Track C (`C865-C867`)
-- **Primary Source**: IETF RFC 9593, *Announcing Supported Authentication Methods in the Internet Key Exchange Protocol Version 2 (IKEv2)* (Proposed Standard, V. Smyslov, July 2024)
+- **Primary Source**: IETF RFC 9593, _Announcing Supported Authentication Methods in the Internet Key Exchange Protocol Version 2 (IKEv2)_ (Proposed Standard, V. Smyslov, July 2024)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9593/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

@@ -40,8 +40,8 @@ This supplement synthesizes fine-grained, structured OAuth 2.0 authorization req
 ## 5. Sources
 
 - [RFC 9396: OAuth 2.0 Rich Authorization Requests -- RFC Editor](https://www.rfc-editor.org/rfc/rfc9396)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| User-agent tampering with transaction amount or target | Passing `authorization_details` in an unsigned front-channel query string | Pair RFC 9396 with PAR (RFC 9126) or signed JAR Request Objects (RFC 9101) for integrity protection |
-| Resource Server ignores fine-grained constraints | Treating RAR as consent-UI-only metadata while enforcing only coarse `scope` values | Embed granted `authorization_details` in access tokens / introspection responses and enforce every field at the RS |
-| HTTP header limit rejections on large RAR tokens | Embedding verbose multi-object `authorization_details` arrays directly in Bearer JWT headers | Cap object verbosity, use opaque tokens + introspection for large payloads, or tune proxy header limits |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | User-agent tampering with transaction amount or target | Passing `authorization_details` in an unsigned front-channel query string | Pair RFC 9396 with PAR (RFC 9126) or signed JAR Request Objects (RFC 9101) for integrity protection |
+  | Resource Server ignores fine-grained constraints | Treating RAR as consent-UI-only metadata while enforcing only coarse `scope` values | Embed granted `authorization_details` in access tokens / introspection responses and enforce every field at the RS |
+  | HTTP header limit rejections on large RAR tokens | Embedding verbose multi-object `authorization_details` arrays directly in Bearer JWT headers | Cap object verbosity, use opaque tokens + introspection for large payloads, or tune proxy header limits |

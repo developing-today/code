@@ -55,8 +55,8 @@ struct MySuperSliceable<T: ?Sized> {
 
 - [Exotically Sized Types -- The Rustonomicon](https://doc.rust-lang.org/nomicon/exotic-sizes.html)
 - [Type Layout -- The Rust Reference](https://doc.rust-lang.org/reference/type-layout.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Generic helper rejects `&str` or `&[u8]` | Implicit `T: Sized` bound on generic parameter `T` | Relax bounds to `T: ?Sized` whenever `T` is only handled behind references or smart pointers |
-| Unconstructible custom DST struct | Hardcoding `[u8]` as the final field without a `T: ?Sized` parameter | Parameterize the trailing field with `T: ?Sized` so callers can construct a `Sized` array/type and unsize-coerce |
-| Undefined ABI passing `&[u8]` across `extern "C"` | Wide pointer layout is unspecified in `repr(Rust)` | Pass explicit `(ptr, len)` thin-pointer pairs across FFI boundaries |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Generic helper rejects `&str` or `&[u8]` | Implicit `T: Sized` bound on generic parameter `T` | Relax bounds to `T: ?Sized` whenever `T` is only handled behind references or smart pointers |
+  | Unconstructible custom DST struct | Hardcoding `[u8]` as the final field without a `T: ?Sized` parameter | Parameterize the trailing field with `T: ?Sized` so callers can construct a `Sized` array/type and unsize-coerce |
+  | Undefined ABI passing `&[u8]` across `extern "C"` | Wide pointer layout is unspecified in `repr(Rust)` | Pass explicit `(ptr, len)` thin-pointer pairs across FFI boundaries |

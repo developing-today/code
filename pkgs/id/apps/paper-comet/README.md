@@ -82,18 +82,18 @@ dddwddsdwddd
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `paper-comet` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/paper-comet"`):
+`app.toml` declares the runtime contract for `paper-comet` (`name = "Paper Comet"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/paper-comet"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/paper-comet-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.x > 0 and !over(m), beat_ms(m))`, subscribing to `time.tick` only while airborne (`m.x > 0`) and before the run ends — the clock is frozen on each pass's perch until the first move, then auto-glides (`d`) per beat. `beat_ms` tightens with progress: `max(750 - (pass - 1) × 100 - min(seed, 4) × 25, 400)` ms (seed 0: 750/650/550 across its 3 passes; seed 1's last pass: 425), replacing the old flat 650 ms.
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))`, subscribing to `time.tick` only while airborne (`m.x > 0`), unpaused (`!m.paused`), and before the run ends — the clock is frozen on each pass's perch until the first move, then auto-glides (`d`) per beat. `beat_ms` tightens with progress: `max(750 - (pass - 1) × 100 - min(seed, 4) × 25, 400)` ms (seed 0: 750/650/550 across its 3 passes; seed 1's last pass: 425), replacing the old flat 650 ms.
 
 Test and build each target from `pkgs/id`:
 
 ```sh
-# Run the 115 inline `expect` tests in game/Game.roc
+# Run the 116 inline `expect` tests in game/Game.roc
 roc test apps/paper-comet/game/main.roc
 bash apps/paper-comet/program/build.sh
 bash apps/paper-comet/web/build.sh

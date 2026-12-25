@@ -4,13 +4,29 @@ Five-stage *Bubble Bobble*-inspired single-screen arcade platformer written in p
 
 ## Controls
 
+Goal: trap and pop every foe (`F:` in the HUD counts who is left) across
+all five stages. Clearing Stage 5 **wins** the run (plus a 1000-per-life
+bonus); `[Next]` then starts a harder loop (angry foes, tougher King
+Slime, faster ticks) and `[Restart]` starts fresh. Losing your last life
+ends the run. `[Hint]` always names the goal or the current DANGER
+(ghost, angry bubble, hurry timer).
+
+Every control below works identically as a key, as the declared button
+row in the view (`[Left][Right][Jump][Bubble][P][?]`, plus `[Down]`,
+`[Hint]`, `[Next]`, `[Restart]` in help/status), and as a capitalised
+word typed in a text box / terminal (`Left`, `Jump`, `Bubble`, `Restart`,
+`Space`, `Esc`, …) — all spellings canonicalise to the same command.
+
 | Key | Action |
 |-----|--------|
 | `a` / `d` or `←` / `→` | Move left / right (2 tiles/step with Speed Candy) |
 | `w` / `↑` / `Space` / `k` | Jump (passes UP through one-way platforms; bounce on empty bubbles!) |
-| `f` / `z` / `x` / `j` | Blow bubble (traps enemies; hits King Slime on Stage 5) |
+| `s` / `↓` | Fast-fall (cancels a rise) |
+| `f` / `z` / `x` / `j` / `Enter` | Blow bubble (traps enemies; hits King Slime on Stage 5) |
 | `p` / `pause` / `resume` | Pause / resume (stops `time.tick` subscription) |
 | `?` / `h` / `help` | Toggle filled help overlay (`Esc` closes) |
+| `hint` | Show goal / current DANGER |
+| `n` / `next` / `Enter` | Skip stage-clear pause; after winning, start next loop |
 | `r` / `reset` / `restart` | Restart run (preserves `best_score`) |
 
 ## Stages & Enemy AI

@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track F (`F880-F882`)
 - **Batch**: `21513-b666` (`offset-producer-seat`)
-- **Primary Source**: IETF RFC 9652, *The Link-Template HTTP Header Field* (September 2024, Standards Track), https://www.rfc-editor.org/info/rfc9652/
+- **Primary Source**: IETF RFC 9652, _The Link-Template HTTP Header Field_ (September 2024, Standards Track), https://www.rfc-editor.org/info/rfc9652/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

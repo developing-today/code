@@ -59,9 +59,9 @@ Randomized testing samples a finite subset of executions; formal checkers exhaus
 3. [The Rust Fuzz Book: cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html)
 4. [Kani Documentation](https://model-checking.github.io/kani/)
 5. [TLA+ Home Page](https://lamport.azurewebsites.net/tla/tla.html)
-| Technique | Scope | Exploration Method | Counterexample Quality | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Proptest / Hypothesis | Rust / Python unit and stateful models | Randomized + integrated shrinking | Minimal, invariant-preserving | Codec round-trips, storage/index equivalence |
-| cargo-fuzz + arbitrary | Parsers, wire decoders, state machines | Coverage-guided mutation | Raw corpus seed (minimizable) | Untrusted ingress, wire framing, crash hunting |
-| Kani | Rust functions and small state machines | Symbolic bounded model checking | Exact concrete variable trace | Unsafe blocks, bounds arithmetic, state transitions |
-| TLA+ | Distributed algorithms and protocols | Explicit-state model checking (TLC) | Shortest failing state trace | Lease protocols, replication convergence |
+   | Technique | Scope | Exploration Method | Counterexample Quality | Best Fit in ID |
+   | --- | --- | --- | --- | --- |
+   | Proptest / Hypothesis | Rust / Python unit and stateful models | Randomized + integrated shrinking | Minimal, invariant-preserving | Codec round-trips, storage/index equivalence |
+   | cargo-fuzz + arbitrary | Parsers, wire decoders, state machines | Coverage-guided mutation | Raw corpus seed (minimizable) | Untrusted ingress, wire framing, crash hunting |
+   | Kani | Rust functions and small state machines | Symbolic bounded model checking | Exact concrete variable trace | Unsafe blocks, bounds arithmetic, state transitions |
+   | TLA+ | Distributed algorithms and protocols | Explicit-state model checking (TLC) | Shortest failing state trace | Lease protocols, replication convergence |

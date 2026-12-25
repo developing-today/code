@@ -12,6 +12,7 @@ default dark and light (`paper`) themes:
   4. Zero console errors or uncaught page errors.
   5. Interactive coffee-brew-ratio submit, validation error, and reset flow.
 """
+
 from __future__ import annotations
 
 import functools
@@ -210,11 +211,25 @@ def main() -> int:
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=CHROME_BIN, headless=True)
             for label, width, height, theme in matrix:
-                context = browser.new_context(viewport={"width": width, "height": height})
+                context = browser.new_context(
+                    viewport={"width": width, "height": height}
+                )
                 page = context.new_page()
-                page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {msg.text}") if msg.type == "error" else None)
-                page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"))
-                page.goto(f"{base_url}/__semantic_forms_test.html", wait_until="networkidle")
+                page.on(
+                    "console",
+                    lambda msg, lbl=label: (
+                        console_errors.append(f"[{lbl}] {msg.text}")
+                        if msg.type == "error"
+                        else None
+                    ),
+                )
+                page.on(
+                    "pageerror",
+                    lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"),
+                )
+                page.goto(
+                    f"{base_url}/__semantic_forms_test.html", wait_until="networkidle"
+                )
                 if theme:
                     page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
                 report = page.evaluate("(apps) => window.__mountAll(apps)", apps)
@@ -236,19 +251,35 @@ def main() -> int:
                 label = f"interactive-coffee-brew-ratio-{theme or 'dark'}"
                 context = browser.new_context(viewport={"width": 390, "height": 844})
                 page = context.new_page()
-                page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {msg.text}") if msg.type == "error" else None)
-                page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"))
-                page.goto(f"{base_url}/__semantic_forms_test.html", wait_until="networkidle")
+                page.on(
+                    "console",
+                    lambda msg, lbl=label: (
+                        console_errors.append(f"[{lbl}] {msg.text}")
+                        if msg.type == "error"
+                        else None
+                    ),
+                )
+                page.on(
+                    "pageerror",
+                    lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"),
+                )
+                page.goto(
+                    f"{base_url}/__semantic_forms_test.html", wait_until="networkidle"
+                )
                 if theme:
                     page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
-                mounted = page.evaluate("() => window.__mountSingle('coffee-brew-ratio', 'Coffee Brew Ratio')")
+                mounted = page.evaluate(
+                    "() => window.__mountSingle('coffee-brew-ratio', 'Coffee Brew Ratio')"
+                )
                 if not mounted.get("ok"):
                     failures.append(f"[{label}] failed to mount coffee-brew-ratio")
                     context.close()
                     continue
 
                 # Check real WCAG AA contrast (>= 4.5:1) on form labels, inputs, and buttons
-                contrasts = page.evaluate("() => window.__checkContrast('.tool-form label span, .tool-form input, .tool-form button')")
+                contrasts = page.evaluate(
+                    "() => window.__checkContrast('.tool-form label span, .tool-form input, .tool-form button')"
+                )
                 low_contrast = [c for c in contrasts if c["ratio"] < 4.5]
                 if low_contrast:
                     failures.append(f"[{label}] low contrast (<4.5:1): {low_contrast}")
@@ -257,8 +288,13 @@ def main() -> int:
                 page.click('button[type="submit"]')
                 sent_after_default = page.evaluate("() => window.__sent")
                 out_text = page.locator(".tool-form-output").text_content() or ""
-                if sent_after_default != [["brew 30 15"]] or "brew 30 15" not in out_text:
-                    failures.append(f"[{label}] default submit mismatch: sent={sent_after_default} out={out_text!r}")
+                if (
+                    sent_after_default != [["brew 30 15"]]
+                    or "brew 30 15" not in out_text
+                ):
+                    failures.append(
+                        f"[{label}] default submit mismatch: sent={sent_after_default} out={out_text!r}"
+                    )
 
                 # 2. Blank required input shows alert & blocks send
                 inputs = page.locator(".tool-form input")
@@ -267,8 +303,14 @@ def main() -> int:
                 err_visible = page.locator(".tool-form-error").is_visible()
                 invalid_attr = inputs.nth(0).get_attribute("aria-invalid")
                 sent_after_invalid = page.evaluate("() => window.__sent")
-                if not err_visible or invalid_attr != "true" or len(sent_after_invalid) != 1:
-                    failures.append(f"[{label}] validation check failed: err_visible={err_visible} aria-invalid={invalid_attr} sent={sent_after_invalid}")
+                if (
+                    not err_visible
+                    or invalid_attr != "true"
+                    or len(sent_after_invalid) != 1
+                ):
+                    failures.append(
+                        f"[{label}] validation check failed: err_visible={err_visible} aria-invalid={invalid_attr} sent={sent_after_invalid}"
+                    )
 
                 # 3. Reset restores defaults and clears alert
                 page.click("button.tool-reset")
@@ -276,7 +318,9 @@ def main() -> int:
                 val1 = inputs.nth(1).input_value()
                 err_hidden = not page.locator(".tool-form-error").is_visible()
                 if val0 != "30" or val1 != "15" or not err_hidden:
-                    failures.append(f"[{label}] reset failed: val0={val0!r} val1={val1!r} err_hidden={err_hidden}")
+                    failures.append(
+                        f"[{label}] reset failed: val0={val0!r} val1={val1!r} err_hidden={err_hidden}"
+                    )
 
                 # 4. Custom valid values submit cleanly
                 inputs.nth(0).fill("18")
@@ -284,9 +328,13 @@ def main() -> int:
                 page.click('button[type="submit"]')
                 sent_final = page.evaluate("() => window.__sent")
                 if sent_final[-1] != ["brew 18 16"]:
-                    failures.append(f"[{label}] custom submit mismatch: sent={sent_final}")
+                    failures.append(
+                        f"[{label}] custom submit mismatch: sent={sent_final}"
+                    )
 
-                print(f"INTERACTIVE {label}: PASS (contrast={contrasts}, default, validation, reset, custom submit)")
+                print(
+                    f"INTERACTIVE {label}: PASS (contrast={contrasts}, default, validation, reset, custom submit)"
+                )
                 context.close()
 
             # Multi-job contrast check across ALL 4 light themes + dark theme at 390x844 and 1440x900
@@ -302,44 +350,82 @@ def main() -> int:
             for width, height in viewports:
                 for theme in themes:
                     label = f"multijob-{width}x{height}-{theme}"
-                    context = browser.new_context(viewport={"width": width, "height": height})
+                    context = browser.new_context(
+                        viewport={"width": width, "height": height}
+                    )
                     page = context.new_page()
-                    page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {msg.text}") if msg.type == "error" else None)
-                    page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"))
-                    page.goto(f"{base_url}/__semantic_forms_test.html", wait_until="networkidle")
+                    page.on(
+                        "console",
+                        lambda msg, lbl=label: (
+                            console_errors.append(f"[{lbl}] {msg.text}")
+                            if msg.type == "error"
+                            else None
+                        ),
+                    )
+                    page.on(
+                        "pageerror",
+                        lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"),
+                    )
+                    page.goto(
+                        f"{base_url}/__semantic_forms_test.html",
+                        wait_until="networkidle",
+                    )
                     page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
                     min_ratio = 999.0
                     checked_active_tabs = 0
                     for app_id, app_title in multi_job_apps:
-                        mounted = page.evaluate("(args) => window.__mountSingle(args.id, args.title)", {"id": app_id, "title": app_title})
+                        mounted = page.evaluate(
+                            "(args) => window.__mountSingle(args.id, args.title)",
+                            {"id": app_id, "title": app_title},
+                        )
                         if not mounted.get("ok"):
                             failures.append(f"[{label}] failed to mount {app_id}")
                             continue
-                        overflow = page.evaluate("() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
+                        overflow = page.evaluate(
+                            "() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1"
+                        )
                         if overflow:
                             failures.append(f"[{label}] {app_id}: horizontal overflow")
-                        tabs_count = page.locator(".tool-form .tool-jobs button").count()
+                        tabs_count = page.locator(
+                            ".tool-form .tool-jobs button"
+                        ).count()
                         if tabs_count < 2:
-                            failures.append(f"[{label}] {app_id}: expected >= 2 job tabs, got {tabs_count}")
+                            failures.append(
+                                f"[{label}] {app_id}: expected >= 2 job tabs, got {tabs_count}"
+                            )
                             continue
                         # Check active tab contrast before and after switching tabs
                         for tab_idx in (0, 1):
                             if tab_idx > 0:
-                                page.locator(".tool-form .tool-jobs button").nth(tab_idx).click()
-                            active_contrasts = page.evaluate("() => window.__checkContrast('.tool-form .tool-jobs button[aria-pressed=\"true\"]')")
+                                page.locator(".tool-form .tool-jobs button").nth(
+                                    tab_idx
+                                ).click()
+                            active_contrasts = page.evaluate(
+                                "() => window.__checkContrast('.tool-form .tool-jobs button[aria-pressed=\"true\"]')"
+                            )
                             if not active_contrasts:
-                                failures.append(f"[{label}] {app_id}: no active tab button found")
+                                failures.append(
+                                    f"[{label}] {app_id}: no active tab button found"
+                                )
                             for c in active_contrasts:
                                 checked_active_tabs += 1
                                 min_ratio = min(min_ratio, c["ratio"])
                                 if c["ratio"] < 4.5:
-                                    failures.append(f"[{label}] {app_id} active tab low contrast ({c['ratio']}:1 < 4.5:1): {c}")
-                            form_contrasts = page.evaluate("() => window.__checkContrast('.tool-form .tool-jobs button, .tool-form label span, .tool-form input, .tool-form select, .tool-form textarea, .tool-form form > button')")
+                                    failures.append(
+                                        f"[{label}] {app_id} active tab low contrast ({c['ratio']}:1 < 4.5:1): {c}"
+                                    )
+                            form_contrasts = page.evaluate(
+                                "() => window.__checkContrast('.tool-form .tool-jobs button, .tool-form label span, .tool-form input, .tool-form select, .tool-form textarea, .tool-form form > button')"
+                            )
                             for c in form_contrasts:
                                 min_ratio = min(min_ratio, c["ratio"])
                                 if c["ratio"] < 4.5:
-                                    failures.append(f"[{label}] {app_id} control low contrast ({c['ratio']}:1 < 4.5:1): {c}")
-                    print(f"MULTIJOB {label}: {len(multi_job_apps)} apps, {checked_active_tabs} active-tab checks, min_contrast={min_ratio:.2f}:1")
+                                    failures.append(
+                                        f"[{label}] {app_id} control low contrast ({c['ratio']}:1 < 4.5:1): {c}"
+                                    )
+                    print(
+                        f"MULTIJOB {label}: {len(multi_job_apps)} apps, {checked_active_tabs} active-tab checks, min_contrast={min_ratio:.2f}:1"
+                    )
                     context.close()
 
             browser.close()
@@ -360,7 +446,9 @@ def main() -> int:
             print(f"  ... and {len(failures) - 40} more", file=sys.stderr)
         return 1
 
-    print(f"ALL CHECKS PASSED: {len(apps)}/{len(apps)} semantic apps x {len(matrix)} viewports/themes, 0 errors, 0 overflow.")
+    print(
+        f"ALL CHECKS PASSED: {len(apps)}/{len(apps)} semantic apps x {len(matrix)} viewports/themes, 0 errors, 0 overflow."
+    )
     return 0
 
 

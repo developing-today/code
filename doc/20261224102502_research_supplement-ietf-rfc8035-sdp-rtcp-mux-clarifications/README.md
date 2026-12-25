@@ -37,8 +37,8 @@ RFC 8035 updates RFC 5761 Section 5.1.1 to eliminate both ambiguities without ch
 ## 5. References
 
 - [RFC 8035 -- Session Description Protocol (SDP) Offer/Answer Clarifications for RTP/RTCP Multiplexing](https://www.rfc-editor.org/info/rfc8035/)
-| Offer/Answer Rule | Clarification in RFC 8035 |
-| --- | --- |
-| Answerer Gate | An answerer MUST NOT include `a=rtcp-mux` in an SDP answer unless the associated SDP offer contained `a=rtcp-mux` for that media description. |
-| Fallback Behavior | If the offerer omits `a=rtcp-mux`, or if the answerer omits `a=rtcp-mux` from the answer, both endpoints fall back to separate RTP and RTCP ports per RFC 5761. |
-| Exclusive Mux Relation | Later extensions such as RFC 8858 (`a=rtcp-mux-only`) build on RFC 5761 as updated by RFC 8035 when an offerer cannot fall back to separate ports. |
+  | Offer/Answer Rule | Clarification in RFC 8035 |
+  | --- | --- |
+  | Answerer Gate | An answerer MUST NOT include `a=rtcp-mux` in an SDP answer unless the associated SDP offer contained `a=rtcp-mux` for that media description. |
+  | Fallback Behavior | If the offerer omits `a=rtcp-mux`, or if the answerer omits `a=rtcp-mux` from the answer, both endpoints fall back to separate RTP and RTCP ports per RFC 5761. |
+  | Exclusive Mux Relation | Later extensions such as RFC 8858 (`a=rtcp-mux-only`) build on RFC 5761 as updated by RFC 8035 when an offerer cannot fall back to separate ports. |

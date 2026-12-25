@@ -33,16 +33,37 @@ bash stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `[app]` (`id = "http-request-craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 30 inline `expect` checks verify request composition, RFC 9110 validation, and code generation.
+`app.toml` declares `[app]` (`id = "http-request-craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 49 inline `expect` checks verify request composition, RFC 9110 validation, code generation, and full winning/losing challenge campaigns.
 
 ## Challenge mode
 
 Type `play` for an 8-round arcade challenge over this tool's subject
 matter: guess the exact whole-number answer (`guess <n>` or a bare
-number; `+`/`-` moves the pick, `guess` commits it), three tries a
-round, three lives a campaign, `hint` shaves the award, streaks raise
-it, `score` shows progress, `quit` leaves, and `next` restarts after a
-win or loss. Declared Play/Guess/Hint/Next buttons drive the same
-commands from the default-controls deck, auto text box, or Quake
-terminal. Challenge state persists in snapshots; legacy snapshots
-restore idle.
+number; `+`/`-`/`up`/`down` move the pick, `guess` commits it), three
+tries a round (only two from round 5), three lives a campaign, streaks
+and surviving lives raise the award, and the final score earns a grade
+(S/A/B/C/D). The seed varies the questions, and only winning escalates:
+`next` after a win starts a harder campaign (fewer lives, shifted
+questions), while `next` after a loss retries the same campaign. One
+`hint` a round adds 15 debt (capped at 30, paid from the next correct
+award, and not forgiven when a life is lost); hints are qualitative and
+never state figures. `score` shows progress, `quit` abandons a live
+campaign as a recorded loss (or returns to the tool from a finished
+one), and finished campaigns mint nothing. The tool — `example`
+included — and `reset` are paused during a live round; `reset`
+afterwards clears the workspace but preserves the seed and escalation
+cycle. Invalid input is rejected with a `NOTICE:` and never consumes a
+try, a failed round never reveals its answer, and `GOAL`/`DANGER`/grade
+lines are always on screen. Commands are case-insensitive and may be
+typed bracketed. The declared state-aware button row — idle
+`Buttons: [example] [play] [score] [help]`, live
+`Buttons: [guess] [+] [-] [up] [down] [hint] [score] [quit] [help]`
+(`[hint]` drops out once used or capped), finished
+`Buttons: [next] [score] [quit] [help]` — drives the same commands from
+the default-controls deck, auto text box, or Quake terminal, so a
+button-only win is reachable. Challenge state persists in snapshots
+(seed/cycle/debt are additive fields after the legacy eight); legacy
+snapshots without a game field restore idle, legacy eight-field games
+restore with hint debt and win escalation normalized, inconsistent game
+fields are dropped to idle without losing the workspace, and forged
+numeric fields clamp to reachable, earnable states.

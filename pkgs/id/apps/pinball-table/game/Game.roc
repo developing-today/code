@@ -28,7 +28,11 @@ import lib.RocList
 ## its ball; the second sends both locked balls back out at once (multiball).
 ## When the last ball in play drains you lose a ball and the multiplier; when
 ## it locks, you get the next one free. Scores are times the multiplier.
-## Three balls make a game.
+## Three balls make a game. Reach the table goal (2500 on table 1, +1000 a
+## table) before they run out to win; an extra ball is awarded at three
+## fifths of the goal. After a win or a loss, `rematch` replays the same
+## table and `next` moves to the next, harder table; `restart` also keeps
+## the current table (only `new <seed>` goes back to table 1).
 
 Ball : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
 
@@ -48,6 +52,9 @@ Model : {
     log : List(U64),
     nudges : U64,
     extra : Bool,
+    table : U64,
+    target : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -143,8 +150,32 @@ lcg = |x| (x % modulus * 1103515245 + 12345) % modulus
 roll : U64, U64 -> I64
 roll = |seed, i| (lcg(U64.bitwise_xor(lcg(seed % modulus), i)) / 65536).to_i64_wrap()
 
+## The goal escalates by table; the extra ball sits at three fifths of it,
+## so it can still save a run that is short of the goal.
+target_for : U64 -> U64
+target_for = |table| 2500 + (table - 1) * 1000
+
+extra_for : U64 -> U64
+extra_for = |target| target * 3 / 5
+
+init_table : U64, U64 -> Model
+init_table = |seed, table| {
+    target = target_for(table)
+    { seed: seed, tick: 0, balls: [], next_ball: 0, left: 0, right: 0, lanes: [Bool.False, Bool.False, Bool.False], mult: 1, locks: 0, balls_left: 3, score: 0, phase: "serve", log: [], nudges: 0, extra: Bool.False, table: table, target: target, notice: "Table ${table.to_str()}: reach ${target.to_str()} before the balls run out. Extra ball at ${extra_for(target).to_str()}." }
+}
+
 init : U64 -> Model
-init = |seed| { seed: seed, tick: 0, balls: [], next_ball: 0, left: 0, right: 0, lanes: [Bool.False, Bool.False, Bool.False], mult: 1, locks: 0, balls_left: 3, score: 0, phase: "serve", log: [], nudges: 0, extra: Bool.False }
+init = |seed| init_table(seed, 1)
+
+## Restart/rematch keep the table (and its goal); next escalates it.
+fresh : Model -> Model
+fresh = |m| init_table(m.seed, m.table)
+
+next_table : Model -> Model
+next_table = |m| init_table(m.seed + 1, m.table + 1)
+
+with_notice : Model, Str -> Model
+with_notice = |m, notice| { ..m, notice: notice }
 
 ## ---- arithmetic ------------------------------------------------------------------
 
@@ -316,9 +347,9 @@ substep = |m0, rise_l, rise_r| {
     }
 }
 
-## An extra ball at 5000, once a game.
+## An extra ball at three fifths of the goal, once a game.
 award_extra : Model -> Model
-award_extra = |m| if m.score >= 5000 and !(m.extra) { { ..m, extra: Bool.True, balls_left: m.balls_left + 1 } } else { m }
+award_extra = |m| if m.score >= extra_for(m.target) and !(m.extra) { { ..m, extra: Bool.True, balls_left: m.balls_left + 1 } } else { m }
 
 ## The first lock holds the ball; the second releases both.
 lock : Model -> Model
@@ -340,7 +371,8 @@ act : Model, U64 -> Model
 act = |m0, action| {
     m1 = { ..m0, log: List.append(m0.log, action) }
     m2 =
-        if action >= 4 {
+        # Launch is 4-12 only: 13 is nudge and must not spawn a ball.
+        if action >= 4 and action <= 12 {
             power = (action - 3).to_i64_wrap()
             spin = roll(m1.seed, m1.next_ball) % 65 - 32
             ball = { id: m1.next_ball, x: plunger.x, y: plunger.y, vx: spin, vy: 0 - (400 + 24 * power) }
@@ -364,34 +396,102 @@ act = |m0, action| {
         l = if rise_l { m.left + 1 } else if hold_l { m.left } else if m.left > 0 { m.left - 1 } else { 0 }
         r = if rise_r { m.right + 1 } else if hold_r { m.right } else if m.right > 0 { m.right - 1 } else { 0 }
         moved = { ..m, left: l, right: r }
-        if moved.phase == "play" { substep(moved, rise_l, rise_r) } else { moved }
+        # "won" also substeps: live input is blocked once won (see allowed),
+        # but replaying a legacy log that crossed the goal mid-game must
+        # keep its physics, tick and score instead of freezing.
+        if moved.phase == "play" or moved.phase == "won" { substep(moved, rise_l, rise_r) } else { moved }
     })
-    { ..after, tick: after.tick + 1 }
+    ticked = { ..after, tick: after.tick + 1 }
+    won = ticked.score >= ticked.target and ticked.phase != "won"
+    settled = if won { { ..ticked, phase: "won" } } else { ticked }
+    { ..settled, notice: act_notice(m0, settled, action) }
+}
+
+## What just happened, in words. Derived from the before/after models, so
+## replaying the log reproduces it exactly.
+act_notice : Model, Model, U64 -> Str
+act_notice = |before, after, action| {
+    if after.phase == "won" and before.phase != "won" {
+        "WIN! Table ${after.table.to_str()} cleared, ${after.score.to_str()}/${after.target.to_str()} - next for table ${(after.table + 1).to_str()} (goal ${(after.target + 1000).to_str()}), rematch to replay this table."
+    } else if after.phase == "over" and before.phase != "over" {
+        "Game over, ${after.score.to_str()}/${after.target.to_str()} - rematch to retry table ${after.table.to_str()}, next for table ${(after.table + 1).to_str()} (goal ${(after.target + 1000).to_str()})."
+    } else if after.nudges >= 3 and before.nudges < 3 {
+        "TILT! The flippers are dead until this ball drains."
+    } else if after.extra and !(before.extra) {
+        "Extra ball! ${after.balls_left.to_str()} balls left, goal ${after.target.to_str()}."
+    } else if before.locks == 1 and after.locks == 0 and List.len(after.balls) > List.len(before.balls) {
+        "MULTIBALL! Both locked balls are out - goal ${after.target.to_str()}."
+    } else if after.locks > before.locks {
+        "Locked. One more lock starts multiball; the next ball is free."
+    } else if after.balls_left < before.balls_left {
+        if after.balls_left == 1 {
+            "Drained - DANGER: last ball, multiplier reset. Goal ${after.target.to_str()}."
+        } else {
+            "Drained - ${after.balls_left.to_str()} balls left, multiplier reset."
+        }
+    } else if before.phase == "play" and after.phase == "serve" {
+        "Ball held - launch the next one free."
+    } else if action == 13 and after.nudges == 2 {
+        "DANGER: one more nudge tilts the table."
+    } else if action == 13 {
+        "Nudged (${after.nudges.to_str()} of 3 before a tilt)."
+    } else if after.mult > before.mult {
+        "All lanes lit! Multiplier x${after.mult.to_str()}."
+    } else if action >= 4 {
+        "Launched at power ${(action - 3).to_str()} - reach ${after.target.to_str()}."
+    } else {
+        before.notice
+    }
 }
 
 ## Whether an action can be taken now.
 allowed : Model, U64 -> Bool
-allowed = |m, action| if m.phase == "over" { Bool.False } else if action == 13 { m.phase == "play" } else if action >= 4 { m.phase == "serve" and action <= 12 } else { Bool.True }
+allowed = |m, action| if m.phase == "over" or m.phase == "won" { Bool.False } else if action == 13 { m.phase == "play" } else if action >= 4 { m.phase == "serve" and action <= 12 } else { Bool.True }
+
+## Why a well-formed action cannot be taken now (never silent).
+blocked_notice : Model, U64 -> Str
+blocked_notice = |m, action| {
+    if m.phase == "won" {
+        "Already won - next for table ${(m.table + 1).to_str()}, rematch to replay, or new <seed>."
+    } else if m.phase == "over" {
+        "Game over - rematch to retry, next for table ${(m.table + 1).to_str()}, restart, or new <seed>."
+    } else if action == 13 {
+        # Before the launch branch: 13 is nudge, not a launch power, so
+        # checking action >= 4 first would make this notice unreachable.
+        "Nudge needs a ball in play - launch first."
+    } else if action >= 4 {
+        "A ball is already in play - l/r/b hold the flippers, n nudges, . waits."
+    } else {
+        "That cannot be done now."
+    }
+}
 
 ## ---- input ---------------------------------------------------------------------
 
 action_of : List(Str) -> U64
 action_of = |args| {
     word = RocText.lowercase(List.get(args, 0) ?? "")
+    second = RocText.lowercase(List.get(args, 1) ?? "")
     count = List.len(args)
-    if count == 1 and (word == "." or word == "wait") {
+    if count == 1 and (word == "." or word == "wait" or word == "hold" or word == "pass") {
         0
-    } else if count == 1 and (word == "l" or word == "left") {
+    } else if count == 1 and (word == "l" or word == "a" or word == "left") {
         1
-    } else if count == 1 and (word == "r" or word == "right") {
+    } else if count == 1 and (word == "r" or word == "d" or word == "right") {
         2
     } else if count == 1 and (word == "b" or word == "both") {
         3
-    } else if count == 1 and (word == "n" or word == "nudge") {
+    } else if count == 2 and word == "flip" and second == "left" {
+        1
+    } else if count == 2 and word == "flip" and second == "right" {
+        2
+    } else if count == 2 and word == "flip" and second == "both" {
+        3
+    } else if count == 1 and (word == "n" or word == "nudge" or word == "shake") {
         13
-    } else if count == 1 and (word == "launch" or word == "plunge") {
+    } else if count == 1 and (word == "launch" or word == "plunge" or word == "shoot" or word == "fire") {
         12
-    } else if count == 2 and (word == "launch" or word == "plunge") {
+    } else if count == 2 and (word == "launch" or word == "plunge" or word == "shoot" or word == "fire") {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(n) => if n >= 1 and n <= 9 { n + 3 } else { 99 }
             Err(_) => 99
@@ -410,55 +510,110 @@ update = |model, _player, raw| {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
         command = RocText.lowercase(List.get(args, 0) ?? "")
         action = action_of(args)
-        if action != 99 and allowed(model, action) {
-            act(model, action)
-        } else if List.len(args) == 1 and command == "restart" and model.tick > 0 {
-            init(model.seed)
+        if action != 99 {
+            if allowed(model, action) { act(model, action) } else { with_notice(model, blocked_notice(model, action)) }
+        } else if List.len(args) == 1 and (command == "restart" or command == "reset" or command == "rematch" or command == "again" or command == "retry") {
+            fresh(model)
+        } else if List.len(args) == 1 and (command == "next" or command == "continue") {
+            if model.phase == "over" or model.phase == "won" {
+                next_table(model)
+            } else {
+                with_notice(model, "Finish this table first (goal ${model.target.to_str()}) - next unlocks after a win or a loss; restart replays it.")
+            }
+        } else if List.len(args) == 1 and (command == "help" or command == "status" or command == "goal" or command == "score") {
+            with_notice(model, status_line(model))
         } else if List.len(args) == 2 and command == "new" {
             match U64.from_str(List.get(args, 1) ?? "") {
-                Ok(seed) => if seed < 1000000 { init(seed) } else { model }
-                Err(_) => model
+                Ok(seed) => if seed < 1000000 { init(seed) } else { with_notice(model, "new <seed> needs a seed under 1000000.") }
+                Err(_) => with_notice(model, "new <seed> needs a number, e.g. new 5.")
             }
+        } else if command == "new" {
+            with_notice(model, "Usage: new <seed> starts table 1 with that seed.")
+        } else if command == "launch" or command == "plunge" or command == "shoot" or command == "fire" {
+            with_notice(model, "Launch power is 1-9, e.g. launch 9 (or plain launch for full power).")
+        } else if text == "" {
+            with_notice(model, "Commands: launch <1-9>, l/r/b flippers, n nudge, . wait, help, restart, rematch, next, new <seed>.")
         } else {
-            model
+            with_notice(model, "Unknown command '${text}'. Try launch, l, r, b, n, ., help, restart, rematch, next, new <seed>.")
         }
     }
 }
 
-## A host tick holds nothing. While a ball waits, a primary click launches it
-## at full power; in play, a primary click on the left half of the table
-## holds the left flipper and on the right half the right one, and a
-## secondary click holds both.
+## A host tick holds nothing, and only runs while a ball is in play. While a
+## ball waits, a primary click on the table launches it at full power; in
+## play, a primary click on the left half of the table holds the left
+## flipper and on the right half the right one, and a secondary click holds
+## both. The declared button row is the last view line (button_y); each
+## [Label] is clickable exactly where it is drawn, in every phase:
+##   serve/play: [Launch] [Left] [Both] [Right] [Nudge]
+##     x 0-7      9-14    16-21   23-29    31-37
+##   won/over:   [Rematch] [Next] [Restart]
+##     x 0-8      10-15   17-25
+## A button that cannot act now says why instead of doing something else.
+button_y : U64
+button_y = 35
+
+button_click : Model, U64 -> Model
+button_click = |model, x| {
+    if model.phase == "won" or model.phase == "over" {
+        if x <= 8 {
+            fresh(model)
+        } else if x >= 10 and x <= 15 {
+            next_table(model)
+        } else if x >= 17 and x <= 25 {
+            fresh(model)
+        } else {
+            with_notice(model, "Tap [Rematch], [Next] or [Restart].")
+        }
+    } else {
+        action =
+            if x <= 7 {
+                12
+            } else if x >= 9 and x <= 14 {
+                1
+            } else if x >= 16 and x <= 21 {
+                3
+            } else if x >= 23 and x <= 29 {
+                2
+            } else if x >= 31 and x <= 37 {
+                13
+            } else {
+                99
+            }
+        if action == 99 {
+            with_notice(model, "Tap [Launch], [Left], [Both], [Right] or [Nudge].")
+        } else if allowed(model, action) {
+            act(model, action)
+        } else {
+            with_notice(model, blocked_notice(model, action))
+        }
+    }
+}
+
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if model.phase == "over" {
-            model
-        } else if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
-            act(model, 0)
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+            if model.phase == "play" { act(model, 0) } else { model }
         } else {
             tap = Pointer.read(doc)
-            button = tap.button
-            valid = tap.release
-            x = tap.x
-            y = tap.y
-            if !valid or x >= cols {
+            if !(tap.release) {
                 model
-            } else if y >= rows {
-                # The button row under the table:
-                # [Launch] [Left] [Both] [Right] [Nudge]
-                if model.phase == "serve" { act(model, 12) }
-                else if x < 4 { act(model, 1) }
-                else if x < 8 { act(model, 3) }
-                else if x < 12 { act(model, 2) }
-                else { act(model, 13) }
+            } else if tap.y >= button_y {
+                if tap.button == "primary" { button_click(model, tap.x) } else { with_notice(model, "Buttons take a primary click.") }
+            } else if tap.y > rows {
+                with_notice(model, "Tap the table, or a [button] on the last line.")
+            } else if tap.x >= cols {
+                with_notice(model, "That is off the table - tap a [button] on the last line.")
+            } else if model.phase == "won" or model.phase == "over" {
+                with_notice(model, blocked_notice(model, 0))
             } else if model.phase == "serve" {
-                if button == "primary" { act(model, 12) } else { model }
-            } else if button == "secondary" {
+                if tap.button == "primary" { act(model, 12) } else { with_notice(model, "A primary click (or [Launch]) launches the ball.") }
+            } else if tap.button == "secondary" {
                 act(model, 3)
-            } else if button != "primary" {
-                model
-            } else if x < cols / 2 {
+            } else if tap.button != "primary" {
+                with_notice(model, "Primary click holds a flipper; secondary holds both.")
+            } else if tap.x < cols / 2 {
                 act(model, 1)
             } else {
                 act(model, 2)
@@ -512,18 +667,58 @@ table_rows = |m| {
     List.map(RocList.range(0, rows), |r| Str.join_with(List.sublist(drawn, { start: r * cols, len: cols }), ""))
 }
 
+## One line of goal/danger/feedback, always shown above the help. Danger
+## (tilt, a ball about to drain, the last ball) outranks the last notice.
+status_line : Model -> Str
+status_line = |m| {
+    low = List.any(m.balls, |b| b.y > 44000 and b.vy > 0 and b.x < 28800)
+    lit = List.len(List.keep_if(m.lanes, |on| on))
+    next_mult = if m.mult >= 5 { 5 } else { m.mult + 1 }
+    msg =
+        if m.phase == "won" {
+            "WIN - next, rematch, restart or new <seed>"
+        } else if m.phase == "over" {
+            "GAME OVER - rematch, next, restart or new <seed>"
+        } else if m.phase == "play" and m.nudges >= 3 {
+            "DANGER: TILT - flippers dead until this ball drains"
+        } else if m.phase == "play" and m.nudges == 2 {
+            "DANGER: one more nudge tilts the table"
+        } else if m.phase == "play" and low {
+            "DANGER: ball low - flip now"
+        } else if m.phase == "play" and m.balls_left == 1 {
+            "DANGER: last ball"
+        } else if List.len(m.balls) > 1 {
+            "MULTIBALL - keep both alive"
+        } else if m.locks == 1 {
+            "One lock from multiball"
+        } else if lit == 2 {
+            "One lane from the bonus and x${next_mult.to_str()}"
+        } else if !(m.extra) and m.score + 300 >= extra_for(m.target) {
+            "Extra ball at ${extra_for(m.target).to_str()} - close"
+        } else if m.notice != "" {
+            m.notice
+        } else if m.phase == "serve" {
+            "Launch when ready"
+        } else {
+            "Keep it alive"
+        }
+    "GOAL ${m.score.to_str()}/${m.target.to_str()} (table ${m.table.to_str()}) - ${msg}"
+}
+
 view : Model -> Str
 view = |m| {
     head = "PINBALL seed=${m.seed.to_str()} - ${m.phase}, score ${m.score.to_str()}, balls left ${m.balls_left.to_str()}, x${m.mult.to_str()}, locked ${m.locks.to_str()}, tick ${m.tick.to_str()}"
     help =
         if m.phase == "serve" {
-            "launch <1-9> (or launch for full power), restart, new <seed> - extra ball at 5000\n[Launch] [Left] [Both] [Right] [Nudge]"
+            "launch <1-9> (shoot/fire, or launch for full power), l/r/b flippers, restart, new <seed> - extra ball at ${extra_for(m.target).to_str()}\n[Launch] [Left] [Both] [Right] [Nudge]"
         } else if m.phase == "play" {
-            "l left flipper, r right, b both, n nudge (3 tilts!), . wait, restart, new <seed>\n[Launch] [Left] [Both] [Right] [Nudge]"
+            "l/a left, r/d right, b both, flip left/right, n/shake nudge (3 tilts!), ./wait, help, restart, new <seed>\n[Launch] [Left] [Both] [Right] [Nudge]"
+        } else if m.phase == "won" {
+            "WIN! next = table ${(m.table + 1).to_str()} (goal ${(m.target + 1000).to_str()}), rematch/restart = this table, new <seed>\n[Rematch] [Next] [Restart]"
         } else {
-            "restart, new <seed>"
+            "rematch/restart = retry table ${m.table.to_str()}, next = table ${(m.table + 1).to_str()} (goal ${(m.target + 1000).to_str()}), new <seed>\n[Rematch] [Next] [Restart]"
         }
-    Str.join_with(List.concat(List.prepend(table_rows(m), head), [help]), "\n")
+    Str.join_with(List.concat(List.prepend(table_rows(m), head), [status_line(m), help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -541,7 +736,7 @@ unum : U64 -> RocJson
 unum = |n| RocJson.Number(n.to_str())
 
 outcome : Model -> Str
-outcome = |m| if m.phase == "over" { "finished" } else { "in_progress" }
+outcome = |m| if m.phase == "won" { "won" } else if m.phase == "over" { "finished" } else { "in_progress" }
 
 records : Model -> Str
 records = |m| RocJson.encode_or(
@@ -551,6 +746,9 @@ records = |m| RocJson.encode_or(
         { key: "tick", value: unum(m.tick) },
         { key: "phase", value: RocJson.String(m.phase) },
         { key: "score", value: unum(m.score) },
+        { key: "table", value: unum(m.table) },
+        { key: "target", value: unum(m.target) },
+        { key: "notice", value: RocJson.String(m.notice) },
         { key: "balls_left", value: unum(m.balls_left) },
         { key: "mult", value: unum(m.mult) },
         { key: "locks", value: unum(m.locks) },
@@ -566,7 +764,7 @@ records = |m| RocJson.encode_or(
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "score", value: unum(m.score) },
                 { key: "outcome", value: RocJson.String(outcome(m)) },
-                { key: "summary", value: RocJson.String("score ${m.score.to_str()}, ${m.balls_left.to_str()} balls left (${m.phase})") },
+                { key: "summary", value: RocJson.String("score ${m.score.to_str()}/${m.target.to_str()} on table ${m.table.to_str()}, ${m.balls_left.to_str()} balls left (${m.phase})") },
             ]),
         },
     ]),
@@ -580,12 +778,16 @@ action_char = |a| List.get(["0", "1", "2", "3", "a", "b", "c", "d", "e", "f", "g
 char_action : U8 -> U64
 char_action = |b| if b >= 48 and b <= 51 { b.to_u64() - 48 } else if b >= 97 and b <= 105 { b.to_u64() - 97 + 4 } else if b == 110 { 13 } else { 99 }
 
-## A snapshot is the seed and the actions; restore replays them.
+## A snapshot is the seed, the table and the actions; restore replays them.
+## Legacy snapshots have no table key and restore as table 1, exactly as
+## before. (A notice set by invalid input is feedback, not game state, and
+## is not in the log; every other notice is re-derived by replay.)
 snapshot : Model -> Str
 snapshot = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
+        { key: "table", value: unum(m.table) },
         { key: "actions", value: RocJson.String(Str.join_with(List.map(m.log, action_char), "")) },
         { key: "tick", value: unum(m.tick) },
         { key: "score", value: unum(m.score) },
@@ -596,8 +798,9 @@ snapshot = |m| RocJson.encode_or(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed")
-        replayed = if ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
+        table = RocJson.get_number_u64_or(doc, "table", 1)
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and table >= 1 and table <= 999
+        replayed = if ok { replay_table(RocJson.get_number_u64_or(doc, "seed", 0), table, RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
         match replayed {
             Ok(m) => if m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) { m } else { init(0) }
             Err(_) => init(0)
@@ -609,11 +812,17 @@ restore = |text| match RocJson.decode(text) {
 ## Plays a string of action characters from a fresh game; Err if one is not
 ## an action or cannot be taken at that point.
 replay : U64, Str -> Try(Model, [Bad])
-replay = |seed, chars| List.fold(Str.to_utf8(chars), Ok(init(seed)), |acc, b| {
+replay = |seed, chars| replay_table(seed, 1, chars)
+
+replay_table : U64, U64, Str -> Try(Model, [Bad])
+replay_table = |seed, table, chars| List.fold(Str.to_utf8(chars), Ok(init_table(seed, table)), |acc, b| {
     match acc {
         Ok(m) => {
             a = char_action(b)
-            if a != 99 and allowed(m, a) { Ok(act(m, a)) } else { Err(Bad) }
+            # A legacy log may run on past the goal it crossed; replay it
+            # with live physics (act substeps while won) rather than
+            # rejecting a snapshot that was valid when written.
+            if a != 99 and (allowed(m, a) or m.phase == "won") { Ok(act(m, a)) } else { Err(Bad) }
         }
         Err(e) => Err(e)
     }
@@ -766,9 +975,18 @@ expect {
 }
 expect {
     over = run(5, "i0000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000100000000000000000000000000000001110i00000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000001111122220000i00000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000001122000")
-    update(over, 0, "l") == over and update(over, 0, "launch") == over and Str.contains(wants(over), "[]") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and Str.contains(wants(init(0)), "[]")
+    # Intentionally changed: input after game over now answers with a notice
+    # (tick/score/log untouched) instead of silently returning the model.
+    blocked = update(over, 0, "l")
+    blocked.tick == over.tick and blocked.log == over.log and Str.contains(blocked.notice, "rematch") and Str.contains(update(over, 0, "launch").notice, "next") and Str.contains(wants(over), "[]") and Str.contains(wants(play(init(0), ["launch"])), "time.tick") and Str.contains(wants(init(0)), "[]")
 }
-expect play(init(0), ["new 5"]) == init(5) and play(play(init(5), ["l"]), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000", "restart", "launch 0", "launch 10", "l l"]) == init(0)
+expect play(init(0), ["new 5"]) == init(5) and play(play(init(5), ["l"]), ["restart"]) == init(5)
+# Intentionally changed: invalid input is no longer silent - it sets a
+# notice and consumes no tick, ball or log entry.
+expect {
+    m = play(init(0), ["dance", "new x", "new 2000000", "restart", "launch 0", "launch 10", "l l"])
+    m.tick == 0 and m.log == [] and m.phase == "serve" and m.score == 0 and Str.contains(m.notice, "Unknown command")
+}
 
 # Nudge, tilt, extra ball and buttons (lane QS).
 expect {
@@ -782,3 +1000,93 @@ expect {
     after.extra and after.balls_left == 4
 }
 expect Str.contains(view(init(0)), "[Launch] [Left] [Both] [Right] [Nudge]")
+
+# Arcade-quarter second pass: goal/win, lose, buttons, aliases, danger,
+# rematch/next escalation, legacy snapshots.
+
+## Win to completion: a bumper at 2400 crosses the 2500 goal. The win is
+## terminal for live input, rematch replays table 1, next escalates to
+## table 2 (goal 3500) and snapshots/restarts keep that table.
+expect {
+    m = { ..init(0), phase: "play", score: 2400, balls: [{ id: 0, x: 11200, y: 12400, vx: 0, vy: 200 }] }
+    won = act(m, 0)
+    blocked = update(won, 0, "l")
+    next = update(won, 0, "next")
+    launched_next = play(next, ["launch", "."])
+    won.phase == "won" and won.score >= 2500 and Str.contains(won.notice, "WIN") and
+    Str.contains(view(won), "[Rematch] [Next] [Restart]") and
+    Str.contains(records(won), "\"outcome\":\"won\"") and
+    blocked.tick == won.tick and Str.contains(blocked.notice, "Already won") and
+    update(won, 0, "rematch") == init(0) and
+    next.table == 2 and next.target == 3500 and next.phase == "serve" and next.score == 0 and
+    restore(snapshot(next)) == next and
+    restore(snapshot(launched_next)) == launched_next and
+    play(launched_next, ["restart"]).table == 2 and
+    play(launched_next, ["rematch"]).target == 3500
+}
+
+## Lose to completion: the last ball drains, and rematch/next (by word and
+## by the drawn buttons) both leave the dead end.
+expect {
+    m = { ..init(0), phase: "play", balls_left: 1, balls: [{ id: 0, x: 16000, y: 51100, vx: 0, vy: 300 }] }
+    over = act(m, 0)
+    Str.contains(view(m), "DANGER") and
+    over.phase == "over" and over.balls_left == 0 and Str.contains(over.notice, "Game over") and
+    Str.contains(view(over), "[Rematch] [Next] [Restart]") and
+    update(over, 0, "rematch") == init(0) and
+    update(over, 0, "next").table == 2 and
+    update(over, 0, Pointer.click("primary", 12, 35)).target == 3500 and
+    update(over, 0, Pointer.click("primary", 2, 35)) == init(0) and
+    update(over, 0, Pointer.click("primary", 20, 35)) == init(0)
+}
+
+## Every drawn button does what its label says, where it is drawn (last
+## view line, y=35); a button that cannot act says why and spends no tick.
+expect {
+    left = update(init(0), 0, Pointer.click("primary", 11, 35))
+    launched = update(init(0), 0, Pointer.click("primary", 3, 35))
+    right = update(launched, 0, Pointer.click("primary", 26, 35))
+    nudged = update(right, 0, Pointer.click("primary", 34, 35))
+    relaunch = update(nudged, 0, Pointer.click("primary", 3, 35))
+    gap = update(init(0), 0, Pointer.click("primary", 8, 35))
+    early_nudge = update(init(0), 0, Pointer.click("primary", 34, 35))
+    left.log == [1] and left.phase == "serve" and left.left == 4 and
+    launched.log == [12] and launched.phase == "play" and
+    right.log == [12, 2] and nudged.log == [12, 2, 13] and nudged.nudges == 1 and
+    relaunch.tick == nudged.tick and Str.contains(relaunch.notice, "already in play") and
+    gap.tick == 0 and Str.contains(gap.notice, "Tap [Launch]") and
+    early_nudge.tick == 0 and Str.contains(early_nudge.notice, "launch first") and
+    restore(snapshot(nudged)) == nudged
+}
+
+## Text aliases are real actions; help/invalid/next-too-early answer
+## without spending a tick.
+expect {
+    m = play(init(0), ["a", "fire 9", "d", "shake", "hold", "flip left"])
+    helped = update(m, 0, "help")
+    bad_power = update(init(0), 0, "launch 99")
+    early_next = update(m, 0, "next")
+    m.log == [1, 12, 2, 13, 0, 1] and
+    helped.tick == m.tick and Str.contains(helped.notice, "GOAL") and
+    bad_power.tick == 0 and Str.contains(bad_power.notice, "Launch power is 1-9") and
+    early_next.tick == m.tick and Str.contains(early_next.notice, "Finish this table first") and
+    Str.contains(view(init(0)), "GOAL 0/2500")
+}
+
+## Danger feedback: two nudges warn, the third tilts and kills the
+## flippers; the extra ball lands at 1500, before the goal.
+expect {
+    warned = play(init(0), ["launch", "n", "n"])
+    raised = update(warned, 0, "b")
+    tilted = update(raised, 0, "n")
+    dead = update(tilted, 0, "l")
+    rich = { ..init(0), phase: "play", score: 1400, balls: [{ id: 0, x: 11200, y: 12400, vx: 0, vy: 200 }] }
+    extra = act(rich, 0)
+    warned.nudges == 2 and List.len(warned.balls) == 1 and Str.contains(view(warned), "DANGER: one more nudge") and
+    raised.left == 4 and Str.contains(tilted.notice, "TILT") and dead.left == 0 and
+    extra.extra and extra.balls_left == 4 and extra.phase == "play" and
+    Str.contains(extra.notice, "Extra ball")
+}
+
+## A legacy snapshot (no table key) restores as table 1, unchanged.
+expect restore("{\"version\":1,\"seed\":0,\"actions\":\"i00\",\"tick\":3,\"score\":0}") == run(0, "i00")

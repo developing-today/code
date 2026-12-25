@@ -7,7 +7,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
-  BareHashBlobAdapter,
   BlobHolderLedger,
   DRY_SWEEPS_BEFORE_LIVE,
   HOLDER_SHARD_HEX,
@@ -157,29 +156,33 @@ test("promotion gate enforces backfill epoch, required dry sweeps, and resets to
 
 test("admitBatch and releaseBatch scale across 120 deduplicated blobs and live sweep reclaims only unreferenced hashes", async () => {
   const { ledger, bucket } = makeLedger("af", 0);
-  const adapter = new BareHashBlobAdapter(bucket);
 
   assert.deepEqual(ledger.admitBatch([], { now: T0 }), []);
-  assert.deepEqual(ledger.releaseBatch([], { now: T0 }), []);
+  assert.deepEqual(ledger.releaseBatch([], { now: T0 }), { released: 0, results: [] });
 
   const hashes = Array.from({ length: 120 }, (_, i) => makeHash("af", i + 1));
   for (const h of hashes) {
     await bucket.put(h, new Uint8Array([1, 2, 3, 4]));
   }
-  assert.equal(await adapter.head("us/tenant-private/x/" + hashes[0]), null);
-  assert.equal((await adapter.head(hashes[0]))?.size, 4);
+  // Shared plaintext blobs live under their bare hash, the key the
+  // ledger's sweep deletes through BareHashBlobAdapter.
+  assert.equal(bucket.objects.has(`us/tenant-private/x/${hashes[0]}`), false);
+  assert.equal(bucket.objects.get(hashes[0])?.byteLength, 4);
 
   const b1 = makeBinding(1);
   const b2 = makeBinding(2);
 
   // All 120 hashes held by b1; even-indexed hashes also held by b2.
   const entries = [
-    ...hashes.map((hash) => ({ hash, bindingId: b1 })),
-    ...hashes.filter((_, idx) => idx % 2 === 0).map((hash) => ({ hash, bindingId: b2 })),
+    ...hashes.map((contentId) => ({ contentId, binding: b1 })),
+    ...hashes.filter((_, idx) => idx % 2 === 0).map((contentId) => ({ contentId, binding: b2 })),
   ];
   const admitted = ledger.admitBatch(entries, { now: T0 });
   assert.equal(admitted.length, 180);
-  assert.equal(admitted.every((r) => r.action === "proceed" && r.created), true);
+  assert.equal(
+    admitted.every((r) => r.action === "proceed" && r.created),
+    true,
+  );
 
   // Promote ledger to live mode.
   ledger.recordBackfill("epoch-scale-1");
@@ -190,11 +193,12 @@ test("admitBatch and releaseBatch scale across 120 deduplicated blobs and live s
 
   // Release b1 across all 120 hashes: odd hashes now have 0 holders, even hashes retain b2 (1 holder).
   const released = ledger.releaseBatch(
-    hashes.map((hash) => ({ hash, bindingId: b1 })),
+    hashes.map((contentId) => ({ contentId, binding: b1 })),
     { now: at(DAY_MS) },
   );
-  assert.equal(released.length, 120);
-  assert.equal(released.every(Boolean), true);
+  assert.equal(released.released, 120);
+  assert.equal(released.results.length, 120);
+  assert.equal(released.results.every(Boolean), true);
 
   for (let i = 0; i < hashes.length; i++) {
     assert.equal(ledger.holderCount(hashes[i]), i % 2 === 0 ? 1 : 0);

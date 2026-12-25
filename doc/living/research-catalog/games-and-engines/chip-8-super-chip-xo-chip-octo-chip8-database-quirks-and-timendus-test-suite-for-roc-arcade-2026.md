@@ -17,10 +17,10 @@ Over nearly five decades, CHIP-8 split into three primary tiers — **original C
 
 ## 2. Architecture & Tier Evolution (`CHIP-8` → `SCHIP` → `XO-CHIP`)
 
-| Tier | Memory | Display | Audio | Call Stack | Key Extensions / Constraints |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **COSMAC VIP CHIP-8 (1977)** | 4 KB (first 512 B reserved) | `64x32`, 1-bit (2 colors) | 60 Hz single buzzer | 12 levels | 16 × 8-bit `v0`–`vF` registers, 16-key hex pad, XOR sprite blit (`Dxyn`) |
-| **Super-CHIP (HP48, 1990s)** | 4 KB | `128x64` hires + `64x32` lores | 60 Hz buzzer | 16 levels | `16x16` sprites (`Dxy0`), scroll down/left/right, 8 persistent RPL flag registers; introduced shift/memory/jump quirks |
+| Tier                            | Memory                             | Display                              | Audio                                                 | Call Stack                             | Key Extensions / Constraints                                                                                                                   |
+| :------------------------------ | :--------------------------------- | :----------------------------------- | :---------------------------------------------------- | :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| **COSMAC VIP CHIP-8 (1977)**    | 4 KB (first 512 B reserved)        | `64x32`, 1-bit (2 colors)            | 60 Hz single buzzer                                   | 12 levels                              | 16 × 8-bit `v0`–`vF` registers, 16-key hex pad, XOR sprite blit (`Dxyn`)                                                                       |
+| **Super-CHIP (HP48, 1990s)**    | 4 KB                               | `128x64` hires + `64x32` lores       | 60 Hz buzzer                                          | 16 levels                              | `16x16` sprites (`Dxy0`), scroll down/left/right, 8 persistent RPL flag registers; introduced shift/memory/jump quirks                         |
 | **XO-CHIP (`Octo`, 2014–2026)** | **64 KB** (full 16-bit `pc` & `i`) | `128x64`, **2 bitplanes (4 colors)** | **16-byte (128-bit) pattern buffer** + pitch register | 16 levels (halt on overflow/underflow) | Double-wide `0xF000 NNNN`, range load/save (`5XY2`/`5XY3`), `plane n` (`FN01`), `audio` (`F002`), `pitch := vx` (`FX3A`), `scroll-up` (`00DN`) |
 
 ### 2.1 XO-CHIP Instruction Design & Discipline
@@ -54,7 +54,7 @@ Per [`XO-ChipSpecification.md`](https://github.com/JohnEarnest/Octo/blob/gh-page
 5. **`Shifting`**: `8xy6`/`8xyE` shift `vY` into `vX` (VIP/XO-CHIP) vs. shifting `vX` in place (SCHIP).
 6. **`Jumping`**: `Bnnn` jumps to `nnn + v0` (VIP/XO-CHIP) vs. `nnn + vX` where `X` is the high nibble of `nnn` (SCHIP).
 
-Beyond quirks, the **Flags test** checks that arithmetic opcodes write the result register *before* writing `vF` (so `vF` holds the carry/borrow flag when `X == F`), and the **Keypad test** validates that `Fx0A` blocks until **key release** rather than key press. Passing `0x1FF = 1/2/3` lets headless CI harnesses bypass the interactive menu and assert framebuffer hashes automatically ([Dhiva-Labs/chip8](https://github.com/Dhiva-Labs/chip8)).
+Beyond quirks, the **Flags test** checks that arithmetic opcodes write the result register _before_ writing `vF` (so `vF` holds the carry/borrow flag when `X == F`), and the **Keypad test** validates that `Fx0A` blocks until **key release** rather than key press. Passing `0x1FF = 1/2/3` lets headless CI harnesses bypass the interactive menu and assert framebuffer hashes automatically ([Dhiva-Labs/chip8](https://github.com/Dhiva-Labs/chip8)).
 
 ### 3.2 Hash-Addressed Catalog Auto-Configuration (`chip-8-database`)
 
