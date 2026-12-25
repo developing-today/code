@@ -293,8 +293,8 @@ undo = |model|
 hint : Model -> Model
 hint = |model| {
     n = model.size
-    targets = List.keep_if(duplicates(model), |i| List.get(model.answer, i) == Ok(Bool.True) and List.get(model.marks, i) != Ok(shaded))
-    pool = if List.is_empty(targets) { touching(model) } else { targets }
+    wanted = List.keep_if(duplicates(model), |i| List.get(model.answer, i) == Ok(Bool.True) and List.get(model.marks, i) != Ok(shaded))
+    pool = if List.is_empty(wanted) { touching(model) } else { wanted }
     fresh = List.keep_if(pool, |i| i != model.selected)
     pick = List.first(if List.is_empty(fresh) { pool } else { fresh })
     match pick {
