@@ -161,6 +161,7 @@ pub mod tags;
 pub mod talk_page;
 pub mod thread_resolution;
 pub mod thread_text;
+pub mod tiered_blobs;
 pub mod turso;
 pub mod use_count_bounds;
 pub mod vector_envelope;
