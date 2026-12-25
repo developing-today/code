@@ -172,6 +172,14 @@ class NativeBridge {
      */
     external fun nativeSetNotify(sessionId: Long, allowed: Boolean): Boolean
 
+    /**
+     * Put a small file the user picked into the joined world's blob store
+     * (#32029): at most 4096 bytes, hashed and sent as one blob_put. The
+     * receipt lands in the snapshot's `blob`; false when refused (the notice
+     * says why).
+     */
+    external fun nativePutBlob(sessionId: Long, bytes: ByteArray): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,
