@@ -357,7 +357,9 @@ function controls() {
       const p=race.lane.state, key=button.dataset.key;
       steer({x:p.x+(key==="d")-(key==="a"),y:p.y+(key==="s")-(key==="w")});
     } else order(button.dataset.key); } };
-    button.onpointerup=button.onpointercancel=button.onlostpointercapture=()=>{ if(held===button.dataset.key) halt(); };
+    button.onpointerup=button.onpointercancel=button.onlostpointercapture=e=>{
+      if(held===button.dataset.key && heldPointer!==null && e.pointerId===heldPointer) halt();
+    };
   }
   sea.onclick=e=>steer(worldAt(sea,camera,e.clientX,e.clientY));
   chart.onclick=e=>steer(chartTarget(chart.getBoundingClientRect(),e.clientX,e.clientY,r.x,r.y));

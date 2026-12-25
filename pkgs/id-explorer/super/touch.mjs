@@ -109,7 +109,9 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
       if(e.button!==0||!canPress()||owners.has(el))return
       e.preventDefault()
       let captured=false
-      try{el.setPointerCapture?.(e.pointerId);captured=true}catch{}
+      if(typeof el.setPointerCapture==='function'){
+        try{el.setPointerCapture(e.pointerId);captured=true}catch{}
+      }
       owners.set(el,e.pointerId)
       if(!captured&&doc.defaultView?.addEventListener){
         const end=ev=>{if(owners.get(el)===ev.pointerId)finish(ev)}
@@ -264,7 +266,9 @@ export function layoutControls(api,prefs){
         activeEnd?.()
         selected=id;render()
         let captured=false
-        try{dot.setPointerCapture?.(e.pointerId);captured=true}catch{}
+        if(typeof dot.setPointerCapture==='function'){
+          try{dot.setPointerCapture(e.pointerId);captured=true}catch{}
+        }
         const box=dot.getBoundingClientRect()
         const ox=e.clientX-box.left,oy=e.clientY-box.top
         let dragging=true

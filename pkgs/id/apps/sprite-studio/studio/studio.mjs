@@ -28,7 +28,21 @@ if(online)for(const id of ['galleryBtn','share','home'])$(id).hidden=false;
 const clone = obj=>structuredClone(obj);
 const defaultInk = '#ffc94c';
 let brush='Pen', ink=defaultInk, playing=false, epoch=0, frame=0;
-let base, sprite, sources, before=[], after=[], dirty=false, packs=[], pack, drag;
+let base, sprite, sources, before=[], after=[], dirty=false, packs=[], pack, drag, dragFallback=null;
+function clearDragFallback(){
+  if(!dragFallback)return;
+  const stopFallback=dragFallback;
+  dragFallback=null;
+  stopFallback();
+}
+function abortDrag(){
+  if(!drag)return;
+  const id=drag.id;
+  drag=null;
+  clearDragFallback();
+  const c=$('draw');
+  try{if(c.hasPointerCapture?.(id))c.releasePointerCapture?.(id);}catch{}
+}
 
 function say(text,bad=false) {
   const node=$('sharing').open ? $('sharingMsg') : $('gallery').open ? $('galleryMsg') :
@@ -54,6 +68,7 @@ function resetLook() {
 }
 function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.name)??null, shared=false) {
   if(dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
+  abortDrag();
   base=newBase; sprite=clone(edited);
   parentId=parent;publishedId=shared?parent:null;
   const implicit=selection===0;
@@ -528,9 +543,24 @@ canvas.onpointerdown=e=>{
     });
     return;
   }
-  try{canvas.setPointerCapture?.(e.pointerId);}catch{}
+  let captured=false;
+  if(typeof canvas.setPointerCapture==='function'){
+    try{canvas.setPointerCapture(e.pointerId);captured=true;}catch{}
+  }
   checkpoint();
-  drag={x,y,id:e.pointerId};p[i]=brush==='Erase'?'':ink;view();
+  drag={x,y,id:e.pointerId};
+  if(!captured){
+    const host=typeof window!=='undefined'?window:globalThis;
+    if(typeof host?.addEventListener==='function'){
+      host.addEventListener('pointerup',endDrag);
+      host.addEventListener('pointercancel',endDrag);
+      dragFallback=()=>{
+        host.removeEventListener?.('pointerup',endDrag);
+        host.removeEventListener?.('pointercancel',endDrag);
+      };
+    }
+  }
+  p[i]=brush==='Erase'?'':ink;view();
 };
 canvas.onpointermove=e=>{
   if(drag&&drag.id!==e.pointerId)return;
@@ -549,6 +579,7 @@ function endDrag(e){
   if(e&&e.pointerId!==undefined&&drag.id!==e.pointerId)return;
   const id=drag.id;
   drag=null;
+  clearDragFallback();
   try{if(canvas.hasPointerCapture?.(id))canvas.releasePointerCapture?.(id);}catch{}
   refresh();say('Editing');
 }

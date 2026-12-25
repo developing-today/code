@@ -222,3 +222,47 @@ test('oracle: secondary fingers and non-primary buttons do not cancel an active 
   assert.deepEqual(drags,[[1,0,'run'],[0,0,null]])
 })
 
+test('regression: tapTarget ignores idle undefined pointerId events and non-finite coordinates without throwing or emitting NaN',()=>{
+  const canvas={setPointerCapture(){}}
+  const taps=[],drags=[]
+  tapTarget(canvas,()=>true,t=>taps.push(t),e=>({x:e.clientX,y:e.clientY}),(dx,dy,tier)=>drags.push([dx,dy,tier]))
+
+  // Idle events with missing/undefined pointerId must never throw.
+  assert.doesNotThrow(()=>canvas.onpointermove({clientX:10,clientY:10}))
+  assert.doesNotThrow(()=>canvas.onpointerup({clientX:10,clientY:10}))
+  assert.doesNotThrow(()=>canvas.onpointercancel({}))
+  assert.doesNotThrow(()=>canvas.onlostpointercapture({}))
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[])
+
+  // Non-finite pointerdown coordinates are rejected before starting tracking.
+  for(const bad of [
+    {pointerId:1,button:0,isPrimary:true,clientX:Number.NaN,clientY:100},
+    {pointerId:1,button:0,isPrimary:true,clientX:100,clientY:Number.NaN},
+    {pointerId:1,button:0,isPrimary:true,clientX:Number.POSITIVE_INFINITY,clientY:100},
+  ]){
+    canvas.onpointerdown(bad)
+    canvas.onpointermove({...bad,clientX:200,clientY:100})
+    canvas.onpointerup({...bad,clientX:200,clientY:100})
+  }
+  assert.deepEqual(taps,[])
+  assert.deepEqual(drags,[])
+
+  // Non-finite pointermove coordinates during an active drag must never emit NaN vectors.
+  const base={pointerId:7,button:0,isPrimary:true,clientX:100,clientY:100}
+  canvas.onpointerdown(base)
+  canvas.onpointermove({...base,clientX:Number.NaN,clientY:100})
+  canvas.onpointermove({...base,clientX:100,clientY:Number.POSITIVE_INFINITY})
+  assert.deepEqual(drags,[])
+  // Dragging continues normally on valid moves and stops cleanly on non-finite move / pointerup.
+  canvas.onpointermove({...base,clientX:140,clientY:100})
+  canvas.onpointermove({...base,clientX:Number.NaN,clientY:100})
+  canvas.onpointerup({...base,clientX:140,clientY:100})
+  assert.deepEqual(taps,[])
+  for(const [dx,dy] of drags){
+    assert.ok(Number.isFinite(dx)&&Number.isFinite(dy),`drag vector must stay finite, got [${dx}, ${dy}]`)
+  }
+  assert.deepEqual(drags,[[1,0,'walk'],[0,0,null],[0,0,null]])
+})
+
+

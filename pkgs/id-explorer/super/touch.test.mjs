@@ -315,3 +315,140 @@ test('oracle: layoutControls drag works and cleans up cleanly even when dot.setP
   assert.ok(saved&&Number.isFinite(saved.stick.x)&&Number.isFinite(saved.stick.y))
 })
 
+test('regression: touchControls handles missing (undefined) setPointerCapture via doc.defaultView fallback and cleans up on destroy()',()=>{
+  const joy={x:0,y:0},events=[],items={}
+  const winListeners=new Map()
+  const addWin=(key,fn)=>{
+    if(!winListeners.has(key))winListeners.set(key,new Set())
+    winListeners.get(key).add(fn)
+  }
+  const remWin=(key,fn)=>{winListeners.get(key)?.delete(fn)}
+  const dispatchWin=(key,ev)=>{for(const fn of [...(winListeners.get(key)||[])])fn(ev)}
+  for(const [id,x,y] of [['controls',0,0],['stick',0,0],['run',200,0],['jump',200,120],['act',320,80]]){
+    const classes=new Set()
+    items[id]={
+      dataset:{},classes,firstElementChild:{style:{}},lastElementChild:{},
+      setAttribute(k,v){this[k]=v},
+      classList:{add:k=>classes.add(k),remove:k=>classes.delete(k),toggle:(k,v)=>v?classes.add(k):classes.delete(k)},
+      getBoundingClientRect:()=>({left:x,top:y,right:x+100,bottom:y+100,width:100,height:100}),
+      // Intentionally omit setPointerCapture / hasPointerCapture / releasePointerCapture.
+      send(type,pointerId=1,dx=0,dy=0){
+        this['on'+type]({type,pointerId,clientX:x+50+dx,clientY:y+50+dy,button:0,preventDefault(){}})
+      },
+    }
+  }
+  const doc={
+    defaultView:{addEventListener:addWin,removeEventListener:remWin},
+    getElementById:id=>items[id],
+  }
+  const inputs=touchControls({doc,joy,settings:{runMode:'hold'},log:(_,entry)=>events.push(entry),
+    enabled:()=>true,jump:()=>{},act:()=>{}})
+
+  // Engage stick and run without setPointerCapture -> doc.defaultView fallbacks must install.
+  items.stick.send('pointerdown',11,40,0)
+  items.run.send('pointerdown',12)
+  assert.equal(joy.x,1)
+  assert.equal(inputs.running(),true)
+  assert.equal(winListeners.get('pointerup')?.size??0,2,'fallback pointerup must register when setPointerCapture is undefined')
+  assert.equal(winListeners.get('pointercancel')?.size??0,2,'fallback pointercancel must register when setPointerCapture is undefined')
+
+  // Off-element window pointerup releases stick and run independently.
+  dispatchWin('pointerup',{type:'pointerup',pointerId:11})
+  assert.deepEqual(joy,{x:0,y:0})
+  assert.equal(inputs.running(),true)
+  assert.equal(winListeners.get('pointerup')?.size??0,1)
+  dispatchWin('pointercancel',{type:'pointercancel',pointerId:12})
+  assert.equal(inputs.running(),false)
+  assert.equal(winListeners.get('pointerup')?.size??0,0)
+  assert.equal(winListeners.get('pointercancel')?.size??0,0)
+
+  // Starting controls again and calling destroy() cleans up all fallback and lifecycle listeners.
+  items.stick.send('pointerdown',13,-40,0)
+  items.run.send('pointerdown',14)
+  assert.equal(joy.x,-1)
+  assert.equal(inputs.running(),true)
+  inputs.destroy()
+  assert.deepEqual(joy,{x:0,y:0})
+  assert.equal(inputs.running(),false)
+  assert.equal(winListeners.get('pointerup')?.size??0,0)
+  assert.equal(winListeners.get('pointercancel')?.size??0,0)
+  assert.equal(winListeners.get('blur')?.size??0,0)
+  assert.equal(winListeners.get('pagehide')?.size??0,0)
+  assert.equal(winListeners.get('resize')?.size??0,0)
+})
+
+test('regression: layoutControls drags cleanly and removes window listeners on pointerup and modal.onclose when setPointerCapture is undefined',t=>{
+  const prevDoc=globalThis.document
+  const prevWin=globalThis.window
+  const prevInnerW=globalThis.innerWidth
+  const prevInnerH=globalThis.innerHeight
+  const winListeners=new Map()
+  const addWin=(type,fn)=>{
+    if(!winListeners.has(type))winListeners.set(type,new Set())
+    winListeners.get(type).add(fn)
+  }
+  const remWin=(type,fn)=>{winListeners.get(type)?.delete(fn)}
+  const dispatchWin=(type,ev)=>{for(const fn of [...(winListeners.get(type)||[])])fn(ev)}
+  const makeNode=(tag)=>({
+    tagName:tag.toUpperCase(),
+    style:{setProperty(k,v){this[k]=v}},
+    children:[],
+    attributes:new Map(),
+    setAttribute(k,v){this.attributes.set(k,String(v))},
+    removeAttribute(k){if(k==='style')this.style={setProperty(sk,sv){this[sk]=sv}};this.attributes.delete(k)},
+    append(...els){this.children.push(...els)},
+    remove(){},
+    showModal(){this.open=true},
+    close(){this.open=false;this.onclose?.()},
+    getBoundingClientRect(){
+      const l=parseFloat(this.style.left)||20
+      const top=parseFloat(this.style.top)||120
+      const w=parseFloat(this.style.width)||104
+      return {left:l,top,width:w,height:w,right:l+w,bottom:top+w}
+    },
+    // Intentionally omit setPointerCapture / hasPointerCapture / releasePointerCapture.
+  })
+  const byId=Object.fromEntries(['stick','jump','act','run'].map((id,i)=>{
+    const n=makeNode('div')
+    n.style.left=(20+i*120)+'px';n.style.top='120px';n.style.width='80px'
+    return [id,n]
+  }))
+  const body=makeNode('body')
+  globalThis.innerWidth=800
+  globalThis.innerHeight=600
+  globalThis.window={addEventListener:addWin,removeEventListener:remWin}
+  globalThis.document={body,getElementById:id=>byId[id],createElement:makeNode}
+  t.after(()=>{
+    if(prevDoc===undefined)delete globalThis.document;else globalThis.document=prevDoc
+    if(prevWin===undefined)delete globalThis.window;else globalThis.window=prevWin
+    if(prevInnerW===undefined)delete globalThis.innerWidth;else globalThis.innerWidth=prevInnerW
+    if(prevInnerH===undefined)delete globalThis.innerHeight;else globalThis.innerHeight=prevInnerH
+  })
+
+  const ctl=layoutControls({local:(_,d)=>d,save(){}},{leftHanded:false,runMode:'hold'})
+  ctl.edit()
+  const modal=body.children.at(-1)
+  const stickDot=modal.children.find(c=>c.textContent==='Joystick')
+  const beforeLeft=parseFloat(stickDot.style.left)
+
+  // Drag 1: moves dot via window pointermove and cleans up on window pointerup.
+  stickDot.onpointerdown({pointerId:21,clientX:beforeLeft+10,clientY:130})
+  assert.equal(winListeners.get('pointermove')?.size??0,1,'window pointermove fallback must install when setPointerCapture is undefined')
+  dispatchWin('pointermove',{pointerId:21,clientX:beforeLeft+180,clientY:240})
+  const afterLeft=parseFloat(stickDot.style.left)
+  assert.ok(afterLeft>beforeLeft+50,'dragging dot must move it when setPointerCapture is undefined')
+  dispatchWin('pointerup',{pointerId:21})
+  assert.equal(winListeners.get('pointermove')?.size??0,0)
+  assert.equal(winListeners.get('pointerup')?.size??0,0)
+  assert.equal(winListeners.get('pointercancel')?.size??0,0)
+
+  // Drag 2: closing modal mid-drag cleans up all window drag listeners via modal.onclose.
+  stickDot.onpointerdown({pointerId:22,clientX:afterLeft+10,clientY:240})
+  assert.equal(winListeners.get('pointermove')?.size??0,1)
+  modal.close()
+  assert.equal(winListeners.get('pointermove')?.size??0,0,'modal.onclose must remove window pointermove fallback')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'modal.onclose must remove window pointerup fallback')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'modal.onclose must remove window pointercancel fallback')
+})
+
+

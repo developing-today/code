@@ -146,8 +146,18 @@ globalThis.indexedDB = {
     return req;
   },
 };
+const winListeners = new Map();
 globalThis.window = globalThis;
-globalThis.addEventListener = () => {};
+globalThis.addEventListener = (type, fn) => {
+  if (!winListeners.has(type)) winListeners.set(type, new Set());
+  winListeners.get(type).add(fn);
+};
+globalThis.removeEventListener = (type, fn) => {
+  winListeners.get(type)?.delete(fn);
+};
+function dispatchWin(type, ev) {
+  for (const fn of [...(winListeners.get(type) || [])]) fn(ev);
+}
 const toolButtons = ['Pen', 'Erase', 'Fill', 'Pick'].map(name => {
   const btn = makeElement('button');
   btn.dataset.tool = name;
@@ -343,4 +353,68 @@ test('oracle: keyboard shortcuts ignore TEXTAREA/INPUT/SELECT/isContentEditable/
   assert.equal(redo._getClickCount(), 2);
   assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BODY' } }), true);
   assert.equal(play._getClickCount(), 1);
+});
+
+test('oracle: throwing or missing setPointerCapture installs window pointerup/pointercancel fallback so off-canvas release never freezes touch drawing', () => {
+  const draw = getEl('draw');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+
+  // (a) Throwing setPointerCapture + off-canvas window pointerup & pointercancel releases drag cleanly.
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+  draw.hasPointerCapture = () => false;
+
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 30, clientX: 10, clientY: 10, preventDefault() {} });
+  draw.onpointermove({ isPrimary: true, pointerId: 30, clientX: 40, clientY: 10 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'window pointerup fallback must register when setPointerCapture throws');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1, 'window pointercancel fallback must register when setPointerCapture throws');
+  // Unrelated pointer release on window must not terminate active drag.
+  dispatchWin('pointerup', { isPrimary: false, pointerId: 99 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'unrelated window pointerup must not end active drag');
+  // Off-canvas release for active pointerId 30 ends drag and removes both window listeners.
+  dispatchWin('pointerup', { isPrimary: true, pointerId: 30 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'window pointerup fallback must be removed after endDrag');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'window pointercancel fallback must be removed after endDrag');
+
+  // Subsequent touch stroke (new incrementing pointerId: 31) paints normally and ends on window pointercancel.
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 31, clientX: 100, clientY: 100, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'subsequent touch stroke (pointerId: 31) must paint after off-canvas window pointerup');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+  dispatchWin('pointercancel', { isPrimary: true, pointerId: 31 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'window pointerup fallback must be removed after pointercancel');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'window pointercancel fallback must be removed after pointercancel');
+
+  // (b) Missing (undefined) setPointerCapture + off-canvas window pointerup releases drag cleanly.
+  delete draw.setPointerCapture;
+  delete draw.hasPointerCapture;
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 40, clientX: 20, clientY: 20, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'window pointerup fallback must register when setPointerCapture is undefined');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1, 'window pointercancel fallback must register when setPointerCapture is undefined');
+  dispatchWin('pointerup', { isPrimary: true, pointerId: 40 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'window pointerup fallback must be removed after missing-capture release');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'window pointercancel fallback must be removed after missing-capture release');
+
+  // Subsequent touch stroke (pointerId: 41) paints normally.
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 41, clientX: 60, clientY: 60, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'subsequent stroke (pointerId: 41) must paint after missing-capture off-canvas release');
+
+  // (c) Switching sprites mid-drag aborts active drag and removes window fallback listeners.
+  const gridButtons = getEl('grid').children;
+  if (gridButtons.length > 0) {
+    gridButtons[0].click();
+    assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'select() mid-drag must clean up window pointerup fallback');
+    assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'select() mid-drag must clean up window pointercancel fallback');
+    draw._resetPutCount();
+    draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 42, clientX: 80, clientY: 80, preventDefault() {} });
+    assert.ok(draw._getPutCount() >= 1, 'drawing after mid-drag select() must work cleanly');
+    dispatchWin('pointerup', { isPrimary: true, pointerId: 42 });
+  } else {
+    dispatchWin('pointerup', { isPrimary: true, pointerId: 41 });
+  }
 });
