@@ -182,7 +182,12 @@ impl UnresolvedSet {
         let mut resolved = Vec::new();
         let held = std::mem::take(&mut self.held);
         for (digest, resource) in held {
-            match read_resource(&resource.namespace, resource.version, &resource.original, support) {
+            match read_resource(
+                &resource.namespace,
+                resource.version,
+                &resource.original,
+                support,
+            ) {
                 ReadOutcome::Resolved { version } => resolved.push((version, resource.original)),
                 ReadOutcome::Unresolved(again) => {
                     self.held.insert(digest, again);
@@ -262,9 +267,19 @@ mod tests {
     fn a_retry_resolves_what_the_wider_support_reads_and_keeps_the_rest() {
         let mut set = UnresolvedSet::new();
         for (version, bytes) in [(4, b"four".as_slice()), (5, b"five"), (9, b"nine")] {
-            set.keep(unresolved(read_resource("notes", version, bytes, &support(1..=3))));
+            set.keep(unresolved(read_resource(
+                "notes",
+                version,
+                bytes,
+                &support(1..=3),
+            )));
         }
-        set.keep(unresolved(read_resource("notes", 4, b"four", &support(1..=3))));
+        set.keep(unresolved(read_resource(
+            "notes",
+            4,
+            b"four",
+            &support(1..=3),
+        )));
         assert_eq!(set.len(), 3, "the same bytes are kept once");
 
         let mut resolved = set.retry(&support(1..=5));

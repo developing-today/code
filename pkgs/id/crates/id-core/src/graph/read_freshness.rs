@@ -142,9 +142,7 @@ pub fn check_read(
         }
     }
     if let FreshnessContract::RequireFreshProof { max_age_ms } = contract {
-        let age_ms = view
-            .confirmed_at_ms
-            .map(|at| now_ms.saturating_sub(at));
+        let age_ms = view.confirmed_at_ms.map(|at| now_ms.saturating_sub(at));
         if age_ms.is_none_or(|age| age > max_age_ms) {
             return FreshnessVerdict::Refuse(FreshnessRefusal::StaleProof { age_ms, max_age_ms });
         }
@@ -224,7 +222,10 @@ mod tests {
     #[test]
     fn a_fresh_proof_contract_refuses_a_stale_or_missing_confirmation() {
         let mut table = ContractTable::new();
-        table.declare("notes", FreshnessContract::RequireFreshProof { max_age_ms: 5_000 });
+        table.declare(
+            "notes",
+            FreshnessContract::RequireFreshProof { max_age_ms: 5_000 },
+        );
         assert!(matches!(
             table.check(&view(3, 40, Some(10_000)), None, 15_000),
             FreshnessVerdict::Serve(_)

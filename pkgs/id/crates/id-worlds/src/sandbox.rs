@@ -509,12 +509,16 @@ fn compiled_module(
     let mut kept = COMPILED_MODULES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !kept.iter().any(|(hash, ..)| *hash == key) {
-        if kept.len() >= COMPILED_MODULES_KEPT {
-            kept.remove(0);
-        }
-        kept.push((key, engine.clone(), module.clone()));
+    // Two first compiles of the same bytes can race past the lookup
+    // above. The one that inserts second takes the entry already kept,
+    // so every caller of one key shares one compiled module.
+    if let Some((_, kept_engine, kept_module)) = kept.iter().find(|(hash, ..)| *hash == key) {
+        return Ok((kept_engine.clone(), kept_module.clone()));
     }
+    if kept.len() >= COMPILED_MODULES_KEPT {
+        kept.remove(0);
+    }
+    kept.push((key, engine.clone(), module.clone()));
     Ok((engine, module))
 }
 
