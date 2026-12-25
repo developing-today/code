@@ -1349,10 +1349,12 @@ const buttons = {
   "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
   "slipstream-sleds":["a","s","d","j","k","l"],
+  "rhythm-lanes":["d","f","j","k"],
 
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "rhythm-lanes":["D","F","J","K"],
   "abyss-ledger":["Map","↑","Skill","←","Wait","→","Tonic","↓","To stairs","Bag","Talk","Run history","Quests","Shop","Commands"],
   "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
   "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
@@ -1478,6 +1480,18 @@ function controls(kind) {
     // click. Activate the Abyss pad on a release inside its button, and
     // swallow only the duplicate click for that physical touch.
     let touched=false;
+    // A click waits for the finger to lift, which is late for a beat.
+    const lane = id==="rhythm-lanes" ? buttons[id].indexOf(key) : -1;
+    if (lane>=0) {
+      b.dataset.lane = lane;
+      b.setAttribute("aria-label", "Lane "+(lane+1)+", key "+key.toUpperCase());
+      b.onpointerdown = e => {
+        if (e.button) return;
+        touched = true;
+        input(key);
+      };
+      b.onpointercancel = () => { touched = false; };
+    }
     if(id==="abyss-ledger"){
       b.onpointerdown=()=>{touched=false};
       b.onpointerup=e=>{
@@ -1489,6 +1503,7 @@ function controls(kind) {
       };
     }
     b.onclick = event => {
+      if (lane>=0 && touched) { touched=false; return; }
       if (id==="abyss-ledger") {
         if(touched&&event?.detail){touched=false;return}
         if (key==="commands") {
@@ -1533,6 +1548,7 @@ function controls(kind) {
     };
     return b;
   }));
+  $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
@@ -1798,6 +1814,20 @@ function fail(error) {
   clearTimers();
   document.body.dataset.state = "error";
   $("status").textContent = "Unable to run this app. " + error.message;
+  if (!edition && !isSuperCabinet() && !document.querySelector(".fail-actions")) {
+    const row = document.createElement("p");
+    row.className = "row fail-actions";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Try again";
+    retry.onclick = () => location.reload();
+    const browse = document.createElement("a");
+    browse.className = "button";
+    browse.href = isReturnToSuper() ? "/try/super/" : "/try/store/";
+    browse.textContent = isReturnToSuper() ? "Back to Super" : "Browse apps";
+    row.append(retry, browse);
+    $("status").after(row);
+  }
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
