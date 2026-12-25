@@ -200,6 +200,33 @@ Ratio := {}.{
             reduce(fraction.denominator - fraction.numerator, fraction.denominator)
         }
     }
+
+    ## True when the fraction has a nonzero denominator and is greater than or equal to one.
+    is_improper : Fraction -> Try(Bool, [ZeroDenominator])
+    is_improper = |fraction| {
+        if fraction.denominator == 0 { Err(ZeroDenominator) }
+        else { Ok(fraction.numerator >= fraction.denominator) }
+    }
+
+    ## Compute the floor permille `floor(1000 * numerator / denominator)` without intermediate overflow.
+    permille_floor : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    permille_floor = |fraction| scale_floor(fraction, 1000)
+
+    ## True when `left < right` without overflowing cross products.
+    is_less : Fraction, Fraction -> Try(Bool, [ZeroDenominator])
+    is_less = |left, right| match compare_fractions(left, right) {
+        Err(ZeroDenominator) => Err(ZeroDenominator)
+        Ok(Less) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
+
+    ## True when `left > right` without overflowing cross products.
+    is_greater : Fraction, Fraction -> Try(Bool, [ZeroDenominator])
+    is_greater = |left, right| match compare_fractions(left, right) {
+        Err(ZeroDenominator) => Err(ZeroDenominator)
+        Ok(Greater) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
 }
 
 gcd : U64, U64 -> U64
@@ -370,3 +397,15 @@ expect match Ratio.complement({ numerator: 1, denominator: 0 }) {
     Err(ZeroDenominator) => Bool.True
     _ => Bool.False
 }
+
+expect Ratio.is_improper({ numerator: 3, denominator: 3 }) == Ok(Bool.True)
+expect Ratio.is_improper({ numerator: 4, denominator: 3 }) == Ok(Bool.True)
+expect Ratio.is_improper({ numerator: 2, denominator: 3 }) == Ok(Bool.False)
+expect Ratio.is_improper({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.permille_floor({ numerator: 3, denominator: 4 }) == Ok(750)
+expect Ratio.permille_floor({ numerator: 18446744073709551615, denominator: 18446744073709551615 }) == Ok(1000)
+expect Ratio.permille_floor({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.is_less({ numerator: 1, denominator: 3 }, { numerator: 2, denominator: 5 }) == Ok(Bool.True)
+expect Ratio.is_less({ numerator: 2, denominator: 4 }, { numerator: 1, denominator: 2 }) == Ok(Bool.False)
+expect Ratio.is_greater({ numerator: 2, denominator: 3 }, { numerator: 3, denominator: 5 }) == Ok(Bool.True)
+expect Ratio.is_greater({ numerator: 1, denominator: 0 }, { numerator: 1, denominator: 2 }) == Err(ZeroDenominator)
