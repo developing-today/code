@@ -1,6 +1,6 @@
 # Tower Control
 
-A deterministic single-runway air-traffic sequencing puzzle written in Roc, played over three escalating shifts. Plane schedules are seeded; each `time.tick` advances fuel burn by one fixed step, and the clock speeds up every shift. Assign one aircraft to the runway, hold others in the pattern, and respect the two-tick runway separation (`runway_free = ticks + 2`). Land every plane in a shift to bank its bonus and move to the next, busier schedule; clear shift 3 to win. No real-world air-traffic data or wall clock is used by the simulation.
+A deterministic single-runway air-traffic sequencing puzzle written in Roc, played over three escalating shifts. Plane schedules are seeded; each `time.tick` advances fuel burn by one fixed step, and the clock speeds up every shift. Assign one aircraft to the runway, hold others in the pattern, and respect the two-tick runway separation (`runway_free = ticks + 2`). Land every plane in a shift to bank its bonus and move to the next, busier schedule; clear shift 3 to win, then press `n` for the endless tower: shift 4+ on the tight schedule with a faster clock and growing bonus. No real-world air-traffic data or wall clock is used by the simulation.
 
 ## Manifest & Capabilities (`app.toml`)
 
@@ -70,7 +70,7 @@ The seed-zero campaign lands `b..a..c` on shift 1 (40 points with the close-call
 
 ## Test
 
-`game/Game.roc` includes 19 `expect` tests covering the three shift schedules and transitions, close-call and shift-bonus scoring, the full seed-zero campaign, per-shift tick speeds in `wants`, the urgent marker, win/loss states (including idling out of fuel on shift 2), `records`, and `A1` snapshot/restore round-trips.
+`game/Game.roc` includes 25 `expect` tests covering the three shift schedules and transitions, close-call and shift-bonus scoring, the full seed-zero campaign, per-shift tick speeds in `wants`, the urgent marker, win/loss states (including idling out of fuel on shift 2), `records`, and `A1` snapshot/restore round-trips.
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
