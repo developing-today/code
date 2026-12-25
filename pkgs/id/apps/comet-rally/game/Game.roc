@@ -45,9 +45,26 @@ wants = |m| {
 level : Model -> Str
 level = |m| Record.level_name(m.difficulty)
 
+## Word/button aliases canonicalise to the tape keys, so the declared
+## [Go] [Brake] [Boost] [Shift L/R] buttons and arrow keys actually drive.
+alias : Str -> Str
+alias = |key|
+    if key == "go" or key == "up" { "w" }
+    else if key == "brake" or key == "down" { "s" }
+    else if key == "boost" { "x" }
+    else if key == "shift l" or key == "left" { "q" }
+    else if key == "shift r" or key == "right" { "e" }
+    else if key == "steer l" { "a" }
+    else if key == "steer r" { "d" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = alias(raw)
+    if key == "reset" { { ..init(m.seed), difficulty: m.difficulty } }
+    else if key == "next" and m.phase != "in_progress" {
+        { ..init(m.seed + 1), difficulty: m.difficulty, attempts: m.attempts }
+    }
     else if key == "retry" { retry_run(m) }
     else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
     else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
@@ -62,6 +79,7 @@ update = |m, _pid, key|
         { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
     }
     else { { ..step(m, key), inspect: "" } }
+}
 
 pilot_frame : U64, Pilot, Str -> Overlay.Frame
 pilot_frame = |turn, p, state| {
@@ -386,14 +404,16 @@ view = |m| {
         board = Str.join_with(rows, "\n")
         paused_tag = if m.paused { "  PAUSED" } else { "" }
         hint =
-            if m.phase == "won" { "WIN! First over the line." }
+            if m.phase == "won" { "WIN! First over the line. Next for the mirror track." }
             else if m.driver.hits == 3 { "Hull cracked. Use Retry or Reset below." }
-            else if m.phase == "lost" { "Outpaced. Use Retry or Reset below." }
+            else if m.phase == "lost" { "Outpaced. Next for the mirror track, Retry or Reset below." }
             else if m.paused { "PAUSED — P/pause resume, Retry/Reset restart." }
-            else { "* gate  + charge  # impact" }
+            else if m.driver.hits == 2 { "DANGER: hull critical — one more impact ends the race. Next gate lane ${gate(m.seed, m.driver.row).to_str()}." }
+            else if m.amber.row > m.driver.row + 6 or m.blue.row > m.driver.row + 6 { "DANGER: a rival is pulling away — boost through the next gate (lane ${gate(m.seed, m.driver.row).to_str()})." }
+            else { "Goal: row 48 first. Next gate lane ${gate(m.seed, m.driver.row).to_str()}  * gate  + charge  # impact" }
         controls = "Controls: Q/E shift  A/D steer+go  W go  S brake  X boost  V skill  P pause  ? help"
         buttons =
-            if m.phase != "in_progress" { "[Retry] [Reset] [Trace] [Graph] [Help]" }
+            if m.phase != "in_progress" { "[Next] [Retry] [Reset] [Trace] [Graph] [Help]" }
             else if m.paused { "[P resume] [Retry] [Reset] [Help]" }
             else { "[Shift L] [Shift R] [Go] [Brake] [Boost] [P pause] [Help] [Retry] [Reset] [Trace] [Graph]" }
         "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts${paused_tag}\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\n${controls}\n${buttons}"
@@ -514,3 +534,20 @@ expect {
         and Str.contains(view(wreck), "Hull cracked. Use Retry or Reset below.")
 }
 
+
+# Lane UB: button/word aliases drive, next mirror track, reset keeps skill.
+expect update(init(0), 1, "go") == update(init(0), 1, "w")
+    and update(init(0), 1, "brake") == update(init(0), 1, "s")
+    and update(init(0), 1, "boost") == update(init(0), 1, "x")
+    and update(init(0), 1, "shift l") == update(init(0), 1, "q")
+    and update(init(0), 1, "right") == update(init(0), 1, "e")
+    and play(init(0), "go") == init(0)
+expect {
+    nxt = update(finish, 1, "next")
+    nxt.seed == 1 and nxt.phase == "in_progress" and nxt.turns == 0
+        and update(init(0), 1, "next") == init(0)
+        and Str.contains(view(finish), "[Next]")
+}
+expect update(play(init(0), "v"), 1, "reset").difficulty == 3
+    and update(play(init(0), "v"), 1, "reset").seed == 0
+expect Str.contains(view(init(0)), "Goal: row 48 first. Next gate lane")

@@ -34,3 +34,8 @@ bash stdio/build.sh
 ```
 
 Word/button controls (`left/right/bid/hint/auto/next`) mirror A/D/X/B; `hint` (after reveal only) selects the suggested bid and `next` starts a fresh auction keeping seats and level.
+
+Second pass (lane UB): `reset` keeps the humans/difficulty setup;
+`advance`/`run` plays every CPU seat in a row until a human bids; the
+view carries a goal/leader/rounds-left line with DANGER warnings for a
+big pot or the final cargo.
