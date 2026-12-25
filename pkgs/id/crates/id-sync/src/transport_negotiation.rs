@@ -87,7 +87,10 @@ impl PeerMemory {
     /// transport forgets it, so the next plan falls back to the policy order.
     pub fn remember_failure(&mut self, peer: &str, transport: &str, now: u64) {
         let record = self.peers.entry(peer.to_owned()).or_default();
-        let entry = record.failures.entry(transport.to_owned()).or_insert((0, now));
+        let entry = record
+            .failures
+            .entry(transport.to_owned())
+            .or_insert((0, now));
         entry.0 = entry.0.saturating_add(1);
         entry.1 = now;
         if record
@@ -229,7 +232,9 @@ impl Negotiation {
             return None;
         }
         let budget_end = self.started.saturating_add(self.policy.total_budget_ms);
-        if now >= budget_end || self.probes >= self.policy.max_probes || self.next >= self.plan.len()
+        if now >= budget_end
+            || self.probes >= self.policy.max_probes
+            || self.next >= self.plan.len()
         {
             self.state = NegotiationState::Exhausted;
             return None;
@@ -247,7 +252,13 @@ impl Negotiation {
 
     /// Reports how `probe` ended at `now`, and records it in `memory`. When a remembered
     /// transport fails, the rest of the policy order is planned behind it, once.
-    pub fn report(&mut self, probe: &Probe, result: ProbeResult, now: u64, memory: &mut PeerMemory) {
+    pub fn report(
+        &mut self,
+        probe: &Probe,
+        result: ProbeResult,
+        now: u64,
+        memory: &mut PeerMemory,
+    ) {
         match result {
             ProbeResult::Connected => {
                 memory.remember_success(&self.peer, &probe.transport, now);
@@ -285,7 +296,11 @@ mod tests {
         }
     }
 
-    fn run(negotiation: &mut Negotiation, memory: &mut PeerMemory, results: &[ProbeResult]) -> Vec<String> {
+    fn run(
+        negotiation: &mut Negotiation,
+        memory: &mut PeerMemory,
+        results: &[ProbeResult],
+    ) -> Vec<String> {
         let mut tried = Vec::new();
         let mut now = 0;
         for result in results {
@@ -316,12 +331,19 @@ mod tests {
         let mut memory = PeerMemory::new();
         memory.remember_success("peer", "wss", 1_000);
         assert_eq!(memory.plan("peer", &policy(), 61_000), vec!["wss"]);
-        assert_eq!(memory.plan("peer", &policy(), 61_001).len(), 4, "stale memory");
+        assert_eq!(
+            memory.plan("peer", &policy(), 61_001).len(),
+            4,
+            "stale memory"
+        );
         let mut negotiation = Negotiation::start("peer", &policy(), &memory, 2_000);
         let probe = negotiation.next_probe(2_000).unwrap();
         assert_eq!(probe.transport, "wss");
         negotiation.report(&probe, ProbeResult::Connected, 2_050, &mut memory);
-        assert_eq!(negotiation.state(), &NegotiationState::Connected("wss".to_owned()));
+        assert_eq!(
+            negotiation.state(),
+            &NegotiationState::Connected("wss".to_owned())
+        );
         assert_eq!(negotiation.probes(), 1, "no probing theatre");
     }
 
@@ -333,11 +355,21 @@ mod tests {
         let tried = run(
             &mut negotiation,
             &mut memory,
-            &[ProbeResult::Failed, ProbeResult::Failed, ProbeResult::Connected],
+            &[
+                ProbeResult::Failed,
+                ProbeResult::Failed,
+                ProbeResult::Connected,
+            ],
         );
         assert_eq!(tried, vec!["wss", "iroh-direct", "iroh-relay"]);
-        assert_eq!(negotiation.state(), &NegotiationState::Connected("iroh-relay".to_owned()));
-        assert_eq!(memory.fresh_success("peer", &policy(), 300), Some("iroh-relay"));
+        assert_eq!(
+            negotiation.state(),
+            &NegotiationState::Connected("iroh-relay".to_owned())
+        );
+        assert_eq!(
+            memory.fresh_success("peer", &policy(), 300),
+            Some("iroh-relay")
+        );
     }
 
     #[test]
@@ -366,12 +398,23 @@ mod tests {
         memory.remember_failure("peer", "iroh-direct", 0);
         assert_eq!(memory.ready_at("peer", "iroh-direct", &policy), 1_000);
         memory.remember_failure("peer", "iroh-direct", 1_000);
-        assert_eq!(memory.ready_at("peer", "iroh-direct", &policy), 3_000, "doubles");
+        assert_eq!(
+            memory.ready_at("peer", "iroh-direct", &policy),
+            3_000,
+            "doubles"
+        );
         for _ in 0..10 {
             memory.remember_failure("peer", "iroh-direct", 1_000);
         }
-        assert_eq!(memory.ready_at("peer", "iroh-direct", &policy), 9_000, "capped");
-        assert_eq!(memory.plan("peer", &policy, 1_500), vec!["iroh-relay", "wss", "https-long-poll"]);
+        assert_eq!(
+            memory.ready_at("peer", "iroh-direct", &policy),
+            9_000,
+            "capped"
+        );
+        assert_eq!(
+            memory.plan("peer", &policy, 1_500),
+            vec!["iroh-relay", "wss", "https-long-poll"]
+        );
 
         for transport in ["iroh-relay", "wss", "https-long-poll"] {
             memory.remember_failure("peer", transport, 1_000);
@@ -382,6 +425,10 @@ mod tests {
             "all backing off: the soonest ready, in policy order on a tie"
         );
         memory.remember_success("peer", "wss", 2_000);
-        assert_eq!(memory.ready_at("peer", "wss", &policy), 0, "a success clears the backoff");
+        assert_eq!(
+            memory.ready_at("peer", "wss", &policy),
+            0,
+            "a success clears the backoff"
+        );
     }
 }
