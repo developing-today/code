@@ -26,14 +26,8 @@ use id_caps::session_synth::{
 #[test]
 fn cap_expr_toml_roundtrips_atom_and_combinators_and_rejects_malformed_nodes() {
     let mut params = BTreeMap::new();
-    params.insert(
-        String::from("max_bytes"),
-        ParamVal::Int(4096),
-    );
-    params.insert(
-        String::from("allow_tls"),
-        ParamVal::Bool(true),
-    );
+    params.insert(String::from("max_bytes"), ParamVal::Int(4096));
+    params.insert(String::from("allow_tls"), ParamVal::Bool(true));
 
     let expr = CapExpr::AllOf(vec![
         CapExpr::Atom {
@@ -316,9 +310,8 @@ fn consent_trigger_and_approval_decision_wire_convert_and_serialize_tags() {
     assert!(!diff_wire.has_widening);
     assert!(!diff_wire.has_narrowing);
 
-    let auto_eq = ApprovalDecisionWire::from(&ApprovalDecision::AutoApproveEquivalent {
-        diff: diff.clone(),
-    });
+    let auto_eq =
+        ApprovalDecisionWire::from(&ApprovalDecision::AutoApproveEquivalent { diff: diff.clone() });
     assert!(auto_eq.is_auto_approved());
 
     let auto_narrow = ApprovalDecisionWire::from(&ApprovalDecision::AutoApproveSilentNarrowing {

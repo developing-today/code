@@ -70,17 +70,20 @@ fn duplicate_receipts_from_same_builder_cannot_inflate_quorum() {
 
     let posture = VerificationPosture::Quorum {
         k: 2,
-        builders: BTreeSet::from([
-            b1.verifying_key().to_bytes(),
-            b2.verifying_key().to_bytes(),
-        ]),
+        builders: BTreeSet::from([b1.verifying_key().to_bytes(), b2.verifying_key().to_bytes()]),
     };
     let ledger = TrustLedger::new();
     let seed = [0xAA; 32];
 
     // Supplying 3 identical valid receipts from b1 still counts as 1 builder.
-    let decision = decide(&posture, &ledger, &seed, &result.memo_key, &[r1.clone(), r1.clone(), r1])
-        .unwrap();
+    let decision = decide(
+        &posture,
+        &ledger,
+        &seed,
+        &result.memo_key,
+        &[r1.clone(), r1.clone(), r1],
+    )
+    .unwrap();
     assert_eq!(
         decision,
         MemoDecision::Reconstruct {
@@ -91,9 +94,17 @@ fn duplicate_receipts_from_same_builder_cannot_inflate_quorum() {
 
     // Adding a second distinct builder meets k = 2.
     let r2 = MemoReceipt::sign(&b2, result);
-    let decision2 = decide(&posture, &ledger, &seed, &result.memo_key, &[r2, MemoReceipt::sign(&b1, result)])
-        .unwrap();
-    assert!(matches!(decision2, MemoDecision::Serve { result: served, vouched_by } if served == result && vouched_by.len() == 2));
+    let decision2 = decide(
+        &posture,
+        &ledger,
+        &seed,
+        &result.memo_key,
+        &[r2, MemoReceipt::sign(&b1, result)],
+    )
+    .unwrap();
+    assert!(
+        matches!(decision2, MemoDecision::Serve { result: served, vouched_by } if served == result && vouched_by.len() == 2)
+    );
 }
 
 #[test]
@@ -176,7 +187,10 @@ fn fraud_proof_rejects_wrong_key_no_disagreement_and_bad_signature() {
         receipt: receipt.clone(),
         recomputed: sample_result(0x61, 0x99, 0x22),
     };
-    assert_eq!(ledger.accept_proof(wrong_key), Err(MemoTrustError::WrongKey));
+    assert_eq!(
+        ledger.accept_proof(wrong_key),
+        Err(MemoTrustError::WrongKey)
+    );
     assert!(!ledger.is_quarantined(&b_pk));
 
     // No disagreement (identical result).
@@ -184,7 +198,10 @@ fn fraud_proof_rejects_wrong_key_no_disagreement_and_bad_signature() {
         receipt: receipt.clone(),
         recomputed: res,
     };
-    assert_eq!(ledger.accept_proof(no_diff), Err(MemoTrustError::NoDisagreement));
+    assert_eq!(
+        ledger.accept_proof(no_diff),
+        Err(MemoTrustError::NoDisagreement)
+    );
     assert!(!ledger.is_quarantined(&b_pk));
 
     // Forged signature.
@@ -194,7 +211,10 @@ fn fraud_proof_rejects_wrong_key_no_disagreement_and_bad_signature() {
         receipt: forged,
         recomputed: sample_result(0x60, 0x99, 0x22),
     };
-    assert_eq!(ledger.accept_proof(bad_sig), Err(MemoTrustError::BadSignature));
+    assert_eq!(
+        ledger.accept_proof(bad_sig),
+        Err(MemoTrustError::BadSignature)
+    );
     assert!(!ledger.is_quarantined(&b_pk));
 }
 
@@ -209,17 +229,20 @@ fn disagreeing_trusted_builders_force_spot_check_with_deterministic_tie_break() 
     let r_high = MemoReceipt::sign(&b2, high);
 
     let posture = VerificationPosture::TrustedBuilder {
-        builders: BTreeSet::from([
-            b1.verifying_key().to_bytes(),
-            b2.verifying_key().to_bytes(),
-        ]),
+        builders: BTreeSet::from([b1.verifying_key().to_bytes(), b2.verifying_key().to_bytes()]),
         spot_check_per_mille: 0,
     };
     let ledger = TrustLedger::new();
     let seed = [0xCC; 32];
 
-    let d1 = decide(&posture, &ledger, &seed, &low.memo_key, &[r_high.clone(), r_low.clone()])
-        .unwrap();
+    let d1 = decide(
+        &posture,
+        &ledger,
+        &seed,
+        &low.memo_key,
+        &[r_high.clone(), r_low.clone()],
+    )
+    .unwrap();
     let d2 = decide(&posture, &ledger, &seed, &low.memo_key, &[r_low, r_high]).unwrap();
 
     // Order-independent tie-break selects the smaller MemoResult and forces SpotCheck.
@@ -239,25 +262,37 @@ fn posture_validation_rejects_malformed_configurations() {
         builders: BTreeSet::new(),
         spot_check_per_mille: 10,
     };
-    assert!(matches!(empty_trusted.validate(), Err(MemoTrustError::BadPosture(_))));
+    assert!(matches!(
+        empty_trusted.validate(),
+        Err(MemoTrustError::BadPosture(_))
+    ));
 
     let bad_rate = VerificationPosture::TrustedBuilder {
         builders: BTreeSet::from([signing_key(50).verifying_key().to_bytes()]),
         spot_check_per_mille: 1001,
     };
-    assert!(matches!(bad_rate.validate(), Err(MemoTrustError::BadPosture(_))));
+    assert!(matches!(
+        bad_rate.validate(),
+        Err(MemoTrustError::BadPosture(_))
+    ));
 
     let zero_k = VerificationPosture::Quorum {
         k: 0,
         builders: BTreeSet::from([signing_key(50).verifying_key().to_bytes()]),
     };
-    assert!(matches!(zero_k.validate(), Err(MemoTrustError::BadPosture(_))));
+    assert!(matches!(
+        zero_k.validate(),
+        Err(MemoTrustError::BadPosture(_))
+    ));
 
     let high_k = VerificationPosture::Quorum {
         k: 2,
         builders: BTreeSet::from([signing_key(50).verifying_key().to_bytes()]),
     };
-    assert!(matches!(high_k.validate(), Err(MemoTrustError::BadPosture(_))));
+    assert!(matches!(
+        high_k.validate(),
+        Err(MemoTrustError::BadPosture(_))
+    ));
 
     let mut too_many = BTreeSet::new();
     for i in 0..=MAX_POSTURE_BUILDERS {
@@ -270,7 +305,10 @@ fn posture_validation_rejects_malformed_configurations() {
         builders: too_many,
         spot_check_per_mille: 0,
     };
-    assert!(matches!(oversized.validate(), Err(MemoTrustError::BadPosture(_))));
+    assert!(matches!(
+        oversized.validate(),
+        Err(MemoTrustError::BadPosture(_))
+    ));
 }
 
 #[test]
