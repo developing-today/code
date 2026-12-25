@@ -356,10 +356,23 @@ function artwork(item, small = false) {
 }
 
 // The directory always starts from the complete visible catalog. Filters in
-// the detail pane must not strand a visitor in an empty tab on a phone.
+// Only non-packaged hosted titles remain under "Games" here; packaged games
+// derive directly from item.category === "game" (with LEGACY_GAME_GENRES as a
+// fallback solely when an older cached entry omits category).
+const LEGACY_GAME_GENRES = new Set([
+  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
+  "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
+  "fighting", "idle", "incremental", "indie", "interactive-fiction",
+  "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
+  "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
+  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
+  "tower-defense", "trivia", "word",
+]);
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "abyss-ledger ant-colony-sim arc-sling archivists-conspiracy artillery-wind asteroids atc-sequencing aurora-reach axiom-blocks backgammon basalt-borough bastion-turn battleship bellhop-peak binairo bloodline-ascent brass-darts brass-lantern-if bricks bridge bridge-builder bulls-and-cows burrow-bell cage-sudoku cairn cave-copter chain-blobs checkers chess chip8 chomper-maze cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino core-arena crank-castle craps crest-tricks cribbage crown-crossing cube-drills daily-lexicon deck-delver delta-works diplomacy-at-dawn dockyard-dash domino-docks domino-topple dragon-inn-door drift-salvage driftline echo-spire eight-queens elevator-dispatch ember-engine-idle emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden ghost-armada gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom guildhall-frontier hanabi harbor-auction hearts heirloom-bazaar holdem honey-run horde-vanguard ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic lexicon-ledger liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orb-merge orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-match prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush riichi-mahjong river-crossing rummy-500 rune-caverns sand-factory set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire star-sector-bbs stix-slice street-brawler summit-bluff summit-dice switchback tents-and-trees territory tetromino-well tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vaultbreak vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
+  ["Games", "driftline garden signal-loom"],
   ["Examples & Fixtures", "burrow colony cells orbit"],
   ["Notes & work", "atlas-notes bookmarks cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
   ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
@@ -372,7 +385,13 @@ function category(x) {
   if (mapped) return mapped;
   if (x.category === "game" || x.category === "simulation") return "Games";
   if (x.category === "social") return "Social";
-  return x.id.endsWith("-viewer") ? "Viewers" : "Tools";
+  if (
+    x.category == null &&
+    x.qualityTier !== "utility" &&
+    x.playStyle !== "tool" &&
+    LEGACY_GAME_GENRES.has(x.primaryGenre)
+  ) return "Games";
+  return typeof x.id === "string" && x.id.endsWith("-viewer") ? "Viewers" : "Tools";
 }
 const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
@@ -1065,6 +1084,39 @@ function filterByGenre(slug) {
   openDirectory("", "", undefined, "", clean);
 }
 
+function appendCardBadges(container, x, { includeVerified = false } = {}) {
+  const badges = [];
+  if (includeVerified && isVerifiedListing(x)) {
+    const badge = el("span", "✓ Verified", "verified-badge");
+    badge.title = "Verified in Store census";
+    badges.push(badge);
+  }
+  if (x.qualityTier === "featured") {
+    const tier = el("span", "Featured", "card-badge warm");
+    tier.title = "Featured quality tier";
+    badges.push(tier);
+  } else if (x.qualityTier === "arcade") {
+    const tier = el("span", "Arcade", "card-badge");
+    tier.title = "Arcade quality tier";
+    badges.push(tier);
+  }
+  if (x.hasProgression === true) {
+    const prog = el("span", "Progression", "card-badge");
+    prog.title = "Has levels or progression";
+    badges.push(prog);
+  }
+  if (x.hasReplayOverlay === true) {
+    const replay = el("span", "Replay", "card-badge accent");
+    replay.title = "Supports replay overlay";
+    badges.push(replay);
+  }
+  if (!badges.length) return false;
+  const wrap = el("span", null, "card-badges");
+  wrap.append(...badges);
+  container.append(wrap);
+  return true;
+}
+
 function filteredDirectoryRows() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
@@ -1113,7 +1165,9 @@ function renderDirectory() {
     const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
     const info = el("small",category(x)+genreHint+" · ");
     info.append(hasCopy(x) ? "Saved here" : publisherName(x.namespace));
-    label.append(el("strong",x.title),info);
+    label.append(el("strong",x.title));
+    appendCardBadges(label, x);
+    label.append(info);
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (direct && ((isGame(x) && group === "Games") || mode)) {
@@ -1839,13 +1893,9 @@ function browse(prefer = app.snapshot()) {
     const titleRow = el("strong",x.title);
     const subtitle = el("small",resumable(x) ? "Resume · "+caption : caption);
     if (x.namespace !== "id") subtitle.append(" · ",publisherName(x.namespace));
-    if (isVerifiedListing(x)) {
-      const badge = el("span","✓ Verified","verified-badge");
-      badge.title = "Verified in Store census";
-      label.append(titleRow,badge,subtitle);
-    } else {
-      label.append(titleRow,subtitle);
-    }
+    label.append(titleRow);
+    appendCardBadges(label, x, { includeVerified: true });
+    label.append(subtitle);
     b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));

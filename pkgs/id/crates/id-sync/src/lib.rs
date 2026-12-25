@@ -52,6 +52,7 @@ pub mod log_sync;
 pub mod meta_client;
 pub mod namespace_refresh;
 pub mod negative_cache;
+pub mod old_bytes;
 pub mod pio;
 pub mod profile_negotiation;
 pub mod protocol;
