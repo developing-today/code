@@ -113,20 +113,20 @@ update = |model, pid, ev|
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "AddCrossLink" {
-        add_link(model, str_field(doc, "source"), str_field(doc, "target"))
+        add_link(model, RocJson.get_string_or(doc, "source", ""), RocJson.get_string_or(doc, "target", ""))
     } else if kind == "Reparent" {
-        reparent(model, str_field(doc, "id"), str_field(doc, "new_parent"))
+        reparent(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "new_parent", ""))
     } else if kind == "Rename" {
-        rename_node(model, str_field(doc, "id"), str_field(doc, "name"))
+        rename_node(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "name", ""))
     } else if kind == "AddNode" {
-        add_node(model, str_field(doc, "id"), str_field(doc, "name"), str_field(doc, "parent"), u64_field(doc, "x"), u64_field(doc, "y"))
+        add_node(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "name", ""), RocJson.get_string_or(doc, "parent", ""), u64_field(doc, "x"), u64_field(doc, "y"))
     } else if kind == "Challenge" or kind == "challenge" {
         start_challenge(model)
     } else if kind == "Answer" or kind == "answer" {
-        given = str_field(doc, "answer")
-        answer_challenge(model, if given == "" { str_field(doc, "value") } else { given })
+        given = RocJson.get_string_or(doc, "answer", "")
+        answer_challenge(model, if given == "" { RocJson.get_string_or(doc, "value", "") } else { given })
     } else if kind == "Hint" or kind == "hint" {
         hint_challenge(model)
     } else if kind == "Next" or kind == "next" {
@@ -658,7 +658,7 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => initial
     Ok(doc) => {
-        root_id = str_field(doc, "root")
+        root_id = RocJson.get_string_or(doc, "root", "")
         nodes = List.map(RocJson.get_array_or(doc, "nodes", []), decode_node)
         if !valid_parent_tree(root_id, nodes) {
             initial
@@ -667,9 +667,9 @@ restore = |text| match RocJson.decode(text) {
                 root: root_id,
                 nodes: nodes,
                 links: List.map(RocJson.get_array_or(doc, "cross_links", []), decode_link),
-                outcome: str_field(doc, "outcome"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY mind-map",
-                challenge_state: decode_challenge_state(str_field(doc, "challenge_state")),
+                challenge_state: decode_challenge_state(RocJson.get_string_or(doc, "challenge_state", "")),
                 challenge_round: clamp_u64(u64_field_or(doc, "challenge_round", 1), 1, 1000),
                 challenge_score: clamp_u64(u64_field_or(doc, "challenge_score", 0), 0, 1000000),
                 banked_score: clamp_u64(u64_field_or(doc, "banked_score", 0), 0, 1000000),
@@ -780,12 +780,9 @@ node_text = |value| match value {
 }
 
 decode_link : RocJson -> CrossLink
-decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") }
+decode_link = |item| { from: RocJson.get_string_or(item, "from", ""), to: RocJson.get_string_or(item, "to", "") }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {

@@ -123,35 +123,35 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "object" or kind == "UpsertObject" {
         m1 = upsert_object(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "title"),
-            str_field(doc, "body"),
-            str_field(doc, "owner"),
-            str_field(doc, "policy"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "title", ""),
+            RocJson.get_string_or(doc, "body", ""),
+            RocJson.get_string_or(doc, "owner", ""),
+            RocJson.get_string_or(doc, "policy", ""),
             List.map(RocJson.get_array_or(doc, "parents", []), as_str_or_empty),
         )
         { ..m1, stdio_reply: "" }
     } else if kind == "add_parent" {
-        m1 = add_parent(model, str_field(doc, "id"), str_field(doc, "parent_id"))
+        m1 = add_parent(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "parent_id", ""))
         { ..m1, stdio_reply: "" }
     } else if kind == "collection" {
-        m1 = upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(RocJson.get_array_or(doc, "members", []), as_str_or_empty))
+        m1 = upsert_collection(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "title", ""), List.map(RocJson.get_array_or(doc, "members", []), as_str_or_empty))
         { ..m1, stdio_reply: "" }
     } else if kind == "add_member" {
-        m1 = add_collection_member(model, str_field(doc, "collection_id"), str_field(doc, "member_id"))
+        m1 = add_collection_member(model, RocJson.get_string_or(doc, "collection_id", ""), RocJson.get_string_or(doc, "member_id", ""))
         { ..m1, stdio_reply: "" }
     } else if kind == "transclude" {
         m1 = add_transclusion(
             model,
-            str_field(doc, "link_id"),
-            str_field(doc, "source_id"),
-            str_field(doc, "target_id"),
-            str_field(doc, "mode"),
-            str_field(doc, "pinned_body"),
+            RocJson.get_string_or(doc, "link_id", ""),
+            RocJson.get_string_or(doc, "source_id", ""),
+            RocJson.get_string_or(doc, "target_id", ""),
+            RocJson.get_string_or(doc, "mode", ""),
+            RocJson.get_string_or(doc, "pinned_body", ""),
         )
         { ..m1, stdio_reply: "" }
     } else {
@@ -711,32 +711,32 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "CG1" {
+        if RocJson.get_string_or(doc, "v", "") != "CG1" {
             init(0)
         } else {
             objs = List.map(RocJson.get_array_or(doc, "objects", []), |i| {
-                id: str_field(i, "id"),
-                title: str_field(i, "title"),
-                body: str_field(i, "body"),
-                owner: str_field(i, "owner"),
-                policy: str_field(i, "policy"),
+                id: RocJson.get_string_or(i, "id", ""),
+                title: RocJson.get_string_or(i, "title", ""),
+                body: RocJson.get_string_or(i, "body", ""),
+                owner: RocJson.get_string_or(i, "owner", ""),
+                policy: RocJson.get_string_or(i, "policy", ""),
                 parents: List.map(RocJson.get_array_or(i, "parents", []), as_str_or_empty),
             })
             cols = List.map(RocJson.get_array_or(doc, "collections", []), |i| {
-                id: str_field(i, "id"),
-                title: str_field(i, "title"),
+                id: RocJson.get_string_or(i, "id", ""),
+                title: RocJson.get_string_or(i, "title", ""),
                 members: List.map(RocJson.get_array_or(i, "members", []), as_str_or_empty),
             })
             trs = List.map(RocJson.get_array_or(doc, "transclusions", []), |i| {
-                link_id: str_field(i, "link_id"),
-                source_id: str_field(i, "source_id"),
-                target_id: str_field(i, "target_id"),
-                kind: str_field(i, "kind"),
-                pinned_body: str_field(i, "pinned_body"),
+                link_id: RocJson.get_string_or(i, "link_id", ""),
+                source_id: RocJson.get_string_or(i, "source_id", ""),
+                target_id: RocJson.get_string_or(i, "target_id", ""),
+                kind: RocJson.get_string_or(i, "kind", ""),
+                pinned_body: RocJson.get_string_or(i, "pinned_body", ""),
             })
             # Challenge fields are additive: legacy CG1 snapshots without
             # them restore to an idle game with zeroed score/round.
-            status2 = if str_field(doc, "game_status") == "" { "idle" } else { str_field(doc, "game_status") }
+            status2 = if RocJson.get_string_or(doc, "game_status", "") == "" { "idle" } else { RocJson.get_string_or(doc, "game_status", "") }
             hinted2 = if RocJson.get_number_u64_or(doc, "game_hinted", 0) != 0 { Bool.True } else { Bool.False }
             {
                 objects: objs,
@@ -744,8 +744,8 @@ restore = |text| match RocJson.decode(text) {
                 transclusions: trs,
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY core-graph",
                 game_status: status2,
                 game_round: RocJson.get_number_u64_or(doc, "game_round", 0),
@@ -761,9 +761,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {

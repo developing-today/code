@@ -105,27 +105,27 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "post" or kind == "reply" or kind == "quote" {
         add_post(
             model,
-            str_field(doc, "id"),
-            str_field(doc, "author"),
-            str_field(doc, "body"),
-            str_field(doc, "reply_to"),
-            str_field(doc, "quote_of"),
+            RocJson.get_string_or(doc, "id", ""),
+            RocJson.get_string_or(doc, "author", ""),
+            RocJson.get_string_or(doc, "body", ""),
+            RocJson.get_string_or(doc, "reply_to", ""),
+            RocJson.get_string_or(doc, "quote_of", ""),
         )
     } else if kind == "poll" {
-        q = str_field(doc, "question")
+        q = RocJson.get_string_or(doc, "question", "")
         opts = List.map(RocJson.get_array_or(doc, "options", []), |v| { label: as_str_or_empty(v), votes: 0 })
         pid_str = "poll-${U64.to_str(List.len(model.polls) + 1)}"
         { ..model, polls: List.append(model.polls, { id: pid_str, question: q, options: opts }), outcome: "poll-created" }
     } else if kind == "vote" {
-        vote_poll(model, str_field(doc, "poll_id"), RocJson.get_number_u64_or(doc, "option", 0))
+        vote_poll(model, RocJson.get_string_or(doc, "poll_id", ""), RocJson.get_number_u64_or(doc, "option", 0))
     } else if kind == "petname" {
-        set_petname(model, str_field(doc, "viewer"), str_field(doc, "target_did"), str_field(doc, "petname"))
+        set_petname(model, RocJson.get_string_or(doc, "viewer", ""), RocJson.get_string_or(doc, "target_did", ""), RocJson.get_string_or(doc, "petname", ""))
     } else if kind == "verify_did" or kind == "atproto_verify" {
-        verify_atproto(model, str_field(doc, "did"), str_field(doc, "handle"), RocJson.get_number_u64_or(doc, "rev", 0), RocJson.get_bool_or(doc, "sig_valid", Bool.False))
+        verify_atproto(model, RocJson.get_string_or(doc, "did", ""), RocJson.get_string_or(doc, "handle", ""), RocJson.get_number_u64_or(doc, "rev", 0), RocJson.get_bool_or(doc, "sig_valid", Bool.False))
     } else {
         model
     }
@@ -359,25 +359,25 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "TW1" {
+        if RocJson.get_string_or(doc, "v", "") != "TW1" {
             init(0)
         } else {
             posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
-                id: str_field(i, "id"),
-                author: str_field(i, "author"),
-                body: str_field(i, "body"),
-                reply_to: str_field(i, "reply_to"),
-                quote_of: str_field(i, "quote_of"),
+                id: RocJson.get_string_or(i, "id", ""),
+                author: RocJson.get_string_or(i, "author", ""),
+                body: RocJson.get_string_or(i, "body", ""),
+                reply_to: RocJson.get_string_or(i, "reply_to", ""),
+                quote_of: RocJson.get_string_or(i, "quote_of", ""),
                 seq: RocJson.get_number_u64_or(i, "seq", 0),
             })
             petnames = List.map(RocJson.get_array_or(doc, "petnames", []), |i| {
-                viewer: str_field(i, "viewer"),
-                target_did: str_field(i, "target_did"),
-                petname: str_field(i, "petname"),
+                viewer: RocJson.get_string_or(i, "viewer", ""),
+                target_did: RocJson.get_string_or(i, "target_did", ""),
+                petname: RocJson.get_string_or(i, "petname", ""),
             })
             identities = List.map(RocJson.get_array_or(doc, "identities", []), |i| {
-                did: str_field(i, "did"),
-                handle: str_field(i, "handle"),
+                did: RocJson.get_string_or(i, "did", ""),
+                handle: RocJson.get_string_or(i, "handle", ""),
                 verified: RocJson.get_bool_or(i, "verified", Bool.False),
                 rev: RocJson.get_number_u64_or(i, "rev", 0),
             })
@@ -388,8 +388,8 @@ restore = |text| match RocJson.decode(text) {
                 identities: identities,
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY twitter",
             }
         }
@@ -399,9 +399,6 @@ restore = |text| match RocJson.decode(text) {
 
 utf8_scalar_count : List(U8) -> U64
 utf8_scalar_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {

@@ -602,12 +602,12 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            ver = json_u64_or(obj, "v", 0)
+            ver = RocJson.get_digits_u64_or(obj, "v", 19, 0)
             fmt = RocJson.get_string_or(obj, "format", "")
             if ver != 1 or fmt == "" {
                 init(0)
             } else {
-                z_raw = json_u64_or(obj, "zoom_pct", 100)
+                z_raw = RocJson.get_digits_u64_or(obj, "zoom_pct", 19, 100)
                 z = if z_raw < 25 { 25 } else if z_raw > 800 { 800 } else { z_raw }
                 mode = RocJson.get_string_or(obj, "display_mode", "auto")
                 requested = RocJson.get_string_or(obj, "ladder", "ascii")
@@ -616,8 +616,8 @@ restore = |raw| {
                     title: RocJson.get_string_or(obj, "title", "sample.png"),
                     format: fmt,
                     declared_mime: RocJson.get_string_or(obj, "declared_mime", "image/png"),
-                    width: json_u64_or(obj, "width", 1920),
-                    height: json_u64_or(obj, "height", 1080),
+                    width: RocJson.get_digits_u64_or(obj, "width", 19, 1920),
+                    height: RocJson.get_digits_u64_or(obj, "height", 19, 1080),
                     color_space: RocJson.get_string_or(obj, "color_space", "sRGB"),
                     camera: RocJson.get_string_or(obj, "camera", "ID Synthetic Camera v1"),
                     orientation: RocJson.get_string_or(obj, "orientation", "1 (Horizontal)"),
@@ -629,7 +629,7 @@ restore = |raw| {
                     display_mode: mode,
                     inspect_ok: RocJson.get_bool_or(obj, "inspect_ok", Bool.True),
                     inspect_error: RocJson.get_string_or(obj, "inspect_error", ""),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { RocJson.get_string_or(obj, "last_msg", "RESTORED") },
                 }
             }
@@ -781,9 +781,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
         }
     }
 }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_i64_or : RocJson, Str, I64 -> I64
 json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {

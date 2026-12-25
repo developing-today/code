@@ -324,7 +324,7 @@ handle_discard = |model, a_text, b_text| {
         { ..model, last_msg: "ERROR: already_discarded" }
     } else if a >= 52 or b >= 52 or a == b {
         { ..model, last_msg: "ERROR: name_two_different_cards" }
-    } else if !(holds(hand, a)) or !(holds(hand, b)) {
+    } else if !(List.contains(hand, a)) or !(List.contains(hand, b)) {
         { ..model, last_msg: "ERROR: not_in_hand" }
     } else {
         rest = List.keep_if(hand, |c| c != a and c != b)
@@ -462,7 +462,7 @@ handle_play = |model, text| {
         { ..model, last_msg: "ERROR: not_your_turn ${seat_name(model.turn)}" }
     } else if card >= 52 {
         { ..model, last_msg: "ERROR: invalid_card" }
-    } else if !(holds(hand_of(model, seat), card)) {
+    } else if !(List.contains(hand_of(model, seat), card)) {
         { ..model, last_msg: "ERROR: not_in_hand" }
     } else if model.count + pip(card) > 31 {
         { ..model, last_msg: "ERROR: count_over_31" }
@@ -593,7 +593,7 @@ best_discard = |model, seat| {
             a = at(hand, i)
             b = at(hand, j)
             keep = List.keep_if(hand, |c| c != a and c != b)
-            keep_sum = List.fold(List.keep_if(RocList.indices(52), |c| !(holds(hand, c))), 0, |sum, up| sum + score_hand(keep, up, Bool.False).points)
+            keep_sum = List.fold(List.keep_if(RocList.indices(52), |c| !(List.contains(hand, c))), 0, |sum, up| sum + score_hand(keep, up, Bool.False).points)
             crib = crib_pair_points(a, b) * 23
             mine = dealer_of(model.hand_no) == seat
             value = keep_sum + 500 + (if mine { crib } else { 0 }) - (if mine { 0 } else { crib })
@@ -907,12 +907,12 @@ restore = |raw| match RocJson.decode(raw) {
                 shape_ok = List.len(kept) == 2 and List.len(hands) == 2 and List.len(scores) == 2 and turn < 2
                 seat_ok = |s| {
                     if laid(s) {
-                        List.len(list_at(kept, s)) == 4 and List.all(list_at(kept, s), |c| holds(deal_of(s), c)) and same_cards(List.concat(list_at(hands, s), played_by(s)), list_at(kept, s))
+                        List.len(list_at(kept, s)) == 4 and List.all(list_at(kept, s), |c| List.contains(deal_of(s), c)) and same_cards(List.concat(list_at(hands, s), played_by(s)), list_at(kept, s))
                     } else {
                         phase == "discard" and same_cards(list_at(hands, s), deal_of(s)) and List.is_empty(played_by(s))
                     }
                 }
-                crib = sort_cards(List.fold(List.keep_if(RocList.indices(2), laid), [], |acc, s| List.concat(acc, List.keep_if(deal_of(s), |c| !(holds(list_at(kept, s), c))))))
+                crib = sort_cards(List.fold(List.keep_if(RocList.indices(2), laid), [], |acc, s| List.concat(acc, List.keep_if(deal_of(s), |c| !(List.contains(list_at(kept, s), c))))))
                 count = List.fold(sequence, 0, |acc, p| acc + pip(p.card))
                 tail_ok = List.len(sequence) <= List.len(pegged) and List.take_last(pegged, List.len(sequence)) == sequence and count <= 31
                 over_ok = if phase == "over" { winner < 2 and at(scores, winner) >= game_target } else { winner == max_seats and List.all(scores, |s| s < game_target) }
@@ -971,8 +971,6 @@ suit = |card| card / 13
 rank : U64 -> U64
 rank = |card| card % 13
 
-
-
 rank_chars : List(U8)
 rank_chars = Str.to_utf8("23456789TJQKA")
 
@@ -993,10 +991,10 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -1016,9 +1014,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -1041,8 +1036,6 @@ xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-
-
 
 # --- Tests ---------------------------------------------------------------------
 

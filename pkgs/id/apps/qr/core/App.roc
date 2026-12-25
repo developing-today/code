@@ -1137,7 +1137,7 @@ restore = |raw| {
                         last_error: RocJson.get_string_or(obj, "last_error", ""),
                         resolve_status: RocJson.get_string_or(obj, "resolve_status", "idle"),
                         resolve_uri: RocJson.get_string_or(obj, "resolve_uri", ""),
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                     }
                 }
@@ -1318,9 +1318,6 @@ is_true_word = |s| s == "true" or s == "1" or s == "yes"
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0

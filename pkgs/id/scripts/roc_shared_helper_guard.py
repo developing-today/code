@@ -19,6 +19,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "list_holds": (
+        "holds = |list, value| List.any(list, |x| x == value)\n",
+        "List.contains",
+    ),
+    "json_u64_or_alias": (
+        "json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)\n",
+        "RocJson.get_digits_u64_or",
+    ),
+    "json_str_field_alias": (
+        'str_field = |val, key| RocJson.get_string_or(val, key, "")\n',
+        "RocJson.get_string_or",
+    ),
+    "campaign_save_prev": (
+        "save_prev = |m| { ..m,\n    prev_level: m.game_level,\n    prev_score: m.game_score,\n    prev_lives: m.game_lives,\n    prev_tries: m.game_tries,\n    prev_pick: m.game_pick,\n    prev_hints: m.game_hints,\n    prev_streak: m.game_streak,\n    prev_status: m.game_status,\n    has_prev: Bool.True,\n}\n",
+        "Campaign.save_prev",
+    ),
+    "campaign_game_text": (
+        'game_text = |m| {\n    prev_flag = if m.has_prev { "1" } else { "0" }\n    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"\n}\n',
+        "Campaign.text",
+    ),
+    "campaign_split_game": (
+        'split_game = |text| {\n    nl_parts = Str.split_on(text, "\\ngame ")\n    sp_parts = Str.split_on(text, " game ")\n    if List.len(nl_parts) == 2 {\n        { base: Commands.arg(nl_parts, 0), game_words: Str.split_on("game ${Commands.arg(nl_parts, 1)}", " ") }\n    } else if Str.starts_with(text, "game ") {\n        { base: "", game_words: Str.split_on(text, " ") }\n    } else if List.len(sp_parts) == 2 {\n        { base: Commands.arg(sp_parts, 0), game_words: Str.split_on("game ${Commands.arg(sp_parts, 1)}", " ") }\n    } else {\n        { base: text, game_words: [] }\n    }\n}\n',
+        "Campaign.split",
+    ),
     "json_field_2": (
         "field = |value, key|\n    match RocJson.get(value, key) {\n        Ok(found) => found\n        Err(_) => RocJson.Null\n    }\n",
         "RocJson.get_or_null",

@@ -908,42 +908,42 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            ver = json_u64_or(obj, "v", 0)
+            ver = RocJson.get_digits_u64_or(obj, "v", 19, 0)
             if ver != 1 {
                 init(0)
             } else {
                 base = init(0)
-                active_page_raw = json_u64_or(obj, "active_page", 0)
+                active_page_raw = RocJson.get_digits_u64_or(obj, "active_page", 19, 0)
                 active_page = if active_page_raw > 4 { 0 } else { active_page_raw }
                 breakpoint = normalize_bp(RocJson.get_string_or(obj, "breakpoint", "xl"))
                 drawer_open = RocJson.get_bool_or(obj, "drawer_open", Bool.False)
-                restarts = json_u64_or(obj, "restarts", 0)
+                restarts = RocJson.get_digits_u64_or(obj, "restarts", 19, 0)
                 sessions_dec = decode_sessions(obj)
                 sessions = if List.is_empty(sessions_dec) { base.sessions } else { sessions_dec }
-                next_session_num = json_u64_or(obj, "next_session_num", base.next_session_num)
+                next_session_num = RocJson.get_digits_u64_or(obj, "next_session_num", 19, base.next_session_num)
                 qotd = RocJson.get_string_or(obj, "qotd", base.qotd)
                 entries_dec = decode_str_list(obj, "stream_entries")
                 stream_entries = if List.is_empty(entries_dec) { base.stream_entries } else { entries_dec }
-                steps = json_u64_or(obj, "steps", 0)
+                steps = RocJson.get_digits_u64_or(obj, "steps", 19, 0)
                 last_msg = RocJson.get_string_or(obj, "last_msg", base.last_msg)
-                ch_round_raw = json_u64_or(obj, "challenge_round", base.challenge.round)
+                ch_round_raw = RocJson.get_digits_u64_or(obj, "challenge_round", 19, base.challenge.round)
                 ch_round = if ch_round_raw == 0 { 1 } else { ch_round_raw }
-                ch_goal_raw = json_u64_or(obj, "challenge_goal", 0)
+                ch_goal_raw = RocJson.get_digits_u64_or(obj, "challenge_goal", 19, 0)
                 ch_status_raw = RocJson.get_string_or(obj, "challenge_status", "idle")
                 ch_status = if ch_status_raw == "playing" or ch_status_raw == "won" or ch_status_raw == "lost" { ch_status_raw } else { "idle" }
-                ch_strikes_raw = json_u64_or(obj, "challenge_strikes", 0)
+                ch_strikes_raw = RocJson.get_digits_u64_or(obj, "challenge_strikes", 19, 0)
                 challenge : Challenge
                 challenge = {
                     active: RocJson.get_bool_or(obj, "challenge_active", Bool.False),
                     status: ch_status,
                     round: ch_round,
-                    score: json_u64_or(obj, "challenge_score", 0),
-                    banked: json_u64_or(obj, "challenge_banked", 0),
+                    score: RocJson.get_digits_u64_or(obj, "challenge_score", 19, 0),
+                    banked: RocJson.get_digits_u64_or(obj, "challenge_banked", 19, 0),
                     goal: if ch_goal_raw == 0 { challenge_goal(ch_round) } else { ch_goal_raw },
-                    lives: json_u64_or(obj, "challenge_lives", 3),
+                    lives: RocJson.get_digits_u64_or(obj, "challenge_lives", 19, 3),
                     strikes: if ch_strikes_raw > 3 { 3 } else { ch_strikes_raw },
-                    streak: json_u64_or(obj, "challenge_streak", 0),
-                    q_idx: json_u64_or(obj, "challenge_q_idx", 0),
+                    streak: RocJson.get_digits_u64_or(obj, "challenge_streak", 19, 0),
+                    q_idx: RocJson.get_digits_u64_or(obj, "challenge_q_idx", 19, 0),
                     hint_shown: RocJson.get_bool_or(obj, "challenge_hint_shown", Bool.False),
                     hint_text: RocJson.get_string_or(obj, "challenge_hint_text", ""),
                 }
@@ -1000,8 +1000,8 @@ decode_sessions = |obj| match RocJson.get(obj, "sessions") {
             session_id: RocJson.get_string_or(it, "session_id", "sess-initial-1"),
             slot_id: RocJson.get_string_or(it, "slot_id", "slot-1"),
             app_id: RocJson.get_string_or(it, "app_id", "docs-viewer"),
-            counter: json_u64_or(it, "counter", 1),
-            restarts: json_u64_or(it, "restarts", 0),
+            counter: RocJson.get_digits_u64_or(it, "counter", 19, 1),
+            restarts: RocJson.get_digits_u64_or(it, "restarts", 19, 0),
             status: RocJson.get_string_or(it, "status", "foreground"),
         })
         Err(_) => []
@@ -1020,9 +1020,6 @@ decode_str_list = |obj, key| match RocJson.get(obj, key) {
     }
     Err(_) => []
 }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 parse_u32_or : Str, U32 -> U32
 parse_u32_or = |s, fallback| RocText.digits_u64_or(s, 19, fallback.to_u64()).to_u32_wrap()

@@ -1650,7 +1650,7 @@ restore = |raw| {
                 parsed = if has_empty { { blocks: [], links: [] } } else { parse_gemtext(raw_body) }
                 {
                     current_url: url,
-                    status_code: json_u64_or(obj, "status_code", 20),
+                    status_code: RocJson.get_digits_u64_or(obj, "status_code", 19, 20),
                     status_category: RocJson.get_string_or(obj, "status_category", "success"),
                     status_meta: RocJson.get_string_or(obj, "status_meta", "text/gemini"),
                     raw_body: raw_body,
@@ -1661,11 +1661,11 @@ restore = |raw| {
                     tofu_status: RocJson.get_string_or(obj, "tofu_status", "first_use"),
                     halted: RocJson.get_bool_or(obj, "halted", Bool.False),
                     last_error: RocJson.get_string_or(obj, "last_error", ""),
-                    redirect_hops: json_u64_or(obj, "redirect_hops", 0),
+                    redirect_hops: RocJson.get_digits_u64_or(obj, "redirect_hops", 19, 0),
                     input_masked: RocJson.get_bool_or(obj, "input_masked", Bool.False),
                     display_echo: RocJson.get_string_or(obj, "display_echo", ""),
                     history: json_str_list_or(obj, "history"),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     chal: decode_chal(obj),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                 }
@@ -1692,18 +1692,18 @@ decode_chal : RocJson -> ChalState
 decode_chal = |obj| match RocJson.get(obj, "challenge") {
     Ok(cobj) => {
         if RocJson.get_bool_or(cobj, "active", Bool.False) {
-            raw_round = json_u64_or(cobj, "round", 1)
+            raw_round = RocJson.get_digits_u64_or(cobj, "round", 19, 1)
             {
                 active: Bool.True,
                 over: RocJson.get_bool_or(cobj, "over", Bool.False),
                 won: RocJson.get_bool_or(cobj, "won", Bool.False),
                 round: if raw_round < 1 { 1 } else if raw_round > 6 { 6 } else { raw_round },
-                score: json_u64_or(cobj, "score", 0),
-                banked: json_u64_or(cobj, "banked", 0),
-                lives: json_u64_or(cobj, "lives", 3),
-                streak: json_u64_or(cobj, "streak", 0),
-                correct: json_u64_or(cobj, "correct", 0),
-                level: json_u64_or(cobj, "level", 1),
+                score: RocJson.get_digits_u64_or(cobj, "score", 19, 0),
+                banked: RocJson.get_digits_u64_or(cobj, "banked", 19, 0),
+                lives: RocJson.get_digits_u64_or(cobj, "lives", 19, 3),
+                streak: RocJson.get_digits_u64_or(cobj, "streak", 19, 0),
+                correct: RocJson.get_digits_u64_or(cobj, "correct", 19, 0),
+                level: RocJson.get_digits_u64_or(cobj, "level", 19, 1),
                 hint_used: RocJson.get_bool_or(cobj, "hint_used", Bool.False),
                 grade: RocJson.get_string_or(cobj, "grade", "-"),
             }
@@ -1876,9 +1876,6 @@ utf8_char_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
