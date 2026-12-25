@@ -179,6 +179,13 @@ const SIGNATURE_RE = /^[0-9a-f]{128}$/;
  * countersignature both verify. Malformed hex is false. */
 export async function verifyRebindRecord(servicePublicKey: Uint8Array, record: SignedRebindRecord): Promise<boolean> {
   if (
+    !(servicePublicKey instanceof Uint8Array) ||
+    servicePublicKey.byteLength !== 32 ||
+    typeof record !== "object" ||
+    record === null ||
+    typeof record.serviceSignature !== "string" ||
+    typeof record.newKeyCountersignature !== "string" ||
+    typeof record.newIrohId !== "string" ||
     !SIGNATURE_RE.test(record.serviceSignature) ||
     !SIGNATURE_RE.test(record.newKeyCountersignature) ||
     !IROH_ID_RE.test(record.newIrohId)
@@ -527,9 +534,14 @@ export class TenancyRegistry {
    * service-minted id, contact field, tier, or state. */
   async createOrGetAccount(input: AuthenticatedAccountRecord): Promise<RegistryAccount> {
     if (
+      typeof input.accountId !== "string" ||
       !input.accountId ||
+      typeof input.sub !== "string" ||
       !input.sub ||
-      !input.createdAt ||
+      input.sub.includes("@") ||
+      typeof input.createdAt !== "string" ||
+      !Number.isFinite(Date.parse(input.createdAt)) ||
+      typeof input.tier !== "string" ||
       !input.tier ||
       (input.emailContact !== null && typeof input.emailContact !== "string")
     ) {
@@ -572,6 +584,7 @@ export class TenancyRegistry {
     }
     if (
       typeof row.account_id !== "string" ||
+      !row.account_id ||
       typeof row.sub !== "string" ||
       row.sub !== input.sub ||
       typeof row.state !== "string" ||
@@ -591,7 +604,14 @@ export class TenancyRegistry {
    * is not exposed by the Worker fetch router. The schema remains the final
    * authority for binding-id uniqueness and the one-active-binding invariant. */
   async createInitialBinding(input: VerifiedInitialBinding): Promise<RegistryBinding> {
-    if (!input.accountId || !input.irohId || !input.boundAt) {
+    if (
+      typeof input.accountId !== "string" ||
+      !input.accountId ||
+      typeof input.irohId !== "string" ||
+      !IROH_ID_RE.test(input.irohId) ||
+      typeof input.boundAt !== "string" ||
+      !Number.isFinite(Date.parse(input.boundAt))
+    ) {
       throw new FailClosed(400, "invalid_binding_record", "verified binding record is incomplete");
     }
     const bindingId = parseBindingId(input.bindingId);
@@ -795,7 +815,6 @@ export class TenancyRegistry {
     const tenantJurisdiction = row.tenant_jurisdiction ?? null;
     const tenantDatabaseId = row.tenant_database_id ?? null;
     const tenantBackend = row.tenant_backend ?? null;
-    const tenantWorkerActivation = parseTenantWorkerActivation(row.tenant_worker_activation ?? null, tenantDatabaseId);
     if (
       typeof row.binding_id !== "string" ||
       row.binding_id !== validatedBindingId ||
@@ -813,6 +832,7 @@ export class TenancyRegistry {
         "central tenancy registry returned an invalid binding record; failing closed",
       );
     }
+    const tenantWorkerActivation = parseTenantWorkerActivation(row.tenant_worker_activation ?? null, tenantDatabaseId);
     if (tenantJurisdiction !== null) {
       try {
         parseJurisdiction(tenantJurisdiction);
@@ -920,6 +940,12 @@ export class TenancyRegistry {
     if (record.eventLog !== "do" && record.eventLog !== "d1") {
       throw new FailClosed(400, "invalid_event_log", "event-log residency must be do or d1");
     }
+    if (
+      record.rehomedAt !== null &&
+      (typeof record.rehomedAt !== "string" || !Number.isFinite(Date.parse(record.rehomedAt)))
+    ) {
+      throw new FailClosed(400, "invalid_event_log", "event-log rehomedAt must be null or a valid timestamp");
+    }
     const database = this.requireDatabase();
     const update = database.prepare(SET_EVENT_LOG_RESIDENCY).bind(record.eventLog, record.rehomedAt, id);
     if (!update.run) {
@@ -996,5 +1022,120 @@ export class TenancyRegistry {
     if (row.bindingStatus !== "active") return "binding_not_active";
     if (row.accountState !== "active") return "account_not_active";
     return null;
+  }
+}
+
+export const DEFAULT_TENANCY_CACHE_TTL_MS = 30_000;
+export const DEFAULT_TENANCY_CACHE_MAX_ENTRIES = 1024;
+
+export interface TenancyCacheStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  size: number;
+}
+
+interface TenancyCacheEntry {
+  value: RegistryBinding;
+  expiresAt: number;
+}
+
+/**
+ * Opt-in bounded LRU+TTL read-through cache for `TenancyRegistry.binding()` on
+ * hot front-door paths. Preserves fail-closed semantics: invalid IDs still throw
+ * `FailClosed`, and `null` results or database errors are never cached.
+ */
+export class CachedTenancyRegistry {
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly now: () => number;
+  private readonly entries = new Map<string, TenancyCacheEntry>();
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
+
+  constructor(
+    private readonly inner: Pick<TenancyRegistry, "binding">,
+    opts: { ttlMs?: number; maxEntries?: number; now?: () => number } = {},
+  ) {
+    const ttlMs = opts.ttlMs ?? DEFAULT_TENANCY_CACHE_TTL_MS;
+    const maxEntries = opts.maxEntries ?? DEFAULT_TENANCY_CACHE_MAX_ENTRIES;
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) {
+      throw new RangeError(`ttlMs must be a positive safe integer (got ${String(ttlMs)})`);
+    }
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError(`maxEntries must be a positive safe integer (got ${String(maxEntries)})`);
+    }
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+    this.now = opts.now ?? Date.now;
+  }
+
+  async binding(bindingId: string | null): Promise<RegistryBinding | null> {
+    if (bindingId === null) return null;
+    const validated = parseBindingId(bindingId);
+    const now = this.now();
+    const cached = this.entries.get(validated);
+    if (cached !== undefined) {
+      if (cached.expiresAt > now) {
+        // Refresh LRU recency on hit.
+        this.entries.delete(validated);
+        this.entries.set(validated, cached);
+        this.hits += 1;
+        return cached.value;
+      }
+      this.entries.delete(validated);
+    }
+    this.misses += 1;
+    const resolved = await this.inner.binding(validated);
+    if (resolved !== null) {
+      this.entries.delete(validated);
+      while (this.entries.size >= this.maxEntries) {
+        const oldestKey = this.entries.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.entries.delete(oldestKey);
+        this.evictions += 1;
+      }
+      this.entries.set(validated, { value: resolved, expiresAt: this.now() + this.ttlMs });
+    }
+    return resolved;
+  }
+
+  invalidate(bindingId: string): boolean {
+    return this.entries.delete(bindingId);
+  }
+
+  pruneExpired(nowMs: number = this.now()): number {
+    let pruned = 0;
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= nowMs) {
+        this.entries.delete(key);
+        pruned += 1;
+      }
+    }
+    return pruned;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
+  getStats(): TenancyCacheStats {
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      size: this.entries.size,
+    };
+  }
+
+  resetStats(): void {
+    this.hits = 0;
+    this.misses = 0;
+    this.evictions = 0;
   }
 }
