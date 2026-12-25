@@ -123,3 +123,10 @@ outside the source report the source page count.
 - `Pdf.PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)]` — error type returned by `Pdf.render_page_window`.
 - `Pdf.PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)]` — error type returned by `Pdf.indices_from_ranges`.
 - `Pdf.PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)]` — error type returned by `Pdf.render_pages`.
+
+## Low-level encoding and cross-reference helpers
+
+- `Pdf.pad_10_digits : U64 -> Str` — zero-pads a non-negative integer to 10 ASCII digits for PDF cross-reference (`xref`) table entries.
+- `Pdf.pdf_escape : Str -> Str` — escapes a string for PDF literal text `(...)`, keeping printable ASCII (`0x20..0x7E`) verbatim, escaping `\`, `(`, and `)`, normalizing tabs to spaces, stripping control bytes, emitting supported WinAnsi glyphs as three-digit octal escapes, and mapping unsupported non-ASCII UTF-8 to `?`.
+- `Pdf.normalized_glyph_count : List(U8) -> U64` — counts glyphs after normalization to ASCII and recognized two- or three-byte WinAnsi sequences.
+- `Pdf.extended_winansi : List(U8), U64 -> Try({ code : U8, width : U64 }, [Unsupported])` — looks up a supported multi-byte UTF-8 sequence starting at the given byte index against PDF Reference 1.7 Appendix D WinAnsi (Windows code page 1252).
