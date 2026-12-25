@@ -39,3 +39,8 @@ This supplement synthesizes the HTTP authentication challenge-response framework
 
 - [RFC 9110: HTTP Semantics -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc9110)
 - [RFC 7235: HTTP/1.1 Authentication -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc7235)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Non-compliant `401` breaks standard HTTP clients and OAuth2/OIDC libraries | Returning `401 Unauthorized` without a `WWW-Authenticate` challenge header | Always emit at least one `WWW-Authenticate` challenge (e.g., `Bearer realm="..."`) on every `401`, or return `403` when no challenge applies |
+| Client auth parser crashes on multi-scheme headers | Splitting `WWW-Authenticate` naively on `,` instead of parsing RFC 9110 `1#challenge` grammar | Use a standards-compliant challenge parser that handles multiple header lines, quoted strings, and comma-delimited `auth-param`s |
+| Infinite authentication retry loop | Client blindly retries `401` when the server repeats the identical challenge | Stop automatic retries after a failed attempt with the same challenge and surface the diagnostic response body |

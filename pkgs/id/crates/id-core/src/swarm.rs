@@ -575,7 +575,7 @@ mod tests {
             holder: 0,
             range: ByteRange::new(blob(1), blob(2)),
         });
-        assert!(s.assignments().is_empty());
+        assert_eq!(s.assignments(), [] as [crate::swarm::Assignment; 0]);
         assert_eq!(s.uncovered(), Some(ByteRange::new(0, blob(1))));
         assert!(!s.is_complete());
     }
@@ -608,7 +608,7 @@ mod tests {
             }
         }
         let retry = s.assignments();
-        assert!(!retry.is_empty());
+        assert_ne!(retry, [] as [crate::swarm::Assignment; 0]);
         assert!(retry.iter().all(|a| a.holder == 1));
         assert!(
             s.assignments().is_empty(),
@@ -676,7 +676,7 @@ mod tests {
             );
             s.apply(SchedEvent::Missing { holder, range });
         }
-        assert!(s.assignments().is_empty());
+        assert_eq!(s.assignments(), [] as [crate::swarm::Assignment; 0]);
         assert_eq!(s.uncovered(), Some(range));
     }
 

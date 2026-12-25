@@ -32,3 +32,4 @@ PostgreSQL's documentation highlights a critical architectural limitation of ser
   2. Verify `ALTER ROLE alice PASSWORD 'abcdefghij'` (letters only, no non-letter) is rejected with `ERROR: password must contain both letters and nonletters`.
   3. Verify `ALTER ROLE alice PASSWORD 'myalice123'` or `'ecila9999'` (contains username or reversed username) is rejected.
   4. Verify `ALTER ROLE alice PASSWORD 'Str0ng!Pass9'` succeeds cleanly, and document/test that pre-hashed `SCRAM-SHA-256$...` input bypasses plaintext complexity checks.
+- **Primary Source**: PostgreSQL Documentation, *F.26. passwordcheck -- check password strength* -- https://www.postgresql.org/docs/current/passwordcheck.html

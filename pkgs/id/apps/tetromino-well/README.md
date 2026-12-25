@@ -17,11 +17,11 @@ From `app.toml` and `game/Game.roc`:
 
 | Command                   | Action                                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `left` / `a` / `l`        | Move cursor left (clamped to `0`)                                                                              |
-| `right` / `d` / `r`       | Move cursor right (clamped to piece width in active facing)                                                    |
-| `rot` / `cw` / `q` / `e`  | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                              |
+| `left` / `a` / `h`        | Move cursor left (clamped to `0`)                                                                              |
+| `right` / `d` / `l` / `r` | Move cursor right (clamped to piece width in active facing)                                                    |
+| `rot`/`cw`/`q`/`e`/`w`/`up` | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                            |
 | `ccw` / `z`               | Rotate counter-clockwise, clamping cursor column                                                               |
-| `drop` / `space` / `x`    | Hard drop current piece at selected facing and column                                                          |
+| `drop`/`space`/`x`/`s`/`down` | Hard drop current piece at selected facing and column                                                      |
 | `place <rot> <col>`       | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`)                |
 | `audit`                   | Show `Score.audit` breakdown and `Replay.play` verification                                                    |
 | `trace`                   | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`)                                  |
@@ -119,7 +119,7 @@ Top-Out Markers:
 
 ## Verification
 
-`game/Game.roc` defines 33 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+`game/Game.roc` defines 34 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
 
 ```sh
 roc test pkgs/id/apps/tetromino-well/game/main.roc

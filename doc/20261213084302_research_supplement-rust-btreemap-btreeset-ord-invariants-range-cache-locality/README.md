@@ -38,3 +38,7 @@ This supplement synthesizes Rust standard-library ordered B-tree map invariants,
 ## 5. Sources
 
 - [BTreeMap in std::collections -- Rust Documentation](https://doc.rust-lang.org/std/collections/struct.BTreeMap.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Flaky snapshot tests or non-reproducible build artifacts | Using `HashMap` where deterministic key ordering is required | Use `BTreeMap` for config serialization, manifest generation, and snapshot-tested maps |
+| Unreachable entries after interior mutation of a key | Key struct embeds `Cell`/`RefCell` fields compared inside `Ord` | Keep ordering fields strictly immutable while inserted, or `remove` -> mutate -> `insert` explicitly |

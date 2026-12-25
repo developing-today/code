@@ -40,3 +40,4 @@ RFC 8906 Section 3 specifies the exact response an authoritative server MUST ret
   2. Verify query with `EDNS version = 1` returns `BADVERS` (`RCODE = 16`) with `OPT` version `0`.
   3. Verify query carrying an unknown EDNS option code (`+ednsopt=65001`) succeeds with `NOERROR` and omits the unknown option in the reply.
   4. Verify query with unknown `Z` flag bit returns `NOERROR` with the unknown flag bit cleared (`0`).
+- **Primary Source**: M. Andrews and R. Bellis, *A Common Operational Problem in DNS Servers: Failure to Communicate*, RFC 8906 (BCP 231), September 2020 -- https://www.rfc-editor.org/rfc/rfc8906

@@ -764,3 +764,36 @@ test('numbered disc oracle: disc-to-disc journeys stop upright at the known entr
   m.advance(320)
   assert.deepEqual(m.player,stationPoint(p))
 })
+
+test('Underground path oracle • both directions follow one row and an aligned rise, including reduced motion',()=>{
+  const walk={x:4*WAREHOUSE_W,y:-4*WAREHOUSE_H,kind:'tube'}
+  for(const stop of [{x:0,y:0},{x:4,y:4},{x:6,y:5,port:2},{x:2,y:1,port:3}]){
+    const iris={...stationPoint(stop),kind:'iris'}
+    const entry=tubeFrame(walk,iris,3.39)
+    assert.equal(Math.abs(entry.x-iris.x),176)
+    assert.equal(entry.y,iris.y+32)
+    for(let ms=3390;ms<=3600;ms++){
+      const t=ms/1000
+      const out=tubeFrame(walk,iris,t),back=tubeFrame(iris,walk,5.1-t)
+      for(const v of [out,back]){
+        assert.ok(Math.abs(v.y-entry.y)<1e-6||Math.abs(v.x-iris.x)<1e-6)
+        assert.ok(Math.hypot(out.x-back.x,out.y-back.y)<1e-6)
+      }
+    }
+    const launch={x:walk.x,y:walk.y,trip:[1000,walk.x,walk.y,iris.x,iris.y,0]}
+    const reverse={x:iris.x,y:iris.y,trip:[1000,iris.x,iris.y,walk.x,walk.y,1]}
+    for(const ms of [200,1200,1700,3200,3800,4900]){
+      const out=replayTrip(launch,1000+ms,true),back=replayTrip(reverse,6100-ms,true)
+      assert.equal(out.x,back.x)
+      assert.equal(out.y,back.y)
+    }
+  }
+})
+
+test('Direction oracle • an unavailable walk-in must never be converted to a new iris trip',()=>{
+  const disc={x:1,y:2,kind:'iris'},dest={x:4,y:0,kind:'tube'}
+  assert.deepEqual(routeTrip(disc,dest,[{x:0,y:0}]),[])
+  assert.deepEqual(routeTrip({x:0,y:0,kind:'tube'},dest,[dest]),[])
+  assert.deepEqual(routeTrip(disc,dest,[dest]).map(p=>p.toKind),['tube'])
+  assert.deepEqual(routeTrip(disc,{...dest,kind:'iris'},[dest]).map(p=>p.toKind),['tube','iris'])
+})

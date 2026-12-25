@@ -38,3 +38,9 @@ Non-plain-text archives carry a Table of Contents (TOC) that lets operators insp
 - **Row-Level Security (`--enable-row-security`)**: By default `pg_restore` sets `row_security = off` so all rows load cleanly (failing if the restoring role lacks bypass privileges). Pass `--enable-row-security` only when restoring as a non-bypass role into RLS-protected tables.
 - **Optimizer Statistics**: Modern PostgreSQL `pg_restore` restores optimizer statistics if present in the dump; otherwise run `ANALYZE` across restored tables before serving production traffic.
 - **`--disable-triggers`**: Applies only to data-only restores (`--data-only`) to bypass trigger firing during bulk load.
+| Option | Behavior | Hard Compatibility Constraints |
+| --- | --- | --- |
+| `-j njobs` / `--jobs=njobs` | Runs data loading, index builds, and constraint creation concurrently across up to `njobs` sessions. | Requires custom (`-Fc`) or directory (`-Fd`) format from a regular file/directory (never stdin/pipe). Mutually exclusive with `--single-transaction`. |
+| `-1` / `--single-transaction` | Wraps the entire restore in `BEGIN` / `COMMIT` for all-or-nothing atomicity. | Implies `--exit-on-error`. Cannot be combined with `--jobs` (`-j`) or `--create` (`-C`). |
+| `-e` / `--exit-on-error` | Halts immediately on the first SQL error instead of continuing and leaving a partially restored schema. | Default `pg_restore` behavior continues past errors unless `-e` or `-1` is explicitly passed. |
+| `--section=pre-data\|data\|post-data` | Restores one phase at a time (`pre-data` DDL, `data` table rows + large objects, `post-data` indexes/triggers/rules/constraints). | Enables custom actions or differing `-j` concurrency between bulk data load and index builds. |

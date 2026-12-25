@@ -45,3 +45,8 @@ RFC 9293 replaces RFC 793 as the authoritative base TCP specification (`STD 7`):
 
 - [RFC 9293 (STD 7): Transmission Control Protocol (TCP) -- RFC Editor](https://www.rfc-editor.org/rfc/rfc9293.txt)
 - [RFCs about TCP -- RFC Editor](https://www.rfc-editor.org/subjects/tcp/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Infinite loop or DoS on malformed TCP options | Option parser increments offset by raw option `Length` without checking `Length < 2` or remaining header bytes | Enforce `MUST-7` bounds checks before advancing the option cursor and support unaligned reads (`MUST-64`) |
+| Off-path session injection / blind reset | Predictable Initial Sequence Numbers (legacy RFC 793 clock-only ISN) | Implement RFC 9293 / RFC 6528 cryptographic ISN randomization and RFC 5961 RST mitigation rules |
+| Silent corruption on middlebox or NIC offload bugs | Skipping software/hardware TCP checksum verification | Enforce `MUST-2` / `MUST-3` checksum generation and validation on every segment path |

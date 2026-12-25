@@ -250,6 +250,43 @@ Backoff := {}.{
         }
         { initial: policy.initial, ceiling: policy.ceiling, retries }
     }
+
+    ## Return a copy of `policy` with an updated `initial` delay.
+    with_initial : Policy, U64 -> Policy
+    with_initial = |policy, initial| {
+        initial,
+        ceiling: policy.ceiling,
+        retries: policy.retries,
+    }
+
+    ## Return a copy of `policy` with an updated `ceiling` delay.
+    with_ceiling : Policy, U64 -> Policy
+    with_ceiling = |policy, ceiling| {
+        initial: policy.initial,
+        ceiling,
+        retries: policy.retries,
+    }
+
+    ## Decrease `policy.retries` by `drop`, saturating at zero.
+    sub_retries : Policy, U64 -> Policy
+    sub_retries = |policy, drop| {
+        retries = if drop >= policy.retries { 0 } else { policy.retries - drop }
+        { initial: policy.initial, ceiling: policy.ceiling, retries }
+    }
+
+    ## Retry-count progress in permille (`0..1000`) without U64 overflow.
+    ## Returns `1000` when `policy.retries == 0` or `used >= policy.retries`.
+    progress_permille : Policy, U64 -> U64
+    progress_permille = |policy, used| {
+        if policy.retries == 0 or used >= policy.retries {
+            1000
+        } else if used <= 18446744073709551615 / 1000 {
+            (used * 1000) / policy.retries
+        } else {
+            q = used / (policy.retries / 1000)
+            if q > 1000 { 1000 } else { q }
+        }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -469,3 +506,21 @@ expect {
     p1.initial == 5 and p1.ceiling == 19 and p1.retries == 7
         and p2.retries == 18446744073709551615
 }
+
+expect {
+    base = { initial: 5, ceiling: 19, retries: 4 }
+    p_init = Backoff.with_initial(base, 12)
+    p_ceil = Backoff.with_ceiling(base, 40)
+    p_sub = Backoff.sub_retries(base, 2)
+    p_zero = Backoff.sub_retries(base, 99)
+    p_init.initial == 12 and p_init.ceiling == 19 and p_init.retries == 4
+        and p_ceil.initial == 5 and p_ceil.ceiling == 40 and p_ceil.retries == 4
+        and p_sub.retries == 2
+        and p_zero.retries == 0
+}
+expect Backoff.progress_permille(Backoff.none, 0) == 1000
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 1) == 250
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 4) == 1000
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 10) == 1000
+expect Backoff.progress_permille({ initial: 1, ceiling: 10, retries: 10000000000000000000 }, 5000000000000000000) == 500

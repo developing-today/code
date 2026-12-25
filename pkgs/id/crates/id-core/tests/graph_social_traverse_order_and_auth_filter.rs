@@ -62,5 +62,5 @@ fn traverse_orders_children_dedups_and_excludes_unauthorized_subtrees() {
         false
     });
     assert!(empty.complete);
-    assert!(empty.entries.is_empty());
+    assert_eq!(empty.entries, [] as [id_core::social_object::TraversalEntry; 0]);
 }

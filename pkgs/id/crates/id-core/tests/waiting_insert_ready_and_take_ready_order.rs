@@ -25,5 +25,5 @@ fn dep_free_inserts_bypass_hold_and_preserve_order_in_take_ready() {
 
     assert!(pool.is_empty());
     assert_eq!(pool.take_ready(), vec!["first", "second"]);
-    assert!(pool.take_ready().is_empty());
+    assert_eq!(pool.take_ready(), [] as [&str; 0]);
 }

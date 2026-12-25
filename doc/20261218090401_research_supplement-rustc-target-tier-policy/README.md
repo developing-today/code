@@ -25,3 +25,4 @@ Rust classifies compilation targets into three formal support tiers based on con
 
 - **New targets** enter at Tier 3 via a PR to `rust-lang/rust` completing the Tier 3 checklist and adding platform documentation under `src/doc/rustc/src/platform-support`.
 - **Promotion / demotion** follows the compiler team's Forge procedures: targets advance when CI capacity, maintainer coverage, and test reliability meet the next tier's bar, and demote (or split legacy OS baselines into a lower-tier target) when upstream OS versions reach end-of-life or CI/maintainer support lapses.
+- **Primary Source**: The rustc Book, *Target Tier Policy*: https://doc.rust-lang.org/rustc/target-tier-policy.html

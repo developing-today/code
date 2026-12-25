@@ -1,33 +1,50 @@
 # ProseMirror
 
-- **Status:** `Active Baseline`
-- **Category:** `software-tool`
-- **Tracking Issue(s):** `#28273`, `#28275`, `#28444`, `#26242`, `#26263`, `#26288`
-- **Related Entries:** [`prosemirror-collab-steps.md`](../protocols-standards/prosemirror-collab-steps.md), [`id-graph-v1.md`](../protocols-standards/id-graph-v1.md)
-- **Last Updated:** `2026-12-20`
+- **Status**: Active Baseline (Refreshed in Lane 3 `b009`)
+- **Category**: Software & Tools — Rich-Text / Structured Document Editor Toolkit
+- **Last Verified**: 2026-12-20
+- **Repository Usage**: Installed in `pkgs/id-explorer/package.json` (`prosemirror-collab`, `prosemirror-commands`, `prosemirror-history`, `prosemirror-inputrules`, `prosemirror-keymap`, `prosemirror-model`, `prosemirror-schema-basic`, `prosemirror-schema-list`, `prosemirror-state`, `prosemirror-transform`, `prosemirror-view`).
+- **Related Issues**: `#20785`, `#28273`, `#28275`, `#28444`, `#26242`, `#26263`, `#26288`, `#28280`, `#28285`
+- **Related Catalog Entries**:
+  - [Android Kotlin, Jetpack Compose, KMP, and Rust/UniFFI Architecture](../topics-concepts/android-kotlin-compose-kmp-rust-architecture.md)
+  - [Lane 3 Batch 009 Status](../STATUS-lane3-b009.md)
 
-## 1. Overview
+## Overview
 
-ProseMirror is a modular JavaScript toolkit for building schema-constrained rich-text editors using immutable document trees, invertible transform steps, and plugins.
+ProseMirror is a modular toolkit for building structured, schema-validated rich-text editors on top of browser `contenteditable`. Rather than treating the DOM as the source of truth, ProseMirror models documents as immutable, persistent node trees updated via atomic `Transaction` objects composed of invertible `Step` transforms. This architecture makes it a strong fit for `pkgs/id-explorer` and the `id` ecosystem's collaborative editing, structured wiki/vault links (`[[` autocomplete and Atlas embeds delivered in Wave 1D/2D `#28273`, `#28280`, `#28285`), and deterministic serialization.
 
-## 2. Architecture / Mechanics / Specification
+## Core Architecture & Modules Used in `pkgs/id-explorer`
 
-- Document state is strictly validated against a declarative `Schema` (nodes, marks, content expressions).
-- Edits are represented as atomic `Step` objects that support rebasing (`prosemirror-collab`) for centralized-authority collaborative editing.
-- Supports custom input rules, keymaps, decorations (collaborator carets, autocomplete popups), and undo history.
+- **Document & Schema (`prosemirror-model`, `prosemirror-schema-basic`, `prosemirror-schema-list`)**: Enforces strict structural invariants so malformed HTML or arbitrary DOM mutations cannot corrupt document state.
+- **State & Transforms (`prosemirror-state`, `prosemirror-transform`, `prosemirror-history`)**: Immutable `EditorState` transitions with step mapping (`Mapping`) for rebaseable history and collaborative edits.
+- **Collaboration (`prosemirror-collab`)**: Authority-sequenced step rebasing; pairs cleanly with backend sync or CRDT bridges when offline-first merging is required.
+- **View & Input (`prosemirror-view`, `prosemirror-commands`, `prosemirror-inputrules`, `prosemirror-keymap`)**: Reconciles `EditorState` to the DOM while intercepting browser `beforeinput`, selection, and IME composition events.
 
-## 3. State of the Art & Prior Art
+## Known Operational & Runtime Edge Cases (2026 Audit)
 
-Comparable to Tiptap (built atop ProseMirror), Lexical, Slate, and CRDT-backed editors (Yjs/Automerge/Loro). Strengths: predictable schema invariants, invertible step logs, small bundle footprint. Limits: `prosemirror-collab` requires a central authority to sequence versions; true offline P2P merging requires pairing with a CRDT or explicit conflict-resolution UX.
+### 1. Android IME & Composition Handling
+- **Composition Model**: Since `prosemirror-view` 1.9.0, ProseMirror no longer freezes DOM synchronization for the entire duration of an IME composition; instead, it emits fine-grained transactions during composition while avoiding decoration mutations on the actively composed text node unless the node itself is replaced (which forces composition termination).
+- **Android `contenteditable` Pitfalls**: Almost all typing on Android soft keyboards flows through IME composition. Inclusive marks and synthetic mark-cursor DOM elements can still trigger single-character selection jumps or split-mark glitches on Android WebView/Chrome.
+- **Step Volume on CJK / IME Input**: Fine-grained composition transactions generate multiple intermediate steps per committed word; persistence layers and collaborative sync logs should apply step merging or debounce history/storage writes rather than storing every intermediate composition step verbatim.
 
-## 4. Related Entities for Recursive Discovery
+### 2. Large Document Performance & Browser Reflows
+- **Chromium `contenteditable` Bottleneck**: On very large documents (50+ to 100+ pages), typing and layout lag in Chromium-based browsers is frequently dominated by browser `contenteditable` reflows and third-party spellcheck/grammar extensions (e.g., Grammarly, OS spellcheckers) running in the same browsing context.
+- **Focus Class Reflows**: Toggling wrapper classes such as `ProseMirror-focused` on focus/blur can trigger full-document style recalculation and multi-hundred-millisecond stalls on massive documents if CSS selectors descend from `.ProseMirror-focused`.
+- **Custom Style / Decoration Plugins**: Recomputing node attributes or heavy decoration sets across the entire document on every transaction degrades O(N) with document length; use `DecorationSet.map(tr.mapping, tr.doc)` and scope recalculations to changed ranges (`tr.steps`).
 
-- Yjs / Automerge / Loro CRDTs
-- Operational Transformation (OT) vs Sequence CRDTs
-- `[[` wikilink autocomplete & embed decorations
+## Integration Checklist for `id-explorer` & Future Mobile WebViews
 
-## Supplemental: Relevance to `developing-today/code`
+- Keep `.ProseMirror-focused` CSS rules flat (avoid deep descendant selectors that force full-tree style invalidation).
+- Debounce or merge intermediate IME composition steps before persisting snapshots or transmitting over collaborative channels.
+- When evaluating Android WebView embedding vs. native Jetpack Compose text surfaces, test Android Gboard composition + `[[` autocomplete triggers explicitly on physical devices.
+- For documents exceeding ~50 pages, consider section-level chunking or viewport virtualization rather than rendering a monolithic `contenteditable` tree.
 
-- Installed in `pkgs/id-explorer/package.json` (`prosemirror-{collab,commands,history,inputrules,keymap,model,schema-basic,schema-list,state,transform,view}`).
-- Wave 1D/2D (`#28273`, `#28280`, `#28285`) added `Vault` `[[` autocomplete and Atlas embeds.
-- Open follow-ups: `#26242` (auto-collapse chrome), `#26263` (conflict UX), `#26288` (collaborator presence/remote carets).
+## Verified References
+
+- [ProseMirror Official Guide & Reference](https://prosemirror.net/docs/guide/)
+- [Composition Overhaul (`prosemirror-view` 1.9.0) — discuss.ProseMirror](https://discuss.prosemirror.net/t/composition-overhaul/1923)
+- [Contenteditable on Android Pitfalls & Mark Cursor Issues — discuss.ProseMirror](https://discuss.prosemirror.net/t/contenteditable-on-android-is-the-absolute-worst/3810)
+- [IME / Composition and Flushing the DOM — discuss.ProseMirror](https://discuss.prosemirror.net/t/ime-composition-and-flushing-the-dom/1756)
+- [Performance Issues with ProseMirror and Chrome on Large Documents — discuss.ProseMirror](https://discuss.prosemirror.net/t/performance-issues-with-prosemirror-and-chrome/2498)
+- [`ProseMirror-focused` Class Reflow Lag in Huge Documents — discuss.ProseMirror](https://discuss.prosemirror.net/t/class-name-prosemirror-focused-cause-lag-in-huge-documents/6033)
+- [Optimizing ProseMirror Custom Style Plugins for Large Documents — discuss.ProseMirror](https://discuss.prosemirror.net/t/optimizing-prosemirror-custom-style-plugin-for-large-documents/8252)

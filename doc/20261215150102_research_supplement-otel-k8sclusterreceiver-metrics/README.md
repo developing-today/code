@@ -33,3 +33,12 @@ Unlike `kubeletstatsreceiver` (which runs per node as a DaemonSet), the Kubernet
 
 - Pair multi-replica `k8s_cluster` deployments with `k8s_leader_elector` to prevent duplicate series.
 - Explicitly configure `allocatable_types_to_report` (e.g., `[cpu, memory]`) and desired `node_conditions_to_report` if capacity or pressure alerts depend on them.
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `auth_type` | `serviceAccount` | Supports `serviceAccount`, `kubeConfig`, or `none`. |
+| `distribution` | `kubernetes` | `kubernetes` or `openshift` (adds OpenShift-specific metrics). |
+| `node_conditions_to_report` | `[Ready]` | Emits one metric per listed node condition (for example, `k8s.node.condition_ready`, `k8s.node.condition_memory_pressure`). |
+| `allocatable_types_to_report` | `[]` | Opt-in list from `cpu`, `memory`, `ephemeral-storage`, `pods`; empty emits no allocatable metrics. |
+| `collect_sidecar_container_metrics` | `false` | Opt-in metrics/entities for native sidecar init containers (`restartPolicy: Always`). |
+| `collect_all_init_container_metrics` | `false` | Opt-in metrics/entities for all init containers. |
+| `collect_ephemeral_container_metrics` | `false` | Opt-in metrics/entities for debug/ephemeral containers. |

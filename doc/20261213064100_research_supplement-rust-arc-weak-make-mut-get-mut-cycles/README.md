@@ -47,3 +47,7 @@ Shared references disallow mutation by default, but `Arc` provides two lock-free
 
 - [Arc in std::sync -- Rust Documentation](https://doc.rust-lang.org/std/sync/struct.Arc.html)
 - [Weak in std::sync -- Rust Documentation](https://doc.rust-lang.org/beta/std/sync/struct.Weak.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Unexpected deep clones on `Arc::make_mut` | Lingering `Weak` pointers force `make_mut` to clone `T` even when `strong_count == 1` | Drop or avoid `Weak` handles on structures mutated via `Arc::make_mut`, or audit with `Arc::weak_count` |
+| Unnecessary atomic contention in single-threaded code | Defaulting to `Arc<T>` where data never crosses threads | Prefer `Rc<T>` inside single-threaded event loops/executors to avoid atomic cache-line bouncing |

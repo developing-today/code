@@ -1,4 +1,7 @@
 //! Optional matched-budget experiment. Caches stay with the store that created them.
+//! ABI boundary: native Rust Bevy ECS benchmark host; invokes no Wasm guest
+//! exports directly (../pilot.rs drives ../../../roc-web-wasm/ABI.md `web_*` v1,
+//! distinct from ../../../roc-world/ABI.md `plaza_*` v1).
 use super::*;
 use crate::model::{initial, parse_plan};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

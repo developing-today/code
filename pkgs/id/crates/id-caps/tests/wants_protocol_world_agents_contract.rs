@@ -36,7 +36,7 @@ fn host_key() -> SigningKey {
 
 fn bridge() -> Result<BridgeSession, String> {
     BridgeSession::start(&v1_tool_definitions())
-        .map_err(|err| format!("failed to start v1 bridge session: {err}"))
+        .map_err(|err| format!("failed to start v1 bridge session: {err:?}"))
 }
 
 fn make_grant(agent: [u8; 32], role: &str, tools: &[&str]) -> RoleGrant {

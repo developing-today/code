@@ -50,6 +50,7 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
+import { createTerminal, deckPosition, DECK_POSITION_KEY, defaultDeck, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -438,7 +439,7 @@ const boroughUndo = [];
 let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {}, caveThrust;
-let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
+let pilot, pilotScreen, arcadeControls, arena, gamepadControls, quakeTerminal;
 let restoring = false;
 let replayActive = false;
 let intervals = [];
@@ -1380,7 +1381,15 @@ function controls(kind) {
   caveThrust = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
-  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  // Default button deck: every game without hand-built controls (touch
+  // screen, command pad, button list, club board) still gets nav + core
+  // buttons, plus buttons for actions its own text declares. Buttons send
+  // the keyboard's tokens, so keyboard play is unchanged.
+  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || classic || game?.family);
+  const viewText = (()=>{ try { return app?.view() ?? ""; } catch { return ""; } })();
+  const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
+  const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name})=>[key,{label,name}]));
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1392,7 +1401,8 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    if (deckLabels.has(key)) { b.setAttribute("aria-label", deckLabels.get(key).name); b.classList.add("default-deck-key"); }
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
@@ -1454,12 +1464,41 @@ function controls(kind) {
           if (rb) rb.textContent="Retry";
         }
       }
-      input(!pad && screenKeys.includes(key) ? encode(key) : key);
+      input(!pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
   }));
   pilot?.mount();
+  quakeTerminal?.destroy(); quakeTerminal = undefined;
+  document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  if (deck) {
+    $("keys").classList.add("default-deck");
+    // Text stays available beside the buttons; text-centric games get
+    // their command box back even if an earlier screen hid it.
+    if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
+    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
+    const terminalBtn = document.createElement("button");
+    terminalBtn.type = "button";
+    terminalBtn.textContent = "Terminal";
+    terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
+    terminalBtn.onclick = () => quakeTerminal.toggle();
+    const positionBtn = document.createElement("button");
+    positionBtn.type = "button";
+    const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
+    syncPosition();
+    positionBtn.setAttribute("aria-label", "Move the button controls to the top or bottom");
+    positionBtn.onclick = () => {
+      const top = !document.body.classList.contains("deck-top");
+      document.body.classList.toggle("deck-top", top);
+      try { localStorage.setItem(DECK_POSITION_KEY, top ? "top" : "bottom"); } catch {}
+      syncPosition();
+      surface.focus({preventScroll:true});
+    };
+    $("keys").append(terminalBtn, positionBtn);
+  } else {
+    $("keys").classList.remove("default-deck");
+  }
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
