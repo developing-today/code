@@ -16,6 +16,18 @@ QuestLog := {}.{
     max_page_size : U64
     max_page_size = 64
 
+    ## Maximum UTF-8 byte length for a quest entry ID.
+    max_id_bytes : U64
+    max_id_bytes = 64
+
+    ## Maximum UTF-8 byte length for a quest entry title.
+    max_title_bytes : U64
+    max_title_bytes = 160
+
+    ## Maximum total objectives supported per quest entry.
+    max_objectives : U64
+    max_objectives = 99
+
     ## Keep caller order within pinned and unpinned groups. Counts cover
     ## visible entries irrespective of the filter, offset, or page size.
     project : List(Entry), Filter, U64, U64 -> Try(Page, Failure)
@@ -139,13 +151,33 @@ QuestLog := {}.{
     ## Count of pinned rows currently displayed on the projected page.
     pinned_count : Page -> U64
     pinned_count = |page| List.len(List.keep_if(page.rows, |entry| entry.pinned))
+
+    ## Count how many rows on the current page are pinned.
+    pinned_count : Page -> U64
+    pinned_count = |page| List.fold(page.rows, 0, |count, entry| if entry.pinned { count + 1 } else { count })
+
+    ## Look up a quest entry by ID within a projected page.
+    find_on_page : Page, Str -> Try(Entry, [NotFound])
+    find_on_page = |page, id| match List.find_first(page.rows, |entry| entry.id == id) {
+        Ok(entry) => Ok(entry)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Count incomplete objectives remaining on a quest entry.
+    remaining_objectives : Entry -> U64
+    remaining_objectives = |entry|
+        if entry.objectives_done >= entry.objectives_total { 0 } else { entry.objectives_total - entry.objectives_done }
+
+    ## Total number of aligned pages needed to display all matching quests at a given page size.
+    total_pages : Page, U64 -> U64
+    total_pages = |page, limit|
+        if limit == 0 or page.total_matches == 0 { 0 } else { (page.total_matches + limit - 1) / limit }
 }
 
 OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
 
 AdjacentRow := { entry : QuestLog.Entry, index : U64 }.{}
 
-adjacent_index : List(QuestLog.Entry), Str, QuestLog.Direction -> Try(AdjacentRow, QuestLog.NavigateFailure)
 adjacent_index = |matches, anchor, direction| {
     count = List.len(matches)
     indexed = List.map_with_index(matches, |entry, i| { entry, i })
@@ -164,7 +196,6 @@ adjacent_index = |matches, anchor, direction| {
     }
 }
 
-ordered_quests : List(QuestLog.Entry), QuestLog.Filter, U64 -> Try(OrderedQuests, QuestLog.Failure)
 ordered_quests = |entries, filter, limit| {
     if List.len(entries) > QuestLog.max_entries { Err(QuestLog.Failure.TooManyEntries) }
     else if limit == 0 or limit > QuestLog.max_page_size { Err(QuestLog.Failure.BadPageSize) }
@@ -196,7 +227,6 @@ ordered_quests = |entries, filter, limit| {
     }
 }
 
-project_page : OrderedQuests, U64, U64 -> QuestLog.Page
 project_page = |ordered, offset, limit| {
     total_matches = List.len(ordered.matches)
     start = if offset > total_matches { total_matches } else { offset }
@@ -205,18 +235,16 @@ project_page = |ordered, offset, limit| {
         total_matches, remaining: total_matches - start - List.len(rows) }
 }
 
-is_current : QuestLog.Status -> Bool
 is_current = |status| match status {
     QuestLog.Status.Active | QuestLog.Status.Ready => Bool.True
     _ => Bool.False
 }
 
-valid : QuestLog.Entry -> Bool
 valid = |entry| {
     id_bytes = List.len(Str.to_utf8(entry.id))
     title_bytes = List.len(Str.to_utf8(entry.title))
-    id_bytes > 0 and id_bytes <= 64 and title_bytes > 0 and title_bytes <= 160 and
-        entry.objectives_total <= 99 and entry.objectives_done <= entry.objectives_total
+    id_bytes > 0 and id_bytes <= QuestLog.max_id_bytes and title_bytes > 0 and title_bytes <= QuestLog.max_title_bytes and
+        entry.objectives_total <= QuestLog.max_objectives and entry.objectives_done <= entry.objectives_total
 }
 
 expect {
@@ -264,4 +292,37 @@ expect {
         and QuestLog.objectives_remaining(ready) == 0
         and QuestLog.progress_percent(ready) == 100
         and QuestLog.pinned_count(page) == 1
+    entries = [
+        { id: "q0", title: "Secret", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 1 },
+        { id: "q1", title: "Main", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 1, objectives_total: 3 },
+        { id: "q2", title: "Pinned", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 2, objectives_total: 2 },
+        { id: "q3", title: "Side", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 0, objectives_total: 4 },
+        { id: "q4", title: "Old", status: QuestLog.Status.Done, pinned: Bool.False, objectives_done: 1, objectives_total: 1 },
+    ]
+    located = QuestLog.page_containing(entries, QuestLog.Filter.Current, "q3", 2) ?? crash "located q3"
+    all_page = QuestLog.project(entries, QuestLog.Filter.All, 0, 2) ?? crash "all_page"
+    located.offset == 2
+        and QuestLog.pinned_count(all_page) == 1
+        and QuestLog.total_pages(all_page, 2) == 2
+        and QuestLog.total_pages(all_page, 0) == 0
+        and match QuestLog.find_on_page(located.page, "q3") {
+            Ok(e) => QuestLog.remaining_objectives(e) == 4
+            Err(_) => Bool.False
+        }
+        and match QuestLog.find_on_page(located.page, "q2") {
+            Err(NotFound) => Bool.True
+            _ => Bool.False
+        }
+        and match QuestLog.page_containing(entries, QuestLog.Filter.Current, "q0", 2) {
+            Err(QuestLog.LocateFailure.NotVisible) => Bool.True
+            _ => Bool.False
+        }
+        and match QuestLog.page_containing(entries, QuestLog.Filter.Current, "q4", 2) {
+            Err(QuestLog.LocateFailure.NotVisible) => Bool.True
+            _ => Bool.False
+        }
+        and match QuestLog.page_containing(entries, QuestLog.Filter.All, "q1", 0) {
+            Err(QuestLog.LocateFailure.Projection(QuestLog.Failure.BadPageSize)) => Bool.True
+            _ => Bool.False
+        }
 }

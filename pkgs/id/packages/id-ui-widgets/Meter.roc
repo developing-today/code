@@ -34,37 +34,6 @@ Meter := {}.{
                 whole_segments: position / capacity, partial_bps: (position % capacity) * 10_000 / capacity, segments })
         }
     }
-    Segmented := { meter : Projection, fills : List(U64) }.{}
-
-    ## Renderer-ready basis points per segment, in fill order.
-    ## Return exactly the requested number of segments after validation.
-    project_segments : U64, U64, Thresholds, U64 -> Try(Segmented, Failure)
-    project_segments = |value, capacity, limits, segments| match project(value, capacity, limits, segments) {
-        Err(reason) => Err(reason)
-        Ok(meter) => {
-            fills = List.map_with_index(List.repeat(Bool.True, meter.segments), |_, index|
-                if index < meter.whole_segments { 10_000 }
-                else if index == meter.whole_segments { meter.partial_bps }
-                else { 0 }
-            )
-            Ok({ meter, fills })
-        }
-    }
-
-
-    Transition := { change_bps : I64, band_changed : Bool, overflow_changed : Bool, scale_changed : Bool }.{}
-
-    ## Compare rendered snapshots. Positive delta means a higher fill ratio.
-    ## The scale flag lets callers reset animation on capacity changes.
-    transition : Projection, Projection -> Transition
-    transition = |before, after| {
-        old_fill = if before.basis_points > 10_000 { 10_000 } else { before.basis_points }
-        new_fill = if after.basis_points > 10_000 { 10_000 } else { after.basis_points }
-        { change_bps: U64.to_i64_wrap(new_fill) - U64.to_i64_wrap(old_fill),
-            band_changed: bands_differ(before.band, after.band),
-            overflow_changed: before.overflow != after.overflow,
-            scale_changed: before.capacity != after.capacity or before.segments != after.segments }
-    }
 
     ## Whether the projected meter is empty.
     is_empty : Projection -> Bool
@@ -98,16 +67,6 @@ Meter := {}.{
     ## Whole percentage filled (`0..=100`) using integer flooring.
     fill_percent : Projection -> U64
     fill_percent = |p| p.basis_points / 100
-}
-
-bands_differ : Meter.Band, Meter.Band -> Bool
-bands_differ = |before, after| match (before, after) {
-    (Meter.Band.Empty, Meter.Band.Empty) => Bool.False
-    (Meter.Band.Critical, Meter.Band.Critical) => Bool.False
-    (Meter.Band.Low, Meter.Band.Low) => Bool.False
-    (Meter.Band.Normal, Meter.Band.Normal) => Bool.False
-    (Meter.Band.Full, Meter.Band.Full) => Bool.False
-    _ => Bool.True
 }
 
 expect {

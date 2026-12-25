@@ -10,6 +10,14 @@ TurnOrder := {}.{
     max_entries : U64
     max_entries = 64
 
+    ## Maximum UTF-8 byte length for a participant ID.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum UTF-8 byte length for a participant display label.
+    max_label_bytes : U64
+    max_label_bytes = 160
+
     ## Preserve the caller's order, including waiting and out entries.
     ## Nothing is active when active_id is empty. A stale or inactive ID
     ## is rejected rather than moved to the first eligible participant.
@@ -17,7 +25,7 @@ TurnOrder := {}.{
     project = |round, entries, active_id| {
         if round == 0 { Err(Failure.BadRound) }
         else if List.len(entries) > max_entries { Err(Failure.TooManyEntries) }
-        else if List.any(entries, |entry| !valid_text(entry.id, 48) or !valid_text(entry.label, 160)) { Err(Failure.BadEntry) }
+        else if List.any(entries, |entry| !valid_text(entry.id, max_id_bytes) or !valid_text(entry.label, max_label_bytes)) { Err(Failure.BadEntry) }
         else {
             seen = List.fold(entries, Dict.empty(), |ids, entry| Dict.insert(ids, entry.id, Bool.True))
             if Dict.len(seen) != List.len(entries) { Err(Failure.DuplicateId) }
@@ -33,6 +41,21 @@ TurnOrder := {}.{
     ## Whether any participant row is currently active.
     has_active : Panel -> Bool
     has_active = |panel| List.any(panel.rows, |row| row.active)
+
+    ## Whether the panel is idle (no participant row is currently active).
+    is_idle : Panel -> Bool
+    is_idle = |panel| !has_active(panel)
+
+    ## Total number of participants displayed in the panel.
+    total_count : Panel -> U64
+    total_count = |panel| List.len(panel.rows)
+
+    ## Look up a participant row by entry ID.
+    find_row : Panel, Str -> Try(Row, [NotFound])
+    find_row = |panel, entry_id| match List.find_first(panel.rows, |row| row.entry.id == entry_id) {
+        Ok(row) => Ok(row)
+        Err(_) => Err(NotFound)
+    }
 
     ## Return the active participant entry, or NoActive when no row is active.
     active_entry : Panel -> Try(Entry, [NoActive])
@@ -55,33 +78,11 @@ TurnOrder := {}.{
         List.map(List.keep_if(ordered, |row| !row.active and ready(row.entry)), |row| row.entry)
     }
 
-    StatusChange := { id : Str, before : Status, after : Status }.{}
-    Transition := { round_changed : Bool, active_changed : Bool, added : List(Str),
-        removed : List(Str), status_changes : List(StatusChange) }.{}
-
-    ## Compare two validated panels for announcements without advancing time.
-    ## Additions and status changes follow new order; removals follow old order.
-    transition : Panel, Panel -> Transition
-    transition = |before, after| {
-        old_status = List.fold(before.rows, Dict.empty(), |by_id, row|
-            Dict.insert(by_id, row.entry.id, row.entry.status))
-        new_status = List.fold(after.rows, Dict.empty(), |by_id, row|
-            Dict.insert(by_id, row.entry.id, row.entry.status))
-        changes = List.fold(after.rows, { added: [], statuses: [] }, |collected, row| {
-            id = row.entry.id
-            next = row.entry.status
-            match Dict.get(old_status, id) {
-                Err(_) => { ..collected, added: List.append(collected.added, id) }
-                Ok(previous) => if same_status(previous, next) { collected }
-                    else { { ..collected, statuses: List.append(collected.statuses, { id, before: previous, after: next }) } }
-            }
-        })
-        removed = List.fold(before.rows, [], |ids, row|
-            if Dict.contains(new_status, row.entry.id) { ids } else { List.append(ids, row.entry.id) })
-        old_active = match active_entry(before) { Ok(entry) => entry.id, Err(_) => "" }
-        new_active = match active_entry(after) { Ok(entry) => entry.id, Err(_) => "" }
-        { round_changed: before.round != after.round, active_changed: old_active != new_active,
-            added: changes.added, removed, status_changes: changes.statuses }
+    ## Return the next ready participant after the active row (or first ready when idle).
+    next_ready : Panel -> Try(Entry, [NoneReady])
+    next_ready = |panel| match List.get(upcoming_ready(panel), 0) {
+        Ok(entry) => Ok(entry)
+        Err(_) => Err(NoneReady)
     }
 
     ## Number of participants currently waiting for their turn.
@@ -121,18 +122,8 @@ TurnOrder := {}.{
     }
 }
 
-same_status : TurnOrder.Status, TurnOrder.Status -> Bool
-same_status = |a, b| match (a, b) {
-    (TurnOrder.Status.Ready, TurnOrder.Status.Ready) |
-    (TurnOrder.Status.Waiting, TurnOrder.Status.Waiting) |
-    (TurnOrder.Status.Out, TurnOrder.Status.Out) => Bool.True
-    _ => Bool.False
-}
-
-valid_text : Str, U64 -> Bool
 valid_text = |text, limit| List.len(Str.to_utf8(text)) <= limit and Str.trim(text) != ""
 
-ready : TurnOrder.Entry -> Bool
 ready = |entry| match entry.status {
     TurnOrder.Status.Ready => Bool.True
     _ => Bool.False

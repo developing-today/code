@@ -13,6 +13,9 @@ Base64 := {}.{
     decode : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
     decode = |text| Radix.decode(text, standard_value, 6, 4)
 
+    encode_no_pad : List(U8) -> Str
+    encode_no_pad = |bytes| Radix.encode(bytes, standard, 6, 0)
+
     encode_url : List(U8) -> Str
     encode_url = |bytes| Radix.encode(bytes, url, 6, 0)
 
@@ -170,13 +173,10 @@ Base64 := {}.{
     }
 }
 
-standard : List(U8)
 standard = Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
 
-url : List(U8)
 url = Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
-standard_value : U8 -> U64
 standard_value = |c| {
     if c >= 65 and c <= 90 { (c - 65).to_u64() }
     else if c >= 97 and c <= 122 { (c - 71).to_u64() }
@@ -186,7 +186,6 @@ standard_value = |c| {
     else { 64 }
 }
 
-url_value : U8 -> U64
 url_value = |c| {
     if c >= 65 and c <= 90 { (c - 65).to_u64() }
     else if c >= 97 and c <= 122 { (c - 71).to_u64() }
@@ -264,3 +263,9 @@ expect Base64.decode_url_unpadded("+/9mbw") == Err(InvalidChar(0))
 expect Base64.normalize_unpadded("aGVsbG8=") == Ok("aGVsbG8")
 expect Base64.normalize_unpadded("aGVsbG8") == Ok("aGVsbG8")
 expect Base64.normalize_unpadded("-_9mbw==") == Err(InvalidChar(0))
+expect Base64.encode_no_pad(Str.to_utf8("f")) == "Zg"
+expect Base64.encode_no_pad(Str.to_utf8("fo")) == "Zm8"
+expect Base64.encode_no_pad(Str.to_utf8("foo")) == "Zm9v"
+expect Base64.decode(Base64.encode_no_pad(Str.to_utf8("hello"))) == Ok(Str.to_utf8("hello"))
+expect Base64.encode_url_padded([251, 255, 102, 111]) == "-_9mbw=="
+expect Base64.decode_url(Base64.encode_url_padded([251, 255, 102, 111])) == Ok([251, 255, 102, 111])

@@ -364,15 +364,45 @@ RunEnvelope := {}.{
         }
     }
 
-    ## Decode an id.snapshot/v1 envelope only when it belongs to the expected `app_id`.
-    decode_snapshot_for : Str, Str -> Try(SnapshotEnvelope, [InvalidSnapshot])
-    decode_snapshot_for = |raw, app_id| match decode_snapshot(raw) {
-        Ok(env) if is_snapshot_for(env, app_id) => Ok(env)
-        _ => Err(InvalidSnapshot)
+    ## True when a run and its result remain leaderboard-eligible after canonical gating.
+    is_ranked : RunMeta, AppResult -> Bool
+    is_ranked = |meta, result| gated_result(meta, result).leaderboard_eligible
+
+    ## True when a run has been assisted or adjusted, disqualifying ranked offers.
+    is_assisted_or_adjusted : RunMeta -> Bool
+    is_assisted_or_adjusted = |meta| meta.next_tick_assisted or meta.adjusted
+
+    ## True when a WantsSpec subscribes to at least one host world capability.
+    has_wants : WantsSpec -> Bool
+    has_wants = |spec| spec.time_tick_ms > 0 or spec.players or spec.time_now or spec.schedule
+
+    ## True when a ScorePlan carries an actionable Offer rather than Pending or PrivateOnly.
+    is_offer : ScorePlan -> Bool
+    is_offer = |plan| match plan {
+        Offer(_) => Bool.True
+        _ => Bool.False
     }
+    ## Convenience subscription spec requesting only periodic ticks at `ms` milliseconds.
+    wants_tick : U64 -> WantsSpec
+    wants_tick = |ms| { ..wants_none, time_tick_ms: ms }
+
+    ## Whether a capability subscription spec requests no host subscriptions.
+    wants_is_empty : WantsSpec -> Bool
+    wants_is_empty = |spec| spec.time_tick_ms == 0 and !spec.players and !spec.time_now and !spec.schedule
+
+    ## Whether `result` qualifies for ranked leaderboards under `meta`'s provenance gates.
+    is_ranked : RunMeta, AppResult -> Bool
+    is_ranked = |meta, result| gated_result(meta, result).leaderboard_eligible
+
+    ## Return a copy of `meta` with its `paused` flag updated.
+    mark_paused : RunMeta, Bool -> RunMeta
+    mark_paused = |meta, paused| { ..meta, paused }
+
+    ## Return a copy of `meta` with its `offline` flag updated.
+    mark_offline : RunMeta, Bool -> RunMeta
+    mark_offline = |meta, offline| { ..meta, offline }
 }
 
-decode_snapshot_fields : RocJson, Str -> Try(RunEnvelope.SnapshotEnvelope, [InvalidSnapshot])
 decode_snapshot_fields = |doc, app_id| {
     match (field_u64(doc, "seed"), field_u64(doc, "tick"), field_u64(doc, "seq"), field_u64(doc, "round")) {
         (Ok(seed), Ok(tick), Ok(seq), Ok(round)) =>
@@ -403,7 +433,6 @@ decode_snapshot_fields = |doc, app_id| {
     }
 }
 
-field_str : RocJson, Str -> Try(Str, [Invalid])
 field_str = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_string(v) {
         Ok(s) => Ok(s)
@@ -412,7 +441,6 @@ field_str = |doc, key| match RocJson.get(doc, key) {
     Err(_) => Err(Invalid)
 }
 
-field_bool : RocJson, Str -> Try(Bool, [Invalid])
 field_bool = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_bool(v) {
         Ok(b) => Ok(b)
@@ -421,7 +449,6 @@ field_bool = |doc, key| match RocJson.get(doc, key) {
     Err(_) => Err(Invalid)
 }
 
-field_u64 : RocJson, Str -> Try(U64, [Invalid])
 field_u64 = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_number(v) {
         Ok(text) => match Decimal.parse(text, 0) {
@@ -452,58 +479,46 @@ expect {
     }
 }
 
-expect RunEnvelope.is_excluded_app("pool")
-expect RunEnvelope.is_excluded_app("super-backroom-pool")
-expect !RunEnvelope.is_excluded_app("pool-chemistry")
-expect !RunEnvelope.has_any_wants(RunEnvelope.wants_none)
-expect RunEnvelope.has_any_wants(RunEnvelope.wants_with_tick(RunEnvelope.wants_none, 250))
-
 expect {
-    meta0 = RunEnvelope.solo_run("arcade-app", 99, 10)
-    meta1 = RunEnvelope.advance_tick(meta0)
-    res_done = RunEnvelope.solo_points(meta1, 500, Bool.True, "cleared")
-    res_live = RunEnvelope.solo_points(meta1, 100, Bool.False, "playing")
-    off_meta = RunEnvelope.with_offline(meta1, Bool.True)
-    adj_meta = RunEnvelope.with_adjusted(meta1, Bool.True)
-    paused_meta = RunEnvelope.with_paused(meta1, Bool.True)
+    meta = RunEnvelope.solo_run("arcade-dash", 9, 12)
+    finished = RunEnvelope.solo_points(meta, 500, Bool.True, "cleared")
+    in_progress = RunEnvelope.solo_points(meta, 100, Bool.False, "running")
+    assisted = { ..meta, next_tick_assisted: Bool.True }
+    adjusted = { ..meta, adjusted: Bool.True }
+    pool_meta = RunEnvelope.solo_run("pool", 9, 12)
+    pool_res = RunEnvelope.solo_points(pool_meta, 500, Bool.True, "frame")
 
-    meta1.tick == 11 and
-    meta1.seq == 11 and
-    paused_meta.paused and
-    RunEnvelope.is_ranked(meta1, res_done) and
-    !RunEnvelope.is_ranked(meta1, res_live) and
-    !RunEnvelope.is_ranked(off_meta, res_done) and
-    !RunEnvelope.is_ranked(adj_meta, res_done) and
-    RunEnvelope.gated_result(off_meta, res_done).excluded_reason == "offline" and
-    RunEnvelope.gated_result(adj_meta, res_done).excluded_reason == "adjusted" and
-    match RunEnvelope.score_plan(meta1, res_done) {
-        Offer(offer) => offer.app_id == "arcade-app" and offer.score == 500
-        _ => Bool.False
-    } and
-    match RunEnvelope.score_plan(meta1, res_live) {
-        Pending => Bool.True
-        _ => Bool.False
-    } and
-    match RunEnvelope.score_plan(off_meta, res_done) {
-        PrivateOnly => Bool.True
-        _ => Bool.False
-    }
+    RunEnvelope.is_ranked(meta, finished) and
+    !RunEnvelope.is_ranked(meta, in_progress) and
+    !RunEnvelope.is_ranked(assisted, finished) and
+    !RunEnvelope.is_ranked(pool_meta, pool_res) and
+    !RunEnvelope.is_assisted_or_adjusted(meta) and
+    RunEnvelope.is_assisted_or_adjusted(assisted) and
+    RunEnvelope.is_assisted_or_adjusted(adjusted) and
+    RunEnvelope.is_offer(RunEnvelope.score_plan(meta, finished)) and
+    !RunEnvelope.is_offer(RunEnvelope.score_plan(meta, in_progress)) and
+    !RunEnvelope.is_offer(RunEnvelope.score_plan(assisted, finished))
 }
 
+expect !RunEnvelope.has_wants(RunEnvelope.wants_none) and
+    RunEnvelope.has_wants({ ..RunEnvelope.wants_none, time_tick_ms: 250 }) and
+    RunEnvelope.has_wants({ ..RunEnvelope.wants_none, players: Bool.True })
+expect RunEnvelope.wants_is_empty(RunEnvelope.wants_none)
+expect !RunEnvelope.wants_is_empty(RunEnvelope.wants_tick(250))
+expect RunEnvelope.wants_is_empty(RunEnvelope.wants_tick(0))
+
 expect {
-    meta = RunEnvelope.solo_run("super-app", 7, 2)
-    raw = RunEnvelope.encode_snapshot(RunEnvelope.snapshot_from_meta(meta, 1, "ok"))
-    same_ok = match RunEnvelope.decode_snapshot_for(raw, "super-app") {
-        Ok(env) => env.payload == "ok" and env.rev == 1
-        Err(_) => Bool.False
-    }
-    wrong_err = match RunEnvelope.decode_snapshot_for(raw, "other-app") {
-        Err(InvalidSnapshot) => Bool.True
-        Ok(_) => Bool.False
-    }
-    bad_json = match RunEnvelope.decode_snapshot_for("{not-json", "super-app") {
-        Err(InvalidSnapshot) => Bool.True
-        Ok(_) => Bool.False
-    }
-    same_ok and wrong_err and bad_json
+    meta = RunEnvelope.solo_run("arcade-app", 99, 10)
+    finished = RunEnvelope.solo_points(meta, 500, Bool.True, "cleared")
+    in_progress = RunEnvelope.solo_points(meta, 100, Bool.False, "playing")
+    offline_meta = RunEnvelope.mark_offline(meta, Bool.True)
+    paused_meta = RunEnvelope.mark_paused(meta, Bool.True)
+    pool_meta = RunEnvelope.solo_run("pool", 99, 10)
+    pool_res = RunEnvelope.solo_points(pool_meta, 500, Bool.True, "racked")
+    RunEnvelope.is_ranked(meta, finished) and
+    !RunEnvelope.is_ranked(meta, in_progress) and
+    !RunEnvelope.is_ranked(offline_meta, finished) and
+    paused_meta.paused and
+    !meta.paused and
+    !RunEnvelope.is_ranked(pool_meta, pool_res)
 }

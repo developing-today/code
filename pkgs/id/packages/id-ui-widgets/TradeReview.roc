@@ -5,6 +5,18 @@ TradeReview := {}.{
     Review := { reviewed : Offer }.{}
     Failure := [BadTradeId, EmptySide, TooManyItems, BadLine, DuplicateItem, ChangedOffer].{}
 
+    ## Maximum UTF-8 byte length for trade and item IDs.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum distinct line items allowed per side of a trade offer.
+    max_items_per_side : U64
+    max_items_per_side = 16
+
+    ## Maximum unit quantity allowed on a single trade line.
+    max_units_per_line : U64
+    max_units_per_line = 999
+
     review : Offer -> Try(Review, Failure)
     review = |offer| match validate(offer) {
         Ok(_) => Ok({ reviewed: offer })
@@ -18,9 +30,7 @@ TradeReview := {}.{
         (Err(reason), _) => Err(reason)
         (_, Err(reason)) => Err(reason)
         (Ok(_), Ok(_)) => {
-            viewed = old.reviewed
-            if viewed.trade_id == current.trade_id and viewed.revision == current.revision and
-                same_side(viewed.give, current.give) and same_side(viewed.receive, current.receive) {
+            if same_terms(old.reviewed, current) {
                 Ok({})
             } else { Err(Failure.ChangedOffer) }
         }
@@ -87,11 +97,9 @@ TradeReview := {}.{
     is_removed = |change| change.previous > 0 and change.current == 0
 }
 
-units_for : List(TradeReview.Line), Str -> U64
 units_for = |lines, item_id| List.fold_until(lines, 0.U64, |_, line|
     if line.item == item_id { Break(line.units) } else { Continue(0.U64) })
 
-side_difference : List(TradeReview.Line), List(TradeReview.Line) -> List(TradeReview.Change)
 side_difference = |before, after| {
     changed = List.fold(before, [], |result, old_line| {
         amount = units_for(after, old_line.item)
@@ -100,12 +108,36 @@ side_difference = |before, after| {
     })
     List.fold(after, changed, |result, new_line| if units_for(before, new_line.item) != 0 { result }
         else { List.append(result, { item: new_line.item, previous: 0, current: new_line.units }) })
+    ## Look up a line item by item ID on one side of a trade offer.
+    find_line : List(Line), Str -> Try(Line, [NotFound])
+    find_line = |lines, item_id| match List.find_first(lines, |line| line.item == item_id) {
+        Ok(line) => Ok(line)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Return the unit quantity for an item ID on a trade side, or 0 when absent.
+    units_for_item : List(Line), Str -> U64
+    units_for_item = |lines, item_id| match find_line(lines, item_id) {
+        Ok(line) => line.units
+        Err(_) => 0
+    }
+
+    ## Return Bool.True iff the item appears on either side of the trade offer.
+    has_item : Offer, Str -> Bool
+    has_item = |offer, item_id|
+        List.any(offer.give, |line| line.item == item_id) or List.any(offer.receive, |line| line.item == item_id)
+
+    ## Compare two offers for identical trade ID, revision, and unordered line terms.
+    same_terms : Offer, Offer -> Bool
+    same_terms = |left, right|
+        left.trade_id == right.trade_id
+            and left.revision == right.revision
+            and same_side(left.give, right.give)
+            and same_side(left.receive, right.receive)
 }
 
-valid_id : Str -> Bool
-valid_id = |id| List.len(Str.to_utf8(id)) <= 48 and Str.trim(id) != ""
+valid_id = |id| List.len(Str.to_utf8(id)) <= TradeReview.max_id_bytes and Str.trim(id) != ""
 
-validate : TradeReview.Offer -> Try({}, TradeReview.Failure)
 validate = |offer| {
     if !valid_id(offer.trade_id) { Err(TradeReview.Failure.BadTradeId) }
     else { match validate_side(offer.give) {
@@ -114,12 +146,11 @@ validate = |offer| {
     } }
 }
 
-validate_side : List(TradeReview.Line) -> Try({}, TradeReview.Failure)
 validate_side = |lines| {
     size = List.len(lines)
     if size == 0 { Err(TradeReview.Failure.EmptySide) }
-    else if size > 16 { Err(TradeReview.Failure.TooManyItems) }
-    else if List.any(lines, |line| !valid_id(line.item) or line.units == 0 or line.units > 999) {
+    else if size > TradeReview.max_items_per_side { Err(TradeReview.Failure.TooManyItems) }
+    else if List.any(lines, |line| !valid_id(line.item) or line.units == 0 or line.units > TradeReview.max_units_per_line) {
         Err(TradeReview.Failure.BadLine)
     } else {
         ids = List.fold(lines, Dict.empty(), |seen, line| Dict.insert(seen, line.item, Bool.True))
@@ -127,7 +158,6 @@ validate_side = |lines| {
     }
 }
 
-same_side : List(TradeReview.Line), List(TradeReview.Line) -> Bool
 same_side = |reviewed, current| List.len(reviewed) == List.len(current) and
     List.all(reviewed, |a| List.any(current, |b| a.item == b.item and a.units == b.units))
 
@@ -209,4 +239,27 @@ expect {
         and !TradeReview.is_added(removed_change)
         and !TradeReview.is_added(modified_change)
         and !TradeReview.is_removed(modified_change)
+    reordered = { ..offer, give: [{ item: "wood", units: 2 }, { item: "ore", units: 4 }] }
+    changed_qty = { ..offer, receive: [{ item: "gem", units: 2 }] }
+    bad_trade = { ..offer, trade_id: "   " }
+    zero_units = { ..offer, give: [{ item: "ore", units: 0 }] }
+    over_units = { ..offer, give: [{ item: "ore", units: 1000 }] }
+    TradeReview.units_for_item(offer.give, "ore") == 4
+        and TradeReview.units_for_item(offer.give, "missing") == 0
+        and TradeReview.has_item(offer, "gem")
+        and !TradeReview.has_item(offer, "coal")
+        and TradeReview.same_terms(offer, reordered)
+        and !TradeReview.same_terms(offer, changed_qty)
+        and match TradeReview.find_line(offer.give, "wood") {
+            Ok(line) => line.units == 2
+            Err(_) => Bool.False
+        }
+        and match TradeReview.find_line(offer.give, "gem") {
+            Err(NotFound) => Bool.True
+            _ => Bool.False
+        }
+        and match (TradeReview.review(bad_trade), TradeReview.review(zero_units), TradeReview.review(over_units)) {
+            (Err(TradeReview.Failure.BadTradeId), Err(TradeReview.Failure.BadLine), Err(TradeReview.Failure.BadLine)) => Bool.True
+            _ => Bool.False
+        }
 }

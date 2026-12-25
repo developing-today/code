@@ -36,6 +36,19 @@ DirectionInput := {}.{
     }
 
     ## True when a direction is currently held by any input source.
+    ## Release every input source at once, for example on focus loss or pause.
+    cancel_all : State -> State
+    cancel_all = |_| { keyboard: clear, pad: clear, touch: clear }
+
+    ## Read the held flags for one specific input source.
+    source_held : State, Source -> Held
+    source_held = |state, source| match source {
+        Source.Keyboard => state.keyboard
+        Source.Pad => state.pad
+        Source.Touch => state.touch
+    }
+
+    ## Return true when any input source currently holds the given direction.
     is_held : State, Direction -> Bool
     is_held = |state, direction| match direction {
         Direction.North => state.keyboard.north or state.pad.north or state.touch.north
@@ -62,12 +75,17 @@ DirectionInput := {}.{
     ## Release all directions across keyboard, pad, and touch sources.
     clear_all : State -> State
     clear_all = |_| { keyboard: clear, pad: clear, touch: clear }
+    ## Return true when at least one direction is held across any input source.
+    any_held : State -> Bool
+    any_held = |state|
+        is_held(state, Direction.North)
+            or is_held(state, Direction.East)
+            or is_held(state, Direction.South)
+            or is_held(state, Direction.West)
 }
 
-clear : DirectionInput.Held
 clear = { north: Bool.False, east: Bool.False, south: Bool.False, west: Bool.False }
 
-toggle : DirectionInput.Held, DirectionInput.Direction, Bool -> DirectionInput.Held
 toggle = |held, direction, down| match direction {
     DirectionInput.Direction.North => { ..held, north: down }
     DirectionInput.Direction.East => { ..held, east: down }
@@ -75,7 +93,6 @@ toggle = |held, direction, down| match direction {
     DirectionInput.Direction.West => { ..held, west: down }
 }
 
-bit : Bool -> I64
 bit = |value| if value { 1 } else { 0 }
 
 expect {

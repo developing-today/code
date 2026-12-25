@@ -7,14 +7,30 @@ Equipment := {}.{
     Row := { slot : Slot, occupant : Occupant, alternatives : List(Gear) }.{}
     Failure := [TooManyRows, BadText, DuplicateSlot, DuplicateGear, InvalidAssignment].{}
 
+    ## Maximum equipment slots (and assignments) accepted by project.
+    max_slots : U64
+    max_slots = 12
+
+    ## Maximum inventory gear items accepted by project.
+    max_inventory : U64
+    max_inventory = 48
+
+    ## Maximum UTF-8 byte length for slot and gear IDs.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum UTF-8 byte length for slot and gear labels.
+    max_label_bytes : U64
+    max_label_bytes = 160
+
     ## Preserve the supplied slot and gear order. Reject stale assignments
     ## or a gear item supplied for a different slot rather than masking it.
     project : List(Slot), List(Gear), List(Assignment) -> Try(List(Row), Failure)
     project = |slots, inventory, assignments| {
-        if List.len(slots) > 12 or List.len(inventory) > 48 or List.len(assignments) > 12 {
+        if List.len(slots) > max_slots or List.len(inventory) > max_inventory or List.len(assignments) > max_slots {
             Err(Failure.TooManyRows)
-        } else if List.any(slots, |slot| !valid_text(slot.id, 48) or !valid_text(slot.label, 160)) or
-            List.any(inventory, |gear| !valid_text(gear.id, 48) or !valid_text(gear.label, 160)) {
+        } else if List.any(slots, |slot| !valid_text(slot.id, max_id_bytes) or !valid_text(slot.label, max_label_bytes)) or
+            List.any(inventory, |gear| !valid_text(gear.id, max_id_bytes) or !valid_text(gear.label, max_label_bytes)) {
             Err(Failure.BadText)
         } else {
             slot_ids = List.fold(slots, Dict.empty(), |known, slot| Dict.insert(known, slot.id, Bool.True))
@@ -117,7 +133,6 @@ Equipment := {}.{
     }
 }
 
-valid_text : Str, U64 -> Bool
 valid_text = |text, cap| List.len(Str.to_utf8(text)) <= cap and Str.trim(text) != ""
 
 expect {

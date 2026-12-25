@@ -72,47 +72,35 @@ Panel := {}.{
     with_actions : Data, Str, List(Action) -> Str
     with_actions = |data, example_label, extra| render(data, List.concat(standard_actions(example_label), extra))
 
+    ## Construct a successful panel payload with result lines and a status message.
+    ok_panel : Str, Str, List(Str), Str -> Data
+    ok_panel = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.True }
+
+    ## Construct an error panel payload while optionally retaining previous result lines.
+    error_panel : Str, Str, List(Str), Str -> Data
+    error_panel = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.False }
+
     ## Report whether the panel carries any result lines.
     has_results : Data -> Bool
     has_results = |data| !List.is_empty(data.lines)
 
-    ## Report whether the panel is currently displaying an error state.
-    is_error : Data -> Bool
-    is_error = |data| !data.ok
-
-    ## Return the number of result lines carried by the panel.
+    ## Number of result lines currently carried by the panel.
     line_count : Data -> U64
     line_count = |data| List.len(data.lines)
 
-    ## Construct a successful panel data payload with ok set to True.
-    ok_data : Str, Str, List(Str), Str -> Data
-    ok_data = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.True }
+    ## Report whether the panel represents an error state.
+    is_error : Data -> Bool
+    is_error = |data| !data.ok
 
-    ## Construct an error panel data payload with ok set to False.
-    error_data : Str, Str, List(Str), Str -> Data
-    error_data = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.False }
-
-    ## Return a copy of the panel payload with updated result lines.
-    with_lines : Data, List(Str) -> Data
-    with_lines = |data, lines| { ..data, lines }
-
-    ## Append one result line to the panel payload.
-    append_line : Data, Str -> Data
-    append_line = |data, line| { ..data, lines: List.append(data.lines, line) }
-
-    ## Return a copy of the panel payload with an updated status or error message.
-    with_message : Data, Str -> Data
-    with_message = |data, message| { ..data, message }
-
-    ## Clear all result lines from the panel payload while keeping metadata and message.
-    clear_lines : Data -> Data
-    clear_lines = |data| { ..data, lines: [] }
+    ## Report whether with_help will append the "How to use" action.
+    needs_help : Data -> Bool
+    needs_help = |data| !(data.ok and List.is_empty(data.lines))
 
     ## Initial panels already explain usage. Offer help again after an
     ## attempt, when results or an error have replaced the instructions.
     with_help : Data, Str -> Str
     with_help = |data, example_label| {
-        if data.ok and List.is_empty(data.lines) {
+        if !needs_help(data) {
             standard(data, example_label)
         } else {
             render(data, List.append(standard_actions(example_label), Ui.action("help", "help", "How to use")))
@@ -143,7 +131,6 @@ Panel := {}.{
     editable_records = |data, entry| encode_records(data, Editable(entry))
 }
 
-encode_records : Panel.Data, [ReadOnly, Editable(Panel.Entry)] -> Str
 encode_records = |data, mode| {
     fields = [
         { key: "app_id", value: RocJson.String(data.app_id) },
@@ -170,34 +157,27 @@ encode_records = |data, mode| {
     }
 }
 
-standard_actions : Str -> List(Panel.Action)
 standard_actions = |label| [
     Ui.action("example", "example", label),
     Ui.action("reset", "reset", "Start over"),
 ]
 
-# Unit expectations for Panel.ok_data, error_data, is_error, line_count, and has_results.
+# Unit expectations for Panel constructors, queries, and text/record projections.
 expect {
-    ok_panel = Panel.ok_data("demo", "Demo", ["row 1", "row 2"], "Ready")
-    err_panel = Panel.error_data("demo", "Demo", [], "Invalid command")
-    Panel.is_error(ok_panel) == Bool.False and
-        Panel.is_error(err_panel) == Bool.True and
-        Panel.line_count(ok_panel) == 2 and
-        Panel.line_count(err_panel) == 0 and
-        Panel.has_results(ok_panel) == Bool.True and
-        Panel.has_results(err_panel) == Bool.False
-}
-
-expect {
-    base = Panel.ok_data("demo", "Demo", ["first"], "Ready")
-    appended = Panel.append_line(base, "second")
-    replaced = Panel.with_lines(appended, ["only"])
-    updated = Panel.with_message(replaced, "Updated")
-    cleared = Panel.clear_lines(updated)
-    Panel.line_count(appended) == 2 and
-        Panel.line_count(replaced) == 1 and
-        updated.message == "Updated" and
-        Panel.line_count(cleared) == 0 and
-        !Panel.has_results(cleared) and
-        cleared.message == "Updated"
+    initial = Panel.ok_panel("demo", "Demo", [], "Enter a value.")
+    solved = Panel.ok_panel("demo", "Demo", ["Row 1", "Row 2"], "Done")
+    failed = Panel.error_panel("demo", "Demo", ["Row 1"], "Bad input")
+    !Panel.has_results(initial)
+        and Panel.line_count(initial) == 0
+        and !Panel.is_error(initial)
+        and !Panel.needs_help(initial)
+        and Panel.has_results(solved)
+        and Panel.line_count(solved) == 2
+        and !Panel.is_error(solved)
+        and Panel.needs_help(solved)
+        and Panel.is_error(failed)
+        and Panel.needs_help(failed)
+        and Str.contains(Panel.text(failed), "Error: Bad input")
+        and Str.contains(Panel.text(failed), "Previous result")
+        and Str.contains(Panel.records(solved), "\"app_id\":\"demo\"")
 }

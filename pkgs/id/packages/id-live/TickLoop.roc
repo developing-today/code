@@ -124,12 +124,14 @@ TickLoop := {}.{
         _ => Bool.False
     }
 
+    ## Return Bool.True when the run is actively playing.
     is_playing : State -> Bool
     is_playing = |state| match state.run_mode {
         Playing => Bool.True
         _ => Bool.False
     }
 
+    ## Return Bool.True when the run has reached the terminal Ended mode.
     is_ended : State -> Bool
     is_ended = |state| match state.run_mode {
         Ended => Bool.True
@@ -151,6 +153,18 @@ TickLoop := {}.{
         Paused => Ok({ ..state, run_mode: Playing, seq: state.seq + 1 })
         Ended => Err(AlreadyEnded)
     }
+    ## Return Bool.True when no next-tick assistance, settings/restart adjustment,
+    ## or offline provenance latch has been recorded on the run.
+    is_clean_run : State -> Bool
+    is_clean_run = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
+
+    ## Return Bool.True when step_play will succeed for the current state.
+    can_step_play : State -> Bool
+    can_step_play = |state| is_playing(state)
+
+    ## Return Bool.True when step_next_tick will succeed for the current state.
+    can_step_next_tick : State -> Bool
+    can_step_next_tick = |state| is_paused(state)
 
     run_mode_label : RunMode -> Str
     run_mode_label = |mode| match mode {
@@ -219,7 +233,6 @@ TickLoop := {}.{
     can_step_next_tick = |state| is_paused(state)
 }
 
-quote_json : Str -> Str
 quote_json = |text| {
     escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
         if b == 34 { List.concat(out, [92, 34]) }
@@ -241,7 +254,6 @@ quote_json = |text| {
     }
 }
 
-hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
 
 expect {
@@ -273,4 +285,60 @@ expect {
                         }
                 }
         }
+    s0 = TickLoop.start(42.U64, Bool.False)
+    TickLoop.is_playing(s0) and
+        !TickLoop.is_paused(s0) and
+        !TickLoop.is_ended(s0) and
+        TickLoop.is_clean_run(s0) and
+        TickLoop.can_step_play(s0) and
+        !TickLoop.can_step_next_tick(s0)
+}
+
+expect {
+    s0 = TickLoop.start(7.U64, Bool.False)
+    match TickLoop.step_play(s0) {
+        Err(_) => Bool.False
+        Ok(s1) => match TickLoop.pause(s1) {
+            Err(_) => Bool.False
+            Ok(s2) => match TickLoop.step_next_tick(s2) {
+                Err(_) => Bool.False
+                Ok(s3) => {
+                    s3.tick == 2 and
+                        TickLoop.is_paused(s3) and
+                        TickLoop.can_step_next_tick(s3) and
+                        !TickLoop.can_step_play(s3) and
+                        s3.next_tick_assisted and
+                        !TickLoop.is_clean_run(s3)
+                }
+            }
+        }
+    }
+}
+
+expect {
+    s0 = TickLoop.start(9.U64, Bool.False)
+    s1 = TickLoop.mark_offline(s0)
+    match TickLoop.end(s1) {
+        Err(_) => Bool.False
+        Ok(s2) => {
+            ended_ok = TickLoop.is_ended(s2) and !TickLoop.is_clean_run(s2)
+            reject_step = match TickLoop.step_play(s2) {
+                Err(WrongRunMode) => Bool.True
+                _ => Bool.False
+            }
+            reject_restart = match TickLoop.restart(s2, 10.U64) {
+                Err(AlreadyEnded) => Bool.True
+                _ => Bool.False
+            }
+            ended_ok and reject_step and reject_restart
+        }
+    }
+}
+
+expect {
+    s0 = TickLoop.start(100.U64, Bool.False)
+    state_json = TickLoop.encode_state_json(s0)
+    event_json = TickLoop.encode_event_json(s0, "tick")
+    Str.contains(state_json, ""run_mode":"playing"") and
+        Str.contains(event_json, ""kind":"tick"")
 }
