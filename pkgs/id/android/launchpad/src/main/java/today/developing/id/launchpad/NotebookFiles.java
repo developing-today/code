@@ -133,13 +133,6 @@ final class NotebookFiles {
         try {
             io.execute(() -> {
                 if (pending != request) return;
-        if (destroyed || activity == null) {
-            pending = null;
-            return true;
-        }
-        try {
-            io.execute(() -> {
-                if (destroyed || pending != request) return;
                 ContentResolver resolver = activity.getContentResolver();
                 try {
                     String text;
@@ -150,7 +143,6 @@ final class NotebookFiles {
                         }
                     } else {
                         try (OutputStream out = openWritableStream(resolver, document)) {
-                        try (OutputStream out = resolver.openOutputStream(document, "wt")) {
                             if (out == null) throw new IOException();
                             out.write(request.bytes);
                         }
@@ -167,28 +159,9 @@ final class NotebookFiles {
             });
         } catch (RejectedExecutionException shuttingDown) {
             if (pending == request) pending = null;
-                    }
-                    if (!destroyed && !activity.isDestroyed()) {
-                        activity.runOnUiThread(() -> finish(request, "ok", text, null));
-                    }
-                } catch (CharacterCodingException invalid) {
-                    if (!destroyed && !activity.isDestroyed()) {
-                        activity.runOnUiThread(() -> finish(request, "error", null, "Choose a UTF-8 notebook."));
-                    }
-                } catch (IOException | RuntimeException failure) {
-                    String message = request.bytes == null ? "Choose a readable notebook up to 256 KiB."
-                            : "Could not write the file. Try another location.";
-                    if (!destroyed && !activity.isDestroyed()) {
-                        activity.runOnUiThread(() -> finish(request, "error", null, message));
-                    }
-                }
-            });
-        } catch (RejectedExecutionException shuttingDown) {
-            pending = null;
         }
         return true;
     }
-
     private static OutputStream openWritableStream(ContentResolver resolver, Uri document) throws IOException {
         try {
             return resolver.openOutputStream(document, "wt");
