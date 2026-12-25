@@ -56,6 +56,9 @@ async function exercise() {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error") errors.push("console · " + message.text());
+  });
   await page.route("**/*", async route => {
     const url = route.request().url();
     try {
@@ -72,7 +75,14 @@ async function exercise() {
   });
   const open = async id => {
     await page.goto(base + "?app=" + encodeURIComponent(id));
-    await page.waitForSelector('body[data-state="ready"]');
+    await page.waitForFunction(
+      () => ["ready", "error"].includes(document.body.dataset.state),
+      null,
+      { timeout: 15000 },
+    ).catch(() => {});
+    const state = await page.getAttribute("body", "data-state");
+    const status = await page.locator("#status").textContent().catch(() => "");
+    assert.equal(state, "ready", `${id} · state=${state} · ${status} · ${errors.join("; ")}`);
     assert.ok(await page.locator(".tool-form").count(), id + " form");
   };
   const records = async () => JSON.parse(await page.textContent("#records"));
