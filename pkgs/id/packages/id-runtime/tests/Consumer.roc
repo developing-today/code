@@ -3,6 +3,7 @@ import runtime.Backoff
 import runtime.Debounce
 import runtime.Agenda
 import runtime.History
+import runtime.RateLimit
 
 Consumer := {}.{}
 
@@ -129,3 +130,14 @@ cleared : History.State
 cleared = History.clear(rewound)
 expect cleared.current == rewound.current and cleared.capacity == rewound.capacity
 expect !History.can_undo(cleared) and !History.can_redo(cleared)
+
+## RateLimit: a full bucket allows a burst, then asks the caller to wait.
+expect {
+    match RateLimit.init(2, 1, 0) {
+        Err(_) => Bool.False
+        Ok(full) => match RateLimit.try_take(full, 2, 0) {
+            Err(_) => Bool.False
+            Ok(burst) => burst.allowed and RateLimit.available(burst.bucket, 0) == 0 and RateLimit.wait_ms(burst.bucket, 1, 0) == Ok(1000)
+        }
+    }
+}
