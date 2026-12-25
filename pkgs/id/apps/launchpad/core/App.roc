@@ -34,6 +34,22 @@ App := {}.{
 Entry : { key : Str, name : Str, slot : U64 }
 ViewMode : [Catalog, Lines(List(Str))]
 
+## Arcade challenge state. Excluded from snapshot/restore: a snapshot is
+## still just the selected catalog key, and restore starts idle.
+Challenge : {
+    active : Bool,
+    seed : U64,
+    round : U64,
+    score : U64,
+    lives : U64,
+    streak : U64,
+    hints : U64,
+    solved : Bool,
+    won : Bool,
+    over : Bool,
+}
+ChallengeEntry : { key : Str, name : Str, slug : Str, clue : Str, mask : Str }
+
 Model : {
     rows : List(Entry),
     cursor : U64,
@@ -43,12 +59,18 @@ Model : {
     workspace_view : ViewMode,
     message : Str,
     ok : Bool,
+    challenge : Challenge,
 }
 
 app_id = "launchpad"
 title = "ID Launchpad"
 history_cap = 32
 max_ascii_cols = 78
+button_row = "[Challenge] [Hint] [Next] [Help]"
+challenge_help = "Challenge: challenge [seed] (play), answer|guess <id or title>, hint, next, restart, quit."
+challenge_default_seed = 7
+challenge_total_rounds = 6
+challenge_start_lives = 3
 ws_help = "Workspace: catalog, preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
@@ -68,6 +90,7 @@ restore = |key| {
         workspace_view: Catalog,
         message: "",
         ok: Bool.True,
+        challenge: challenge_idle,
     }
 }
 
@@ -161,7 +184,7 @@ update = |old, _pid, raw| {
         parts = Str.split_on(raw, "\t")
         if List.len(parts) == 3 { add(m, arg(parts, 1), arg(parts, 2)) } else { m }
     } else if raw == "help" {
-        { ..m, workspace_view: Lines([ws_help]), ok: Bool.True, message: "Catalog: add<TAB>id<TAB>title, select<TAB>id, prev/next/home/end/launch/clear." }
+        { ..m, workspace_view: Lines([ws_help, challenge_help]), ok: Bool.True, message: "Catalog: add<TAB>id<TAB>title, select<TAB>id, prev/next/home/end/launch/clear. Challenge: challenge [seed], answer <id or title>, hint, next, restart, quit." }
     } else if raw == "catalog" or raw == "back" {
         { ..m, workspace_view: Catalog, ok: Bool.True, message: "" }
     } else if Str.starts_with(raw, "select\t") {
@@ -173,24 +196,27 @@ update = |old, _pid, raw| {
         }
     } else {
         words = List.drop_if(Str.split_on(Str.trim(raw), " "), |w| w == "")
-        match handle_workspace(m, words) {
-            Handled(next) => next
-            NotWorkspace =>
-                if count == 0 {
-                    m
-                } else if raw == "next" or raw == "j" {
-                    move_and_record(m, (m.cursor + 1) % count, "next")
-                } else if raw == "prev" or raw == "k" {
-                    move_and_record(m, (m.cursor + count - 1) % count, "prev")
-                } else if raw == "home" or raw == "g" {
-                    move_and_record(m, 0, "home")
-                } else if raw == "end" or raw == "G" {
-                    move_and_record(m, count - 1, "end")
-                } else if raw == "launch" {
-                    record_selection({ ..m, launching: Bool.True, pending: "", workspace_view: Catalog, ok: Bool.True, message: "" }, "launch")
-                } else {
-                    m
-                }
+        match handle_challenge(m, words) {
+            Handled(challenged) => challenged
+            NotChallenge => match handle_workspace(m, words) {
+                Handled(next) => next
+                NotWorkspace =>
+                    if count == 0 {
+                        m
+                    } else if raw == "next" or raw == "j" {
+                        move_and_record(m, (m.cursor + 1) % count, "next")
+                    } else if raw == "prev" or raw == "k" {
+                        move_and_record(m, (m.cursor + count - 1) % count, "prev")
+                    } else if raw == "home" or raw == "g" {
+                        move_and_record(m, 0, "home")
+                    } else if raw == "end" or raw == "G" {
+                        move_and_record(m, count - 1, "end")
+                    } else if raw == "launch" {
+                        record_selection({ ..m, launching: Bool.True, pending: "", workspace_view: Catalog, ok: Bool.True, message: "" }, "launch")
+                    } else {
+                        m
+                    }
+            }
         }
     }
 }
@@ -432,6 +458,286 @@ export_workspace = |model, format| match format {
     }
 }
 
+## --- Arcade challenge: Launch Sequence -----------------------------------
+## Identify the hidden listing each round from an escalating clue and
+## answer its ID, title, or slug (final round: exact ID only). The deck
+## rotation is deterministic from the seed: round r targets deck index
+## (seed % 12 + (r - 1) * 5) % 12, so the six rounds never repeat.
+## Correct: 100 * round + 25 * streak-before. Wrong: lose a life (3 to
+## start) and the streak. Hints cost 15 / 30 / 50 and escalate from
+## category, to title pattern, to the exact ID. `next` advances only
+## after a solve and only inside a challenge; outside, it still moves
+## the catalog cursor. There was no prior `quit` command: here it
+## leaves the challenge and leaves the catalog untouched.
+
+challenge_idle : Challenge
+challenge_idle = {
+    active: Bool.False,
+    seed: 0,
+    round: 0,
+    score: 0,
+    lives: 0,
+    streak: 0,
+    hints: 0,
+    solved: Bool.False,
+    won: Bool.False,
+    over: Bool.False,
+}
+
+challenge_deck : List(ChallengeEntry)
+challenge_deck = [
+    { key: "id/sketch", name: "Sketch", slug: "sketch", clue: "draw and doodle", mask: "S_____" },
+    { key: "id/docs-viewer", name: "Docs Viewer", slug: "docs-viewer", clue: "read manuals and guides", mask: "D___ V_____" },
+    { key: "id/atlas-notes", name: "Atlas Notes", slug: "atlas-notes", clue: "keep notes by place", mask: "A____ N____" },
+    { key: "id/pixel-painter", name: "Pixel Painter", slug: "pixel-painter", clue: "paint tiny squares", mask: "P____ P______" },
+    { key: "id/sound-board", name: "Sound Board", slug: "sound-board", clue: "tap noises and tones", mask: "S____ B____" },
+    { key: "id/map-room", name: "Map Room", slug: "map-room", clue: "explore places and routes", mask: "M__ R___" },
+    { key: "id/code-lab", name: "Code Lab", slug: "code-lab", clue: "write and test programs", mask: "C___ L__" },
+    { key: "id/photo-vault", name: "Photo Vault", slug: "photo-vault", clue: "store pictures safely", mask: "P____ V____" },
+    { key: "id/chat-hub", name: "Chat Hub", slug: "chat-hub", clue: "talk with people", mask: "C___ H__" },
+    { key: "id/game-arcade", name: "Game Arcade", slug: "game-arcade", clue: "play cabinet games", mask: "G___ A_____" },
+    { key: "id/data-desk", name: "Data Desk", slug: "data-desk", clue: "sort tables and numbers", mask: "D___ D___" },
+    { key: "id/star-chart", name: "Star Chart", slug: "star-chart", clue: "chart the night sky", mask: "S___ C____" },
+]
+
+challenge_fallback : ChallengeEntry
+challenge_fallback = { key: "id/sketch", name: "Sketch", slug: "sketch", clue: "draw and doodle", mask: "S_____" }
+
+## Guarded for idle state: round 0 must never reach (round - 1).
+challenge_target : Challenge -> ChallengeEntry
+challenge_target = |c| {
+    safe_round = if c.round == 0 { 1 } else { c.round }
+    index = (c.seed % 12 + (safe_round - 1) * 5) % 12
+    List.get(challenge_deck, index) ?? challenge_fallback
+}
+
+challenge_error : Model, Str -> Model
+challenge_error = |m, msg| { ..m, ok: Bool.False, message: msg }
+
+begin_challenge : Model, U64, Str -> Model
+begin_challenge = |m, seed, msg| {
+    ..m,
+    challenge: {
+        active: Bool.True,
+        seed,
+        round: 1,
+        score: 0,
+        lives: challenge_start_lives,
+        streak: 0,
+        hints: 0,
+        solved: Bool.False,
+        won: Bool.False,
+        over: Bool.False,
+    },
+    workspace_view: Catalog,
+    ok: Bool.True,
+    message: msg,
+}
+
+handle_challenge : Model, List(Str) -> [Handled(Model), NotChallenge]
+handle_challenge = |m, words| {
+    cmd = arg(words, 0)
+    if cmd == "challenge" or cmd == "play" {
+        Handled(start_challenge(m, words))
+    } else if cmd == "answer" or cmd == "guess" {
+        Handled(answer_challenge(m, Str.trim(join_from(words, 1))))
+    } else if cmd == "hint" {
+        Handled(if List.len(words) == 1 { hint_challenge(m) } else { challenge_error(m, "Use: hint") })
+    } else if cmd == "next" and m.challenge.active {
+        Handled(next_challenge(m))
+    } else if cmd == "restart" {
+        Handled(if List.len(words) == 1 { restart_challenge(m) } else { challenge_error(m, "Use: restart") })
+    } else if cmd == "quit" {
+        Handled(if List.len(words) == 1 { quit_challenge(m) } else { challenge_error(m, "Use: quit") })
+    } else {
+        NotChallenge
+    }
+}
+
+start_challenge : Model, List(Str) -> Model
+start_challenge = |m, words| {
+    c = m.challenge
+    if c.active and !c.won and !c.over {
+        challenge_error(m, "Challenge already running. Use restart to reset or quit to leave.")
+    } else if List.len(words) == 1 {
+        begin_challenge(m, challenge_default_seed, "Challenge started (seed ${challenge_default_seed.to_str()}). Identify each listing; clear ${challenge_total_rounds.to_str()} rounds to WIN.")
+    } else if List.len(words) == 2 {
+        match U64.from_str(arg(words, 1)) {
+            Ok(seed) => begin_challenge(m, seed, "Challenge started (seed ${seed.to_str()}). Identify each listing; clear ${challenge_total_rounds.to_str()} rounds to WIN.")
+            Err(_) => challenge_error(m, "Use: challenge [seed] with a numeric seed, like challenge 42.")
+        }
+    } else {
+        challenge_error(m, "Use: challenge [seed] with a numeric seed, like challenge 42.")
+    }
+}
+
+restart_challenge : Model -> Model
+restart_challenge = |m| {
+    seed = if m.challenge.active { m.challenge.seed } else { challenge_default_seed }
+    begin_challenge(m, seed, "Challenge restarted (seed ${seed.to_str()}). Round 1 of ${challenge_total_rounds.to_str()}.")
+}
+
+quit_challenge : Model -> Model
+quit_challenge = |m| {
+    if m.challenge.active {
+        { ..m, challenge: challenge_idle, workspace_view: Catalog, ok: Bool.True, message: "Left challenge. Catalog unchanged." }
+    } else {
+        challenge_error(m, "No challenge running. Type challenge to start.")
+    }
+}
+
+next_challenge : Model -> Model
+next_challenge = |m| {
+    c = m.challenge
+    if c.won or c.over {
+        challenge_error(m, "Challenge finished. Type restart to play again or quit to leave.")
+    } else if !c.solved {
+        challenge_error(m, "Solve round ${c.round.to_str()} first with answer or hint, or quit to leave.")
+    } else {
+        next_round = c.round + 1
+        {
+            ..m,
+            challenge: { ..c, round: next_round, solved: Bool.False, hints: 0 },
+            workspace_view: Catalog,
+            ok: Bool.True,
+            message: "Round ${next_round.to_str()} of ${challenge_total_rounds.to_str()}. Identify the listing.",
+        }
+    }
+}
+
+hint_challenge : Model -> Model
+hint_challenge = |m| {
+    c = m.challenge
+    if !c.active {
+        challenge_error(m, "No challenge running. Type challenge to start.")
+    } else if c.won or c.over {
+        challenge_error(m, "Challenge finished. Type restart to play again or quit to leave.")
+    } else if c.solved {
+        challenge_error(m, "Round already solved. Type next.")
+    } else if c.hints >= 3 {
+        challenge_error(m, "No hints left this round.")
+    } else {
+        level = c.hints + 1
+        cost = if level == 1 { 15 } else if level == 2 { 30 } else { 50 }
+        target = challenge_target(c)
+        text = if level == 1 {
+            "category: ${target.clue}"
+        } else if level == 2 {
+            "title pattern ${target.mask}, slug is ${Str.count_utf8_bytes(target.slug).to_str()} characters"
+        } else {
+            "exact ID is ${target.key}"
+        }
+        score = if c.score >= cost { c.score - cost } else { 0 }
+        {
+            ..m,
+            challenge: { ..c, hints: level, score: score },
+            ok: Bool.True,
+            message: "Hint ${level.to_str()} (-${cost.to_str()} pts): ${text}.",
+        }
+    }
+}
+
+answer_challenge : Model, Str -> Model
+answer_challenge = |m, guess| {
+    c = m.challenge
+    if !c.active {
+        challenge_error(m, "No challenge running. Type challenge to start.")
+    } else if c.won or c.over {
+        challenge_error(m, "Challenge finished. Type restart to play again or quit to leave.")
+    } else if c.solved {
+        challenge_error(m, "Round already solved. Type next.")
+    } else if guess == "" {
+        challenge_error(m, "Use: answer <id or title>")
+    } else {
+        target = challenge_target(c)
+        correct = if c.round >= challenge_total_rounds {
+            guess == target.key
+        } else {
+            guess == target.key or guess == target.name or guess == target.slug
+        }
+        if correct {
+            points = 100 * c.round + 25 * c.streak
+            new_score = c.score + points
+            finished = c.round >= challenge_total_rounds
+            msg = if finished {
+                "WIN! Correct: ${target.name} [${target.key}] (+${points.to_str()} pts). Final score: ${new_score.to_str()}."
+            } else {
+                "Correct: ${target.name} [${target.key}] (+${points.to_str()} pts). Type next for round ${(c.round + 1).to_str()}."
+            }
+            {
+                ..m,
+                challenge: { ..c, score: new_score, streak: c.streak + 1, solved: Bool.True, won: finished },
+                ok: Bool.True,
+                message: msg,
+            }
+        } else {
+            lives_left = if c.lives > 0 { c.lives - 1 } else { 0 }
+            other = List.find_first(challenge_deck, |e| guess == e.key or guess == e.name or guess == e.slug)
+            detail = match other {
+                Ok(entry) if entry.key == target.key => "\"${guess}\" is the right listing, but the final round needs its exact ID"
+                Ok(entry) => "\"${guess}\" is ${entry.name}, not this round's listing"
+                Err(_) => "\"${guess}\" does not match this round's listing"
+            }
+            msg = if lives_left == 0 {
+                "GAME OVER. Wrong launch: ${detail}. It was ${target.name} [${target.key}]. Final score: ${c.score.to_str()}."
+            } else if lives_left == 1 {
+                "Wrong launch: ${detail}. Lives left: 1. DANGER: one life left!"
+            } else {
+                "Wrong launch: ${detail}. Lives left: ${lives_left.to_str()}."
+            }
+            {
+                ..m,
+                challenge: { ..c, lives: lives_left, streak: 0, over: lives_left == 0 },
+                ok: Bool.False,
+                message: msg,
+            }
+        }
+    }
+}
+
+challenge_clue : Challenge, ChallengeEntry -> Str
+challenge_clue = |c, target| {
+    if c.won {
+        "WIN! You cleared all ${challenge_total_rounds.to_str()} rounds. Final score: ${c.score.to_str()}. Type restart or quit."
+    } else if c.over {
+        "GAME OVER. The listing was ${target.name} [${target.key}]. Final score: ${c.score.to_str()}. Type restart or quit."
+    } else if c.solved {
+        "Solved: ${target.name} [${target.key}]. Type next for round ${(c.round + 1).to_str()}."
+    } else if c.round == 1 {
+        "Clue: the title is \"${target.name}\". Answer its ID."
+    } else if c.round == 2 {
+        "Clue: the ID is ${target.key}. Answer its title."
+    } else if c.round == 3 {
+        "Clue: title pattern ${target.mask}; it lets you ${target.clue}."
+    } else if c.round == 4 {
+        "Clue: title pattern ${target.mask} only. Answer its ID or title."
+    } else if c.round == 5 {
+        "Clue: it lets you ${target.clue}. Answer its ID or title."
+    } else {
+        "Final clue: it lets you ${target.clue}. Answer the exact ID (id/...); slug or title will not count."
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |m| {
+    c = m.challenge
+    status = if c.won { "WIN" } else if c.over { "GAME OVER" } else if c.solved { "SOLVED" } else { "PLAYING" }
+    danger = if c.lives == 1 and !c.won and !c.over { ["DANGER: one life left!"] } else { [] }
+    rows = List.concat([
+        "CHALLENGE: Launch Sequence (${status})",
+        "Goal: identify the hidden listing each round; clear ${challenge_total_rounds.to_str()} rounds to WIN.",
+        "Round ${c.round.to_str()}/${challenge_total_rounds.to_str()}  Score: ${c.score.to_str()}  Lives: ${c.lives.to_str()}  Streak: ${c.streak.to_str()}  Seed: ${c.seed.to_str()}",
+    ], List.concat(danger, [
+        challenge_clue(c, challenge_target(c)),
+        "Commands: answer <id or title> | hint | next | restart | quit",
+    ]))
+    if m.message == "" {
+        rows
+    } else {
+        List.append(rows, m.message)
+    }
+}
+
 catalog_lines : Model -> List(Str)
 catalog_lines = |m| {
     if List.is_empty(m.rows) {
@@ -447,16 +753,19 @@ catalog_lines = |m| {
 }
 
 lines : Model -> List(Str)
-lines = |m| match m.workspace_view {
-    Catalog => catalog_lines(m)
-    Lines(extra) =>
-        if m.message == "" {
-            extra
-        } else if m.ok {
-            List.append(extra, m.message)
-        } else {
-            List.prepend(extra, "Error: ${m.message}")
-        }
+lines = |m| {
+    base = match m.workspace_view {
+        Catalog => if m.challenge.active { challenge_lines(m) } else { catalog_lines(m) }
+        Lines(extra) =>
+            if m.message == "" {
+                extra
+            } else if m.ok {
+                List.append(extra, m.message)
+            } else {
+                List.prepend(extra, "Error: ${m.message}")
+            }
+    }
+    List.append(base, button_row)
 }
 
 ## Strip ANSI escape sequences, convert non-ASCII bytes to '?', and wrap
@@ -546,8 +855,11 @@ layout = |m, _width, _height| {
     body = List.concat([Ui.heading(1, title)], List.map(lines(m), |line| Ui.text(line)))
     root = Ui.document([Ui.page("Catalog", body)])
     Ui.render_json(Ui.doc(title, root, [
-        Ui.action("prev", "prev", "Previous"),
+        Ui.action("challenge", "challenge", "Challenge"),
+        Ui.action("hint", "hint", "Hint"),
         Ui.action("next", "next", "Next"),
+        Ui.action("help", "help", "Help"),
+        Ui.action("prev", "prev", "Previous"),
         Ui.action("launch", "launch", "Launch"),
     ]))
 }
@@ -668,4 +980,155 @@ expect {
     is_escape_free_ascii_78(stdio_view(m1))
     and is_escape_free_ascii_78(stdio_view(json))
     and !Str.contains(stdio_view(m1), "\u(001b)")
+}
+
+## Challenge: perfect default-seed (7) run to WIN. Targets rotate
+## photo-vault, sketch, map-room, data-desk, pixel-painter, chat-hub;
+## points 100+225+350+475+600+725 = 2475 (100*round + 25*streak-before).
+expect {
+    a0 = update(init(0), 1, "challenge")
+    a1 = update(a0, 1, "answer id/photo-vault")
+    a2 = update(a1, 1, "next")
+    a3 = update(a2, 1, "guess Sketch")
+    a4 = update(a3, 1, "next")
+    a5 = update(a4, 1, "answer map-room")
+    a6 = update(a5, 1, "next")
+    a7 = update(a6, 1, "answer Data Desk")
+    a8 = update(a7, 1, "next")
+    a9 = update(a8, 1, "answer id/pixel-painter")
+    a10 = update(a9, 1, "next")
+    a11 = update(a10, 1, "answer id/chat-hub")
+    a0.challenge.active
+    and a0.challenge.seed == 7
+    and a1.challenge.score == 100
+    and a3.challenge.score == 325
+    and a11.challenge.won
+    and a11.challenge.score == 2475
+    and a11.challenge.lives == 3
+    and a11.challenge.streak == 6
+    and Str.contains(a11.message, "WIN!")
+    and Str.contains(view(a11), "WIN")
+    and Str.contains(stdio_view(a11), "Final score: 2475")
+}
+
+## Challenge: losing path names the wrong listing, warns DANGER at one
+## life, and ends in GAME OVER revealing the target.
+expect {
+    b0 = update(init(0), 1, "challenge")
+    b1 = update(b0, 1, "answer id/sketch")
+    b2 = update(b1, 1, "answer bogus")
+    b3 = update(b2, 1, "answer nope")
+    b4 = update(b3, 1, "answer id/photo-vault")
+    !b1.ok
+    and b1.challenge.lives == 2
+    and Str.contains(b1.message, "is Sketch, not this round's listing")
+    and b2.challenge.lives == 1
+    and Str.contains(stdio_view(b2), "DANGER: one life left!")
+    and b3.challenge.over
+    and b3.challenge.lives == 0
+    and b3.challenge.score == 0
+    and b3.challenge.streak == 0
+    and Str.contains(b3.message, "GAME OVER")
+    and Str.contains(b3.message, "Photo Vault")
+    and Str.contains(view(b3), "GAME OVER")
+    and !b4.ok
+    and b4.challenge.over
+}
+
+## Challenge: escalating hints cost 15, then 30, then 50; a fourth is refused.
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "answer id/photo-vault")
+    c2 = update(c1, 1, "next")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "hint")
+    c5 = update(c4, 1, "hint")
+    c6 = update(c5, 1, "hint")
+    c3.challenge.score == 85
+    and Str.contains(c3.message, "Hint 1 (-15 pts)")
+    and c4.challenge.score == 55
+    and Str.contains(c4.message, "Hint 2 (-30 pts)")
+    and c5.challenge.score == 5
+    and Str.contains(c5.message, "exact ID is id/sketch")
+    and !c6.ok
+    and c6.challenge.score == 5
+}
+
+## Challenge: next needs a solve, restart resets on the same seed, a
+## running challenge is not reset by `challenge`, and seed 42 (via the
+## play alias) deterministically targets code-lab first.
+expect {
+    d0 = update(init(0), 1, "challenge")
+    d1 = update(d0, 1, "next")
+    d2 = update(d1, 1, "answer id/photo-vault")
+    d3 = update(d2, 1, "challenge")
+    d4 = update(d3, 1, "next")
+    d5 = update(d4, 1, "restart")
+    d6 = update(init(0), 1, "play 42")
+    d7 = update(d6, 1, "answer id/code-lab")
+    !d1.ok
+    and d1.challenge.round == 1
+    and !d3.ok
+    and d3.challenge.score == 100
+    and d4.challenge.round == 2
+    and !d4.challenge.solved
+    and d5.challenge.round == 1
+    and d5.challenge.score == 0
+    and d5.challenge.lives == 3
+    and d5.challenge.seed == 7
+    and d6.challenge.seed == 42
+    and d7.challenge.score == 100
+    and d7.ok
+}
+
+## Challenge: declared button row is in the semantic view, the stdio
+## view, and help documents the challenge commands.
+expect {
+    helped = update(init(0), 1, "help")
+    Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(Str.join_with(lines(helped), "\n"), "answer|guess <id or title>")
+}
+
+## Challenge state is excluded from the snapshot: a legacy snapshot
+## restores idle and still reselects its catalog key.
+expect {
+    e0 = pair(init(0))
+    e1 = update(e0, 1, "challenge")
+    e2 = restore(snapshot(e1))
+    snapshot(e1) == "a"
+    and !e2.challenge.active
+    and e2.challenge.round == 0
+    and snapshot(pair(e2)) == "a"
+    and !restore("b").challenge.active
+}
+
+## Challenge: quit leaves the game with the catalog intact, and the
+## normal catalog `next` works again afterwards.
+expect {
+    f0 = pair(init(0))
+    f1 = update(f0, 1, "challenge")
+    f2 = update(f1, 1, "answer id/photo-vault")
+    f3 = update(f2, 1, "quit")
+    f4 = update(f3, 1, "next")
+    f3.ok
+    and !f3.challenge.active
+    and Str.contains(f3.message, "Left challenge")
+    and snapshot(f3) == "a"
+    and snapshot(f4) == "b"
+}
+
+## Challenge: idle answer/hint/quit are errors, not crashes (idle
+## round 0 must not underflow), and idle next still moves the catalog.
+expect {
+    g0 = update(init(0), 1, "answer id/sketch")
+    g1 = update(init(0), 1, "hint")
+    g2 = update(init(0), 1, "quit")
+    g3 = update(pair(init(0)), 1, "next")
+    !g0.ok
+    and g0.challenge.round == 0
+    and Str.contains(g0.message, "No challenge running")
+    and !g1.ok
+    and !g2.ok
+    and snapshot(g3) == "b"
 }
