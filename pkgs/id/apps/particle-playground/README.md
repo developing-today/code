@@ -22,3 +22,8 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Lane SW: word/arrow aliases canonicalised to tape keys, declared
+button row, low-supply DANGER warning, reset keeps the chosen level,
+and `next` after the cup fills (level up) or runs dry (same level)
+opens seed+1.
