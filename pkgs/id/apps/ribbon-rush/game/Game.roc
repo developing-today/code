@@ -203,7 +203,7 @@ update = |m, _pid, raw_key| {
         init(m.seed)
     } else if m.show_help {
         if key == "h" or key == "?" or key == "help" or key == "escape" or key == "enter" or key == "space" {
-            close_cues = if m.paused or m.phase != "in_progress" or (m.turns == 0 and m.path == "") { [] } else { ["resume"] }
+            close_cues = if m.paused or m.phase != "in_progress" or m.turns == 0 { [] } else { ["resume"] }
             { ..m, show_help: Bool.False, cues: close_cues }
         } else {
             m
@@ -503,7 +503,7 @@ resolve_outcome = |m, p, tail, turns, next_stalker, grow, got_bonus, hit, next_d
         fruit = if grow { m.fruit + 1 } else { m.fruit }
         combo =
             if grow {
-                if m.fruit > 0 and turns - m.last_fruit_turn <= 10 { clamp(m.combo + 1, 1, 6) } else { 1 }
+                if m.fruit > 0 and turns >= m.last_fruit_turn and turns - m.last_fruit_turn <= 10 { clamp(m.combo + 1, 1, 6) } else { 1 }
             } else {
                 m.combo
             }
@@ -948,7 +948,7 @@ restore_json = |text| {
                     lives: lives,
                     turns: turns,
                     combo: clamp(json_u64(doc, "combo", 0), 0, 6),
-                    last_fruit_turn: clamp(json_u64(doc, "last_ft", 0), 0, turn_limit(stage)),
+                    last_fruit_turn: clamp(json_u64(doc, "last_ft", 0), 0, turns),
                     bonus_pos: clamp(json_u64(doc, "bonus_pos", no_bonus), 0, no_bonus),
                     bonus_ttl: clamp(json_u64(doc, "bonus_ttl", 0), 0, 20),
                     bonus_taken: json_bool(doc, "bonus_taken", Bool.False),
@@ -1325,3 +1325,40 @@ expect {
     and full_fruit_paused.phase == "won"
     and !full_fruit_paused.paused
 }
+
+# Oracle 13: Crafted RR2 saves with last_ft > turns clamp cleanly, resolve_outcome guards U64 underflow, and closing Help at turns==0 with non-empty path omits "resume".
+expect {
+    r50 = restore("RR2{\"v\":2,\"stage\":1,\"pos\":30,\"tail\":[18,29],\"fruit\":1,\"last_ft\":50,\"turns\":1,\"lives\":1,\"phase\":\"in_progress\"}")
+    r50_after = update(r50, 1, "d")
+    r3 = restore("RR2{\"v\":2,\"stage\":1,\"pos\":30,\"tail\":[18,29],\"fruit\":1,\"last_ft\":3,\"turns\":1,\"lives\":1,\"phase\":\"in_progress\"}")
+    r3_after = update(r3, 1, "d")
+    r60 = restore("RR2{\"v\":2,\"stage\":1,\"pos\":29,\"tail\":[17,18,28],\"fruit\":1,\"last_ft\":60,\"turns\":0,\"lives\":1,\"dir\":\"d\",\"phase\":\"in_progress\",\"boost_cd\":0,\"invuln\":0}")
+    r60_after = update(r60, 1, "e")
+    unguarded_in = { ..r50, last_fruit_turn: 50, combo: 3 }
+    unguarded_after = update(unguarded_in, 1, "d")
+    help_path = restore("RR2{\"v\":2,\"stage\":1,\"turns\":0,\"path\":\"d\",\"lives\":1,\"phase\":\"in_progress\",\"help\":true}")
+    help_closed = update(help_path, 1, "Escape")
+    r50.last_fruit_turn == 1
+    and r50_after.phase == "in_progress"
+    and r50_after.fruit == 2
+    and r50_after.combo == 1
+    and r50_after.last_fruit_turn == 2
+    and r3.last_fruit_turn == 1
+    and r3_after.phase == "in_progress"
+    and r3_after.fruit == 2
+    and r3_after.combo == 1
+    and r3_after.last_fruit_turn == 2
+    and r60.last_fruit_turn == 0
+    and r60_after.phase == "in_progress"
+    and r60_after.fruit == 2
+    and r60_after.combo == 1
+    and r60_after.last_fruit_turn == 1
+    and unguarded_after.phase == "in_progress"
+    and unguarded_after.fruit == 2
+    and unguarded_after.combo == 1
+    and unguarded_after.last_fruit_turn == 2
+    and !help_closed.show_help
+    and !List.contains(help_closed.cues, "resume")
+    and Str.contains(wants(help_closed), "\"subscribe\":[]")
+}
+
