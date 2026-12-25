@@ -126,17 +126,25 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n]) {
     twin.records(),
     "same seed must deal the same drill",
   );
+  assert.ok(
+    game.view().includes("Buttons: [nd] [dt] [dp] [hint] [quit]"),
+    "verbatim state-aware Buttons row at the start",
+  );
   for (const bad of [
     "double",
+    "nd junk",
     "new x",
     "restart",
-    click(3),
+    "undo",
+    "next",
+    click(9),
     click(0, 1),
     click(0, 0, "secondary"),
   ]) {
-    const before = game.snapshot();
+    const before = game.records();
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    assert.deepEqual(game.records(), before, `refused move changed play: ${bad}`);
+    assert.ok(game.view().includes("Notice:"), `refusal shows a notice: ${bad}`);
   }
   // Even seeds answer everything right; odd seeds miss the fourth answer,
   // and seed 7 misses every answer.
@@ -174,9 +182,21 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n]) {
   assert.equal(done.score, expected);
   assert.equal(done.app_result.outcome, expected >= 8 ? "won" : "lost");
   if (seed % 2n === 1n && seed !== 7n) assert.equal(done.best_streak, 6);
-  const final = game.snapshot();
+  assert.equal(done.grade, seed === 7n ? "F" : seed % 2n === 1n ? "A" : "S");
+  assert.equal(done.debt, 0);
+  assert.ok(game.view().includes("Buttons: [next] [restart]"));
+  const final = game.records();
+  game.update(1, "nd");
+  assert.deepEqual(game.records(), final, "answers after the drill are refused");
+  assert.ok(game.view().includes("Notice: drill over"));
+  // Button-only progression: click [next] for the escalated level-2 drill.
   game.update(1, click(0));
-  assert.equal(game.snapshot(), final, "answers after the drill are rejected");
+  const escalated = game.records();
+  assert.equal(escalated.level, 2);
+  assert.equal(escalated.length, 12);
+  assert.equal(escalated.pass_mark, 10);
+  assert.equal(escalated.finished, false);
+  assert.equal(escalated.score, 0);
   drills += 1;
 }
 console.log(
