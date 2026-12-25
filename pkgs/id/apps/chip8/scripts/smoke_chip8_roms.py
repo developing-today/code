@@ -9,7 +9,7 @@ Exit codes:
     1  smoke or VM contract validation failure
     2  CLI usage, symlink, missing path, or IO/manifest error
 Usage:
-    smoke_chip8_roms.py [--binary PATH] [--manifest PATH] [--roms-dir PATH] [--json-out PATH] [--steps N]
+    smoke_chip8_roms.py [--binary PATH] [--manifest PATH] [--roms-dir PATH] [--fixtures-dir PATH] [--json-out PATH] [--steps N]
 """
 
 import argparse
@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 DEFAULT_BINARY = REPO_ROOT / "pkgs/id/apps/chip8/stdio/chip8-stdio"
 DEFAULT_MANIFEST = REPO_ROOT / "pkgs/id/apps/chip8/cartridges/manifest.json"
 DEFAULT_ROMS_DIR = REPO_ROOT / "pkgs/id/apps/chip8/cartridges/roms"
+DEFAULT_FIXTURES_DIR = REPO_ROOT / "pkgs/id/apps/chip8/fixtures"
 
 
 class StdioVm:
@@ -127,8 +128,8 @@ def smoke_one(vm: StdioVm, entry: dict, roms_dir: Path, steps: int) -> dict:
     ):
         return {"cartridgeId": entry["cartridgeId"], "ok": False, "reason": f"bad post-load state: {rec0}"}
 
-    # 2. Non-destructive refusal of unsupported profiles.
-    for prof in ("superchip", "xochip"):
+    # 2. Non-destructive refusal of unknown profiles.
+    for prof in ("unknown", "chip16"):
         refuse_cmd = json.dumps({
             "kind": "LoadHex",
             "hex": "00E0",
@@ -264,9 +265,11 @@ def check_restore_refusals(vm: StdioVm, entry: dict, roms_dir: Path) -> None:
     vm.send(json.dumps({"kind": "Step", "count": 4}, separators=(",", ":")))
     before = vm.records()
     probes = (
+        ("restore", "ERR invalid_snapshot"),
         ("restore <<<malformed>>>", "ERR invalid_snapshot"),
         ('restore {"v_ver":99}', "ERR unsupported_snapshot_version"),
-        ('restore {"v_ver":2,"cart_profile":"superchip"}', "ERR unsupported_profile"),
+        ('restore {"v_ver":2,"cart_profile":"unknown"}', "ERR unsupported_profile"),
+        ('restore {"v_ver":3,"cart_profile":"chip16"}', "ERR unsupported_profile"),
         ('restore {"v_ver":2,"cart_rom":"ZZZZ"}', "ERR invalid_rom_hex"),
     )
     for cmd, expected_reply in probes:
@@ -285,15 +288,117 @@ def check_restore_refusals(vm: StdioVm, entry: dict, roms_dir: Path) -> None:
     vm.send(json.dumps({"kind": "Eject"}, separators=(",", ":")))
 
 
+def check_profile_fixtures(vm: StdioVm, fixtures_dir: Path) -> list[dict]:
+    """Verify the 3 original clean fixtures across chip8, superchip, and xochip, including v_ver 3 round-trip and profile_mismatch."""
+    fixture_results = []
+
+    def load_fixture(filename: str, profile: str) -> bytes:
+        data = (fixtures_dir / filename).read_bytes()
+        vm.send(json.dumps({
+            "kind": "LoadHex",
+            "hex": data.hex().upper(),
+            "id": f"fixture/{filename}",
+            "digest": hashlib.sha256(data).hexdigest(),
+            "profile": profile,
+            "tickrate": 10,
+        }, separators=(",", ":")))
+        return data
+
+    # 1. Base CHIP-8 fixture (font load, draw, collision, restore, math, loop)
+    load_fixture("base_smoke.ch8", "chip8")
+    vm.send(json.dumps({"kind": "Step", "count": 12}, separators=(",", ":")))
+    r_base = vm.records()
+    snap_base = vm.snapshot()
+    if (
+        r_base["cart_profile"] != "chip8"
+        or r_base["v"][0] != 15
+        or r_base["v"][3] != 10
+        or r_base["lit_pixels"] != 14
+        or r_base["pc"] != 0x216
+        or r_base["halted"] is not False
+        or json.loads(snap_base)["v_ver"] != 2
+        or r_base["supported_profiles"] != ["chip8", "superchip", "xochip"]
+    ):
+        raise RuntimeError(f"base_smoke.ch8 unexpected state: {r_base}")
+    fixture_results.append({"fixture": "base_smoke.ch8", "profile": "chip8", "ok": True, "litPixels": r_base["lit_pixels"]})
+
+    # 2. Super-CHIP fixture (hires, bigfont, 16x16 draw, scroll, RPL, BNNN Vx quirk, 00FD exit)
+    load_fixture("schip_hires_smoke.ch8", "superchip")
+    vm.send(json.dumps({"kind": "Step", "count": 16}, separators=(",", ":")))
+    r_schip = vm.records()
+    snap_schip = vm.snapshot()
+    if (
+        r_schip["cart_profile"] != "superchip"
+        or r_schip["hires"] is not True
+        or r_schip["fb_w"] != 128
+        or r_schip["fb_h"] != 64
+        or r_schip["mem_size"] != 4096
+        or r_schip["v"][7] != 0x5A
+        or r_schip["lit_pixels"] != 60
+        or r_schip["halted"] is not True
+        or r_schip["error"] != "exit"
+        or json.loads(snap_schip)["v_ver"] != 3
+    ):
+        raise RuntimeError(f"schip_hires_smoke.ch8 unexpected state: {r_schip}")
+    # Cross-profile restore refusal: base snapshot into active superchip session must ERR profile_mismatch
+    refuse_c8 = vm.send("restore " + snap_base)
+    if refuse_c8 != "ERR profile_mismatch" or vm.records()["cart_profile"] != "superchip":
+        raise RuntimeError(f"expected ERR profile_mismatch restoring chip8 into superchip, got {refuse_c8!r}")
+    fixture_results.append({"fixture": "schip_hires_smoke.ch8", "profile": "superchip", "ok": True, "litPixels": r_schip["lit_pixels"]})
+
+    # 3. XO-CHIP fixture (hires, 4-byte skip over F000, >4096 RAM, 5XY2/5XY3, F002, FX3A, dual-plane draw, 00DN)
+    load_fixture("xochip_dualplane_smoke.ch8", "xochip")
+    vm.send(json.dumps({"kind": "Step", "count": 20}, separators=(",", ":")))
+    r_xo = vm.records()
+    snap_xo = vm.snapshot()
+    if (
+        r_xo["cart_profile"] != "xochip"
+        or r_xo["hires"] is not True
+        or r_xo["fb_w"] != 128
+        or r_xo["fb_h"] != 64
+        or r_xo["mem_size"] != 65536
+        or r_xo["max_rom_bytes"] != 65024
+        or r_xo["i"] != 0x1200
+        or r_xo["v"][1] != 0x55
+        or r_xo["v"][2] != 0xAA
+        or not r_xo["audio_pattern"].startswith("AA55")
+        or r_xo["pitch"] != 0x48
+        or r_xo["planes"] != 2
+        or r_xo["lit_pixels"] != 8
+        or r_xo["pc"] != 0x22C
+        or r_xo["halted"] is not False
+        or json.loads(snap_xo)["v_ver"] != 3
+    ):
+        raise RuntimeError(f"xochip_dualplane_smoke.ch8 unexpected state: {r_xo}")
+    # Cross-profile restore refusal: superchip snapshot into active xochip session
+    refuse_sc = vm.send("restore " + snap_schip)
+    if refuse_sc != "ERR profile_mismatch" or vm.records()["cart_profile"] != "xochip":
+        raise RuntimeError(f"expected ERR profile_mismatch restoring superchip into xochip, got {refuse_sc!r}")
+    # Mutate, then round-trip v_ver 3 snapshot cleanly
+    vm.send(json.dumps({"kind": "Step", "count": 3}, separators=(",", ":")))
+    reply_ok = vm.send("restore " + snap_xo)
+    if not reply_ok.startswith("OK ") or state_key(vm.records()) != state_key(r_xo):
+        raise RuntimeError(f"xochip v_ver 3 restore round-trip mismatch: {reply_ok!r}")
+    # Base snapshot restore refusal from xochip too
+    refuse_c8_xo = vm.send("restore " + snap_base)
+    if refuse_c8_xo != "ERR profile_mismatch":
+        raise RuntimeError(f"expected ERR profile_mismatch restoring chip8 into xochip, got {refuse_c8_xo!r}")
+    vm.send(json.dumps({"kind": "Eject"}, separators=(",", ":")))
+    fixture_results.append({"fixture": "xochip_dualplane_smoke.ch8", "profile": "xochip", "ok": True, "litPixels": r_xo["lit_pixels"]})
+
+    return fixture_results
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="smoke_chip8_roms.py",
         allow_abbrev=False,
-        description="Run all CC0-1.0 base CHIP-8 ROMs through the real chip8-stdio Game.roc VM.",
+        description="Run all CC0-1.0 base CHIP-8 ROMs and profile fixtures through the real chip8-stdio Game.roc VM.",
     )
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--roms-dir", type=Path, default=DEFAULT_ROMS_DIR)
+    parser.add_argument("--fixtures-dir", type=Path, default=DEFAULT_FIXTURES_DIR)
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--steps", type=int, default=120)
     args = parser.parse_args(argv)
@@ -321,6 +426,17 @@ def validate_inputs(args: argparse.Namespace) -> list[dict]:
         fail(f"--roms-dir must not be a symlink: {args.roms_dir}")
     if not args.roms_dir.is_dir():
         fail(f"roms directory not found at {args.roms_dir}")
+
+    if args.fixtures_dir.is_symlink():
+        fail(f"--fixtures-dir must not be a symlink: {args.fixtures_dir}")
+    if not args.fixtures_dir.is_dir():
+        fail(f"fixtures directory not found at {args.fixtures_dir}")
+    for fx_name in ("base_smoke.ch8", "schip_hires_smoke.ch8", "xochip_dualplane_smoke.ch8"):
+        fx_path = args.fixtures_dir / fx_name
+        if fx_path.is_symlink():
+            fail(f"fixture path must not be a symlink: {fx_path}")
+        if not fx_path.is_file():
+            fail(f"fixture file not found: {fx_path}")
 
     if args.json_out is not None:
         if args.json_out.is_symlink():
@@ -361,6 +477,7 @@ def main(argv: list[str]) -> int:
     try:
         check_pause_runframe(vm, entries[0], args.roms_dir)
         check_restore_refusals(vm, entries[0], args.roms_dir)
+        fixture_results = check_profile_fixtures(vm, args.fixtures_dir)
         results = [smoke_one(vm, entry, args.roms_dir, args.steps) for entry in entries]
     finally:
         vm.close()
@@ -377,12 +494,13 @@ def main(argv: list[str]) -> int:
         "failed": len(results) - passed,
         "haltedCount": len(halted_list),
         "halted": halted_list,
+        "fixtures": fixture_results,
         "results": results,
     }
     if args.json_out is not None:
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    print(f"SMOKE {passed}/{len(results)} passed ({len(halted_list)} halted cleanly during {args.steps}-step window)")
+    print(f"SMOKE {passed}/{len(results)} passed ({len(halted_list)} halted cleanly during {args.steps}-step window); fixtures {len(fixture_results)}/3 passed")
     for r in results:
         if not r["ok"]:
             print(f"FAIL {r['cartridgeId']}: {r['reason']}")

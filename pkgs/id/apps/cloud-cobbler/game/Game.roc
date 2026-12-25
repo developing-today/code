@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Screen
 
@@ -71,7 +72,6 @@ initial = {
 init : U64 -> Model
 init = |seed| { ..initial, storm: seed % 3 }
 
-
 # Both lanes share a start and perch. A switch costs one tick and stays
 # in the same column. Thunder strikes on every third tick.
 Sky : { name : Str, top : Str, bottom : Str, par : U64 }
@@ -123,19 +123,16 @@ gems = |stage| {
     List.len(List.keep_if(Str.to_utf8(Str.concat(course.top, course.bottom)), |c| c == 42))
 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
 # Later journeys escalate: par tightens and nightfall comes sooner.
 effective_par : Model -> U64
 effective_par = |m| {
     par = sky(m.stage).par
-    penalty = if par > 6 and m.journey > 1 { min_u64(2 * (m.journey - 1), par - 6) } else { 0 }
+    penalty = if par > 6 and m.journey > 1 { RocNum.min_u64(2 * (m.journey - 1), par - 6) } else { 0 }
     par - penalty
 }
 
 nightfall_limit : Model -> U64
-nightfall_limit = |m| if m.journey > 1 { 48 - min_u64(4 * (m.journey - 1), 16) } else { 48 }
+nightfall_limit = |m| if m.journey > 1 { 48 - RocNum.min_u64(4 * (m.journey - 1), 16) } else { 48 }
 
 stage_earnings : Model -> U64
 stage_earnings = |m| medals(m) * 100 + m.gold * 25 + if m.phase == "complete" { 50 } else { 0 }

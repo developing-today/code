@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -866,7 +867,6 @@ view = |model| {
     Ui.render_json(doc)
 }
 
-
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
@@ -955,9 +955,6 @@ valid_outcome = |outcome|
         "init"
     }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
 # Longest streak earnable by this point: every goal before this round,
 # plus this round's progress.
 streak_cap : U64, U64 -> U64
@@ -990,7 +987,7 @@ banked_cap = |round, streak|
 normalize_challenge : Model -> Model
 normalize_challenge = |model| {
     goal = goal_for_round(model.challenge_round)
-    progress = min_u64(model.challenge_progress, goal)
+    progress = RocNum.min_u64(model.challenge_progress, goal)
     state = if model.challenge_state == "playing" and progress >= goal {
         "won"
     } else if model.challenge_state == "playing" and model.challenge_lives == 0 {
@@ -1010,7 +1007,7 @@ normalize_challenge = |model| {
     streak = if state == "lost" {
         0
     } else {
-        min_u64(model.challenge_streak, streak_cap(model.challenge_round, kept_progress))
+        RocNum.min_u64(model.challenge_streak, streak_cap(model.challenge_round, kept_progress))
     }
     lives = if state == "lost" {
         0
@@ -1022,13 +1019,13 @@ normalize_challenge = |model| {
     {
         ..model,
         challenge_state: state,
-        challenge_score: if state == "off" { 0 } else { min_u64(model.challenge_score, score_cap(model.challenge_round, kept_progress, streak_cap(model.challenge_round, kept_progress))) },
-        banked_score: min_u64(model.banked_score, banked_cap(model.challenge_round, streak_cap(model.challenge_round, kept_progress))),
+        challenge_score: if state == "off" { 0 } else { RocNum.min_u64(model.challenge_score, score_cap(model.challenge_round, kept_progress, streak_cap(model.challenge_round, kept_progress))) },
+        banked_score: RocNum.min_u64(model.banked_score, banked_cap(model.challenge_round, streak_cap(model.challenge_round, kept_progress))),
         challenge_lives: lives,
         challenge_streak: streak,
         challenge_progress: kept_progress,
         challenge_hint_used: if state == "playing" { model.challenge_hint_used } else { Bool.False },
-        challenge_hint_debt: min_u64(model.challenge_hint_debt, hint_cost(model)),
+        challenge_hint_debt: RocNum.min_u64(model.challenge_hint_debt, hint_cost(model)),
     }
 }
 

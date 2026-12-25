@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import lib.RocJson
 
@@ -123,20 +124,8 @@ Game := {}.{
 
 # --- Pure math and deterministic course helpers ---
 
-sub_sat : U64, U64 -> U64
-sub_sat = |a, b| if a >= b { a - b } else { 0 }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 clamp_u64 : U64, U64, U64 -> U64
-clamp_u64 = |v, lo, hi| min_u64(max_u64(v, lo), hi)
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
+clamp_u64 = |v, lo, hi| RocNum.min_u64(RocNum.max_u64(v, lo), hi)
 
 # Overflow-safe deterministic hash modulo 2147483647.
 hash4 : U64, U64, U64, U64 -> U64
@@ -188,7 +177,7 @@ corridor_y = |seed, p, x| {
         if goal >= start_y {
             start_y + ((goal - start_y) * x + 6) // 12
         } else {
-            sub_sat(start_y, ((start_y - goal) * x + 6) // 12)
+            RocNum.sub_floor(start_y, ((start_y - goal) * x + 6) // 12)
         }
     bend =
         if x >= 3 and x <= 9 {
@@ -198,7 +187,7 @@ corridor_y = |seed, p, x| {
         }
     shifted =
         if bend == 0 {
-            sub_sat(base, 1)
+            RocNum.sub_floor(base, 1)
         } else if bend == 2 {
             base + 1
         } else {
@@ -245,7 +234,7 @@ classic_tile = |p, x, y|
 seeded_tile : U64, U64, U64, U64 -> Str
 seeded_tile = |seed, p, x, y| {
     lane = corridor_y(seed, p, x)
-    dist = abs_diff(y, lane)
+    dist = RocNum.abs_diff(y, lane)
     h = hash4(seed, p, x, y)
     if (x == 4 or x == 9) and y == lane {
         "="
@@ -253,15 +242,15 @@ seeded_tile = |seed, p, x, y| {
         "*"
     } else if x == 3 and y == (if lane >= 3 { lane - 1 } else { lane }) {
         "*"
-    } else if (x == 2 or x == 6 or x == 10) and y == min_u64(lane + 1, 6) {
+    } else if (x == 2 or x == 6 or x == 10) and y == RocNum.min_u64(lane + 1, 6) {
         "^"
     } else if x == 5 and y == lane {
         "<"
-    } else if x == 8 and y == max_u64(sub_sat(lane, 1), 1) {
+    } else if x == 8 and y == RocNum.max_u64(RocNum.sub_floor(lane, 1), 1) {
         "<"
-    } else if (x == 1 and y == min_u64(lane + 1, 6)) or (x == 11 and y == max_u64(sub_sat(lane, 1), 1)) {
+    } else if (x == 1 and y == RocNum.min_u64(lane + 1, 6)) or (x == 11 and y == RocNum.max_u64(RocNum.sub_floor(lane, 1), 1)) {
         "~"
-    } else if (x == 4 or x == 9) and y == max_u64(sub_sat(lane, 1), 2) and lane >= 3 {
+    } else if (x == 4 or x == 9) and y == RocNum.max_u64(RocNum.sub_floor(lane, 1), 2) and lane >= 3 {
         "v"
     } else if dist >= 2 {
         if h % 5 < 3 { "#" }
@@ -329,7 +318,7 @@ over : Model -> Bool
 over = |m| m.crashed or won(m)
 
 passes_cleared : Model -> U64
-passes_cleared = |m| if won(m) { total_stages(m.seed) } else { sub_sat(m.pass_no, 1) }
+passes_cleared = |m| if won(m) { total_stages(m.seed) } else { RocNum.sub_floor(m.pass_no, 1) }
 
 medal_rank : Str -> U64
 medal_rank = |code|
@@ -386,7 +375,7 @@ update_best : Model -> Model
 update_best = |m| {
     cur_score = score(m)
     cur_medal = medal_code(m)
-    next_best = max_u64(m.best_score, cur_score)
+    next_best = RocNum.max_u64(m.best_score, cur_score)
     next_medal =
         if medal_rank(cur_medal) > medal_rank(m.best_medal) { cur_medal } else { m.best_medal }
     { ..m, best_score: next_best, best_medal: next_medal }
@@ -411,25 +400,25 @@ can_move = |m, key|
 # Shared physics kernel for simulation and trajectory preview.
 resolve_step : U64, U64, U64, U64, U64, U64, U64, Str -> StepOutcome
 resolve_step = |seed, p, x, y, folds, fuel, fuel_spent, key| {
-    nx = min_u64(x + 1, cols - 1)
+    nx = RocNum.min_u64(x + 1, cols - 1)
     piercing = key == "b" or key == "e"
     entry_raw =
-        if key == "w" or key == "e" { sub_sat(y, 1) }
+        if key == "w" or key == "e" { RocNum.sub_floor(y, 1) }
         else if key == "s" { y + 2 }
         else if key == "b" { y }
         else { y + 1 }
-    folds_after_action = if key == "w" { sub_sat(folds, 1) } else { folds }
+    folds_after_action = if key == "w" { RocNum.sub_floor(folds, 1) } else { folds }
     fuel_after_action =
-        if key == "d" { min_u64(fuel + glide_regen, max_fuel) }
-        else if key == "s" { min_u64(fuel + dive_regen, max_fuel) }
-        else if key == "b" { sub_sat(fuel, boost_cost) }
-        else if key == "e" { sub_sat(fuel, flare_cost) }
+        if key == "d" { RocNum.min_u64(fuel + glide_regen, max_fuel) }
+        else if key == "s" { RocNum.min_u64(fuel + dive_regen, max_fuel) }
+        else if key == "b" { RocNum.sub_floor(fuel, boost_cost) }
+        else if key == "e" { RocNum.sub_floor(fuel, flare_cost) }
         else { fuel }
     spent_after_action =
         if key == "b" { fuel_spent + boost_cost }
         else if key == "e" { fuel_spent + flare_cost }
         else { fuel_spent }
-    entry_y = min_u64(entry_raw, rows - 1)
+    entry_y = RocNum.min_u64(entry_raw, rows - 1)
     entry_glyph = tile(seed, p, nx, entry_y)
     thermal = entry_glyph == "^"
     hit_headwind = entry_glyph == "<"
@@ -438,18 +427,18 @@ resolve_step = |seed, p, x, y, folds, fuel, fuel_spent, key| {
     turbulence = !piercing and (hit_headwind or hit_downdraft)
     height =
         if thermal {
-            sub_sat(entry_y, 2)
+            RocNum.sub_floor(entry_y, 2)
         } else if turbulence {
             entry_y + 1
         } else {
             entry_y
         }
-    ny = min_u64(height, rows - 1)
+    ny = RocNum.min_u64(height, rows - 1)
     landing_glyph = tile(seed, p, nx, ny)
     tailwind = entry_glyph == "~" or landing_glyph == "~"
     fuel_after_wind =
         if !piercing and hit_headwind {
-            sub_sat(fuel_after_action, headwind_drag)
+            RocNum.sub_floor(fuel_after_action, headwind_drag)
         } else {
             fuel_after_action
         }
@@ -460,7 +449,7 @@ resolve_step = |seed, p, x, y, folds, fuel, fuel_spent, key| {
             spent_after_action
         }
     fuel_final =
-        if tailwind { min_u64(fuel_after_wind + tailwind_bonus, max_fuel) } else { fuel_after_wind }
+        if tailwind { RocNum.min_u64(fuel_after_wind + tailwind_bonus, max_fuel) } else { fuel_after_wind }
     perch = landing_glyph == "="
     star = landing_glyph == "*"
     goal = landing_glyph == ">"
@@ -533,7 +522,7 @@ reset_run = |m|
         fresh = init(m.seed)
         {
             ..fresh,
-            best_score: max_u64(m.best_score, score(m)),
+            best_score: RocNum.max_u64(m.best_score, score(m)),
             best_medal: if medal_rank(medal_code(m)) > medal_rank(m.best_medal) { medal_code(m) } else { m.best_medal },
             attempt: m.attempt + 1,
             last_tape: m.tape,
@@ -590,7 +579,7 @@ canonical = |key|
 # It tightens 100ms per pass and 25ms per seed (floor 400ms): pass 1 is a
 # gentler 750ms than the old flat 650ms, the last seeded pass is 425ms.
 beat_ms : Model -> U64
-beat_ms = |m| max_u64(sub_sat(750, sub_sat(m.pass_no, 1) * 100 + min_u64(m.seed, 4) * 25), 400)
+beat_ms = |m| RocNum.max_u64(RocNum.sub_floor(750, RocNum.sub_floor(m.pass_no, 1) * 100 + RocNum.min_u64(m.seed, 4) * 25), 400)
 
 # Replay a canonical tape exactly as update would (illegal/over moves are
 # skipped), without going through alias handling.
@@ -616,7 +605,7 @@ undo_run = |m|
         m
     } else {
         bytes = Str.to_utf8(m.tape)
-        keep = List.take_first(bytes, sub_sat(List.len(bytes), 1))
+        keep = List.take_first(bytes, RocNum.sub_floor(List.len(bytes), 1))
         prefix =
             match Str.from_utf8(keep) {
                 Ok(text) => text
@@ -646,11 +635,11 @@ undo_run = |m|
 # (it may end early where the old line crashes on new terrain).
 next_course : Model -> Model
 next_course = |m| {
-    fresh = init(min_u64(m.seed + 1, 999999))
+    fresh = init(RocNum.min_u64(m.seed + 1, 999999))
     ghost = replay_tape(fresh, m.tape)
     {
         ..fresh,
-        best_score: max_u64(m.best_score, score(m)),
+        best_score: RocNum.max_u64(m.best_score, score(m)),
         best_medal: if medal_rank(medal_code(m)) > medal_rank(m.best_medal) { medal_code(m) } else { m.best_medal },
         attempt: m.attempt + 1,
         last_tape: m.tape,
@@ -710,7 +699,7 @@ project_glide = |m, steps|
         } else {
             rest = project_glide(
                 { ..m, x: pt.x, y: pt.y, folds: step.folds, fuel: step.fuel, fuel_spent: step.fuel_spent },
-                sub_sat(steps, 1),
+                RocNum.sub_floor(steps, 1),
             )
             List.concat([pt], rest)
         }
@@ -724,7 +713,7 @@ has_ghost = |pts, p, x, y| List.any(pts, |pt| pt.p == p and pt.x == x and pt.y =
 
 fuel_bar : U64 -> Str
 fuel_bar = |fuel| {
-    filled = min_u64(fuel // 10, 10)
+    filled = RocNum.min_u64(fuel // 10, 10)
     slots = List.map_with_index(List.repeat("", 10), |_s, i| if i < filled { "#" } else { "-" })
     "[${Str.join_with(slots, "")}]"
 }
@@ -824,7 +813,7 @@ medal_pace = |m|
 # some moves crash, then gate proximity and low-resource notes.
 warning_line : Model -> Str
 warning_line = |m| {
-    dist = sub_sat(cols - 1, m.x)
+    dist = RocNum.sub_floor(cols - 1, m.x)
     goal_y = stage_goal_y(m.seed, m.pass_no)
     close_note =
         if !over(m) and dist <= 2 { " | CLOSE: gate > in ${dist.to_str()} col(s) at row ${goal_y.to_str()} - line up y=${goal_y.to_str()}" } else { "" }
@@ -874,7 +863,7 @@ hint_points = |m, key|
                 else if key == "b" { 6 }
                 else if key == "s" { 2 }
                 else { 0 }
-            sub_sat(100 + bonus, cost)
+            RocNum.sub_floor(100 + bonus, cost)
         }
     }
 
@@ -941,7 +930,7 @@ view = |m| {
         "  ",
     )
     goal_y = stage_goal_y(m.seed, m.pass_no)
-    dist = sub_sat(cols - 1, m.x)
+    dist = RocNum.sub_floor(cols - 1, m.x)
     clock_note =
         if over(m) { "clock stopped" }
         else if m.paused { "PAUSED - P/pause to resume" }
@@ -1109,7 +1098,7 @@ expect total_stages(1) == 4 and par_moves(1) == 48 and par_fuel(1) == 80
 expect tile(1, 1, 5, corridor_y(1, 1, 5)) == "<"
 expect resolve_step(1, 1, 4, corridor_y(1, 1, 5), 2, 60, 0, "b").pierced
 expect resolve_step(1, 1, 4, corridor_y(1, 1, 5), 2, 60, 0, "b").y == corridor_y(1, 1, 5)
-expect resolve_step(1, 1, 4, sub_sat(corridor_y(1, 1, 5), 1), 2, 60, 0, "d").turbulence
+expect resolve_step(1, 1, 4, RocNum.sub_floor(corridor_y(1, 1, 5), 1), 2, 60, 0, "d").turbulence
 
 # Downdraft shear vs boost pierce (seed 0, pass 1, (2,2) is 'v')
 expect resolve_step(0, 1, 1, 2, 2, 60, 0, "b").pierced

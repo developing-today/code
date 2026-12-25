@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import kit.Record
 import kit.Tape
@@ -62,9 +63,6 @@ cap = |v| if v > 100 { 100 } else { v }
 
 days_cap : U64 -> U64
 days_cap = |v| if v > 8 { 8 } else { v }
-
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
 
 toward : U64, U64 -> U64
 toward = |from_value, goal| if goal > from_value { from_value + 1 } else if goal < from_value { from_value - 1 } else { from_value }
@@ -133,7 +131,7 @@ Swim : { rng : U64, fish : List(Fish), pellets : List(Pellet), dirt : U64, died 
 nearest : List(Pellet), U64, U64 -> Pellet
 nearest = |pellets, x, y| {
     head = List.first(pellets) ?? { x, y, age: 0 }
-    List.fold(pellets, head, |best, p| if gap(p.x, x) + gap(p.y, y) < gap(best.x, x) + gap(best.y, y) { p } else { best })
+    List.fold(pellets, head, |best, p| if RocNum.abs_diff(p.x, x) + RocNum.abs_diff(p.y, y) < RocNum.abs_diff(best.x, x) + RocNum.abs_diff(best.y, y) { p } else { best })
 }
 
 ## The index of the first pellet on x, y, or the length when there is none.

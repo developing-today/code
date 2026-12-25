@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 ## Last Rescue. The simulation advances only on a legal command. Forecasts,
@@ -111,9 +112,6 @@ landing = |at, heading, span| {
     else { if at % 11 >= span { at - span } else { 99 } }
 }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 ## A kraken targets the current position. Its forecast never changes
 ## between preview and commit, even if the sailor jumps two cells.
 hunt : Model, U64, Bool -> U64
@@ -126,7 +124,7 @@ hunt = |m, at, moving| {
         ty = m.pos / 11
         east_west = if x < tx { at + 1 } else if x > tx { at - 1 } else { 99 }
         north_south = if y < ty { at + 11 } else if y > ty { at - 11 } else { 99 }
-        horizontal = gap(x, tx) >= gap(y, ty)
+        horizontal = RocNum.abs_diff(x, tx) >= RocNum.abs_diff(y, ty)
         major = if horizontal { east_west } else { north_south }
         minor = if horizontal { north_south } else { east_west }
         if major != m.home and water(m, major) { major }

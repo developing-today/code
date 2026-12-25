@@ -1,3 +1,4 @@
+import lib.RocNum
 import util.Workspace
 import lib.RocText
 
@@ -1511,8 +1512,8 @@ paint_at = |m, mat, x, y| {
 
 line_points : U64, U64, U64, U64 -> List({ x : U64, y : U64 })
 line_points = |x1, y1, x2, y2| {
-    dx = abs_diff(x1, x2)
-    dy = abs_diff(y1, y2)
+    dx = RocNum.abs_diff(x1, x2)
+    dy = RocNum.abs_diff(y1, y2)
     steps = if dx > dy { dx } else { dy }
     if steps == 0 {
         [{ x: x1, y: y1 }]
@@ -2361,9 +2362,6 @@ rev_loop : U64, List(U64) -> List(U64)
 rev_loop = |rem, acc|
     if rem == 0 { acc }
     else { rev_loop(rem - 1, List.append(acc, rem - 1)) }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
 
 trim_ws : Str -> Str
 trim_ws = |text| {

@@ -1,3 +1,4 @@
+import foundation.Clamp
 import foundation.Decimal
 import foundation.Duration
 import foundation.Ratio
@@ -128,3 +129,6 @@ expect Duration.parse_compact("02:07") == Ok(127)
     and Duration.parse_compact("é:00") == Err(InvalidDuration)
     and Duration.parse_compact("5124095576030431:00:16") == Err(Overflow)
     and Duration.parse("2:07") == Err(InvalidDuration)
+
+## Clamp keeps values inside a range and never overflows when it saturates.
+expect Clamp.value(3, 5, 10) == Ok(5) and Clamp.value(12, 5, 10) == Ok(10) and Clamp.add_sat(18446744073709551615, 1) == 18446744073709551615 and Clamp.sub_sat(3, 5) == 0

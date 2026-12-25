@@ -1,1 +1,1 @@
-package [Decimal, Ratio, Duration, Tokens, Summary] {}
+package [Decimal, Ratio, Duration, Tokens, Summary, Clamp] {}

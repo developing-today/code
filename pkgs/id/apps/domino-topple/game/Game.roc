@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import kit.Tape
 import rng.Rng
@@ -117,9 +118,6 @@ step = |difficulty, c, dir| {
     else { missing }
 }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 Laying : { rng : U64, field : List(U64), placed : U64 }
 
 ## Flags stand at least three steps from the starter.
@@ -131,7 +129,7 @@ lay_flags = |difficulty, starter, s|
         w = width(difficulty)
         pick = Rng.park_miller_sample(s.rng, w * height(difficulty))
         c = pick.index
-        far = gap(c % w, starter % w) + gap(c / w, starter / w) >= 3
+        far = RocNum.abs_diff(c % w, starter % w) + RocNum.abs_diff(c / w, starter / w) >= 3
         if (List.get(s.field, c) ?? 1) == 0 and far {
             lay_flags(difficulty, starter, { rng: pick.rng, field: List.set(s.field, c, flag) ?? s.field, placed: s.placed + 1 })
         } else {

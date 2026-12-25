@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -735,7 +736,7 @@ handle_hint = |model, cmd| {
         new_debt = model.chal_debt + (25 - paid)
         hinted = {
             ..model,
-            chal_score: sub_floor(model.chal_score, paid),
+            chal_score: RocNum.sub_floor(model.chal_score, paid),
             chal_run_score: model.chal_run_score - paid,
             chal_hint_used: Bool.True,
             chal_debt: new_debt,
@@ -777,9 +778,6 @@ handle_next = |model, cmd| {
 challenge_points : Model -> U64
 challenge_points = |model|
     (100 + 50 * (model.chal_round - 1) + 25 * model.chal_streak) * model.chal_level
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a >= b { a - b } else { 0 }
 
 challenge_hud : Model -> Str
 challenge_hud = |model| {

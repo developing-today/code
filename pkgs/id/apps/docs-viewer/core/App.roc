@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -814,7 +815,7 @@ records = |model| {
             { key: "challenge_goal", value: RocJson.String(ch_goal) },
             { key: "challenge_prompt", value: RocJson.String(ch_prompt(st)) },
             { key: "challenge_buttons", value: RocJson.String(ch_buttons) },
-            { key: "challenge_round", value: RocJson.Number(U64.to_str(ch_min(st.rnd, 6))) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(RocNum.min_u64(st.rnd, 6))) },
             { key: "challenge_score", value: RocJson.Number(U64.to_str(st.score)) },
             { key: "challenge_lives", value: RocJson.Number(U64.to_str(st.lives)) },
             { key: "challenge_streak", value: RocJson.Number(U64.to_str(st.streak)) },
@@ -935,9 +936,6 @@ ch_with = |model, game, msg| {
     game: game,
 }
 
-ch_min : U64, U64 -> U64
-ch_min = |a, b| if a < b { a } else { b }
-
 ch_at : List(U64), U64, U64 -> U64
 ch_at = |nums, idx, fallback| List.get(nums, idx) ?? fallback
 
@@ -1018,7 +1016,7 @@ ch_all_digits = |bytes, idx, len| {
 
 ch_hud : ChState -> Str
 ch_hud = |st| {
-    base = "DOC HUNT Lv${U64.to_str(st.lvl)} Round ${U64.to_str(ch_min(st.rnd, 6))}/6 Score ${U64.to_str(st.score)} Lives ${U64.to_str(st.lives)} Streak ${U64.to_str(st.streak)}"
+    base = "DOC HUNT Lv${U64.to_str(st.lvl)} Round ${U64.to_str(RocNum.min_u64(st.rnd, 6))}/6 Score ${U64.to_str(st.score)} Lives ${U64.to_str(st.lives)} Streak ${U64.to_str(st.streak)}"
     if st.lives == 1 and st.rnd <= 6 {
         "${base} DANGER: last life!"
     } else {

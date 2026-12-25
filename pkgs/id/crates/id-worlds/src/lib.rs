@@ -142,6 +142,7 @@ pub mod blob_gate;
 pub mod capacity_honesty;
 pub mod capture_bridge;
 pub mod chat_anchor_render;
+pub mod compile_credits;
 pub mod creator_announcements;
 pub mod creator_dashboard;
 pub mod creator_endpoint;
