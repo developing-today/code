@@ -2851,7 +2851,11 @@
       "id": "porkbun-dns",
       "kind": "iac",
       "owner": "infra",
-      "paths": ["infra/dns/**", "infra/dns-cutover/**"],
+      "paths": [
+        "infra/dns/**",
+        "infra/dns-cutover/**",
+        "doc/2026-12-24T13-11-36Z_plan_cloudflare-cutover-developing-today/supplements/staged-code/**"
+      ],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
