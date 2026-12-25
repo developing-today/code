@@ -166,7 +166,53 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.result, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Str.concat(Panel.with_help(panel(model), "Try an example"), view_suffix(model))
+layout = |model, _w, _h| Panel.render(semantic_panel(model), semantic_actions(model))
+
+## Keep the workbench and challenge status inside the semantic document.
+## `stdio_view` below keeps its plain-text suffix for the terminal protocol.
+semantic_panel : Model -> Panel.Data
+semantic_panel = |model| {
+    game_lines = if model.game.on {
+        game = model.game
+        danger = if !game.over and game.lives == 1 { " DANGER: 1 life left!" } else if !game.over and !game.resolved and game.attempts == 2 { " DANGER: last attempt!" } else { "" }
+        status = "Goal ${goal_for_level(game.level).to_str()} | Score ${game.score.to_str()} | Banked ${game.banked.to_str()} | Vault ${game.vault.to_str()}"
+        status2 = "Level ${game.level.to_str()} | Round ${game.round.to_str()}/5 | Streak ${game.streak.to_str()} | Lives ${game.lives.to_str()} | Tries ${game.attempts.to_str()}/3${danger}"
+        prompt_line = if game.over and game.won and game.level == 1 {
+            "Level 1 WIN - enter next or bank to bank your points and start Level 2, or lab to exit."
+        } else if game.over {
+            "Challenge over - enter challenge to play again or lab to exit."
+        } else {
+            round_line_for(game.seed, game.level, game.round)
+        }
+        [status, status2, prompt_line]
+    } else {
+        []
+    }
+    Panel.with_lines(panel(model), List.concat(model.result, game_lines))
+}
+
+semantic_actions : Model -> List(Panel.Action)
+semantic_actions = |model| {
+    action = |id, command, label| { id, action: command, label }
+    game = model.game
+    if !game.on {
+        [action("example", "example", "Try an example"), action("challenge", "challenge", "Challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else if game.over and game.won and game.level == 1 {
+        [action("next", "next", "Next"), action("bank", "bank", "Bank"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else if game.over and game.won and game.score + game.banked > 0 {
+        [action("bank", "bank", "Bank"), action("challenge", "challenge", "Challenge"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else if game.over {
+        [action("challenge", "challenge", "Challenge"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else if game.resolved and game.score > 0 {
+        [action("next", "next", "Next"), action("bank", "bank", "Bank"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else if game.resolved {
+        [action("next", "next", "Next"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else if game.can_undo {
+        [action("hint", "hint", "Hint"), action("undo", "undo", "Undo"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    } else {
+        [action("hint", "hint", "Hint"), action("status", "status", "Status"), action("lab", "lab", "Exit challenge"), action("help", "help", "Help"), action("reset", "reset", "Start over")]
+    }
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Str.concat(Panel.text(panel(model)), view_suffix(model))
@@ -2505,4 +2551,29 @@ expect {
     and Str.contains(view(m3), "Buttons: [challenge] [status] [lab] [help] [reset]")
     and Str.contains(again.message, "/docs/team%20notes")
     and restore(snapshot(m3)) == m3
+}
+
+# Core semantic layout is one parseable document in both modes. The JSON
+# decoder is the oracle for whole-document validity; these assertions also
+# pin the exact encoded result and the commands exposed as action controls.
+expect {
+    lab = update(init(0), 1, "encode Tavi QA & test?")
+    lab_layout = layout(lab, 390, 800)
+    lab_json = match RocJson.decode(lab_layout) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+    challenge = update(init(0), 1, "challenge")
+    challenge_layout = layout(challenge, 390, 800)
+    challenge_json = match RocJson.decode(challenge_layout) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+    lab_json and challenge_json
+    and Str.contains(lab_layout, "Tavi%20QA%20%26%20test%3F")
+    and Str.contains(lab_layout, "\"action\":\"challenge\"")
+    and Str.contains(challenge_layout, "\"action\":\"hint\"")
+    and Str.contains(challenge_layout, "\"action\":\"lab\"")
+    and Str.contains(challenge_layout, "\"action\":\"help\"")
+    and Str.contains(stdio_view(lab), "Buttons: [example] [challenge] [help] [reset]")
 }
