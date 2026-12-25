@@ -6,11 +6,11 @@ Move a knight in L-steps (two squares in one direction, one to the side) so it v
 
 From `app.toml`:
 
-- **App ID / Route:** `knight-tour` at `/knight-tour`
+- **App ID / Version / Route:** `knight-tour` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/knight-tour`)
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `text`, `line_mode = true`
 - **WASM bundle:** `web/knight-tour-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- **Purity / Permissions:** `pure`, `permissions = []` (`game/Game.roc` returns `wants` as `{"v":1,"subscribe":[],"requests":[]}` and includes 13 inline `expect` checks)
 
 ## Play
 
