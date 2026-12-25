@@ -135,10 +135,10 @@ mod world_dht_tests {
 
             let mut announcer = WorldAnnouncer::with_sink(RecordingSink::default());
             // Non-public worlds must be refused without entering announced_worlds.
-            prop_assert!(matches!(
+            prop_assert_eq!(
                 announcer.register(&world_a, false),
-                Err(RegisterRefusal::NotPublic)
-            ));
+                Err(RegisterRefusal::PrivateWorld(world_a.clone()))
+            );
             prop_assert!(announcer.announced_infohashes().is_empty());
 
             // Public world registers once, is idempotent on repeat, and unregisters cleanly.

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 //! Cross-module property-based tests for `safety_transparency`,
 //! `world_blob_authorization`, and `capture_bridge` (`Refs #20785`).
 //!
