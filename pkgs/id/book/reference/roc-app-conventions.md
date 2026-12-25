@@ -1,6 +1,6 @@
 # Roc app conventions
 
-Source: `pkgs/id/apps/*/` (the 375 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/apps/*/` (the 379 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
 
 Every packaged Roc app under `pkgs/id/apps/` has the same shape. Its rules
 live in one platform-agnostic package. Each host gets a thin `main.roc`, and
@@ -49,6 +49,9 @@ program : {
 }
 ```
 
+`wants` returns `"{}"` when the program needs no host capability, the
+same text that `RunEnvelope.encode_wants(RunEnvelope.wants_none)` gives; the
+`v`, `subscribe` and `requests` keys may all be left out when empty.
 `init` takes a seed and must not read a clock or entropy. `update` takes
 the participant id and one line or JSON event. `snapshot` and `restore` must
 round-trip: `restore(snapshot(m))` gives back `m`, and any text that does

@@ -47,8 +47,100 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## Every typed command is canonicalised before dispatch (and therefore
+## before any snapshot is taken): case and [Button] brackets fold away,
+## aliases map to one verb, colour names lower-case (gray -> grey) and
+## EIA-96 codes upper-case, so the declared Buttons row works typed
+## verbatim, capitalised, bracketed or bare. help/example/reset are
+## intercepted here so extra words are loud and the calculator oracle
+## (example, decode examples in help) stays locked mid-round; reset
+## preserves the challenge setup instead of wiping it via init.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, help, { reset: init, example, apply })
+update = |model, _pid, raw| {
+    clean = { ..model, restoring: Bool.False }
+    words = canonical_words(raw)
+    verb = Commands.arg(words, 0)
+    if List.is_empty(words) {
+        Commands.fail(clean, "ERROR: empty command. Type help, or use the Buttons row.")
+    } else if verb == "help" {
+        if List.len(words) == 1 { help_cmd(clean) } else { Commands.fail(clean, "ERROR: type help on its own.") }
+    } else if verb == "example" {
+        if List.len(words) != 1 {
+            Commands.fail(clean, "ERROR: type example on its own.")
+        } else if clean.mode == 1 {
+            Commands.fail(clean, "ERROR: example is locked while a round is live — it would print a decoded value for free. Answer, hint, next or restart.")
+        } else {
+            example(clean)
+        }
+    } else if verb == "reset" {
+        if List.len(words) == 1 { reset_cmd(clean) } else { Commands.fail(clean, "ERROR: type reset on its own.") }
+    } else {
+        Commands.dispatch(clean, Str.join_with(words, " "), 160, help, { reset: |_seed| reset_cmd(clean), example, apply })
+    }
+}
+
+canonical_verb : Str -> Str
+canonical_verb = |verb| match verb {
+    "guess" => "answer"
+    "play" => "challenge"
+    "skip" => "next"
+    "retry" => "restart"
+    "?" => "help"
+    other => other
+}
+
+strip_brackets : Str -> Str
+strip_brackets = |word| {
+    bytes = Str.to_utf8(word)
+    len = List.len(bytes)
+    if len >= 2 and RocText.byte_at(bytes, 0) == 91 and RocText.byte_at(bytes, len - 1) == 93 {
+        Str.from_utf8_lossy(List.sublist(bytes, { start: 1, len: len - 2 }))
+    } else {
+        word
+    }
+}
+
+upper_ascii : Str -> Str
+upper_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+
+canonical_words : Str -> List(Str)
+canonical_words = |raw| {
+    spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(raw), |b| if b == 9 { 32 } else { b }))
+    parts = List.keep_if(Str.split_on(RocText.lowercase(Str.trim(spaced)), " "), |part| part != "")
+    verb = canonical_verb(strip_brackets(Commands.arg(parts, 0)))
+    args = List.map(List.drop_first(parts, 1), |word| if word == "gray" { "grey" } else { word })
+    fixed_args = if verb == "eia96" {
+        List.map(args, |word| upper_ascii(word))
+    } else {
+        args
+    }
+    if List.is_empty(parts) { [] } else { List.concat([verb], fixed_args) }
+}
+
+help_cmd : Model -> Model
+help_cmd = |model| {
+    if model.mode == 1 {
+        { ..model, ok: Bool.True, message: "Challenge: answer <value> (like answer 4.7k), hint costs 25 points (max 3 per seed, unpaid cost becomes debt), next skips for 75 points without revealing the answer, restart reshuffles to a new seed keeping tier, debt and hints used. The decode/encode calculator and example are locked while a round is live." }
+    } else {
+        { ..model, ok: Bool.True, message: help }
+    }
+}
+
+## Reset never wipes setup: idle reset clears the decode but keeps the
+## seed/tier/debt/hints; mid-game or finished, it restarts on a fresh
+## seed (memorised answers do not replay) keeping tier, debt and hints.
+reset_cmd : Model -> Model
+reset_cmd = |model| {
+    if model.mode == 0 {
+        { ..init(model.seed), tier: model.tier, debt: model.debt, hints_used: model.hints_used }
+    } else {
+        cleared = { ..model, milliohms: 0, tol: 0, tempco: 0, saved: "" }
+        start_challenge(cleared, next_seed(model.seed), model.tier, model.debt, model.hints_used)
+    }
+}
+
+next_seed : U64 -> U64
+next_seed = |seed| if seed >= 100000000 { 1 } else { seed + 1 }
 
 ## milliohms is the exact value; tol is tolerance in hundredths of a
 ## percent (500 = 5%); tempco is ppm/K, 0 when the command has none;
@@ -56,14 +148,16 @@ update = |model, _pid, raw| Commands.dispatch(model, raw, 160, help, { reset: in
 ## fields are the additive challenge state: mode 0 idle, 1 playing,
 ## 2 won, 3 lost; target is the current question's exact milliohms and
 ## prompt its marking, both derived deterministically from seed+round_no.
-Model : { milliohms : U64, tol : U64, tempco : U64, saved : Str, message : Str, ok : Bool, mode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : U64, prompt : Str, hinted : Bool }
+Model : { milliohms : U64, tol : U64, tempco : U64, saved : Str, message : Str, ok : Bool, mode : U64, score : U64, lives : U64, streak : U64, round_no : U64, seed : U64, target : U64, prompt : Str, hinted : Bool, debt : U64, hints_used : U64, tier : U64, restoring : Bool }
 
 title = "Resistor Code"
 app_id = "resistor-code"
-help = "Decode bands4 brown black red gold, bands5, bands6 (last colour is tempco), an SMD code like smd 473, an EIA-96 code like eia96 01B, or encode 4700 into bands. Colours: black brown red orange yellow green blue violet grey white, plus gold and silver. Or play the arcade challenge: challenge starts a seeded quiz, answer 4.7k (or guess) answers, hint costs 25 points, next skips a round, restart retries the seed."
+help = "Decode bands4 brown black red gold, bands5, bands6 (last colour is tempco), an SMD code like smd 473, an EIA-96 code like eia96 01B, or encode 4700 into bands. Colours: black brown red orange yellow green blue violet grey white, plus gold and silver. Or play the arcade challenge: GOAL score 600+ over 9 rounds with 3 lives (winning raises the goal next game). challenge starts a seeded quiz, answer 4.7k (or guess) answers, hint costs 25 points (max 3 per seed; unpaid cost is debt off future points), next skips a round for 75 points without revealing it, restart reshuffles to a new seed. The calculator is locked while a round is live."
 
+## The host seed is kept (folded into the snapshot seed range) so plain
+## challenge starts from it; 0 means unset and starts seed 1.
 init : U64 -> Model
-init = |_seed| { milliohms: 0, tol: 0, tempco: 0, saved: "", message: help, ok: Bool.True, mode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: 0, target: 0, prompt: "", hinted: Bool.False }
+init = |seed| { milliohms: 0, tol: 0, tempco: 0, saved: "", message: help, ok: Bool.True, mode: 0, score: 0, lives: 0, streak: 0, round_no: 0, seed: seed % 100000000, target: 0, prompt: "", hinted: Bool.False, debt: 0, hints_used: 0, tier: 0, restoring: Bool.False }
 
 example : Model -> Model
 example = |model| apply(model, ["bands4", "yellow", "violet", "red", "gold"])
@@ -163,6 +257,8 @@ lines : Model -> List(Str)
 lines = |model| {
     if model.saved == "" {
         []
+    } else if model.mode == 1 {
+        ["(saved decode hidden while a round is live)"]
     } else {
         base = ["Resistance: ${ohms(model.milliohms)} Ω", "Tolerance: ±${percent(model.tol)}%"]
         if model.tempco > 0 { List.append(base, "Tempco: ${model.tempco.to_str()} ppm/K") } else { base }
@@ -170,14 +266,34 @@ lines = |model| {
 }
 
 ## Challenge status shown under any decode result, plus the declared
-## button row hosts render as default controls / text-box / terminal keys.
+## verbatim state-aware Buttons row hosts render as default controls /
+## text-box / terminal keys. Every label works typed exactly as shown
+## (canonicalisation folds case and brackets); labels that would be
+## dead or destructive in this state (Hint when capped, Challenge
+## mid-round) are not offered.
+buttons : Model -> Str
+buttons = |model| {
+    if model.mode == 0 {
+        "Buttons: [Challenge] [Example] [Help] [Reset]"
+    } else if model.mode == 1 {
+        if model.hinted or model.hints_used < hint_cap {
+            "Buttons: [Answer] [Hint] [Next] [Restart] [Help]"
+        } else {
+            "Buttons: [Answer] [Next] [Restart] [Help]"
+        }
+    } else {
+        "Buttons: [Next] [Restart] [Help] [Reset]"
+    }
+}
+
 game_lines : Model -> List(Str)
 game_lines = |model| {
-    buttons = "[Challenge] [Hint] [Next] [Help]"
+    goal = challenge_goal(model)
     if model.mode == 0 {
-        [buttons]
+        ["GOAL: score ${goal.to_str()}+ over ${challenge_rounds.to_str()} rounds with 3 lives in challenge mode; winning raises the goal.", buttons(model)]
     } else {
-        status = "Score: ${model.score.to_str()} / Goal: ${challenge_goal.to_str()}  Streak: ${model.streak.to_str()}  Level: ${challenge_level(model.round_no).to_str()}  Round: ${model.round_no.to_str()}/${challenge_rounds.to_str()}  Lives: ${model.lives.to_str()}"
+        debt_note = if model.debt > 0 { "  Debt: ${model.debt.to_str()}" } else { "" }
+        status = "Score: ${model.score.to_str()} / Goal: ${goal.to_str()}  Streak: ${model.streak.to_str()}  Level: ${challenge_level(model.round_no).to_str()}  Round: ${model.round_no.to_str()}/${challenge_rounds.to_str()}  Lives: ${model.lives.to_str()}${debt_note}"
         headline = if model.mode == 1 {
             "Decode: ${model.prompt}"
         } else if model.mode == 2 {
@@ -185,9 +301,22 @@ game_lines = |model| {
         } else {
             "Game over. Final score ${model.score.to_str()}."
         }
-        base = [status, headline]
-        warned = if model.mode == 1 and model.lives == 1 { List.append(base, "⚠ Danger: 1 life left!") } else { base }
-        List.append(warned, buttons)
+        goal_line = if model.mode == 1 {
+            needed = if model.score >= goal { 0 } else { goal - model.score }
+            "GOAL: reach ${goal.to_str()} by the end of round ${challenge_rounds.to_str()} (${needed.to_str()} points still needed, debt paid first)."
+        } else {
+            "Grade: ${grade(model)} (goal was ${goal.to_str()}, hints used ${model.hints_used.to_str()}/${hint_cap.to_str()})."
+        }
+        base = [status, goal_line, headline]
+        reachable = model.score + max_remaining(model.round_no, model.streak) >= goal + model.debt
+        warned = if model.mode == 1 and model.lives == 1 {
+            List.append(base, "DANGER: 1 life left — one wrong answer ends the game!")
+        } else if model.mode == 1 and !reachable {
+            List.append(base, "DANGER: the goal is now out of reach — finish for grade, or restart on a new seed.")
+        } else {
+            base
+        }
+        List.append(warned, buttons(model))
     }
 }
 
@@ -365,8 +494,75 @@ strip = |value, zeros| if value % 10 == 0 and value >= 10 { strip(value / 10, ze
 challenge_rounds : U64
 challenge_rounds = 9
 
-challenge_goal : U64
-challenge_goal = 600
+hint_cost : U64
+hint_cost = 25
+
+skip_cost : U64
+skip_cost = 75
+
+## At most 3 paid hints per seed; the count (and any debt) survives
+## restart/reset, so retrying cannot shed it. A fresh seed clears both.
+hint_cap : U64
+hint_cap = 3
+
+max_tier : U64
+max_tier = 6
+
+## Winning raises the tier, and with it the goal, for the next game.
+challenge_goal : Model -> U64
+challenge_goal = |model| 600 + model.tier * 150
+
+round_base : U64 -> U64
+round_base = |round_no| 50 + challenge_level(round_no) * 50
+
+streak_bonus : U64 -> U64
+streak_bonus = |streak| if streak > 5 { 50 } else { streak * 10 }
+
+## Most points still earnable from this round on, streak included.
+max_remaining : U64, U64 -> U64
+max_remaining = |round_no, streak| {
+    if round_no > challenge_rounds {
+        0
+    } else {
+        round_base(round_no) + streak_bonus(streak) + max_remaining(round_no + 1, streak + 1)
+    }
+}
+
+## Most points earnable in the rounds before this one (snapshot bound).
+max_before : U64 -> U64
+max_before = |round_no| {
+    if round_no <= 1 {
+        0
+    } else {
+        max_before(round_no - 1) + round_base(round_no - 1) + streak_bonus(round_no - 2)
+    }
+}
+
+grade : Model -> Str
+grade = |model| {
+    effective = if model.score > model.debt { model.score - model.debt } else { 0 }
+    if effective >= 1400 {
+        "S"
+    } else if effective >= 1100 {
+        "A"
+    } else if effective >= 850 {
+        "B"
+    } else if effective >= 600 {
+        "C"
+    } else if effective >= 400 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+## Charge points now, carrying any shortfall as debt off future awards
+## (invariant: score and debt are never both positive).
+charge : Model, U64 -> Model
+charge = |model, cost| {
+    paid = if model.score >= cost { cost } else { model.score }
+    { ..model, score: model.score - paid, debt: model.debt + (cost - paid) }
+}
 
 challenge_level : U64 -> U64
 challenge_level = |round_no| if round_no <= 3 { 1 } else if round_no <= 6 { 2 } else { 3 }
@@ -469,7 +665,7 @@ strip_answer_suffix = |bytes| {
         List.sublist(bytes, { start: 0, len: len - 4 })
     } else if ends_with_bytes(bytes, Str.to_utf8("ohm")) {
         List.sublist(bytes, { start: 0, len: len - 3 })
-    } else if ends_with_bytes(bytes, [206, 169]) {
+    } else if ends_with_bytes(bytes, [206, 169]) or ends_with_bytes(bytes, [207, 137]) {
         List.sublist(bytes, { start: 0, len: len - 2 })
     } else {
         bytes
@@ -507,34 +703,45 @@ parse_answer = |text| {
     }
 }
 
-start_challenge : Model, U64 -> Model
-start_challenge = |model, seed| {
+start_challenge : Model, U64, U64, U64, U64 -> Model
+start_challenge = |model, seed, tier, debt, hints_used| {
     question = challenge_question(seed, 1)
-    { ..model, mode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True, message: "Challenge started (seed ${seed.to_str()})! Decode ${question.prompt}. Answer like answer 4.7k — hint costs 25 points, next skips." }
+    started = { ..model, mode: 1, score: 0, lives: 3, streak: 0, round_no: 1, seed, tier, debt, hints_used, target: question.target, prompt: question.prompt, hinted: Bool.False, ok: Bool.True }
+    debt_note = if debt > 0 { " Debt ${debt.to_str()} comes off your first points." } else { "" }
+    { ..started, message: "Challenge started (seed ${seed.to_str()}, tier ${tier.to_str()})! GOAL: ${challenge_goal(started).to_str()}+ points over ${challenge_rounds.to_str()} rounds, 3 lives.${debt_note} Decode ${question.prompt}. Answer like answer 4.7k — hint costs ${hint_cost.to_str()} points, next skips for ${skip_cost.to_str()}." }
 }
 
 challenge_cmd : Model, List(Str) -> Model
 challenge_cmd = |model, words| {
-    if List.len(words) == 1 {
-        start_challenge(model, if model.seed == 0 { 1 } else { model.seed + 1 })
+    if model.mode == 1 {
+        Commands.fail(model, "ERROR: a challenge is already running — challenge cannot wipe its score, lives or debt. Answer, hint, next or restart.")
+    } else if List.len(words) == 1 {
+        if model.mode == 0 {
+            start_challenge(model, if model.seed == 0 { 1 } else { model.seed }, model.tier, model.debt, model.hints_used)
+        } else {
+            next_cmd(model)
+        }
     } else if List.len(words) == 2 {
         seed = parse_nat(Commands.arg(words, 1))
         if seed == 0 or seed > 100000000 {
-            Commands.fail(model, "Enter challenge or challenge <seed>, like challenge 42.")
+            Commands.fail(model, "ERROR: enter challenge or challenge <seed>, like challenge 42.")
         } else {
-            start_challenge(model, seed)
+            start_challenge(model, seed, 0, 0, 0)
         }
     } else {
-        Commands.fail(model, "Enter challenge or challenge <seed>, like challenge 42.")
+        Commands.fail(model, "ERROR: enter challenge or challenge <seed>, like challenge 42.")
     }
 }
 
 finish_challenge : Model, Str -> Model
 finish_challenge = |model, prefix| {
-    won = model.score >= challenge_goal
+    goal = challenge_goal(model)
+    won = model.debt == 0 and model.score >= goal
     mode = if won { 2 } else { 3 }
     verdict = if won { "You win! 🏆" } else { "Game over." }
-    { ..model, mode, target: 0, prompt: "", ok: Bool.True, message: "${prefix} ${verdict} Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry seed ${model.seed.to_str()}, or next for a new seed." }
+    next_tier = if model.tier >= max_tier { max_tier } else { model.tier + 1 }
+    escalation = if won { " Next raises the goal to ${(600 + next_tier * 150).to_str()}." } else { "" }
+    { ..model, mode, target: 0, prompt: "", ok: Bool.True, message: "${prefix} ${verdict} Final score ${model.score.to_str()} / goal ${goal.to_str()}, grade ${grade(model)}.${escalation} Type next for a new seed, or restart to reshuffle keeping tier, debt and hints used." }
 }
 
 advance_challenge : Model, Str -> Model
@@ -551,7 +758,7 @@ advance_challenge = |model, prefix| {
 answer_cmd : Model, List(Str) -> Model
 answer_cmd = |model, words| {
     if model.mode != 1 {
-        Commands.fail(model, "No challenge is running. Type challenge to start one.")
+        Commands.fail(model, "ERROR: no challenge is running. Type challenge to start one.")
     } else {
         text = List.fold(words, { index: 0, text: "" }, |acc, word| {
             if acc.index == 0 {
@@ -562,20 +769,21 @@ answer_cmd = |model, words| {
         }).text
         guess = parse_answer(text)
         if guess == 0 {
-            Commands.fail(model, "Enter a resistance like answer 4700, answer 4.7k, answer 1M or answer 4700 ohm.")
+            Commands.fail(model, "ERROR: enter a resistance like answer 4700, answer 4.7k, answer 1M or answer 4700 ohm. No life lost.")
         } else if guess == model.target {
-            bonus = if model.streak > 5 { 50 } else { model.streak * 10 }
-            points = 50 + challenge_level(model.round_no) * 50 + bonus
-            scored = { ..model, score: model.score + points, streak: model.streak + 1 }
-            advance_challenge(scored, "Correct! +${points.to_str()} points (score ${scored.score.to_str()}).")
+            points = round_base(model.round_no) + streak_bonus(model.streak)
+            paid = if model.debt >= points { points } else { model.debt }
+            scored = { ..model, score: model.score + (points - paid), debt: model.debt - paid, streak: model.streak + 1 }
+            debt_note = if paid > 0 { " (${paid.to_str()} paid off debt)" } else { "" }
+            advance_challenge(scored, "Correct! +${points.to_str()} points${debt_note} (score ${scored.score.to_str()}).")
         } else {
             lives = model.lives - 1
             hurt = { ..model, lives, streak: 0 }
             if lives == 0 {
-                { ..hurt, mode: 3, target: 0, prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${ohms(model.target)} Ω. Final score ${model.score.to_str()} / goal ${challenge_goal.to_str()}. Type restart to retry, or next for a new seed." }
+                { ..hurt, mode: 3, target: 0, prompt: "", ok: Bool.False, message: "Wrong — out of lives! The answer was ${ohms(model.target)} Ω. Final score ${model.score.to_str()} / goal ${challenge_goal(model).to_str()}, grade ${grade(model)}. Type next for a new seed, or restart to reshuffle keeping tier, debt and hints used." }
             } else {
                 life_word = if lives == 1 { "life" } else { "lives" }
-                warning = if lives == 1 { " ⚠ Danger: 1 life left!" } else { "" }
+                warning = if lives == 1 { " DANGER: 1 life left!" } else { "" }
                 Commands.fail(hurt, "Wrong — ${lives.to_str()} ${life_word} left.${warning} Decode ${model.prompt}.")
             }
         }
@@ -614,36 +822,65 @@ hint_text = |model, prefix| {
     "${prefix} the answer is between ${low.to_str()} Ω and ${(low * 10 - 1).to_str()} Ω; ${tip}. Decode ${model.prompt}."
 }
 
+## One paid hint per round, at most hint_cap per seed. The cost is
+## charged against score first and any shortfall becomes debt, so a
+## hint at score 0 is never free; debt and the hint count survive
+## restart/reset. The hint only narrows to a decade — never the value.
 hint_cmd : Model -> Model
 hint_cmd = |model| {
     if model.mode != 1 {
-        Commands.fail(model, "No challenge is running. Type challenge to start one.")
+        Commands.fail(model, "ERROR: no challenge is running. Type challenge to start one.")
     } else if model.hinted {
         { ..model, ok: Bool.True, message: hint_text(model, "Hint already paid for:") }
+    } else if model.hints_used >= hint_cap {
+        Commands.fail(model, "ERROR: hint cap reached (${hint_cap.to_str()} per seed, and restarting does not refill it). Decode ${model.prompt}.")
     } else {
-        score = if model.score >= 25 { model.score - 25 } else { 0 }
-        charged = { ..model, score, hinted: Bool.True }
-        { ..charged, ok: Bool.True, message: hint_text(charged, "Hint (-25 points, score ${score.to_str()}):") }
+        charged = { ..charge(model, hint_cost), hinted: Bool.True, hints_used: model.hints_used + 1 }
+        debt_note = if charged.debt > model.debt { ", debt ${charged.debt.to_str()}" } else { "" }
+        { ..charged, ok: Bool.True, message: hint_text(charged, "Hint (-${hint_cost.to_str()} points, score ${charged.score.to_str()}${debt_note}):") }
     }
 }
 
+## Skipping costs points (debt if broke) and never reveals the answer,
+## so skip-harvesting a seed for a memorised restart, or skipping to
+## the high-value rounds, cannot pay. After a win, next escalates the
+## tier/goal; after a loss it is a fresh seed at the same tier. Either
+## way debt and hints clear only once the game is actually over.
 next_cmd : Model -> Model
 next_cmd = |model| {
     if model.mode == 1 {
-        advance_challenge({ ..model, streak: 0 }, "Skipped — the answer was ${ohms(model.target)} Ω.")
-    } else if model.mode == 2 or model.mode == 3 {
-        start_challenge(model, model.seed + 1)
+        charged = { ..charge(model, skip_cost), streak: 0 }
+        advance_challenge(charged, "Skipped (-${skip_cost.to_str()} points, score ${charged.score.to_str()}).")
+    } else if model.mode == 2 {
+        start_challenge(model, next_seed(model.seed), if model.tier >= max_tier { max_tier } else { model.tier + 1 }, 0, 0)
+    } else if model.mode == 3 {
+        start_challenge(model, next_seed(model.seed), model.tier, 0, 0)
     } else {
-        Commands.fail(model, "No challenge is running. Type challenge to start one.")
+        Commands.fail(model, "ERROR: no challenge is running. Type challenge to start one.")
     }
 }
 
+## Restart reshuffles to the next seed — memorised or probed answers do
+## not replay — while tier, debt and hints used carry over, so it
+## cannot be used to shed a hint bill or refill the hint cap.
 restart_cmd : Model -> Model
-restart_cmd = |model| start_challenge(model, if model.seed == 0 { 1 } else { model.seed })
+restart_cmd = |model| {
+    if model.mode == 0 {
+        start_challenge(model, if model.seed == 0 { 1 } else { model.seed }, model.tier, model.debt, model.hints_used)
+    } else {
+        start_challenge(model, next_seed(model.seed), model.tier, model.debt, model.hints_used)
+    }
+}
 
 ## Snapshot form for challenge state (see snapshot below): numeric state
 ## then the saved decode command, replayed so milliohms/tol/tempco match.
-## Prompt/target are re-derived from seed+round_no, never stored.
+## Prompt/target are re-derived from seed+round_no, never stored. The
+## tier/hints/debt fields are additive: legacy snapshots (7 numeric
+## fields, saved command next) restore with tier 0, no debt, and the
+## hint count implied by hinted. Every field is bounded to states real
+## play can reach — score no more than the rounds before could earn, a
+## win only at round 9 at/over goal with no debt, a loss only by lives
+## or by finishing under goal — so a forged snapshot cannot mint a win.
 restore_challenge : Model, List(Str) -> Model
 restore_challenge = |model, words| {
     seed = parse_nat(Commands.arg(words, 1))
@@ -653,8 +890,13 @@ restore_challenge = |model, words| {
     streak = parse_nat(Commands.arg(words, 5))
     mode = parse_nat(Commands.arg(words, 6))
     hinted = parse_nat(Commands.arg(words, 7))
+    extended = Commands.arg(words, 8) != "" and parse_nat(Commands.arg(words, 8)) != 999999999
+    tier = if extended { parse_nat(Commands.arg(words, 8)) } else { 0 }
+    hints_used = if extended { parse_nat(Commands.arg(words, 9)) } else if hinted == 1 { 1 } else { 0 }
+    debt = if extended { parse_nat(Commands.arg(words, 10)) } else { 0 }
+    saved_from = if extended { 11 } else { 8 }
     saved = List.fold(words, { index: 0, text: "" }, |acc, word| {
-        if acc.index < 8 {
+        if acc.index < saved_from {
             { index: acc.index + 1, text: "" }
         } else if acc.text == "" {
             { index: acc.index + 1, text: word }
@@ -662,13 +904,17 @@ restore_challenge = |model, words| {
             { index: acc.index + 1, text: "${acc.text} ${word}" }
         }
     }).text
-    valid = seed >= 1 and seed <= 100000000 and round_no >= 1 and round_no <= challenge_rounds and score <= 100000 and lives <= 3 and streak <= challenge_rounds and mode >= 1 and mode <= 3 and hinted <= 1 and (mode != 1 or lives >= 1)
+    goal = 600 + tier * 150
+    score_cap = if mode == 1 or lives == 0 { max_before(round_no) } else { max_before(challenge_rounds + 1) }
+    valid = seed >= 1 and seed <= 100000000 and round_no >= 1 and round_no <= challenge_rounds and score <= score_cap and lives <= 3 and streak <= challenge_rounds and mode >= 1 and mode <= 3 and hinted <= 1 and tier <= max_tier and hints_used <= hint_cap and debt <= 1000 and !(score > 0 and debt > 0) and (hinted == 0 or hints_used >= 1) and (mode != 1 or (lives >= 1 and streak < round_no)) and (mode != 2 or (round_no == challenge_rounds and lives >= 1 and debt == 0 and score >= goal)) and (mode != 3 or lives == 0 or (round_no == challenge_rounds and (debt > 0 or score < goal)))
     if !valid {
-        Commands.fail(model, "That challenge snapshot is not valid.")
+        Commands.fail(model, "ERROR: that challenge snapshot is not a reachable game state.")
     } else {
         base = if saved == "" { init(0) } else { update(init(0), 1, saved) }
-        if !base.ok {
-            Commands.fail(model, "That challenge snapshot is not valid.")
+        saved_verb = Commands.arg(canonical_words(saved), 0)
+        saved_ok = saved == "" or saved_verb == "bands4" or saved_verb == "bands5" or saved_verb == "bands6" or saved_verb == "smd" or saved_verb == "eia96" or saved_verb == "encode"
+        if !base.ok or base.mode != 0 or !saved_ok {
+            Commands.fail(model, "ERROR: that challenge snapshot is not a reachable game state.")
         } else {
             question = challenge_question(seed, round_no)
             prompt = if mode == 1 { question.prompt } else { "" }
@@ -676,55 +922,84 @@ restore_challenge = |model, words| {
             message = if mode == 1 {
                 "Challenge restored. Decode ${question.prompt}."
             } else if mode == 2 {
-                "Challenge restored: you won with ${score.to_str()} points! Type restart or next."
+                "Challenge restored: you won with ${score.to_str()} points! Type next or restart."
             } else {
-                "Challenge restored: game over with ${score.to_str()} points. Type restart or next."
+                "Challenge restored: game over with ${score.to_str()} points. Type next or restart."
             }
-            { ..base, mode, score, lives, streak, round_no, seed, target, prompt, hinted: hinted == 1, ok: Bool.True, message }
+            { ..base, mode, score, lives, streak, round_no, seed, target, prompt, hinted: hinted == 1, debt, hints_used, tier, restoring: Bool.False, ok: Bool.True, message }
         }
     }
 }
 
-## Test driver: answer every round exactly, through the public commands.
-challenge_play_perfect : U64 -> Model
-challenge_play_perfect = |seed| List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge ${seed.to_str()}"), |model, _round| update(model, 1, "answer ${ohms(model.target)}"))
+## Test drivers: answer every round exactly, through the public commands.
+play_correct : Model -> Model
+play_correct = |model| update(model, 1, "answer ${ohms(model.target)}")
 
+challenge_play_perfect : U64 -> Model
+challenge_play_perfect = |seed| List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge ${seed.to_str()}"), |model, _round| play_correct(model))
+
+## The decode/encode calculator is an exact-answer oracle for the live
+## prompt (the prompt names the very bands/code to type), so it is
+## locked while a round is live; it works again between games.
 apply : Model, List(Str) -> Model
-apply = |model, words| match Commands.arg(words, 0) {
-    "bands4" => bands(model, words, 4)
-    "bands5" => bands(model, words, 5)
-    "bands6" => bands(model, words, 6)
-    "smd" => smd(model, words)
-    "eia96" => eia96(model, words)
-    "encode" => encode(model, words)
-    "challenge" => challenge_cmd(model, words)
-    "answer" => answer_cmd(model, words)
-    "guess" => answer_cmd(model, words)
-    "hint" => hint_cmd(model)
-    "next" => next_cmd(model)
-    "restart" => restart_cmd(model)
-    "challenge-state" => restore_challenge(model, words)
-    _ => Commands.fail(model, "Try bands4 yellow violet red gold, smd 473, eia96 01B, encode 4700 or challenge. Enter help for the colour list.")
+apply = |model, words| {
+    verb = Commands.arg(words, 0)
+    tool = verb == "bands4" or verb == "bands5" or verb == "bands6" or verb == "smd" or verb == "eia96" or verb == "encode"
+    if tool and model.mode == 1 {
+        Commands.fail(model, "ERROR: the calculator is locked while a round is live — decoding the prompt would print the exact answer for free. Answer, hint, next or restart.")
+    } else if (verb == "hint" or verb == "next" or verb == "restart") and List.len(words) != 1 {
+        Commands.fail(model, "ERROR: type ${verb} on its own, with no extra words.")
+    } else {
+        match verb {
+            "bands4" => bands(model, words, 4)
+            "bands5" => bands(model, words, 5)
+            "bands6" => bands(model, words, 6)
+            "smd" => smd(model, words)
+            "eia96" => eia96(model, words)
+            "encode" => encode(model, words)
+            "challenge" => challenge_cmd(model, words)
+            "answer" => answer_cmd(model, words)
+            "hint" => hint_cmd(model)
+            "next" => next_cmd(model)
+            "restart" => restart_cmd(model)
+            "undo" => Commands.fail(model, "ERROR: there is no undo — a wrong answer costs a life and hints/skips are never refunded. Restart reshuffles to a new seed.")
+            "challenge-state" => if model.restoring { restore_challenge(model, words) } else { Commands.fail(model, "ERROR: challenge-state is a snapshot format, not a command — it cannot be typed to forge a score.") }
+            _ => Commands.fail(model, "ERROR: unknown command '${verb}'. Try bands4 yellow violet red gold, smd 473, eia96 01B, encode 4700 or challenge. Enter help for the colour list.")
+        }
+    }
 }
 
 ## Snapshot the canonical command, never a derived band list for encodes:
 ## for an encode the saved text is the band command it produced. With no
 ## challenge running that is the whole snapshot, exactly as before, so
 ## legacy snapshots restore unchanged; a challenge adds its numeric state
-## ahead of the same saved command (aliases like guess are never stored).
+## (seed round score lives streak mode hinted tier hints debt) ahead of
+## the same saved command. Aliases like guess are never stored.
 snapshot : Model -> Str
 snapshot = |model| {
     if model.mode == 0 {
         model.saved
     } else {
         hinted = if model.hinted { "1" } else { "0" }
-        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.mode.to_str()} ${hinted}"
+        state = "challenge-state ${model.seed.to_str()} ${model.round_no.to_str()} ${model.score.to_str()} ${model.lives.to_str()} ${model.streak.to_str()} ${model.mode.to_str()} ${hinted} ${model.tier.to_str()} ${model.hints_used.to_str()} ${model.debt.to_str()}"
         if model.saved == "" { state } else { "${state} ${model.saved}" }
     }
 }
 
 restore : Str -> Model
-restore = |text| if text == "" { init(0) } else { update(init(0), 1, text) }
+restore = |text| {
+    words = canonical_words(text)
+    verb = Commands.arg(words, 0)
+    if List.is_empty(words) {
+        init(0)
+    } else if verb == "challenge-state" {
+        restore_challenge({ ..init(0), restoring: Bool.True }, words)
+    } else if verb == "bands4" or verb == "bands5" or verb == "bands6" or verb == "smd" or verb == "eia96" or verb == "encode" {
+        update(init(0), 1, text)
+    } else {
+        Commands.fail(init(0), "ERROR: that snapshot is not a resistor-code snapshot.")
+    }
+}
 
 ## Oracles: standard colour codes, EIA-96 table edges and round trips.
 expect lines(example(init(0))) == ["Resistance: 4700 Ω", "Tolerance: ±5%"]
@@ -754,7 +1029,7 @@ expect Str.contains(view(example(init(0))), "Resistor Code")
 ## restart after the end, and snapshot restore (legacy and challenge).
 expect update(init(0), 1, "challenge 1").prompt == "4-band blue orange brown gold"
 expect update(init(0), 1, "challenge 1").target == 630000
-expect Str.contains(view(update(init(0), 1, "challenge 1")), "[Challenge] [Hint] [Next] [Help]")
+expect Str.contains(view(update(init(0), 1, "challenge 1")), "Buttons: [Answer] [Hint] [Next] [Restart] [Help]")
 expect Str.contains(view(update(init(0), 1, "challenge 1")), "Score: 0 / Goal: 600  Streak: 0  Level: 1  Round: 1/9  Lives: 3")
 expect parse_answer("4700") == 4700000
 expect parse_answer("4700 ohm") == 4700000
@@ -782,27 +1057,27 @@ expect challenge_play_perfect(1).score == 1650
 expect challenge_play_perfect(1).streak == 9
 expect update(challenge_play_perfect(1), 1, "next").seed == 2
 expect update(challenge_play_perfect(1), 1, "next").mode == 1
-expect update(challenge_play_perfect(1), 1, "restart").seed == 1
+expect update(challenge_play_perfect(1), 1, "restart").seed == 2
 expect update(challenge_play_perfect(1), 1, "restart").round_no == 1
 expect update(update(init(0), 1, "challenge 1"), 1, "answer 1").lives == 2
-expect Str.contains(view(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1")), "Danger: 1 life left")
+expect Str.contains(view(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1")), "DANGER: 1 life left")
 expect update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1").mode == 3
 expect update(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "restart").lives == 3
 expect update(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "next").prompt == "4-band red red orange gold"
 expect restore("") == init(0)
 expect restore("bands4 yellow violet red gold") == example(init(0))
 expect snapshot(example(init(0))) == "bands4 yellow violet red gold"
-expect snapshot(update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold")) == "challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold"
+expect snapshot(update(update(init(0), 1, "bands4 yellow violet red gold"), 1, "challenge 1")) == "challenge-state 1 1 0 3 0 1 0 0 0 0 bands4 yellow violet red gold"
 expect restore("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").score == 100
 expect restore("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").prompt == update(update(init(0), 1, "challenge 1"), 1, "answer 630").prompt
 expect restore("challenge-state 1 2 100 3 1 1 0 bands4 yellow violet red gold").saved == "bands4 yellow violet red gold"
 expect restore(snapshot(challenge_play_perfect(1))).mode == 2
 expect restore(snapshot(challenge_play_perfect(1))).score == 1650
 expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").mode == 1
-expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").saved == "bands4 yellow violet red gold"
+expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").saved == ""
 expect update(update(update(init(0), 1, "challenge 1"), 1, "answer 630"), 1, "bands4 yellow violet red gold").score == 100
 expect challenge_play_perfect(1).saved == ""
-expect snapshot(challenge_play_perfect(1)) == "challenge-state 1 9 1650 3 9 2 0"
+expect snapshot(challenge_play_perfect(1)) == "challenge-state 1 9 1650 3 9 2 0 0 0 0"
 expect challenge_play_perfect(1).seed == 1
 expect challenge_play_perfect(1).round_no == 9
 expect challenge_play_perfect(1).lives == 3
@@ -810,3 +1085,86 @@ expect challenge_play_perfect(1).streak == 9
 expect !challenge_play_perfect(1).hinted
 expect Str.starts_with(snapshot(challenge_play_perfect(1)), "challenge-state ")
 expect Str.contains(snapshot(challenge_play_perfect(1)), "1650")
+
+## Second pass: buttons verbatim, canonicalisation, loud invalid input,
+## oracle lock, hint/skip debt and caps, escalation, forged snapshots.
+expect Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help] [Reset]")
+expect Str.contains(view(init(0)), "GOAL: score 600+")
+expect Str.contains(view(challenge_play_perfect(1)), "Buttons: [Next] [Restart] [Help] [Reset]")
+expect Str.contains(view(challenge_play_perfect(1)), "Grade: S")
+expect update(init(0), 1, "[Challenge]").mode == 1
+expect update(init(0), 1, "[Example]").saved == "bands4 yellow violet red gold"
+expect update(init(0), 1, "[Help]").ok
+expect update(init(0), 1, "[Reset]").mode == 0
+expect update(update(init(0), 1, "challenge 1"), 1, "[Hint]").hinted
+expect update(update(init(0), 1, "challenge 1"), 1, "[Next]").round_no == 2
+expect update(update(init(0), 1, "challenge 1"), 1, "[Restart]").seed == 2
+expect !update(update(init(0), 1, "challenge 1"), 1, "[Answer]").ok
+expect update(challenge_play_perfect(1), 1, "[Next]").tier == 1
+expect update(challenge_play_perfect(1), 1, "[Restart]").seed == 2
+expect update(challenge_play_perfect(1), 1, "[Reset]").mode == 1
+expect update(init(0), 1, "BANDS4 Yellow Violet Red Gold").saved == "bands4 yellow violet red gold"
+expect update(init(0), 1, "bands4 yellow violet red gray").saved == "bands4 yellow violet red grey"
+expect update(init(0), 1, "eia96 01b").saved == "eia96 01B"
+expect update(init(0), 1, "  Challenge   42 ").seed == 42
+expect update(init(0), 1, "PLAY").mode == 1
+expect update(update(init(0), 1, "challenge 1"), 1, "Skip").round_no == 2
+expect !update(init(0), 1, "").ok
+expect Str.contains(update(init(0), 1, "").message, "ERROR:")
+expect !update(update(init(0), 1, "challenge 1"), 1, "hint please").hinted
+expect update(update(init(0), 1, "challenge 1"), 1, "next please").round_no == 1
+expect !update(init(0), 1, "help me").ok
+expect update(update(init(0), 1, "challenge 1"), 1, "reset now").mode == 1
+expect !update(init(0), 1, "example please").ok
+expect !update(update(init(0), 1, "challenge 1"), 1, "undo").ok
+expect update(update(init(0), 1, "challenge 1"), 1, "undo").lives == 3
+expect Str.contains(update(init(0), 1, "frobnicate").message, "ERROR: unknown command")
+expect !update(update(init(0), 1, "challenge 1"), 1, "challenge").ok
+expect update(update(init(0), 1, "challenge 1"), 1, "challenge 9").seed == 1
+expect !update(challenge_play_perfect(1), 1, "answer 630").ok
+expect challenge_play_perfect(1).mode == 2
+expect !update(update(init(0), 1, "challenge 1"), 1, "bands4 blue orange brown gold").ok
+expect update(update(init(0), 1, "challenge 1"), 1, "bands4 blue orange brown gold").saved == ""
+expect !update(update(init(0), 1, "challenge 1"), 1, "smd 631").ok
+expect !update(update(init(0), 1, "challenge 1"), 1, "eia96 01B").ok
+expect !update(update(init(0), 1, "challenge 1"), 1, "encode 630").ok
+expect !update(update(init(0), 1, "challenge 1"), 1, "example").ok
+expect !Str.contains(update(update(init(0), 1, "challenge 1"), 1, "help").message, "bands4")
+expect !Str.contains(view(update(update(init(0), 1, "bands4 yellow violet red gold"), 1, "challenge 1")), "4700 Ω")
+expect update(update(init(0), 1, "challenge 1"), 1, "hint").debt == 25
+expect update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, "answer 630").score == 75
+expect update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, "answer 630").debt == 0
+expect Str.contains(update(update(init(0), 1, "challenge 1"), 1, "hint").message, "between 100 Ω and 999 Ω")
+expect !Str.contains(update(update(init(0), 1, "challenge 1"), 1, "hint").message, "630 Ω")
+expect update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, "restart").debt == 25
+expect update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, "restart").hints_used == 1
+expect update(update(update(init(0), 1, "challenge 1"), 1, "hint"), 1, "reset").debt == 25
+expect List.fold([1, 2, 3], update(init(0), 1, "challenge 1"), |model, _round| update(play_correct(model), 1, "hint")).hints_used == 3
+expect !update(play_correct(List.fold([1, 2, 3], update(init(0), 1, "challenge 1"), |model, _round| update(play_correct(model), 1, "hint"))), 1, "hint").ok
+expect !Str.contains(view(play_correct(List.fold([1, 2, 3], update(init(0), 1, "challenge 1"), |model, _round| update(play_correct(model), 1, "hint")))), "[Hint]")
+expect update(update(init(0), 1, "challenge 1"), 1, "next").debt == 75
+expect !Str.contains(update(update(init(0), 1, "challenge 1"), 1, "next").message, "630")
+expect List.fold([1, 2, 3], List.fold([1, 2, 3, 4, 5, 6], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next")), |model, _round| play_correct(model)).mode == 3
+expect List.fold([1, 2, 3], List.fold([1, 2, 3, 4, 5, 6], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next")), |model, _round| play_correct(model)).score == 180
+expect List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next")).debt == 675
+expect Str.contains(view(List.fold([1, 2, 3, 4, 5, 6, 7, 8], update(init(0), 1, "challenge 1"), |model, _round| update(model, 1, "next"))), "DANGER: the goal is now out of reach")
+expect Str.contains(view(update(update(update(update(init(0), 1, "challenge 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")), "Grade: F")
+expect Str.contains(view(update(challenge_play_perfect(1), 1, "next")), "Goal: 750")
+expect List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9], update(challenge_play_perfect(1), 1, "next"), |model, _round| play_correct(model)).mode == 2
+expect update(init(42), 1, "challenge").seed == 42
+expect update(init(42), 1, "reset").seed == 42
+expect update(init(0), 1, "challenge 1").prompt != update(init(0), 1, "challenge 2").prompt
+expect update(init(0), 1, "challenge 1").target != 4700000
+expect !restore("challenge-state 1 9 0 3 9 2 0").ok
+expect restore("challenge-state 1 9 0 3 9 2 0").mode == 0
+expect !restore("challenge-state 1 9 100000 3 9 2 0").ok
+expect !restore("challenge-state 1 1 1650 3 0 1 0").ok
+expect !restore("challenge-state 1 8 1650 3 8 2 0").ok
+expect !update(init(0), 1, "challenge-state 1 9 1650 3 9 2 0").ok
+expect update(init(0), 1, "challenge-state 1 9 1650 3 9 2 0").mode == 0
+expect !restore("challenge-state 1 1 0 3 0 1 0 challenge 5").ok
+expect !restore("challenge 5").ok
+expect restore("challenge-state 1 2 75 3 1 1 1").hints_used == 1
+expect restore("challenge-state 1 2 75 3 1 1 1").debt == 0
+expect restore(snapshot(update(update(init(0), 1, "challenge 1"), 1, "hint"))).debt == 25
+expect restore(snapshot(update(update(init(0), 1, "challenge 1"), 1, "hint"))).hints_used == 1

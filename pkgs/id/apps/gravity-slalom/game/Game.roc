@@ -703,7 +703,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |m| if m.phase == "flying" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.phase == "flying" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" } else { "{}" }
 
 int_json : I64 -> RocJson
 int_json = |n| RocJson.Number(n.to_str())
@@ -939,7 +939,7 @@ expect {
     List.all(["tick", "pulse 1", "aim 3", "launch"], |bad| {
         refused = update(done, 0, bad)
         refused.notice != "" and state(refused) == state(done)
-    }) and update(done, 0, host_tick) == done and again.phase == "aiming" and again.seed == 1 and again.aim == 13 and again.power == 6 and again.level == 1 and again.total == 0 and again.notice != "" and Str.contains(wants(done), "[]") and Str.contains(wants(launch(init(1))), "time.tick:50")
+    }) and update(done, 0, host_tick) == done and again.phase == "aiming" and again.seed == 1 and again.aim == 13 and again.power == 6 and again.level == 1 and again.total == 0 and again.notice != "" and (wants(done) == "{}") and Str.contains(wants(launch(init(1))), "time.tick:50")
 }
 
 ## Illegal input sets a notice and leaves the flight unchanged; a mere
@@ -1020,7 +1020,7 @@ expect {
         and update(paused, 0, host_tick) == paused
         and update(paused, 0, "pulse 0").notice != "" and update(paused, 0, "pulse 0").pulses == paused.pulses
         and update(paused, 0, Pointer.click("primary", 10, 4)).notice != "" and update(paused, 0, Pointer.click("primary", 10, 4)).t == paused.t
-        and Str.contains(wants(paused), "[]")
+        and (wants(paused) == "{}")
         and Str.contains(wants(flying), "time.tick:50")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(view(paused), "[Resume]")

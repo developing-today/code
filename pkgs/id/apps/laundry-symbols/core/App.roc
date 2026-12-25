@@ -58,13 +58,17 @@ Model : {
     game_hint_used : Bool,
     game_feedback : Str,
     game_undo : Str,
+    game_seed : U64,
+    game_bank : U64,
+    game_hints : U64,
+    game_debt : U64,
 }
 
 title = "Laundry & Fabric Care Symbol Decoder"
 app_id = "laundry-symbols"
 help = "Enter decode wash40 nobleach tumblelow to decode a label. Symbols: wash30, wash40, wash60, handwash, nowash, bleach, nobleach, tumblelow, tumble, notumble, ironlow, iron, ironhigh, noiron, dryclean, nodryclean."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
-game_help = "Quiz: play, answer <1-4> (or bare 1-4), hint (30 pts), undo, next (harder campaign after win/lose), quit."
+game_help = "Quiz: play, answer <1-4> (or bare 1-4), hint (30 pts, max 3 per campaign, debt if broke), restart (same campaign, bank kept), next (harder campaign after a win only), quit. Quiz moves are final: no undo."
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -76,23 +80,42 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example, help, or play for the laundry quiz")}\n[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]"
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example, help, or play for the laundry quiz")}\n${buttons(model)}"
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
+
+## State-aware button row: every label is a command verbatim, exactly as
+## the parser accepts it (deck, text box and terminal share commands).
+buttons : Model -> Str
+buttons = |model| if model.game_on {
+    if model.game_hint_used or model.game_hints >= 3 {
+        "Buttons: [1] [2] [3] [4] [restart] [quit]"
+    } else {
+        "Buttons: [1] [2] [3] [4] [hint] [restart] [quit]"
+    }
+} else if model.game_over and model.game_won {
+    "Buttons: [next] [restart] [play] [quit]"
+} else if model.game_over {
+    "Buttons: [restart] [play] [quit]"
+} else {
+    "Buttons: [decode wash40 nobleach tumblelow] [example] [play] [help]"
+}
 
 records : Model -> Str
 records = |model| if model.game_campaign == 0 {
     Panel.records(panel(model))
 } else {
-    "${Panel.records(panel(model))}\ngame:laundry-quiz campaign=${model.game_campaign.to_str()} round=${model.game_round.to_str()} score=${model.game_score.to_str()} lives=${model.game_lives.to_str()} streak=${model.game_streak.to_str()}"
+    data = panel(model)
+    summary = "game:laundry-quiz campaign=${model.game_campaign.to_str()} round=${model.game_round.to_str()} score=${model.game_score.to_str()} lives=${model.game_lives.to_str()} streak=${model.game_streak.to_str()}"
+    Panel.records({ ..data, lines: List.append(data.lines, summary) })
 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use decode with one or more care symbol names. ${help} ${workspace_help} ${game_help}", { reset: init, example, apply })
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     words: [],
     workspace: Workspace.initial(Workspace.default_history_cap),
     mode: Calc,
@@ -111,17 +134,60 @@ init = |_seed| {
     game_hint_used: Bool.False,
     game_feedback: "",
     game_undo: "",
+    game_seed: seed,
+    game_bank: 0,
+    game_hints: 0,
+    game_debt: 0,
 }
 
 example : Model -> Model
-example = |model| apply(model, ["decode", "wash40", "nobleach", "tumblelow"])
+example = |model| if model.game_on or model.game_over {
+    { ..model, ok: Bool.False, message: "Quiz running: the decoder example is locked until you quit, so it cannot leak an answer." }
+} else {
+    apply(model, ["decode", "wash40", "nobleach", "tumblelow"])
+}
+
+game_lower : Str -> Str
+game_lower = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## Case-insensitive commands/aliases canonicalised; preset names keep case.
+canon_words : List(Str) -> List(Str)
+canon_words = |words| {
+    cmd0 = game_lower(Commands.arg(words, 0))
+    cmd = match cmd0 {
+        "start" => "play"
+        "begin" => "play"
+        "retry" => "restart"
+        "exit" => "quit"
+        "leave" => "quit"
+        _ => cmd0
+    }
+    if cmd == "decode" {
+        List.map(words, game_lower)
+    } else if cmd == "preset" or cmd == "pin" or cmd == "export" or cmd == "history" {
+        List.map_with_index(words, |w, i| if i == 0 { cmd } else if i == 1 { game_lower(w) } else { w })
+    } else {
+        List.map_with_index(words, |w, i| if i == 0 { cmd } else { w })
+    }
+}
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match game_command(model, words) {
-    Ok(next) => next
-    Err(NotGame) => match try_workspace(model, words) {
-        Ok(next) => next
-        Err(NotWorkspace) => apply_calc(model, words)
+apply = |model, raw_words| {
+    words = canon_words(raw_words)
+    if List.is_empty(words) {
+        { ..model, ok: Bool.False, message: "Nothing entered. Type help, decode wash40 nobleach tumblelow, or play." }
+    } else {
+        match game_command(model, words) {
+            Ok(next) => next
+            Err(NotGame) => if model.game_on or model.game_over {
+                { ..model, ok: Bool.False, message: "Quiz running: decoder and workspace are locked so they cannot leak answers. Answer 1-4, hint, restart, or quit." }
+            } else {
+                match try_workspace(model, words) {
+                    Ok(next) => next
+                    Err(NotWorkspace) => apply_calc(model, words)
+                }
+            }
+        }
     }
 }
 
@@ -129,7 +195,7 @@ apply_calc : Model, List(Str) -> Model
 apply_calc = |model, words| {
     symbols = List.drop_first(words, 1)
     if Commands.arg(words, 0) != "decode" {
-        { ..model, mode: Calc, ok: Bool.False, message: "Try decode wash40 nobleach tumblelow." }
+        { ..model, mode: Calc, ok: Bool.False, message: "Unknown command. Try decode wash40 nobleach tumblelow, play, example, or help. Nothing was changed." }
     } else if List.is_empty(symbols) {
         { ..model, mode: Calc, ok: Bool.False, message: "Enter decode followed by at least one care symbol name." }
     } else if List.all(symbols, |symbol| Str.is_empty(decode(symbol)) == Bool.False) {
@@ -148,7 +214,7 @@ apply_calc = |model, words| {
             message: "Care label decoded. The decoded label is the saved entry.",
         }
     } else {
-        { ..model, mode: Calc, ok: Bool.False, message: "Unknown care symbol. Try wash40, nobleach, tumblelow, iron or dryclean." }
+        { ..model, mode: Calc, ok: Bool.False, message: "Unknown care symbol in that label. Known: wash30 wash40 wash60 handwash nowash bleach nobleach tumblelow tumble notumble ironlow iron ironhigh noiron dryclean nodryclean. Previous label kept." }
     }
 }
 
@@ -261,22 +327,20 @@ snapshot : Model -> Str
 snapshot = |model| if model.game_campaign == 0 {
     Str.join_with(model.words, " ")
 } else {
-    undo_part = if Str.is_empty(model.game_undo) { "-" } else { model.game_undo }
-    Str.join_with(["game1", Str.join_with(model.words, " "), game_mode_str(model.mode), game_bool_str(model.ok), game_encode(model), undo_part, model.message], ";")
+    Str.join_with(["game2", Str.join_with(model.words, " "), game_mode_str(model.mode), game_bool_str(model.ok), game_encode(model), "-", model.message], ";")
 }
 
 restore : Str -> Model
-restore = |text| if Str.starts_with(text, "game1;") {
+restore = |text| if Str.starts_with(text, "game1;") or Str.starts_with(text, "game2;") {
     parts = Str.split_on(text, ";")
     words_part = List.get(parts, 1) ?? ""
     base = if Str.starts_with(words_part, "decode ") { update(init(0), 1, words_part) } else { init(0) }
-    with_game = game_decode_into(base, List.get(parts, 4) ?? "")
-    undo_part = List.get(parts, 5) ?? "-"
+    with_game = game_decode_into(base, List.get(parts, 4) ?? "", Str.starts_with(text, "game2;"))
     {
         ..with_game,
         mode: game_mode_of(List.get(parts, 2) ?? "calc"),
         ok: (List.get(parts, 3) ?? "1") == "1",
-        game_undo: if undo_part == "-" { "" } else { undo_part },
+        game_undo: "",
         message: Str.join_with(List.drop_first(parts, 6), ";"),
     }
 } else if Str.starts_with(text, "decode ") {
@@ -313,7 +377,10 @@ game_bool_str : Bool -> Str
 game_bool_str = |b| if b { "1" } else { "0" }
 
 game_parse : Str -> U64
-game_parse = |text| List.fold(Str.to_utf8(text), 0, |acc, b| if b >= 48 and b <= 57 { acc * 10 + (b - 48).to_u64() } else { acc })
+game_parse = |text| List.fold(Str.to_utf8(text), 0, |acc, b| if b >= 48 and b <= 57 and acc <= 1000000 { acc * 10 + (b - 48).to_u64() } else { acc })
+
+game_clamp : U64, U64 -> U64
+game_clamp = |value, cap| if value > cap { cap } else { value }
 
 game_encode : Model -> Str
 game_encode = |model| Str.join_with([
@@ -328,27 +395,51 @@ game_encode = |model| Str.join_with([
     model.game_lives.to_str(),
     model.game_correct.to_str(),
     game_bool_str(model.game_hint_used),
+    model.game_seed.to_str(),
+    model.game_bank.to_str(),
+    model.game_hints.to_str(),
+    model.game_debt.to_str(),
     model.game_feedback,
 ], "|")
 
-game_decode_into : Model, Str -> Model
-game_decode_into = |model, text| {
+## Forged snapshots are clamped to reachable states; legacy game1
+## fields (no seed/bank/hints/debt) default seed 0, bank = score.
+game_decode_into : Model, Str, Bool -> Model
+game_decode_into = |model, text, is_new| {
     parts = Str.split_on(text, "|")
     field = |i| List.get(parts, i) ?? ""
+    campaign_raw = game_parse(field(3))
+    campaign = if campaign_raw == 0 { 0 } else { game_clamp(campaign_raw, 20) }
+    rounds = game_rounds(if campaign == 0 { 1 } else { campaign })
+    round = if campaign == 0 { 0 } else { game_clamp(if game_parse(field(4)) == 0 { 1 } else { game_parse(field(4)) }, rounds) }
+    score = game_clamp(game_parse(field(5)), 100000)
+    correct = game_clamp(game_parse(field(9)), rounds)
+    lives = game_clamp(game_parse(field(8)), game_lives_for(if campaign == 0 { 1 } else { campaign }))
+    on_raw = field(0) == "1" and campaign > 0
+    over_raw = field(1) == "1" and campaign > 0
+    won_raw = field(2) == "1" and over_raw
+    over = over_raw or (on_raw and lives == 0)
+    on = on_raw and !over
+    won = won_raw and lives > 0
     {
         ..model,
-        game_on: field(0) == "1",
-        game_over: field(1) == "1",
-        game_won: field(2) == "1",
-        game_campaign: game_parse(field(3)),
-        game_round: game_parse(field(4)),
-        game_score: game_parse(field(5)),
-        game_streak: game_parse(field(6)),
-        game_best: game_parse(field(7)),
-        game_lives: game_parse(field(8)),
-        game_correct: game_parse(field(9)),
-        game_hint_used: field(10) == "1",
-        game_feedback: Str.join_with(List.drop_first(parts, 11), "|"),
+        game_on: on,
+        game_over: over,
+        game_won: won,
+        game_campaign: campaign,
+        game_round: if won { rounds } else { round },
+        game_score: score,
+        game_streak: game_clamp(game_parse(field(6)), correct),
+        game_best: game_clamp(game_parse(field(7)), 8),
+        game_lives: if over and !won { 0 } else if won and lives == 0 { 1 } else { lives },
+        game_correct: correct,
+        game_hint_used: on and field(10) == "1",
+        game_seed: if is_new { game_parse(field(11)) } else { 0 },
+        game_bank: if is_new { game_clamp(game_parse(field(12)), score) } else { score },
+        game_hints: if is_new { game_clamp(game_parse(field(13)), 3) } else if field(10) == "1" { 1 } else { 0 },
+        game_debt: if is_new { game_clamp(game_parse(field(14)), 90) } else { 0 },
+        game_feedback: Str.join_with(List.drop_first(parts, if is_new { 15 } else { 11 }), "|"),
+        game_undo: "",
     }
 }
 
@@ -384,27 +475,36 @@ game_rounds = |campaign| 5 + if campaign > 3 { 3 } else { campaign }
 game_lives_for : U64 -> U64
 game_lives_for = |campaign| if campaign <= 1 { 3 } else if campaign == 2 { 2 } else { 1 }
 
+## Seed rotates the question order and the option order, so a seed is
+## a different variant, not decoration. Seed 0 is the original order.
 game_question : Model -> GameQ
 game_question = |model| {
+    round = if model.game_round == 0 { 1 } else { model.game_round }
     idx = if model.game_campaign <= 1 {
-        model.game_round - 1
+        (model.game_seed % 6 + round - 1) % 6
     } else if model.game_campaign == 2 {
-        5 + model.game_round
+        6 + (model.game_seed % 7 + round - 1) % 7
     } else {
-        6 + ((model.game_round - 1 + (model.game_campaign - 3) * 3) % 8)
+        6 + (model.game_seed + (model.game_campaign - 3) * 3 + round - 1) % 8
     }
-    List.get(game_questions, idx) ?? { q: "What does wash40 mean?", opts: ["30 C", "40 C", "60 C", "Hand wash"], ans: 2, hint: "The number is the temperature.", why: "wash40 is at most 40 degrees C.", danger: Bool.False }
+    q = List.get(game_questions, idx) ?? { q: "What does wash40 mean?", opts: ["30 C", "40 C", "60 C", "Hand wash"], ans: 2, hint: "The number is the temperature.", why: "wash40 is at most 40 degrees C.", danger: Bool.False }
+    rot = model.game_seed % 4
+    if rot == 0 {
+        q
+    } else {
+        { ..q, opts: List.map_with_index(q.opts, |_opt, i| List.get(q.opts, (i + rot) % 4) ?? ""), ans: (q.ans + 3 - rot) % 4 + 1 }
+    }
 }
 
-game_grade : U64, U64 -> Str
-game_grade = |correct, rounds| {
+game_grade : U64, U64, U64 -> Str
+game_grade = |correct, rounds, hints| {
     pct = if rounds == 0 { 0 } else { correct * 100 / rounds }
-    if pct >= 100 { "S" } else if pct >= 80 { "A" } else if pct >= 60 { "B" } else if pct >= 40 { "C" } else { "D" }
+    if pct >= 100 and hints == 0 { "S" } else if pct >= 85 { "A" } else if pct >= 70 { "B" } else if pct >= 55 { "C" } else if pct >= 40 { "D" } else if pct >= 20 { "E" } else { "F" }
 }
 
 game_start : Model, U64, U64 -> Model
 game_start = |model, campaign, score| {
-    feedback = "Campaign ${campaign.to_str()} started: ${game_rounds(campaign).to_str()} rounds, ${game_lives_for(campaign).to_str()} lives. Answer with 1-4, hint costs 30 pts."
+    feedback = "Campaign ${campaign.to_str()} started: ${game_rounds(campaign).to_str()} rounds, ${game_lives_for(campaign).to_str()} lives. Answer with 1-4, hint costs 30 pts (max 3, debt if broke)."
     {
         ..model,
         ok: Bool.True,
@@ -422,21 +522,34 @@ game_start = |model, campaign, score| {
         game_hint_used: Bool.False,
         game_feedback: feedback,
         game_undo: "",
+        game_bank: score,
+        game_hints: 0,
     }
+}
+
+## Restart the same campaign: seed, bank, best, hints spent and hint
+## debt are preserved, so restarting cannot refund hints or farm score.
+game_restart : Model -> Model
+game_restart = |model| {
+    started = game_start(model, model.game_campaign, model.game_bank)
+    feedback = "Campaign ${model.game_campaign.to_str()} restarted at your banked ${model.game_bank.to_str()} pts. Hints used (${model.game_hints.to_str()}/3) and debt (${model.game_debt.to_str()} pts) carry over."
+    { ..started, game_hints: model.game_hints, game_best: model.game_best, message: feedback, game_feedback: feedback }
 }
 
 game_answer : Model, U64 -> Model
 game_answer = |model, choice| {
     q = game_question(model)
-    undo_str = game_encode(model)
     correct = choice == q.ans
     pts = 100 + (model.game_round - 1) * 10 + model.game_streak * 10 + (model.game_campaign - 1) * 50
-    score = if correct { model.game_score + pts } else { model.game_score }
+    debt_paid = if correct and model.game_debt < pts { model.game_debt } else if correct { pts } else { 0 }
+    debt = model.game_debt - debt_paid
+    score = if correct { model.game_score + pts - debt_paid } else { model.game_score }
     streak = if correct { model.game_streak + 1 } else { 0 }
     lives = if correct { model.game_lives } else if model.game_lives > 0 { model.game_lives - 1 } else { 0 }
     correct_count = if correct { model.game_correct + 1 } else { model.game_correct }
+    debt_text = if debt_paid > 0 { " (${debt_paid.to_str()} pts repaid hint debt)" } else { "" }
     base_feedback = if correct {
-        "Correct! ${q.why} +${pts.to_str()} pts."
+        "Correct! ${q.why} +${(pts - debt_paid).to_str()} pts${debt_text}."
     } else if q.danger {
         "DANGER - wrong. Correct was ${q.ans.to_str()}. ${q.why} That mistake can ruin the garment."
     } else {
@@ -444,66 +557,112 @@ game_answer = |model, choice| {
     }
     rounds = game_rounds(model.game_campaign)
     if lives == 0 {
-        feedback = "${base_feedback} Out of lives - campaign failed. Score ${score.to_str()}, grade F. Type next for a harder campaign, play to retry, or quit."
-        { ..model, ok: Bool.True, message: feedback, game_on: Bool.False, game_over: Bool.True, game_won: Bool.False, game_score: score, game_streak: streak, game_lives: lives, game_correct: correct_count, game_feedback: feedback, game_undo: undo_str }
+        feedback = "${base_feedback} Out of lives - campaign failed. Score ${score.to_str()}, grade F. Type restart to retry this campaign at your bank, play for a new run, or quit. next unlocks only after a win."
+        { ..model, ok: Bool.True, message: feedback, game_on: Bool.False, game_over: Bool.True, game_won: Bool.False, game_score: score, game_streak: streak, game_best: if streak > model.game_best { streak } else { model.game_best }, game_lives: lives, game_correct: correct_count, game_feedback: feedback, game_undo: "", game_debt: debt }
     } else if model.game_round >= rounds {
-        feedback = "${base_feedback} Campaign complete - you win! Score ${score.to_str()}, grade ${game_grade(correct_count, rounds)}. Type next for a harder campaign, play to restart, or quit."
-        { ..model, ok: Bool.True, message: feedback, game_on: Bool.False, game_over: Bool.True, game_won: Bool.True, game_score: score, game_streak: streak, game_best: if streak > model.game_best { streak } else { model.game_best }, game_lives: lives, game_correct: correct_count, game_feedback: feedback, game_undo: undo_str }
+        feedback = "${base_feedback} Campaign complete - you win! Score ${score.to_str()}, grade ${game_grade(correct_count, rounds, model.game_hints)}. Type next for a harder campaign, play to restart, or quit."
+        { ..model, ok: Bool.True, message: feedback, game_on: Bool.False, game_over: Bool.True, game_won: Bool.True, game_score: score, game_streak: streak, game_best: if streak > model.game_best { streak } else { model.game_best }, game_lives: lives, game_correct: correct_count, game_feedback: feedback, game_undo: "", game_debt: debt }
     } else {
-        { ..model, ok: Bool.True, message: base_feedback, game_round: model.game_round + 1, game_score: score, game_streak: streak, game_best: if streak > model.game_best { streak } else { model.game_best }, game_lives: lives, game_correct: correct_count, game_hint_used: Bool.False, game_feedback: base_feedback, game_undo: undo_str }
+        { ..model, ok: Bool.True, message: base_feedback, game_round: model.game_round + 1, game_score: score, game_streak: streak, game_best: if streak > model.game_best { streak } else { model.game_best }, game_lives: lives, game_correct: correct_count, game_hint_used: Bool.False, game_feedback: base_feedback, game_undo: "", game_debt: debt }
     }
+}
+
+game_notice : Model, Str -> Try(Model, [NotGame])
+game_notice = |model, message| Ok({ ..model, ok: Bool.False, message })
+
+game_choice : Str -> U64
+game_choice = |text| match game_lower(text) {
+    "a" => 1
+    "b" => 2
+    "c" => 3
+    "d" => 4
+    _ => game_parse(text)
 }
 
 game_command : Model, List(Str) -> Try(Model, [NotGame])
 game_command = |model, words| {
     cmd = Commands.arg(words, 0)
     count = List.len(words)
-    if cmd == "play" and count == 1 {
-        Ok(game_start(model, 1, 0))
-    } else if cmd == "next" and count == 1 {
-        if model.game_over {
-            Ok(game_start(model, model.game_campaign + 1, model.game_score))
+    if cmd == "play" {
+        if count != 1 {
+            game_notice(model, "play takes no arguments. Type play to start. Nothing was changed.")
         } else if model.game_on {
-            Ok({ ..model, ok: Bool.False, message: "Finish this campaign first - next unlocks after a win or loss." })
+            game_notice(model, "Quiz already running in campaign ${model.game_campaign.to_str()}. Answer 1-4, restart this campaign, or quit. Nothing was changed.")
         } else {
-            Ok({ ..model, ok: Bool.False, message: "No finished campaign. Type play to start the laundry quiz." })
+            Ok(game_start(model, 1, 0))
         }
-    } else if cmd == "quit" and count == 1 {
-        if model.game_on or model.game_over {
+    } else if cmd == "restart" {
+        if count != 1 {
+            game_notice(model, "restart takes no arguments. Nothing was changed.")
+        } else if model.game_on or model.game_over {
+            Ok(game_restart(model))
+        } else {
+            game_notice(model, "No campaign to restart. Type play to start the laundry quiz.")
+        }
+    } else if cmd == "next" {
+        if count != 1 {
+            game_notice(model, "next takes no arguments. Nothing was changed.")
+        } else if model.game_over and model.game_won {
+            Ok(game_start(model, model.game_campaign + 1, model.game_score))
+        } else if model.game_over {
+            game_notice(model, "next unlocks only after a win. Type restart to retry campaign ${model.game_campaign.to_str()} at your bank, or play for a new run.")
+        } else if model.game_on {
+            game_notice(model, "Finish this campaign first - next unlocks after a win.")
+        } else {
+            game_notice(model, "No finished campaign. Type play to start the laundry quiz.")
+        }
+    } else if cmd == "quit" {
+        if count != 1 {
+            game_notice(model, "quit takes no arguments. Nothing was changed.")
+        } else if model.game_on or model.game_over {
             feedback = "Quiz closed. Final score ${model.game_score.to_str()} in campaign ${model.game_campaign.to_str()}. Decode a label any time."
             Ok({ ..model, ok: Bool.True, message: feedback, game_on: Bool.False, game_over: Bool.False, game_feedback: feedback, game_undo: "" })
         } else {
-            Ok({ ..model, ok: Bool.False, message: "No quiz running. Type play to start." })
+            game_notice(model, "No quiz running. Type play to start.")
         }
-    } else if cmd == "hint" and count == 1 {
-        if !model.game_on {
-            Ok({ ..model, ok: Bool.False, message: "No quiz running. Type play, then hint." })
+    } else if cmd == "hint" {
+        if count != 1 {
+            game_notice(model, "hint takes no arguments. Nothing was changed and no hint was spent.")
+        } else if !model.game_on {
+            game_notice(model, "No quiz running. Type play, then hint.")
         } else if model.game_hint_used {
-            Ok({ ..model, ok: Bool.False, message: "Hint already used this round." })
+            game_notice(model, "Hint already used this round. Answer 1-4.")
+        } else if model.game_hints >= 3 {
+            game_notice(model, "Hint cap reached: 3 hints per campaign. Answer 1-4 on your own.")
         } else {
             q = game_question(model)
-            feedback = "Hint (-30 pts): ${q.hint}"
-            Ok({ ..model, ok: Bool.True, message: feedback, game_score: if model.game_score > 30 { model.game_score - 30 } else { 0 }, game_hint_used: Bool.True, game_feedback: feedback, game_undo: game_encode(model) })
+            paid = if model.game_score >= 30 { 30 } else { model.game_score }
+            owed = 30 - paid
+            owed_text = if owed > 0 { ", ${owed.to_str()} pts as debt against future points" } else { "" }
+            feedback = "Hint (-30 pts)${owed_text} (${(model.game_hints + 1).to_str()}/3): ${q.hint}"
+            Ok({ ..model, ok: Bool.True, message: feedback, game_score: model.game_score - paid, game_debt: model.game_debt + owed, game_hints: model.game_hints + 1, game_hint_used: Bool.True, game_feedback: feedback, game_undo: "" })
         }
-    } else if cmd == "undo" and count == 1 and (model.game_on or model.game_over) {
-        if Str.is_empty(model.game_undo) {
-            Ok({ ..model, ok: Bool.False, message: "Nothing to undo in the quiz yet." })
+    } else if cmd == "undo" and (model.game_on or model.game_over) {
+        game_notice(model, "Quiz moves are final - undo cannot take back an answer or refund a hint. Answer 1-4, restart, or quit.")
+    } else if cmd == "answer" {
+        if count != 2 {
+            game_notice(model, "Answer with exactly one choice: answer 1, answer 2, answer 3 or answer 4. No turn was used.")
+        } else if !model.game_on {
+            game_notice(model, "No quiz running. Type play first.")
         } else {
-            restored = game_decode_into(model, model.game_undo)
-            feedback = "Undid the last quiz move. Round ${restored.game_round.to_str()}, score ${restored.game_score.to_str()}, lives ${restored.game_lives.to_str()}."
-            Ok({ ..restored, ok: Bool.True, message: feedback, game_feedback: feedback, game_undo: "" })
+            choice = game_choice(Commands.arg(words, 1))
+            if choice < 1 or choice > 4 {
+                game_notice(model, "Answer with a number from 1 to 4 (or a-d). No turn, life or point was used.")
+            } else {
+                Ok(game_answer(model, choice))
+            }
         }
-    } else if cmd == "answer" and count == 2 {
-        choice = game_parse(Commands.arg(words, 1))
-        if !model.game_on {
-            Ok({ ..model, ok: Bool.False, message: "No quiz running. Type play first." })
-        } else if choice < 1 or choice > 4 {
-            Ok({ ..model, ok: Bool.False, message: "Answer with a number from 1 to 4." })
+    } else if count == 1 and (cmd == "1" or cmd == "2" or cmd == "3" or cmd == "4" or cmd == "a" or cmd == "b" or cmd == "c" or cmd == "d" or cmd == "0" or cmd == "5" or cmd == "6" or cmd == "7" or cmd == "8" or cmd == "9") {
+        if model.game_on {
+            choice = game_choice(cmd)
+            if choice < 1 or choice > 4 {
+                game_notice(model, "Choices run 1 to 4 (or a-d). No turn, life or point was used.")
+            } else {
+                Ok(game_answer(model, choice))
+            }
         } else {
-            Ok(game_answer(model, choice))
+            game_notice(model, "No quiz running, so that choice does nothing. Type play to start.")
         }
-    } else if count == 1 and model.game_on and (cmd == "1" or cmd == "2" or cmd == "3" or cmd == "4") {
-        Ok(game_answer(model, game_parse(cmd)))
     } else {
         Err(NotGame)
     }
@@ -511,13 +670,21 @@ game_command = |model, words| {
 
 game_lines : Model -> List(Str)
 game_lines = |model| {
-    header = "Laundry quiz - campaign ${model.game_campaign.to_str()} round ${model.game_round.to_str()}/${game_rounds(model.game_campaign).to_str()} score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} streak ${model.game_streak.to_str()} best ${model.game_best.to_str()}"
+    header = "Laundry quiz - campaign ${model.game_campaign.to_str()} round ${model.game_round.to_str()}/${game_rounds(model.game_campaign).to_str()} score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} streak ${model.game_streak.to_str()} best ${model.game_best.to_str()} hints ${model.game_hints.to_str()}/3 debt ${model.game_debt.to_str()}"
+    goal = "GOAL: finish all ${game_rounds(model.game_campaign).to_str()} rounds with a life left to win campaign ${model.game_campaign.to_str()} and unlock the harder next campaign."
     if model.game_over {
-        [header, model.game_feedback, "Type next for a harder campaign, play to restart, or quit."]
+        danger = "DANGER: running out of lives ends the campaign with grade F; bleach, hot irons and forbidden cleaning can ruin a garment."
+        tail = if model.game_won { "Type next for a harder campaign, restart to replay this one at your bank, play for a new run, or quit." } else { "Type restart to retry this campaign at your bank, play for a new run, or quit. next unlocks only after a win." }
+        [header, goal, danger, model.game_feedback, tail]
     } else {
         q = game_question(model)
+        danger = if q.danger {
+            "DANGER: this symbol can ruin a garment if you get it wrong, and a wrong answer costs a life."
+        } else {
+            "DANGER: a wrong answer costs a life; bleach, hot irons and forbidden cleaning are the garment-killers."
+        }
         opts = List.map_with_index(q.opts, |opt, i| "${(i + 1).to_str()}) ${opt}")
-        List.concat([header, model.game_feedback, q.q], opts)
+        List.concat([header, goal, danger, model.game_feedback, q.q], opts)
     }
 }
 
@@ -660,7 +827,8 @@ expect {
         !m4.game_won and
         m4.game_lives == 0 and
         Str.contains(m4.message, "grade F") and
-        update(m4, 1, "next").game_campaign == 2
+        !update(m4, 1, "next").ok and
+        update(m4, 1, "restart").game_campaign == 1
 }
 
 ## Quiz oracle: hint costs 30 pts once per round.
@@ -675,18 +843,18 @@ expect {
         m3.game_score == 70
 }
 
-## Quiz oracle: undo restores score/round and lives, then is exhausted.
+## Quiz oracle: quiz moves are final - undo cannot resurrect a life or refund a hint.
 expect {
-    m1 = update(update(init(0), 1, "play"), 1, "2")
+    m1 = update(update(init(0), 1, "play"), 1, "1")
     m2 = update(m1, 1, "undo")
-    m3 = update(update(init(0), 1, "play"), 1, "1")
+    m3 = update(update(init(0), 1, "play"), 1, "hint")
     m4 = update(m3, 1, "undo")
-    m2.game_round == 1 and
-        m2.game_score == 0 and
-        m2.game_streak == 0 and
-        !update(m2, 1, "undo").ok and
-        m4.game_lives == 3 and
-        m4.game_round == 1
+    !m2.ok and
+        m2.game_lives == 2 and
+        m2.game_round == 2 and
+        !m4.ok and
+        m4.game_hints == 1 and
+        m4.game_debt == 30
 }
 
 ## Quiz oracle: next is refused mid-game, then starts harder campaign 2 after a win.
@@ -727,7 +895,7 @@ expect {
     m1 = update(example(init(0)), 1, "play")
     m2 = update(m1, 1, "2")
     m3 = update(m2, 1, "hint")
-    Str.starts_with(snapshot(m3), "game1;") and
+    Str.starts_with(snapshot(m3), "game2;") and
         restore(snapshot(m3)) == m3 and
         Str.contains(records(m3), "game:laundry-quiz campaign=1")
 }
@@ -740,11 +908,105 @@ expect {
         snapshot(legacy) == "decode wash30 iron"
 }
 
-## Quiz oracle: button row in view and question with options in lines.
+## Quiz oracle: state-aware verbatim button rows, GOAL/DANGER lines, question options.
 expect {
     m1 = update(init(0), 1, "play")
-    Str.contains(view(m1), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]") and
-        Str.contains(view(init(0)), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]") and
+    Str.contains(view(init(0)), "Buttons: [decode wash40 nobleach tumblelow] [example] [play] [help]") and
+        Str.contains(view(m1), "Buttons: [1] [2] [3] [4] [hint] [restart] [quit]") and
+        Str.contains(view(update(m1, 1, "hint")), "Buttons: [1] [2] [3] [4] [restart] [quit]") and
+        List.any(lines(m1), |l| Str.starts_with(l, "GOAL:")) and
+        List.any(lines(m1), |l| Str.starts_with(l, "DANGER:")) and
         List.any(lines(m1), |l| Str.contains(l, "What does wash40 mean?")) and
         List.any(lines(m1), |l| Str.contains(l, "2) Machine wash warm"))
+}
+
+## Quiz oracle: button-only path wins campaign 1, then [next] escalates harder.
+expect {
+    m1 = update(init(0), 1, "play")
+    won = update(update(update(update(update(update(m1, 1, "2"), 1, "3"), 1, "1"), 1, "3"), 1, "2"), 1, "1")
+    c2 = update(won, 1, "next")
+    Str.contains(view(won), "Buttons: [next] [restart] [play] [quit]") and
+        c2.game_campaign == 2 and
+        c2.game_lives == 2 and
+        game_rounds(c2.game_campaign) == 7
+}
+
+## Quiz oracle: invalid inputs explain themselves and consume no turn, life or point.
+expect {
+    m1 = update(init(0), 1, "play")
+    bad1 = update(m1, 1, "answer 9")
+    bad2 = update(m1, 1, "5")
+    bad3 = update(m1, 1, "answer")
+    bad4 = update(m1, 1, "play extra")
+    bad5 = update(m1, 1, "frobnicate")
+    bad6 = update(init(0), 1, "")
+    !bad1.ok and !bad2.ok and !bad3.ok and !bad4.ok and !bad5.ok and !bad6.ok and
+        bad1.game_round == 1 and bad2.game_round == 1 and bad3.game_round == 1 and
+        bad1.game_lives == 3 and bad1.game_score == 0 and
+        Str.contains(bad1.message, "No turn") and
+        Str.contains(bad5.message, "locked")
+}
+
+## Quiz oracle: hint at zero score is debt, repaid from the next correct answer; cap is 3.
+expect {
+    m1 = update(update(init(0), 1, "play"), 1, "hint")
+    m2 = update(m1, 1, "2")
+    h1 = update(update(init(0), 1, "play"), 1, "hint")
+    h2 = update(update(h1, 1, "2"), 1, "hint")
+    h3 = update(update(h2, 1, "3"), 1, "hint")
+    h4 = update(update(h3, 1, "1"), 1, "hint")
+    m1.game_score == 0 and
+        m1.game_debt == 30 and
+        m2.game_score == 70 and
+        m2.game_debt == 0 and
+        !h4.ok and
+        h4.game_hints == 3 and
+        Str.contains(h4.message, "Hint cap")
+}
+
+## Quiz oracle: decoder, example and workspace cannot leak answers mid-quiz.
+expect {
+    m1 = update(init(0), 1, "play")
+    d = update(m1, 1, "decode wash40")
+    e = update(m1, 1, "example")
+    w = update(m1, 1, "history")
+    !d.ok and !e.ok and !w.ok and
+        d.game_round == 1 and
+        List.any(lines(d), |l| Str.contains(l, "What does wash40 mean?"))
+}
+
+## Quiz oracle: restart preserves bank, hints and debt; case/aliases canonicalise.
+expect {
+    m1 = update(update(init(0), 1, "PLAY"), 1, "Hint")
+    m2 = update(m1, 1, "ANSWER B")
+    m3 = update(m2, 1, "restart")
+    m2.game_score == 70 and
+        m3.game_round == 1 and
+        m3.game_score == 0 and
+        m3.game_hints == 1 and
+        lines(update(init(0), 1, "DECODE WASH40")) == ["Machine wash warm, at most 40 degrees C."]
+}
+
+## Quiz oracle: seed rotates the variant (question and option order).
+expect {
+    a = update(init(0), 1, "play")
+    b = update(init(1), 1, "play")
+    lines(a) != lines(b) and
+        List.any(lines(b), |l| Str.contains(l, "nobleach"))
+}
+
+## Quiz oracle: forged snapshots clamp to reachable states, legacy game1 still restores.
+expect {
+    forged = restore("game2;decode wash40;calc;1;1|0|1|999|0|999999|99|99|99|99|1|7|999999|99|90|forged;-;hi")
+    legacy = restore("game1;decode wash30;calc;1;1|0|0|1|2|100|1|1|3|1|0|feedback;-;msg")
+    forged.game_campaign == 20 and
+        forged.game_round >= 1 and
+        forged.game_lives <= 1 and
+        forged.game_correct <= 8 and
+        forged.game_hints == 3 and
+        forged.game_bank <= forged.game_score and
+        legacy.game_on and
+        legacy.game_round == 2 and
+        legacy.game_seed == 0 and
+        legacy.game_bank == 100
 }

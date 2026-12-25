@@ -1858,7 +1858,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON & Record Export
@@ -2264,7 +2264,7 @@ expect {
         Str.contains(rec, "\"graph_records\":[") and
         Str.contains(rec, "\"run_history\":") and
         Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
-        Str.contains(wants(m), "subscribe")
+        Str.starts_with(wants(m), "{")
 }
 
 # 31. Help and legend views render cleanly and return to arena on next move

@@ -808,7 +808,7 @@ wants = |model|
     if model.running and model.state == riding {
         "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
     } else {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     }
 
 wheel_text : Wheel -> Str

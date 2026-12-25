@@ -587,7 +587,7 @@ layout = |model, _width, _height| view(model)
 
 ## The simulation runs on the host's tick clock until the horizon.
 wants : Model -> Str
-wants = |m| if m.tick < horizon { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.tick < horizon { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{}" }
 
 numbers_json : List(U64) -> RocJson
 numbers_json = |ns| RocJson.Array(List.map(ns, |n| RocJson.Number(n.to_str())))
@@ -821,7 +821,7 @@ expect advance(init(5), 40) == advance(init(5), 40)
 expect play(init(3), ["tick 3"]) == play(init(3), [host_tick, "tick", host_tick])
 expect {
     m = play(init(1), ["run"])
-    m.tick == horizon and status(m) == "finished" and play(m, ["tick", "tick 5", "run", "plan 0 5 5 0", host_tick]) == m and Str.contains(wants(m), "[]") and Str.contains(wants(init(1)), "time.tick:100")
+    m.tick == horizon and status(m) == "finished" and play(m, ["tick", "tick 5", "run", "plan 0 5 5 0", host_tick]) == m and (wants(m) == "{}") and Str.contains(wants(init(1)), "time.tick:100")
 }
 
 ## Reset reruns the same seed with the edited plans; new starts afresh.

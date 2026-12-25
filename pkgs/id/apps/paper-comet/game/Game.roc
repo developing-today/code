@@ -1278,7 +1278,7 @@ expect {
         and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
         and update(paused, 1, "d") == paused
         and update(paused, 1, "undo") == paused
-        and Str.contains(wants(paused), "\"subscribe\":[]")
+        and (wants(paused) == "{}")
         and Str.contains(wants(flying), "time.tick")
         and Str.contains(view(paused), "PAUSED")
         and Str.contains(view(paused), "[Resume]")

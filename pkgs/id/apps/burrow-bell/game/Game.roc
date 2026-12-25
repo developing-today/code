@@ -474,7 +474,7 @@ expect restore("BB102r") == init(0) and restore("BB102n") == init(0) and restore
 expect restore("BB102W") == init(0) and restore("BB162w") == init(0)
 expect restore("BB103") == { ..init(0), difficulty: 3 }
 expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
-expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect (wants(init(0)) == "{}")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
 # Seed-dealt chimes, escalating shade, ore paying rings.

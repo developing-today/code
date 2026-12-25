@@ -146,6 +146,7 @@ export function movement(p, api = {}) {
     if (air || fall || !chairAt(p, [o]) || !canSitFrom(p, o)) return
     seated = o; perch = null; vx = 0; vy = 0; coasting = false
     p.moving = false; p.emote = 'sit'
+    p.facing = o.facing || 's'
     p.seat = o.facing ? { x: o.x, y: o.y, facing: o.facing } : { x: o.x, y: o.y }
   }
   function stand() {
@@ -341,8 +342,13 @@ export function movement(p, api = {}) {
     p.moving = safeDt > 0 && travelled > safeDt
     if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
     if (p.moving) {
-      const faceDir = Math.hypot(vx, vy) > RUN_SPEED + 1 ? vx / Math.hypot(vx, vy) : x
+      const mag = Math.hypot(vx, vy)
+      const faceDir = mag > RUN_SPEED + 1 ? vx / mag : x
+      const vertDir = mag > RUN_SPEED + 1 ? vy / mag : y
       if (Math.abs(faceDir) > .15) p.face = Math.sign(faceDir)
+      if (vertDir < -.35 && Math.abs(vertDir) >= Math.abs(faceDir)) p.facing = 'n'
+      else if (vertDir > .35 && Math.abs(vertDir) >= Math.abs(faceDir)) p.facing = 's'
+      else if (Math.abs(faceDir) > .15) p.facing = faceDir < 0 ? 'w' : 'e'
     }
     // Feet can land on a low tabletop, then walk off either edge. A
     // grounded approach still collides with the base, even at full sprint.
@@ -367,6 +373,7 @@ export function movement(p, api = {}) {
     stride: () => stride,
     speed: () => Math.hypot(vx, vy),
     sprinting: () => Math.hypot(vx, vy) > RUN_SPEED + 1,
+    resetMotion: () => { vx = 0; vy = 0; air = 0; fall = 0; perch = null; jumpRun = false; p.jump = 0; p.moving = false },
     rngSeed: () => rngSeed,
     simTimeSec: () => simTimeSec,
   }

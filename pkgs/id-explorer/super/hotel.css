@@ -169,6 +169,47 @@ small {
   font-weight: 600;
   max-width: min(72vw, 280px);
 }
+#motion-note[data-alarm="1"] {
+  background: #61121df2;
+  border-color: #ff6b6b;
+  color: #fff2d6;
+  font-weight: 700;
+}
+#admin {
+  border-color: #ffb361;
+  color: #fff0c4;
+}
+.super-admin .admin-section {
+  border-top: 1px solid #4e4268;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.super-admin .admin-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.super-admin .admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.super-admin .admin-num {
+  width: 6.5em;
+}
+.super-admin .admin-status {
+  color: #78f0bd;
+  min-height: 1.2em;
+}
+.super-room-select {
+  margin: 8px 0;
+  padding: 8px 0;
+  border-top: 1px solid #4e4268;
+  border-bottom: 1px solid #4e4268;
+}
 #spoken {
   position: fixed;
   width: 1px;

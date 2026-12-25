@@ -214,7 +214,7 @@ update = |m, pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## ---- view ---------------------------------------------------------------------
 

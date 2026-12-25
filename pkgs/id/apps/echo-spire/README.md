@@ -150,7 +150,7 @@ Declared in `app.toml` (`id = "echo-spire"`, `version = "0.1.0"`, `primary_genre
 - **Web interface:** `mode = "adapter"`, `route = "/echo-spire"`, `wasm_bundle = "web/echo-spire-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
-- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and 30 inline `expect` checks in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` and 30 inline `expect` checks in `game/Game.roc`)
 - **Build script:** `web/build.sh`
 
 Arrows (`^<v>`) move, `hint` (5 score, cap 24/run) reports exit direction/distance, par, dash state, neighbouring hazards and the safest next step, and the view shows run/score/grade/lives, `GOAL:` and `DANGER:` lines, a next-tick danger warning, and the verbatim `Buttons: [up] [left] [down] [right] [dash] [wait] [hint] [retry] [next] [overlay] [help]` row (labels work exactly as typed, case-insensitively, in the text box and `~` terminal alike). The inline `expect` checks play a full 12-room win and a 30-death loss to completion, plus the button, rejection-feedback, hint/abort-stakes, reset-vs-wipe, and legacy-save behaviours above.

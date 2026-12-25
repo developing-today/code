@@ -181,7 +181,7 @@ update = |model, _player, raw| match parse_command(raw) {
     GiveUp => give_up(model)
     Hint => hint(model)
     Next => next_round(model)
-    Help => { ..model, notice: "Commands: a word or guess WORD, hint/clue (1 turn, max ${hint_cap.to_str()}/round), shuffle/mix (free, max ${shuffle_cap.to_str()}/round), giveup/quit, next (bank a reached target or advance after the round), reset/retry (redeal this round, keeping round/total/streak). Aliases: h s n r q." }
+    Help => { ..model, notice: "Commands: a word or guess WORD, hint/clue (1 turn, max ${hint_cap.to_str()}/round), shuffle/mix (free, max ${shuffle_cap.to_str()}/round), giveup/quit, next (bank target or advance), reset/retry (keep round/total/streak). Aliases: h s n r q." }
     Guess(word) => guess(model, word)
     Invalid(reason) => { ..model, notice: reason }
 }
@@ -797,4 +797,9 @@ expect {
         banked_by_giveup.over and won(banked_by_giveup) and
         Str.contains(records({ ..fixture, turns: 99 }), "\"turns_left\":0") and
         needed(fixture) == 24 and needed(done) == 0 and turns_left(fixture) == 20
+}
+
+expect {
+    helped = update(init(1766560007919), 0, "help")
+    restore(snapshot(helped)).notice == helped.notice
 }

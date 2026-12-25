@@ -44,7 +44,8 @@ seed 0) — including legacy challenge runs of up to nine taps.
 
 ## Manifest and capabilities
 
-In `app.toml`, `metronome-tap-tempo` declares `primary_genre = "calculator"`,
+In `app.toml`, `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
+declares `primary_genre = "calculator"`,
 `genres = ["calculator", "everyday-tool"]`, `route = "/metronome-tap-tempo"`
 (`mode = "adapter"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
