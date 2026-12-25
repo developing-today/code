@@ -15,6 +15,7 @@ const SYSTEM_KEYS: &[&str] = &["created", "modified", "deleted", "name", "file",
 
 /// A locally available document carrying public global metadata.
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FeedDocument {
     name: String,
     hash: String,
@@ -24,6 +25,7 @@ pub(super) struct FeedDocument {
 }
 
 #[derive(Debug, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FeedResponse {
     scope: String,
     popularity_metric: String,
@@ -35,6 +37,7 @@ pub(super) struct FeedResponse {
 
 /// A public tag attached to a locally available document.
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FeedTag {
     label: String,
     /// Subject is present for recent tags; popular tags aggregate across subjects.
