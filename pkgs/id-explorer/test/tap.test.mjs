@@ -141,3 +141,43 @@ test("oracle: wireBoard recovers from off-canvas lift/lostpointercapture/blur, r
   assert.equal(winHandlers.size, 0, "unwire() must remove all window listeners");
 });
 
+test("oracle: wireBoard ignores foreign lostpointercapture and tolerates null viewFn() on view-inspecting boards", async () => {
+  const { wireBoard } = await import("../player/club/tap.mjs");
+  const canvasHandlers = new Map();
+  const fakeWin = { addEventListener() {}, removeEventListener() {} };
+  const canvas = {
+    ownerDocument: { defaultView: fakeWin },
+    classList: { add() {} },
+    midwayFigures: [
+      { kind: "cell", value: "0,0", selected: true, x: 240, y: 144, w: 80, h: 80 },
+      { kind: "card", value: "A", selected: true, x: 240, y: 200, w: 60, h: 80 },
+    ],
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 288 }),
+    setPointerCapture() {},
+    addEventListener(type, fn) { canvasHandlers.set(type, fn); },
+    removeEventListener(type) { canvasHandlers.delete(type); },
+  };
+  const sent = [];
+  const unwire = wireBoard(canvas, "test-board", () => "", key => sent.push(key));
+
+  // Foreign lostpointercapture(pointerId: 99) must NOT clear active pointerId: 1
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 1, clientX: 240, clientY: 144 });
+  canvasHandlers.get("lostpointercapture")({ type: "lostpointercapture", pointerId: 99 });
+  canvasHandlers.get("pointerup")({ pointerType: "touch", pointerId: 1, clientX: 240, clientY: 144 });
+  assert.deepEqual(sent, ["x"], "foreign lostpointercapture must not cancel active pointerId 1");
+  unwire();
+
+  // Null viewFn() on velvet-twenty-one and pinwheel-pier must never throw TypeError
+  for (const gameId of ["velvet-twenty-one", "pinwheel-pier", "crown-crossing", "twelve-bridges"]) {
+    const h = new Map();
+    const c = { ...canvas, addEventListener(t, fn) { h.set(t, fn); }, removeEventListener(t) { h.delete(t); } };
+    const out = [];
+    const stop = wireBoard(c, gameId, () => null, k => out.push(k));
+    assert.doesNotThrow(() => h.get("click")({ pointerType: "mouse", clientX: 240, clientY: 200 }), `${gameId} click with null view must not throw`);
+    assert.doesNotThrow(() => h.get("click")({ pointerType: "mouse", clientX: 240, clientY: 250 }), `${gameId} lower click with null view must not throw`);
+    assert.deepEqual(out, []);
+    stop();
+  }
+});
+
+

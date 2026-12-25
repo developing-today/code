@@ -120,12 +120,14 @@ function roundRect(ctx, x, y, w, h, r) {
   }
 }
 
+function safeStr(v) {
+  if (typeof v === "string") return v;
+  if (v === null || v === undefined || typeof v === "symbol") return "";
+  try { return String(v); } catch { return ""; }
+}
+
 export function unwrapScreenText(text) {
-  let raw = "";
-  if (typeof text === "string") raw = text;
-  else if (text != null && typeof text !== "symbol") {
-    try { raw = String(text); } catch { raw = ""; }
-  }
+  const raw = safeStr(text);
   if (raw.trimStart().startsWith("{")) {
     try {
       const doc = JSON.parse(raw);
@@ -461,7 +463,7 @@ export function extractTextGrid(text, records) {
         return {
           startLine: -1,
           endLine: -1,
-          rows: rawGrid.map(r => r.map(v => String(v))),
+          rows: rawGrid.map(r => r.map(v => safeStr(v))),
           cursor: Array.isArray(records.cursor) ? records.cursor : null,
         };
       }
@@ -789,7 +791,7 @@ export function computeExteriorVoid(rows) {
   if (!h || !maxW) return voidSet;
   const rowLen = r => (r >= 0 && r < h && Array.isArray(rows[r]) ? rows[r].length : 0);
   const isOpen = (r, c) => {
-    const ch = String(rows[r]?.[c] ?? "").trim();
+    const ch = safeStr(rows[r]?.[c]).trim();
     return !ch;
   };
   const queue = [];
@@ -827,7 +829,7 @@ export function computeExteriorVoid(rows) {
 }
 
 export function tilePalette(token, id) {
-  const raw = String(token ?? "").trim();
+  const raw = safeStr(token).trim();
   const fixed = /^\(.\)$/.test(raw);
   const selected = /^\[.\]$/.test(raw);
   const t = (fixed || selected) ? raw[1] : raw;
@@ -1008,7 +1010,7 @@ function accentFor(id, family) {
   if (typeof family === "string" && Object.hasOwn(FAMILY_ACCENT, family)) return FAMILY_ACCENT[family];
   const palette = [SKY, MINT, GOLD, CORAL, LILAC];
   let hash = 0;
-  for (const ch of String(id || "")) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  for (const ch of safeStr(id)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   return palette[hash % palette.length];
 }
 
@@ -1039,7 +1041,7 @@ export function drawCoverFallback(ctx, width, height, id, game, opening) {
   }
 
   const cx = width / 2;
-  const title = String(game?.name || id || "MIDWAY").slice(0, 26);
+  const title = (safeStr(game?.name) || safeStr(id) || "MIDWAY").slice(0, 26);
   const pillSource = typeof game?.family === "string" && game.family
     ? game.family
     : (typeof game?.mode === "string" && game.mode ? game.mode : "ARCADE");
@@ -1161,10 +1163,15 @@ export function createGridCanvas(id, send) {
       if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
+        if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top) ||
+            !Number.isFinite(rect.width) || !Number.isFinite(rect.height) ||
+            rect.width <= 0 || rect.height <= 0 ||
+            !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
         const scale = Math.min(rect.width / frameW, rect.height / frameH);
+        if (!Number.isFinite(scale) || scale <= 0) return;
         const x = (event.clientX - rect.left - rect.width / 2) / scale + frameW / 2;
         const y = (event.clientY - rect.top - rect.height / 2) / scale + frameH / 2;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
         for (let i = zones.length - 1; i >= 0; i--) {
           const [zx, zy, zw, zh, cmd] = zones[i];
           if (x < zx || y < zy || x >= zx + zw || y >= zy + zh) continue;

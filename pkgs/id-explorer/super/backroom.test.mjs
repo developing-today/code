@@ -1615,7 +1615,7 @@ test('ORA-BR-POOL-EDIT-MID-DRAG-AND-ROLLING • editButton.onclick cancels activ
   assert.equal(bySel['[data-hit]'].hidden,false,'hit button stays visible while rolling')
 })
 
-test('oracle: createPoolAnimator handles fps <= 0 and Pool bindHoldButton recovers click after pointercancel/blur',()=>{
+test('oracle: createPoolAnimator handles fps <= 0 and re-entrant stop() inside onFrame without leaking rAFs',()=>{
   for (const badFps of [0,-15,NaN]) {
     let done=0, pendingCb=null
     const anim=createPoolAnimator({
@@ -1630,7 +1630,137 @@ test('oracle: createPoolAnimator handles fps <= 0 and Pool bindHoldButton recove
     if (pendingCb) pendingCb(500)
     assert.equal(done,1,`createPoolAnimator must finish cleanly for fps=${badFps}`)
   }
+
+  // Re-entrant stop(false) during play() frame 0 must schedule 0 rAFs and return false
+  {
+    let rafCalls=0
+    const anim=createPoolAnimator({
+      raf:()=>{rafCalls++;return rafCalls},
+      caf:()=>{},
+      onFrame:()=>anim.stop(false),
+    })
+    const started=anim.play([[0,0],[1,1]])
+    assert.equal(started,false,'play() must return false when onFrame stops animator')
+    assert.equal(anim.isRunning(),false)
+    assert.equal(rafCalls,0,'re-entrant stop() in play() must leak 0 rAFs')
+  }
+
+  // Re-entrant stop(false) during step() frame 1 must schedule 0 additional rAFs and return false
+  {
+    const cbs=[]
+    let frameCount=0
+    const anim=createPoolAnimator({
+      raf:cb=>{cbs.push(cb);return cbs.length},
+      caf:()=>{},
+      onFrame:()=>{
+        frameCount++
+        if (frameCount===2) anim.stop(false)
+      },
+    })
+    assert.equal(anim.play([[0,0],[1,1],[2,2]]),true)
+    assert.equal(cbs.length,1)
+    const stepped=cbs[0](17)
+    assert.equal(stepped,false,'step() must return false when onFrame stops animator')
+    assert.equal(anim.isRunning(),false)
+    assert.equal(cbs.length,1,'re-entrant stop() in step() must schedule 0 extra rAFs')
+  }
 })
+
+test('oracle: Pool bindHoldButton clears preempted button click suppression on overlapping multi-touch and supports child target via contains()',async t=>{
+  const {backroom}=await import('./backroom.mjs')
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const winListeners=new Map()
+  const addTo=(map,ev,fn)=>{if(!map.has(ev))map.set(ev,new Set());map.get(ev).add(fn)}
+  const rmFrom=(map,ev,fn)=>{map.get(ev)?.delete(fn)}
+  const mkBtn=()=>{
+    const attrs=new Map()
+    const child={}
+    const btn={
+      disabled:false,hidden:false,child,
+      setAttribute(k,v){attrs.set(k,String(v))},
+      getAttribute(k){return attrs.get(k)??null},
+      contains(node){return node===btn || node===child},
+      setPointerCapture(){},
+    }
+    return btn
+  }
+  const ctx=new Proxy({},{get:(_,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):()=>{}})
+  const canvas={
+    width:1360,height:848,
+    classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(){},
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':mkBtn(),
+    '[data-edit]':mkBtn(),
+    '[data-rack]':mkBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':mkBtn(),
+    '[data-aim="1"]':mkBtn(),
+    '[data-fine]':mkBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':mkBtn(),
+    '[data-nudge="left"]':mkBtn(),
+    '[data-nudge="down"]':mkBtn(),
+    '[data-nudge="right"]':mkBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[]
+  const fakeDoc={hidden:false,createElement:tag=>tag==='div'?root:{textContent:''},addEventListener(){},removeEventListener(){}}
+  const fakeWin={
+    document:fakeDoc,
+    addEventListener:(ev,fn)=>addTo(winListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(winListeners,ev,fn),
+  }
+  Object.defineProperty(globalThis,'document',{value:fakeDoc,configurable:true})
+  Object.defineProperty(globalThis,'window',{value:fakeWin,configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>1,configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push(v);return true},
+    watch(){},
+    sound(){},
+    onClose:fn=>closers.push(fn)
+  })
+
+  const aimLeft=bySel['[data-aim="-1"]']
+  const aimRight=bySel['[data-aim="1"]']
+  const hit=bySel['[data-hit]']
+
+  // Overlapping multi-touch: Finger 1 holds aimLeft (-0.06), Finger 2 presses aimRight (+0.06 => net 0)
+  aimLeft.onpointerdown({pointerId:10,button:0})
+  aimRight.onpointerdown({pointerId:11,button:0})
+  // Finger 1 lifts off-button; Finger 2 lifts on aimRight child element (contains() preserves click dedup on aimRight)
+  for(const fn of [...(winListeners.get('pointerup')??[])])fn({type:'pointerup',pointerId:10,target:canvas})
+  for(const fn of [...(winListeners.get('pointerup')??[])])fn({type:'pointerup',pointerId:11,target:aimRight.child})
+  aimRight.onclick({detail:1}) // deduplicated because release happened on aimRight.child
+  // Next click on aimLeft MUST NOT be swallowed -> angle becomes -0.06
+  aimLeft.onclick({detail:1})
+  hit.onclick()
+  assert.ok(Math.abs(writes[0].shot.angle - (-0.06)) < 1e-6, `expected -0.06 after preempted aimLeft click, got ${writes[0].shot.angle}`)
+})
+
 
 
 

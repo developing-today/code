@@ -1146,15 +1146,16 @@ export function computePlayhouseBoardLayout({
 
 function defaultBoard(scene, id, rawLines, style) {
   if (!Array.isArray(rawLines) || rawLines.length < 4) return null;
+  const normId = typeof id === "string" ? id.trim().toLowerCase() : "";
   const lines = rawLines.map(v => (typeof v === "string" ? v : (typeof v === "number" || typeof v === "boolean" ? String(v) : "")));
 
-  const isBracketGame = id === "pipe-puzzle" || id === "tents-and-trees" || id === "shikaku" ||
-    id === "window-tax" || id === "lantern-logic";
+  const isBracketGame = normId === "pipe-puzzle" || normId === "tents-and-trees" || normId === "shikaku" ||
+    normId === "window-tax" || normId === "lantern-logic";
   const isBinairoRow = raw => !isBracketGame && /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(raw);
   const isCursorPairRow = raw => {
     if (raw.length < 6 || raw.length % 2 !== 0) return false;
-    if (id === "wildfire-spread") return /^(?:[ >][T",o*=.])+$/.test(raw);
-    if (id === "epidemic-grid") return /^(?:[ >][*.o])+$/.test(raw);
+    if (normId === "wildfire-spread") return /^(?:[ >][T",o*=.])+$/.test(raw);
+    if (normId === "epidemic-grid") return /^(?:[ >][*.o])+$/.test(raw);
     return /^(?:[ >][#F?.1-8*@x])+$/.test(raw);
   };
 
@@ -1391,12 +1392,12 @@ function defaultBoard(scene, id, rawLines, style) {
   });
   const { cell, boardW, boardH, left, top, deckX, deckY, deckW, deckH } = layout;
   deck(scene, deckX, deckY, deckW, deckH);
-  label(c, String(id || "").replaceAll("-", " ").toUpperCase(), left + boardW / 2, top - 12, 11, t.light, boardW);
+  label(c, normId.replaceAll("-", " ").toUpperCase(), left + boardW / 2, top - 12, 11, t.light, boardW);
 
-  const gameType = resolveCliGameType(id, rows.map(row => row.map(cellObj => cellObj.token).join("")));
-  const preserveDigits = id === "binairo" || id === "shikaku" || id === "minesweeper" ||
-    id === "window-tax" || id === "lantern-logic" || id === "marble-roll" || id === "reef-rush";
-  const spriteWallGames = id === "minesweeper" || id === "window-tax" || id === "river-crossing" || id === "reef-rush";
+  const gameType = resolveCliGameType(normId, rows.map(row => row.map(cellObj => cellObj.token).join("")));
+  const preserveDigits = normId === "binairo" || normId === "shikaku" || normId === "minesweeper" ||
+    normId === "window-tax" || normId === "lantern-logic" || normId === "marble-roll" || normId === "reef-rush";
+  const spriteWallGames = normId === "minesweeper" || normId === "window-tax" || normId === "river-crossing" || normId === "reef-rush";
 
   for (let r = 0; r < rowCount; r++) {
     for (let col = 0; col < rows[r].length; col++) {
@@ -1412,15 +1413,15 @@ function defaultBoard(scene, id, rawLines, style) {
       if (cellObj.selected) {
         box(c, x - cell / 2 + 0.5, y - cell / 2 + 0.5, Math.max(1, cell - 1), Math.max(1, cell - 1), corner, gold);
       }
-      if (!token || (token === "." && id !== "epidemic-grid")) {
+      if (!token || (token === "." && normId !== "epidemic-grid")) {
         box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
         if (token === ".") oval(c, x, y, Math.max(1.2, cell * 0.08), Math.max(1.2, cell * 0.08), t.rim + "88");
       } else if ((token === "#" || token === "█") && !spriteWallGames) {
         tintTile(scene, x, y, w, h);
       } else {
-        const lookupToken = (id === "elevator-dispatch" && token.length > 1 && /^[A-Z]\d/.test(token)) ? "E" : token;
+        const lookupToken = (normId === "elevator-dispatch" && token.length > 1 && /^[A-Z]\d/.test(token)) ? "E" : token;
         const sprite = (w >= 4 && h >= 4)
-          ? resolveCliSprite(gameType, lookupToken, { id, theme: t, preserveDigits })
+          ? resolveCliSprite(gameType, lookupToken, { id: normId, theme: t, preserveDigits })
           : null;
         if (sprite) {
           if (cellObj.fixed && !cellObj.selected && w >= 6 && h >= 6) {

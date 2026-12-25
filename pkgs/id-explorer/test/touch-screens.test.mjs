@@ -2780,3 +2780,204 @@ test("oracle: touch/view iter4 regression tests — BUG-7 180ms detach cleanup, 
     assert.deepEqual(edgeAt(5, square, 35 + 250, 560), ["h", 5, 2], "bottom outer-border margin tap (v = 5.25) preserved");
   }
 });
+
+test("oracle: touch/view watch(canvas) isolates pointerId, cleans up on off-canvas pointerup/blur/lostpointercapture/stop(), and guards negative DPR in drawLoop/drawTiles", async t => {
+  const makeTarget = () => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, opts) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        const set = listeners.get(type);
+        const entry = { fn };
+        set.add(entry);
+        if (opts?.signal) {
+          if (opts.signal.aborted) set.delete(entry);
+          else opts.signal.addEventListener("abort", () => set.delete(entry), { once: true });
+        }
+      },
+      removeEventListener(type, fn) {
+        const set = listeners.get(type);
+        if (!set) return;
+        for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+      },
+      dispatchEvent(ev) {
+        const set = listeners.get(ev.type);
+        if (set) for (const entry of [...set]) entry.fn(ev);
+        return true;
+      },
+      listenerCount(type) {
+        if (type) return listeners.get(type)?.size ?? 0;
+        let n = 0;
+        for (const set of listeners.values()) n += set.size;
+        return n;
+      },
+    };
+  };
+
+  const win = { ...makeTarget(), setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} };
+  const doc = {
+    ...makeTarget(),
+    hidden: false,
+    defaultView: win,
+    createElement(tag) {
+      const target = makeTarget();
+      const attrs = new Map();
+      const classes = new Set();
+      let rect = { left: 0, top: 0, width: 200, height: 200 };
+      const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+      const node = {
+        ...target,
+        tagName: tag.toUpperCase(),
+        nodeName: tag.toUpperCase(),
+        textContent: "",
+        width: 0,
+        height: 0,
+        clientWidth: 360,
+        _throwOnCapture: false,
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+        classList: {
+          add(...xs) { for (const x of xs) if (x) classes.add(x); },
+          remove(...xs) { for (const x of xs) classes.delete(x); },
+          toggle(x, f) { const on = f === undefined ? !classes.has(x) : Boolean(f); if (on) classes.add(x); else classes.delete(x); return on; },
+          contains: x => classes.has(x),
+        },
+        get className() { return [...classes].join(" "); },
+        set className(v) { classes.clear(); for (const c of String(v).split(/\s+/)) if (c) classes.add(c); },
+        childNodes: [],
+        parentNode: null,
+        ownerDocument: doc,
+        isConnected: true,
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...kids) { for (const c of kids) if (c) { c.parentNode = node; node.childNodes.push(c); } },
+        replaceChildren(...kids) { for (const c of node.childNodes) c.parentNode = null; node.childNodes = []; node.append(...kids); },
+        remove() { if (node.parentNode) { node.parentNode.childNodes = node.parentNode.childNodes.filter(c => c !== node); node.parentNode = null; } },
+        setPointerCapture() { if (node._throwOnCapture) throw new Error("capture denied"); },
+        getBoundingClientRect: () => rect,
+        setBoundingClientRect(r) { rect = r; },
+        getContext: () => ctx,
+        closest: () => null,
+        querySelector(sel) {
+          const stack = [...node.childNodes];
+          while (stack.length) {
+            const cur = stack.shift();
+            if (sel === "canvas" && cur.tagName === "CANVAS") return cur;
+            stack.push(...(cur.childNodes ?? []));
+          }
+          return null;
+        },
+      };
+      return node;
+    },
+  };
+
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const oldWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const oldDpr = Object.getOwnPropertyDescriptor(globalThis, "devicePixelRatio");
+  Object.defineProperty(globalThis, "document", { value: doc, configurable: true });
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  t.after(() => {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+    if (oldWin) Object.defineProperty(globalThis, "window", oldWin);
+    else delete globalThis.window;
+    if (oldDpr) Object.defineProperty(globalThis, "devicePixelRatio", oldDpr);
+    else delete globalThis.devicePixelRatio;
+  });
+
+  // 1. Drag board (falling-sand-lab): capture throws + off-canvas window pointerup/blur/lostpointercapture + multi-touch + stop()
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    const touch = createTouch("falling-sand-lab", { send: cmds => sent.push(cmds), active: () => true });
+    const rows = Array.from({ length: 10 }, () => "          ");
+    touch.paint(surface, { element: "sand", brush: 1, rows, seed: 1 }, "sand");
+    const canvas = surface.querySelector("canvas");
+    assert.ok(canvas);
+    canvas._throwOnCapture = true;
+    canvas.setBoundingClientRect({ left: 0, top: 0, width: 200, height: 200 });
+
+    // Down(1) -> off-canvas window pointerup(1) -> move(2, buttons:1) must emit 0 paints
+    canvas.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, clientX: 25, clientY: 25, view: win });
+    assert.equal(sent.length, 1);
+    win.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 600, clientY: 600 });
+    assert.equal(win.listenerCount(), 0, "window board listeners detached after off-canvas pointerup");
+    canvas.dispatchEvent({ type: "pointermove", pointerId: 2, buttons: 1, clientX: 110, clientY: 110 });
+    assert.equal(sent.length, 1, "no spurious paint after off-canvas pointerup");
+
+    // Multi-touch: finger 1 (id=10) holds & drags while foreign finger 2 (id=11) lifts -> finger 1 keeps painting
+    canvas.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 10, clientX: 10, clientY: 10, view: win });
+    const afterDown10 = sent.length;
+    canvas.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 11, clientX: 150, clientY: 150, view: win });
+    canvas.dispatchEvent({ type: "pointerup", pointerId: 11, clientX: 150, clientY: 150 });
+    win.dispatchEvent({ type: "pointerup", pointerId: 11, clientX: 600, clientY: 600 });
+    canvas.dispatchEvent({ type: "pointermove", pointerId: 10, buttons: 1, clientX: 70, clientY: 70 });
+    assert.equal(sent.length, afterDown10 + 1, "finger 1 continues painting after foreign finger 2 lifts");
+
+    // stop() clears active boardPress & detaches window listeners so subsequent move paints nothing
+    touch.stop();
+    assert.equal(win.listenerCount(), 0, "stop() detaches active board window listeners");
+    canvas.dispatchEvent({ type: "pointermove", pointerId: 10, buttons: 1, clientX: 130, clientY: 130 });
+    assert.equal(sent.length, afterDown10 + 1, "stop() clears boardPress/brush");
+  }
+
+  // 2. Tap board (missile-command): off-canvas window pointerup clears start so later outside-originated pointerup(2) emits 0 commands
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    const touch = createTouch("missile-command", { send: cmds => sent.push(cmds), active: () => true });
+    touch.paint(surface, {
+      phase: "in_progress",
+      wave: 1,
+      score: 150,
+      cities: [true, true, true, true, true, true],
+      silos: [true, true, true],
+      ammo: [10, 10, 10],
+      board: [
+        "....v.......V....",
+        ".................",
+        "........+........",
+        ".....^.....*.....",
+        ".................",
+        "A..C..C.A.C..C..A",
+        "=================",
+      ],
+    }, "MISSILE COMMAND");
+    const canvas = surface.querySelector("canvas");
+    assert.ok(canvas);
+    canvas.setBoundingClientRect({ left: 0, top: 0, width: 200, height: 200 });
+    canvas.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, clientX: 100, clientY: 100, view: win });
+    win.dispatchEvent({ type: "pointerup", pointerId: 1, clientX: 600, clientY: 600 });
+    canvas.dispatchEvent({ type: "pointerup", pointerId: 2, clientX: 101, clientY: 100 });
+    assert.deepEqual(sent, [], "outside-originated pointerup after off-canvas lift must emit 0 commands");
+    touch.stop();
+  }
+
+  // 3. Negative / NaN devicePixelRatio in drawLoop (slitherlink) & drawTiles (falling-sand-lab) produces positive finite canvas dims
+  for (const badDpr of [-2, 0, NaN, Infinity]) {
+    Object.defineProperty(globalThis, "devicePixelRatio", { value: badDpr, configurable: true });
+    const surface = doc.createElement("div");
+    const sl = createTouch("slitherlink", { send: () => {}, active: () => true });
+    sl.paint(surface, {
+      size: 4,
+      clues: ["....", "....", "....", "...."],
+      h_edges: ["....", "....", "....", "....", "...."],
+      v_edges: [".....", ".....", ".....", "....."],
+      moves: 0,
+      won: false,
+      seed: 1,
+    }, "sl");
+    const loopCanvas = surface.querySelector("canvas");
+    assert.ok(loopCanvas && Number.isFinite(loopCanvas.width) && loopCanvas.width > 0 && loopCanvas.height > 0, `drawLoop dpr=${badDpr}`);
+    sl.stop();
+
+    const fs = createTouch("falling-sand-lab", { send: () => {}, active: () => true });
+    fs.paint(surface, { element: "sand", brush: 1, rows: ["    ", "    ", "    ", "    "], seed: 1 }, "fs");
+    const tileCanvas = surface.querySelector("canvas");
+    assert.ok(tileCanvas && Number.isFinite(tileCanvas.width) && tileCanvas.width > 0 && tileCanvas.height > 0, `drawTiles dpr=${badDpr}`);
+    fs.stop();
+  }
+});
+

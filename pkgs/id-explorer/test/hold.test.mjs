@@ -2434,6 +2434,250 @@ test("oracle: installArcade.destroy() removes button/stick listeners & .flight-d
   }
 });
 
+test("oracle: throwing send() rolls back installArcade/installHold/installThrust cleanly, captured resets on cancel/click/blur, and pacifism stick handles omitted pointerId", () => {
+  const trackedTarget = (extra = {}) => {
+    const counts = new Map();
+    const t = Object.assign(new EventTarget(), extra);
+    const origAdd = t.addEventListener.bind(t);
+    const origRem = t.removeEventListener.bind(t);
+    const entries = [];
+    t.addEventListener = (type, fn, opts) => {
+      const cap = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+      counts.set(type, (counts.get(type) ?? 0) + 1);
+      let active = true;
+      const dec = () => {
+        if (!active) return;
+        active = false;
+        counts.set(type, Math.max(0, (counts.get(type) ?? 1) - 1));
+      };
+      entries.push({ type, fn, cap, dec });
+      if (opts && typeof opts === "object" && opts.signal) {
+        if (opts.signal.aborted) { dec(); return; }
+        opts.signal.addEventListener("abort", dec, { once: true });
+      }
+      return origAdd(type, fn, opts);
+    };
+    t.removeEventListener = (type, fn, opts) => {
+      const cap = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+      const hit = entries.find(e => e.type === type && e.fn === fn && e.cap === cap);
+      if (hit) hit.dec();
+      return origRem(type, fn, opts);
+    };
+    t.listenerCount = type => {
+      if (type) return counts.get(type) ?? 0;
+      let total = 0;
+      for (const v of counts.values()) total += v;
+      return total;
+    };
+    return t;
+  };
+
+  // 1. installArcade (bricks) throwing send() rolls back data-held and leaves 0 timers
+  {
+    const timers = new Map();
+    let tid = 1;
+    const win = trackedTarget({
+      setInterval(fn) { const id = tid++; timers.set(id, fn); return id; },
+      clearInterval(id) { timers.delete(id); },
+    });
+    const doc = trackedTarget({ defaultView: win, hidden: false, querySelector: () => null });
+    const btnA = trackedTarget({ dataset: { key: "a" }, setPointerCapture() {} });
+    const btnD = trackedTarget({ dataset: { key: "d" }, setPointerCapture() {} });
+    let downFn = null;
+    const origAdd = btnA.addEventListener;
+    btnA.addEventListener = (type, fn, opts) => {
+      if (type === "pointerdown") downFn = fn;
+      return origAdd(type, fn, opts);
+    };
+    const ctrl = installArcade({
+      id: "bricks",
+      pad: { ownerDocument: doc, isConnected: true, querySelectorAll: () => [btnA, btnD] },
+      surface: { focus() {} },
+      encode: k => k,
+      send: () => { throw new Error("arcade send boom"); },
+      begin: () => true,
+      active: () => true,
+    });
+    assert.throws(() => downFn(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1 })), /arcade send boom/);
+    assert.equal(timers.size, 0, "throwing bricks send() must leave 0 pending timers");
+    assert.equal("held" in btnA.dataset, false, "throwing bricks send() must clear data-held");
+    ctrl.destroy();
+  }
+
+  // 2. installArcade (pacifism) throwing send() on thumbstick rolls back stick state & leaves 0 timers; omitted pointerId survives unrelated key release
+  {
+    const timers = new Map();
+    let tid = 1;
+    const win = trackedTarget({
+      setInterval(fn) { const id = tid++; timers.set(id, fn); return id; },
+      clearInterval(id) { timers.delete(id); },
+    });
+    let stickDown = null;
+    const doc2 = trackedTarget({
+      defaultView: win,
+      hidden: false,
+      querySelector: () => null,
+      createElement(tag) {
+        const node = trackedTarget({
+          tagName: tag.toUpperCase(),
+          className: "",
+          dataset: {},
+          style: {},
+          children: [],
+          setAttribute() {},
+          append(...els) { for (const el of els) { el.parentNode = this; this.children.push(el); } },
+          remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(c => c !== this); this.parentNode = null; } },
+          setPointerCapture() {},
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+        });
+        const add = node.addEventListener;
+        node.addEventListener = (type, fn, opts) => {
+          if (type === "pointerdown" && node.className === "thumbstick") stickDown = fn;
+          return add(type, fn, opts);
+        };
+        return node;
+      },
+    });
+    const surface = { focus() {} };
+    const btns2 = ["w", "a", "s", "d"].map(k => { const b = doc2.createElement("button"); b.dataset.key = k; return b; });
+    const pad2 = trackedTarget({
+      ownerDocument: doc2,
+      isConnected: true,
+      children: [...btns2],
+      querySelectorAll: () => btns2,
+      prepend(el) { el.parentNode = this; this.children.unshift(el); },
+      append(el) { el.parentNode = this; if (!this.children.includes(el)) this.children.push(el); },
+    });
+    let failSend = true;
+    const ctrl2 = installArcade({
+      id: "pacifism",
+      pad: pad2,
+      surface,
+      encode: k => k,
+      send: () => { if (failSend) throw new Error("pacifism boom"); },
+      begin: () => true,
+      active: () => true,
+    });
+    const fStick = pad2.children.find(c => c.className === "flight-deck").children[0];
+    assert.ok(stickDown);
+    assert.throws(() => stickDown(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1, clientX: 95, clientY: 50 })), /pacifism boom/);
+    assert.equal(timers.size, 0, "throwing pacifism sample() must leave 0 pending timers");
+    assert.equal("held" in fStick.dataset, false, "throwing pacifism sample() must clear stick data-held");
+
+    // Omitted pointerId (undefined) on pacifism stick must survive unrelated keyboard key release
+    failSend = false;
+    fStick.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, clientX: 95, clientY: 50 }));
+    assert.equal(timers.size, 1, "stick with omitted pointerId starts interval");
+    const kd = Object.assign(new Event("keydown", { cancelable: true }), { key: "d", code: "KeyD" });
+    Object.defineProperty(kd, "target", { value: surface });
+    win.dispatchEvent(kd);
+    const ku = Object.assign(new Event("keyup", { cancelable: true }), { key: "d", code: "KeyD" });
+    win.dispatchEvent(ku);
+    assert.equal(timers.size, 1, "unrelated keyboard release must NOT stop pacifism stick with omitted pointerId");
+    fStick.dispatchEvent(Object.assign(new Event("pointerup", { cancelable: true }), {}));
+    assert.equal(timers.size, 0, "stick pointerup with omitted pointerId stops interval cleanly");
+    ctrl2.destroy();
+  }
+
+  // 3. installHold (cave-copter thrust) & installThrust throwing send() in pointerdown and destroy()
+  {
+    const win = trackedTarget({ setTimeout: () => 1, clearTimeout() {} });
+    const doc = trackedTarget({ defaultView: win, hidden: false });
+    const btn = trackedTarget({ dataset: { key: "x" }, isConnected: true, setPointerCapture() {} });
+    let failOnRelease = false;
+    let failOnDown = true;
+    let downFn = null;
+    const origAdd = btn.addEventListener;
+    btn.addEventListener = (type, fn, opts) => {
+      if (type === "pointerdown") downFn = fn;
+      return origAdd(type, fn, opts);
+    };
+    const cancel = installHold(
+      { ownerDocument: doc, querySelectorAll: () => [btn] },
+      "cave-copter",
+      () => {
+        if (failOnDown) throw new Error("thrust down boom");
+        if (failOnRelease) throw new Error("thrust off boom");
+      },
+      () => true,
+      { mode: "hold" },
+    );
+    assert.throws(() => downFn(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1 })), /thrust down boom/);
+    assert.equal("held" in btn.dataset, false, "throwing thrust pointerdown clears data-held");
+    assert.equal(win.listenerCount(), 0, "throwing thrust pointerdown releases global listeners");
+
+    failOnDown = false;
+    downFn(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 2 }));
+    assert.equal("held" in btn.dataset, true);
+    failOnRelease = true;
+    assert.throws(() => cancel.destroy(), /thrust off boom/);
+    assert.equal(win.listenerCount(), 0, "cancel.destroy() releases window listeners even when thrust send() throws");
+    assert.equal(doc.listenerCount(), 0, "cancel.destroy() releases document listeners even when thrust send() throws");
+    assert.equal(btn.listenerCount(), 0, "cancel.destroy() aborts button listeners even when thrust send() throws");
+
+    // installThrust.destroy() with throwing send('thrust-off')
+    const btnT = trackedTarget({ ownerDocument: doc, dataset: {}, isConnected: true, setPointerCapture() {} });
+    let failT = false;
+    const ctrlT = installThrust(btnT, cmd => { if (failT && cmd === "thrust-off") throw new Error("thrust-off boom"); }, () => true, { doc, win });
+    btnT.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1 }));
+    failT = true;
+    assert.throws(() => ctrlT.destroy(), /thrust-off boom/);
+    assert.equal(win.listenerCount(), 0, "installThrust.destroy() aborts window listeners in finally");
+    assert.equal(doc.listenerCount(), 0, "installThrust.destroy() aborts document listeners in finally");
+    assert.equal(btnT.listenerCount(), 0, "installThrust.destroy() aborts button listeners in finally");
+  }
+
+  // 4. installArcade sticky captured flag resets on pointercancel, mid-hold lostpointercapture, blur, and consumed click, while keeping normal tap dedup
+  {
+    const win = trackedTarget({ setInterval: () => 1, clearInterval() {} });
+    const doc = trackedTarget({ defaultView: win, hidden: false, querySelector: () => null });
+    const btnA = trackedTarget({ dataset: { key: "a" }, setPointerCapture() {} });
+    const btnD = trackedTarget({ dataset: { key: "d" }, setPointerCapture() {} });
+    const ctrl = installArcade({
+      id: "bricks",
+      pad: { ownerDocument: doc, isConnected: true, querySelectorAll: () => [btnA, btnD] },
+      surface: { focus() {} },
+      encode: k => k,
+      send: () => {},
+      begin: () => true,
+      active: () => true,
+    });
+    const delivered = [];
+    // Bubble click listener registered after installArcade simulates capture-before-bubble order
+    btnA.addEventListener("click", () => delivered.push("click"));
+
+    // pointerdown -> pointercancel -> click({detail:1}) MUST NOT be swallowed
+    btnA.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1 }));
+    btnA.dispatchEvent(Object.assign(new Event("pointercancel", { cancelable: true }), { pointerId: 1 }));
+    btnA.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { detail: 1 }));
+    assert.deepEqual(delivered, ["click"], "post-pointercancel click must not be swallowed");
+
+    // pointerdown -> mid-hold lostpointercapture -> click({detail:1}) MUST NOT be swallowed
+    btnA.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 2 }));
+    btnA.dispatchEvent(Object.assign(new Event("lostpointercapture", { cancelable: true }), { pointerId: 2 }));
+    btnA.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { detail: 1 }));
+    assert.deepEqual(delivered, ["click", "click"], "post-lostpointercapture click must not be swallowed");
+
+    // Normal tap: pointerdown -> pointerup -> browser lostpointercapture -> click({detail:1}) deduplicates ONCE, then next click passes
+    btnA.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 3 }));
+    btnA.dispatchEvent(Object.assign(new Event("pointerup", { cancelable: true }), { pointerId: 3 }));
+    btnA.dispatchEvent(Object.assign(new Event("lostpointercapture", { cancelable: true }), { pointerId: 3 }));
+    btnA.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { detail: 1 }));
+    assert.deepEqual(delivered, ["click", "click"], "normal tap compatibility click must be deduplicated");
+    btnA.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { detail: 1 }));
+    assert.deepEqual(delivered, ["click", "click", "click"], "second click after consumed tap click must not be swallowed");
+
+    // pointerdown -> blur -> click({detail:1}) MUST NOT be swallowed
+    btnA.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 4 }));
+    win.dispatchEvent(new Event("blur"));
+    btnA.dispatchEvent(Object.assign(new Event("click", { cancelable: true }), { detail: 1 }));
+    assert.deepEqual(delivered, ["click", "click", "click", "click"], "post-blur click must not be swallowed");
+
+    ctrl.destroy();
+  }
+});
+
+
 
 
 

@@ -161,22 +161,39 @@ export function installHold(pad, id, send, active, options = {}) {
     if (clearHandled) entry.clearHandled?.();
     else if (rememberPointer) entry.rememberPointer?.();
     delete entry.button.dataset.held;
-    if (!doc.hidden && active() && entry.button.isConnected) {
-      send(key);
+    try {
+      if (!doc.hidden && active() && entry.button.isConnected) {
+        send(key);
+      }
+    } finally {
+      maybeReleaseGlobal();
     }
-    maybeReleaseGlobal();
   }
   function cancel() {
-    for (const lane of [...held.keys()]) stop(lane, true);
-    for (const key of [...activeThrust.keys()]) releaseThrust(key, true);
-    for (const clear of clearStaleHandlers) clear();
-    pendingStates.clear();
-    releaseGlobal();
+    let firstErr = null;
+    try {
+      for (const lane of [...held.keys()]) stop(lane, true);
+      for (const key of [...activeThrust.keys()]) {
+        try {
+          releaseThrust(key, true);
+        } catch (err) {
+          if (!firstErr) firstErr = err;
+        }
+      }
+    } finally {
+      for (const clear of clearStaleHandlers) clear();
+      pendingStates.clear();
+      releaseGlobal();
+    }
+    if (firstErr) throw firstErr;
   }
   cancel.destroy = () => {
     destroyed = true;
-    cancel();
-    buttonAbort.abort();
+    try {
+      cancel();
+    } finally {
+      buttonAbort.abort();
+    }
   };
 
   const LOST_TTL_MS = 400;
@@ -404,7 +421,15 @@ export function installHold(pad, id, send, active, options = {}) {
           rememberPointer: () => supp.rememberPointer(event.pointerId),
         });
         button.dataset.held = "";
-        send(key);
+        try {
+          send(key);
+        } catch (err) {
+          activeThrust.delete(key);
+          supp.clearHandledState();
+          delete button.dataset.held;
+          maybeReleaseGlobal();
+          throw err;
+        }
       }, buttonOptions);
       for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
         button.addEventListener(type, event => {
@@ -515,7 +540,14 @@ export function installThrust(button, send, active, options = {}) {
     pointer = event.pointerId;
     button.dataset.held = "";
     event.preventDefault();
-    send("thrust-on");
+    try {
+      send("thrust-on");
+    } catch (err) {
+      handled = false;
+      pointer = null;
+      delete button.dataset.held;
+      throw err;
+    }
   }, listenerOptions);
   for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
     button.addEventListener(type, event => {
@@ -540,7 +572,7 @@ export function installThrust(button, send, active, options = {}) {
   }, {...listenerOptions,capture:true});
   for (const type of ["blur", "pagehide"]) win.addEventListener(type, () => cancel(true), {...listenerOptions,capture:true});
   doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(true); }, {...listenerOptions,capture:true});
-  return {cancel: () => cancel(true),destroy() { cancel(true); unsubscribe.abort(); }};
+  return {cancel: () => cancel(true),destroy() { try { cancel(true); } finally { unsubscribe.abort(); } }};
 }
 
 // The Roc arena is 3000 × 2000. A full throw advances 36 world units per
@@ -618,10 +650,12 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   // release the other finger or a keyboard direction held at the same time.
   const owners=new Map(), held=new Map();
   const vsticks=[];
+  const clearCaptured=[];
   let stickBar=null;
-  let pointer, x=0, y=0, timer;
+  let pointer, pointerActive=false, x=0, y=0, timer;
   function resetStick() {
     pointer=undefined;
+    pointerActive=false;
     x=y=0;
     if (stick) {
       delete stick.dataset.held;
@@ -644,6 +678,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     }
     held.clear();
     owners.clear();
+    for (const fn of clearCaptured) fn();
     resetStick();
   }
   function sample(repeated) {
@@ -653,19 +688,33 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   }
   function pulse() {
     if (destroyed || !active() || doc.hidden || !pad.isConnected) return cancel();
-    if (analog) return sample(true);
-    for (const [key,delay] of held) {
-      if (delay>1) held.set(key,delay-1);
-      else {
-        held.set(key,repeat[key]);
-        if (!held.has(opposite[key])) send(key,true);
+    try {
+      if (analog) return sample(true);
+      for (const [key,delay] of held) {
+        if (delay>1) held.set(key,delay-1);
+        else {
+          held.set(key,repeat[key]);
+          if (!held.has(opposite[key])) send(key,true);
+        }
       }
+    } catch (err) {
+      cancel();
+      throw err;
     }
   }
   function start() {
     if (destroyed || timer!==undefined) return;
+    if (analog) {
+      try {
+        sample(false);
+      } catch (err) {
+        resetStick();
+        if (!held.size) stop();
+        throw err;
+      }
+      if (destroyed || (!held.size && !pointerActive)) return;
+    }
     timer=win.setInterval(pulse,25);
-    if (analog) sample(false);
   }
   function press(source,key) {
     if (destroyed || owners.has(source) || doc.hidden || !begin()) return false;
@@ -674,8 +723,13 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     const btn=keys.get(key);
     if (btn) btn.dataset.held="";
     held.set(key,id==="trio-drop" && key!=="s" ? 12 : repeat[key]);
-    start();
-    if (!analog && !held.has(opposite[key])) send(key,false);
+    try {
+      if (!analog && !held.has(opposite[key])) send(key,false);
+      if (!destroyed && held.has(key)) start();
+    } catch (err) {
+      release(source);
+      throw err;
+    }
     return true;
   }
   function release(source) {
@@ -686,29 +740,46 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     held.delete(key);
     const btn=keys.get(key);
     if (btn) delete btn.dataset.held;
-    if (!held.size && pointer===undefined) stop();
+    if (!held.size && !pointerActive) stop();
   }
   for (const [key,button] of keys) {
     if (!Object.hasOwn(repeat,key) || !button.setPointerCapture) continue;
     button.dataset.hold="";
     let captured=false;
+    let capturedPointer=null;
+    clearCaptured.push(()=>{ captured=false; capturedPointer=null; });
     button.addEventListener("pointerdown",e=>{
       if (destroyed || e.button!==0) return;
       captured=false;
+      capturedPointer=null;
       try { button.setPointerCapture(e.pointerId); } catch { return; }
       if (!press(e.pointerId,key)) return;
       captured=true;
+      capturedPointer=e.pointerId;
       e.preventDefault();
       surface.focus({preventScroll:true});
     },{signal});
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
-      button.addEventListener(type,e=>release(e.pointerId),{signal});
+      button.addEventListener(type,e=>{
+        const matches=e.pointerId===undefined || e.pointerId===capturedPointer;
+        if (type==="pointercancel" && matches) {
+          captured=false;
+          capturedPointer=null;
+        } else if (type==="lostpointercapture" && matches && owners.has(e.pointerId)) {
+          captured=false;
+          capturedPointer=null;
+        }
+        release(e.pointerId);
+      },{signal});
     }
     button.addEventListener("click",e=>{
       if (destroyed) return;
       // Keyboard activation and a failed pointer capture still click.
-      if (captured && e.detail>0) e.stopImmediatePropagation();
-      else if (analog && vertical()) {
+      if (captured && e.detail>0) {
+        captured=false;
+        capturedPointer=null;
+        e.stopImmediatePropagation();
+      } else if (analog && vertical()) {
         // Screen-reader activation and capture fallback must fly in the
         // same on-screen direction as a pointer press.
         e.stopImmediatePropagation();
@@ -718,7 +789,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   }
   if (stick) {
     function aim(e) {
-      if (destroyed || e.pointerId!==pointer) return;
+      if (destroyed || !pointerActive || (e.pointerId ?? 0)!==pointer) return;
       const rect=stick.getBoundingClientRect();
       if (!rect || !Number.isFinite(rect.width) || rect.width<=0 ||
           !Number.isFinite(rect.height) || rect.height<=0 ||
@@ -743,21 +814,23 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
       if ((x || y) && timer===undefined && begin()) start();
     }
     stick.addEventListener("pointerdown",e=>{
-      if (destroyed || e.button!==0 || pointer!==undefined || doc.hidden) return;
+      if (destroyed || e.button!==0 || pointerActive || doc.hidden) return;
+      const pid=e.pointerId ?? 0;
       try { stick.setPointerCapture(e.pointerId); } catch { return; }
       e.preventDefault();
-      pointer=e.pointerId;
+      pointerActive=true;
+      pointer=pid;
       stick.dataset.held="";
       surface.focus({preventScroll:true});
       aim(e);
     },{signal});
     stick.addEventListener("pointermove",aim,{signal});
     stick.addEventListener("touchstart",e=>{
-      if (pointer!==undefined && e.cancelable) e.preventDefault();
+      if (pointerActive && e.cancelable) e.preventDefault();
     },{passive:false,signal});
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
       stick.addEventListener(type,e=>{
-        if (pointer!==e.pointerId) return;
+        if (!pointerActive || (e.pointerId ?? 0)!==pointer) return;
         resetStick();
         if (!held.size) stop();
       },{signal});

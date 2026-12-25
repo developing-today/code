@@ -151,6 +151,7 @@ export function createPoolAnimator({
     if (drawRest) onDone?.(meta)
   }
   function step(t) {
+    job=0
     if (!running) return false
     const now=Number.isFinite(t) ? t : null
     if (start===null) start=now ?? 0
@@ -160,7 +161,8 @@ export function createPoolAnimator({
     if (frame) {
       lastIndex=idx
       onFrame?.(frame,idx,meta)
-      job=raf(step)
+      if (!running) return false
+      if (!job) job=raf(step)
       return true
     }
     job=0
@@ -182,7 +184,8 @@ export function createPoolAnimator({
     start=null
     lastIndex=0
     onFrame?.(frames[0],0,meta)
-    job=raf(step)
+    if (!running) return false
+    if (!job) job=raf(step)
     return true
   }
   return {
@@ -355,7 +358,7 @@ function pool(root,api) {
   const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
   const onRepeatWindowEnd=e=>{
     if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) {
-      const clearClick=e?.type==='pointercancel' || (repeatButton!==null && e?.target!==repeatButton)
+      const clearClick=e?.type==='pointercancel' || (repeatButton!==null && !(repeatButton===e?.target || repeatButton.contains?.(e?.target)))
       stopRepeat(clearClick)
     }
   }
@@ -490,7 +493,7 @@ function pool(root,api) {
     btn.oncontextmenu=e=>e.preventDefault()
     btn.onpointerdown=e=>{
       if (closed || hostDocument?.hidden || rolling || (e.button!==undefined && e.button!==0)) return
-      stopRepeat()
+      stopRepeat(repeatButton!==null && repeatButton!==btn)
       pointerActed=true
       const pid=e.pointerId??0
       repeatPointer=pid

@@ -18,7 +18,7 @@ export function viewport(width,height) {
 // The horizon has no playable cells. Use the same camera for continuous
 // drawing and integer navigation, including while interpolating at a seam.
 export function worldAt(canvas,me,clientX,clientY) {
-  if (!me || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+  if (!me || !Number.isFinite(me.x) || !Number.isFinite(me.y) || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
   const rect=canvas?.getBoundingClientRect?.();
   if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top) ||
       !Number.isFinite(rect.width) || !(rect.width>0) ||

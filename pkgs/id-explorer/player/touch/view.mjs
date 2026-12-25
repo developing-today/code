@@ -163,7 +163,8 @@ function drawTiles(canvas, tiles, id = "") {
   const safeRows = Array.from(rows, row => (typeof row === "string" ? row : ""));
   const width = Math.max(1, ...safeRows.map(row => row.length)), height = safeRows.length;
   canvas.style.setProperty("--ratio", String(width * aspect / height));
-  const scale = Math.min(3, globalThis.devicePixelRatio || 1);
+  const rawDpr = globalThis.devicePixelRatio;
+  const scale = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.max(1, Math.min(3, rawDpr)) : 1;
   const box = canvas.clientWidth || 360;
   const w = Math.max(3, Math.round(box * scale / width)), h = Math.max(3, Math.round(w / aspect));
   if (canvas.width !== w * width || canvas.height !== h * height) { canvas.width = w * width; canvas.height = h * height; }
@@ -231,7 +232,9 @@ export function edgeAt(n, box, x, y) {
   return choices[0][0] <= 0.42 ? choices[0].slice(1) : null;
 }
 function drawLoop(canvas, { n, clues, h, v }) {
-  const scale = Math.min(3, globalThis.devicePixelRatio || 1), size = Math.round((canvas.clientWidth || 360) * scale);
+  const rawDpr = globalThis.devicePixelRatio;
+  const scale = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.max(1, Math.min(3, rawDpr)) : 1;
+  const size = Math.round((canvas.clientWidth || 360) * scale);
   canvas.style.setProperty("--ratio", "1");
   if (canvas.width !== size) canvas.width = canvas.height = size;
   const c = canvas.getContext("2d"), pad = 0.35, unit = size / (n + 2 * pad), at = i => (i + pad) * unit;
@@ -627,7 +630,68 @@ export function createTouch(id, { send, active = () => true }) {
   // Boards act on the finger's release so that a page scroll that starts on one
   // is not a move. Boards you draw on follow the finger instead.
   const boards = new WeakMap();
-  let brush = "", start = null;
+  let brush = "", boardPress = null, boardAbort = null;
+  const boardBag = [];
+  function detachBoardGlobals() {
+    if (boardAbort) {
+      const ac = boardAbort;
+      boardAbort = null;
+      try { ac.abort(); } catch {}
+    }
+    while (boardBag.length) {
+      const [target, type, fn, opts] = boardBag.pop();
+      if (typeof target?.removeEventListener === "function") {
+        try {
+          target.removeEventListener(type, fn, opts);
+        } catch {
+          if (opts !== undefined) {
+            try { target.removeEventListener(type, fn); } catch {}
+          }
+        }
+      }
+    }
+  }
+  function clearBoardPress() {
+    boardPress = null;
+    brush = "";
+    detachBoardGlobals();
+  }
+  function onBoardWindowEnd(event) {
+    if (!boardPress) return;
+    if (event && event.type !== "blur" && (event.pointerId ?? 0) !== boardPress.pointerId) return;
+    clearBoardPress();
+  }
+  function attachBoardGlobals(view) {
+    detachBoardGlobals();
+    let opts;
+    try {
+      boardAbort = typeof AbortController === "function" ? new AbortController() : null;
+      opts = boardAbort ? { signal: boardAbort.signal } : undefined;
+    } catch {
+      boardAbort = null;
+      opts = undefined;
+    }
+    const win = getWin(view);
+    if (!win || typeof win.addEventListener !== "function") return;
+    for (const [type, fn] of [
+      ["pointerup", onBoardWindowEnd],
+      ["pointercancel", onBoardWindowEnd],
+      ["blur", onBoardWindowEnd],
+    ]) {
+      try {
+        if (opts !== undefined) win.addEventListener(type, fn, opts);
+        else win.addEventListener(type, fn);
+        boardBag.push([win, type, fn, opts]);
+      } catch {
+        if (opts !== undefined) {
+          try {
+            win.addEventListener(type, fn);
+            boardBag.push([win, type, fn, undefined]);
+          } catch {}
+        }
+      }
+    }
+  }
   function touchBoard(canvas, event, dragging) {
     const board = boards.get(canvas), box = canvas.getBoundingClientRect();
     if (!(box?.width > 0) || !(box?.height > 0) || !board?.tap) return;
@@ -641,19 +705,44 @@ export function createTouch(id, { send, active = () => true }) {
     if (canvas.dataset.ready) return;
     canvas.dataset.ready = "1";
     canvas.addEventListener("pointerdown", event => {
-      if (event.button > 0) return;
-      start = [event.clientX, event.clientY];
-      if (!boards.get(canvas)?.drag) return;
+      if (event.button > 0 || boardPress) return;
+      const pointerId = event.pointerId ?? 0;
+      const drag = Boolean(boards.get(canvas)?.drag);
+      boardPress = { canvas, pointerId, x: event.clientX, y: event.clientY, drag };
+      brush = "";
+      attachBoardGlobals(event.view);
+      if (!drag) return;
       try { canvas.setPointerCapture?.(event.pointerId); } catch {}
-      touchBoard(canvas, event, false);
+      try {
+        touchBoard(canvas, event, false);
+      } catch (err) {
+        clearBoardPress();
+        throw err;
+      }
     });
-    canvas.addEventListener("pointermove", event => { if (start && boards.get(canvas)?.drag && event.buttons & 1) touchBoard(canvas, event, true); });
+    canvas.addEventListener("pointermove", event => {
+      if (!boardPress || boardPress.canvas !== canvas) return;
+      if ((event.pointerId ?? 0) !== boardPress.pointerId) return;
+      if (!(event.buttons & 1)) {
+        if (boardPress.drag) clearBoardPress();
+        return;
+      }
+      if (boards.get(canvas)?.drag) touchBoard(canvas, event, true);
+    });
     canvas.addEventListener("pointerup", event => {
-      const [x, y] = start ?? [];
-      start = null;
+      if (!boardPress || boardPress.canvas !== canvas) return;
+      if ((event.pointerId ?? 0) !== boardPress.pointerId) return;
+      const { x, y } = boardPress;
+      clearBoardPress();
       if (!boards.get(canvas)?.drag && Math.hypot(event.clientX - x, event.clientY - y) < 14) touchBoard(canvas, event, false);
     });
-    canvas.addEventListener("pointercancel", () => { start = null; });
+    const onBoardCancel = event => {
+      if (!boardPress || boardPress.canvas !== canvas) return;
+      if (event && (event.pointerId ?? 0) !== boardPress.pointerId) return;
+      clearBoardPress();
+    };
+    canvas.addEventListener("pointercancel", onBoardCancel);
+    canvas.addEventListener("lostpointercapture", onBoardCancel);
   }
 
   function draw({ records, text }) {
@@ -734,6 +823,7 @@ export function createTouch(id, { send, active = () => true }) {
     stop() {
       stopEpoch++;
       swallowedNodes = new WeakSet();
+      clearBoardPress();
       release();
       stopLoop();
       clearTimeout(checking);

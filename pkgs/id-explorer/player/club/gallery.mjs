@@ -107,7 +107,8 @@ function button(cls,text,click) {
 // Opening boards are data baked into the release. Rendering these small
 // thumbnails needs no second instance of a game or extra requests for WASM.
 export function thumbnail(id,game,opening,width=240) {
-  const safeWidth=Number.isFinite(width) && width>0 ? Math.round(width) : 240;
+  const safeWidth=Number.isFinite(width) && width>0 ? Math.max(1,Math.round(width)) : 240;
+  const safeHeight=Math.max(1,Math.round(safeWidth*.6));
   const scale=Math.max(1,Math.min(3,Math.ceil(safeWidth/480)));
   const holder=elem("div","shelf-cover");
   holder.setAttribute("aria-hidden","true");
@@ -116,7 +117,7 @@ export function thumbnail(id,game,opening,width=240) {
   pre.dataset.scale=String(scale);
   if (id==="garden") {
     const art=elem("canvas");
-    art.width=safeWidth; art.height=Math.round(safeWidth*.6);
+    art.width=safeWidth; art.height=safeHeight;
     gardenPreview(art);
     pre.append(art);
   } else if (classics.has(id) && opening) {
@@ -135,7 +136,7 @@ export function thumbnail(id,game,opening,width=240) {
   const source=pre.querySelector("canvas");
   const image=elem("canvas");
   image.width=safeWidth;
-  image.height=Math.round(safeWidth*.6);
+  image.height=safeHeight;
   const ctx=image.getContext("2d");
   if (ctx) {
     if (source && source.width>0 && source.height>0) {

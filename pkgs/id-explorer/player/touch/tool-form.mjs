@@ -302,6 +302,9 @@ export function createToolForm(id, send, options = {}) {
 
   form.addEventListener("submit", event => {
     event.preventDefault();
+    fieldNodes.forEach((node, i) => {
+      if (node) filled[current][i] = node.value;
+    });
     const job = jobs[current];
     const invalid = validateJob(job, filled[current]);
     if (invalid) {

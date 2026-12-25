@@ -253,5 +253,31 @@ test("oracle: playhouse draw() falls back to dusk for non-string/null-proto/TOCT
   const hostileRec = recorder();
   assert.doesNotThrow(() => draw(hostileRec.c, "cave-copter", [Object.create(null), ...caveLines.slice(1), Symbol("s")], { tiles: "dusk" }));
   hostileRec.balanced();
+
+  // Case-insensitive EPIDEMIC-GRID must match lowercase epidemic-grid pixel sprite count on '.' cells
+  const epidemicLines = [
+    "EPIDEMIC GRID  Day 3",
+    " . . * . o .",
+    " . * . o . .",
+    ">o . . . * .",
+    " . . o . . .",
+  ];
+  const lowerRec = recorder();
+  const upperRec = recorder();
+  draw(lowerRec.c, "epidemic-grid", epidemicLines, { tiles: "dusk" });
+  draw(upperRec.c, "EPIDEMIC-GRID", epidemicLines, { tiles: "dusk" });
+  lowerRec.balanced();
+  upperRec.balanced();
+  const lowerZeroRadius = lowerRec.calls.filter(op => op[0] === "roundRect" && op[5] === 0).length;
+  const upperZeroRadius = upperRec.calls.filter(op => op[0] === "roundRect" && op[5] === 0).length;
+  assert.ok(lowerZeroRadius > 0, "epidemic-grid must render pixel sprites");
+  assert.equal(upperZeroRadius, lowerZeroRadius, "EPIDEMIC-GRID must render identical sprite count to epidemic-grid");
+
+  // Null-prototype / Symbol id must never throw in defaultBoard
+  const nullProtoIdRec = recorder();
+  assert.doesNotThrow(() => draw(nullProtoIdRec.c, Object.create(null), caveLines, { tiles: "dusk" }));
+  assert.doesNotThrow(() => draw(nullProtoIdRec.c, Symbol("id"), caveLines, { tiles: "dusk" }));
+  nullProtoIdRec.balanced();
 });
+
 

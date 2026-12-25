@@ -335,3 +335,87 @@ test("oracle: drawCoverFallback guards degenerate dimensions and clamps tiny dim
   }
 });
 
+test("oracle: extractTextGrid, computeExteriorVoid, tilePalette, drawCoverFallback survive Object.create(null) and createGridCanvas rejects negative rect clicks", async () => {
+  const { computeExteriorVoid, tilePalette, createGridCanvas } = await import("../player/club/grid-canvas.mjs");
+  const nullProto = Object.create(null);
+
+  const g = extractTextGrid("", {
+    grid: [
+      [nullProto, "#", "#"],
+      ["#", "@", "#"],
+      ["#", "#", Symbol("cell")],
+    ],
+  });
+  assert.ok(g && g.rows.length === 3);
+  assert.equal(g.rows[0][0], "");
+  assert.equal(g.rows[2][2], "");
+
+  assert.doesNotThrow(() => computeExteriorVoid([[nullProto, "#"], ["#", Symbol("x")]]));
+  assert.doesNotThrow(() => tilePalette(nullProto, "sokoban"));
+  assert.doesNotThrow(() => tilePalette(Symbol("tok"), "sokoban"));
+
+  const fills = [];
+  const ctx = {
+    set fillStyle(v) { fills.push(v); },
+    set strokeStyle(_) {},
+    set lineWidth(_) {},
+    set font(_) {},
+    set textAlign(_) {},
+    set textBaseline(_) {},
+    fillRect() {},
+    beginPath() {},
+    roundRect() {},
+    fill() {},
+    stroke() {},
+    fillText() {},
+  };
+  assert.doesNotThrow(() => drawCoverFallback(ctx, 240, 144, nullProto, { name: nullProto, family: nullProto }, ""));
+  assert.ok(fills.length > 0);
+
+  // Negative/NaN bounding rect click must emit zero commands
+  let clickFn = null;
+  let rect = { left: 0, top: 0, width: -480, height: -288 };
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    style: {},
+    dataset: {},
+    isConnected: false,
+    setAttribute() {},
+    addEventListener(type, fn) { if (type === "click") clickFn = fn; },
+    getBoundingClientRect: () => rect,
+    getContext: () => ({
+      save() {}, restore() {}, setTransform() {}, fillRect() {}, strokeRect() {},
+      beginPath() {}, roundRect() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      closePath() {}, fill() {}, stroke() {}, fillText() {}, arc() {},
+    }),
+  };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    value: { createElement: () => fakeCanvas },
+    configurable: true,
+  });
+  try {
+    const sent = [];
+    const draw = createGridCanvas("sokoban", cmd => sent.push(cmd));
+    const pre = {
+      isConnected: false,
+      clientWidth: 360,
+      dataset: { scale: "1" },
+      classList: { add() {}, remove() {} },
+      querySelector: () => null,
+      replaceChildren() {},
+    };
+    draw(pre, "######\n#. $@#\n######", null, true);
+    assert.ok(clickFn, "click listener installed");
+    clickFn({ clientX: -240, clientY: -144 });
+    rect = { left: 0, top: 0, width: NaN, height: 288 };
+    clickFn({ clientX: 120, clientY: 120 });
+    assert.deepEqual(sent, [], "negative and NaN rects must never dispatch click commands");
+  } finally {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+  }
+});
+
+

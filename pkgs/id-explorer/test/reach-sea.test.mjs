@@ -175,5 +175,11 @@ test("oracle: chartTarget maps sector clicks accurately, clamps edges, and retur
   assert.equal(chartTarget(rect,NaN,50,135,70),null);
   assert.equal(chartTarget(rect,50,Infinity,135,70),null);
   assert.equal(chartTarget(rect,50,50,NaN,70),null);
+
+  const {canvas}=fake(400,300);
+  assert.equal(worldAt(canvas,{x:NaN,y:10},200,200),null);
+  assert.equal(worldAt(canvas,{x:10,y:Infinity},200,200),null);
+  assert.equal(worldAt(canvas,{x:-Infinity,y:10},200,200),null);
 });
+
 
