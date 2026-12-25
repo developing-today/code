@@ -70,7 +70,11 @@ fn shell_contract_accepts_client_catalog_provider_frames_and_rejects_wrong_phase
             Ok("provider_offer")
         );
         for forbidden_phase in [Phase::Opening, Phase::Query, Phase::Install, Phase::Closed] {
-            assert!(contract.check_client_frame(&offer_frame, forbidden_phase).is_err());
+            assert!(
+                contract
+                    .check_client_frame(&offer_frame, forbidden_phase)
+                    .is_err()
+            );
         }
 
         for entry in CLIENT_CATALOG_ENTRIES {
@@ -109,7 +113,11 @@ fn shell_contract_accepts_client_catalog_provider_frames_and_rejects_wrong_phase
             Ok("provider_reply")
         );
         for forbidden_phase in [Phase::Opening, Phase::Query, Phase::Install, Phase::Closed] {
-            assert!(contract.check_client_frame(&err_reply, forbidden_phase).is_err());
+            assert!(
+                contract
+                    .check_client_frame(&err_reply, forbidden_phase)
+                    .is_err()
+            );
         }
     }
 }
@@ -164,15 +172,60 @@ fn shell_contract_rejects_malformed_provider_request_fields() {
 #[test]
 fn result_event_encodes_provider_broker_and_restart_error_envelopes() {
     let cases = [
-        ("r-restart", CapError::actor_denied_with("restarted"), "actor_denied", Some("restarted")),
-        ("r-unattr", CapError::actor_denied_with("unattributed"), "actor_denied", Some("unattributed")),
-        ("r-timeout", CapError::failed_with("provider_timeout"), "failed", Some("provider_timeout")),
-        ("r-disc", CapError::failed_with("provider_disconnected"), "failed", Some("provider_disconnected")),
-        ("r-unavail", CapError::failed_with("provider_unavailable"), "failed", Some("provider_unavailable")),
-        ("r-busy", CapError::failed_with("provider_busy"), "failed", Some("provider_busy")),
-        ("r-malformed", CapError::failed_with("malformed_reply"), "failed", Some("malformed_reply")),
-        ("r-args", CapError::bad_args_with("args_too_large"), "bad_args", Some("args_too_large")),
-        ("r-big", CapError::result_too_large(), "result_too_large", None),
+        (
+            "r-restart",
+            CapError::actor_denied_with("restarted"),
+            "actor_denied",
+            Some("restarted"),
+        ),
+        (
+            "r-unattr",
+            CapError::actor_denied_with("unattributed"),
+            "actor_denied",
+            Some("unattributed"),
+        ),
+        (
+            "r-timeout",
+            CapError::failed_with("provider_timeout"),
+            "failed",
+            Some("provider_timeout"),
+        ),
+        (
+            "r-disc",
+            CapError::failed_with("provider_disconnected"),
+            "failed",
+            Some("provider_disconnected"),
+        ),
+        (
+            "r-unavail",
+            CapError::failed_with("provider_unavailable"),
+            "failed",
+            Some("provider_unavailable"),
+        ),
+        (
+            "r-busy",
+            CapError::failed_with("provider_busy"),
+            "failed",
+            Some("provider_busy"),
+        ),
+        (
+            "r-malformed",
+            CapError::failed_with("malformed_reply"),
+            "failed",
+            Some("malformed_reply"),
+        ),
+        (
+            "r-args",
+            CapError::bad_args_with("args_too_large"),
+            "bad_args",
+            Some("args_too_large"),
+        ),
+        (
+            "r-big",
+            CapError::result_too_large(),
+            "result_too_large",
+            None,
+        ),
     ];
 
     for (req_id, err, expected_code, expected_reason) in cases {

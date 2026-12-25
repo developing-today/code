@@ -5,9 +5,7 @@
 //! consistency, `CacheHit` zero-cost neutrality, overrun debt preservation
 //! across limit updates, and admin metering without debit or delay.
 
-use id_worlds::compile_credits::{
-    Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS,
-};
+use id_worlds::compile_credits::{Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS};
 use proptest::prelude::*;
 
 proptest! {

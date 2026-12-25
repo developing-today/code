@@ -20,7 +20,10 @@ fn http_method_parse_body_and_idempotency_rules() {
     assert_eq!(HttpMethod::parse("get").expect("get"), HttpMethod::Get);
     assert_eq!(HttpMethod::parse("PoSt").expect("post"), HttpMethod::Post);
     assert_eq!(HttpMethod::parse("PUT").expect("put"), HttpMethod::Put);
-    assert_eq!(HttpMethod::parse("patch").expect("patch"), HttpMethod::Patch);
+    assert_eq!(
+        HttpMethod::parse("patch").expect("patch"),
+        HttpMethod::Patch
+    );
     assert_eq!(
         HttpMethod::parse("delete").expect("delete"),
         HttpMethod::Delete

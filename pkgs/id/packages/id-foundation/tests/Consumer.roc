@@ -17,6 +17,7 @@ import foundation.RangeWindow
 import foundation.RateScale
 import foundation.WindowStep
 import foundation.RingIndex
+import foundation.Align
 
 Consumer := {}.{}
 
@@ -171,3 +172,5 @@ expect RateScale.per_second_to_per_minute(25) == 1_500
 expect WindowStep.init(0, 0, 10) == Err(InvalidConfig)
 
 expect RingIndex.init(0) == Err(InvalidCapacity)
+
+expect Align.align_up(17, 8) == Ok(24)
