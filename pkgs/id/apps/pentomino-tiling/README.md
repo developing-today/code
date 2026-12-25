@@ -15,7 +15,7 @@ The app is pure: it reads no clock and no random source. Each puzzle's rectangle
 
 ## What is shown
 
-Views and records carry the board, the tray, the number of cells covered, the tally and the journal, never the tiling that hints follow. A snapshot is the seed and the accepted moves; a restore replays them, and a move list that does not replay is refused. The viewer may be `p1`, who places pieces, or `spectator`, who only watches.
+A live arcade score (10 a covered cell, 50 a placed piece, 150 off a hint, 500 for the tiling) and a button row show in the view; tiling reports the score and a grade by hints taken (S/A/B/C). Views and records carry the board, the tray, the number of cells covered, the tally and the journal, never the tiling that hints follow. A snapshot is the seed and the accepted moves; a restore replays them, and a move list that does not replay is refused. The viewer may be `p1`, who places pieces, or `spectator`, who only watches.
 
 ## Commands
 
