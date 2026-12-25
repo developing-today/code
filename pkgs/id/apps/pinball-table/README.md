@@ -81,3 +81,5 @@ Declared in `app.toml` (`id = "pinball-table"`, `version = "0.1.0"`, `primary_ge
 ramp, a lane bonus, a bumper, the flippers, multiball, two whole bot games,
 snapshots and input. `test-web.mjs` runs the web build against an
 independent fixed-point model, renderer and bot.
+
+Nudge with N (or the [Nudge] button): it shoves the ball sideways, but the third nudge on one ball tilts the table and kills the flippers until it drains. Extra ball at 5000. Buttons under the table: [Launch] [Left] [Both] [Right] [Nudge].
