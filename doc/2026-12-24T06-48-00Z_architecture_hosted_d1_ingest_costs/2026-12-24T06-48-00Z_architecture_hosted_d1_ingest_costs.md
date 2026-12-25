@@ -126,3 +126,9 @@ Measured locally on node:sqlite, the same engine. One accepted event costs about
 
 - The opening range flight of a session that is already in sync is answered from one kept row, the count and XOR fingerprint of the whole bucket table, kept by triggers on the bucket table (#31302). Locally, at 20,000 authors, an in-sync open went from 113 ms to 0.06 ms. A peer that is behind still reads buckets, only for the spans it compares (#30223).
 - Each WebSocket batch ack now names only the conflicts of the batch's own authors (#30972), so the last cliff listed in the previous update is gone.
+
+## 2026-12-25T04-10-00Z Update: the kept total on D1, and what it costs
+
+- The D1 store keeps the same whole-index row (#31321), so an in-sync open reads one row instead of every bucket row, and every other flight reads only the buckets of the spans it compares, as the Durable Object store does.
+- The kept total costs one more row written for each bucket change, on both stores. A row written is billed at about a thousand rows read, so in billed rows alone the total pays off when each in-sync open saves more than a thousand bucket reads for every event written since the last one. At 20,000 authors one open saves about 20,000 rows read, which covers 20 events between opens; a small tenant gains latency and CPU time, not billed rows. On the Durable Object store an open at 20,000 authors also saves about 110 ms of CPU.
+- A pull page now reads the kept author tops 512 at a time and stops once it is full (#31312): a first page at 20,000 authors went from 46 ms to 24 ms locally.

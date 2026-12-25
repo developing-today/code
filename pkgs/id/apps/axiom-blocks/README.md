@@ -168,3 +168,11 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.r
 nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```
+
+## Arcade pass (2026-12-24, lane TE)
+
+`hint`/`h` shows the room hint for -10 points (recorded in history, so
+snapshot replay and score agree); the board declares a button row
+`[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]` for the
+default-controls deck, auto text box and Quake terminal, states the goal
+with par danger warnings, and grades a full clear S/A/B/C/D.

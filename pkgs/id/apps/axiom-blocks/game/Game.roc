@@ -961,6 +961,7 @@ update = |m, _actor, raw| {
         ["undo"] => apply_undo(m)
         ["retry"] => apply_retry(m)
         ["next"] => apply_next(m)
+        ["hint"] | ["h"] => apply_hint(m)
         ["rules"] => { ..m, inspect: "rules" }
         ["trace"] => { ..m, inspect: "trace" }
         ["graph"] => { ..m, inspect: "graph" }
@@ -985,8 +986,41 @@ update = |m, _actor, raw| {
 
 ## ---- graph & scoring --------------------------------------------------------
 
+hint_count : Model -> U64
+hint_count = |m|
+    if m.history == "" {
+        0
+    } else {
+        List.count_if(Str.split_on(m.history, ";"), |tok| tok == "hint")
+    }
+
 score : Model -> U64
-score = |m| List.len(m.cleared_rooms) * 100 + List.len(m.par_rooms) * 50
+score = |m| {
+    base = List.len(m.cleared_rooms) * 100 + List.len(m.par_rooms) * 50
+    penalty = hint_count(m) * 10
+    if penalty >= base { 0 } else { base - penalty }
+}
+
+grade : Model -> Str
+grade = |m| {
+    pts = score(m)
+    if pts >= 1200 { "S" }
+    else if pts >= 1000 { "A" }
+    else if pts >= 800 { "B" }
+    else if pts >= 600 { "C" }
+    else { "D" }
+}
+
+apply_hint : Model -> Model
+apply_hint = |m| {
+    def = room_def(m.room)
+    {
+        ..m,
+        inspect: "",
+        notice: "Hint (-10 pts): ${def.hint}",
+        history: append_history(m.history, "hint"),
+    }
+}
 
 graph_triples : Model -> List(Str)
 graph_triples = |m| {
@@ -1085,8 +1119,21 @@ board_view = |m, stacked| {
     active = unique_rule_texts(m.rules)
     rules_line = if List.is_empty(active) { "(none)" } else { Str.join_with(active, " | ") }
     hud = "RULES: ${rules_line}\nYOU: ${you_glyphs_text(m.rules)}   Rule breaks: ${m.rule_breaks.to_str()}   Attempts: ${List.len(m.timeline.attempts).to_str()}"
-    controls = "[^][<][v][>] move | shift <x> <y> <dir> | [Undo] [Retry] [Next] room <1-8> | [Rules] [Help] [Legend]"
-    "${header}\n${stats}\n\n${boards}\n\n${hud}\n${m.notice}\n${controls}"
+    controls = "[^][<][v][>] move | shift <x> <y> <dir> | [Hint] [Undo] [Retry] [Next] room <1-8> | [Rules] [Help] [Legend]"
+    goal =
+        if m.phase == "all_cleared" {
+            "Grade: ${grade(m)} — all ${total_rooms.to_str()} rooms cleared! Reset to run it back for a better grade."
+        } else if m.phase == "cleared" {
+            "Room cleared! Press [Next] for the next room."
+        } else if m.moves > def.par {
+            "Goal: get a YOU object onto a WIN object. DANGER: over par ${def.par.to_str()} — undo or retry to protect the par bonus."
+        } else if m.moves == def.par {
+            "Goal: get a YOU object onto a WIN object. At par — clear now for the par bonus."
+        } else {
+            "Goal: get a YOU object onto a WIN object in par ${def.par.to_str()} moves."
+        }
+    buttons = "[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]"
+    "${header}\n${stats}\n${goal}\n\n${boards}\n\n${hud}\n${m.notice}\n${buttons}\n${controls}"
 }
 
 rules_view : Model -> Str
@@ -1149,6 +1196,7 @@ help_view =
         "  retry                       Restart current room (logs failed attempt)",
         "  room <1-8>                  Jump to room 1..8",
         "  next                        Advance to the next room",
+        "  hint / h                    Show the room hint (-10 points each)",
         "  reset                       Reset run back to Room 1",
         "  rules                       List scanned rule occurrences with origin/axis",
         "  trace                       Show multi-attempt replay overlay summary",
@@ -1253,6 +1301,7 @@ replay_token = |m, tok| match tok {
     "u" => Ok(apply_undo(m))
     "rt" => Ok(apply_retry(m))
     "nx" => Ok(apply_next(m))
+    "hint" => Ok(apply_hint(m))
     _ => {
         parts = Str.split_on(tok, ":")
         match parts {
@@ -1707,6 +1756,18 @@ expect {
     rx = update(s, 1, "room abc")
     r0.room == 1 and r9.room == 1 and rx.room == 1 and
         Str.contains(r0.notice, "1 to 8")
+}
+
+# 35. Hint costs 10 points, survives snapshot replay, buttons/goal declared.
+expect {
+    hinted = update(init(0), 1, "hint")
+    cleared = run_cmds(hinted, room1_sol)
+    restored = restore(snapshot(cleared))
+    Str.contains(hinted.notice, "Hint (-10 pts)") and
+        cleared.phase == "cleared" and score(cleared) == 140 and
+        same_model(restored, cleared) and
+        Str.contains(view(init(0)), "[Hint]") and
+        Str.contains(view(init(0)), "Goal: get a YOU object onto a WIN object")
 }
 
 # Lane RE: arrow-glyph buttons + par pace.
