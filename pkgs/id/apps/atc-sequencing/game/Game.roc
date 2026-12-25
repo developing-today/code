@@ -17,6 +17,7 @@ Model : {
     points : U64,
     tape : Str,
     outcome : Str,
+    paused : Bool,
 }
 
 Game := {}. {
@@ -95,6 +96,7 @@ init = |seed| {
         points: 0,
         tape: "",
         outcome: "in_progress",
+        paused: Bool.False,
     }
 }
 
@@ -145,7 +147,7 @@ land = |m, i|
 
 tick : Model -> Model
 tick = |m|
-    if m.outcome != "in_progress" { m }
+    if m.outcome != "in_progress" or m.paused { m }
     else {
         ticks = m.ticks + 1
         expired = List.any(m.planes, |plane| !plane.landed and ticks >= plane.fuel)
@@ -173,6 +175,8 @@ update = |m, player, event|
     if event == "reset" and player > 0 { init(m.seed) }
     else if event == "tick" or clock(event) { tick(m) }
     else if player == 0 or m.outcome != "in_progress" { m }
+    else if event == "pause" or event == "p" or event == "P" { { ..m, paused: !m.paused } }
+    else if m.paused { m }
     else if event == "a" { land(m, 0) }
     else if event == "b" { land(m, 1) }
     else if event == "c" { land(m, 2) }
@@ -189,13 +193,17 @@ view = |m| {
         urgent = if plane.landed or m.ticks < plane.arrival or m.ticks >= plane.fuel { "" } else if plane.fuel - m.ticks <= 2 { " !! " } else { "" }
         "${key(i)}  ARRIVES ${plane.arrival.to_str()}  ${status}${urgent}"
     })
+    last_key = key(if List.len(m.planes) > 0 { List.len(m.planes) - 1 } else { 0 })
     tower = if m.ticks < m.runway_free { "Runway clear in ${ (m.runway_free - m.ticks).to_str() } ticks" } else { "Runway available" }
+    controls = "Controls: a-${last_key} land  p/pause  reset  tick advances clock"
+    paused_tag = if m.paused { "  PAUSED" } else { "" }
     result =
         if m.outcome == "won" { "All shifts cleared! You won. Reset to play again." }
         else if m.outcome == "lost" { "Fuel exhausted on shift ${m.wave.to_str()}/3. Reset to retry." }
-        else if m.landed == 0 and m.wave > 1 and m.ticks == 0 { "Shift cleared! A-G land   wait for time ticks" }
-        else { "A-G land   wait for time ticks" }
-    "TOWER CONTROL  Shift ${m.wave.to_str()}/3\nTick ${m.ticks.to_str()}   Score ${m.points.to_str()}   Landed ${m.landed.to_str()}/${(List.len(m.planes)).to_str()}\n${Str.join_with(rows, "\n")}\n${tower}\n${result}"
+        else if m.paused { "PAUSED — p/pause resume  reset restart" }
+        else if m.landed == 0 and m.wave > 1 and m.ticks == 0 { "Shift cleared! ${controls}" }
+        else { controls }
+    "TOWER CONTROL  Shift ${m.wave.to_str()}/3${paused_tag}\nTick ${m.ticks.to_str()}   Score ${m.points.to_str()}   Landed ${m.landed.to_str()}/${(List.len(m.planes)).to_str()}\n${Str.join_with(rows, "\n")}\n${tower}\n${result}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -205,18 +213,22 @@ wants : Model -> Str
 wants = |m| {
     # The clock speeds up each shift: 1000, then 800, then 600 ms.
     speed = if m.wave == 3 { "600" } else if m.wave == 2 { "800" } else { "1000" }
-    if m.outcome == "in_progress" { "{\"v\":1,\"subscribe\":[\"time.tick:${speed}\"],\"requests\":[]}" }
+    if m.outcome == "in_progress" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${speed}\"],\"requests\":[]}" }
     else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
 }
 
 records : Model -> Str
 records = |m| {
+    paused_json = if m.paused { "true" } else { "false" }
     summary = "Tower Control shift ${m.wave.to_str()}/3 ${m.outcome} / ${m.landed.to_str()} arrivals / ${m.points.to_str()} points"
-    "{\"ticks\":${m.ticks.to_str()},\"wave\":${m.wave.to_str()},\"landed\":${m.landed.to_str()},\"score\":${m.points.to_str()},\"app_result\":{\"app_id\":\"atc-sequencing\",\"result_kind\":\"completion\",\"players\":[\"tower\"],\"outcome\":\"${m.outcome}\",\"score\":${m.points.to_str()},\"summary\":\"${summary}\"}}"
+    "{\"ticks\":${m.ticks.to_str()},\"wave\":${m.wave.to_str()},\"landed\":${m.landed.to_str()},\"score\":${m.points.to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"atc-sequencing\",\"result_kind\":\"completion\",\"players\":[\"tower\"],\"outcome\":\"${m.outcome}\",\"score\":${m.points.to_str()},\"summary\":\"${summary}\"}}"
 }
 
 snapshot : Model -> Str
-snapshot = |m| "A1${RocText.zero_pad(m.seed, 2)}${m.tape}"
+snapshot = |m| {
+    suffix = if m.paused { "P" } else { "" }
+    "A1${RocText.zero_pad(m.seed, 2)}${m.tape}${suffix}"
+}
 
 as_text : List(U8) -> Str
 as_text = |bytes| match Str.from_utf8(bytes) {
@@ -240,13 +252,17 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     size = List.len(bytes)
-    if size < 4 or size > 80 or as_text(List.sublist(bytes, { start: 0, len: 2 })) != "A1" {
+    is_paused = size >= 5 and (List.get(bytes, size - 1) ?? 0) == 80
+    body = if is_paused { List.drop_last(bytes, 1) } else { bytes }
+    body_size = List.len(body)
+    if body_size < 4 or body_size > 80 or as_text(List.sublist(body, { start: 0, len: 2 })) != "A1" {
         init(0)
     } else {
-        seed = number(bytes, 2)
+        seed = number(body, 2)
         if seed >= 100 { init(0) }
         else {
-            resumed = play(init(seed), as_text(List.drop_first(bytes, 4)))
+            replayed = play(init(seed), as_text(List.drop_first(body, 4)))
+            resumed = if is_paused and replayed.outcome == "in_progress" { { ..replayed, paused: Bool.True } } else { replayed }
             if snapshot(resumed) == text { resumed } else { init(0) }
         }
     }
@@ -364,3 +380,72 @@ expect {
     and snapshot(repeated) == snapshot(repeated_again)
     and layout(init(0), 320, 400) == view(init(0))
 }
+
+# Oracle: controls legend accurately names per-shift accepted commands and pause/reset.
+expect {
+    v1 = view(init(0))
+    v2 = view(solution)
+    v3 = view(shift2_cleared)
+    Str.contains(v1, "Controls: a-c land  p/pause  reset  tick advances clock")
+    and Str.contains(v2, "Controls: a-e land  p/pause  reset  tick advances clock")
+    and Str.contains(v3, "Controls: a-g land  p/pause  reset  tick advances clock")
+    and !Str.contains(v1, "\u(001b)")
+}
+
+# Oracle: pause/resume state machine — freezes ticks, host time.tick, and landings;
+# drops wants subscription while paused; resumes cleanly; ignores player 0 and post-game.
+expect {
+    opening = init(0)
+    paused = update(opening, 1, "pause")
+    resumed = update(paused, 1, "p")
+    re_paused = update(resumed, 1, "P")
+    paused.paused
+    and !resumed.paused
+    and re_paused.paused
+    and resumed == opening
+    and update(opening, 0, "p") == opening
+    and update(paused, 1, "tick") == paused
+    and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+    and update(paused, 1, "b") == paused
+    and Str.contains(wants(paused), "time.tick") == Bool.False
+    and Str.contains(wants(resumed), "time.tick:1000")
+    and Str.contains(view(paused), "PAUSED")
+    and Str.contains(view(paused), "p/pause resume")
+    and Str.contains(records(paused), "\"paused\":true")
+    and update(paused, 1, "reset") == opening
+    and update(resumed, 1, "tick").ticks == 1
+    and update(campaign, 1, "pause") == campaign
+}
+
+# Oracle: paused snapshots round-trip cleanly and malformed double-P fails closed.
+expect {
+    paused_mid = update(checkpoint, 1, "p")
+    paused_zero = update(init(0), 1, "pause")
+    snapshot(paused_mid) == "A100b..aP"
+    and restore(snapshot(paused_mid)) == paused_mid
+    and restore("A100P") == paused_zero
+    and restore("A100b..aPP") == init(0)
+    and restore("A100P").paused
+    and !restore(snapshot(campaign)).paused
+}
+
+# Oracle: unrecognized inputs are safe no-ops without mutating state.
+expect {
+    m0 = init(7)
+    update(m0, 1, "?") == m0
+    and update(m0, 1, "invalid") == m0
+    and update(m0, 1, "h") == m0
+    and update(m0, 1, "") == m0
+}
+
+# Oracle (multi-seed invariant): pause + K ticks + resume + restore matches direct play.
+expect List.all([0, 1, 2, 17, 57, 99], |seed| {
+    mid = play_events(init(seed), ["b", "tick"])
+    paused = update(mid, 1, "p")
+    frozen = play_events(paused, ["tick", "{\"cap\":\"time.tick\"}", "a", "c"])
+    restored = restore(snapshot(frozen))
+    resumed = update(restored, 1, "pause")
+    frozen == paused
+    and restored == paused
+    and update(resumed, 1, "tick") == update(mid, 1, "tick")
+})

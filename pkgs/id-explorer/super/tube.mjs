@@ -1034,6 +1034,7 @@ export function warehouse(api) {
     }
     function button(title,fn) {
       const b=document.createElement('button')
+      b.type='button'
       b.textContent=title
       b.onclick=fn
       list.append(b)

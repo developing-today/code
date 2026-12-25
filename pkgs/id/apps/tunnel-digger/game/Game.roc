@@ -334,7 +334,8 @@ update = |m, _seat, raw| {
             "d" | "right" | "\u(1b)[c" => act(m, 3)
             "p" | "pump" => act(m, 4)
             "." | "wait" => act(m, 5)
-            "restart" | "reset" => init(m.seed)
+            "restart" | "reset" | "r" => init(m.seed)
+            "next" => if m.phase == "play" { m } else { init((m.seed + 1) % 1000000) }
             _ => match Str.split_on(text, " ") {
                 ["new", seed_text] => match U64.from_str(seed_text) {
                     Ok(seed) => if seed < 1000000 { init(seed) } else { m }
@@ -360,8 +361,14 @@ rows_text = |m| {
 }
 
 view : Model -> Str
-view = |m| Str.join_with(List.concat(
-    ["TUNNEL DIGGER · level ${m.level.to_str()} · score ${m.score.to_str()} · lives ${m.lives.to_str()}"], rows_text(m)), "\n")
+view = |m| {
+    banner = if m.phase == "won" { "YOU WIN! All 3 levels cleared. [Next] new field  [Reset] replay" }
+        else if m.phase == "over" { "GAME OVER. [Next] new field  [Reset] retry" }
+        else { "Pop every burrower: pump x4, or drop an apple on them." }
+    Str.join_with(List.concat(
+        ["TUNNEL DIGGER · level ${m.level.to_str()}/3 · score ${m.score.to_str()} · lives ${m.lives.to_str()} · burrowers ${List.len(m.enemies).to_str()}"],
+        List.concat(rows_text(m), [banner, "[<][^][v][>] dig  [Pump] P/space  [Wait] .  [Reset] R"])), "\n")
+}
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
@@ -562,3 +569,6 @@ expect {
     gone.phase == "over" and update(gone, 0, "s") == gone and Str.contains(wants(gone), "[]") and Str.contains(wants(init(0)), "time.tick")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(run(5, "22"), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000"]) == init(0)
+# Quarter fixes: goal/buttons in view, R restarts, next only after the run ends.
+expect Str.contains(view(init(0)), "burrowers 2") and Str.contains(view(init(0)), "[Pump]") and play(run(5, "22"), ["r"]) == init(5)
+expect play(init(0), ["next"]) == init(0) and play({ ..init(0), phase: "won" }, ["next"]) == init(1) and Str.contains(view({ ..init(0), phase: "over" }), "GAME OVER")

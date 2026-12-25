@@ -773,6 +773,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       status.textContent=navigator.onLine===false?'Offline. Showing saved results.':'Could not load '+drawerTab+' ('+failure+').'
       drawer.append(status)
       const retry=document.createElement('button')
+      retry.type='button'
       retry.textContent='Retry'
       retry.onclick=refresh
       drawer.append(retry)

@@ -239,25 +239,30 @@ deal = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "show" => handle_show(model, arg(cmd.args, 0))
-        "place" => act(model, Str.join_with(List.prepend(cmd.args, "place"), " "))
-        "remove" => act(model, Str.join_with(List.prepend(cmd.args, "remove"), " "))
-        "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
-        "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
-        "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE pentomino-tiling" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        init(model.seed)
+    } else {
+        next = match cmd.command {
+            "" => model
+            "as" => handle_as(model, arg(cmd.args, 0))
+            "show" => handle_show(model, arg(cmd.args, 0))
+            "place" => act(model, Str.join_with(List.prepend(cmd.args, "place"), " "))
+            "remove" => act(model, Str.join_with(List.prepend(cmd.args, "remove"), " "))
+            "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
+            "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
+            "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
+            "new" => handle_new(model, arg(cmd.args, 0))
+            "help" => { ..model, last_msg: help_text }
+            "usage" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE pentomino-tiling" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
     }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|spectator | show <piece> | place <piece> <orientation> <row> <col> | remove <piece> | undo | hint | next | new <seed> | quit. Pieces are F I L N P T U V W X Y Z; rows and columns count from 0"
+help_text = "COMMANDS: as p1|spectator | show <piece> | place <piece> <orientation> <row> <col> | remove <piece> | undo | hint | next | new <seed> | reset | help | usage | quit. Pieces are F I L N P T U V W X Y Z; rows and columns count from 0"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -487,6 +492,7 @@ layout = |model, width, height| {
         Ui.action("undo", "undo", "Undo"),
         Ui.action("next", "next", "Next puzzle"),
         Ui.action("new", "new 1", "New match"),
+        Ui.action("reset", "reset", "Reset match"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -754,4 +760,9 @@ expect {
     has_text(run(m, ["help"]).last_msg, "COMMANDS") and run(m, ["quit"]).last_msg == "BYE pentomino-tiling"
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
+    and run(m, ["usage"]).last_msg == run(m, ["help"]).last_msg
+    and Str.contains(run(m, ["help"]).last_msg, "reset")
+    and update(run(m, ["as spectator", "hint"]), 1, "reset") == m
+    and Str.starts_with(run(m, ["bogus"]).last_msg, "ERROR:")
+    and Str.contains(view(m), "\"reset\"")
 }

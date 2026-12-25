@@ -137,6 +137,7 @@ function displayHit(note, terms, score) {
   actions.className = "row";
   function action(title, callback) {
     const button = document.createElement("button");
+    button.type = "button";
     button.textContent = title;
     button.onclick = () => {
       if (generation !== epoch || notes.get(note.source.source_id) !== note || !readable(note)) {

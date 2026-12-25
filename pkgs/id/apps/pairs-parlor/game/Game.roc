@@ -5,6 +5,7 @@ Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     cards : List(U64), turn : U64, rose : U64, teal : U64,
     player : Str, missed : Bool, phase : Str,
+    rose_pts : U64, teal_pts : U64, streak : U64,
 }
 
 Game := {}.{
@@ -88,6 +89,7 @@ init = |seed| {
     {
         seed: deal, pos: 0, choice: 12, journal: "", cards: cards,
         turn: 0, rose: 0, teal: 0, player: "rose", missed: Bool.False, phase: "in_progress",
+        rose_pts: 0, teal_pts: 0, streak: 0,
     }
 }
 
@@ -104,7 +106,10 @@ finish = |m|
     if m.rose + m.teal < 6 and m.turn < 36 {
         m
     } else {
-        phase = if m.rose > m.teal { "rose" } else if m.teal > m.rose { "teal" } else { "draw" }
+        phase =
+            if m.rose > m.teal or (m.rose == m.teal and m.rose_pts > m.teal_pts) { "rose" }
+            else if m.teal > m.rose or (m.rose == m.teal and m.teal_pts > m.rose_pts) { "teal" }
+            else { "draw" }
         { ..m, phase: phase }
     }
 
@@ -123,25 +128,30 @@ flip = |m| {
         cards = put(put(m.cards, m.choice, 0), m.pos, 0)
         rose = if m.player == "rose" { m.rose + 1 } else { m.rose }
         teal = if m.player == "teal" { m.teal + 1 } else { m.teal }
+        streak = m.streak + 1
+        gain = 100 + 25 * (streak - 1)
         finish({
             ..m, journal: journal, cards: cards, choice: 12, turn: m.turn + 1,
-            rose: rose, teal: teal,
+            rose: rose, teal: teal, streak: streak,
+            rose_pts: if m.player == "rose" { m.rose_pts + gain } else { m.rose_pts },
+            teal_pts: if m.player == "teal" { m.teal_pts + gain } else { m.teal_pts },
         })
     } else {
-        finish({ ..m, turn: m.turn + 1, missed: Bool.True, journal: journal })
+        finish({ ..m, turn: m.turn + 1, missed: Bool.True, journal: journal, streak: 0 })
     }
 }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     if key == "reset" { init(m.seed) }
+    else if key == "next" and m.phase != "in_progress" { init(m.seed + 1) }
     else if m.phase != "in_progress" { m }
-    else if key == "x" { flip(m) }
+    else if key == "x" or key == "flip" or key == "enter" or key == " " { flip(m) }
     else if m.missed { m }
-    else if key == "a" { { ..m, pos: 4 * (m.pos / 4) + ((m.pos + 3) % 4) } }
-    else if key == "d" { { ..m, pos: 4 * (m.pos / 4) + ((m.pos + 1) % 4) } }
-    else if key == "w" { { ..m, pos: (m.pos + 8) % 12 } }
-    else if key == "s" { { ..m, pos: (m.pos + 4) % 12 } }
+    else if key == "a" or key == "left" { { ..m, pos: 4 * (m.pos / 4) + ((m.pos + 3) % 4) } }
+    else if key == "d" or key == "right" { { ..m, pos: 4 * (m.pos / 4) + ((m.pos + 1) % 4) } }
+    else if key == "w" or key == "up" { { ..m, pos: (m.pos + 8) % 12 } }
+    else if key == "s" or key == "down" { { ..m, pos: (m.pos + 4) % 12 } }
     else { m }
 }
 
@@ -157,19 +167,24 @@ row = |m, y|
 
 view : Model -> Str
 view = |m| {
-    title = "PAIRS PARLOR   Rose ${m.rose.to_str()}  Teal ${m.teal.to_str()}"
+    title = "PAIRS PARLOR   Rose ${m.rose.to_str()} (${m.rose_pts.to_str()} pts)  Teal ${m.teal.to_str()} (${m.teal_pts.to_str()} pts)"
+    pairs_left = 6 - m.rose - m.teal
+    turns_left = 36 - m.turn
     table = "${row(m, 0)}\n${row(m, 1)}\n${row(m, 2)}"
     hint =
-        if m.phase != "in_progress" { "Result ${m.phase}  reset" }
-        else if m.missed { "Miss! x hand over" }
+        if m.phase == "draw" { "Draw! [Next] new deal  [Reset]" }
+        else if m.phase != "in_progress" { "${m.phase} wins the parlor! [Next] new deal  [Reset]" }
+        else if m.missed { "Miss! Press X to hand over" }
         else if m.choice == 12 { "${m.player} picks first" }
         else { "${m.player} picks second" }
-    "${title}\n${table}\n${hint}   ${m.turn.to_str()}/36\nMatch a pair to go again.\nwasd move  x flip or hand over"
+    warn = if m.phase == "in_progress" and turns_left <= 6 { "  Salon closing: ${turns_left.to_str()} turns left!" } else { "" }
+    streak = if m.streak >= 2 { "  Streak x${m.streak.to_str()} (+${(100 + 25 * m.streak).to_str()} next pair)" } else { "" }
+    "${title}\n${table}\n${hint}   Pairs left ${pairs_left.to_str()}  Turn ${m.turn.to_str()}/36${warn}${streak}\nMatch a pair to go again; streaks pay bonus points.\n[^][<][v][>] move  [Flip] flip/hand over  wasd/arrows + x/enter"
 }
 
 records : Model -> Str
 records = |m|
-    "{\"turn\":${m.turn.to_str()},\"rose\":${m.rose.to_str()},\"teal\":${m.teal.to_str()},\"app_result\":{\"app_id\":\"pairs-parlor\",\"result_kind\":\"match\",\"players\":[\"rose\",\"teal\"],\"outcome\":\"${m.phase}\",\"summary\":\"Rose ${m.rose.to_str()}, Teal ${m.teal.to_str()}\"}}"
+    "{\"turn\":${m.turn.to_str()},\"rose\":${m.rose.to_str()},\"teal\":${m.teal.to_str()},\"rose_pts\":${m.rose_pts.to_str()},\"teal_pts\":${m.teal_pts.to_str()},\"app_result\":{\"app_id\":\"pairs-parlor\",\"result_kind\":\"match\",\"players\":[\"rose\",\"teal\"],\"outcome\":\"${m.phase}\",\"summary\":\"Rose ${m.rose.to_str()}, Teal ${m.teal.to_str()}\"}}"
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
@@ -219,6 +234,11 @@ expect restore("${snapshot(won)}xAA") == init(0)
 
 won = play(init(0), "xdssxwwxsaxddwxssxwwdxsaxaxddsxwxdsx")
 expect won.turn == 6 and won.rose == 6 and won.teal == 0
+expect won.rose_pts == 975 and won.streak == 6
+expect update(won, 1, "next") == init(1) and update(init(0), 1, "next") == init(0)
+expect play(init(0), "right") == init(0) and update(init(0), 1, "right").pos == 1
+expect update(init(0), 1, "enter") == update(init(0), 1, "x")
+expect Str.contains(view(init(0)), "[Flip]") and Str.contains(view(won), "[Next]")
 expect play(init(0), "xx") == play(init(0), "x")
 expect {
     miss = play(init(0), "xdx")

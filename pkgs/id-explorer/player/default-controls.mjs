@@ -17,8 +17,13 @@
 // fits. Deck position (below the playfield by default, or above it) and
 // terminal position are remembered in localStorage.
 
+import { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, installHold, setHoldMode } from "./hold.mjs";
+
+export { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, setHoldMode };
+
 export const DECK_POSITION_KEY = "id-player-deck-position";
 export const TERMINAL_POSITION_KEY = "id-player-terminal-position";
+export const DEFAULT_TERMINAL_SIZE = Object.freeze({ width: 360, height: 240 });
 
 const NAV = [
   ["ArrowUp", "↑", "Up"],
@@ -65,11 +70,74 @@ export function defaultDeck({ adapted = false, kind = "text", utility = false, t
   if (adapted || utility || kind === "semantic") return null;
   const declared = declaredActions(text);
   const keys = [
-    ...NAV.map(([key, label, name]) => ({ key, label, name, group: "nav" })),
-    ...CORE.map(([key, label, name]) => ({ key, label, name, group: "core" })),
-    ...declared.map(([key, label]) => ({ key, label, name: label, group: "declared" })),
+    ...NAV.map(([key, label, name]) => ({ key, label, name, group: "nav", repeat: true })),
+    ...CORE.map(([key, label, name]) => ({ key, label, name, group: "core", repeat: false })),
+    ...declared.map(([key, label]) => ({ key, label, name: label, group: "declared", repeat: false })),
   ];
-  return { keys, declared: declared.map(([key]) => key), textBox: true, terminal: true };
+  return { keys, declared: declared.map(([key]) => key), textBox: true, terminal: true, holdModeKey: HOLD_MODE_KEY };
+}
+
+/**
+ * Install canonical hold-to-repeat behavior from hold.mjs onto directional
+ * buttons inside a default deck pad, honoring HOLD_MODE_KEY ("hold" / "tap").
+ */
+export function installDefaultHold(pad, send, active = () => true, options = {}) {
+  return installHold(pad, "__default_deck__", send, active, {
+    ...options,
+    defaultDeck: true,
+    directSend: options.directSend ?? true,
+    keys: options.keys ?? DEFAULT_NAV_KEYS,
+  });
+}
+
+
+/**
+ * Re-parse declared actions from a fresh paint. Games declare actions
+ * mid-game ("Press F to fire" only after picking up the blaster), so the
+ * deck diffs the new declaration set against the one it is showing.
+ * `taken` holds keys already on the deck outside the declared group.
+ */
+export function declaredDeckUpdate(current, text, taken = []) {
+  const skip = new Set([...taken].map(key => String(key).toLowerCase()));
+  const declared = declaredActions(text).filter(([key]) => !skip.has(key.toLowerCase()));
+  const keys = declared.map(([key]) => key);
+  const changed = keys.length !== current.length || keys.some((key, i) => key !== current[i]);
+  return { changed, declared, keys };
+}
+
+/**
+ * Full terminal transcript: every command typed and every distinct game
+ * view, in order, capped so a long session cannot grow without bound.
+ * Consecutive identical views collapse; trims are named in the text.
+ */
+export function createTranscript(limit = 1000) {
+  const entries = [];
+  let trimmed = 0;
+  const push = entry => {
+    entries.push(entry);
+    while (entries.length > limit) { entries.shift(); trimmed++; }
+  };
+  return {
+    command(text) {
+      const command = String(text ?? "").trim();
+      if (command) push({ kind: "command", text: command });
+      return Boolean(command);
+    },
+    view(text) {
+      const view = String(text ?? "").trim();
+      if (!view) return false;
+      const last = entries[entries.length - 1];
+      if (last?.kind === "view" && last.text === view) return false;
+      push({ kind: "view", text: view });
+      return true;
+    },
+    clear() { entries.length = 0; trimmed = 0; },
+    get size() { return entries.length; },
+    text() {
+      const head = trimmed ? [`… ${trimmed} earlier ${trimmed === 1 ? "entry" : "entries"} trimmed …`] : [];
+      return [...head, ...entries.map(({ kind, text }) => kind === "command" ? "> " + text : text)].join("\n");
+    },
+  };
 }
 
 /** Text-centric games auto-provide their command box alongside the deck. */
@@ -82,13 +150,24 @@ export function deckPosition(stored) {
   return stored === "top" ? "top" : "bottom";
 }
 
-export function clampTerminalPosition(pos, view = { width: 1024, height: 768 }, size = { width: 360, height: 240 }) {
-  const x = Number.isFinite(pos?.x) ? pos.x : Math.max(8, view.width - size.width - 16);
-  const y = Number.isFinite(pos?.y) ? pos.y : 16;
-  return {
-    x: Math.round(Math.min(Math.max(0, x), Math.max(0, view.width - 80))),
-    y: Math.round(Math.min(Math.max(0, y), Math.max(0, view.height - 48))),
-  };
+export function clampTerminalPosition(
+  pos,
+  view = { width: 1024, height: 768 },
+  size = DEFAULT_TERMINAL_SIZE,
+) {
+  const vw = Number.isFinite(view?.width) ? Math.max(0, view.width) : 1024;
+  const vh = Number.isFinite(view?.height) ? Math.max(0, view.height) : 768;
+  const rawW = Number.isFinite(size?.width) ? Math.max(0, size.width) : DEFAULT_TERMINAL_SIZE.width;
+  const rawH = Number.isFinite(size?.height) ? Math.max(0, size.height) : DEFAULT_TERMINAL_SIZE.height;
+  const w = Math.min(rawW, vw);
+  const h = Math.min(rawH, vh);
+  const maxX = Math.max(0, vw - w);
+  const maxY = Math.max(0, vh - h);
+  const rawX = Number.isFinite(pos?.x) ? pos.x : Math.max(0, Math.min(maxX, vw - w - 16));
+  const rawY = Number.isFinite(pos?.y) ? pos.y : Math.max(0, Math.min(maxY, 16));
+  const x = Math.min(Math.max(0, Math.round(rawX)), Math.floor(maxX));
+  const y = Math.min(Math.max(0, Math.round(rawY)), Math.floor(maxY));
+  return { x: x === 0 ? 0 : x, y: y === 0 ? 0 : y };
 }
 
 export function parseTerminalPosition(raw) {
@@ -107,50 +186,80 @@ const store = {
  * Quake-style pop-out terminal: a draggable console any game can open.
  * `send(command)` delivers a typed command through the player's normal
  * input path; `view()` returns the game's current text for the log.
- * Position is remembered across games and sessions.
+ * Position is remembered across games and sessions, re-clamped on resize,
+ * closed with Escape, and restores focus to the opener button on close.
  */
-export function createTerminal({ send, view = () => "", title = "Terminal" } = {}) {
-  const panel = document.createElement("section");
+export function createTerminal({ send, view = () => "", title = "Terminal", opener = null } = {}) {
+  const doc = typeof document !== "undefined" ? document : null;
+  const win = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  const panel = doc.createElement("section");
   panel.className = "quake-terminal";
   panel.hidden = true;
+  panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", title + " console");
-  const bar = document.createElement("div");
+  const bar = doc.createElement("div");
   bar.className = "quake-bar";
-  const heading = document.createElement("strong");
+  const heading = doc.createElement("strong");
   heading.textContent = title;
-  const close = document.createElement("button");
+  const copy = doc.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copy";
+  copy.setAttribute("aria-label", "Copy the full terminal transcript");
+  const clear = doc.createElement("button");
+  clear.type = "button";
+  clear.textContent = "Clear";
+  clear.setAttribute("aria-label", "Clear the terminal transcript");
+  const close = doc.createElement("button");
   close.type = "button";
   close.textContent = "Close";
   close.setAttribute("aria-label", "Close terminal");
-  bar.append(heading, close);
-  const log = document.createElement("pre");
+  bar.append(heading, copy, clear, close);
+  const log = doc.createElement("pre");
   log.className = "quake-log";
   log.setAttribute("aria-live", "polite");
-  const form = document.createElement("form");
+  const form = doc.createElement("form");
   form.className = "quake-form";
-  const input = document.createElement("input");
+  const input = doc.createElement("input");
   input.setAttribute("aria-label", "Terminal command");
   input.placeholder = "Type a command";
   input.autocomplete = "off";
   input.spellcheck = false;
-  const go = document.createElement("button");
+  const go = doc.createElement("button");
   go.type = "submit";
   go.textContent = "Send";
   form.append(input, go);
   panel.append(bar, log, form);
-  document.body.append(panel);
+  doc.body.append(panel);
 
+  const getViewport = () => {
+    const vv = win?.visualViewport;
+    const width = Number.isFinite(vv?.width) && vv.width > 0
+      ? vv.width
+      : (Number.isFinite(win?.innerWidth) && win.innerWidth > 0 ? win.innerWidth : 1024);
+    const height = Number.isFinite(vv?.height) && vv.height > 0
+      ? vv.height
+      : (Number.isFinite(win?.innerHeight) && win.innerHeight > 0 ? win.innerHeight : 768);
+    return { width, height };
+  };
+  const getPanelSize = () => {
+    const rect = panel.getBoundingClientRect?.();
+    const width = rect?.width > 0 ? rect.width : (panel.offsetWidth > 0 ? panel.offsetWidth : DEFAULT_TERMINAL_SIZE.width);
+    const height = rect?.height > 0 ? rect.height : (panel.offsetHeight > 0 ? panel.offsetHeight : DEFAULT_TERMINAL_SIZE.height);
+    return { width, height };
+  };
+  let lastPos = parseTerminalPosition(store.get(TERMINAL_POSITION_KEY));
   const place = pos => {
-    const at = clampTerminalPosition(pos, { width: innerWidth, height: innerHeight });
+    const at = clampTerminalPosition(pos, getViewport(), getPanelSize());
     panel.style.left = at.x + "px";
     panel.style.top = at.y + "px";
+    lastPos = at;
     return at;
   };
-  place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)));
+  place(lastPos);
 
   let drag = null;
   bar.addEventListener("pointerdown", event => {
-    if (event.target === close || event.button > 0) return;
+    if (event.target.closest?.("button") || event.button > 0) return;
     const rect = panel.getBoundingClientRect();
     drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
     bar.setPointerCapture?.(event.pointerId);
@@ -162,33 +271,107 @@ export function createTerminal({ send, view = () => "", title = "Terminal" } = {
     if (!drag) return;
     drag = null;
     const rect = panel.getBoundingClientRect();
-    store.set(TERMINAL_POSITION_KEY, JSON.stringify({ x: rect.left, y: rect.top }));
+    const at = place({ x: rect.left, y: rect.top });
+    store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
   };
   bar.addEventListener("pointerup", drop);
   bar.addEventListener("pointercancel", drop);
 
-  const lines = [];
-  const show = () => { log.textContent = lines.slice(-40).join("\n"); log.scrollTop = log.scrollHeight; };
+  // Full transcript, not a view tail: commands, whole responses, and
+  // every distinct painted view (via note()), copyable and capped.
+  const transcript = createTranscript();
+  const show = () => { log.textContent = transcript.text(); log.scrollTop = log.scrollHeight; };
+  const note = text => { if (transcript.view(text) && !panel.hidden) show(); };
+  note(view());
   form.addEventListener("submit", event => {
     event.preventDefault();
     const command = input.value.trim();
     if (!command) return;
     input.value = "";
-    lines.push("> " + command);
+    transcript.command(command);
     send(command);
-    const text = String(view() ?? "").trim();
-    if (text) lines.push(text.split("\n").slice(-6).join("\n"));
+    transcript.view(view());
     show();
   });
+  clear.onclick = () => { transcript.clear(); show(); input.focus?.({ preventScroll: true }); };
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(transcript.text()); copy.textContent = "Copied"; }
+    catch { copy.textContent = "Copy failed"; }
+    setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+  };
+
+  let openListenersActive = false;
+  let lastOpener = opener;
+  const onResize = () => {
+    if (!panel.hidden) place(lastPos ?? parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)));
+  };
+  const onKeydown = event => {
+    if (panel.hidden || event.key !== "Escape" || event.defaultPrevented) return;
+    const dlg = typeof event.target?.closest === "function"
+      ? event.target.closest("dialog[open]")
+      : null;
+    if (dlg && !panel.contains(dlg)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggle(false);
+  };
+  const attachOpenListeners = () => {
+    if (openListenersActive) return;
+    openListenersActive = true;
+    win?.addEventListener?.("resize", onResize);
+    win?.visualViewport?.addEventListener?.("resize", onResize);
+    panel.addEventListener("keydown", onKeydown);
+    doc?.addEventListener?.("keydown", onKeydown, true);
+  };
+  const detachOpenListeners = () => {
+    if (!openListenersActive) return;
+    openListenersActive = false;
+    win?.removeEventListener?.("resize", onResize);
+    win?.visualViewport?.removeEventListener?.("resize", onResize);
+    panel.removeEventListener("keydown", onKeydown);
+    doc?.removeEventListener?.("keydown", onKeydown, true);
+  };
+
   const toggle = (open = panel.hidden) => {
+    const wasOpen = !panel.hidden;
+    if (open && !wasOpen) {
+      const activeEl = doc?.activeElement;
+      if (opener && opener.isConnected) lastOpener = opener;
+      else if (activeEl && activeEl !== doc?.body && activeEl !== panel && !panel.contains(activeEl)) {
+        lastOpener = activeEl;
+      }
+    }
     panel.hidden = !open;
-    if (open) { place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY))); input.focus({ preventScroll: true }); }
+    if (open) {
+      attachOpenListeners();
+      note(view());
+      show();
+      place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)) ?? lastPos);
+      input.focus?.({ preventScroll: true });
+    } else {
+      drag = null;
+      detachOpenListeners();
+      if (wasOpen) {
+        const target = opener && opener.isConnected ? opener : lastOpener;
+        if (target && target !== doc?.body && target.isConnected && typeof target.focus === "function") {
+          target.focus({ preventScroll: true });
+        }
+        lastOpener = opener;
+      }
+    }
     return open;
   };
   close.onclick = () => toggle(false);
   return {
     toggle,
+    note,
+    transcript: () => transcript.text(),
+    panel,
     get open() { return !panel.hidden; },
-    destroy() { panel.remove(); },
+    destroy() {
+      drag = null;
+      detachOpenListeners();
+      panel.remove();
+    },
   };
 }

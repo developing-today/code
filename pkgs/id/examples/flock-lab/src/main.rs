@@ -1,4 +1,7 @@
 //! Replay, compare and record deterministic ID flock projections.
+//! CLI entry point for `id-flock`; `--live --wasm FILE` delegates Wasm guest
+//! execution to `pilot.rs` -> `../../roc-egui/src/guest.rs` over
+//! `../../roc-web-wasm/ABI.md` (`roc-web-wasm` ABI v1; no direct Wasm calls here).
 mod hosts;
 #[cfg(feature = "live")]
 mod live;
@@ -151,12 +154,12 @@ fn run(opts: &Options, backend: Backend, rules: &[Rule]) -> Result<State> {
     let mut times = Vec::with_capacity(opts.ticks);
     let mut switch_us = 0;
     for (tick, rule) in rules.iter().enumerate() {
-        if let Some((at, next)) = opts.switch {
-            if tick == at {
-                let start = Instant::now();
-                host = Host::new(next, host.snapshot());
-                switch_us = start.elapsed().as_micros();
-            }
+        if let Some((at, next)) = opts.switch
+            && tick == at
+        {
+            let start = Instant::now();
+            host = Host::new(next, host.snapshot());
+            switch_us = start.elapsed().as_micros();
         }
         let start = Instant::now();
         host.tick(&mut grid, *rule);

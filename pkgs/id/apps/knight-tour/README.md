@@ -37,3 +37,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/knight-tour/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/knight-tour/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/knight-tour/stdio/build.sh
 ```
+
+Arcade pass (lane RJ): board marks the knight (K) and legal moves (*), legal moves listed as buttons, `go` plays the Warnsdorff hint, score is 10 pts per square (in view and records), and `next` after a win/dead end starts a new seed at the same size. Snapshots are K2 and now preserve the hint toggle (K1 saves still restore).

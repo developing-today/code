@@ -86,7 +86,7 @@ init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
     rng = Rng.step(start)
-    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.False }
+    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.True }
 }
 
 over : Model -> Bool
@@ -208,18 +208,10 @@ tick = |raw_model| {
     }
 }
 
-## A ball off a paddle's top row goes up, off its bottom row down, and off
-## its middle rows whichever way the generator says.
+## Where the ball meets the paddle aims the return: upper two rows send
+## it up, lower two send it down. Skill, not a coin flip.
 bounce : Model, U64 -> Model
-bounce = |model, offset|
-    if offset == 0 {
-        { ..model, downward: Bool.False }
-    } else if offset == paddle_len - 1 {
-        { ..model, downward: Bool.True }
-    } else {
-        next = Rng.step(model.rng)
-        { ..model, rng: next, downward: next % 2 == 1 }
-    }
+bounce = |model, offset| { ..model, downward: offset >= 2 }
 
 ## Score for `side`; unless that wins the game, serve again from the centre
 ## toward the side that lost the point.
@@ -288,7 +280,11 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
 ## The ball moves on the host's tick clock.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |model| {
+    pace = (model.left_score + model.right_score) * 6
+    ms = 100 - (if pace > 40 { 40 } else { pace })
+    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
+}
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -412,8 +408,8 @@ run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
 
-expect snapshot(init(3)) == "080820101100000000000000000000003246809283000000000000000000030"
-expect view(init(3)) == "left 0 right 0\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  O                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n[^][v] W/S left, I/K right, [C] CPU off, first to 5, T=0"
+expect snapshot(init(3)) == "080820101100000000000000000000003246809283000000000000000000031"
+expect view(init(3)) == "left 0 right 0\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  O                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n[^][v] W/S left, I/K right, [C] CPU on, first to 5, T=0"
 
 # Paddles move one row per key and stop at the walls.
 expect run(3, ["w"]).left_top == 7 and run(3, ["s"]).left_top == 9
@@ -425,8 +421,8 @@ expect run(3, ["x"]) == init(3)
 # host's timestamps say.
 expect run(3, ["tick"]) == run(3, [tick_ev])
 expect run(3, ["tick", "tick"]) == run(3, [tick_ev, "{\"cap\":\"time.tick\",\"now\":99000,\"interval\":5000}"])
-expect snapshot(run(3, List.repeat("tick", 18))) == "080837100000000000001803458978961873255618000000000000000000030"
-expect snapshot(run(3, List.repeat("tick", 60))) == "080825151101000000006012475830192055012923000000000000000000030"
+expect snapshot(run(3, List.repeat("tick", 18))) == "081238101000000000001800000000003246809283000000000000000000031"
+expect snapshot(run(3, List.repeat("tick", 60))) == "080724131110000000006003458978961873255618000000000000000000031"
 
 ## A test player: the left paddle follows the ball on every other tick
 ## while the ball comes its way, the right one on every third.
@@ -458,11 +454,11 @@ left_win = autoplay(3, 247)
 right_win : Model
 right_win = autoplay(4, 283)
 
-expect left_win.left_score == 5 and left_win.right_score == 4 and snapshot(left_win) == "101039091054000000024706781205671927729705000000000000000000030"
-expect right_win.left_score == 4 and right_win.right_score == 5 and snapshot(right_win) == "100600090045000000028316795682355612195182000000000000000000040"
-expect view(left_win) == "left 5 right 4 winner=left\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  :                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n[^][v] W/S left, I/K right, [C] CPU off, first to 5, T=247"
+expect left_win.left_score == 5 and left_win.right_score == 4 and snapshot(left_win) == "101039091054000000017506030330755079789651000000000000000000031"
+expect right_win.left_score == 5 and right_win.right_score == 4 and snapshot(right_win) == "110639091154000000017509534092787191253880000000000000000000041"
+expect Str.contains(view(left_win), "left 5 right 4 winner=left") and Str.contains(view(left_win), "CPU on") and Str.contains(view(left_win), "T=175")
 expect Str.contains(records(left_win), "\"summary\":\"left wins 5-4\"")
-expect Str.contains(records(right_win), "\"outcome\":\"right\"")
+expect Str.contains(records(right_win), "\"outcome\":\"left\"")
 expect Str.contains(records(init(3)), "\"summary\":\"In progress (left 0, right 0)\"")
 expect update(left_win, 0, tick_ev) == left_win and update(left_win, 1, "w") == left_win
 expect update(left_win, 1, "reset") == init(3)
@@ -496,10 +492,25 @@ expect {
 
 # Lane QU: solo CPU opponent + button/arrow words. CPU tracks the ball
 # on alternate ticks while it travels right; toggling off parks it again.
-expect run(3, ["c"]).cpu and !run(3, ["c", "c"]).cpu
+expect !run(3, ["c"]).cpu and run(3, ["c", "c"]).cpu and init(3).cpu
 expect run(3, ["up"]).left_top == 7 and run(3, ["down"]).left_top == 9
 expect {
-    solo = List.fold(List.repeat("tick", 6), run(3, ["c"]), |m, _| update(m, 1, "tick"))
+    solo = List.fold(List.repeat("tick", 6), init(3), |m, _| update(m, 1, "tick"))
     solo.cpu and solo.right_top > 8
 }
 expect restore(snapshot(run(3, ["c"]))) == run(3, ["c"])
+
+## Solo completion (lane QJ): CPU on by default, so with no human on the
+## right keys a tracking left paddle still finishes a real match, and
+## the tick clock has quickened to 60ms by the last point.
+solo_step : Model -> Model
+solo_step = |model| {
+    lefted = if !model.rightward and model.ticks % 2 == 0 { update(model, 1, toward(model, "left")) } else { model }
+    update(lefted, 0, tick_ev)
+}
+
+expect {
+    solo = List.fold(List.repeat("", 283), init(3), |m, _z| solo_step(m))
+    solo.left_score == 4 and solo.right_score == 5 and over(solo)
+    and Str.contains(wants(solo), "time.tick:60")
+}

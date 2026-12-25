@@ -25,6 +25,7 @@ import {history as journal, createIdentityWatcher, privatePage} from './history.
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
 import {openForums} from './forums.mjs'
+import {createSuperCommandHost} from './command-host.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -1490,6 +1491,16 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
+    // Command bus host (Lane QV): chat, text box, Quake terminal and
+    // buttons route raw lines through api.commands.route(); plain chat
+    // and channel prefixes stay chat. See command-host.mjs / #31086.
+    const commandHost=createSuperCommandHost({
+      storage:localStorage,local,save,preferences,
+      user:()=>scope,
+      persist:next=>{Object.assign(preferences,next);applyChatButton();save('controls',preferences);touch?.configure(preferences);wake()},
+      safety:{muteUser:id=>api.safety?.muteUser?.(id),blockMessage:id=>{api.safety?.blockMessage?.(id);const seq=Number(id);if(Number.isFinite(seq))api.chatBlocked?.(seq)}},
+    })
+    api.commands=commandHost
     // The general HUD is hidden while the composer has focus.
     const channelSelect=document.createElement('select')
     channelSelect.setAttribute('aria-label','Chat channel')
@@ -1513,6 +1524,14 @@ if (HAS_DOM) {
       e.preventDefault()
       const typed=field.value.trim()
       if(!typed)return
+      const routed=commandHost.route(typed,chatChannel==='cabinet'
+        ?{user:scope,scope:'game',target:player.game||'cabinet'}
+        :{user:scope,scope:'super'})
+      if(!routed.chat){
+        $('spoken').textContent=routed.text
+        log('command',{ok:routed.ok})
+        dismiss();wake();return
+      }
       const parsed=parseChatChannel(typed)
       const wireText=(!parsed.prefixed&&chatChannel!=='say')
         ?(CHAT_CHANNELS[chatChannel].prefix+' '+typed)
