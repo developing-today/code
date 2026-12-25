@@ -163,10 +163,6 @@ public final class GamepadBridge {
         return isFinite(normalizedTrigger) && normalizedTrigger >= triggerThreshold;
     }
 
-    /** Returns {@code true} when a target {@link WebView} is currently attached. */
-    public boolean hasWebView() {
-        return webView != null;
-    }
 
     /** Returns the number of controller device IDs currently tracked in the motion cache. */
     public int cachedMotionDeviceCount() {

@@ -252,30 +252,9 @@ final class AppearanceChoice {
         }
     }
 
-    /** Decode raw storage JSON, falling back to {@link #DEFAULT} when missing or invalid. */
-    static AppearanceChoice decodeOrDefault(String raw) {
-        AppearanceChoice decoded = decode(raw);
-        return decoded != null ? decoded : DEFAULT;
-    }
 
-    /** Return a copy with {@code nextTheme} if valid, or {@code this} when invalid or unchanged. */
-    AppearanceChoice withTheme(String nextTheme) {
-        if (!isValidTheme(nextTheme) || nextTheme.equals(theme)) return this;
-        return new AppearanceChoice(nextTheme, body, title, code, size, titleScale, codeScale);
-    }
 
-    /** Return a copy with {@code nextSize} clamped to [{@link #MIN_SIZE}, {@link #MAX_SIZE}]. */
-    AppearanceChoice withSize(int nextSize) {
-        int clamped = Math.max(MIN_SIZE, Math.min(MAX_SIZE, nextSize));
-        if (clamped == size) return this;
-        return new AppearanceChoice(theme, body, title, code, clamped, titleScale, codeScale);
-    }
 
-    /** Report whether the resolved palette for the current system mode is a light theme. */
-    boolean isLight(boolean dark) {
-        Palette resolved = palette(dark);
-        return resolved != null && resolved.light;
-    }
 
     /** Rebuild from validated values. Never forward raw WebView input, even for local playback. */
     String encode() {

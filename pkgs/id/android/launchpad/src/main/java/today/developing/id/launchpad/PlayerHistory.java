@@ -128,8 +128,6 @@ final class PlayerHistory {
 
     int size() { return ids.size(); }
 
-    int backDepth() { return ids.size() < 2 ? 0 : ids.size() - 1; }
-
     int capacity() { return LIMIT; }
 
     Set<String> installedApps() { return installed; }
@@ -152,26 +150,7 @@ final class PlayerHistory {
 
     ArrayList<String> snapshot() { return new ArrayList<>(ids); }
 
-    static final int MAX_ENTRIES = LIMIT;
-
-    int remainingCapacity() { return Math.max(0, LIMIT - ids.size()); }
 
     boolean isAtLimit() { return ids.size() >= LIMIT; }
 
-    int backDepth() { return Math.max(0, ids.size() - 1); }
-
-    String popToRoot() {
-        if (ids.isEmpty()) return null;
-        String first = ids.get(0);
-        if (ids.size() > 1) {
-            ids.clear();
-            ids.add(first);
-        }
-        return first;
-    }
-
-    boolean visitAppId(String appId) {
-        if (appId == null || !installed.contains(appId)) return false;
-        return visit(OfflineAssets.page(appId));
-    }
 }

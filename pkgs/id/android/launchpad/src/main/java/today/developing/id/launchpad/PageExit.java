@@ -39,10 +39,6 @@ final class PageExit {
         return !isCleanResult(result) && !isPendingResult(result);
     }
 
-    static int maxPollAttempts() {
-        return FLUSH_TIMEOUT_MS / POLL_INTERVAL_MS;
-    }
-
     boolean canStartLeave() { return pending == null; }
 
     boolean isCurrentGeneration(int id) {
@@ -104,10 +100,6 @@ final class PageExit {
         Runnable action = pending;
         cancel();
         if (leave && action != null) action.run();
-    }
-
-    static boolean isDirtyOrErrorResult(String result) {
-        return !isCleanResult(result) && !isPendingResult(result);
     }
 
     static int maxPollAttempts() {
