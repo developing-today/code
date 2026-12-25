@@ -434,6 +434,7 @@ function invalidate(){
 function checkpoint(){
   before.push(snapshot());after=[];
   if(before.length>Math.min(32,Math.floor(1600000/(sprite.width*sprite.height*sprite.frames.length))))before.shift();
+  $('undo').disabled=!before.length;$('redo').disabled=!after.length;
   invalidate();
 }
 function restore(from,to){
@@ -478,7 +479,7 @@ function refresh(){
   sprite.frames.forEach(({ms},i)=>{
     const b=el('button'),pic=el('canvas');
     b.title='Frame '+(i+1);paint(pic,sprite,i);b.append(pic,el('span',ms+' ms'));
-    b.onclick=()=>{stop();frame=i;view();};$('film').append(b);
+    b.onclick=()=>{endDrag();stop();frame=i;view();};$('film').append(b);
   });
   $('undo').disabled=!before.length;$('redo').disabled=!after.length;
   $('del').disabled=sprite.frames.length===1;
@@ -495,6 +496,7 @@ function stop(){
 }
 on('undo',()=>restore(before,after));on('redo',()=>restore(after,before));
 on('play',()=>{
+  endDrag();
   if(playing){stop();return;}
   playing=true;epoch=performance.now()-sprite.frames.slice(0,frame).reduce((sum,f)=>sum+f.ms,0);
   $('play').textContent='Ⅱ Pause';view();
@@ -523,6 +525,7 @@ on('mirror',()=>edit(()=>{
 }));
 for(const id of ['linesBtn','onion'])on(id,()=>{$(id).ariaPressed=String($(id).ariaPressed!=='true');view();});
 function tool(name){
+  endDrag();
   brush=name;
   for(const b of document.querySelectorAll('[data-tool]'))b.ariaPressed=String(b.dataset.tool===name);
   $('cursorAct').textContent=name==='Pen'?'Paint':name;
@@ -756,6 +759,7 @@ function png(sheet) {
   c.toBlob(blob=>download(sprite.name+(sheet?'-sheet':'-frame')+'.png',blob,'image/png'));
 }
 on('export',async()=>{
+  endDrag();
   $('sendmsg').textContent='';$('hash').textContent='';
   $('atlasGroup').replaceChildren();
   option('atlasGroup','All originals','all');
@@ -788,6 +792,7 @@ on('atlasPng',()=>atlas(true));
 on('atlasMap',()=>atlas(false));
 on('pack',()=>download('id-originals.json',JSON.stringify(art)));
 on('save',async()=>{
+  endDrag();
   const label=prompt(globalThis.idSaveStorage?'Save a private copy as':'Save a local copy as',freshName(sprite.name));
   if(!label)return;
   const s=validate({...sprite,name:label.trim()});
@@ -807,7 +812,7 @@ on('new',()=>{
   select(scout,{...scout,name:freshName('blank'),frames:[{ms:110,pixels:Array(576).fill('')}]},[0]);
 });
 on('basefile',()=>download(base.name+'.base.json',encode(base)));
-on('import',()=>{$('loadmsg').textContent='';$('load').showModal();});
+on('import',()=>{endDrag();$('loadmsg').textContent='';$('load').showModal();});
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
 const pin=()=>$('pin').value.trim();
 async function loadBytes(key,filename='asset',nested=false){
@@ -1053,6 +1058,7 @@ function address(id){
   history.replaceState(null,'',url);
 }
 function openShare(name){
+  endDrag();
   stop();
   $('sharing').showModal();
   $('publicName').value=name || (publishedId?sprite.name:freshName(sprite.name));
@@ -1152,7 +1158,7 @@ async function gallery(pages){
 function allPublic(){
   filter={};$('filterText').value='';return gallery([]);
 }
-on('galleryBtn',()=>{stop();$('gallery').showModal();return allPublic();});
+on('galleryBtn',()=>{endDrag();stop();$('gallery').showModal();return allPublic();});
 on('allPublic',allPublic);
 $('findPublic').onsubmit=guard(e=>{
   e.preventDefault();

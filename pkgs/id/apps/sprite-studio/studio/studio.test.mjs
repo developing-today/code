@@ -66,6 +66,7 @@ function makeElement(tag = 'div', id = '') {
     _getClickCount() { return clickCount; },
     _resetClickCount() { clickCount = 0; },
     click() {
+      if (this.disabled) return;
       clickCount++;
       this.onclick?.({ target: this, preventDefault() {} });
     },
@@ -133,7 +134,8 @@ globalThis.location = new URL('http://localhost/studio/index.html');
 globalThis.history = { replaceState() {} };
 globalThis.innerWidth = 1024;
 globalThis.scrollY = 0;
-globalThis.requestAnimationFrame = () => 1;
+let rafCb = null;
+globalThis.requestAnimationFrame = fn => { rafCb = fn; return 1; };
 globalThis.cancelAnimationFrame = () => {};
 globalThis.confirm = () => true;
 globalThis.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
@@ -345,14 +347,22 @@ test('oracle: keyboard shortcuts ignore TEXTAREA/INPUT/SELECT/isContentEditable/
   assert.doesNotThrow(() => dispatchKey({ key: 'a', target: null }));
   assert.doesNotThrow(() => dispatchKey({ key: 'a', target: {} }));
 
-  // Normal non-editable target triggers undo, redo, and play.
+  // Normal non-editable target triggers undo, redo, and play (with real disabled-button semantics).
   assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target: { tagName: 'BODY' } }), true);
-  assert.equal(undo._getClickCount(), 1);
+  assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(undo._getClickCount(), 2);
+  assert.equal(redo.disabled, false);
   assert.equal(dispatchKey({ key: 'z', metaKey: true, shiftKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(dispatchKey({ key: 'y', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(redo._getClickCount(), 2);
+  assert.equal(redo.disabled, true);
+  // Once redo is disabled (after stack empty), Ctrl+Y must not click a disabled button.
   assert.equal(dispatchKey({ key: 'y', ctrlKey: true, target: { tagName: 'BODY' } }), true);
   assert.equal(redo._getClickCount(), 2);
   assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BODY' } }), true);
   assert.equal(play._getClickCount(), 1);
+  // Stop playback so subsequent tests start paused.
+  assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BODY' } }), true);
 });
 
 test('oracle: throwing or missing setPointerCapture installs window pointerup/pointercancel fallback so off-canvas release never freezes touch drawing', () => {
@@ -563,5 +573,155 @@ test('oracle: Ctrl+Z (restore) and Clear (edit) mid-drag abort active drag, remo
   dispatchWin('pointerup', { isPrimary: true, pointerId: 72 });
   assert.equal(winListeners.get('pointerup')?.size ?? 0, 0);
 });
+
+test('oracle: checkpoint() immediately syncs undo/redo disabled state so Ctrl+Z mid-drag works on first stroke of fresh sprite and after undoing to empty', async () => {
+  const draw = getEl('draw');
+  const undo = getEl('undo');
+  const redo = getEl('redo');
+  const newBtn = getEl('new');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+  draw.hasPointerCapture = () => false;
+
+  // (a) Fresh blank sprite: before = [], after = [], undo.disabled = true, redo.disabled = true
+  await newBtn.onclick();
+  assert.equal(undo.disabled, true, 'fresh sprite starts with undo disabled');
+  assert.equal(redo.disabled, true, 'fresh sprite starts with redo disabled');
+  const initialBlank = new Uint8ClampedArray(draw._getLastImageData().data);
+
+  // Stroke 1 begins -> checkpoint() must immediately enable undo mid-drag
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 80, clientX: 15, clientY: 15, preventDefault() {} });
+  assert.equal(undo.disabled, false, 'checkpoint() on first stroke must immediately enable undo button mid-drag');
+  assert.equal(redo.disabled, true, 'redo must remain disabled on first stroke');
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+  assert.notDeepEqual(new Uint8ClampedArray(draw._getLastImageData().data), initialBlank, 'first stroke painted a pixel');
+
+  // Ctrl+Z mid-drag via spec-compliant disabled-respecting click() restores blank canvas & aborts drag
+  assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'Ctrl+Z mid-drag on first stroke must remove window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'Ctrl+Z mid-drag on first stroke must remove window pointercancel fallback');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), initialBlank, 'Ctrl+Z mid-drag on first stroke must restore initial blank canvas');
+  assert.equal(undo.disabled, true, 'after undoing first stroke back to empty, undo is disabled');
+  assert.equal(redo.disabled, false, 'after undoing first stroke, redo is enabled');
+
+  // Subsequent pointermove from aborted stroke 1 must not corrupt canvas
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 80, clientX: 90, clientY: 90 });
+  assert.equal(draw._getPutCount(), 0, 'subsequent pointermove after first-stroke Ctrl+Z must not paint');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), initialBlank);
+
+  // (b) After undoing back to empty (undo.disabled === true, redo.disabled === false):
+  // Starting Stroke 2 must immediately flip undo.disabled = false AND redo.disabled = true
+  redo._resetClickCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 81, clientX: 35, clientY: 35, preventDefault() {} });
+  assert.equal(undo.disabled, false, 'checkpoint() on Stroke 2 after undo-to-empty must immediately enable undo');
+  assert.equal(redo.disabled, true, 'checkpoint() on Stroke 2 must immediately disable redo once after=[]');
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+
+  // Ctrl+Y mid-drag must be a no-op since redo is disabled
+  assert.equal(dispatchKey({ key: 'y', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(redo._getClickCount(), 0, 'disabled redo button must ignore Ctrl+Y mid-drag');
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'ignored Ctrl+Y must not disturb active stroke');
+
+  // Ctrl+Z mid-drag on Stroke 2 restores blank canvas and aborts drag cleanly
+  assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'Ctrl+Z mid-drag on Stroke 2 must remove window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'Ctrl+Z mid-drag on Stroke 2 must remove window pointercancel fallback');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), initialBlank, 'Ctrl+Z mid-drag on Stroke 2 must restore blank canvas');
+
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 81, clientX: 120, clientY: 120 });
+  assert.equal(draw._getPutCount(), 0, 'subsequent pointermove after Stroke 2 Ctrl+Z must not paint');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), initialBlank);
+});
+
+test('oracle: Space (Play), filmstrip frame-switch, and tool switch mid-drag end drag cleanly and prevent painting onto animating or switched frames', async () => {
+  const draw = getEl('draw');
+  const newBtn = getEl('new');
+  const blankBtn = getEl('blank');
+  const playBtn = getEl('play');
+  const pos = getEl('pos');
+  const film = getEl('film');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+  draw.hasPointerCapture = () => false;
+
+  // Build a 2-frame blank sprite and return to frame 1 (index 0)
+  await newBtn.onclick();
+  await blankBtn.onclick();
+  assert.equal(pos.textContent, '2 / 2');
+  const frame2Blank = new Uint8ClampedArray(draw._getLastImageData().data);
+  film.children[0].click();
+  assert.equal(pos.textContent, '1 / 2');
+
+  // (a) Space (Play) pressed mid-drag on frame 1
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 90, clientX: 15, clientY: 15, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+  const frame1AfterStroke = new Uint8ClampedArray(draw._getLastImageData().data);
+
+  assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BODY' } }), true);
+  assert.equal(playBtn.textContent, 'Ⅱ Pause', 'Space mid-drag must start playback');
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'Space (Play) mid-drag must detach window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'Space (Play) mid-drag must detach window pointercancel fallback');
+
+  // Advance animation clock so playback moves from frame 1 / 2 to frame 2 / 2
+  assert.equal(typeof rafCb, 'function', 'animate rAF callback must be registered');
+  rafCb(performance.now() + 150);
+  assert.equal(pos.textContent, '2 / 2', 'playback must advance to frame 2');
+
+  // Stale pointermove from the ended drag must NOT paint onto animating frame 2
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 90, clientX: 100, clientY: 100 });
+  assert.equal(draw._getPutCount(), 0, 'pointermove while playing must not paint onto animating frame');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), frame2Blank, 'frame 2 pixels must remain untouched during playback');
+
+  // Stop playback and return to frame 1; verify frame 1 kept its committed stroke
+  assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BODY' } }), true);
+  assert.equal(playBtn.textContent, '▶ Play');
+  film.children[0].click();
+  assert.equal(pos.textContent, '1 / 2');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), frame1AfterStroke, 'frame 1 must preserve stroke committed before Space');
+
+  // (b) Filmstrip frame-switch mid-drag from frame 1 to frame 2
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 91, clientX: 45, clientY: 45, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+  const frame1AfterSecondStroke = new Uint8ClampedArray(draw._getLastImageData().data);
+
+  film.children[1].click();
+  assert.equal(pos.textContent, '2 / 2', 'filmstrip click mid-drag must switch to frame 2');
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'filmstrip click mid-drag must detach window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'filmstrip click mid-drag must detach window pointercancel fallback');
+
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 91, clientX: 130, clientY: 130 });
+  assert.equal(draw._getPutCount(), 0, 'pointermove after filmstrip switch must not paint onto frame 2');
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), frame2Blank, 'frame 2 must remain uncorrupted after filmstrip switch');
+
+  // Verify frame 1 kept the stroke painted right before switching frames
+  film.children[0].click();
+  assert.deepEqual(new Uint8ClampedArray(draw._getLastImageData().data), frame1AfterSecondStroke, 'frame 1 must preserve stroke committed before filmstrip switch');
+
+  // (c) Tool switch mid-drag ends drag cleanly and prevents subsequent pointermove painting with new tool
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 92, clientX: 75, clientY: 75, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  selectBrush('Erase');
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'tool switch mid-drag must detach window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'tool switch mid-drag must detach window pointercancel fallback');
+  draw._resetPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 92, clientX: 15, clientY: 15 });
+  assert.equal(draw._getPutCount(), 0, 'pointermove after mid-drag tool switch must not erase');
+  selectBrush('Pen');
+});
+
 
 
