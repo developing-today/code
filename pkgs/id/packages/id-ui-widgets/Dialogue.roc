@@ -121,7 +121,6 @@ Dialogue := {}.{
             Err(_) => Err(NotFound)
         }
     }
-}
 
 }
 

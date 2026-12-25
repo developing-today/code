@@ -169,7 +169,6 @@ QuestLog := {}.{
     total_pages : Page, U64 -> U64
     total_pages = |page, limit|
         if limit == 0 or page.total_matches == 0 { 0 } else { (page.total_matches + limit - 1) / limit }
-}
 
 OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
 

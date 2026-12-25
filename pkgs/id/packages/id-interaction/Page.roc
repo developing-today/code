@@ -96,7 +96,6 @@ Page := {}.{
         target = if w.page > 0 { w.page - 1 } else { 0 }
         Page.window(total, size, target)
     }
-}
 
     ## Jump directly to the first page (page 0).
     first : U64, U64 -> Try(Window, [ZeroSize])

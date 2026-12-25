@@ -77,7 +77,6 @@ Mode := [Alternate, Primary, Text].{
         Text => Bool.True
         _ => Bool.False
     }
-}
 
     ## Whether this presentation mode emits ANSI escape sequences.
     is_ansi : Mode -> Bool

@@ -222,7 +222,6 @@ RunEnvelope := {}.{
     ## Return a copy of `meta` with its `offline` flag updated.
     mark_offline : RunMeta, Bool -> RunMeta
     mark_offline = |meta, offline| { ..meta, offline }
-}
 
     ## Effects are descriptions, never posts. The host still needs an enabled
     ## service, a fresh completion, an authenticated player and explicit consent.

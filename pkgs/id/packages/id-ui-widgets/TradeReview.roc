@@ -133,7 +133,6 @@ side_difference = |before, after| {
             and left.revision == right.revision
             and same_side(left.give, right.give)
             and same_side(left.receive, right.receive)
-}
 
 valid_id : Str -> Bool
 valid_id = |id| List.len(Str.to_utf8(id)) <= 48 and Str.trim(id) != ""
