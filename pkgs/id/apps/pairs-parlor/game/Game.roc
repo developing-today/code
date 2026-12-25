@@ -1,4 +1,6 @@
-# Pairs Parlor. Every player shares one cursor and one visible table.
+# Pairs Parlor. Solo arcade: you are Rose, the CPU plays Teal with a
+# memory of every card you have revealed, so a miss that exposes a
+# mate is punished. Match a pair to go again; CPU replies at once.
 import kit.Tape
 
 Model : {
@@ -108,9 +110,11 @@ finish = |m|
         { ..m, phase: phase }
     }
 
-flip : Model -> Model
-flip = |m| {
-    journal = "${m.journal}x${symbol(m.pos)}${symbol(m.choice)}"
+# CPU flips are not journaled: replaying your journal re-derives
+# them deterministically, so snapshots stay canonical.
+flip_as : Model, Bool -> Model
+flip_as = |m, record| {
+    journal = if record { "${m.journal}x${symbol(m.pos)}${symbol(m.choice)}" } else { m.journal }
     card = at(m.cards, m.pos)
     if m.missed {
         player = if m.player == "rose" { "teal" } else { "rose" }
@@ -132,11 +136,63 @@ flip = |m| {
     }
 }
 
+flip : Model -> Model
+flip = |m| flip_as(m, Bool.True)
+
+# Positions you have revealed, decoded from the journal.
+seen : Model -> List(U64)
+seen = |m|
+    List.fold(List.map_with_index(Str.to_utf8(m.journal), |_b, i| i), [], |acc, i|
+        if i % 3 == 1 { List.append(acc, number(Str.to_utf8(m.journal), i)) } else { acc })
+
+mate : Model, U64 -> U64
+mate = |m, pos|
+    List.fold(List.map_with_index(m.cards, |_c, i| i), 12, |found, i|
+        if found < 12 {
+            found
+        } else if i != pos and at(m.cards, i) != 0 and at(m.cards, i) == at(m.cards, pos) {
+            i
+        } else {
+            12
+        })
+
+first_down : Model, U64 -> U64
+first_down = |m, skip|
+    List.fold(List.map_with_index(m.cards, |_c, i| i), 12, |found, i|
+        if found < 12 {
+            found
+        } else if i != skip and at(m.cards, i) != 0 {
+            i
+        } else {
+            12
+        })
+
+# CPU (Teal) turn: take a known pair if you revealed one, else
+# probe. Matches chain; a miss stays face up for you to hand over.
+cpu_turn : Model, U64 -> Model
+cpu_turn = |m, fuel|
+    if fuel == 0 or m.phase != "in_progress" or m.player != "teal" or m.missed {
+        m
+    } else {
+        known = List.fold(List.map_with_index(m.cards, |_c, i| i), 12, |found, i|
+            if found < 12 {
+                found
+            } else if at(m.cards, i) != 0 and List.contains(seen(m), mate(m, i)) {
+                i
+            } else {
+                12
+            })
+        first = if known < 12 { known } else { first_down(m, 12) }
+        opened = flip_as({ ..m, pos: first }, Bool.False)
+        second = if List.contains(seen(m), mate(m, first)) { mate(m, first) } else { first_down(m, first) }
+        cpu_turn(flip_as({ ..opened, pos: second }, Bool.False), fuel - 1)
+    }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
-    else if key == "x" { flip(m) }
+    else if key == "x" { cpu_turn(flip(m), 12) }
     else if m.missed { m }
     else if key == "a" { { ..m, pos: 4 * (m.pos / 4) + ((m.pos + 3) % 4) } }
     else if key == "d" { { ..m, pos: 4 * (m.pos / 4) + ((m.pos + 1) % 4) } }
@@ -157,7 +213,7 @@ row = |m, y|
 
 view : Model -> Str
 view = |m| {
-    title = "PAIRS PARLOR   Rose ${m.rose.to_str()}  Teal ${m.teal.to_str()}"
+    title = "PAIRS PARLOR   Rose ${m.rose.to_str()}  Teal CPU ${m.teal.to_str()}"
     table = "${row(m, 0)}\n${row(m, 1)}\n${row(m, 2)}"
     hint =
         if m.phase != "in_progress" { "Result ${m.phase}  reset" }
@@ -225,8 +281,11 @@ expect {
     miss.missed and miss.turn == 1 and restore(snapshot(miss)) == miss and play(miss, "wasd") == miss
 }
 expect {
-    teal = play(init(0), "xdxxxsax")
-    teal.teal == 1 and teal.rose == 0 and teal.player == "teal" and teal.turn == 2
+    # Rose misses exposing 0 and 1; the CPU remembers both mates,
+    # banks two pairs, then probes and misses face-up.
+    teal = play(init(0), "xdxx")
+    teal.teal == 2 and teal.rose == 0 and teal.player == "teal"
+        and teal.turn == 4 and teal.missed and restore(snapshot(teal)) == teal
 }
 expect {
     last = init(0)
