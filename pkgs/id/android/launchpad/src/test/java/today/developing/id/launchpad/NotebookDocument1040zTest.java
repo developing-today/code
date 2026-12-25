@@ -125,8 +125,8 @@ public final class NotebookDocument1040zTest {
 
     @Test
     public void readStripsUtf8BomAndEnforcesImportLimit() throws Exception {
-        byte[] withBom = "﻿{"cells":[]}".getBytes(StandardCharsets.UTF_8);
-        assertEquals("{"cells":[]}", NotebookDocument.read(new ByteArrayInputStream(withBom)));
+        byte[] withBom = "﻿{\"cells\":[]}".getBytes(StandardCharsets.UTF_8);
+        assertEquals("{\"cells\":[]}", NotebookDocument.read(new ByteArrayInputStream(withBom)));
 
         try {
             NotebookDocument.read(null);
