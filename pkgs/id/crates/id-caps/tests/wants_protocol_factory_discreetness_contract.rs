@@ -20,7 +20,8 @@ use id_caps::factory_discreetness::{
     DiscreetnessProof, DiscreetnessRefusal, SenseKeyProjection, SenseKeyRefusal,
     sense_key_projection, verify_factory_discreetness,
 };
-use id_caps::used_caps::{UsedCaps, WANTS_VERSION};
+use id_caps::used_caps::UsedCaps;
+use id_caps::world_caps::WANTS_VERSION;
 use id_caps::world_caps::ImpurityKind;
 use proptest::prelude::*;
 

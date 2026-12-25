@@ -191,7 +191,7 @@ proptest! {
 
         // Allowlist twin check admits matching origin.
         let twin_scheme = if use_wss { "https" } else { "http" };
-        prop_assert!(ws_entry_admits(&format!("{twin_scheme}://{host}.example"), &url));
+        { let __prop_ok = (ws_entry_admits(&format!("{twin_scheme}://{host}.example"), &url)); prop_assert!(__prop_ok); };
 
         let protocols: Vec<String> = (0..proto_count).map(|i| format!("proto-{i}")).collect();
         let args = json!({
@@ -218,14 +218,14 @@ proptest! {
         }
 
         // Out-of-range message cap and idle timeout fail closed.
-        prop_assert!(validate_ws_connect(&json!({
+        { let __prop_ok = (validate_ws_connect(&json!({
             "url": format!("{scheme}://{host}.example/ws"),
             "max_message_bytes": 0,
-        })).is_err());
-        prop_assert!(validate_ws_connect(&json!({
+        })).is_err()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (validate_ws_connect(&json!({
             "url": format!("{scheme}://{host}.example/ws"),
             "idle_timeout_ms": MAX_WS_IDLE_TIMEOUT_MS + 1,
-        })).is_err());
+        })).is_err()); prop_assert!(__prop_ok); };
 
         // Subprotocol negotiation: None always ok; offered ok; unoffered fails.
         prop_assert_eq!(check_negotiated_protocol(&protocols, None), Ok(None));
@@ -259,21 +259,21 @@ proptest! {
         }
 
         // Port 0 and > 65535 fail closed.
-        prop_assert!(validate_net_connect(&json!({ "host": "a.example", "port": 0 })).is_err());
-        prop_assert!(validate_net_connect(&json!({ "host": "a.example", "port": 65536 })).is_err());
+        { let __prop_ok = (validate_net_connect(&json!({ "host": "a.example", "port": 0 })).is_err()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (validate_net_connect(&json!({ "host": "a.example", "port": 65536 })).is_err()); prop_assert!(__prop_ok); };
 
         // ws.send requires strictly one of text or data.
         let msg = "a".repeat(text_len);
         let ok_text = validate_ws_send(&json!({ "socket": socket, "text": msg }));
         prop_assert!(matches!(ok_text, Ok(ref s) if s.socket == socket && matches!(s.payload, WsPayload::Text(_))), "expected Ok(ref)");
-        prop_assert!(validate_ws_send(&json!({ "socket": socket })).is_err());
-        prop_assert!(validate_ws_send(&json!({ "socket": socket, "text": "x", "data": "eA==" })).is_err());
+        { let __prop_ok = (validate_ws_send(&json!({ "socket": socket })).is_err()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (validate_ws_send(&json!({ "socket": socket, "text": "x", "data": "eA==" })).is_err()); prop_assert!(__prop_ok); };
 
         // net.send enforces MAX_NET_SEND_BYTES and close round-trips socket id.
         let ok_net = validate_net_send(&json!({ "socket": socket, "data": "AAAA" }));
         prop_assert_eq!(ok_net, Ok((socket, "AAAA".to_owned())));
         let oversized = "A".repeat((MAX_NET_SEND_BYTES / 3 + 2) * 4);
-        prop_assert!(validate_net_send(&json!({ "socket": socket, "data": oversized })).is_err());
+        { let __prop_ok = (validate_net_send(&json!({ "socket": socket, "data": oversized })).is_err()); prop_assert!(__prop_ok); };
 
         prop_assert_eq!(validate_ws_close(&json!({ "socket": socket })), Ok(socket));
         prop_assert_eq!(validate_net_close(&json!({ "socket": socket })), Ok(socket));

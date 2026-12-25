@@ -22,8 +22,8 @@ use id_caps::platform_performance::{
     SignedPlatformPerformanceEvidence, assess_update_budget, classify_performance_evidence,
 };
 use id_caps::query_ceiling::{CeilingAttenuateError, CeilingQueryCap};
-use id_core::freshness::{FreshnessFrontier, InputFrontier, InputId};
-use id_core::graph::id::LogicalGraphId;
+use id_core::freshness::{Frontier, InputFrontier, InputId};
+use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use proptest::prelude::*;
 
@@ -31,8 +31,8 @@ fn arb_power() -> impl Strategy<Value = Power> {
     prop::sample::select(Power::ALL.to_vec())
 }
 
-fn frontier_at(input: &str, head_seq: u64) -> FreshnessFrontier {
-    FreshnessFrontier::from_inputs([(InputId::new(input), InputFrontier::list(head_seq, 0))])
+fn frontier_at(input: &str, head_seq: u64) -> Frontier {
+    Frontier::from_inputs([(InputId::new(input), InputFrontier::list(head_seq, 0))])
 }
 
 fn sample_query(graph_byte: u8) -> Query {
@@ -183,7 +183,7 @@ proptest! {
 
         let signed = SignedPlatformPerformanceEvidence::sign(ev, &key);
         let status = classify_performance_evidence(&decl, Some(&signed));
-        prop_assert!(matches!(status, Ok(PerformanceEvidenceStatus::Measured(_))), "expected Ok(PerformanceEvidenceStatus::Measured)");
+        prop_assert!(matches!(status, Ok(PerformanceEvidenceStatus::Verified(_))), "expected Ok(PerformanceEvidenceStatus::Verified)");
 
         // Absent evidence classifies as Unknown.
         prop_assert_eq!(
@@ -191,12 +191,12 @@ proptest! {
             Ok(PerformanceEvidenceStatus::Unknown)
         );
 
-        // Update budget passes iff observed_ups >= required_ups.
-        let budget = assess_update_budget(&decl, Some(&signed), required_ups);
-        prop_assert!(budget.is_ok());
-        if let Ok(b) = budget {
-            prop_assert_eq!(b.meets_budget(), observed_ups >= required_ups);
-        }
+        // Update budget is met iff observed_ups >= required_ups.
+        let budget = assess_update_budget(&decl, Some(&signed), "runner-x86_64", required_ups);
+        prop_assert_eq!(
+            matches!(budget, id_caps::platform_performance::PerformanceBudgetStatus::MeetsBudget { .. }),
+            observed_ups >= required_ups
+        );
     }
 
     #[test]

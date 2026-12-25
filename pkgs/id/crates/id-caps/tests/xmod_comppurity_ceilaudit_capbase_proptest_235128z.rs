@@ -100,7 +100,7 @@ proptest! {
 
         let max_purity = match purity_idx {
             0 => PurityLevel::L1Pure,
-            1 => PurityLevel::L2ScopedPure,
+            1 => PurityLevel::L2ReproducibleWithDeps,
             _ => PurityLevel::UnscopedImpure,
         };
         let bounded = audit_default_registry_with_purity_ceiling(max_purity);
@@ -156,7 +156,7 @@ proptest! {
                 BaselineHistoryKind::Accept,
                 at,
             );
-            prop_assert_ne!(baseline.baseline_key, other.baseline_key);
+            prop_assert_ne!(&baseline.baseline_key, &other.baseline_key);
         }
 
         // Revoking an existing class removes it and returns true; revoking again returns false.

@@ -85,20 +85,32 @@ proptest! {
         let identity = ProviderIdentity::from_verifying_key(&signing_key.verifying_key());
         let decl = gemini_platform_declaration(identity, epoch, issued_at);
 
+        // The evidence sidecar's current shape: it binds the base
+        // declaration digest and records the measurement context; the
+        // percentile fields of the old shape no longer exist.
+        let _ = (epoch, issued_at, p50_us, p95_delta, p99_delta, identity);
         let evidence = PlatformPerformanceEvidence {
             format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
-            platform: decl.platform.clone(),
-            identity,
-            epoch,
-            declaration_digest: decl.digest(),
-            measured_at: issued_at,
-            expires_at: None,
-            fixture_id: "bench.v1".to_owned(),
+            base_declaration_digest: decl.digest(),
+            guest: "guest.app".to_owned(),
+            guest_version: "1".to_owned(),
+            runtime: "runtime".to_owned(),
+            runtime_version: "1".to_owned(),
+            fixture: "bench.v1".to_owned(),
+            fixture_version: "1".to_owned(),
+            fixture_digest: decl.digest(),
+            entity_count: 128,
+            update_count: 1_000,
+            query_profile: vec!["scan".to_owned()],
+            component_access: vec!["root".to_owned()],
+            host_profile: "host".to_owned(),
+            cpu_model: "cpu".to_owned(),
+            cpu_cores: 4,
+            memory_bytes: 1_024 * 1_024,
+            os_release: "os".to_owned(),
+            minimum_updates_per_second: 100,
             sample_count: 100,
-            update_p50_us: p50_us,
-            update_p95_us: p50_us.saturating_add(p95_delta),
-            update_p99_us: p50_us.saturating_add(p95_delta).saturating_add(p99_delta),
-            memory_peak_bytes: 1_024 * 1_024,
+            measurement_window_ms: 1_000,
         };
         let signed = SignedPlatformPerformanceEvidence::sign(evidence, &signing_key);
         prop_assert_eq!(signed.digest().len(), 64);
@@ -129,8 +141,8 @@ proptest! {
             unknown_use: false,
         };
         let full_offered = OfferedSide {
-            platform: "test-platform".to_owned(),
-            offered: declared_set,
+            capabilities: declared_set,
+            components: BTreeSet::new(),
         };
 
         let ok_report = preflight(&declared, &scanned, &full_offered, &PROVIDER_REGISTRY);
@@ -139,8 +151,8 @@ proptest! {
 
         // Removing the required capability from offered causes a blocking disagreement.
         let empty_offered = OfferedSide {
-            platform: "test-platform".to_owned(),
-            offered: BTreeSet::new(),
+            capabilities: BTreeSet::new(),
+            components: BTreeSet::new(),
         };
         let blocked_report = preflight(&declared, &scanned, &empty_offered, &PROVIDER_REGISTRY);
         prop_assert!(!blocked_report.passes());

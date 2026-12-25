@@ -66,7 +66,7 @@ proptest! {
         idx in 0usize..1024usize,
         seed in prop::array::uniform32(any::<u8>()),
     ) {
-        let manifests = PROVIDER_REGISTRY.all();
+        let manifests = PROVIDER_REGISTRY.entries();
         if manifests.is_empty() {
             return Ok(());
         }
@@ -154,7 +154,7 @@ proptest! {
     fn library_gate_accepts_known_requirement_when_all_subsets_hold(
         idx in 0usize..1024usize,
     ) {
-        let manifests = PROVIDER_REGISTRY.all();
+        let manifests = PROVIDER_REGISTRY.entries();
         if manifests.is_empty() {
             return Ok(());
         }
@@ -310,7 +310,7 @@ proptest! {
             prop_assert_eq!(prov.sequence, seq);
             prop_assert_eq!(prov.digest(), prov.digest());
         }
-        prop_assert_eq!(ledger.used(cap.grant), quota);
+        prop_assert_eq!(ledger.used(&cap.grant), quota);
         // Next creation using parent cap is also denied because grant quota is shared.
         let denied = ledger.authorize(&cap, &req, expires_at - 1);
         prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted(_))), "expected Err(CreationDenial::QuotaExhausted)");

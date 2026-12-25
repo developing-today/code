@@ -222,7 +222,7 @@ proptest! {
         program in prop::array::uniform32(any::<u8>()),
         analyzer in prop::array::uniform32(any::<u8>()),
     ) {
-        let manifests = PROVIDER_REGISTRY.all();
+        let manifests = PROVIDER_REGISTRY.entries();
         if manifests.is_empty() {
             return Ok(());
         }

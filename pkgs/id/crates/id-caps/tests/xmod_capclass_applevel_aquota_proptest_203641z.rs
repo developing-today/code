@@ -95,7 +95,7 @@ proptest! {
 
     #[test]
     fn cap_class_every_catalog_entry_has_known_class(idx in 0usize..1024usize) {
-        let manifests = PROVIDER_REGISTRY.all();
+        let manifests = PROVIDER_REGISTRY.entries();
         if manifests.is_empty() {
             return Ok(());
         }

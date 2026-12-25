@@ -266,17 +266,17 @@ fn local_ownership_scopes_fail_closed_first_even_with_invalid_table() -> Result<
     for scope in [OwnershipScope::LocalOwner, OwnershipScope::LocalPetname] {
         let expected = Err(LeasePolicyError::LocalOwnershipCannotExpire { scope });
         assert_eq!(broken.policy_for_scope(scope), expected);
-        assert_eq!(broken.validate_batch_size(scope, 0), expected);
-        assert_eq!(broken.negotiate_for_scope(scope, Some(0), true), expected);
+        assert_eq!(broken.validate_batch_size(scope, 0).err(), expected.err());
+        assert_eq!(broken.negotiate_for_scope(scope, Some(0), true).err(), expected.err());
         assert_eq!(
-            broken.negotiate_for_scope(scope, Some(u64::MAX), false),
-            expected
+            broken.negotiate_for_scope(scope, Some(u64::MAX), false).err(),
+            expected.err()
         );
         assert_eq!(
-            broken.validate_renewal_request_for_scope(scope, &token, Some(60_000)),
-            expected
+            broken.validate_renewal_request_for_scope(scope, &token, Some(60_000)).err(),
+            expected.err()
         );
-        assert_eq!(broken.verify_token_for_scope(scope, &token, &ctx), expected);
+        assert_eq!(broken.verify_token_for_scope(scope, &token, &ctx).err(), expected.err());
         assert_eq!(
             LeasePolicyError::LocalOwnershipCannotExpire { scope }.code(),
             "local_ownership_cannot_expire"

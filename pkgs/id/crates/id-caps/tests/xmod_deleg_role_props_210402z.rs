@@ -11,7 +11,8 @@ use id_caps::agent_delegation::{
     AgentId, DELEGATION_DEPTH, DEFAULT_LIFETIME_SECS, Delegation, DelegationRefusal, EdgeScopes,
     MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role, RoleBinding, authorize_edge, verify_join,
 };
-use id_caps::agent_quota::{AgentQuotaLedger, Quota};
+use id_caps::agent_quota_ledger::AgentQuotaLedger;
+use id_caps::mcp_policy::Quota;
 use id_caps::role_config::{QuotaClass, RoleConfigError, RoleRegistry};
 use id_caps::task_delegation::{
     Assignee, DelegationError, MAX_REASON_BYTES, TaskDelegation, delegation_board,
