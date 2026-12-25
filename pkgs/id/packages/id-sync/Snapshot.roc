@@ -1,17 +1,17 @@
 ## Pure monotonic snapshot checkpoint tracker, retention policy, and log-compaction floor.
 Snapshot := {}.{
-    Meta := {
+    Meta : {
         id : Str,
         sequence : U64,
         byte_size : U64,
         created_at_ms : U64,
-    }.{}
+    }
 
-    Policy := {
+    Policy : {
         max_events : U64,
         max_age_ms : U64,
         retain_count : U64,
-    }.{}
+    }
 
     ## Create a validated snapshot policy (all three thresholds must be positive).
     policy : U64, U64, U64 -> Try(Policy, [InvalidPolicy])
