@@ -221,12 +221,13 @@ pub async fn open_in_root(root: &Path, name: &str) -> Result<(WorldService, Open
 // Both standalone replay and supervisor transitions use the catalog's label,
 // never a request or the journal sidecar. The journal rechecks under its lock
 // before reading/recovering bytes or opening ancillary world stores.
-pub(super) async fn open_in_root_with_jurisdiction(
+pub(crate) async fn open_in_root_with_jurisdiction(
     root: &Path,
     name: &str,
     jurisdiction: Option<&str>,
 ) -> Result<(WorldService, OpenReport)> {
     validate_name(name)?;
+    crate::host_replica::check_no_replica_collision_for_dir(root, name)?;
     let dir = root.join(name);
     anyhow::ensure!(dir.is_dir(), "no world named {name:?} in this data root");
     let (world_limits, runtime_limits) = host_limits();
@@ -259,6 +260,11 @@ pub(super) async fn open_in_root_with_jurisdiction(
 /// does not parse is reported in [`WorldInspection::journal_error`], not
 /// as an error, so a damaged world can still be inspected.
 pub fn inspect_world(root: &Path, file: &HostFile, name: &str) -> Result<WorldInspection> {
+    // A recorded name that is not a plain directory name must never
+    // reach the `root.join(name)` below (#25201): a host file carrying
+    // `../elsewhere` would otherwise make inspection read outside
+    // `root`.
+    validate_name(name)?;
     let record = file
         .worlds
         .get(name)
@@ -522,7 +528,7 @@ pub const HOST_KEY_NAME: &str = "host.key";
 /// contract below. An operator who means to replace a world archives
 /// or deletes it first (deletion leaves the tombstone, which then
 /// refuses stale exports on its own terms) and imports after.
-pub(super) async fn restore_export_dir(
+pub(crate) async fn restore_export_dir(
     root: &Path,
     file: &HostFile,
     path: &Path,
@@ -530,6 +536,7 @@ pub(super) async fn restore_export_dir(
 ) -> Result<ExportManifest> {
     let manifest = read_export_manifest(path).await?;
     validate_name(&manifest.world)?;
+    crate::host_replica::check_no_replica_collision(root, &manifest.world, Some(&manifest.world))?;
     if file.worlds.contains_key(&manifest.world) {
         bail!(
             "world {:?} is already in this data root: archive or move it before restoring",
@@ -582,4 +589,99 @@ pub async fn import_into_root(
     file.adopt(root, &manifest.world, actor)?;
     file.save(root)?;
     Ok(manifest)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn world_egress_of_preserves_allowlist_and_static_caps(
+            hosts in prop::collection::btree_set("[a-z0-9-]{1,12}\\.example\\.com", 0..8),
+        ) {
+            let mut limits = WorldLimits::default();
+            limits.http_fetch_hosts = hosts.clone();
+            let egress = WorldEgress::of(&limits);
+
+            let expected_hosts: Vec<String> = hosts.into_iter().collect();
+            prop_assert_eq!(egress.http_fetch_hosts, expected_hosts);
+            prop_assert_eq!(
+                egress.fetches_per_window,
+                u64::try_from(crate::world_caps::MAX_HTTP_FETCH_BURST).unwrap_or(u64::MAX)
+            );
+            prop_assert_eq!(egress.window_ms, crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
+            prop_assert_eq!(
+                egress.request_url_bytes,
+                u64::try_from(crate::world_caps::MAX_HTTP_FETCH_URL_BYTES).unwrap_or(u64::MAX)
+            );
+            prop_assert_eq!(
+                egress.response_bytes,
+                u64::try_from(crate::world_caps::MAX_HTTP_FETCH_RESPONSE_BYTES).unwrap_or(u64::MAX)
+            );
+        }
+
+        #[test]
+        fn host_ceilings_of_matches_world_and_runtime_limits(
+            participants in 1_usize..4096_usize,
+            chat_bytes in 1_usize..65_536_usize,
+            input_bytes in 1_usize..65_536_usize,
+            presentation_bytes in 1_usize..65_536_usize,
+            snapshot_bytes in 1_usize..65_536_usize,
+            retained_events in 0_usize..4096_usize,
+            checkpoint_every in any::<u64>(),
+            total_memory_bytes in 1_u64..1_000_000_000_u64,
+        ) {
+            let mut world = WorldLimits::default();
+            world.participants = participants;
+            world.chat_bytes = chat_bytes;
+            world.input_bytes = input_bytes;
+            world.presentation_bytes = presentation_bytes;
+            world.snapshot_bytes = snapshot_bytes;
+            world.retained_events = retained_events;
+            world.checkpoint_every = checkpoint_every;
+
+            let mut runtime = RuntimeLimits::default();
+            runtime.total_memory_bytes = total_memory_bytes;
+
+            let ceilings = HostCeilings::of(&world, &runtime);
+            prop_assert_eq!(ceilings.participants, participants as u64);
+            prop_assert_eq!(ceilings.chat_bytes, chat_bytes as u64);
+            prop_assert_eq!(ceilings.input_bytes, input_bytes as u64);
+            prop_assert_eq!(ceilings.presentation_bytes, presentation_bytes as u64);
+            prop_assert_eq!(ceilings.snapshot_bytes, snapshot_bytes as u64);
+            prop_assert_eq!(ceilings.retained_events, retained_events as u64);
+            prop_assert_eq!(ceilings.checkpoint_every, checkpoint_every);
+            prop_assert_eq!(ceilings.total_memory_bytes, total_memory_bytes);
+        }
+
+        #[test]
+        fn world_run_limits_resolve_never_exceeds_host_hard_ceilings(
+            req_total_mem in prop::option::of(1_u64..=1_000_000_000_u64),
+            req_native_cpu in prop::option::of(1_u64..=3600_u64),
+        ) {
+            let hard = RuntimeLimits::default();
+            let baseline = WorldRunLimits::resolve(None, hard).unwrap();
+            prop_assert_eq!(baseline.total_memory_bytes, hard.total_memory_bytes);
+            prop_assert_eq!(baseline.native_cpu_seconds, hard.native.cpu_seconds);
+            prop_assert_eq!(baseline.native_memory_bytes, hard.native.memory_bytes);
+
+            let mut profile = crate::world_limits::WorldExecutionProfile::default();
+            profile.total_memory_bytes = req_total_mem;
+            profile.native_cpu_seconds = req_native_cpu;
+            let resolved = WorldRunLimits::resolve(Some(profile), hard).unwrap();
+            prop_assert!(resolved.total_memory_bytes <= hard.total_memory_bytes);
+            prop_assert!(resolved.native_cpu_seconds <= hard.native.cpu_seconds);
+            prop_assert!(resolved.native_memory_bytes <= hard.native.memory_bytes);
+            if let Some(req) = req_total_mem {
+                prop_assert_eq!(resolved.total_memory_bytes, req.min(hard.total_memory_bytes));
+            }
+            if let Some(req) = req_native_cpu {
+                prop_assert_eq!(resolved.native_cpu_seconds, req.min(hard.native.cpu_seconds));
+            }
+        }
+    }
 }

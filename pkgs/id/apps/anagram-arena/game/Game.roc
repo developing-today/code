@@ -9,7 +9,7 @@ import rng.Rng
 
 Rack : { base : Str, words : List(Str) }
 
-Command : [Reset, Shuffle, GiveUp, Guess(Str), Invalid]
+Command : [Reset, Shuffle, GiveUp, Hint, Next, Guess(Str), Invalid]
 
 Model : {
     seed : U64,
@@ -20,6 +20,9 @@ Model : {
     turns : U64,
     score : U64,
     over : Bool,
+    round : U64,
+    total : U64,
+    streak : U64,
     history : List(Str),
 }
 
@@ -51,7 +54,7 @@ target_score : U64
 target_score = 24
 
 help_line : Str
-help_line = "Type a word made from the rack, shuffle, giveup, or reset"
+help_line = "Type a word made from the rack, hint, shuffle, giveup, next (after the round), or reset\n[Hint] [Shuffle] [GiveUp] [Next] [Reset]"
 
 ## Each rack's base word uses all seven letters and is the best word.
 racks : List(Rack)
@@ -124,9 +127,12 @@ init : U64 -> Model
 init = |seed| deal(seed)
 
 deal : U64 -> Model
-deal = |seed| {
-    rack = seed % List.len(racks)
-    order = shuffle_letters(Str.to_utf8(rack_of_index(rack).base), U64.bitwise_xor(seed, 6364136223846793005))
+deal = |seed| deal_round(seed, 1, 0, 0, [])
+
+deal_round : U64, U64, U64, U64, List(Str) -> Model
+deal_round = |seed, round, total, streak, history| {
+    rack = (seed + round - 1) % List.len(racks)
+    order = shuffle_letters(Str.to_utf8(rack_of_index(rack).base), U64.bitwise_xor(seed + round * 2654435761, 6364136223846793005))
     {
         seed: seed,
         rack: rack,
@@ -136,7 +142,10 @@ deal = |seed| {
         turns: 0,
         score: 0,
         over: Bool.False,
-        history: [],
+        round: round,
+        total: total,
+        streak: streak,
+        history: history,
     }
 }
 
@@ -145,6 +154,12 @@ update = |model, _player, raw| match parse_command(raw) {
     Reset => deal(model.seed)
     Shuffle => if model.over { model } else { shuffle(model) }
     GiveUp => if model.over { model } else { { ..model, over: Bool.True, history: List.append(model.history, "giveup") } }
+    Hint => hint(model)
+    Next => if model.over {
+        deal_round(model.seed, model.round + 1, model.total + model.score, if won(model) { model.streak + 1 } else { 0 }, List.append(model.history, "next"))
+    } else {
+        model
+    }
     Guess(word) => guess(model, word)
     Invalid => model
 }
@@ -159,6 +174,10 @@ parse_command = |raw| {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
         if text == "RESET" {
             Reset
+        } else if text == "HINT" {
+            Hint
+        } else if text == "NEXT" {
+            Next
         } else if text == "SHUFFLE" {
             Shuffle
         } else if text == "GIVEUP" or text == "GIVE UP" {
@@ -200,6 +219,33 @@ guess = |model, word| {
             over: turns >= turn_limit or List.len(found) == List.len(rack.words),
             history: List.append(model.history, "guess ${word}"),
         }
+    }
+}
+
+## Hint: first letter and length of the longest unfound word. Costs a turn,
+## so it is a real decision late in the round; recorded for replay.
+hint : Model -> Model
+hint = |model| {
+    rack = rack_of(model)
+    unfound = List.keep_if(rack.words, |w| !List.contains(model.found, w))
+    longest = List.fold(unfound, "", |best, w| if Str.count_utf8_bytes(w) > Str.count_utf8_bytes(best) { w } else { best })
+    if model.over or longest == "" {
+        model
+    } else {
+        turns = model.turns + 1
+        { ..model, turns: turns, over: turns >= turn_limit, history: List.append(model.history, "hint") }
+    }
+}
+
+hint_note : Model -> Str
+hint_note = |model| {
+    rack = rack_of(model)
+    unfound = List.keep_if(rack.words, |w| !List.contains(model.found, w))
+    longest = List.fold(unfound, "", |best, w| if Str.count_utf8_bytes(w) > Str.count_utf8_bytes(best) { w } else { best })
+    if (List.last(model.history) ?? "") == "hint" and longest != "" {
+        "Hint: a ${Str.count_utf8_bytes(longest).to_str()}-letter word starts with ${bytes_to_str(List.take_first(Str.to_utf8(longest), 1), "?")}."
+    } else {
+        ""
     }
 }
 
@@ -272,8 +318,8 @@ view : Model -> Str
 view = |model| {
     rack = rack_of(model)
     letters = Str.join_with(List.map(model.order, letter_str), " ")
-    status = "Score ${model.score.to_str()}/${target_score.to_str()} · Turn ${model.turns.to_str()}/${turn_limit.to_str()} · Found ${List.len(model.found).to_str()}/${List.len(rack.words).to_str()}"
-    tail = if model.over { ending(model) } else { last_note(model) }
+    status = "Round ${model.round.to_str()} · Total ${(model.total + model.score).to_str()} · Streak ${model.streak.to_str()} · Score ${model.score.to_str()}/${target_score.to_str()} · Turn ${model.turns.to_str()}/${turn_limit.to_str()} · Found ${List.len(model.found).to_str()}/${List.len(rack.words).to_str()}"
+    tail = if model.over { "${ending(model)} Press Next for round ${(model.round + 1).to_str()}." } else if hint_note(model) != "" { hint_note(model) } else { last_note(model) }
     "ANAGRAM ARENA  seed=${model.seed.to_str()}\nRack: ${letters}\nFound: ${Str.join_with(model.found, ", ")}\n${status}\n${tail}\n${help_line}"
 }
 
@@ -291,7 +337,7 @@ records = |model| {
     rack = rack_of(model)
     missed = if model.over { List.keep_if(rack.words, |w| !List.contains(model.found, w)) } else { [] }
     outcome = if !model.over { "in_progress" } else if won(model) { "won" } else { "lost" }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("anagram-arena") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "rack", value: RocJson.String(bytes_to_str(model.order, "")) },
@@ -300,6 +346,9 @@ records = |model| {
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "target", value: RocJson.Number(target_score.to_str()) },
         { key: "turns_used", value: RocJson.Number(model.turns.to_str()) },
+        { key: "round", value: RocJson.Number(model.round.to_str()) },
+        { key: "total", value: RocJson.Number((model.total + model.score).to_str()) },
+        { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "turns_left", value: RocJson.Number((turn_limit - model.turns).to_str()) },
         { key: "words_total", value: RocJson.Number(List.len(rack.words).to_str()) },
         { key: "over", value: RocJson.Bool(model.over) },
@@ -313,13 +362,13 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String("${model.score.to_str()} points, ${List.len(model.found).to_str()} words in ${model.turns.to_str()} turns") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted move. The other
 ## fields are stored too and must agree with a replay of the moves.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "history", value: RocJson.from_strings(model.history) },
@@ -328,20 +377,23 @@ snapshot = |model| encode(RocJson.Object([
     { key: "score", value: RocJson.Number(model.score.to_str()) },
     { key: "turns", value: RocJson.Number(model.turns.to_str()) },
     { key: "over", value: RocJson.Bool(model.over) },
-]))
+    { key: "round", value: RocJson.Number(model.round.to_str()) },
+    { key: "total", value: RocJson.Number(model.total.to_str()) },
+    { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "found", "misses", "score", "turns", "over"], |key| has_field(doc, key))
-        numbers_valid = List.all(["version", "seed", "score", "turns"], |key| has_numeric_field(doc, key))
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: deal(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
+        numbers_valid = List.all(["version", "seed", "score", "turns"], |key| RocJson.has_number_u64(doc, key))
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: deal(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and rebuilt.found == strings_field(doc, "found") and rebuilt.misses == strings_field(doc, "misses") and rebuilt.score == number_field(doc, "score") and rebuilt.turns == number_field(doc, "turns") and rebuilt.over == bool_field(doc, "over")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.found == RocJson.get_strings_or(doc, "found", []) and rebuilt.misses == RocJson.get_strings_or(doc, "misses", []) and rebuilt.score == RocJson.get_number_u64_or(doc, "score", 0) and rebuilt.turns == RocJson.get_number_u64_or(doc, "turns", 0) and rebuilt.over == RocJson.get_bool_or(doc, "over", Bool.False) and rebuilt.round == RocJson.get_number_u64_or(doc, "round", 1) and rebuilt.total == RocJson.get_number_u64_or(doc, "total", 0) and rebuilt.streak == RocJson.get_number_u64_or(doc, "streak", 0)
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -372,19 +424,8 @@ byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- deterministic test oracle ---------------------------------------------------
 
@@ -483,4 +524,19 @@ expect {
     partway = play(fixture, ["gnat", "shuffle", List.first(non_words(fixture)) ?? "ZZZ"])
     text = records(partway)
     !Str.contains(text, "\"best_word\":\"STRANGE\"") and Str.contains(text, "\"missed_words\":[]") and !Str.contains(text, "GARNETS") and !Str.contains(view(partway), "GARNETS")
+}
+
+# Lane RF: hint costs a turn and names length+first letter without leaking the
+# word; Next deals the following rack carrying total/streak; buttons declared.
+expect {
+    hinted = update(fixture, 0, "hint")
+    hinted.turns == 1 and Str.contains(view(hinted), "Hint: a 7-letter word starts with") and
+        !Str.contains(view(hinted), "STRANGE") and Str.contains(view(fixture), "[Hint]")
+}
+expect {
+    done = play(fixture, List.take_first(fixture_words, 6))
+    finished = play(done, List.take_first(non_words(fixture), 20))
+    nxt = update(finished, 0, "next")
+    update(fixture, 0, "next") == fixture and nxt.round == 2 and nxt.turns == 0 and
+        nxt.total == finished.score and nxt.streak == 1 and restore(snapshot(nxt)) == nxt
 }

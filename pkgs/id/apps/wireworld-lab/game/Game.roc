@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 
 # Wireworld Lab: a 24 by 12 circuit board on the Wireworld rules. Each cell is
@@ -7,7 +8,7 @@ import rng.Rng
 # head when one or two of its eight neighbours are heads. Cells are row-major
 # indices; the board is a byte list (0 empty, 1 conductor, 2 head, 3 tail).
 
-Command : [Reset, Step(U64), Paint(U64, U8), Line(U64, U64), Cycle(U64), Probe(U64), Load(U64), Invalid]
+Command : [Reset, Step(U64), Paint(U64, U8), Line(U64, U64), Cycle(U64), Probe(U64), Load(U64), Next, Invalid]
 
 Model : {
     seed : U64,
@@ -56,7 +57,7 @@ trace_limit : U64
 trace_limit = 48
 
 help_line : Str
-help_line = "step [n], wire|head|tail|erase X Y, line X1 Y1 X2 Y2, probe X Y, load blank|wire|clock|diode, reset"
+help_line = "[Step] [Step 10] [Next] [Reset]  step [n], wire|head|tail|erase X Y, line X1 Y1 X2 Y2, probe X Y, load blank|wire|clock|diode, next, reset"
 
 ## Presets: a name, its rows ('.' empty, '#' conductor, 'H' head, 't' tail)
 ## and the cell the probe starts on.
@@ -120,6 +121,7 @@ update = |model, _player, raw| {
         Cycle(index) => paint(model, index, (cell_at(model.cells, index) + 1) % 4)
         Probe(index) => if index == model.probe { model } else { { ..model, probe: index, trace: [] } }
         Load(index) => load_preset(model, index)
+        Next => load_preset(model, (model.preset + 1) % List.len(presets))
         Invalid => model
     }
     command = canonical(raw)
@@ -140,6 +142,7 @@ canonical = |raw| match parse_command(raw) {
     Cycle(index) => "cycle ${xy(index)}"
     Probe(index) => "probe ${xy(index)}"
     Load(index) => "load ${(List.get(presets, index) ?? { name: "blank", rows: [], probe: no_probe }).name}"
+    Next => "next"
     Invalid => ""
 }
 
@@ -184,6 +187,8 @@ parse_command = |raw| {
                 Ok(found) => Load(found.i)
                 Err(_) => Invalid
             }
+        } else if text == "next" {
+            Next
         } else if text == "clear" {
             Load(0)
         } else {
@@ -209,9 +214,10 @@ index_of = |args, offset| {
 pointer : Str -> Command
 pointer = |raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and string_field(event, "button") == "primary" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        valid = press.release and press.button == "primary" and press.is_click
+        x = press.x
+        y = press.y
         if valid and x < width and y < height { Cycle(y * width + x) } else { Invalid }
     }
     Err(_) => Invalid
@@ -331,11 +337,33 @@ hash = |model| {
     List.fold(pairs, Rng.step(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word)))
 }
 
+## Pulses the probe has seen in its trace window.
+pulses : Model -> U64
+pulses = |model| List.count_if(model.trace, |cell| cell == 2)
+
+## Every preset is a challenge with a clear goal.
+goal_text : Model -> Str
+goal_text = |model|
+    if model.preset == 0 { "Goal: build 20+ wire with an electron running" }
+    else if model.preset == 2 { "Goal: clock 3 pulses past the probe (${pulses(model).to_str()}/3)" }
+    else { "Goal: deliver an electron to the probe (${pulses(model).to_str()}/1)" }
+
+goal_met : Model -> Bool
+goal_met = |model|
+    if model.preset == 0 { count_cells(model, 1) >= 20 and count_cells(model, 2) >= 1 }
+    else if model.preset == 2 { pulses(model) >= 3 }
+    else { pulses(model) >= 1 }
+
+## 150 a pulse, 2 a wire cell, 500 for the goal.
+score : Model -> U64
+score = |model| 150 * pulses(model) + 2 * count_cells(model, 1) + (if goal_met(model) { 500 } else { 0 })
+
 view : Model -> Str
 view = |model| {
-    header = "WIREWORLD LAB  seed=${model.seed.to_str()}  ${preset_name(model)}  tick ${model.tick.to_str()}"
+    header = "WIREWORLD LAB  seed=${model.seed.to_str()}  ${preset_name(model)}  tick ${model.tick.to_str()}  ${score(model).to_str()} pts"
     counts = "Heads ${count_cells(model, 2).to_str()} · Tails ${count_cells(model, 3).to_str()} · Wire ${count_cells(model, 1).to_str()}"
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${counts}\n${probe_text(model)}\n${help_line}"
+    goal = if goal_met(model) { "${goal_text(model)}  GOAL! Next challenge with next." } else { goal_text(model) }
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${counts}\n${probe_text(model)}\n${goal}\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -355,7 +383,7 @@ records = |model| {
             { key: "state", value: RocJson.String(bytes_to_str([char_of_cell(cell_at(model.cells, model.probe))], ".")) },
         ])
     }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("wireworld-lab") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "preset", value: RocJson.String(preset_name(model)) },
@@ -370,40 +398,42 @@ records = |model| {
         { key: "trace", value: RocJson.String(trace_text(model)) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "pulses", value: RocJson.Number(pulses(model).to_str()) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("wireworld-lab") },
             { key: "result_kind", value: RocJson.String("sandbox") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String("in_progress") },
+            { key: "outcome", value: RocJson.String(if goal_met(model) { "won" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_cells(model, 2).to_str()} electrons") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command. The board,
 ## tick and hash are stored too and must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "tick", "board", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "tick")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick")
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == number_field(doc, "tick") and Str.join_with(board_rows(rebuilt), "") == string_field(doc, "board") and hash(rebuilt).to_str() == string_field(doc, "hash")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and Str.join_with(board_rows(rebuilt), "") == RocJson.get_string_or(doc, "board", "") and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -431,20 +461,8 @@ max_u64 = |a, b| if a > b { a } else { b }
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- deterministic test oracle ---------------------------------------------------
 
@@ -544,3 +562,8 @@ expect update(List.fold(script, init(3), |m, cmd| update(m, 0, cmd)), 0, "reset"
 expect restore("not json") == init(0)
 expect restore("{\"version\":1,\"seed\":2,\"history\":[],\"tick\":0,\"board\":\"\",\"hash\":\"0\"}") == init(0)
 expect restore(snapshot(init(2))) == init(2) and init(2) != init(0)
+# Challenges: goals, score, next preset.
+expect goal_met(run(load("wire"), 19)) and score(run(load("wire"), 19)) >= 650
+expect goal_met(run(load("clock"), 47)) and !goal_met(run(load("clock"), 20))
+expect update(load("wire"), 0, "next").preset == 2 and restore(snapshot(update(load("wire"), 0, "next"))) == update(load("wire"), 0, "next")
+expect Str.contains(view(run(load("wire"), 19)), "GOAL!")

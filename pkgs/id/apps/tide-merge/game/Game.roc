@@ -200,10 +200,35 @@ slide = |m, key| {
     }
 }
 
+# Word/button aliases canonicalise to the tape keys, so the path
+# and snapshot replay are unchanged.
+canonical : Str -> Str
+canonical = |key|
+    if key == "up" or key == "^" or key == "north" { "w" }
+    else if key == "down" or key == "south" { "s" }
+    else if key == "left" or key == "<" or key == "west" { "a" }
+    else if key == "right" or key == ">" or key == "east" { "d" }
+    else if key == "surge" { "x" }
+    else if key == "difficulty" or key == "level" { "v" }
+    else { key }
+
+# The slide that merges the most right now, for the hint line.
+hint : Model -> Str
+hint = |m| {
+    best = List.fold(directions, { key: "", gain: 0 }, |acc, dir| {
+        moved = shift(m.board, dir)
+        if moved.board != m.board and moved.gain > acc.gain { { key: dir, gain: moved.gain } } else { acc }
+    })
+    name = if best.key == "w" { "north" } else if best.key == "s" { "south" } else if best.key == "a" { "west" } else { "east" }
+    if best.gain > 0 { "Hint: slide ${name} (+${best.gain.to_str()})" } else { "Hint: slide to line up equal shells" }
+}
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, raw| {
+    key = canonical(raw)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
+    else if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.outcome != "in_progress" { start((m.seed + 1) % 96, m.difficulty) }
     else if m.outcome != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, m.difficulty % 3 + 1) }
     else if key == "x" and m.surges > 0 {
@@ -211,6 +236,7 @@ update = |m, pid, key|
     }
     else if List.any(directions, |dir| dir == key) { slide(m, key) }
     else { m }
+}
 
 shore : U64 -> Str
 shore = |tide|
@@ -237,10 +263,11 @@ view = |m| {
     next = incoming({ ..m, slides: m.slides + 1 })
     tide = "${shore(m.tide)} tide: ${next.to_str()}   Surges ${m.surges.to_str()}"
     select = if m.path == "" { "\nV change difficulty" } else { "" }
-    help = if m.outcome == "won" { "Three beacons lit!  reset" }
-        else if m.outcome == "lost" { "Stranded.  reset to retry" }
-        else { "${tide}\nWASD slide   X turn tide${select}" }
-    "${title}\n${stats}${grid}\n${info}\n${help}"
+    danger = if m.outcome == "in_progress" and budget(m) - m.slides <= 3 { "\nDANGER ${(budget(m) - m.slides).to_str()} slides left" } else { "" }
+    help = if m.outcome == "won" { "Three beacons lit!  next for a new voyage, reset to retry" }
+        else if m.outcome == "lost" { "Stranded.  next for a new voyage, reset to retry" }
+        else { "${tide}\nWASD slide   X turn tide${select}\n${hint(m)}${danger}" }
+    "${title}\n${stats}${grid}\n${info}\n${help}\n[^ up][< left][v down][> right] [Surge x] [Next next] [Reset reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -259,11 +286,8 @@ records = |m| {
 
 # Two header digits per field, then successful slides and surges
 # only. A complete easy run needs at most 36 + 3 action bytes.
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
-snapshot = |m| "T1${pair(m.seed)}${pair(m.difficulty)}${m.path}"
+snapshot = |m| "T1${RocText.zero_pad(m.seed, 2)}${RocText.zero_pad(m.difficulty, 2)}${m.path}"
 
 number : List(U8), U64 -> U64
 number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
@@ -363,4 +387,19 @@ expect {
     and restore("T10102s") == m and restore("XX0102") == m
     and restore("T10102aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == m
     and layout(m, 320, 400) == view(m) and Str.contains(wants(m), "subscribe")
+}
+
+# Lane SL: aliases, difficulty-preserving reset, next voyage, hint/buttons.
+expect {
+    m = init(0)
+    hard = play(m, "v")
+    won = play(play(play(m, "aa"), "www"), "aaxaw")
+    update(m, 1, "west") == update(m, 1, "a")
+    and update(m, 1, "surge") == update(m, 1, "x")
+    and update(hard, 1, "reset") == hard
+    and update(won, 1, "next") == start(1, 2)
+    and update(m, 1, "next") == m
+    and Str.contains(view(m), "[Surge x]")
+    and Str.contains(view(m), "Hint: slide")
+    and Str.contains(view({ ..m, slides: 22 }), "DANGER 2 slides left")
 }

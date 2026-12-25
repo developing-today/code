@@ -30,3 +30,4 @@ Functions, type aliases, structs, enumerations, unions, traits, and implementati
   2. Verify `T: ?Sized` allows `struct Wrapper<T: ?Sized>(T);` to instantiate with `[u8]` or `str`, whereas omitting `?Sized` rejects unsized type arguments.
   3. Verify a nested `fn inner()` inside `fn outer<T>()` referencing `T` fails with `E0401` (can't use generic parameters from outer item).
   4. Verify const generic parameters (`struct Matrix<const R: usize, const C: usize>`) distinguish `Matrix<2, 3>` from `Matrix<3, 2>` as distinct nominal types.
+- **Primary Source**: The Rust Reference, *Generics* -- https://doc.rust-lang.org/reference/items/generics.html

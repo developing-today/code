@@ -43,7 +43,10 @@ fn core_tenant_from_bytes(bytes: [u8; 16]) -> Result<CoreTenantId, TestCaseError
         .map_err(|err| TestCaseError::fail(format!("TenantId::parse failed: {err}")))
 }
 
-fn new_broker(trust_domain: &str, mode: TrustMode) -> Result<BucketBroker<MemoryStorage>, TestCaseError> {
+fn new_broker(
+    trust_domain: &str,
+    mode: TrustMode,
+) -> Result<BucketBroker<MemoryStorage>, TestCaseError> {
     let bucket = BucketRef {
         bucket_id: "xmod-shared-bucket".to_owned(),
         trust_domain: trust_domain.to_owned(),

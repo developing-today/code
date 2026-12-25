@@ -76,12 +76,6 @@ seed_count = 90
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |acc, x| acc + x)
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 narrowest : U64 -> U64
 narrowest = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 4 } else { 3 }
 
@@ -98,7 +92,7 @@ cave : U64, U64 -> List(U64)
 cave = |seed, difficulty| {
     built = List.fold(RocList.indices(cave_length + screen), { rng: seed + 1, top: 1, tops: [] }, |acc, col| {
         drift = if col % 2 == 0 and col >= 8 {
-            pick = sample(acc.rng, 3)
+            pick = Rng.park_miller_sample(acc.rng, 3)
             raised = if acc.top + pick.index == 0 { 0 } else { acc.top + pick.index - 1 }
             { rng: pick.rng, top: raised }
         } else { { rng: acc.rng, top: acc.top } }
@@ -263,7 +257,8 @@ capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { { ..start(m.seed, m.difficulty), attempts: m.attempts } }
+    else if key == "next" and m.phase == "won" { { ..start(m.seed + 1, m.difficulty), attempts: m.attempts } }
     else if key == "retry" { retry_run(m) }
     else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
     else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
@@ -272,7 +267,7 @@ update = |m, _pid, key|
     else if key == "v" and m.path == "" { { ..start(m.seed, 1 + m.difficulty % 3), attempts: m.attempts, inspect: "" } }
     # Momentary inputs record the same toggle byte as the keyboard whenever
     # they change state. Existing saves and older replay readers stay valid.
-    else if key == "x" or (key == "thrust-on" and !m.engine) or (key == "thrust-off" and m.engine) {
+    else if key == "x" or key == "w" or key == "up" or key == "space" or (key == "thrust-on" and !m.engine) or (key == "thrust-off" and m.engine) {
         { ..capped({ ..m, engine: !m.engine, path: "${m.path}x" }), inspect: "" }
     }
     else { m }
@@ -307,10 +302,12 @@ board = |m| Str.join_with(List.map(RocList.indices(cave_rows), |row| Str.join_wi
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Out of the cave! Reset to fly again." }
+    if m.phase == "won" { "Out of the cave! Next for a new cave, reset to refly this one." }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "Crashed into the rock. Reset to retry." }
     else if m.path == "" { "X starts the engine and X again cuts it. Fly 240 columns." }
+    else if copter_row(m) <= wall_top(m, m.dist + copter_col) + 1 { "ROCK ABOVE! Cut the engine." }
+    else if copter_row(m) + 1 >= wall_bottom(m, m.dist + copter_col) { "ROCK BELOW! Start the engine." }
     else if m.engine { "Engine on: climbing." }
     else { "Engine off: falling." }
 
@@ -323,7 +320,7 @@ view = |m| {
     } else {
         engine = if m.engine { "on" } else { "off" }
         status = "Distance ${m.dist.to_str()} of ${cave_length.to_str()}  Gap ${gap(m.difficulty, m.dist + copter_col).to_str()}  Engine ${engine}"
-        hint = if m.path == "" { "X engine  V level before play  retry  trace  graph" } else { "X engine  retry  trace  graph" }
+        hint = if m.phase == "won" { "[Next cave] [Reset] [Retry]" } else if m.path == "" { "[X engine] [V level] [Retry] [Reset]" } else { "[X engine] [Retry] [Reset]" }
         "CAVE COPTER  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
     }
 }
@@ -429,3 +426,14 @@ expect {
         Str.contains(rec, "\"graph_records\":{\"operations\":[")
 }
 expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+
+# Lane RL: reset keeps the chosen level, next deals a new cave after a win,
+# rock warnings and button row are shown.
+expect {
+    hard = play(init(0), "v")
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    update(hard, 1, "reset").difficulty == 3 and
+        nxt.seed == 1 and nxt.phase == "in_progress" and nxt.difficulty == won.difficulty and
+        Str.contains(view(won), "[Next cave]") and Str.contains(view(init(0)), "[X engine]")
+}

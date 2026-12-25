@@ -668,6 +668,7 @@ dispatch = |m, parts, raw_cmd| {
             "check" => cmd_check(base)
             "hint" => cmd_hint(base)
             "undo" => cmd_undo(base)
+            "next" => cmd_puzzle(base, ((m.puzzle_id % 4) + 1).to_str())
             "puzzle" => cmd_puzzle(base, arg1)
             "mode" => cmd_puzzle(base, arg1)
             _ => { ..base, notice: "Unknown '${raw_cmd}'. Type 'help' for commands." }
@@ -1068,7 +1069,7 @@ status_header = |p, m| {
     tag = if m.solved { " [SOLVED]" } else { "" }
     [
         "=== CAGE SUDOKU === #${p.id.to_str()} ${p.name}${tag} (seed ${m.seed.to_str()})",
-        "Fill ${filled.to_str()}/${total.to_str()} | Conf ${confs.to_str()} | Moves ${m.moves.to_str()} | Hints ${m.hints_used.to_str()} | Solved ${solved_n.to_str()}/4",
+        "Fill ${filled.to_str()}/${total.to_str()} | Conf ${confs.to_str()} | Moves ${m.moves.to_str()} | Hints ${m.hints_used.to_str()} | Solved ${solved_n.to_str()}/4 | Score ${score_of(m).to_str()}",
     ]
 }
 
@@ -1094,7 +1095,7 @@ view_main = |m| {
     nlines = if List.len(ntoks) == 0 { [] } else { wrap_lines(ntoks, 76, "Notes: ") }
     footer = [
         "> ${m.notice}",
-        "Cmd: set r c v | clear r c | note r c v | check | hint | undo | help",
+        "[Hint] [Undo] [Check] [Next] [Reset]  set r c v | clear r c | note r c v",
     ]
     all = List.concat(
         List.concat(header, grid_lines),
@@ -1116,6 +1117,7 @@ view_help = |m| {
         "  check             Validate rows/cols/boxes/cages (id-cage-sudoku)",
         "  hint              Fix a mistake or fill a cell with candidates",
         "  undo              Revert the most recent edit",
+        "  next              Next puzzle in the campaign (keeps solved/score)",
         "  puzzle <1..4>     1=4x4 KenKen 2=4x4 Killer 3=9x9 Classic 4=9x9 Cage",
         "  mode <name>       kenken | killer | classic | cage",
         "  reset             Reset puzzle for current seed",
@@ -1217,6 +1219,9 @@ records = |m| {
     solved_n = List.len(m.solved_ids)
     confs = conflict_count(p, m.board)
     pts = score_of(m)
+    squares = List.map_with_index(m.board, |_, i| i)
+    clashes = List.keep_if(squares, |i| cell_has_conflict(p, m.board, i))
+    listed = |parts| "[${Str.join_with(parts, ",")}]"
     summary = "Cage Sudoku ${m.phase}, puzzle #${p.id.to_str()} ${p.name}, solved ${solved_n.to_str()}/4, hints ${m.hints_used.to_str()}, moves ${m.moves.to_str()}"
     app_result = Str.join_with([
         "{\"app_id\":\"cage-sudoku\"",
@@ -1237,6 +1242,10 @@ records = |m| {
         "\"hints_used\":${m.hints_used.to_str()}",
         "\"moves\":${m.moves.to_str()}",
         "\"conflicts\":${confs.to_str()}",
+        "\"cells\":\"${Str.join_with(List.map(m.board, |d| d.to_str()), "")}\"",
+        "\"notes\":${listed(List.map(m.notes, |marks| json_quote(Str.join_with(List.map(marks, |d| d.to_str()), ""))))}",
+        "\"clashes\":${listed(List.map(clashes, |i| i.to_str()))}",
+        "\"cages\":${listed(List.map(p.cages, |c| "{\"goal\":${json_quote(cage_tag(c))},\"cells\":${listed(List.map(c.cells, |i| i.to_str()))}}"))}",
         "\"score\":${pts.to_str()}",
         "\"app_result\":${app_result}}",
     ], ",")
@@ -1593,4 +1602,24 @@ expect {
         all_lines_fit(vn, 78) and
         layout(init(0), 80, 24) == view(init(0)) and
         Str.contains(wants(init(0)), "\"v\":1")
+}
+
+# 35. Records carry the whole board, so a screen can draw it without parsing text.
+expect {
+    m = play(init(0), ["set 1 1 2", "set 1 2 2", "note 2 1 3", "note 2 1 4"])
+    r = records(m)
+    p = puzzle_by_id(m.puzzle_id)
+    Str.contains(r, "\"cells\":\"22") and Str.contains(r, "\"clashes\":[0,1") and Str.contains(r, "\"34\"") and
+        List.all(p.cages, |c| Str.contains(r, "{\"goal\":\"${cage_tag(c)}\",\"cells\":["))
+}
+
+# Lane RL: next advances the campaign keeping solved/score; score is live in
+# the header and the button row is shown.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "next")
+    m1.puzzle_id == (m0.puzzle_id % 4) + 1 and m1.solved_ids == m0.solved_ids and
+        Str.contains(view(m1), "[Hint] [Undo] [Check] [Next] [Reset]") and
+        Str.contains(view(m1), "Score ${score_of(m1).to_str()}") and
+        restore(snapshot(m1)) == m1
 }

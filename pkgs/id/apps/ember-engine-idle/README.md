@@ -5,6 +5,15 @@ An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy B
 - `pkgs/id/packages/id-ember-engine/` (`Engine.roc`) — pure kiln, fuel, bellows, ore, wood, ingots, bounded `advance` ticks (1..60), and canonical inner `EE1:` workshop snapshots.
 - `pkgs/id/packages/id-economy/` (`Currency.roc`) — integer minor-unit ledger conserving `SCR`, `IRN`, `GLS`, `COL`, and `REL` across `treasury`, `hearth`, and `beacon` escrow accounts with continuous `Currency.conserved` verification.
 
+## Manifest Contract (`app.toml`)
+
+- **App ID / Version**: `ember-engine-idle` (`0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
+- **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `bash web/build.sh`)
+- **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "text"`, `line_mode = true`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` with pure `graph_records` exported in `records`)
+
 ## Multi-Host Fit
 
 Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supporting all 8 platforms:
@@ -26,7 +35,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 | Command                                                   | Effect                                                       |
 | --------------------------------------------------------- | ------------------------------------------------------------ |
-| `stoke` / `s`                                             | Warm the hearth and gain embers (free ash-fanning when cold) |
+| `stoke` / `s`                                             | Burn 1 wood/fuel to warm the hearth and gain embers (cold ash fans back to 10 warmth only) |
 | `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)       |
 | `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +6 warmth                 |
 | `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling    |

@@ -47,8 +47,28 @@ Every view is a projection for one viewer, picked with `as p1` to `as p3` or `as
 | `new <seed> [hands]`       | Start a new match                                           |
 | `help` / `quit`            | Show the commands / leave                                   |
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `skat` (`name = "Skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/skat` (`mode = "adapter"`, `wasm_bundle = "web/skat-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`core/App.roc` emits the empty `wants` envelope `"{}"`.
+
 ## Surfaces
 
+## Manifest, wants, records, and snapshots
+Declared in `app.toml` and implemented in `core/App.roc`:
+- **Manifest:** `id = "skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/skat` (`mode = "adapter"`, `wasm_bundle = "web/skat-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
+- **`records`**: emits JSON with `app_id` (`"skat"`), `viewer`, `hand`, `dealer`, `phase`, `turn`, `auction`, `game`, `trick`, `last_trick`, `tricks_taken`, `cards_held`, `scores`, `journal`, `steps`, `last_msg`, and `app_result` (`app_id`, `result_kind: "match"`, `players`, `outcome`: winning seat name, `"tie"`, or `"in_progress"`).
+- **`snapshot` / `restore`**: encodes JSON tagged `"v": "SKAT-1"` with `seed`, `hands`, `moves`, `viewer`, `steps`, and `last_msg`. `restore` validates `"SKAT-1"`, `1 <= seed < 1000000007`, `1 <= hands <= 36`, move count limits, valid `viewer`, and full replay without `ERROR`, falling back to `init(0)` on failure.
+## Surfaces and build
 - `program/` runs on `roc-world`.
 - `web/` builds `web/skat-web.wasm` for `roc-web-wasm`; the page buttons send `pass`, `hold`, `pickup`, `new 1` and `help`.
 - `stdio/` reads one command per line and prints the viewer's table after each.
+From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 28 inline `expect` tests):
+```sh
+roc test apps/skat/core/main.roc
+bash apps/skat/program/build.sh
+bash apps/skat/web/build.sh
+bash apps/skat/stdio/build.sh
+```

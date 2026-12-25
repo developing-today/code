@@ -40,3 +40,8 @@ This supplement synthesizes OpenTelemetry Collector `filterprocessor` behavior -
 ## 5. Sources
 
 - [OpenTelemetry Collector Filter Processor (`filterprocessor/README.md`) -- GitHub](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/filterprocessor/README.md)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Entire telemetry batch dropped on one malformed attribute | Setting `error_mode: propagate` on a filter condition that parses optional or untrusted fields | Keep `error_mode: ignore` (or `silent` on noisy debug paths) and reserve `propagate` strictly for fail-closed compliance filters |
+| Accidentally dropping more telemetry than intended | Splitting two criteria across separate list entries in `*_conditions` (which are OR-ed) instead of combining them with `and` | Combine conjunctive drop predicates into a single OTTL expression using `and` and parentheses `()` |
+| Silent over-filtering hides production outages | Deploying new drop rules without monitoring drop ratio | Alert on anomalies in `otelcol_processor_incoming_items` vs. `otelcol_processor_outgoing_items` per `otel.signal` |

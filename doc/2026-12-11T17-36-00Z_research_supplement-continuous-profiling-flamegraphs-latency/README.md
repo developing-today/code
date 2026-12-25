@@ -55,3 +55,10 @@ Long-lived Rust daemons rarely suffer classic use-after-free bugs, but they freq
 3. [HdrHistogram: High Dynamic Range Histogram](https://hdrhistogram.org/)
 4. [hdrhistogram Crate Documentation](https://docs.rs/hdrhistogram/latest/hdrhistogram/)
 5. [dhat Crate Documentation](https://docs.rs/dhat/latest/dhat/)
+Tracing spans show *which* request was slow, but diagnosing why a Rust daemon burns CPU, leaks heap memory over weeks, or exhibits p999 latency spikes requires continuous low-overhead profiling and accurate latency histograms:
+- **Coordinated omission**: When a benchmark generator waits for one request to finish before sending the next, a 2-second GC or lock stall records only *one* slow sample instead of all requests that would have queued behind the stall in production. Recording expected-vs-actual service time (`record_correcting_for_coordinated_omission`) or driving open-loop arrival rates exposes true user-visible tail latency.
+| Diagnostic Tool | Overhead | Primary Signal | Best Environment |
+| --- | --- | --- | --- |
+| `pprof-rs` / Flamegraphs | ~1% when sampling | Hot CPU call stacks | On-demand production / staging admin endpoint |
+| `hdrhistogram` | O(1) ns per sample | Accurate p50/p99/p999 + coordinated-omission correction | Production metrics and open-loop load tests |
+| `dhat-rs` | High (instrumented allocator) | Allocation churn, peak live heap, exact test budgets | CI regression tests and staging soak runs |

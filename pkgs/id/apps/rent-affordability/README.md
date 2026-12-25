@@ -10,14 +10,15 @@ Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset 
 
 ## Platforms & build
 
-`app.toml` declares all eight supported platforms: `roc-world`, `roc-web-wasm`,
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
-(`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rent-affordability-web.wasm"`,
-`purity = "pure"`, `permissions = []`).
+Declared in `app.toml` (`id = "rent-affordability"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/rent-affordability"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rent-affordability-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Build & test:** From `pkgs/id/apps/rent-affordability/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+roc test core/main.roc  # 25 inline expect checks in core/App.roc
+bash program/build.sh   # outputs program/rent-affordability.wasm
+bash web/build.sh       # outputs web/rent-affordability-web.wasm
+bash stdio/build.sh     # outputs stdio/rent-affordability-stdio
 ```

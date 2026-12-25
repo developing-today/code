@@ -13,7 +13,7 @@ const app = await WebWasmApp.instantiate(bytes);
 const script = ["tick", "tick", "jump", "tick", "tick", "tick", "tick", "slide", "tick", "tick"];
 
 app.reset(42);
-assert.equal(app.wants().subscribe?.[0], "time.tick:17");
+assert.equal(app.wants().subscribe?.[0], "time.tick:120");
 for (const ev of script) app.update(1, ev);
 const snap1 = app.snapshot();
 const rec1 = app.records();

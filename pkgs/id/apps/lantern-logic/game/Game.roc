@@ -53,11 +53,6 @@ gap = |a, b| if a > b { a - b } else { b - a }
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- puzzles -----------------------------------------------------------------
 
@@ -151,7 +146,7 @@ place = |n, acc, left, tries|
     if left == 0 or tries == 0 {
         acc
     } else {
-        d = sample(acc.rng, n * n)
+        d = Rng.park_miller_sample(acc.rng, n * n)
         crowded = (List.get(acc.grid, d.index) ?? 0) == 1 or lit_around(n, acc.grid, d.index) > 0
         if crowded {
             place(n, { rng: d.rng, grid: acc.grid }, left, tries - 1)
@@ -167,7 +162,7 @@ open_windows = |pz, truth, rng|
         pz
     } else {
         n = pz.side
-        d = sample(rng, n * n)
+        d = Rng.park_miller_sample(rng, n * n)
         taken = (List.get(truth, d.index) ?? 0) == 1 or (List.get(pz.windows, d.index) ?? 0) != 0
         if taken {
             open_windows(pz, truth, d.rng)
@@ -294,14 +289,57 @@ mark = |m, key| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## Buttons, arrows, words and capitals canonicalise to the tape keys.
+canon : Str -> Str
+canon = |key|
+    if key == "^" or key == "up" or key == "W" { "w" }
+    else if key == "down" or key == "S" { "s" }
+    else if key == "<" or key == "left" or key == "A" { "a" }
+    else if key == ">" or key == "right" or key == "D" { "d" }
+    else if key == "lantern" or key == "enter" or key == "space" or key == "X" { "x" }
+    else if key == "dot" or key == "Z" { "z" }
+    else if key == "hint" or key == "H" { "h" }
+    else if key == "undo" or key == "U" { "u" }
+    else if key == "level" or key == "V" { "v" }
+    else { key }
+
+## Hint: jump the cursor to the first switch still dark (or, when all
+## are lit, to a lantern that should not be there). Recorded on the
+## tape as `h`, so restore replays it; each hint costs 100 points.
+hint : Model -> Model
+hint = |m| {
+    cells = RocList.indices(m.side * m.side)
+    dark = List.keep_if(cells, |i| (List.get(m.truth, i) ?? 0) == 1 and (List.get(m.board, i) ?? 0) != 1)
+    wrong = List.keep_if(cells, |i| (List.get(m.truth, i) ?? 0) == 0 and (List.get(m.board, i) ?? 0) == 1)
+    target = List.first(dark) ?? (List.first(wrong) ?? (m.cy * m.side + m.cx))
+    { ..m, cx: target % m.side, cy: target / m.side, path: "${m.path}h" }
+}
+
+hints_used : Model -> U64
+hints_used = |m| List.count_if(Str.to_utf8(m.path), |b| b == 104)
+
+## Undo replays the tape minus its last input, so snapshots stay exact.
+undo : Model -> Model
+undo = |m|
+    if m.path == "" { m }
+    else {
+        kept = Str.join_with(List.drop_last(Str.split_on(m.path, ""), 1), "")
+        play(start(m.seed, m.difficulty), kept)
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = canon(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" { if m.phase == "won" { start(m.seed + 1, m.difficulty) } else { m } }
+    else if key == "u" { undo(m) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
     else if key == "x" or key == "z" { capped(mark(m, key)) }
+    else if key == "h" { capped(hint(m)) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
@@ -310,8 +348,22 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 points : Model -> U64
 points = |m| {
     par = 2 * switches(m)
-    if m.phase != "won" { 0 } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
+    base = if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
+    penalty = 100 * hints_used(m)
+    if m.phase != "won" { 0 } else if base > penalty + 100 { base - penalty } else { 100 }
 }
+
+## Live score while playing: 50 per lantern standing, so the number
+## moves before the solve lands.
+live_score : Model -> U64
+live_score = |m| if m.phase == "won" { points(m) } else { 50 * total(lamps(m)) }
+
+grade : Model -> Str
+grade = |m|
+    if hints_used(m) == 0 and m.marks <= switches(m) { "S" }
+    else if hints_used(m) <= 1 and m.marks <= 2 * switches(m) { "A" }
+    else if hints_used(m) <= 3 { "B" }
+    else { "C" }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -358,8 +410,9 @@ notice = |m| {
 view : Model -> Str
 view = |m| {
     lit = total(lamps(m))
-    hint = if m.path == "" { "WASD move  X lantern  Z dot  V level before play" } else { "WASD move  X lantern  Z dot" }
-    "LANTERN LOGIC  ${level_name(m)}  ${points(m).to_str()} pts\n${grid_text(m)}\nLanterns ${lit.to_str()} of ${switches(m).to_str()}  Presses ${m.marks.to_str()}\n${notice(m)}\n${hint}"
+    controls_line = if m.path == "" { "[^] [down] [<] [>] [lantern] [dot] [level] before play" } else { "[^] [down] [<] [>] [lantern] [dot] [hint] [undo] [next] [reset]" }
+    won_line = if m.phase == "won" { "  Grade ${grade(m)}" } else { "" }
+    "LANTERN LOGIC  ${level_name(m)}  Score ${live_score(m).to_str()} pts${won_line}\n${grid_text(m)}\nLanterns ${lit.to_str()} of ${switches(m).to_str()}  Presses ${m.marks.to_str()}  Hints ${hints_used(m).to_str()}\n${notice(m)}\n${controls_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -367,7 +420,7 @@ layout = |m, _width, _height| view(m)
 
 records : Model -> Str
 records = |m| Record.completion({
-    app_id: "lantern-logic", title: "Lantern Logic", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    app_id: "lantern-logic", title: "Lantern Logic", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: live_score(m),
     fields: [{ name: "marks", value: m.marks }, { name: "switches", value: switches(m) }, { name: "windows", value: window_count(m) }],
 })
 
@@ -462,3 +515,19 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdz"))) == play(
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("LL1104") == init(0) and restore("LL1002") == init(0) and restore("LL1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":650") and Str.contains(view(play(init(0), route_zero)), "Solved!")
+
+# Hint jumps to the first dark switch, costs points, undoes cleanly;
+# undo also reopens a won game, and next deals the following seed.
+expect {
+    m = init(0)
+    hinted = update(m, 1, "hint")
+    won = play(m, route_zero)
+    hinted.cx == 2 and hinted.cy == 0 and hints_used(hinted) == 1
+    and restore(snapshot(hinted)) == hinted and update(hinted, 1, "undo") == m
+    and points({ ..won, path: "${won.path}h" }) == 550
+    and update(won, 1, "undo").phase == "in_progress"
+    and update(won, 1, "next").seed == 1 and update(won, 1, "next").difficulty == 2
+    and update(m, 1, "next") == m and update(m, 1, "left") == m
+    and update(m, 1, "right") == play(m, "d") and live_score(play(m, "ddx")) == 50
+    and Str.contains(view(won), "Grade S") and Str.contains(view(m), "[hint]") == Bool.False
+}

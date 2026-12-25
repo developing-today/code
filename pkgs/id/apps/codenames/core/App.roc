@@ -97,7 +97,7 @@ word_bank = [
 init : U64 -> Model
 init = |seed| {
     actual_seed = if seed == 0 { 1 } else { seed }
-    board_words = List.map(seq(25), |i| List.get(word_bank, (i + actual_seed) % List.len(word_bank)) ?? "WORD")
+    board_words = List.map(RocList.indices(25), |i| List.get(word_bank, (i + actual_seed) % List.len(word_bank)) ?? "WORD")
     base_key = List.concat(
         List.concat(List.concat(repeat_role(0, 9), repeat_role(1, 8)), repeat_role(2, 7)),
         [3],
@@ -130,11 +130,18 @@ init = |seed| {
 wants : Model -> Str
 wants = |_model| "{}"
 
+help_text : Str
+help_text = "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal | reset | help | usage | quit"
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = Line.parse_line(raw)
-    n = apply(m, cmd.command, cmd.args)
-    if cmd.command == "" { n } else { { ..n, history: List.append(n.history, raw), steps: m.steps + 1 } }
+    if cmd.command == "reset" {
+        init(m.seed)
+    } else {
+        n = apply(m, cmd.command, cmd.args)
+        if cmd.command == "" { n } else { { ..n, history: List.append(n.history, raw), steps: m.steps + 1 } }
+    }
 }
 
 apply : Model, Str, List(Str) -> Model
@@ -163,7 +170,8 @@ apply = |m, command, args| match command {
         integrity = if board_commitment(m.seed, m.key) == m.commitment { "ok" } else { "mismatch" }
         { ..m, revealed: Bool.True, journal: add(m.journal, "key revealed ${key_text} commitment=${integrity}"), last_msg: "REVEALED ${key_text} commitment=${integrity}" }
     } else { err(m, "not_over") }
-    "help" => { ..m, last_msg: "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal" }
+    "help" => { ..m, last_msg: help_text }
+    "usage" => { ..m, last_msg: help_text }
     "quit" => { ..m, last_msg: "BYE codenames" }
     "" => m
     _ => err(m, "unknown_command")
@@ -213,7 +221,7 @@ header : Model -> Str
 header = |m| "CODENAMES team=${m.team} phase=${m.phase} clue=${m.clue} ${U64.to_str(m.clue_count)} commit=${short(m.commitment)}"
 
 projection : Model -> List(Str)
-projection = |m| List.map(seq(25), |i| {
+projection = |m| List.map(RocList.indices(25), |i| {
     word = List.get(m.words, i) ?? "WORD"
     role = List.get(m.key, i) ?? 2
     shown = contains_u64(m.opened, i)
@@ -251,7 +259,7 @@ records = |m| json(RocJson.Object([
     { key: "team", value: RocJson.String(m.team) },
     { key: "commitment", value: RocJson.String(m.commitment) },
     { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
-    { key: "journal", value: RocJson.Array(List.map(m.journal, |s| RocJson.String(s))) },
+    { key: "journal", value: RocJson.from_strings(m.journal) },
     { key: "winner", value: RocJson.String(m.winner) },
     { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
 ]))
@@ -260,7 +268,7 @@ snapshot : Model -> Str
 snapshot = |m| json(RocJson.Object([
     { key: "version", value: RocJson.String("CODENAMES1") },
     { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "history", value: RocJson.Array(List.map(m.history, |s| RocJson.String(s))) },
+    { key: "history", value: RocJson.from_strings(m.history) },
 ]))
 
 restore : Str -> Model
@@ -293,11 +301,11 @@ err : Model, Str -> Model
 err = |m, code| { ..m, last_msg: "ERROR: ${code}" }
 
 repeat_role : U64, U64 -> List(U64)
-repeat_role = |role, count| List.map(seq(count), |_i| role)
+repeat_role = |role, count| List.map(RocList.indices(count), |_i| role)
 
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |input, seed| {
-    List.fold(seq(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
+    List.fold(RocList.indices(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
         r = Rng.step(s.rng)
         n = List.len(s.left)
         pick = (r / 1024) % n
@@ -317,9 +325,6 @@ ascii_equal_fold = |a, b| {
     upper = |s| List.map(Str.to_utf8(s), |byte| if byte >= 97 and byte <= 122 { byte - 32 } else { byte })
     upper(a) == upper(b)
 }
-
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 add : List(Str), Str -> List(Str)
 add = |xs, x| List.append(xs, x)
@@ -359,7 +364,7 @@ json_array = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_
 
 # Oracle: the Codenames setup rules require 25 unique positions split 9/8/7/1.
 # Sweep seeds to exercise the deterministic shuffle invariant over many boards.
-expect List.all(seq(64), |seed| {
+expect List.all(RocList.indices(64), |seed| {
     m = init(seed)
     List.len(m.key) == 25
     and List.len(m.words) == 25
@@ -381,7 +386,7 @@ expect {
 }
 # Oracle: the projection contract hides every unrevealed role from operatives
 # and spectators, while either spymaster gets all 25 key labels.
-expect List.all(seq(64), |seed| {
+expect List.all(RocList.indices(64), |seed| {
     m = init(seed)
     agent = { ..m, viewer: "red-agent" }
     spectator = { ..m, viewer: "spectator" }
@@ -454,3 +459,19 @@ sha_bytes_to_str : List(U8) -> Str
 sha_bytes_to_str = |bytes| match Str.from_utf8(bytes) { Ok(s) => s Err(_) => "" }
 
 expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+# Interactive help/usage enumerate real commands, reset returns init(seed), invalid command reports error.
+expect {
+    m0 = init(7)
+    m1 = update(m0, 1, "as red-spymaster")
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad = update(m1, 1, "bogus")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "clue <word> <count>")
+    and Str.contains(helped.last_msg, "reset")
+    and used.last_msg == helped.last_msg
+    and helped.viewer == m1.viewer
+    and update(m1, 1, "reset") == m0
+    and Str.contains(bad.last_msg, "unknown_command")
+}

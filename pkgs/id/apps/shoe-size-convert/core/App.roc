@@ -65,9 +65,6 @@ stdio_view = |model| to_ascii_view(Panel.text(panel(model)), max_ascii_cols)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 join_from : List(Str), U64 -> Str
 join_from = |words, start| Str.join_with(List.drop_first(words, start), " ")
 
@@ -97,9 +94,9 @@ run_words = |model, words| match handle_workspace(model, words) {
 
 parse_calc : Model, List(Str) -> Model
 parse_calc = |model, words| {
-    if arg(words, 0) == "shoe" {
+    if Commands.arg(words, 0) == "shoe" {
         apply_shoe(model, words)
-    } else if arg(words, 0) == "clothing" {
+    } else if Commands.arg(words, 0) == "clothing" {
         apply_clothing(model, words)
     } else {
         { ..model, ok: Bool.False, message: "Try shoe men 9, shoe women 8 or clothing M." }
@@ -126,8 +123,8 @@ apply = |model, words| {
 ## JP = US + 16.5 cm.
 apply_shoe : Model, List(Str) -> Model
 apply_shoe = |model, words| {
-    us = Portions.amount(arg(words, 2), 1)
-    kind = arg(words, 1)
+    us = Portions.amount(Commands.arg(words, 2), 1)
+    kind = Commands.arg(words, 1)
     if List.len(words) != 3 or (kind != "men" and kind != "women") {
         { ..model, ok: Bool.False, message: "Enter shoe, then men or women, then the US size, like shoe men 9." }
     } else if us == Portions.invalid or us % 5 != 0 {
@@ -145,7 +142,7 @@ apply_clothing : Model, List(Str) -> Model
 apply_clothing = |model, words| {
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Enter clothing, then a letter size, like clothing M." }
-    } else if Str.is_empty(clothing_eu(arg(words, 1))) {
+    } else if Str.is_empty(clothing_eu(Commands.arg(words, 1))) {
         { ..model, ok: Bool.False, message: "Use a clothing letter size: S, M, L, XL or XXL." }
     } else {
         { ..model, words, ok: Bool.True, message: "Clothing sizes converted." }
@@ -342,15 +339,15 @@ pin_by_seq = |model, slot, seq_str| {
 shoe_jp_tenths : Str -> U64
 shoe_jp_tenths = |cmd| {
     parts = Str.split_on(cmd, " ")
-    if arg(parts, 0) != "shoe" {
+    if Commands.arg(parts, 0) != "shoe" {
         0
     } else {
-        us = Portions.amount(arg(parts, 2), 1)
+        us = Portions.amount(Commands.arg(parts, 2), 1)
         if us == Portions.invalid {
             0
-        } else if arg(parts, 1) == "men" {
+        } else if Commands.arg(parts, 1) == "men" {
             us + 180
-        } else if arg(parts, 1) == "women" {
+        } else if Commands.arg(parts, 1) == "women" {
             us + 165
         } else {
             0
@@ -505,7 +502,7 @@ calc_lines : Model -> List(Str)
 calc_lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "shoe" {
+    } else if Commands.arg(model.words, 0) == "shoe" {
         shoe_lines(model.words)
     } else {
         clothing_lines(model.words)
@@ -526,8 +523,8 @@ lines = |model| {
 
 shoe_lines : List(Str) -> List(Str)
 shoe_lines = |words| {
-    us = Portions.amount(arg(words, 2), 1)
-    if arg(words, 1) == "men" {
+    us = Portions.amount(Commands.arg(words, 2), 1)
+    if Commands.arg(words, 1) == "men" {
         [
             "US men's ${decimal1(us)}",
             "UK ${decimal1(us - 5)}",
@@ -546,7 +543,7 @@ shoe_lines = |words| {
 
 clothing_lines : List(Str) -> List(Str)
 clothing_lines = |words| {
-    letter = arg(words, 1)
+    letter = Commands.arg(words, 1)
     [
         "US ${letter}",
         "UK ${letter}",
@@ -684,7 +681,7 @@ expect {
     missing = update(deleted, 1, "preset load daily")
     defaults = update(deleted, 1, "preset defaults")
     m2.ok
-    and Str.starts_with(arg(lines(listed), 0), "daily: shoe men 9")
+    and Str.starts_with(Commands.arg(lines(listed), 0), "daily: shoe men 9")
     and loaded.ok
     and lines(loaded) == ["US men's 9.0", "UK 8.5", "EU 42.5", "JP 27.0 cm"]
     and deleted.ok
@@ -701,8 +698,8 @@ expect {
     cleared = update(hist, 1, "history clear")
     empty = update(cleared, 1, "history")
     List.len(lines(hist)) == 2
-    and Str.starts_with(arg(lines(hist), 0), "#2 clothing L")
-    and Str.starts_with(arg(lines(hist), 1), "#1 shoe men 9")
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 clothing L")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 shoe men 9")
     and cleared.ok
     and lines(empty) == []
 }
@@ -719,8 +716,8 @@ expect {
     bad_seq = update(m4, 1, "pin a 999")
     cleared = update(m4, 1, "pin clear")
     Workspace.has_comparison(m4.workspace)
-    and Str.contains(arg(lines(cmp), 2), "+1.5 cm")
-    and Str.contains(arg(lines(cmp_same), 2), "Same size")
+    and Str.contains(Commands.arg(lines(cmp), 2), "+1.5 cm")
+    and Str.contains(Commands.arg(lines(cmp_same), 2), "Same size")
     and !bad_seq.ok
     and !Workspace.has_comparison(cleared.workspace)
 }
@@ -757,7 +754,7 @@ expect {
     graph = update(m3, 1, "export graph")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
-    and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:shoe-size-convert:preset:runner")
 }
 

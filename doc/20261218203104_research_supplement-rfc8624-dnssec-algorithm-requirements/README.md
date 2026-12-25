@@ -35,3 +35,4 @@ RFC 8624 decouples **signing** requirements (for authoritative zone signers) fro
   2. Verify a validating resolver treats zones signed exclusively with `MUST NOT` validate algorithms (`1`, `3`, `6`) as insecure/unsupported rather than accepting forged signatures.
   3. Verify a zone using `NSEC3` cannot be signed with `RSASHA1` (`5`) (which lacks NSEC3 support).
   4. Verify an automated rollover state machine enforces sequential separation between a `DS` digest upgrade (`SHA-1` -> `SHA-256`) and a KSK key rollover.
+- **Primary Source**: P. Wouters and O. Sury, *Algorithm Implementation Requirements and Usage Guidance for DNSSEC*, RFC 8624 (June 2019; obsoletes RFC 6944; updated by RFC 9157; obsoleted by RFC 9904) -- https://www.rfc-editor.org/info/rfc8624/

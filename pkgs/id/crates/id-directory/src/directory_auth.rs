@@ -83,6 +83,23 @@ pub enum Principal {
     Admin,
 }
 
+impl Principal {
+    /// Returns `true` when this principal is the admin token session.
+    #[must_use]
+    pub const fn is_admin(&self) -> bool {
+        matches!(self, Self::Admin)
+    }
+
+    /// Returns the signed-in account ID, or `None` for an admin session.
+    #[must_use]
+    pub fn account_id(&self) -> Option<&str> {
+        match self {
+            Self::Account(id) => Some(id.as_str()),
+            Self::Admin => None,
+        }
+    }
+}
+
 /// What a confirmation code was sent for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -158,6 +175,12 @@ impl Caller {
                 ..Self::default()
             }
         }
+    }
+
+    /// Returns `true` when no admin flag, credential, session, or signing key was presented.
+    #[must_use]
+    pub const fn is_anonymous(&self) -> bool {
+        !self.admin && self.credential.is_none() && self.session.is_none() && self.key.is_none()
     }
 }
 
@@ -247,6 +270,36 @@ impl DirectoryAuth {
     pub fn close_session(&mut self, token: &str) {
         let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
         self.sessions.remove(&digest);
+    }
+
+    /// Total session entries currently retained in memory (including unexpired and not-yet-swept entries).
+    #[must_use]
+    pub fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Number of sessions still valid at `now` (Unix milliseconds).
+    #[must_use]
+    pub fn active_session_count(&self, now: u64) -> usize {
+        self.sessions
+            .values()
+            .filter(|record| record.expires_at > now)
+            .count()
+    }
+
+    /// Total pending confirmation/sign-in code entries currently retained in memory.
+    #[must_use]
+    pub fn pending_code_count(&self) -> usize {
+        self.codes.len()
+    }
+
+    /// Number of pending codes still unexpired at `now` (Unix milliseconds).
+    #[must_use]
+    pub fn active_pending_code_count(&self, now: u64) -> usize {
+        self.codes
+            .values()
+            .filter(|code| code.expires_at > now)
+            .count()
     }
 
     /// Make a six-digit code for an address and remember its digest. Returns
@@ -402,6 +455,30 @@ impl ReplayGuard {
             seen_by_key: HashMap::new(),
             quiet_until: boot.saturating_add(window_ms),
         }
+    }
+
+    /// Returns `true` when `now` (Unix milliseconds) is still inside the post-boot refusal window.
+    #[must_use]
+    pub const fn in_boot_window(&self, now: u64) -> bool {
+        now < self.quiet_until
+    }
+
+    /// Total nonce entries currently retained in the replay map.
+    #[must_use]
+    pub fn tracked_nonce_count(&self) -> usize {
+        self.seen.len()
+    }
+
+    /// Number of distinct signing keys currently holding at least one retained nonce.
+    #[must_use]
+    pub fn tracked_key_count(&self) -> usize {
+        self.seen_by_key.len()
+    }
+
+    /// Number of retained nonces currently attributed to `key`.
+    #[must_use]
+    pub fn key_nonce_count(&self, key: &str) -> usize {
+        self.seen_by_key.get(key).copied().unwrap_or(0)
     }
 
     /// Record a request's key and nonce.

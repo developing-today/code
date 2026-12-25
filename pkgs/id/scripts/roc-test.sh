@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson RocList RocText RocGrid Ui Line Screen Key Term RocCap Viewer; do
+for module in RocJson RocList RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -64,6 +64,8 @@ roc test packages/id-qr/tests/package.roc
 echo "=== Colony and Orbit: public game conservation and tick-order witnesses (#23193) ==="
 roc test scripts/roc-fixtures/colony-ledger/package.roc
 roc test scripts/roc-fixtures/orbit-tick/package.roc
+echo "=== Burrow: blocked dig replay witness (#23124) ==="
+roc test scripts/roc-fixtures/burrow-blocked-dig/package.roc
 
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
@@ -121,7 +123,11 @@ python3 scripts/test_roc_shared_helper_guard.py
 python3 scripts/roc_shared_helper_guard.py
 python3 scripts/test_roc_app_host_shape.py
 python3 scripts/roc_app_host_shape.py
+python3 scripts/test_roc_changed_scope.py
 python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== App packaging parity: declared platforms match entry points (#23089) ==="
+python3 scripts/test_roc_app_packaging_parity.py
+python3 scripts/roc_app_packaging_parity.py
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="

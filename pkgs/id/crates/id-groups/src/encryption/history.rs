@@ -42,6 +42,30 @@ impl HistoryRequest {
     pub(super) const fn new(requester: VerifyingKey, wanted: Vec<GroupSecretId>) -> Self {
         Self { requester, wanted }
     }
+
+    /// The identity key of the joiner requesting history secrets.
+    #[must_use]
+    pub const fn requester(&self) -> VerifyingKey {
+        self.requester
+    }
+
+    /// The sorted group secret IDs requested by the joiner.
+    #[must_use]
+    pub fn wanted(&self) -> &[GroupSecretId] {
+        &self.wanted
+    }
+
+    /// Number of group secrets requested.
+    #[must_use]
+    pub fn wanted_count(&self) -> usize {
+        self.wanted.len()
+    }
+
+    /// Whether the request asks for zero secrets.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.wanted.is_empty()
+    }
 }
 
 /// A member's answer: the secrets it holds among those asked for, sealed to the requester's
@@ -74,6 +98,29 @@ pub enum HistoryError {
         "no member would answer: the requester is not in the group, or no member holds the secrets asked for"
     )]
     Refused,
+}
+
+impl HistoryError {
+    /// Stable machine-readable error code for structured logs and telemetry.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Timeout(_) => "timeout",
+            Self::Refused => "refused",
+        }
+    }
+
+    /// Whether the request failed because no member answered before the deadline.
+    #[must_use]
+    pub const fn is_timeout(&self) -> bool {
+        matches!(self, Self::Timeout(_))
+    }
+
+    /// Whether the request was refused by the responding member.
+    #[must_use]
+    pub const fn is_refused(&self) -> bool {
+        matches!(self, Self::Refused)
+    }
 }
 
 /// Sends `request` through `ask`, and waits up to `wait` for the answer.
@@ -123,6 +170,17 @@ pub enum HistoryModeError {
     EmptyWindow,
 }
 
+impl HistoryModeError {
+    /// Stable machine-readable error code for structured logs and telemetry.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Unknown(_) => "unknown_history_mode",
+            Self::EmptyWindow => "empty_window",
+        }
+    }
+}
+
 impl HistoryMode {
     /// A window of the newest `epochs` secrets.
     pub const fn recent(epochs: u32) -> Result<Self, HistoryModeError> {
@@ -142,13 +200,42 @@ impl HistoryMode {
         }
     }
 
+    /// Whether this mode welcomes joiners with the full secret history.
+    #[must_use]
+    pub const fn is_full(self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    /// The epoch window size when this mode is [`Self::Recent`], or `None` for [`Self::Full`].
+    #[must_use]
+    pub const fn recent_epochs(self) -> Option<u32> {
+        match self {
+            Self::Full => None,
+            Self::Recent(epochs) => Some(epochs),
+        }
+    }
+
     /// The bundle a welcome carries under this mode: every secret in `secrets` for `Full`, and the
     /// newest `n` for `Recent(n)`.
     pub fn welcome_bundle(self, secrets: &SecretBundleState) -> SecretBundleState {
         let mut newest: Vec<GroupSecret> = secrets.secrets().cloned().collect();
-        newest.sort_by_key(|secret| Reverse((secret.timestamp(), secret.id())));
-        if let Self::Recent(epochs) = self {
-            newest.truncate(usize::try_from(epochs).unwrap_or(usize::MAX));
+        match self {
+            Self::Recent(epochs) => {
+                let limit = usize::try_from(epochs).unwrap_or(usize::MAX);
+                if limit == 0 {
+                    return SecretBundle::init();
+                }
+                if limit < newest.len() {
+                    newest.select_nth_unstable_by_key(limit, |secret| {
+                        Reverse((secret.timestamp(), secret.id()))
+                    });
+                    newest.truncate(limit);
+                }
+                newest.sort_by_key(|secret| Reverse((secret.timestamp(), secret.id())));
+            }
+            Self::Full => {
+                newest.sort_by_key(|secret| Reverse((secret.timestamp(), secret.id())));
+            }
         }
         SecretBundle::from_secrets(newest)
     }

@@ -21,6 +21,13 @@ Multi-platform Roc deterministic daily quote app (`roc-world`, `roc-web-wasm`, `
 - `reset_corpus`
 - `oversize`
 - `quit`
+- **ID / Version**: `qotd` (`0.1.0`) — *Quote of the Day*
+## Manifest metadata
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/qotd` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/qotd-web.wasm"`.
+nix develop ./pkgs/id --command roc test pkgs/id/apps/qotd/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/stdio/build.sh
 
 ## Manifest contract (`app.toml`)
 

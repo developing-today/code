@@ -199,6 +199,36 @@ impl ComponentTranslatability {
     pub const fn cell(&self, platform: PlatformFamily) -> &PlatformFidelity {
         &self.cells[platform.index()]
     }
+
+    /// Returns `true` iff this component is [`FidelityGrade::Native`] on every platform family.
+    #[must_use]
+    pub fn is_universally_native(&self) -> bool {
+        self.cells.iter().all(|c| c.grade.is_native())
+    }
+
+    /// Returns the lowest fidelity grade across all 7 platform families.
+    ///
+    /// Because [`FidelityGrade`] orders from highest fidelity (`Native`) to lowest
+    /// (`LinkBridge`), the maximum ordered variant is the most degraded grade.
+    #[must_use]
+    pub fn worst_grade(&self) -> FidelityGrade {
+        self.cells
+            .iter()
+            .map(|c| c.grade)
+            .max()
+            .unwrap_or(FidelityGrade::Native)
+    }
+
+    /// Returns every [`PlatformFamily`] where this component is [`FidelityGrade::Native`],
+    /// in [`PlatformFamily::ALL`] order.
+    #[must_use]
+    pub fn native_platforms(&self) -> Vec<PlatformFamily> {
+        self.cells
+            .iter()
+            .filter(|c| c.grade.is_native())
+            .map(|c| c.platform)
+            .collect()
+    }
 }
 
 /// Per-platform count breakdown across all four [`FidelityGrade`] values.
@@ -219,6 +249,18 @@ impl GradeSummary {
     #[must_use]
     pub const fn total(&self) -> usize {
         self.native + self.structured_degradation + self.text_fallback + self.link_bridge
+    }
+
+    /// Total non-`Native` cells (`structured_degradation + text_fallback + link_bridge`).
+    #[must_use]
+    pub const fn degraded(&self) -> usize {
+        self.structured_degradation + self.text_fallback + self.link_bridge
+    }
+
+    /// Returns `true` iff at least one cell is counted and zero cells are degraded.
+    #[must_use]
+    pub const fn is_fully_native(&self) -> bool {
+        self.native > 0 && self.degraded() == 0
     }
 }
 
@@ -1316,6 +1358,47 @@ pub fn summary_for_platform(platform: PlatformFamily) -> GradeSummary {
     summary
 }
 
+/// Returns all portable element kinds that are [`FidelityGrade::Native`] on
+/// every platform family, in [`CATALOGUE`] order.
+#[must_use]
+pub fn universally_native_kinds() -> Vec<&'static str> {
+    CATALOGUE
+        .iter()
+        .filter(|row| row.is_universally_native())
+        .map(|row| row.kind)
+        .collect()
+}
+
+/// Compares two platform families and returns every portable element kind whose
+/// [`FidelityGrade`] differs between `a` and `b`, in [`CATALOGUE`] order.
+#[must_use]
+pub fn compare_platforms(
+    a: PlatformFamily,
+    b: PlatformFamily,
+) -> Vec<(&'static str, FidelityGrade, FidelityGrade)> {
+    CATALOGUE
+        .iter()
+        .filter_map(|row| {
+            let ga = row.cell(a).grade;
+            let gb = row.cell(b).grade;
+            (ga != gb).then_some((row.kind, ga, gb))
+        })
+        .collect()
+}
+
+/// Returns every [`PlatformFamily`] where `kind` has `target_grade`, in
+/// [`PlatformFamily::ALL`] order (empty if `kind` is unknown).
+#[must_use]
+pub fn platforms_with_grade(kind: &str, target_grade: FidelityGrade) -> Vec<PlatformFamily> {
+    lookup(kind).map_or_else(Vec::new, |row| {
+        row.cells
+            .iter()
+            .filter(|c| c.grade == target_grade)
+            .map(|c| c.platform)
+            .collect()
+    })
+}
+
 /// Audits [`CATALOGUE`] against [`REGISTRY`] and [`NON_PORTABLE_KINDS`],
 /// verifying exact 39-element portable bijection, complete 7-platform cell
 /// ordering, and strict `degradation_contract` invariants.
@@ -1415,5 +1498,40 @@ mod tests {
             assert_eq!(platform.to_string(), platform.as_str());
         }
         assert_eq!(PlatformFamily::parse("unknown"), None);
+    }
+
+    #[test]
+    fn parity_summary_and_platform_comparison_helpers() {
+        let wasm = summary_for_platform(PlatformFamily::Wasm);
+        assert_eq!(wasm.degraded(), 0);
+        assert!(wasm.is_fully_native());
+        assert_eq!(wasm.total(), PORTABLE_KIND_COUNT);
+
+        let web = summary_for_platform(PlatformFamily::WebHtml);
+        assert_eq!(web.native + web.degraded(), PORTABLE_KIND_COUNT);
+        assert!(!web.is_fully_native());
+
+        let universal = universally_native_kinds();
+        assert!(universal.contains(&"text"));
+        assert!(!universal.contains(&"image"));
+
+        let text_row = lookup("text").unwrap();
+        assert!(text_row.is_universally_native());
+        assert_eq!(text_row.worst_grade(), FidelityGrade::Native);
+        assert_eq!(text_row.native_platforms().len(), PlatformFamily::COUNT);
+
+        let image_row = lookup("image").unwrap();
+        assert!(!image_row.is_universally_native());
+        assert_eq!(image_row.worst_grade(), FidelityGrade::LinkBridge);
+        assert_eq!(
+            platforms_with_grade("image", FidelityGrade::LinkBridge),
+            vec![PlatformFamily::Gemini, PlatformFamily::Gopher]
+        );
+        assert!(platforms_with_grade("nonexistent", FidelityGrade::Native).is_empty());
+
+        assert!(compare_platforms(PlatformFamily::Wasm, PlatformFamily::Wasm).is_empty());
+        let web_vs_wasm = compare_platforms(PlatformFamily::WebHtml, PlatformFamily::Wasm);
+        let diff_kinds: Vec<&str> = web_vs_wasm.iter().map(|(k, _, _)| *k).collect();
+        assert_eq!(diff_kinds, vec!["tabs", "tab", "embed-slot"]);
     }
 }

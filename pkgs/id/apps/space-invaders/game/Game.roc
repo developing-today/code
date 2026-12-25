@@ -13,8 +13,11 @@ import lib.Term
 # any other world input, the bomb pattern comes from a xorshift PRNG
 # carried in the model, and the journal replays a game exactly.
 #
-# Controls: Left/Right arrows or A/D move, Space or Up fires, Enter (or
-# R) starts the next wave after a clear and retries after a loss.
+# Controls: Left/Right arrows, A/D or J/L move two columns per press
+# (buttons: [<] [>] [FIRE]), Space/Up/F fires, Enter (or R) starts
+# the next wave after a clear and retries after a loss. Clearing a
+# wave pays a 100*wave bonus and an extra life (max 5); the formation
+# marches faster as it thins, like the arcade original.
 #
 # The frame is data: `view`/`layout` render a `Screen` and the shell
 # paints it in whichever presentation mode the session negotiated
@@ -145,17 +148,32 @@ update = |model, _pid, ev|
         Err(_) => input(model, ev)
     }
 
-## Participant input: raw terminal bytes, decoded into keys.
+## Participant input: button/text commands, or raw terminal bytes.
 input : Model, Str -> Model
-input = |model, ev| List.fold(Key.parse(ev), model, apply_key)
+input = |model, ev|
+    if ev == "left" {
+        apply_key(model, Left)
+    } else if ev == "right" {
+        apply_key(model, Right)
+    } else if ev == "fire" or ev == "space" {
+        apply_key(model, Up)
+    } else if ev == "pause" or ev == "p" {
+        if model.phase == "playing" { { ..model, phase: "paused" } }
+        else if model.phase == "paused" { { ..model, phase: "playing" } }
+        else { model }
+    } else if ev == "next" or ev == "restart" or ev == "enter" {
+        advance_after_end(model)
+    } else {
+        List.fold(Key.parse(ev), model, apply_key)
+    }
 
 apply_key : Model, Key -> Model
 apply_key = |model, key|
     if model.phase == "playing" {
         match key {
-            Left | Char("a") | Char("A") => move_player(model, 0)
-            Right | Char("d") | Char("D") => move_player(model, 1)
-            Up | Char(" ") => fire(model)
+            Left | Char("a") | Char("A") | Char("j") | Char("J") => move_player(model, 0)
+            Right | Char("d") | Char("D") | Char("l") | Char("L") => move_player(model, 1)
+            Up | Char(" ") | Char("f") | Char("F") => fire(model)
             _ => model
         }
     } else {
@@ -176,12 +194,14 @@ advance_after_end = |model|
         model
     }
 
+## Two columns per press: one column per keystroke on a 40-wide field
+## at a one-second tick felt like steering through treacle.
 move_player : Model, U64 -> Model
 move_player = |model, dir|
     if dir == 0 {
-        if model.player_x > 1 { { ..model, player_x: model.player_x - 1 } } else { model }
+        if model.player_x > 2 { { ..model, player_x: model.player_x - 2 } } else { { ..model, player_x: 1 } }
     } else {
-        if model.player_x + 2 < field_width { { ..model, player_x: model.player_x + 1 } } else { model }
+        if model.player_x + 3 < field_width { { ..model, player_x: model.player_x + 2 } } else { { ..model, player_x: field_width - 2 } }
     }
 
 fire : Model -> Model
@@ -206,7 +226,14 @@ tick = |model|
         if after_bullet.phase != "playing" {
             after_bullet
         } else {
-            after_march = march(after_bullet)
+            # The formation accelerates as it thins (arcade rule):
+            # <=16 aliens march an extra step on odd ticks, <=8 every tick.
+            marched_once = march(after_bullet)
+            after_march = if marched_once.phase == "playing" and (aliens_left(marched_once) <= 8 or (aliens_left(marched_once) <= 16 and stepped.ticks % 2 == 1)) {
+                march(marched_once)
+            } else {
+                marched_once
+            }
             if after_march.phase != "playing" {
                 after_march
             } else {
@@ -240,7 +267,13 @@ collide_bullet = |model|
     match alien_at(model, model.bullet_x, model.bullet_y) {
         Ok(index) => {
             killed = { ..model, aliens: set_alien(model.aliens, index, 0), bullet_on: 0, score: model.score + points_for_row(index / alien_cols) }
-            if aliens_left(killed) == 0 { { ..killed, phase: "won" } } else { killed }
+            if aliens_left(killed) == 0 {
+                # Wave-clear bonus + extra life (capped): a quarter
+                # should buy a reason to chase the next wave.
+                { ..killed, phase: "won", score: killed.score + 100 * killed.wave, lives: if killed.lives < 5 { killed.lives + 1 } else { killed.lives } }
+            } else {
+                killed
+            }
         }
 
         Err(_) => model
@@ -267,7 +300,7 @@ march = |model| {
 
 descend : Model, { count : U64, min_col : U64, max_col : U64, max_row : U64 } -> Model
 descend = |model, extent| {
-    drop_rows = if model.oy <= 1 { 1 } else { 4 }
+    drop_rows = 1
     dropped = { ..model, oy: model.oy + drop_rows, dir: if model.dir == 1 { 0 } else { 1 } }
     if dropped.oy + extent.max_row >= player_row {
         { ..dropped, lives: 0, phase: "lost" }
@@ -435,7 +468,7 @@ layout = |model, _width, _height| view(model)
 
 frame : Model -> Screen
 frame = |model| {
-    hud = "SCORE ${model.score.to_str()}  LIVES ${model.lives.to_str()}  WAVE ${model.wave.to_str()}"
+    hud = "SCORE ${model.score.to_str()} LIVES ${model.lives.to_str()} WAVE ${model.wave.to_str()} LEFT ${aliens_left(model).to_str()}"
     base = Screen.put_text(Screen.new(field_width, frame_height), 0, 0, hud, plain)
     with_aliens = List.fold(
         List.map_with_index(Str.to_utf8(model.aliens), |cell, index| { cell: cell, index: index }),
@@ -457,7 +490,9 @@ frame = |model| {
     }
     with_player = Screen.put_text(with_bullet, model.player_x - 1, 1 + player_row, "/A\\", { fg: 51, bg: 0, bold: Bool.True })
     grounded = Screen.rule(with_player, 0, frame_height - 1, field_width, "=", { fg: 240, bg: 0, bold: Bool.False })
-    if model.phase == "won" {
+    if model.phase == "paused" {
+        Screen.put_text(grounded, 12, 10, "PAUSED - P TO RESUME", { fg: 226, bg: 0, bold: Bool.True })
+    } else if model.phase == "won" {
         Screen.put_text(grounded, 5, 10, "WAVE CLEAR! ENTER = NEXT WAVE", { fg: 46, bg: 0, bold: Bool.True })
     } else if model.phase == "lost" {
         Screen.put_text(grounded, 7, 10, "GAME OVER - ENTER TO RETRY", { fg: 196, bg: 0, bold: Bool.True })
@@ -535,7 +570,7 @@ wants : Model -> Str
 wants = |_model| encode_or_crash(
     RocJson.Object([
         { key: "v", value: RocJson.Number("1") },
-        { key: "subscribe", value: RocJson.Array([RocJson.String("time.tick:1000")]) },
+        { key: "subscribe", value: RocJson.Array([RocJson.String("time.tick:500")]) },
         { key: "requests", value: RocJson.Array([]) },
     ]),
 )
@@ -692,7 +727,7 @@ expect List.fold(List.repeat(Right, 30), init(0), apply_key).player_x == field_w
 # A tick event is JSON; a key event is not. Both route through `update`.
 expect update(init(0), 0, "{\"cap\":\"time.tick\",\"interval\":1000,\"now\":1}").ticks == 1
 expect update(init(0), 0, " ").bullet_on == 1
-expect update(init(0), 0, "\u(1b)[D").player_x == 19
+expect update(init(0), 0, "\u(1b)[D").player_x == 18
 
 # A bullet fired up a clear column leaves the field and despawns.
 # (The pinned compiler takes single-expression expects in app files —
@@ -714,7 +749,7 @@ expect marched_12.oy == 2 and marched_12.dir == 0
 lone_shot : Model
 lone_shot = collide_bullet({ ..init(0), aliens: "10000000000000000000000000000000", score: 0, bullet_on: 1, bullet_x: 2, bullet_y: 1 })
 
-expect lone_shot.phase == "won" and lone_shot.score == 30
+expect lone_shot.phase == "won" and lone_shot.score == 130 and lone_shot.lives == 4
 
 next_wave : Model
 next_wave = advance_after_end({ ..init(0), phase: "won", score: 500, wave: 1 })
@@ -764,13 +799,13 @@ playthrough = List.fold(
 
 expect playthrough.score == 10 and playthrough.ticks == 5
 expect playthrough.phase == "playing" and playthrough.lives == 3 and aliens_left(playthrough) == 31
-expect playthrough.bullet_on == 0 and playthrough.player_x == 21
-expect Str.starts_with(records(playthrough), "{\"score\":10,\"lives\":3,\"wave\":1,\"phase\":\"playing\",\"aliens_left\":31,\"ticks\":5,\"ship_x\":21,\"app_result\":{")
+expect playthrough.bullet_on == 0 and playthrough.player_x == 22
+expect Str.starts_with(records(playthrough), "{\"score\":10,\"lives\":3,\"wave\":1,\"phase\":\"playing\",\"aliens_left\":31,\"ticks\":5,\"ship_x\":22,\"app_result\":{")
 expect Str.contains(records(playthrough), "\"app_id\":\"space-invaders\"")
 expect Str.contains(records(playthrough), "\"result_kind\":\"score\"")
 
 invaded : Model
-invaded = List.fold(List.repeat(0, 65), init(1), |model, _| tick(model))
+invaded = List.fold(List.repeat(0, 400), init(1), |model, _| tick(model))
 
 expect invaded.phase == "lost" and invaded.lives == 0
 
@@ -782,8 +817,8 @@ expect List.len(Str.split_on(view(playthrough), "\"kind\":\"screen\"")) > 1
 
 # Text mode: the first line is the HUD, and the transition from the
 # opening frame reports the HUD row with its new text.
-expect (List.first(Term.text_lines(frame(playthrough))) ?? "") == "SCORE 10  LIVES 3  WAVE 1"
-expect List.any(Term.diff_lines(Term.text_lines(frame(init(0))), frame(playthrough)), |entry| entry.row == 0 and entry.text == "SCORE 10  LIVES 3  WAVE 1")
+expect (List.first(Term.text_lines(frame(playthrough))) ?? "") == "SCORE 10 LIVES 3 WAVE 1 LEFT 31"
+expect List.any(Term.diff_lines(Term.text_lines(frame(init(0))), frame(playthrough)), |entry| entry.row == 0 and entry.text == "SCORE 10 LIVES 3 WAVE 1 LEFT 31")
 
 # Primary mode: a full repaint clears and cursor-addresses the HUD.
 # The painter emits runs of changed cells, and a run breaks at every
@@ -797,3 +832,22 @@ expect List.len(Str.split_on(Term.paint_primary_full(frame(playthrough)), "\u(1b
 expect List.len(Str.split_on(Term.paint_primary_full(frame(playthrough)), "SCORE")) > 1
 expect List.len(Str.split_on(Term.paint_primary_full(frame(playthrough)), "LIVES")) > 1
 expect List.len(Str.split_on(Term.paint_primary(frame(init(0)), frame(playthrough)), "LIVES")) > 1
+
+# Lane QU: two-column move, J/L/F aliases, thinning formation accelerates.
+expect update(init(0), 0, "d").player_x == 22 and update(init(0), 0, "j").player_x == 18
+expect update(init(0), 0, "f").bullet_on == 1
+expect {
+    thin = { ..init(0), aliens: "10000000000000000000000000000000", ox: 10, oy: 1 }
+    tick(thin).ox == 12
+}
+
+# Button/text commands drive the same ship as raw keys; pause freezes.
+expect update(init(0), 0, "left").player_x == 18
+expect update(init(0), 0, "right").player_x == 22
+expect update(init(0), 0, "fire").bullet_on == 1
+expect {
+    paused = update(init(0), 0, "pause")
+    paused.phase == "paused" and tick(paused).ticks == paused.ticks
+    and update(paused, 0, "pause").phase == "playing"
+    and Str.contains(wants(init(0)), "time.tick:500")
+}

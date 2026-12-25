@@ -13,9 +13,11 @@
   - [`cargo-zigbuild` `0.20`–`0.25`](./cargo-zigbuild-020-to-025-rust-cross-compilation-glibc-pinning-zig-015-016-and-macos-universal2-2026.md)
 
 ## Key Takeaways
+
 - Upgrading Nix build environments to **`patchelf >= 0.19.3`** eliminates real-world AArch64/musl `PT_LOAD` overlap, `PHDR` coverage, and `DT_VERDEF` relocation crashes when `strip` and `autoPatchelfHook` run in sequence.
 - **`--build-resolution-cache`** (`.note.nixos.ldcache`) is worth benchmarking on heavy Nix-packaged CLIs in `developing-today/code` to cut dynamic-loader startup overhead.
 - Keep `patchelf` strictly out of Android NDK `.so` post-processing unless followed by an explicit `readelf -l` 16 KB `PT_LOAD` alignment gate.
 
 ## Open Gaps
+
 - Verify which Nixpkgs channel revision pins `patchelf 0.19.3` in our flake inputs.

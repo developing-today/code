@@ -1,0 +1,154 @@
+name: pm search release
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Builds the PM Android app (pkgs/pm-search/android), signs it with
+# the PM keystore held in repo secrets (custody: vault names
+# pm-search.signing-*; see pkgs/pm-search/android/RELEASE.md), and —
+# on a manual dispatch with publish=true — publishes the GitHub release
+# with the APK, SHA256SUMS, latest.json. Tag-push publication is disabled
+# by .github/ci-policy.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release for this build"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pm-search-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pm-search-release:
+    name: "PM Android: build, sign, verify, publish"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      PM_SEARCH_BACKEND_URL: https://pm-search-door.developing-today.workers.dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Read release identity
+        id: identity
+        run: |
+          set -euo pipefail
+          props=pkgs/pm-search/android/release.properties
+          code=$(grep '^versionCode=' "$props" | cut -d= -f2)
+          name=$(grep '^versionName=' "$props" | cut -d= -f2)
+          echo "version_code=$code" >> "$GITHUB_OUTPUT"
+          echo "version_name=$name" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/pm/v* ]]; then
+            tag_version="${GITHUB_REF#refs/tags/pm/v}"
+            if [[ "$tag_version" != "$name" ]]; then
+              echo "tag pm/v$tag_version does not match release.properties versionName $name" >&2
+              exit 1
+            fi
+          fi
+          echo "PM version: $name (code $code)"
+
+      - name: Build unsigned release APK
+        env:
+          PM_SEARCH_APP_TOKEN: ${{ secrets.PM_SEARCH_APP_TOKEN }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          echo "GRADLE_STAGE=$stage" >> "$GITHUB_ENV"
+          url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          curl --retry 3 -fsSL "$url" -o "$stage/gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/gradle.zip" | sha256sum -c -
+          unzip -qo "$stage/gradle.zip" -d "$stage"
+          (
+            cd pkgs/pm-search/android
+            "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
+              :app:assembleRelease
+          )
+          ls -la pkgs/pm-search/android/app/build/outputs/apk/release/
+
+      - name: Sign and verify the APK
+        env:
+          PM_ANDROID_KEYSTORE_B64: ${{ secrets.PM_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.PM_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.PM_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.identity.outputs.version_name }}"
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          echo "build-tools: $bt"
+          work="$(mktemp -d)"
+          printf '%s' "$PM_ANDROID_KEYSTORE_B64" | base64 -d > "$work/pm.p12"
+          unsigned=pkgs/pm-search/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$bt/zipalign" -p 4 "$unsigned" "$work/aligned.apk"
+          "$bt/apksigner" sign \
+            --ks "$work/pm.p12" --ks-type PKCS12 --ks-key-alias pm \
+            --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+            --out "$work/PM-$version.apk" "$work/aligned.apk"
+          mkdir -p dist
+          cp "$work/PM-$version.apk" "dist/PM-$version.apk"
+          {
+            echo "== apksigner verify =="
+            "$bt/apksigner" verify --verbose --print-certs "dist/PM-$version.apk"
+            echo "== aapt dump badging =="
+            "$bt/aapt" dump badging "dist/PM-$version.apk"
+          } | tee dist/build-record.txt
+          rm -rf -- "$work"
+
+      - name: Assemble release metadata
+        run: |
+          set -euo pipefail
+          version="${{ steps.identity.outputs.version_name }}"
+          code="${{ steps.identity.outputs.version_code }}"
+          apk="dist/PM-$version.apk"
+          sha=$(sha256sum "$apk" | awk '{print $1}')
+          size=$(stat -c%s "$apk")
+          cat > dist/latest.json <<EOF
+          {
+            "schema": 1,
+            "package": "today.developing.pm",
+            "versionCode": $code,
+            "versionName": "$version",
+            "commit": "$GITHUB_SHA",
+            "apk": "PM-$version.apk",
+            "sha256": "$sha",
+            "size": $size
+          }
+          EOF
+          (cd dist && sha256sum "PM-$version.apk" latest.json > SHA256SUMS)
+          cat dist/latest.json
+          cat dist/SHA256SUMS
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pm-android-${{ steps.identity.outputs.version_name }}
+          path: dist/
+          retention-days: 14
+
+      - name: Publish GitHub release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.identity.outputs.version_name }}"
+          tag="pm/v$version"
+          gh release create "$tag" \
+            --title "pm-v$version" \
+            --notes "PM Android $version — unified search over Atlas, the Drive patch exchange, and GitHub, via the pm-search-door backend. See #30595 and doc/2026-12-24T17-33-20Z_design_pm-unified-search/." \
+            "dist/PM-$version.apk" dist/SHA256SUMS dist/latest.json
+          gh release view "$tag" --json url,assets --jq '{url, assets: [.assets[].name]}'

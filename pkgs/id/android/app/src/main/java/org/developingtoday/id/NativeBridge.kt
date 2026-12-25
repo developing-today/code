@@ -1,5 +1,65 @@
 package org.developingtoday.id
 
+/**
+ * Pure, JNI-free input validation for [NativeBridge] calls.
+ *
+ * Kept in its own top-level object so JVM unit tests can exercise every
+ * boundary check without triggering [NativeBridge]'s `System.loadLibrary`.
+ */
+object NativeBridgeInput {
+    /** [NativeBridge.nativeTouch] action codes, mirrored in android_jni.rs. */
+    const val TOUCH_DOWN = 0
+    const val TOUCH_MOVE = 1
+    const val TOUCH_UP = 2
+    const val TOUCH_CANCEL = 3
+
+    fun isValidSessionId(sessionId: Long): Boolean = sessionId > 0L
+
+    fun isValidTouchAction(action: Int): Boolean = action in TOUCH_DOWN..TOUCH_CANCEL
+
+    fun isValidTouchCoordinates(x: Int, y: Int): Boolean = x >= 0 && y >= 0
+
+    fun isValidTouchSample(
+        sessionId: Long,
+        action: Int,
+        pointerId: Int,
+        x: Int,
+        y: Int,
+    ): Boolean =
+        isValidSessionId(sessionId) &&
+            isValidTouchAction(action) &&
+            pointerId >= 0 &&
+            isValidTouchCoordinates(x, y)
+
+    fun isFiniteVelocity(vx: Double, vy: Double): Boolean = vx.isFinite() && vy.isFinite()
+
+    fun isValidFlingSample(
+        sessionId: Long,
+        x: Int,
+        y: Int,
+        vx: Double,
+        vy: Double,
+    ): Boolean =
+        isValidSessionId(sessionId) &&
+            isValidTouchCoordinates(x, y) &&
+            isFiniteVelocity(vx, vy)
+
+    /**
+     * Trim outer whitespace and reject null, blank, or control-character
+     * inputs before crossing the JNI boundary.
+     */
+    fun normalizeIdUriCandidate(candidate: String?): String? {
+        if (candidate == null) return null
+        val trimmed = candidate.trim()
+        if (trimmed.isEmpty()) return null
+        for (ch in trimmed) {
+            val code = ch.code
+            if (code < 0x20 || code == 0x7F) return null
+        }
+        return trimmed
+    }
+}
+
 /** JNI entry points for the Iroh remote-drive session bridge. */
 class NativeBridge {
     companion object {
@@ -42,6 +102,10 @@ class NativeBridge {
         const val KEY_DOWN = 5
         const val KEY_RIGHT = 6
         const val KEY_LEFT = 7
+        const val TOUCH_DOWN = NativeBridgeInput.TOUCH_DOWN
+        const val TOUCH_MOVE = NativeBridgeInput.TOUCH_MOVE
+        const val TOUCH_UP = NativeBridgeInput.TOUCH_UP
+        const val TOUCH_CANCEL = NativeBridgeInput.TOUCH_CANCEL
     }
 
     external fun nativeStart(address: String, world: String, capability: String): Long
@@ -74,6 +138,17 @@ class NativeBridge {
     /** Send one `KEY_*` key as terminal input bytes. */
     external fun nativeKey(sessionId: Long, key: Int): Boolean
 
+    /**
+     * Answer the presented form (#29878) with the action [actionId] and
+     * [valuesJson], a JSON object of field id to answer. The answer is
+     * checked against the form before it is queued; false when refused
+     * (the snapshot notice says why).
+     */
+    external fun nativeFormResult(sessionId: Long, actionId: String, valuesJson: String): Boolean
+
+    /** Send one chat line to the joined world (#30232); false when refused (the snapshot notice says why). */
+    external fun nativeChat(sessionId: Long, text: String): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,
@@ -82,4 +157,36 @@ class NativeBridge {
         cellWidthPx: Double,
         cellHeightPx: Double,
     ): Boolean
+    /** Guarded wrapper around [nativeSnapshot] that skips non-positive session IDs. */
+    fun safeSnapshot(sessionId: Long): String? =
+        if (NativeBridgeInput.isValidSessionId(sessionId)) nativeSnapshot(sessionId) else null
+
+    /** Guarded wrapper around [nativeStop] that skips non-positive session IDs. */
+    fun safeStop(sessionId: Long) {
+        if (NativeBridgeInput.isValidSessionId(sessionId)) {
+            nativeStop(sessionId)
+        }
+    }
+
+    /** Guarded wrapper around [nativeValidateIdUri] that rejects blank/control inputs. */
+    fun safeValidateIdUri(candidate: String?): String? {
+        val normalized = NativeBridgeInput.normalizeIdUriCandidate(candidate) ?: return null
+        return nativeValidateIdUri(normalized)
+    }
+
+    /** Guarded wrapper around [nativeTouch] that validates session, action, pointer, and cells. */
+    fun safeTouch(sessionId: Long, action: Int, pointerId: Int, x: Int, y: Int): Boolean {
+        if (!NativeBridgeInput.isValidTouchSample(sessionId, action, pointerId, x, y)) {
+            return false
+        }
+        return nativeTouch(sessionId, action, pointerId, x, y)
+    }
+
+    /** Guarded wrapper around [nativeFling] that rejects non-finite velocities and bad inputs. */
+    fun safeFling(sessionId: Long, x: Int, y: Int, vx: Double, vy: Double): Boolean {
+        if (!NativeBridgeInput.isValidFlingSample(sessionId, x, y, vx, vy)) {
+            return false
+        }
+        return nativeFling(sessionId, x, y, vx, vy)
+    }
 }

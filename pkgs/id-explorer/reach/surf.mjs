@@ -274,6 +274,7 @@ export function mountSurf(game,freshGuest) {
     const box=dialog.querySelector(".wakePaint");
     colors.forEach((name,i)=>{
       const b=document.createElement("button"),c=document.createElement("canvas");
+      b.type="button";
       b.setAttribute("aria-label",name);b.setAttribute("aria-pressed",String(i===paint));
       c.width=c.height=64;
       drawSprite(c.getContext("2d"),"boat",32,32,64,0,{c:i});
@@ -448,7 +449,7 @@ export function mountSurf(game,freshGuest) {
       audio.play(s.status==="won"?"complete":s.status==="lost"?"loss":"win");
       recording=log.practice?null:captureReplay(s,prefix);
       keepReplay();
-      window.dispatchEvent(new CustomEvent("wake-result",{detail:result()}));
+      window.dispatchEvent(new CustomEvent("wake-result",{detail:{...result(),replay:recording}}));
       finish();
     } else if(s.frame%60===0||s.events.length) save();
   }

@@ -10,6 +10,8 @@ Feed four districts for twelve nights. The aqueduct runs dry after night eight. 
 | x       | Toggle the selected gate                  |
 | z       | Commit the settings and advance one night |
 | reset   | Restart with the same festival schedule   |
+| ^ < v > | Button select (same as w a s d); gate = x, night = z |
+| next    | After surviving, new festival schedule    |
 
 Brackets mark the selected gate. A **v** lets water through and a **-** shuts it off. The numbers by each district preview the delivery and the draw for the upcoming night. Each tilde on the gauge is one stored unit. Gate settings persist until you change them. Move and toggle as often as you like before committing.
 

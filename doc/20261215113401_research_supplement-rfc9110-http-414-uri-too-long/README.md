@@ -36,3 +36,5 @@ Every hop in the request path enforces its own ceiling, so raising an origin lim
 
 - IETF RFC 9110, _HTTP Semantics_, Section 4.1 (URI References) and Section 15.5.15 (`414 URI Too Long`): https://datatracker.ietf.org/doc/rfc9110/
 - IETF RFC 9111, _HTTP Caching_, Section 4.2.2 (Calculating Heuristic Freshness): https://datatracker.ietf.org/doc/rfc9111/
+- IETF RFC 9110, *HTTP Semantics*, Section 4.1 (URI References) and Section 15.5.15 (`414 URI Too Long`): https://datatracker.ietf.org/doc/rfc9110/
+- IETF RFC 9111, *HTTP Caching*, Section 4.2.2 (Calculating Heuristic Freshness): https://datatracker.ietf.org/doc/rfc9111/

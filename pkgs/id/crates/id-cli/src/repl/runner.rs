@@ -502,7 +502,7 @@ async fn handle_stdin_content(ctx: &mut ReplContext, line: &str) -> Result<ReplA
 ///
 /// # Examples
 ///
-/// ```rust,ignore
+/// ```text
 /// // With @NODE_ID
 /// let (node, parts) = parse_target_node(&["list", "@abc123..."]);
 /// assert!(node.is_some());

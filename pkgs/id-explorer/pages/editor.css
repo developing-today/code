@@ -16,7 +16,7 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.42rem;
+  padding: 0.42rem max(0.42rem, env(safe-area-inset-right, 0px)) 0.42rem max(0.42rem, env(safe-area-inset-left, 0px));
   background: var(--paper);
   border-bottom: 1px solid var(--rule);
 }
@@ -80,9 +80,11 @@
   opacity: 0.45;
   cursor: default;
 }
-.page-editor button:enabled:hover,
-.page-editor select:hover {
-  border-color: var(--highlight);
+@media (hover: hover) {
+  .page-editor button:enabled:hover,
+  .page-editor select:hover {
+    border-color: var(--highlight);
+  }
 }
 .page-editor button[aria-pressed="true"] {
   color: var(--id-on-accent, #041522);
@@ -265,4 +267,8 @@
     max-width: 6em;
     left: -2em;
   }
+}
+.page-editor :is(button, select, input, textarea, a):focus-visible {
+  outline: 2px solid var(--highlight, #51ffab);
+  outline-offset: 2px;
 }

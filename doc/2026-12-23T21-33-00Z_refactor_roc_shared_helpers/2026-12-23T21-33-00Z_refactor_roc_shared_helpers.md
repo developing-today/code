@@ -259,3 +259,19 @@ batch is checked before it merges.
   terminal and world.
 - #29970 fixed id-color's new `invert` expects, which a full sweep of main
   caught.
+
+## 2026-12-24T12-37-00Z Update: pointer input, quick checks and a board starter
+
+- #30028 fixed id-semver and id-sync expects that compared values with no
+  `==`, and the Midway controls test, after a full sweep of main caught
+  them. The next sweep was green: 1,496 entrypoints and 449 suites.
+- #30041 added `roc-check-apps.sh --changed REF`. It checks only the apps
+  and packages a branch changed, and everything that imports them, through
+  `scripts/roc_changed_scope.py`.
+- #30207 added `Pointer.read` to `lib`. It reads a mouse or touch release
+  once, and 29 board and puzzle games dropped their field-by-field copies.
+  Games that already read pointers through `RocJson.get_*_or` with their
+  own fallbacks are unchanged.
+- #30214 added `roc-kit.py new --template board`, the packaged Lights Out
+  game renamed. It is the first starter shaped like the 210 apps that are
+  board or puzzle games.

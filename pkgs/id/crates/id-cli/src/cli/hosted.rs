@@ -71,6 +71,18 @@ pub enum HostedCommand {
         #[command(flatten)]
         target: HostedTarget,
     },
+    /// Export everything the hosted store holds, a page at a time
+    /// (#29830): its signed objects and the blobs they cite, written
+    /// as `objects.json` and `blobs/<sha256>` under a directory.
+    Export {
+        /// The hosted store.
+        #[command(flatten)]
+        target: HostedTarget,
+        /// The directory to write the export into. It is created if
+        /// missing, and must not already hold an export.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
 }
 
 impl HostedCommand {
@@ -82,7 +94,8 @@ impl HostedCommand {
             | Self::Push { target }
             | Self::Pull { target, .. }
             | Self::Sync { target, .. }
-            | Self::Custody { target } => target,
+            | Self::Custody { target }
+            | Self::Export { target, .. } => target,
         }
     }
 }

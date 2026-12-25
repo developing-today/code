@@ -44,13 +44,34 @@ Every view is a projection for one viewer, picked with `as p1` to `as p6` or `as
 | `new <seed> [players] [stack]` | Start a match of 2 to 6 seats with stacks of 100 to 100000 |
 | `help`, `quit`                 | Show the commands, or end the session                      |
 
+## Manifest (`app.toml`)
+
+- **App**: `id = "holdem"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/holdem"`, `wasm_bundle = "web/holdem-web.wasm"`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
+roc test apps/holdem/core/main.roc
 roc test apps/holdem/program/main.roc
 bash apps/holdem/program/build.sh
 bash apps/holdem/web/build.sh
 bash apps/holdem/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+## Manifest and capabilities
+Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.roc):
+- **Identity**: `id = "holdem"`, `name = "Texas Hold'em"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`.
+- **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/holdem"`).
+- **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/holdem-web.wasm"`.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `core/App.roc` exports `wants = |_model| "{}"` (accepted as an empty wants payload by `id_caps::world_caps::parse_wants`) and defines 25 inline `expect` checks.
+- **Manifest:** `pkgs/id/apps/holdem/app.toml` (`id = "holdem"`, `name = "Texas Hold'em"`, `version = "0.1.0"`, `route = "/holdem"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/holdem-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (25 `expect` checks via `roc test pkgs/id/apps/holdem/core/main.roc`)

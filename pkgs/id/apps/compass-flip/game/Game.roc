@@ -196,18 +196,49 @@ auto_play = |m| {
     }
 }
 
+# Undo replays every turn but the last from the same setup, so the
+# snapshot tape stays canonical. Hint points the cursor at the move
+# the Hard rating likes best; it never plays it for you.
+undo_move : Model -> Model
+undo_move = |m|
+    if List.len(m.turns) == 0 { m }
+    else {
+        start = { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
+        List.fold(List.take_first(m.turns, List.len(m.turns) - 1), start, commit)
+    }
+
+hint_move : Model -> Model
+hint_move = |m|
+    if !playing(m) or List.len(m.choices) == 0 { m }
+    else {
+        order = List.map_with_index(m.choices, |_move, i| i)
+        best = List.fold(order, { index: 0, rating: 0 }, |acc, i| {
+            value = rate(m.board, m.seat, at(m.choices, i), 3)
+            if value > acc.rating { { index: i, rating: value } } else { acc }
+        })
+        { ..m, cursor: best.index }
+    }
+
+flips_at : Model -> U64
+flips_at = |m|
+    if playing(m) { List.fold(directions, 0, |n, dir| n + run(m.board, m.seat, at(m.choices, m.cursor), dir, 0)) }
+    else { 0 }
+
 update : Model, U64, Str -> Model
 update = |m, pid, key|
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
+    else if key == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "next" and !playing(m) { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "undo" or key == "z" { undo_move(m) }
     else if !playing(m) { m }
-    else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
-    else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { auto_play(m) } else { m } }
-    else if key == "b" { auto_play(m) }
-    else if key == "x" { commit(m, m.cursor) }
-    else if key == "a" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
-    else if key == "d" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
+    else if (key == "u" or key == "humans") and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
+    else if (key == "v" or key == "level") and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
+    else if key == "hint" or key == "h" { hint_move(m) }
+    else if cpu(m) { if key == "c" or key == "cpu" { auto_play(m) } else { m } }
+    else if key == "b" or key == "auto" { auto_play(m) }
+    else if key == "x" or key == "play" or key == "enter" or key == "space" { commit(m, m.cursor) }
+    else if key == "a" or key == "left" or key == "<" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
+    else if key == "d" or key == "right" or key == ">" or key == "next" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
     else { m }
 
 status : Model -> Str
@@ -236,9 +267,9 @@ view = |m| {
         "${acc}\n${cells}"
     })
     scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
-    help = if !playing(m) { "reset for another match" }
-        else if cpu(m) { "C computer move" }
-        else { "A/D choose   X play   B auto" }
+    help = if !playing(m) { "[Next] new match  [Undo] take back  [Reset] another match" }
+        else if cpu(m) { "[Cpu] computer move  [Hint] [Undo]" }
+        else { "[<] [>] choose  [Play]  [Hint]  [Auto]  [Undo]  flips ${flips_at(m).to_str()}" }
     hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
     "COMPASS FLIP   ${status(m)}\n${setup}${grid}\n${scores}\nBracket rivals. Most discs wins.\n${hint}${help}"
 }
@@ -258,13 +289,10 @@ records = |m| {
     "{${points}\"score\":${score(m, 1).to_str()},\"turns\":${List.len(m.turns).to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"app_result\":${result}}"
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
 snapshot = |m| {
-    header = "F1${pair(m.seed)}${pair(m.humans)}${pair(m.difficulty)}${pair(m.cursor)}"
-    List.fold(m.turns, header, |s, n| "${s}${pair(n)}")
+    header = "F1${RocText.zero_pad(m.seed, 2)}${RocText.zero_pad(m.humans, 2)}${RocText.zero_pad(m.difficulty, 2)}${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.turns, header, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64
@@ -386,4 +414,18 @@ expect {
     and restore("${snapshot(last)}00") == init(0)
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
     and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
+}
+
+# Lane SF: hint/undo/next/buttons/aliases.
+expect {
+    start = init(6)
+    a = update(start, 1, "x")
+    b = update(a, 1, "c")
+    hinted = update(start, 1, "hint")
+    last = List.fold(List.repeat("", 33), start, |m, _| update(m, 1, if cpu(m) { "c" } else { "b" }))
+    undo_move(b) == a and update(b, 1, "undo") == a
+    and flips_at(hinted) >= flips_at(start)
+    and update(start, 1, "right").cursor == 1 and update(start, 1, "left").cursor + 1 == List.len(start.choices)
+    and update(last, 1, "next").seed == 7 and List.len(update(last, 1, "next").turns) == 0
+    and Str.contains(view(start), "[Play]") and Str.contains(view(last), "[Next]")
 }

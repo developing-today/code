@@ -39,7 +39,7 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 | `note <g> <text>`                             | Save a sanitized hypothesis journal note for glyph `<g>`                                           |
 | `wave` / `submit` / `confirm` / `verify`      | Verify the current batch of hypotheses                                                             |
 | `undo` / `u`                                  | Revert the last draft, clear, or note edit (never reverts confirmed glyphs)                        |
-| `hint` / `h`                                  | Reveal one unsolved glyph (`-40 pts`, frees conflicting draft)                                     |
+| `hint` / `h`                                  | Reveal one unsolved glyph (`-40 pts`, max 3 per ledger, reveal-only — you draft it)                                     |
 | `clues` / `tablets` / `witness`               | View all observations for the active chapter                                                       |
 | `notes` / `journal`                           | Toggle the hypothesis journal view                                                                 |
 | `chapter <1\|2\|3>` / `ch` / `next`           | Switch between chapters                                                                            |
@@ -53,7 +53,7 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 - `+50` per confirmed glyph (`15` total = `750` pts)
 - Chapter solve bonuses: `+200` (Ch 1), `+250` (Ch 2), `+300` (Ch 3)
 - Perfect campaign bonus (all 3 solved, 0 wrong waves, 0 hints): `+250` pts (perfect total: `1750` pts)
-- Penalties: `-15` per wrong wave, `-40` per hint used (clamped at `0`)
+- Penalties: `-15 × wrong_waves²`, `-40` per hint used (max 3, clamped at `0`)
 
 ## Export & Save Schemas
 
@@ -86,3 +86,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app lexicon-ledger
 ## Featured Status
 
 Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade catalog.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/lexicon-ledger/app.toml` (`id = "lexicon-ledger"`, `version = "0.1.0"`, `route = "/lexicon-ledger"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lexicon-ledger-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (34 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)

@@ -453,14 +453,14 @@ element_index = |name| List.fold(RocList.range(0, 8), 8, |found, k| if found == 
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if string_field(doc, "cap") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             { ..advance(model, 1), inspect: "" }
         } else {
-            event = string_field(doc, "event")
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and (event == "release" or event == "press" or event == "drag") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y") and (button == "primary" or button == "secondary")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            event = RocJson.get_string_or(doc, "event", "")
+            button = RocJson.get_string_or(doc, "button", "")
+            valid = RocJson.get_string_or(doc, "type", "") == "pointer" and (event == "release" or event == "press" or event == "drag") and RocJson.has_number_u64(doc, "x") and RocJson.has_number_u64(doc, "y") and (button == "primary" or button == "secondary")
+            x = RocJson.get_number_u64_or(doc, "x", 0)
+            y = RocJson.get_number_u64_or(doc, "y", 0)
             if valid and x < width and y < height {
                 { ..paint(model, x, y, if button == "primary" { model.element } else { empty }), inspect: "" }
             } else {
@@ -512,7 +512,7 @@ blueprint_json = |bp| RocJson.Object([
 blueprint_ops : Blueprint, U64 -> List(Graph.Operation)
 blueprint_ops = |bp, base_idx| {
     ref = "$${base_idx.to_str()}"
-    doc_json = encode(blueprint_json(bp))
+    doc_json = RocJson.encode_or(blueprint_json(bp), "{}")
     base = [
         Document("falling-sand-lab:blueprint:${bp.name}", doc_json),
         TextProperty(ref, "schema", "id.sand-blueprint/v1"),
@@ -606,7 +606,7 @@ records = |model| {
         Ok(v) => v
         Err(_) => RocJson.Object([{ key: "operations", value: RocJson.Array([]) }])
     }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("falling-sand-lab") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -631,6 +631,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -682,17 +683,17 @@ snapshot = |model| {
     } else {
         List.append(base, { key: "blueprints", value: RocJson.Array(List.map(model.blueprints, blueprint_json)) })
     }
-    encode(RocJson.Object(fields))
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 decode_blueprints : RocJson -> List(Blueprint)
-decode_blueprints = |doc| match RocJson.as_array(field(doc, "blueprints")) {
+decode_blueprints = |doc| match RocJson.as_array(RocJson.get_or_null(doc, "blueprints")) {
     Ok(items) => List.fold(items, [], |acc, item| {
-        name = string_field(item, "name")
-        match grid_from_hex(strings_field(item, "grid")) {
+        name = RocJson.get_string_or(item, "name", "")
+        match grid_from_hex(RocJson.get_strings_or(item, "grid", [])) {
             Ok(g) =>
-                if name != "" and grid_hash(g) == number_field(item, "hash") {
-                    List.append(acc, { name: name, seed: number_field(item, "seed"), tick: number_field(item, "tick"), hash: grid_hash(g), grid: g })
+                if name != "" and grid_hash(g) == RocJson.get_number_u64_or(item, "hash", 0) {
+                    List.append(acc, { name: name, seed: RocJson.get_number_u64_or(item, "seed", 0), tick: RocJson.get_number_u64_or(item, "tick", 0), hash: grid_hash(g), grid: g })
                 } else {
                     acc
                 }
@@ -705,13 +706,13 @@ decode_blueprints = |doc| match RocJson.as_array(field(doc, "blueprints")) {
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        element = number_field(doc, "element")
-        brush = number_field(doc, "brush")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "tick") and element < 8 and brush >= 1 and brush <= 3
-        match grid_from_hex(strings_field(doc, "grid")) {
+        element = RocJson.get_number_u64_or(doc, "element", 0)
+        brush = RocJson.get_number_u64_or(doc, "brush", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and element < 8 and brush >= 1 and brush <= 3
+        match grid_from_hex(RocJson.get_strings_or(doc, "grid", [])) {
             Ok(grid) =>
-                if well_formed and grid_hash(grid) == number_field(doc, "hash") {
-                    { seed: number_field(doc, "seed"), tick: number_field(doc, "tick"), grid, element, brush, blueprints: decode_blueprints(doc), inspect: "" }
+                if well_formed and grid_hash(grid) == RocJson.get_number_u64_or(doc, "hash", 0) {
+                    { seed: RocJson.get_number_u64_or(doc, "seed", 0), tick: RocJson.get_number_u64_or(doc, "tick", 0), grid, element, brush, blueprints: decode_blueprints(doc), inspect: "" }
                 } else {
                     init(0)
                 }
@@ -728,17 +729,6 @@ set_flag = |list, i| match List.set(list, i, Bool.True) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -832,7 +822,7 @@ expect {
 expect restore("{}") == init(0)
 expect {
     m = advance(init(1), 5)
-    doc = |h| encode(
+    doc = |h| RocJson.encode_or(
         RocJson.Object([
             { key: "version", value: RocJson.Number("1") },
             { key: "seed", value: RocJson.Number("1") },
@@ -842,6 +832,7 @@ expect {
             { key: "grid", value: RocJson.from_strings(hex_rows(m.grid)) },
             { key: "hash", value: RocJson.Number(h.to_str()) },
         ]),
+        "{}",
     )
     restore(doc(grid_hash(m.grid) + 1)) == init(0) and restore(doc(grid_hash(m.grid))) == m
 }

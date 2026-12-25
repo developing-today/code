@@ -49,9 +49,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Enter 0 pages finished for a new book. Update progress and days remaining to replan. ${help} ${ws_help}", { reset: init, example, apply: run_words })
 
@@ -100,11 +97,11 @@ example = |model| apply(model, ["read", "320", "72", "14", "30"])
 
 parse_calc : Model, List(Str) -> Model
 parse_calc = |model, words| {
-    pages = Portions.amount(arg(words, 1), 0)
-    done = Portions.amount(arg(words, 2), 0)
-    days = Portions.amount(arg(words, 3), 0)
-    pace = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "read" or List.len(words) != 5 {
+    pages = Portions.amount(Commands.arg(words, 1), 0)
+    done = Portions.amount(Commands.arg(words, 2), 0)
+    days = Portions.amount(Commands.arg(words, 3), 0)
+    pace = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "read" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if pages == 0 or pages > 999999 {
         { ..model, ok: Bool.False, message: "Use 1 to 999999 pages." }
@@ -137,7 +134,7 @@ handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
-summary_line = |model| arg(calc_lines(model), 0)
+summary_line = |model| Commands.arg(calc_lines(model), 0)
 
 apply_snapshot : Model, Workspace.State, Str, Str -> Model
 apply_snapshot = |model, next_ws, input, msg| {
@@ -239,7 +236,7 @@ expect lines(restore("read 50 49 4 20")) == [
     "Day 1 at 1 page per day (3 min). Finish page 50.", "Finish early on day 1",
 ]
 expect lines(restore("read 123 123 1 20")) == ["Book finished", "0 pages left"]
-expect arg(lines(restore("read 500 0 2 20")), 3) == "Days 1 to 2 at 250 pages per day (12 h 30 min). Finish page 500."
+expect Commands.arg(lines(restore("read 500 0 2 20")), 3) == "Days 1 to 2 at 250 pages per day (12 h 30 min). Finish page 500."
 expect duration(1, 1000) == "1 min" and duration(1, 7) == "9 min"
 expect List.all(["read 0 0 10 2", "read 200 201 1 1", "read 50 2 0 5", "read 50 2 366 10", "read 10 0 3 0", "read 10 2 1 1001", "read 1 0 1.5 2", "read 1 0 1"], |text| !restore(text).ok)
 expect List.all([1, 2, 5, 17, 42, 365], |days| {
@@ -268,9 +265,9 @@ expect {
     empty_list = update(deleted, 1, "presets")
     missing = update(empty_list, 1, "preset load novel")
     m2.ok
-    and arg(lines(listed), 0) == "novel: read 320 72 14 30 (248 pages left)"
+    and Commands.arg(lines(listed), 0) == "novel: read 320 72 14 30 (248 pages left)"
     and loaded.ok
-    and arg(lines(loaded), 0) == "248 pages left"
+    and Commands.arg(lines(loaded), 0) == "248 pages left"
     and deleted.ok
     and lines(empty_list) == []
     and !missing.ok
@@ -284,8 +281,8 @@ expect {
     cleared = update(hist, 1, "history clear")
     after_clear = update(cleared, 1, "history")
     List.len(lines(hist)) == 2
-    and Str.starts_with(arg(lines(hist), 0), "#2 read 200 0 10 25")
-    and Str.starts_with(arg(lines(hist), 1), "#1 read 320 72 14 30")
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 read 200 0 10 25")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 read 320 72 14 30")
     and cleared.ok
     and lines(after_clear) == []
 }
@@ -299,9 +296,9 @@ expect {
     cmp = update(m4, 1, "compare")
     m2.ok and m4.ok and cmp.ok
     and Workspace.has_comparison(m4.workspace)
-    and arg(lines(cmp), 0) == "Slot A: read 320 72 14 30 -> 248 pages left"
-    and arg(lines(cmp), 1) == "Slot B: read 200 0 10 25 -> 200 pages left"
-    and arg(lines(cmp), 2) == "Status: Different inputs"
+    and Commands.arg(lines(cmp), 0) == "Slot A: read 320 72 14 30 -> 248 pages left"
+    and Commands.arg(lines(cmp), 1) == "Slot B: read 200 0 10 25 -> 200 pages left"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
 }
 
 ## Workspace: undo and redo including empty state boundary.
@@ -335,8 +332,8 @@ expect {
     legacy = restore("read 320 72 14 30")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
-    and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:reading-pace:preset:base")
-    and arg(lines(legacy), 0) == "248 pages left"
+    and Commands.arg(lines(legacy), 0) == "248 pages left"
     and snapshot(legacy) == "read 320 72 14 30"
 }

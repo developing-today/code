@@ -23,7 +23,16 @@ import kit.Panel
 ##   (free cells + 1) * 2^(empty columns) cards, not counting the column it
 ##   moves to.
 ## - `auto` sends home every card that no other card could still need.
-## - The deal is won when every home pile reaches its king.
+## - `hint` names a legal move (home first, then a fitting column, an
+##   empty column, a free cell); `undo` reverses the last journalled move,
+##   including a card sent home or one card of an `auto` run, so a stuck
+##   or won table can be taken back. Neither needs extra model state:
+##   the journal already records every move, so snapshots are unchanged.
+## - Score is derived, never stored: 100 per card home, 500 for winning,
+##   less 2 per move, never below zero.
+## - The deal is won when every home pile reaches its king, and stuck
+##   when no legal move remains; both are announced as soon as a move
+##   reaches them, with `undo`, `restart` and `new` as the way out.
 ## - Illegal moves are refused with a reason and change nothing.
 
 Model : {
@@ -114,8 +123,8 @@ wants = |_model| "{}"
 ## diamonds, hearts, spades within each rank.
 dealt : U64 -> List(List(U64))
 dealt = |deal_no| {
-    start = { left: seq(52), out: [], state: deal_no }
-    mixed = List.fold(seq(52), start, |acc, i| {
+    start = { left: RocList.indices(52), out: [], state: deal_no }
+    mixed = List.fold(RocList.indices(52), start, |acc, i| {
         state = (acc.state * 214013 + 2531011) % 2147483648
         remaining = 52 - i
         pick = (state / 65536) % remaining
@@ -123,7 +132,7 @@ dealt = |deal_no| {
         last = at(acc.left, remaining - 1)
         { left: RocList.replace_at(acc.left, pick, last), out: List.append(acc.out, card), state: state }
     })
-    List.map(seq(8), |col| List.map(List.keep_if(seq(52), |i| i % 8 == col), |i| from_generator(at(mixed.out, i))))
+    List.map(RocList.indices(8), |col| List.map(List.keep_if(RocList.indices(52), |i| i % 8 == col), |i| from_generator(at(mixed.out, i))))
 }
 
 ## The generator numbers a card `rank * 4 + suit`.
@@ -140,7 +149,14 @@ update = |model, _pid, raw| {
         "move" => handle_move(model, cmd.args)
         "m" => handle_move(model, cmd.args)
         "auto" => handle_auto(model)
+        "a" => handle_auto(model)
+        "undo" => handle_undo(model)
+        "u" => handle_undo(model)
+        "hint" => handle_hint(model)
+        "tip" => handle_hint(model)
+        "score" => { ..model, last_msg: score_line(model) }
         "new" => handle_new(model, cmd.args)
+        "next" => handle_new(model, cmd.args)
         "restart" => restarted(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE freecell" }
@@ -150,7 +166,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto | new [deal 1-1000000] | restart | quit. Places: columns 1-8, free cells a-d, home h. Example: move 3 a, move 1h, move 2 5 3."
+help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto (a) | undo (u) | hint | score | new/next [deal 1-1000000] | restart | quit. Places: columns 1-8, free cells a-d, home h. Example: move 3 a, move 1h, move 2 5 3. Goal: build all four home piles ace to king; score is 100 per card home plus 500 for winning, less 2 per move."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -349,11 +365,27 @@ finished : Model, Str -> Model
 finished = |model, msg| {
     if won(model) {
         logged = log(model, "won in ${U64.to_str(model.moves)} moves")
-        { ..logged, last_msg: "WON deal ${U64.to_str(model.deal_no)} in ${U64.to_str(model.moves)} moves" }
+        { ..logged, last_msg: "WON deal ${U64.to_str(model.deal_no)} in ${U64.to_str(model.moves)} moves score=${U64.to_str(score(model))}" }
+    } else if stuck(model) {
+        { ..model, last_msg: "STUCK deal ${U64.to_str(model.deal_no)}: no legal moves, ${U64.to_str(cards_home(model))}/52 home in ${U64.to_str(model.moves)} moves score=${U64.to_str(score(model))} - undo, restart, or new" }
+    } else if cards_home(model) == 13 or cards_home(model) == 26 or cards_home(model) == 39 {
+        { ..model, last_msg: "${msg} - ${U64.to_str(cards_home(model))}/52 home, score=${U64.to_str(score(model))}" }
     } else {
         { ..model, last_msg: msg }
     }
 }
+
+# Derived score: 100 per card home and 500 for winning, less 2 per
+# move, floored at zero. Never stored, so snapshots carry no score.
+score : Model -> U64
+score = |model| {
+    earned = cards_home(model) * 100 + (if won(model) { 500 } else { 0 })
+    spent = model.moves * 2
+    if earned > spent { earned - spent } else { 0 }
+}
+
+score_line : Model -> Str
+score_line = |model| "SCORE ${U64.to_str(score(model))} deal=${U64.to_str(model.deal_no)} home=${U64.to_str(cards_home(model))}/52 moves=${U64.to_str(model.moves)} ${if won(model) { "won" } else if stuck(model) { "stuck - undo, restart, or new" } else { "playing" }}"
 
 # --- Auto ----------------------------------------------------------------------
 
@@ -364,12 +396,13 @@ handle_auto = |model| {
     } else {
         after = auto_home(model, 52)
         sent = cards_home(after) - cards_home(model)
-        if sent == 0 {
-            { ..model, last_msg: "AUTO nothing safe to send home" }
-        } else if won(after) {
+        if won(after) or stuck(after) {
+            # `finished` already announced the win or the dead end.
             after
+        } else if sent == 0 {
+            { ..model, last_msg: "AUTO nothing safe to send home - try hint" }
         } else {
-            { ..after, last_msg: "AUTO sent ${U64.to_str(sent)} home" }
+            { ..after, last_msg: "AUTO sent ${U64.to_str(sent)} home (${U64.to_str(cards_home(after))}/52, score=${U64.to_str(score(after))})" }
         }
     }
 }
@@ -377,7 +410,7 @@ handle_auto = |model| {
 ## Send home, one at a time, each top card that no card still out could need.
 auto_home : Model, U64 -> Model
 auto_home = |model, guard| {
-    pick = List.fold(seq(12), no_place, |found, p| {
+    pick = List.fold(RocList.indices(12), no_place, |found, p| {
         if found == no_place and safe_home(model, top_at(model, p)) { p } else { found }
     })
     if guard == 0 or pick == no_place {
@@ -398,6 +431,159 @@ safe_home = |model, card| {
     } else {
         others = if is_red(card) { [0, 3] } else { [1, 2] }
         List.all(others, |s| at(model.home, s) >= rank(card))
+    }
+}
+
+# --- Hint, undo, dead ends ------------------------------------------------------
+
+## How many moves are legal right now, counting each from/to pair once
+## with the default card count a plain `move <from> <to>` would carry.
+legal_count : Model -> U64
+legal_count = |model| List.fold(RocList.indices(12), 0, |acc, from| acc + List.len(List.keep_if(RocList.indices(13), |to| to != from and move_refusal(model, from, to, 0) == "")))
+
+## A dead end: not won, and nothing can move anywhere.
+stuck : Model -> Bool
+stuck = |model| !won(model) and legal_count(model) == 0
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if won(model) {
+        { ..model, last_msg: "ERROR: deal_won - new for the next deal" }
+    } else if stuck(model) {
+        { ..model, last_msg: "STUCK deal ${U64.to_str(model.deal_no)}: no legal moves, ${U64.to_str(cards_home(model))}/52 home score=${U64.to_str(score(model))} - undo, restart, or new" }
+    } else {
+        pick = hint_pick(model)
+        from = pick / 13
+        to = pick % 13
+        card = moved_base(model, from, move_count(model, from, to, 0))
+        why =
+            if to == home_place {
+                "${card_name(card)} goes home"
+            } else if to >= 8 {
+                "${card_name(card)} parks in a free cell"
+            } else if List.is_empty(list_at(model.columns, to)) {
+                "${card_name(card)} opens ${place_name(to)}"
+            } else {
+                "${card_name(card)} fits on ${card_name(top_at(model, to))}"
+            }
+        { ..model, last_msg: "HINT move ${place_letter(from)} ${place_letter(to)}: ${why} (${U64.to_str(legal_count(model))} legal moves, score=${U64.to_str(score(model))})" }
+    }
+}
+
+# The first legal move worth suggesting, encoded `from * 13 + to`:
+# home before a fitting column, before an empty column, before parking
+# in a free cell. Moving a whole column onto an empty column is never
+# suggested; it changes nothing.
+hint_pick : Model -> U64
+hint_pick = |model| {
+    tiered = List.fold(RocList.indices(4), no_place * 13, |found, tier| {
+        if found != no_place * 13 {
+            found
+        } else {
+            List.fold(RocList.indices(12), found, |acc, from| List.fold(RocList.indices(13), acc, |inner, to| {
+                if inner == no_place * 13 and hint_tier_ok(model, from, to, tier) and move_refusal(model, from, to, 0) == "" {
+                    from * 13 + to
+                } else {
+                    inner
+                }
+            }))
+        }
+    })
+    if tiered != no_place * 13 {
+        tiered
+    } else {
+        List.fold(RocList.indices(12), tiered, |acc, from| List.fold(RocList.indices(13), acc, |inner, to| {
+            if inner == no_place * 13 and to != from and move_refusal(model, from, to, 0) == "" { from * 13 + to } else { inner }
+        }))
+    }
+}
+
+hint_tier_ok : Model, U64, U64, U64 -> Bool
+hint_tier_ok = |model, from, to, tier| {
+    if tier == 0 {
+        to == home_place
+    } else if tier == 1 {
+        to < 8 and !List.is_empty(list_at(model.columns, to))
+    } else if tier == 2 {
+        to < 8 and List.is_empty(list_at(model.columns, to)) and !(from < 8 and List.len(list_at(model.columns, from)) == move_count(model, from, to, 0))
+    } else {
+        from < 8 and to >= 8 and to < 12
+    }
+}
+
+# Undo reverses the last journalled move. The journal entry
+# `N. <cards> from <place> to <place>` carries everything needed, so
+# undo works after a restore too and the snapshot format is untouched.
+# One `auto` card is one journalled move, so repeated undo walks an
+# auto run back card by card; a trailing win entry goes with its move.
+handle_undo : Model -> Model
+handle_undo = |model| {
+    idx = last_move_index(model.journal)
+    entry = at_str(model.journal, idx)
+    parts = Str.split_on(entry, " from ")
+    head = Str.split_on(at_str(parts, 0), ". ")
+    places = Str.split_on(at_str(parts, 1), " to ")
+    moving = cards_in(at_str(head, 1))
+    from = place_from_name(at_str(places, 0))
+    to = place_from_name(at_str(places, 1))
+    if idx == no_place or List.len(parts) != 2 or List.len(head) != 2 or List.len(places) != 2 or List.is_empty(moving) or from >= 12 or to > 12 or from == to or !undo_matches(model, moving, to) {
+        { ..model, last_msg: "ERROR: nothing_to_undo" }
+    } else {
+        lifted =
+            if to == home_place {
+                { ..model, home: RocList.replace_at(model.home, suit(at(moving, 0)), rank(at(moving, 0))) }
+            } else if to >= 8 {
+                { ..model, cells: RocList.replace_at(model.cells, to - 8, no_card) }
+            } else {
+                dest = list_at(model.columns, to)
+                { ..model, columns: RocList.replace_at(model.columns, to, List.take_first(dest, List.len(dest) - List.len(moving))) }
+            }
+        dropped =
+            if from >= 8 {
+                { ..lifted, cells: RocList.replace_at(lifted.cells, from - 8, at(moving, 0)) }
+            } else {
+                { ..lifted, columns: RocList.replace_at(lifted.columns, from, List.concat(list_at(lifted.columns, from), moving)) }
+            }
+        counted = {
+            ..dropped,
+            moves: if dropped.moves > 0 { dropped.moves - 1 } else { 0 },
+            journal: List.take_first(dropped.journal, idx),
+        }
+        { ..counted, last_msg: "UNDO ${deck_text(moving)} back to ${place_name(from)} (${U64.to_str(cards_home(counted))}/52 home, score=${U64.to_str(score(counted))})" }
+    }
+}
+
+# The journal index of the last move entry, or no_place when the deal
+# has not moved yet.
+last_move_index : List(Str) -> U64
+last_move_index = |journal| List.fold(RocList.indices(List.len(journal)), no_place, |found, i| if Str.contains(at_str(journal, i), " from ") { i } else { found })
+
+## The moved cards are still where the journal says the move put them.
+undo_matches : Model, List(U64), U64 -> Bool
+undo_matches = |model, moving, to| {
+    if to == home_place {
+        List.len(moving) == 1 and at(model.home, suit(at(moving, 0))) == rank(at(moving, 0)) + 1
+    } else if to >= 8 {
+        List.len(moving) == 1 and at(model.cells, to - 8) == at(moving, 0)
+    } else {
+        dest = list_at(model.columns, to)
+        List.len(dest) >= List.len(moving) and List.drop_first(dest, List.len(dest) - List.len(moving)) == moving
+    }
+}
+
+place_from_name : Str -> U64
+place_from_name = |name| {
+    bytes = Str.to_utf8(name)
+    col_digit = List.get(bytes, 7) ?? 0
+    cell_char = List.get(bytes, 5) ?? 0
+    if name == "home" {
+        home_place
+    } else if Str.starts_with(name, "column ") and col_digit >= 49 and col_digit <= 56 {
+        (col_digit - 49).to_u64()
+    } else if Str.starts_with(name, "cell ") and cell_char >= 97 and cell_char <= 100 {
+        (cell_char - 97).to_u64() + 8
+    } else {
+        no_place
     }
 }
 
@@ -423,7 +609,7 @@ run_len = |col| {
     if n == 0 {
         0
     } else {
-        counted = List.fold(seq(n - 1), { len: 1, open: Bool.True }, |acc, k| {
+        counted = List.fold(RocList.indices(n - 1), { len: 1, open: Bool.True }, |acc, k| {
             if acc.open and fits_on(at(col, n - 1 - k), at(col, n - 2 - k)) {
                 { len: acc.len + 1, open: Bool.True }
             } else {
@@ -439,8 +625,8 @@ run_len = |col| {
 capacity : Model, U64 -> U64
 capacity = |model, to| {
     free = List.len(List.keep_if(model.cells, |c| c == no_card))
-    empty = List.len(List.keep_if(seq(8), |i| i != to and List.is_empty(list_at(model.columns, i))))
-    (free + 1) * List.fold(seq(empty), 1, |acc, _| acc * 2)
+    empty = List.len(List.keep_if(RocList.indices(8), |i| i != to and List.is_empty(list_at(model.columns, i))))
+    (free + 1) * List.fold(RocList.indices(empty), 1, |acc, _| acc * 2)
 }
 
 top_at : Model, U64 -> U64
@@ -468,13 +654,16 @@ place_name = |p| {
     }
 }
 
+place_letter : U64 -> Str
+place_letter = |p| if p < 8 { U64.to_str(p + 1) } else if p < 12 { cell_letter(p - 8) } else { "h" }
+
 # --- Views ---------------------------------------------------------------------
 
 projection : Model -> List(Str)
 projection = |model| {
-    cells = Str.join_with(List.map(seq(4), |i| "${cell_letter(i)}:${slot_text(at(model.cells, i))}"), " ")
-    home = Str.join_with(List.map(seq(4), |s| home_text(at(model.home, s), s)), " ")
-    cols = List.map(seq(8), |i| {
+    cells = Str.join_with(List.map(RocList.indices(4), |i| "${cell_letter(i)}:${slot_text(at(model.cells, i))}"), " ")
+    home = Str.join_with(List.map(RocList.indices(4), |s| home_text(at(model.home, s), s)), " ")
+    cols = List.map(RocList.indices(8), |i| {
         col = list_at(model.columns, i)
         cards = if List.is_empty(col) { "(empty)" } else { deck_text(col) }
         "${U64.to_str(i + 1)}: ${cards}"
@@ -492,8 +681,8 @@ slot_text = |card| if card == no_card { "--" } else { card_name(card) }
 status_line : Model -> Str
 status_line = |model| {
     free = List.len(List.keep_if(model.cells, |c| c == no_card))
-    state = if won(model) { "won" } else { "playing" }
-    "FREECELL deal=${U64.to_str(model.deal_no)} moves=${U64.to_str(model.moves)} home=${U64.to_str(cards_home(model))}/52 free_cells=${U64.to_str(free)} ${state}"
+    state = if won(model) { "won" } else if stuck(model) { "stuck" } else { "playing" }
+    "FREECELL deal=${U64.to_str(model.deal_no)} moves=${U64.to_str(model.moves)} home=${U64.to_str(cards_home(model))}/52 score=${U64.to_str(score(model))} free_cells=${U64.to_str(free)} ${state}"
 }
 
 view : Model -> Str
@@ -516,6 +705,9 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("FreeCell", root, [
         Ui.action("auto", "auto", "Send safe cards home"),
+        Ui.action("undo", "undo", "Undo last move"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("score", "score", "Score"),
         Ui.action("new", "new", "Next deal"),
         Ui.action("restart", "restart", "Restart deal"),
         Ui.action("help", "help", "Help"),
@@ -536,8 +728,11 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "home", value: RocJson.Array(List.map(model.home, num)) },
     { key: "columns", value: RocJson.Array(List.map(model.columns, |c| RocJson.String(deck_text(c)))) },
     { key: "cards_home", value: num(cards_home(model)) },
+    { key: "score", value: num(score(model)) },
+    { key: "legal_moves", value: num(legal_count(model)) },
     { key: "won", value: RocJson.Bool(won(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "stuck", value: RocJson.Bool(stuck(model)) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -546,7 +741,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("freecell") },
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if won(model) { "won" } else { "in_progress" }) },
+            { key: "outcome", value: RocJson.String(if won(model) { "won" } else if stuck(model) { "stuck" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("Deal ${U64.to_str(model.deal_no)}: ${U64.to_str(cards_home(model))} of 52 cards home in ${U64.to_str(model.moves)} moves") },
         ]),
     },
@@ -563,7 +758,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "cells", value: RocJson.Array(List.map(model.cells, |c| RocJson.String(if c == no_card { "" } else { card_name(c) }))) },
     { key: "home", value: RocJson.Array(List.map(model.home, num)) },
     { key: "moves", value: num(model.moves) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -578,15 +773,15 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             deal_no = RocJson.get_u64_or(obj, "deal", 0)
-            column_texts = List.map(RocJson.get_array_or(obj, "columns", []), json_as_str)
+            column_texts = RocJson.get_strings_or(obj, "columns", [])
             columns = List.map(column_texts, cards_in)
-            cell_texts = List.map(RocJson.get_array_or(obj, "cells", []), json_as_str)
+            cell_texts = RocJson.get_strings_or(obj, "cells", [])
             cells = List.map(cell_texts, slot_card)
             home = List.map(RocJson.get_array_or(obj, "home", []), json_num)
             words_ok = List.all(column_texts, |t| List.len(List.keep_if(Str.split_on(t, " "), |w| w != "")) == List.len(cards_in(t)))
             shape_ok = deal_no >= 1 and deal_no <= max_deal and List.len(columns) == 8 and List.len(cells) == 4 and List.len(home) == 4 and List.all(home, |h| h <= 13)
             cells_ok = List.all(List.map_with_index(cells, |c, i| { card: c, text: at_str(cell_texts, i) }), |s| s.card < 52 or s.text == "")
-            homed = List.join(List.map(seq(4), |s| List.map(seq(at(home, s)), |r| s * 13 + r)))
+            homed = List.join(List.map(RocList.indices(4), |s| List.map(RocList.indices(at(home, s)), |r| s * 13 + r)))
             held = List.concat(List.concat(List.join(columns), List.keep_if(cells, |c| c < 52)), homed)
             cards_ok = List.len(held) == 52 and distinct(held) == 52
             if !shape_ok or !words_ok or !cells_ok or !cards_ok {
@@ -598,7 +793,7 @@ restore = |raw| match RocJson.decode(raw) {
                     cells: cells,
                     home: home,
                     moves: RocJson.get_u64_or(obj, "moves", 0),
-                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    journal: Panel.journal_read(obj, max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY freecell")),
                 }
@@ -660,17 +855,10 @@ holds : List(U64), U64 -> Bool
 holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -689,8 +877,8 @@ table = |cols, cells, home| {
     start = init(1)
     {
         ..start,
-        columns: List.map(seq(8), |i| cards_in(at_str(cols, i))),
-        cells: List.map(seq(4), |i| slot_card(at_str(cells, i))),
+        columns: List.map(RocList.indices(8), |i| cards_in(at_str(cols, i))),
+        cells: List.map(RocList.indices(4), |i| slot_card(at_str(cells, i))),
         home: home,
     }
 }
@@ -702,7 +890,7 @@ quiet = |model| { ..model, last_msg: "", steps: 0 }
 ## Every card is somewhere exactly once.
 whole : Model -> Bool
 whole = |model| {
-    homed = List.join(List.map(seq(4), |s| List.map(seq(at(model.home, s)), |r| s * 13 + r)))
+    homed = List.join(List.map(RocList.indices(4), |s| List.map(RocList.indices(at(model.home, s)), |r| s * 13 + r)))
     held = List.concat(List.concat(List.join(model.columns), List.keep_if(model.cells, |c| c < 52)), homed)
     List.len(held) == 52 and distinct(held) == 52
 }
@@ -721,10 +909,8 @@ wander = |model, rng, n| {
     }
 }
 
-place_letter : U64 -> Str
-place_letter = |p| if p < 8 { U64.to_str(p + 1) } else if p < 12 { cell_letter(p - 8) } else { "h" }
 
-expect List.all(seq(52), |c| parse_card(card_name(c)) == c)
+expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect parse_place("1") == 0 and parse_place("8") == 7 and parse_place("a") == 8 and parse_place("D") == 11 and parse_place("h") == home_place and parse_place("9") == no_place and parse_place("") == no_place
 
 # Deal 1 is the classic deal 1: its first two rows are JD 2D 9H JC 5D 7H 7C
@@ -822,8 +1008,8 @@ expect {
     a.home == [2, 2, 2, 0]
     and list_at(a.columns, 3) == cards_in("3D")
     and list_at(a.columns, 5) == cards_in("3H")
-    and a.last_msg == "AUTO sent 6 home"
-    and run(table(["3H"], ["", "", "", ""], [2, 1, 2, 1]), ["auto"]).last_msg == "AUTO nothing safe to send home"
+    and a.last_msg == "AUTO sent 6 home (6/52, score=588)"
+    and run(table(["3H"], ["", "", "", ""], [2, 1, 2, 1]), ["auto"]).last_msg == "AUTO nothing safe to send home - try hint"
     and run(table(["3H"], ["", "", "", ""], [2, 1, 2, 2]), ["auto"]).home == [2, 1, 3, 2]
 }
 
@@ -832,8 +1018,8 @@ expect {
     w = run(table(piles, ["", "", "", ""], [0, 0, 0, 0]), ["auto"])
     nearly = table(["KS"], ["", "", "", ""], [13, 13, 13, 12])
     last = run(nearly, ["move 1 h"])
-    won(w) and w.last_msg == "WON deal 1 in 52 moves"
-    and won(last) and last.last_msg == "WON deal 1 in 1 moves"
+    won(w) and w.last_msg == "WON deal 1 in 52 moves score=5596"
+    and won(last) and last.last_msg == "WON deal 1 in 1 moves score=5698"
     and run(last, ["move 1 h"]).last_msg == "ERROR: deal_won"
     and Str.contains(records(last), "\"outcome\":\"won\"")
 }
@@ -854,4 +1040,92 @@ expect {
     and restore(snapshot(doubled)) == init(0)
     and restore(snapshot({ ..m, home: [1, 0, 0, 0] })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Hint names a legal move, home first, and changes nothing; the text
+# aliases tip/a/next are the same commands as hint/auto/new, and score
+# is 100 per card home less 2 per move.
+expect {
+    m = table(["5H", "6S", "AC", "6H"], ["", "", "", ""], [0, 0, 0, 0])
+    h = run(m, ["hint"])
+    Str.starts_with(h.last_msg, "HINT move 3 h: AC goes home")
+    and quiet(h) == quiet(m)
+    and run(m, ["tip"]).last_msg == h.last_msg
+    and run(m, ["a"]).home == run(m, ["auto"]).home
+    and run(m, ["next"]).deal_no == 2
+    and run(m, ["next"]).columns == run(m, ["new"]).columns
+    and run(m, ["score"]).last_msg == "SCORE 0 deal=1 home=0/52 moves=0 playing"
+    and score(run(m, ["move 3 h"])) == 98
+    and Str.starts_with(run(table(["5H", "6S"], ["KS", "KH", "KD", "KC"], [0, 0, 0, 0]), ["hint"]).last_msg, "HINT move 1 2: 5H fits on 6S")
+}
+
+# Undo reverses the last journalled move exactly: a single card, a
+# supermove run, a card sent home, and one card of an auto run. The
+# alias u is undo, and a fresh deal has nothing to undo.
+expect {
+    m = init(1)
+    moved = run(m, ["move 1 a"])
+    back = run(moved, ["undo"])
+    run6 = table(["6D 5S 4H", "7C"], ["", "", "", ""], [0, 0, 0, 0])
+    homed = table(["AC"], ["", "", "", ""], [0, 0, 0, 0])
+    autoed = run(table(["AC", "2C", "2D AD", "3D", "2H", "3H"], ["AH", "", "", ""], [0, 0, 0, 0]), ["auto"])
+    quiet(back) == quiet(m)
+    and Str.starts_with(back.last_msg, "UNDO ")
+    and quiet(run(moved, ["u"])) == quiet(back)
+    and run(moved, ["u"]).last_msg == back.last_msg
+    and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and quiet(run(m, ["undo"])) == quiet(m)
+    and quiet(run(run(run6, ["move 1 2"]), ["undo"])) == quiet(run6)
+    and quiet(run(run(homed, ["move 1 h"]), ["undo"])) == quiet(homed)
+    and cards_home(run(autoed, ["undo"])) == 5
+    and run(autoed, ["undo"]).moves == 5
+}
+
+# Terminal dead end: filling the last free cell with no fit anywhere is
+# announced as STUCK, recorded as stuck, and undo rescues the table. The
+# 8D under the KH matters: without it the move would empty column 1, and
+# an empty column takes any card, so the table would not be stuck. Every
+# exposed card is red and none is an ace, so nothing fits or goes home.
+expect {
+    m = table(["8D KH", "KD", "QH", "QD", "JH", "JD", "TH", "TD"], ["9H", "9D", "8H", ""], [0, 0, 0, 0])
+    dead = run(m, ["move 1 d"])
+    stuck(dead)
+    and legal_count(dead) == 0
+    and Str.starts_with(dead.last_msg, "STUCK deal 1: no legal moves, 0/52 home in 1 moves score=0")
+    and Str.starts_with(run(dead, ["hint"]).last_msg, "STUCK deal 1: no legal moves")
+    and Str.contains(records(dead), "\"outcome\":\"stuck\"")
+    and Str.contains(status_line(dead), "score=0")
+    and Str.contains(status_line(dead), "stuck")
+    and quiet(run(dead, ["undo"])) == quiet(m)
+    and !stuck(run(dead, ["undo"]))
+    and run(dead, ["restart"]).moves == 0
+}
+
+# Terminal win: the last king home wins with its score, hint refuses,
+# undo takes the win back, and a quarter of the deck home is announced.
+expect {
+    nearly = table(["KS"], ["", "", "", ""], [13, 13, 13, 12])
+    w = run(nearly, ["move 1 h"])
+    back = run(w, ["undo"])
+    quarter = run(table(["KC", "5H", "6S"], ["", "", "", ""], [12, 0, 0, 0]), ["move 1 h"])
+    won(w)
+    and score(w) == 5698
+    and Str.starts_with(run(w, ["hint"]).last_msg, "ERROR: deal_won")
+    and !won(back)
+    and list_at(back.columns, 0) == cards_in("KS")
+    and back.home == [13, 13, 13, 12]
+    and back.moves == 0
+    and quarter.last_msg == "MOVED KC to home - 13/52 home, score=1298"
+}
+
+# The view offers undo/hint/auto buttons, and hint/undo add no model
+# state: snapshots of hinted and undone tables still round-trip.
+expect {
+    m = run(init(3), ["move 1 a"])
+    v = view(run(m, ["hint"]))
+    Str.contains(v, "undo")
+    and Str.contains(v, "hint")
+    and Str.contains(v, "auto")
+    and restore(snapshot(run(m, ["undo"]))) == run(m, ["undo"])
+    and restore(snapshot(run(m, ["hint"]))) == run(m, ["hint"])
 }

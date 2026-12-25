@@ -14,7 +14,7 @@ Use a page ID from the workspace sidebar (for example `p1`) to select that page 
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["notes", "layout.self"]`, and `wasm_bundle = "web/notion-web.wasm"`.
+`app.toml` (`id = "notion"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`, web route `/notion`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["notes", "layout.self"]`, and `wasm_bundle = "web/notion-web.wasm"`. In `core/App.roc`, `wants` subscribes to `["notes"]` (`{"v":1,"subscribe":["notes"],"requests":[]}`, without emitting runtime `layout.self` requests) and defines 6 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

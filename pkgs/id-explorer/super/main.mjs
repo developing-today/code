@@ -5,6 +5,7 @@ import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
 import {openRoomText} from './room-text.mjs'
 import {roomSafety} from './safety.mjs'
+import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
@@ -19,10 +20,12 @@ import {art,seatedActor} from './art.mjs'
 import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
-import {connect} from './sync.mjs'
+import {connect,movementOnly} from './sync.mjs'
 import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
+import {openForums} from './forums.mjs'
+import {createSuperCommandHost} from './command-host.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -110,6 +113,51 @@ export function bindDialogClose({
     }
   }
   return { close, onClose, resetCycle }
+}
+
+export function createSuperBackHandler({
+  documentRef = globalThis.document,
+  dialog,
+  compose,
+  exitBtn,
+  closeDialog,
+  dismissCompose,
+  isRoomClosed = () => false,
+  isIdentityLocked = () => false,
+}) {
+  return function handleBack() {
+    const layoutEditor = documentRef?.getElementById?.('layout-editor')
+    if (layoutEditor?.open) {
+      layoutEditor.close?.()
+      return true
+    }
+    if (compose && !compose.hidden) {
+      dismissCompose?.()
+      return true
+    }
+    if (dialog?.open) {
+      const replaySheet = dialog.querySelector?.('.cabinet-replay-sheet')
+      if (replaySheet) {
+        const closeBtn = replaySheet.querySelector?.('.cabinet-replay-close')
+        if (closeBtn?.click) {
+          try { closeBtn.click() } catch {}
+        } else replaySheet.remove?.()
+        return true
+      }
+      const drawer = dialog.querySelector?.('.cabinet-scores')
+      if (drawer) {
+        const scoresBtn = dialog.querySelector?.('header .cabinet-scores-toggle[aria-expanded="true"]')
+        if (scoresBtn?.click) {
+          try { scoresBtn.click() } catch {}
+        } else drawer.remove?.()
+        return true
+      }
+      if (exitBtn?.hidden || isRoomClosed() || isIdentityLocked()) return true
+      try { closeDialog?.() } catch {}
+      return true
+    }
+    return false
+  }
 }
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -774,6 +822,50 @@ export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=2
   return { x:camX+sx, y:camY+sy, angle:Math.atan2(dy,dx), side }
 }
 
+// Reconcile the HTML <link rel="preload" href="/try/store/api"> against automatic
+// device sign-in. On a fresh visit the preload runs before openDeviceSession()
+// mints __Host-launchpad, so reusing it leaves scope='guest' while the WebSocket
+// upgrade authenticates as u-*, causing 4002 Account changed.
+// Chrome answers a matching fetch() from the preload even with cache:'no-store',
+// so a read that must see the new session needs a URL the preload cannot match.
+export async function fetchBootStore({
+  fetchFn=fetch,
+  openSession=null,
+  canAutoSignIn=false,
+  timeoutMs=3000,
+}={}) {
+  const signal=()=>AbortSignal.timeout(timeoutMs)
+  const readStore=async(noStore)=>{
+    const opts=noStore?{cache:'no-store',credentials:'same-origin',signal:signal()}:{signal:signal()}
+    const res=await fetchFn(noStore?'/try/store/api?session=fresh':'/try/store/api',opts)
+    return res&&typeof res.json==='function'?await res.json():null
+  }
+  let sessionOpened=false
+  if(canAutoSignIn&&typeof openSession==='function'){
+    sessionOpened=Boolean(await openSession().catch(()=>false))
+  }
+  if(sessionOpened){
+    return await readStore(true).catch(()=>null)
+  }
+  const store=await readStore(false).catch(()=>null)
+  // Guard against cross-tab races where another tab finished openDeviceSession()
+  // between this tab's HTML preload and openSession() checking profile.id.
+  if(canAutoSignIn&&hotelScope(store?.actor)==='guest'){
+    try{
+      const res=await fetchFn('/try/player/profile',{
+        mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:signal(),
+      })
+      const profile=res?.ok?await res.json():null
+      if(account(profile?.id)){
+        const fresh=await readStore(true).catch(()=>null)
+        if(fresh&&hotelScope(fresh.actor)===profile.id)return fresh
+        return {...(store&&typeof store==='object'?store:{}),actor:{id:profile.id,guest:false}}
+      }
+    }catch{ /* Offline or transient error: keep existing store/guest fallback. */ }
+  }
+  return store
+}
+
 function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
   if(!tubeObj||typeof tubeObj.objects!=='function')return {floor:[],props:[]}
   const left=Math.max(-WAREHOUSE_HALF_W,camX-viewW/2-320), right=camX+viewW/2+320
@@ -826,7 +918,7 @@ function isPublicArcadeCabinet(o) {
   if (Number.isFinite(o.x) && Number.isFinite(o.y)) {
     // Exclude Backroom, Den, and Locked Office footprints.
     if (o.x >= -72 && o.x < 840 && o.y >= 220 && o.y < 1840) return false
-    if (o.x >= 1900 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
+    if (o.x >= 840 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
   }
   return true
 }
@@ -1015,7 +1107,15 @@ if (HAS_DOM) {
     return identityWatcher
   }
   function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
-  function save(k,v){if(identityLocked&&scope!=='guest')return;try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function save(k,v){
+    if(identityLocked&&scope!=='guest'){
+      if(roomClosed||k!=='room.v1')return false
+      v=movementOnly(local(k,null),v)
+      if(!v)return false
+    }
+    try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}
+    catch{say('Device storage full');return false}
+  }
   function clearIdlePoll(){if(idleTimer){clearTimeout(idleTimer);idleTimer=0}}
   function scheduleIdlePoll(){
     if(!idleTimer&&!rafId&&!roomClosed&&!document.hidden&&scheduler){
@@ -1036,9 +1136,15 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
+  function applyChatButton(){
+    const talk=$('talk');if(!talk)return
+    if(preferences.chatButton==='top')$('hud').insertBefore(talk,$('settings'))
+    else $('controls').append(talk)
+  }
   function showSettings(){
     settings(api,preferences,next=>{
       Object.assign(preferences,next)
+      applyChatButton()
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
@@ -1064,6 +1170,26 @@ if (HAS_DOM) {
   }
   dialog.oncancel=e=>{e.preventDefault();close()}
   $('exit').onclick=close
+  let dismissCompose=()=>{compose.hidden=true;field.value='';canvas.focus();wake()}
+  function emitSyncState(state,{pending=0,bytes,label}={}){
+    try{
+      const detail={state,pending}
+      if(Number.isFinite(bytes))detail.bytes=bytes
+      if(label)detail.label=label
+      window.dispatchEvent(new CustomEvent('id-sync-state',{detail}))
+    }catch{}
+  }
+  const handleSuperBack=createSuperBackHandler({
+    documentRef:document,
+    dialog,
+    compose,
+    exitBtn:$('exit'),
+    closeDialog:close,
+    dismissCompose:()=>dismissCompose(),
+    isRoomClosed:()=>roomClosed,
+    isIdentityLocked:()=>identityLocked,
+  })
+  window.idSuperHandleBack=handleSuperBack
   function add(root,tag,text){const e=document.createElement(tag);e.textContent=text;root.append(e);return e}
   function button(root,label,fn){const e=add(root,'button',label);e.onclick=fn;return e}
   function link(root,label,url){const a=add(root,'a',label);a.href=url;return a}
@@ -1073,6 +1199,7 @@ if (HAS_DOM) {
     if(channel==='yell')return who+' yells: '+text
     if(channel==='global')return who+' [Global] · '+text
     if(channel==='room')return who+' [Room] · '+text
+    if(channel==='cabinet')return who+' [Cabinet] · '+text
     return who+' · '+text
   }
   function message(p,rawText,seq,proof,explicitChannel=''){
@@ -1169,7 +1296,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1198,13 +1325,20 @@ if (HAS_DOM) {
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
+    if(game.id==='phpbb'){
+      openForums(api,{scope:'super',title:'Forums',author:player.name})
+      api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
+      return
+    }
     const root=panel(game.title+(api.online()?'':' *'))
+    button(root,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
+    button(root,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
     const url=game.launch&&cabinetURL(game,location.origin)
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
     const frame=add(root,'iframe','')
     frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
-    if(game.id!=='irc')cabinetView(api,dialog,frame,preferences)
+    cabinetView(api,dialog,frame,preferences)
     api.onClose(()=>{if(api.currentGame===game)api.currentGame=null;log('end',{game:game.id});player.game='';player.view='';api.pose()})
   }
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
@@ -1230,6 +1364,7 @@ if (HAS_DOM) {
         }
         if(api.read('arcade',false))add(list,'p','The arcade is closed for a change of games.')
       })
+    button(root,'Super forums',()=>openForums(api,{scope:'super',title:'Super forums',author:player.name}))
     button(root,'Read the room (R)',readRoom)
     for(const [id,label] of choices)button(root,label,()=>express(id))
     if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
@@ -1267,6 +1402,7 @@ if (HAS_DOM) {
     }))
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
+    button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
@@ -1355,10 +1491,20 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
+    // Command bus host (Lane QV): chat, text box, Quake terminal and
+    // buttons route raw lines through api.commands.route(); plain chat
+    // and channel prefixes stay chat. See command-host.mjs / #31086.
+    const commandHost=createSuperCommandHost({
+      storage:localStorage,local,save,preferences,
+      user:()=>scope,
+      persist:next=>{Object.assign(preferences,next);applyChatButton();save('controls',preferences);touch?.configure(preferences);wake()},
+      safety:{muteUser:id=>api.safety?.muteUser?.(id),blockMessage:id=>{api.safety?.blockMessage?.(id);const seq=Number(id);if(Number.isFinite(seq))api.chatBlocked?.(seq)}},
+    })
+    api.commands=commandHost
     // The general HUD is hidden while the composer has focus.
     const channelSelect=document.createElement('select')
     channelSelect.setAttribute('aria-label','Chat channel')
-    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['room','Room'],['global','Global']]){
+    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['cabinet','Cabinet'],['room','Room'],['global','Global']]){
       channelSelect.add(new Option(label,id))
     }
     channelSelect.value=chatChannel
@@ -1371,12 +1517,21 @@ if (HAS_DOM) {
     field.addEventListener('input',clearError)
     function talk(){if(!dialog.open){release();clearError();channelSelect.value=chatChannel;compose.hidden=false;field.focus();wake()}}
     function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
+    dismissCompose=dismiss
     $('settings').onclick=showSettings
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     compose.onsubmit=e=>{
       e.preventDefault()
       const typed=field.value.trim()
       if(!typed)return
+      const routed=commandHost.route(typed,chatChannel==='cabinet'
+        ?{user:scope,scope:'game',target:player.game||'cabinet'}
+        :{user:scope,scope:'super'})
+      if(!routed.chat){
+        $('spoken').textContent=routed.text
+        log('command',{ok:routed.ok})
+        dismiss();wake();return
+      }
       const parsed=parseChatChannel(typed)
       const wireText=(!parsed.prefixed&&chatChannel!=='say')
         ?(CHAT_CHANNELS[chatChannel].prefix+' '+typed)
@@ -1632,8 +1787,10 @@ if (HAS_DOM) {
     ctx.setTransform(scale,0,0,scale,dx+swayDx,dy+swayDy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
+    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
+    const hideBackroom=shroudAlpha>=1
     const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -WAREHOUSE_HALF_W
-    if(y+h/2>=220)hotel.draw(...scene)
+    if(y+h/2>=220)hotel.draw(...scene,{hideBackroom})
     const wh=showWarehouse?collectWarehouseProps(tube,x,y,w,h):{floor:[],props:[]}
     const timeSec=time/1000
     if(showWarehouse){
@@ -1642,7 +1799,7 @@ if (HAS_DOM) {
     }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
-    const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
+    const drawables=y+h/2>=180?hotel.objects.filter(o=>visible(o)&&(!hideBackroom||!o.backroomOnly)):[]
     const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
@@ -1680,14 +1837,14 @@ if (HAS_DOM) {
         continue
       }
       if(o.id===player.id&&tube.riding())continue
+      if(o.id!==player.id&&isBackroomShrouded(o,shroudAlpha))continue
       const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
       sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
     }
-    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
-    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
+    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1852){
       hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
@@ -1807,7 +1964,7 @@ if (HAS_DOM) {
     if(roomClosed||document.hidden)return
     const now=performance.now()
     const dt=previous?Math.max(0,Math.min(.05,(t-previous)/1000)):0
-    previous=t
+    previous=Math.max(previous,t)
     const curReduced=isReduced()
     if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
     const p=player
@@ -1841,6 +1998,9 @@ if (HAS_DOM) {
     if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
       if(!walker.active())atmo.approachDoor(effectiveInput)
       travel.step(dt,effectiveInput,nearby)
+      // Sample offline corners before the next 150 ms network tick can
+      // replace a valid turn around an obstacle with a chord through it.
+      if(!api.online())api.pose(dt)
     }else p.moving=false
     if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
     else if((emoteUntil&&now>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
@@ -1900,10 +2060,10 @@ if (HAS_DOM) {
   async function boot(){
     // Match the HTML preload's CORS and same-origin credentials defaults.
     // Never put the personalized response in the service worker's shell cache.
-    if(location.protocol==='https:'&&window===window.top){
-      await import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()).catch(()=>false)
-    }
-    const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
+    const store=await fetchBootStore({
+      canAutoSignIn:location.protocol==='https:'&&window===window.top,
+      openSession:()=>import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()),
+    })
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
     attachIdentityWatcher()
@@ -1943,6 +2103,125 @@ if (HAS_DOM) {
       defaultAvatar:encodePortrait(portraitFor(id)),
     })
     Object.assign(player,{id,name:identity.name,color:identity.color,avatar:identity.avatar,hue:n%360})
+    const profileBtn=$('profile')
+    let profileBadge=null
+    function paintProfileChip(){
+      if(!profileBtn)return
+      const avatarSlot=profileBtn.querySelector('.profile-avatar')
+      const nameSlot=profileBtn.querySelector('.profile-name')
+      const label=profileBadge?.name||player.name||'Player'
+      if(nameSlot)nameSlot.textContent=label
+      if(avatarSlot){
+        avatarSlot.replaceChildren()
+        if(profileBadge?.svg&&typeof profileBadge.svg==='string'){
+          const img=document.createElement('img')
+          img.alt=''
+          img.width=24
+          img.height=24
+          img.src='data:image/svg+xml,'+encodeURIComponent(profileBadge.svg)
+          avatarSlot.append(img)
+        }else if(profileBadge?.rgb&&typeof profileBadge.rgb==='string'&&profileBadge.rgb.length===4096){
+          avatarSlot.textContent=label.slice(0,1).toUpperCase()
+        }else if(profileBadge?.symbol&&typeof profileBadge.symbol==='string'){
+          avatarSlot.textContent=profileBadge.symbol.slice(0,2)
+        }else{
+          avatarSlot.textContent=label.slice(0,1).toUpperCase()
+        }
+      }
+      profileBtn.setAttribute('aria-label','Profile and linked accounts · '+label)
+      profileBtn.hidden=false
+    }
+    async function openProfilePanel(){
+      const signed=account(scope)
+      const root=panel('Profile & linked accounts')
+      const card=add(root,'div','')
+      card.className='profile-card-summary'
+      const heading=add(card,'strong',profileBadge?.name||player.name||'Player')
+      if(signed){
+        add(card,'small',' · ID '+scope.slice(0,10)+'…'+scope.slice(-6))
+        const actions=add(root,'div','')
+        actions.className='profile-actions'
+        link(actions,'Open full profile & edit links','/try/community/?from=super')
+        const linkedBox=add(root,'section','')
+        linkedBox.className='profile-linked-section'
+        add(linkedBox,'h3','Linked accounts')
+        const statusEl=add(linkedBox,'p','Loading linked accounts…')
+        statusEl.setAttribute('role','status')
+        try{
+          const res=await fetch('/try/store/auth',{
+            method:'POST',
+            credentials:'same-origin',
+            headers:{'content-type':'application/json'},
+            cache:'no-store',
+            body:JSON.stringify({op:'ids',owner:scope}),
+          })
+          if(!res.ok)throw Error('HTTP '+res.status)
+          const data=await res.json()
+          if(!root.isConnected||account(scope)!==signed)return
+          if(!data||data.ok===false)throw Error('Unavailable')
+          const links=Array.isArray(data.links)?data.links:[]
+          const ids=Array.isArray(data.ids)?data.ids:Array.isArray(data.peers)?data.peers:[]
+          const others=(links.length?links:ids).filter(item=>(typeof item==='string'?item:item?.peer||item?.id)!==scope)
+          linkedBox.replaceChildren()
+          add(linkedBox,'h3',others.length?'Linked accounts ('+others.length+')':'Linked accounts')
+          if(!others.length){
+            add(linkedBox,'p','No other accounts linked yet. Manage links and 6-digit codes from your full profile.')
+          }else{
+            const list=add(linkedBox,'ul','')
+            list.className='profile-linked-list'
+            const rows=others.map(item=>typeof item==='string'?{peer:item}:item)
+            for(const row of rows){
+              const li=add(list,'li','')
+              const peer=String(row?.peer||row?.id||'')
+              const label=row?.alias||(peer?peer.slice(0,10)+'…'+peer.slice(-6):'Account')
+              add(li,'strong',label)
+              if(row?.relation)add(li,'span',' · '+String(row.relation).replaceAll('_',' '))
+              if(row?.note)add(li,'small',' — '+String(row.note))
+              if(Array.isArray(row?.supersedes)&&row.supersedes.length){
+                add(li,'small',' · supersedes '+row.supersedes.map(x=>String(x).slice(-6)).join(', '))
+              }
+              if(Array.isArray(row?.supersededBy)&&row.supersededBy.length){
+                add(li,'small',' · superseded by '+row.supersededBy.map(x=>String(x).slice(-6)).join(', '))
+              }
+            }
+          }
+          if(heading&&data?.alias)heading.textContent=data.alias
+        }catch{
+          if(!root.isConnected)return
+          statusEl.textContent='Linked accounts temporarily unavailable. Open your full profile to manage links.'
+        }
+      }else{
+        add(card,'p','Playing as a guest right now. Link or sign in to sync your profile across devices.')
+        const actions=add(root,'div','')
+        actions.className='profile-actions'
+        link(actions,'Open profile','/try/community/?from=super')
+        link(actions,'Sign in or link device','/try/store/?signin=1')
+      }
+    }
+    if(profileBtn){
+      paintProfileChip()
+      profileBtn.onclick=()=>{void openProfilePanel()}
+      if(account(scope)){
+        fetch('/try/player/profile',{
+          headers:{Accept:'application/vnd.launchpad.badge+json'},
+          credentials:'same-origin',
+          cache:'no-store',
+        }).then(r=>r.ok?r.json():null).then(badge=>{
+          if(badge&&badge.id===scope){
+            profileBadge=badge
+            if(typeof badge.name==='string'&&badge.name.trim())player.name=badge.name.trim()
+            paintProfileChip()
+          }
+        }).catch(()=>{})
+      }
+    }
+    const reportOnline=()=>{
+      emitSyncState(navigator.onLine===false?'offline':account(scope)?'synced':'local-cache',{pending:0})
+    }
+    reportOnline()
+    window.addEventListener('online',reportOnline)
+    window.addEventListener('offline',reportOnline)
+    identityListeners.push([window,'online',reportOnline],[window,'offline',reportOnline])
     hide=local('hide',false)
     Object.assign(api,connect(api,destination))
     // Do not paint Reception while the profile-bound checkpoint is verified.
@@ -1988,6 +2267,7 @@ if (HAS_DOM) {
     })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
+    applyChatButton()
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))

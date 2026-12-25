@@ -132,12 +132,12 @@ pub use worlds::{
 // `worlds` gates its world-hosting items behind `feature = "world-state"`; these
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
+pub use worlds::WORLDS_DIR;
+#[cfg(feature = "world-state")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
     resolve_compiler,
 };
-#[cfg(feature = "world-state")]
-pub use worlds::{WORLDS_DIR, world_dir};
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
@@ -147,6 +147,7 @@ use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_
 /// that closes the pipe after the first line, or a test harness): the status
 /// lines are informational. The lock file, not stdout, is how clients find
 /// the server.
+#[collapse_debuginfo(yes)]
 macro_rules! status {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -156,6 +157,7 @@ macro_rules! status {
 
 /// Like [`status!`], for stderr.
 #[cfg(any(feature = "web", feature = "world-state"))]
+#[collapse_debuginfo(yes)]
 macro_rules! status_err {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -256,7 +258,7 @@ impl ServeInfo {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// if let Some(info) = get_serve_info().await {
 ///     println!("Serve running: {}", info.node_id);
 ///     // Connect to info.addrs...

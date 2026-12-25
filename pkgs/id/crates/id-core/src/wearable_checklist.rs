@@ -60,7 +60,7 @@ pub fn decode_wearable_tap_v1(payload: &[u8]) -> Option<WearableTap> {
 }
 
 #[must_use]
-pub fn wearable_checklist(
+pub const fn wearable_checklist(
     pin: Option<WearablePin>,
     context: WearableContext,
 ) -> (WearableFace, WearableTap) {

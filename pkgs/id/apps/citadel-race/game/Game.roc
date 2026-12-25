@@ -127,8 +127,15 @@ score = |m, side| {
     List.fold(values, bonus, |total, n| total + n)
 }
 
+## A full pass ends the match on points: the unique score leader wins,
+## a tied lead is a draw. (Was: always "draw", however far ahead a side was.)
 winner : Model -> Str
-winner = |_m| "draw"
+winner = |m| {
+    scores = List.map(seats, |side| score(m, side))
+    best = List.fold(scores, 0, |acc, n| if n > acc { n } else { acc })
+    leaders = List.keep_if(seats, |side| score(m, side) == best)
+    if List.len(leaders) == 1 { "p${(at(leaders, 0)).to_str()}" } else { "draw" }
+}
 
 finish_turn : Model, U64 -> Model
 finish_turn = |m, move| {
@@ -214,19 +221,55 @@ auto_play = |m| {
     }
 }
 
+## Replay the first n turns from the same setup (snapshot format unchanged).
+replay_to : Model, U64 -> Model
+replay_to = |m, n| {
+    fresh = { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
+    List.fold(List.take_first(m.turns, n), fresh, commit)
+}
+
+## Undo back to the last human decision: drop the human move and every
+## CPU reply after it, so it is a human seat to move again.
+undo : Model -> Model
+undo = |m| undo_from(m, List.len(m.turns))
+
+undo_from : Model, U64 -> Model
+undo_from = |m, n|
+    if n == 0 { m }
+    else {
+        candidate = replay_to(m, n - 1)
+        if cpu(candidate) and n > 1 { undo_from(m, n - 1) } else { candidate }
+    }
+
+## Play every CPU seat in a row until a human is to move or the match ends.
+cpu_all : Model -> Model
+cpu_all = |m| List.fold(List.repeat("", 61), m, |acc, _| if cpu(acc) { auto_play(acc) } else { acc })
+
+## Arrows, words and the button row land on the same keys as A/D/X/B/C.
+canon : Str -> Str
+canon = |key|
+    if key == "left" { "a" } else if key == "right" { "d" }
+    else if key == "play" or key == "enter" or key == "space" { "x" }
+    else if key == "auto" { "b" } else if key == "cpu" { "c" }
+    else if key == "cpu-all" { "f" } else if key == "undo" { "z" } else { key }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, raw| {
+    key = canon(raw)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
+    else if key == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "next" and !playing(m) { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "z" { undo(m) }
     else if !playing(m) { m }
     else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
     else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { auto_play(m) } else { m } }
+    else if cpu(m) { if key == "c" { auto_play(m) } else if key == "f" { cpu_all(m) } else { m } }
     else if key == "b" { auto_play(m) }
     else if key == "x" { commit(m, m.cursor) }
     else if key == "a" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
     else if key == "d" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
     else { m }
+}
 
 status : Model -> Str
 status = |m|
@@ -254,11 +297,11 @@ view = |m| {
         "${acc}\n${cells}"
     })
     scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
-    help = if !playing(m) { "reset for another match" }
-        else if cpu(m) { "C computer move" }
-        else { "A/D choose   X play   B auto" }
+    help = if !playing(m) { "[Next] new match   [Reset] rematch   Z undo" }
+        else if cpu(m) { "C computer move   F all CPU   Z undo" }
+        else { "A/D or arrows choose   X/Enter play   B auto   Z undo" }
     hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
-    "CITADEL RACE   ${status(m)}\n${setup}${grid}\n${scores}\nA up  B right  C down  D left\n() to []  Take diagonally.\n${hint}${help}"
+    "CITADEL RACE   ${status(m)}\n${setup}${grid}\n${scores}\nA up  B right  C down  D left\n() to []  Take diagonally.\n[<][>] [Play] [Auto] [CPU] [Undo]\n${hint}${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -276,13 +319,10 @@ records = |m| {
     "{${points}\"score\":${score(m, 1).to_str()},\"turns\":${List.len(m.turns).to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"app_result\":${result}}"
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
 snapshot = |m| {
-    header = "R1${pair(m.seed)}${pair(m.humans)}${pair(m.difficulty)}${pair(m.cursor)}"
-    List.fold(m.turns, header, |s, n| "${s}${pair(n)}")
+    header = "R1${RocText.zero_pad(m.seed, 2)}${RocText.zero_pad(m.humans, 2)}${RocText.zero_pad(m.difficulty, 2)}${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.turns, header, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64
@@ -351,8 +391,8 @@ expect {
     and rate(board, 1, 72, 2) == 14 and danger(board, 1, 24)
 }
 
-# A reaches rank seven while C is still alive. A pair of blocked
-# pawns alone produces a complete pass and a draw.
+# A reaches rank seven while C is still alive. A lone blocked pawn
+# produces a complete pass, decided on points (A leads, so A wins).
 expect {
     m = init(0)
     board = [
@@ -367,7 +407,7 @@ expect {
     win = commit({ ..m, board: board, choices: legal(board, 1) }, 0)
     locked = List.map_with_index(board, |stone, i| if i == 8 { 0 } else { stone })
     win.outcome == "p1" and at(win.board, 1) == 1
-    and seek({ ..m, board: locked, choices: [] }, 2, 4).outcome == "draw"
+    and seek({ ..m, board: locked, choices: [] }, 2, 4).outcome == "p1"
     and seek(m, 4, 4).seat == 4
 }
 
@@ -414,7 +454,7 @@ expect {
     !playing(last) and !cpu(last) and restore(snapshot(last)) == last
     and restore("${snapshot(last)}00") == init(0)
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
-    and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
+    and Str.contains(view(last), "new match") and Str.contains(records(last), last.outcome)
 }
 
 # A runs the center file. B and D split the northern pawns,
@@ -429,4 +469,23 @@ expect {
     and won.outcome == "p1" and List.len(won.turns) == 18
     and score(won, 1) == 59 and score(won, 2) == 8 and score(won, 4) == 8
     and restore(snapshot(won)) == won
+}
+
+## Lane RS: undo returns to the human decision, cpu-all plays out the CPU
+## seats, next/reset keep the setup, tied pass is a draw.
+expect {
+    start = init(0)
+    moved = update(start, 1, "x")
+    undone = update(moved, 1, "undo")
+    undone == start and update(start, 1, "z") == start
+        and !cpu(update(moved, 1, "cpu-all"))
+        and List.len(update(moved, 1, "f").turns) == 4
+}
+expect {
+    m = init(6)
+    last = List.fold(List.repeat("", 61), m, |acc, _| update(acc, 1, if cpu(acc) { "c" } else { "b" }))
+    nxt = update(last, 1, "next")
+    nxt.seed == 7 and nxt.humans == m.humans and nxt.difficulty == m.difficulty and playing(nxt)
+        and update(init(0), 1, "right").cursor == 1
+        and Str.contains(view(init(0)), "[Play]")
 }

@@ -16,6 +16,12 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` line-mode native host entrypoint (`Game.stdio_program`, toggling raw JSON on `"records"`).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `brass-lantern-if` (`name = "Brass Lantern IF"`, `version = "0.1.0"`, `primary_genre = "interactive-fiction"`, `genres = ["interactive-fiction", "bbs-door", "adventure"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/brass-lantern-if` (`mode = "adapter"`, `wasm_bundle = "web/brass-lantern-if-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+
 ## Controls
 
 | Command                                            | Effect                                                                                              |
@@ -23,7 +29,7 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 | `look` / `l`                                       | Describe the current room (no oil burned)                                                           |
 | `go <dir>` / `n`/`s`/`e`/`w`/`u`/`d`               | Move between rooms (`north`/`south`/`east`/`west`/`up`/`down`)                                      |
 | `take <item>` / `get <item>`                       | Pick up an item (`lantern`, `oil`, `wheel`, `line`/`rope`)                                          |
-| `drop <item>`                                      | Guarded drop preserving episode invariants                                                          |
+| `drop <item>` | Guarded refusal (quest items are never left behind) |
 | `use <item>`                                       | Context-sensitive action (`lamp`, `bell`, `note`, `wheel`, `pump`, `gate`, `keeper`, `log`, `line`) |
 | `examine <item>` / `x <item>`                      | Inspect room objects & unlock up to 12 discoveries (+5 pts each)                                    |
 | `inv` / `i` / `inventory`                          | Show inventory, oil remaining, and cleared episodes                                                 |

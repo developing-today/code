@@ -22,6 +22,11 @@ import lib.RocList
 ##   and the third burnt fuse ends the game.
 ## - Once the deck runs out, every seat takes one more turn. The score is the
 ##   sum of the fireworks, 25 at most.
+## - `solo` (or `cpu on`) makes every seat except p1 a CPU partner: after
+##   p1 acts, CPU seats take their turns inside the same update, using only
+##   their own hint marks for their own hand. `next` starts the next game
+##   (seed + 1, same seats and CPU setting) once a game is over, and the
+##   final score carries a grade (25 legendary, 20+ great, and so on).
 ## - Every view is a projection for one viewer (`as p1`, `as spectator`). A
 ##   seat sees every hand except its own; its own cards show only what hints
 ##   told it. Records carry the fireworks, discards, tokens and journal, never
@@ -44,6 +49,7 @@ Model : {
     seed : U64,
     journal : List(Str),
     steps : U64,
+    cpu : Bool,
     last_msg : Str,
 }
 
@@ -124,7 +130,7 @@ seat_index = |name| {
 ## The 50 cards in an order fixed by the seed: each step takes a card at a
 ## pseudo-random position of what is left.
 shuffled : U64 -> List(U64)
-shuffled = |seed| shuffle_from(seq(deck_size), [], Rng.step(seed + 1))
+shuffled = |seed| shuffle_from(RocList.indices(deck_size), [], Rng.step(seed + 1))
 
 shuffle_from : List(U64), List(U64), U64 -> List(U64)
 shuffle_from = |left, acc, rng| {
@@ -143,7 +149,7 @@ new_game : U64, U64 -> Model
 new_game = |seed, n| {
     deck = shuffled(seed)
     size = hand_size(n)
-    hands = List.map(seq(n), |i| List.map(List.sublist(deck, { start: i * size, len: size }), |c| { card: c, color_known: Bool.False, number_known: Bool.False }))
+    hands = List.map(RocList.indices(n), |i| List.map(List.sublist(deck, { start: i * size, len: size }), |c| { card: c, color_known: Bool.False, number_known: Bool.False }))
     {
         hands: hands,
         deck: List.drop_first(deck, n * size),
@@ -159,6 +165,7 @@ new_game = |seed, n| {
         seed: seed,
         journal: [],
         steps: 0,
+        cpu: Bool.False,
         last_msg: "READY hanabi seats=${U64.to_str(n)} viewer=p1 turn=p1",
     }
 }
@@ -170,7 +177,7 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 help_text : Str
-help_text = "COMMANDS: as p1..p5|spectator | seats <2-5> | hint <seat> <red|yellow|green|blue|white|1-5> | play <slot> | discard <slot> | reset | quit"
+help_text = "COMMANDS: as p1..p5|spectator | seats <2-5> | solo | cpu on|off | hint <seat> <red|yellow|green|blue|white|1-5> | play <slot> | discard <slot> | next | reset | help | quit"
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -187,16 +194,27 @@ update = |model, _pid, raw_ev| {
         "discard" => handle_discard(model, arg(cmd.args, 0))
         "reset" => {
             fresh = new_game(model.seed, List.len(model.hands))
-            { ..fresh, viewer: model.viewer, last_msg: "RESET hanabi" }
+            { ..fresh, cpu: model.cpu, viewer: if model.cpu { "p1" } else { model.viewer }, last_msg: "RESET hanabi" }
         }
+        "next" => handle_next(model)
+        "solo" => handle_cpu(model, "on")
+        "cpu" => handle_cpu(model, arg(cmd.args, 0))
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE hanabi" }
         _ => fail(model, "unknown_command ${cmd.command}")
     }
-    if cmd.command == "" {
-        next
+    # In solo mode the CPU seats answer inside the same update: after p1
+    # acts (or solo is switched on mid-game) they take their turns until
+    # it is p1 again or the game is over.
+    stepped = if next.cpu and next.phase == "play" and next.turn != 0 and (cmd.command == "hint" or cmd.command == "clue" or cmd.command == "play" or cmd.command == "discard" or cmd.command == "solo" or cmd.command == "cpu") {
+        run_cpu(next, 10)
     } else {
-        { ..next, steps: next.steps + 1 }
+        next
+    }
+    if cmd.command == "" {
+        stepped
+    } else {
+        { ..stepped, steps: stepped.steps + 1 }
     }
 }
 
@@ -225,7 +243,7 @@ handle_seats = |model, text| {
             Ok(i) => i < n
             Err(_) => Bool.False
         })
-        { ..fresh, viewer: if keep { model.viewer } else { "p1" }, steps: model.steps, last_msg: "SEATS ${U64.to_str(n)}" }
+        { ..fresh, cpu: model.cpu, viewer: if model.cpu { "p1" } else if keep { model.viewer } else { "p1" }, steps: model.steps, last_msg: "SEATS ${U64.to_str(n)}" }
     }
 }
 
@@ -404,18 +422,216 @@ finish = |model, msg, why| {
         ..model,
         phase: "over",
         journal: List.append(model.journal, "game over, ${why}: score ${U64.to_str(total)}"),
-        last_msg: "${msg} OVER score=${U64.to_str(total)}",
+        last_msg: "${msg} OVER score=${U64.to_str(total)} grade=${grade(total)}",
     }
 }
 
 score : Model -> U64
 score = |model| List.fold(model.stacks, 0, |acc, x| acc + x)
 
+## The standard Hanabi rating bands for a final score.
+grade : U64 -> Str
+grade = |total| {
+    if total >= 25 {
+        "legendary"
+    } else if total >= 20 {
+        "great"
+    } else if total >= 15 {
+        "good"
+    } else if total >= 10 {
+        "okay"
+    } else if total >= 5 {
+        "poor"
+    } else {
+        "horrible"
+    }
+}
+
 hand_at : Model, U64 -> List(HandCard)
 hand_at = |model, idx| List.get(model.hands, idx) ?? []
 
 put_hand : Model, U64, List(HandCard) -> Model
 put_hand = |model, idx, hand| { ..model, hands: List.map_with_index(model.hands, |h, i| if i == idx { hand } else { h }) }
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "over" {
+        fail(model, "game_not_over")
+    } else {
+        fresh = new_game(model.seed + 1, List.len(model.hands))
+        { ..fresh, cpu: model.cpu, viewer: if model.cpu { "p1" } else { model.viewer }, steps: model.steps, last_msg: "NEXT hanabi seed=${U64.to_str(model.seed + 1)}" }
+    }
+}
+
+handle_cpu : Model, Str -> Model
+handle_cpu = |model, arg_text| {
+    if arg_text == "on" {
+        { ..model, cpu: Bool.True, viewer: "p1", last_msg: "SOLO cpu partners on, you are p1" }
+    } else if arg_text == "off" {
+        { ..model, cpu: Bool.False, last_msg: "CPU off" }
+    } else {
+        fail(model, "cpu_must_be_on_or_off")
+    }
+}
+
+# --- CPU partners ----------------------------------------------------------
+#
+# Fair play: a CPU seat decides from the same information a human seat has.
+# For its own hand it may use only the hint marks (`color_known` /
+# `number_known`); the card behind a mark is read only where the mark says
+# the seat was told that fact. Other hands are seen in full, as any seat
+# sees them. Moves go through the ordinary hint/play/discard handlers, so
+# clue, fuse and last-round rules apply unchanged.
+
+stack_at : Model, U64 -> U64
+stack_at = |model, colour| List.get(model.stacks, colour) ?? 0
+
+## A card another seat holds that would score if played now.
+playable_actual : Model, U64 -> Bool
+playable_actual = |model, card| card_number(card) == stack_at(model, card_colour(card)) + 1
+
+## A card in the CPU seat's own hand that its hint marks prove playable:
+## colour and number both known and next on that stack, or the number known
+## and every stack waiting for that number.
+known_playable : Model, HandCard -> Bool
+known_playable = |model, c| {
+    if c.color_known and c.number_known {
+        card_number(c.card) == stack_at(model, card_colour(c.card)) + 1
+    } else if c.number_known {
+        List.all(model.stacks, |s| s + 1 == card_number(c.card))
+    } else {
+        Bool.False
+    }
+}
+
+## A card its hint marks prove useless: already past on its stack (a
+## duplicate of a card already played), a duplicate of another fully known
+## card in the same hand, or a known colour whose firework is finished.
+known_useless : Model, List(HandCard), HandCard -> Bool
+known_useless = |model, hand, c| {
+    past = if c.color_known and c.number_known {
+        stack_at(model, card_colour(c.card)) >= card_number(c.card)
+    } else if c.number_known {
+        List.all(model.stacks, |s| s >= card_number(c.card))
+    } else if c.color_known {
+        stack_at(model, card_colour(c.card)) == 5
+    } else {
+        Bool.False
+    }
+    duplicate = c.color_known and c.number_known and List.count_if(hand, |o| o.color_known and o.number_known and card_colour(o.card) == card_colour(c.card) and card_number(o.card) == card_number(c.card)) > 1
+    past or duplicate
+}
+
+## The slot (from 1) of the first card passing `keep`, or 0 for none.
+first_slot : List(HandCard), (HandCard -> Bool) -> U64
+first_slot = |hand, keep| {
+    found = List.find_first(List.map_with_index(hand, |c, i| { held: c, slot: i + 1 }), |e| keep(e.held))
+    match found {
+        Ok(e) => e.slot
+        Err(_) => 0
+    }
+}
+
+## Which fact to hint about a card: the number first (a known number can
+## prove a play on its own), then the colour.
+hint_value : HandCard -> Str
+hint_value = |c| {
+    if !c.number_known {
+        U64.to_str(card_number(c.card))
+    } else if !c.color_known {
+        List.get(colour_names, card_colour(c.card)) ?? "red"
+    } else {
+        U64.to_str(card_number(c.card))
+    }
+}
+
+## Finds a hint for another seat, p1 first, then the following seats. With
+## `playable_only`, the hint points at a card that would score now and is
+## not already fully known; otherwise any card will do.
+hint_search : Model, U64, Bool, U64 -> { found : Bool, target : U64, value : Str }
+hint_search = |model, me, playable_only, tries| {
+    n = List.len(model.hands)
+    if tries > n {
+        { found: Bool.False, target: me, value: "" }
+    } else {
+        target = if tries == 0 { 0 } else { (me + tries) % n }
+        pick = List.find_first(hand_at(model, target), |c| if playable_only { playable_actual(model, c.card) and !(c.color_known and c.number_known) } else { Bool.True })
+        if target == me {
+            hint_search(model, me, playable_only, tries + 1)
+        } else {
+            match pick {
+                Ok(c) => { found: Bool.True, target: target, value: hint_value(c) }
+                Err(_) => hint_search(model, me, playable_only, tries + 1)
+            }
+        }
+    }
+}
+
+## The CPU move, in order: play a card known playable; hint p1 (or the
+## next seat) about a playable card; discard a known-useless card, else
+## the oldest unknown card; hint anything. The last branches keep a legal
+## move available at full clue tokens (hint) and at none (discard).
+cpu_choose : Model, U64 -> { kind : Str, slot : U64, target : U64, value : Str }
+cpu_choose = |model, me| {
+    hand = hand_at(model, me)
+    play_slot = first_slot(hand, |c| known_playable(model, c))
+    if play_slot > 0 {
+        { kind: "play", slot: play_slot, target: me, value: "" }
+    } else {
+        hint = hint_search(model, me, Bool.True, 0)
+        if model.clues > 0 and hint.found {
+            { kind: "hint", slot: 0, target: hint.target, value: hint.value }
+        } else {
+            useless = first_slot(hand, |c| known_useless(model, hand, c))
+            unknown = first_slot(hand, |c| !c.color_known and !c.number_known)
+            discard_slot = if useless > 0 { useless } else { unknown }
+            if model.clues < max_clues and discard_slot > 0 {
+                { kind: "discard", slot: discard_slot, target: me, value: "" }
+            } else {
+                any_hint = hint_search(model, me, Bool.False, 0)
+                if model.clues > 0 and any_hint.found {
+                    { kind: "hint", slot: 0, target: any_hint.target, value: any_hint.value }
+                } else if !(List.is_empty(hand)) {
+                    { kind: "discard", slot: 1, target: me, value: "" }
+                } else {
+                    { kind: "pass", slot: 0, target: me, value: "" }
+                }
+            }
+        }
+    }
+}
+
+## One CPU turn, routed through the ordinary handlers with the viewer set
+## to the CPU seat, then handed back to p1.
+cpu_step : Model -> Model
+cpu_step = |model| {
+    me = model.turn
+    mine = { ..model, viewer: seat_name(me) }
+    choice = cpu_choose(model, me)
+    stepped = match choice.kind {
+        "play" => handle_play(mine, U64.to_str(choice.slot))
+        "hint" => handle_hint(mine, seat_name(choice.target), choice.value)
+        "discard" => handle_discard(mine, U64.to_str(choice.slot))
+        _ => model
+    }
+    { ..stepped, viewer: "p1" }
+}
+
+## CPU turns until it is p1 again or the game is over. A step that adds
+## nothing to the journal made no legal move, so stop rather than spin.
+run_cpu : Model, U64 -> Model
+run_cpu = |model, fuel| {
+    if fuel == 0 or model.phase != "play" or model.turn == 0 {
+        model
+    } else {
+        stepped = cpu_step(model)
+        if List.len(stepped.journal) == List.len(model.journal) {
+            stepped
+        } else {
+            run_cpu(stepped, fuel - 1)
+        }
+    }
+}
 
 # --- Projection ------------------------------------------------------------
 
@@ -451,7 +667,9 @@ fireworks_line = |model| Str.join_with(List.map_with_index(model.stacks, |s, i| 
 status_line : Model -> Str
 status_line = |model| {
     state = if model.phase == "over" { "over" } else { "turn=${seat_name(model.turn)}" }
-    "HANABI viewer=${model.viewer} ${state} score=${U64.to_str(score(model))} clues=${U64.to_str(model.clues)} fuses=${U64.to_str(model.fuses)} deck=${U64.to_str(List.len(model.deck))}"
+    cpu_tag = if model.cpu { " cpu=on" } else { "" }
+    grade_tag = if model.phase == "over" { " grade=${grade(score(model))}" } else { "" }
+    "HANABI viewer=${model.viewer} ${state} score=${U64.to_str(score(model))} clues=${U64.to_str(model.clues)} fuses=${U64.to_str(model.fuses)} deck=${U64.to_str(List.len(model.deck))}${cpu_tag}${grade_tag}"
 }
 
 view : Model -> Str
@@ -464,12 +682,14 @@ layout = |model, width, height| {
     n = List.len(model.journal)
     journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
     discards = if List.is_empty(model.discards) { "none" } else { Str.join_with(List.map(model.discards, card_text), " ") }
+    grade_text = if model.phase == "over" { " grade=${grade(score(model))}" } else { "" }
+    score_line = "Score ${U64.to_str(score(model))}/25 clues=${U64.to_str(model.clues)} fuses=${U64.to_str(model.fuses)}/3 deck=${U64.to_str(List.len(model.deck))}${grade_text}"
     root = Ui.document([
         Ui.page("Hanabi", [
             Ui.heading(1, "Hanabi as seen by ${model.viewer}"),
             Ui.alert("info", model.last_msg),
             Ui.panel("Hands", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
-            Ui.panel("Table", [Ui.list("unordered", [Ui.item_text("Fireworks: ${fireworks_line(model)}"), Ui.item_text("Discards: ${discards}")])]),
+            Ui.panel("Table", [Ui.list("unordered", [Ui.item_text(score_line), Ui.item_text("Fireworks: ${fireworks_line(model)}"), Ui.item_text("Discards: ${discards}")])]),
             Ui.panel("Journal", [Ui.list("ordered", journal)]),
             Ui.status_bar_text("hanabi", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
@@ -478,7 +698,10 @@ layout = |model, width, height| {
         Ui.action("hint", "hint p2 red", "Hint"),
         Ui.action("play", "play 1", "Play slot 1"),
         Ui.action("discard", "discard 1", "Discard slot 1"),
+        Ui.action("solo", "solo", "Solo (CPU partners)"),
+        Ui.action("next", "next", "Next game"),
         Ui.action("reset", "reset", "New game"),
+        Ui.action("help", "help", "Help"),
     ]))
 }
 
@@ -501,19 +724,21 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "score", value: RocJson.Number(U64.to_str(score(model))) },
+    { key: "grade", value: RocJson.String(if model.phase == "over" { grade(score(model)) } else { "in_progress" }) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "fireworks", value: RocJson.String(fireworks_line(model)) },
     { key: "clues", value: RocJson.Number(U64.to_str(model.clues)) },
     { key: "fuses", value: RocJson.Number(U64.to_str(model.fuses)) },
     { key: "deck_left", value: RocJson.Number(U64.to_str(List.len(model.deck))) },
     { key: "discards", value: RocJson.Array(List.map(model.discards, |c| RocJson.String(card_text(c)))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     {
         key: "app_result",
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("hanabi") },
             { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: RocJson.Array(List.map(seq(List.len(model.hands)), |i| RocJson.String(seat_name(i)))) },
+            { key: "players", value: RocJson.Array(List.map(RocList.indices(List.len(model.hands)), |i| RocJson.String(seat_name(i)))) },
             { key: "outcome", value: RocJson.String(if model.phase == "over" { U64.to_str(score(model)) } else { "in_progress" }) },
         ]),
     },
@@ -522,6 +747,8 @@ records = |model| RocJson.encode_or(RocJson.Object([
 nums_json : List(U64) -> RocJson
 nums_json = |list| RocJson.Array(List.map(list, |n| RocJson.Number(U64.to_str(n))))
 
+## The `cpu` field is additive: snapshots from before solo play have no
+## `cpu` field and restore with CPU partners off (see `restore`).
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("HANABI1") },
@@ -534,11 +761,12 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "turns_left", value: RocJson.Number(U64.to_str(model.turns_left)) },
     { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     { key: "deck", value: nums_json(model.deck) },
     { key: "stacks", value: nums_json(model.stacks) },
     { key: "discards", value: nums_json(model.discards) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     {
         key: "hands",
         value: RocJson.Array(List.map(model.hands, |hand| RocJson.Array(List.map(hand, |c| RocJson.Object([
@@ -558,7 +786,8 @@ json_nums = |obj, key| List.map(json_array_or(obj, key), |v| match RocJson.as_nu
 ## A snapshot is taken back only if its table is one play could reach: 2 to
 ## 5 hands no larger than the hand size, every card of the deck exactly once
 ## across the deck, the hands, the discards and the fireworks, and tokens in
-## range.
+## range. The `cpu` flag is optional, so a HANABI1 snapshot from before
+## solo play restores with CPU partners off.
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
@@ -577,7 +806,7 @@ restore = |raw| match RocJson.decode(raw) {
             discards = json_nums(obj, "discards")
             held = List.fold(hands, [], |acc, h| List.concat(acc, List.map(h, |c| c.card)))
             loose = List.concat(List.concat(deck, discards), held)
-            cards_ok = List.all(loose, |c| c < deck_size) and List.all(seq(List.len(loose)), |i| List.count_if(loose, |c| c == (List.get(loose, i) ?? 999)) == 1)
+            cards_ok = List.all(loose, |c| c < deck_size) and List.all(RocList.indices(List.len(loose)), |i| List.count_if(loose, |c| c == (List.get(loose, i) ?? 999)) == 1)
             counted = List.len(loose) + List.fold(stacks, 0, |acc, x| acc + x) == deck_size
             phase = RocJson.get_string_or(obj, "phase", "play")
             turn = json_u64_or(obj, "turn", 0)
@@ -607,6 +836,7 @@ restore = |raw| match RocJson.decode(raw) {
                     seed: seed,
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
                     steps: json_u64_or(obj, "steps", 0),
+                    cpu: RocJson.get_bool_or(obj, "cpu", Bool.False),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY hanabi")),
                 }
             }
@@ -620,10 +850,6 @@ json_as_str = |v| match RocJson.as_string(v) {
 }
 
 # --- Small helpers ---------------------------------------------------------
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -689,11 +915,24 @@ reckless = |model, fuel| {
     }
 }
 
+## A solo table: p1 only discards, hinting when the clue tokens are full;
+## the CPU partner answers inside each update.
+solo_drain : Model, U64 -> Model
+solo_drain = |model, fuel| {
+    if fuel == 0 or model.phase == "over" {
+        model
+    } else {
+        n = card_number(card_in(model, 1, 0))
+        action = if model.clues >= max_clues { "hint p2 ${U64.to_str(n)}" } else { "discard 1" }
+        solo_drain(run(model, [action]), fuel - 1)
+    }
+}
+
 # The deck holds each of the fifty cards once, in an order set by the seed.
 expect {
     d = shuffled(0)
     List.len(d) == 50
-    and List.all(seq(50), |c| List.count_if(d, |x| x == c) == 1)
+    and List.all(RocList.indices(50), |c| List.count_if(d, |x| x == c) == 1)
     and shuffled(1) != d
     and List.count_if(d, |c| card_number(c) == 1) == 15
     and List.count_if(d, |c| card_number(c) == 5) == 5
@@ -839,4 +1078,67 @@ expect {
     three = run(start, ["seats 3"])
     m = run(three, ["hint p2 ${U64.to_str(card_number(card_in(three, 1, 0)))}", "as p2", "reset"])
     List.len(m.hands) == 3 and m.viewer == "p2" and m.clues == 8 and m.last_msg == "RESET hanabi"
+}
+
+# Solo: CPU seats answer inside the update and hand the turn back to p1.
+expect {
+    m = run(start, ["solo", "hint p2 ${U64.to_str(card_number(card_in(start, 1, 0)))}"])
+    m.cpu and m.viewer == "p1" and m.turn == 0 and m.phase == "play" and List.len(m.journal) == 2
+}
+expect {
+    four = run(start, ["seats 4", "solo"])
+    m = run(four, ["hint p2 ${U64.to_str(card_number(card_in(four, 1, 0)))}"])
+    m.turn == 0 and List.len(m.journal) == 4
+}
+expect run(start, ["solo", "cpu off"]).cpu == Bool.False and run(start, ["cpu maybe"]).last_msg == "ERROR: cpu_must_be_on_or_off"
+
+# A solo game runs to the end on p1 discards alone; the CPU never misplays.
+expect {
+    m = solo_drain(run(start, ["solo"]), 200)
+    m.phase == "over" and m.fuses == 0 and Str.contains(m.last_msg, "grade=")
+}
+
+# The CPU plays only what its hint marks prove playable.
+expect {
+    # R1 sits unknown in p2's hand: playable in fact, but not knowable.
+    blind = { ..start, cpu: Bool.True, turn: 1, clues: 0, hands: [hand_at(start, 0), [{ card: 0, color_known: Bool.False, number_known: Bool.False }, { card: 13, color_known: Bool.False, number_known: Bool.False }]] }
+    cpu_choose(blind, 1).kind == "discard"
+}
+expect {
+    known = { ..start, cpu: Bool.True, turn: 1, clues: 0, hands: [hand_at(start, 0), [{ card: 0, color_known: Bool.True, number_known: Bool.True }, { card: 13, color_known: Bool.False, number_known: Bool.False }]] }
+    choice = cpu_choose(known, 1)
+    choice.kind == "play" and choice.slot == 1
+}
+expect {
+    # A known 2 with only the red stack wanting a 2 is not a known play,
+    # but a known 2 when every stack wants a 2 is.
+    unsure = { ..start, cpu: Bool.True, turn: 1, clues: 0, stacks: [1, 0, 0, 0, 0], hands: [hand_at(start, 0), [{ card: 3, color_known: Bool.False, number_known: Bool.True }, { card: 13, color_known: Bool.False, number_known: Bool.False }]] }
+    sure = { ..unsure, stacks: [1, 1, 1, 1, 1] }
+    cpu_choose(unsure, 1).kind != "play" and cpu_choose(sure, 1).kind == "play" and cpu_choose(sure, 1).slot == 1
+}
+
+# Next starts seed + 1 with the same seats and CPU setting, only once over.
+expect run(start, ["next"]).last_msg == "ERROR: game_not_over"
+expect {
+    over = { ..reckless(start, 200), cpu: Bool.True }
+    m = run(over, ["next"])
+    m.phase == "play" and m.seed == over.seed + 1 and m.cpu and m.viewer == "p1" and List.len(m.hands) == List.len(over.hands) and m.clues == 8 and List.is_empty(m.journal)
+}
+
+# Grades follow the standard bands and show in the view and the records.
+expect grade(25) == "legendary" and grade(20) == "great" and grade(15) == "good" and grade(10) == "okay" and grade(5) == "poor" and grade(0) == "horrible"
+expect {
+    over = reckless(start, 200)
+    Str.contains(status_line(over), "grade=${grade(score(over))}") and Str.contains(records(over), grade(score(over)))
+}
+
+# A HANABI1 snapshot from before solo play (no cpu field) still restores,
+# and a solo snapshot round-trips with the flag set.
+expect {
+    m = restore("{\"v\":\"HANABI1\",\"viewer\":\"p1\",\"phase\":\"play\",\"turn\":0,\"clues\":8,\"fuses\":0,\"last_round\":false,\"turns_left\":0,\"seed\":7,\"steps\":0,\"last_msg\":\"READY hanabi\",\"deck\":[10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49],\"stacks\":[0,0,0,0,0],\"discards\":[],\"journal\":[],\"hands\":[[{\"card\":0,\"c\":false,\"n\":false},{\"card\":1,\"c\":false,\"n\":false},{\"card\":2,\"c\":false,\"n\":false},{\"card\":3,\"c\":false,\"n\":false},{\"card\":4,\"c\":false,\"n\":false}],[{\"card\":5,\"c\":false,\"n\":false},{\"card\":6,\"c\":false,\"n\":false},{\"card\":7,\"c\":false,\"n\":false},{\"card\":8,\"c\":false,\"n\":false},{\"card\":9,\"c\":false,\"n\":false}]]}")
+    !m.cpu and m.seed == 7 and m.turn == 0 and List.len(m.deck) == 40 and card_in(m, 0, 0) == 0 and card_in(m, 1, 4) == 9
+}
+expect {
+    m = run(start, ["solo"])
+    restore(snapshot(m)) == m
 }

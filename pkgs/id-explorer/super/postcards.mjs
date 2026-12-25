@@ -206,7 +206,7 @@ export function postcards(api) {
   api.contacts?.protect()
   function person(name,id,blocked=false){
     const label=blocked?name:api.contacts?.label({id,name})??name
-    return label+' · '+id.slice(-8)
+    return label
   }
   el(root,'small','Private to the recipient. The hotel stores each card for up to 30 days. Mail is not end-to-end encrypted. Names can change, so check the account suffix.')
   const status=el(root,'p','Collecting mail…')
@@ -279,7 +279,7 @@ export function postcards(api) {
   }
   function render({cards,links},note) {
     body.replaceChildren()
-    status.textContent=note||'Your address ends in '+owner.slice(-8)+'.'
+    status.textContent=note||'Your mailbox'
     status.focus()
     const known=new Map(links.map(o=>[o.peer,o]))
     const intro=el(body,'div')

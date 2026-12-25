@@ -112,6 +112,28 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
     return { ...this.metrics };
   }
 
+  /** Reset cumulative operational counters without clearing the cached module digest. */
+  resetStats(): void {
+    this.metrics.uploadsAttempted = 0;
+    this.metrics.uploadsSucceeded = 0;
+    this.metrics.uploadsFailed = 0;
+    this.metrics.uploadsTimedOut = 0;
+    this.metrics.uploadsAborted = 0;
+    this.metrics.digestCacheHits = 0;
+    this.metrics.digestCacheMisses = 0;
+  }
+
+  /** Encoded UTF-8 byte length of the bundled tenant module for bundle-budget telemetry. */
+  moduleByteLength(): number {
+    return this.moduleBytes.byteLength;
+  }
+
+  /** Pre-flight check for whether a valid R2 blob bucket is configured for `jurisdiction`. */
+  hasBucketFor(jurisdiction: Jurisdiction): boolean {
+    const bucket = this.config.blobBuckets[jurisdiction];
+    return typeof bucket === "string" && BUCKET.test(bucket);
+  }
+
   async moduleDigest(): Promise<string> {
     if (this.cachedDigest !== null) {
       this.metrics.digestCacheHits++;
@@ -258,4 +280,70 @@ export function tenantWorkerUploaderFromEnv(env: TenantWorkerUploadEnv): TenantW
     module: env.TENANT_WORKER_MODULE,
     blobBuckets: buckets as Partial<Record<Jurisdiction, string>>,
   });
+}
+export interface TenantWorkerBatchUploadFailure {
+  intent: TenantWorkerUploadIntent;
+  error: unknown;
+}
+
+export interface TenantWorkerBatchUploadResult {
+  succeeded: TenantWorkerUploadReceipt[];
+  failed: TenantWorkerBatchUploadFailure[];
+}
+
+const DEFAULT_BATCH_UPLOAD_CONCURRENCY = 4;
+const MAX_BATCH_UPLOAD_CONCURRENCY = 16;
+
+/**
+ * Bounded-concurrency fleet rollout helper. Pre-warms `uploader.moduleDigest()`
+ * once before fanning out so concurrent uploads share the cached digest, and
+ * isolates per-tenant failures so one bad tenant never aborts the batch.
+ */
+export async function uploadTenantWorkerBatch(
+  uploader: TenantWorkerUploader,
+  intents: readonly TenantWorkerUploadIntent[],
+  concurrency: number = DEFAULT_BATCH_UPLOAD_CONCURRENCY,
+): Promise<TenantWorkerBatchUploadResult> {
+  if (intents.length === 0) {
+    return { succeeded: [], failed: [] };
+  }
+  const bounded = Number.isInteger(concurrency)
+    ? Math.min(Math.max(concurrency, 1), MAX_BATCH_UPLOAD_CONCURRENCY)
+    : DEFAULT_BATCH_UPLOAD_CONCURRENCY;
+  await uploader.moduleDigest();
+
+  const succeededSlots: Array<TenantWorkerUploadReceipt | undefined> = new Array(intents.length);
+  const failedSlots: Array<TenantWorkerBatchUploadFailure | undefined> = new Array(intents.length);
+  let nextIndex = 0;
+
+  const workerCount = Math.min(bounded, intents.length);
+  const workers: Promise<void>[] = [];
+  for (let w = 0; w < workerCount; w += 1) {
+    workers.push(
+      (async () => {
+        while (true) {
+          const idx = nextIndex;
+          if (idx >= intents.length) return;
+          nextIndex += 1;
+          const intent = intents[idx];
+          try {
+            succeededSlots[idx] = await uploader.upload(intent);
+          } catch (error) {
+            failedSlots[idx] = { intent, error };
+          }
+        }
+      })(),
+    );
+  }
+  await Promise.all(workers);
+
+  const succeeded: TenantWorkerUploadReceipt[] = [];
+  const failed: TenantWorkerBatchUploadFailure[] = [];
+  for (let i = 0; i < intents.length; i += 1) {
+    const ok = succeededSlots[i];
+    if (ok !== undefined) succeeded.push(ok);
+    const err = failedSlots[i];
+    if (err !== undefined) failed.push(err);
+  }
+  return { succeeded, failed };
 }

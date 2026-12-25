@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
@@ -26,6 +27,7 @@ Command : [
     SetMark(U64, U8),
     Toggle(U64),
     UndoLast,
+    Hint,
     Invalid,
 ]
 
@@ -75,7 +77,7 @@ no_cell : U64
 no_cell = 49
 
 help_line : Str
-help_line = "bulb B3, mark B3 or clear B3 sets a cell, B3 alone toggles a bulb, undo, new, reset"
+help_line = "bulb B3, mark B3 or clear B3 sets a cell, B3 alone toggles a bulb, hint, undo, new, reset\n[<] [^] [v] [>] [Hint] [Undo] [Next] [Reset]"
 
 intro : Str
 intro = "Light every white cell: bulbs shine along rows and columns to the walls, never on another bulb, and each wall's number counts its bulbs."
@@ -305,6 +307,23 @@ update = |model, _player, raw| {
     }
 }
 
+## Live score: lit cells pay, moves and hints cost, solving banks a bonus.
+score : Model -> U64
+score = |model| {
+    hints = List.count_if(model.history, |entry| entry == "hint")
+    earned = lit_count(model) * 10 + walls_right(model) * 15 + (if model.won { 500 } else { 0 })
+    spent = model.moves * 2 + hints * 50 + glare_count(model) * 25
+    if earned > spent { earned - spent } else { 0 }
+}
+
+## First cell where the player's mark disagrees with the unique answer:
+## a missing bulb, or a bulb that should not be there. Naming it costs score.
+hint_cell : Model -> U64
+hint_cell = |model| {
+    wrong = List.keep_if(all_cells, |c| !is_wall(model, c) and is_bulb(model, c) != (List.get(model.bulbs, c) ?? Bool.False))
+    List.first(wrong) ?? no_cell
+}
+
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
@@ -329,6 +348,19 @@ apply = |model, command| match command {
                 Err(_) => model
             }
         }
+    Hint =>
+        if model.won {
+            model
+        } else {
+            cell = hint_cell(model)
+            if cell == no_cell {
+                { ..model, message: "Every bulb is right — check the no-bulb marks." }
+            } else if List.get(model.bulbs, cell) ?? Bool.False {
+                { ..model, message: "Hint (-50): ${cell_name(cell)} wants a bulb." }
+            } else {
+                { ..model, message: "Hint (-50): the bulb at ${cell_name(cell)} is wrong." }
+            }
+        }
     Invalid => model
 }
 
@@ -343,7 +375,7 @@ set_mark = |model, cell, mark| {
         marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(marked) {
-            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
+            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves — score ${score({ ..marked, won: Bool.True }).to_str()}. Press Next for a fresh puzzle." }
         } else if mark == 1 and glares(marked, cell) {
             { ..marked, message: "The bulb at ${name} shines on another bulb." }
         } else if mark == 1 {
@@ -366,6 +398,7 @@ canonical = |next, command| match command {
     SetMark(cell, _mark) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     Toggle(cell) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     UndoLast => "undo"
+    Hint => "hint"
     Invalid => ""
 }
 
@@ -398,7 +431,7 @@ view : Model -> Str
 view = |model| {
     state = if model.won { "solved" } else { "solving" }
     title = "AKARI 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    status = "Lit ${lit_count(model).to_str()}/${white_count(model).to_str()} · Glare ${glare_count(model).to_str()} · Walls right ${walls_right(model).to_str()}/${List.len(wall_cells(model)).to_str()} · Moves ${model.moves.to_str()}"
+    status = "Lit ${lit_count(model).to_str()}/${white_count(model).to_str()} · Glare ${glare_count(model).to_str()} · Walls right ${walls_right(model).to_str()}/${List.len(wall_cells(model)).to_str()} · Moves ${model.moves.to_str()} · Score ${score(model).to_str()}"
     "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status}\n${model.message}\n${help_line}"
 }
 
@@ -421,17 +454,18 @@ records : Model -> Str
 records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("akari-lightup") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "walls", value: RocJson.Array(List.map(wall_texts(model), |t| RocJson.String(t))) },
+        { key: "walls", value: RocJson.from_strings(wall_texts(model)) },
         { key: "cells", value: RocJson.String(cells) },
         { key: "lit", value: RocJson.Number(lit_count(model).to_str()) },
         { key: "white", value: RocJson.Number(white_count(model).to_str()) },
         { key: "glare", value: RocJson.Number(glare_count(model).to_str()) },
         { key: "walls_right", value: RocJson.Number(walls_right(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
@@ -444,7 +478,7 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String("${lit_count(model).to_str()} of ${white_count(model).to_str()} cells lit, ${model.moves.to_str()} moves") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 cell_name : U64 -> Str
@@ -484,6 +518,10 @@ parse_command = |raw| {
             NewPuzzle
         } else if text == "undo" {
             UndoLast
+        } else if text == "hint" {
+            Hint
+        } else if text == "next" {
+            NewPuzzle
         } else if count == 1 and parse_cell(first) != no_cell {
             Toggle(parse_cell(first))
         } else if count == 2 and mark_code(first) <= 2 and parse_cell(second) != no_cell {
@@ -498,9 +536,10 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
+        tap = Pointer.read(doc)
+        valid = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
             Toggle((y - 1) * side + (x - 4) / 2)
         } else {
@@ -534,17 +573,6 @@ restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 # --- tests -------------------------------------------------------------------------
 
@@ -583,7 +611,7 @@ expect hash(init(0)) == 18020022201095432539
 
 expect {
     m = play(0, solve_commands(init(0)))
-    m.won and m.moves == 11 and m.message == "Solved in 11 moves." and hash(m) == 12344094889902994748 and List.len(m.history) == 11 and update(m, 0, "mark a1") == m and update(m, 0, "undo") == m
+    m.won and m.moves == 11 and Str.starts_with(m.message, "Solved in 11 moves") and hash(m) == 12344094889902994748 and List.len(m.history) == 11 and update(m, 0, "mark a1") == m and update(m, 0, "undo") == m
 }
 
 expect {
@@ -611,12 +639,12 @@ expect {
 expect {
     m = play(3, ["bulb a1", "b2", "b2", "undo", "new", "d4", "mark e5"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step_text| RocJson.String(step_text))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     m.history == ["bulb A1", "bulb B2", "clear B2", "undo", "new", "bulb D4", "mark E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 
@@ -624,4 +652,21 @@ expect {
 expect {
     m = init(0)
     List.all(["", "h1", "a8", "a2", "bulb a2", "clear a1", "bulb", "lamp a1", "bulb a1 b1", "undo", "reset", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":3,\"y\":1}"], |bad| update(m, 0, bad) == m)
+}
+
+# Lane RF: hint names a wrong cell and costs score; score is live; Next deals
+# a fresh puzzle; button row declared for the default-controls deck.
+expect {
+    m0 = init(3)
+    hinted = update(m0, 0, "hint")
+    cell = hint_cell(m0)
+    cell != no_cell and Str.contains(hinted.message, "Hint (-50)") and
+        Str.contains(view(m0), "[Hint]") and Str.contains(view(m0), "Score ")
+}
+expect {
+    m0 = init(3)
+    cell = hint_cell(m0)
+    placed = update(m0, 0, "bulb ${cell_name(cell)}")
+    score(placed) > 0 and update(placed, 0, "next").moves == 0 and
+        restore(snapshot(update(m0, 0, "hint"))) == update(m0, 0, "hint")
 }

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import replay.Overlay
 import graph.Graph
 import lib.RocList
@@ -195,8 +196,12 @@ update = |model, _player, raw| {
             Ok(seed) => init(seed)
             Err(_) => model
         }
-    } else if List.len(args) == 1 and (command == "up" or command == "down" or command == "left" or command == "right") {
-        apply(model, if command == "up" { "u" } else if command == "down" { "d" } else if command == "left" { "l" } else { "r" })
+    } else if List.len(args) == 1 and (command == "next" or command == "x") and model.won and model.episode + 1 < episode_count {
+        apply(model, "episode ${(model.episode + 2).to_str()}")
+    } else if List.len(args) == 1 and (command == "up" or command == "down" or command == "left" or command == "right" or command == "w" or command == "a" or command == "s") {
+        apply(model, if command == "up" or command == "w" { "u" } else if command == "down" or command == "s" { "d" } else if command == "left" or command == "a" { "l" } else { "r" })
+    } else if raw == "\u(1b)[A" or raw == "\u(1b)[B" or raw == "\u(1b)[C" or raw == "\u(1b)[D" {
+        apply(model, if raw == "\u(1b)[A" { "u" } else if raw == "\u(1b)[B" { "d" } else if raw == "\u(1b)[D" { "l" } else { "r" })
     } else if List.len(args) == 1 and is_run(command) {
         apply(model, command)
     } else {
@@ -325,9 +330,10 @@ moved = |model, dir, player, boxes, pushes| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= model.width or y >= model.height {
             model
         } else {
@@ -489,7 +495,7 @@ view = |model| {
         status =
             if model.won {
                 if model.episode + 1 < episode_count {
-                    "EPISODE CLEARED in ${model.moves.to_str()} moves. Type episode ${(model.episode + 2).to_str()} for the next one."
+                    "EPISODE CLEARED in ${model.moves.to_str()} moves! [Next episode] (next) or restart to beat your best."
                 } else {
                     "EPISODE CLEARED in ${model.moves.to_str()} moves. That was the last episode."
                 }
@@ -498,7 +504,7 @@ view = |model| {
             } else {
                 "Push every crate ($) onto a goal (.)"
             }
-        help = "u|d|l|r or a run like uurd, undo, restart, episode <1-${episode_count.to_str()}>, trace, graph, new <seed>"
+        help = "Buttons: [^] [<] [v] [>] [Undo] [Restart] [Next]. Keys WASD/arrows/u-d-l-r, click adjacent cell; text: run like uurd, episode <1-${episode_count.to_str()}>, trace, graph, new <seed> (~ terminal)"
         Str.join_with(List.concat(List.concat([title], grid_rows(model)), [counts, bests, status, help]), "\n")
     }
 }
@@ -521,7 +527,7 @@ records = |model| {
         Ok(v) => v
         Err(_) => RocJson.Object([{ key: "operations", value: RocJson.Array([]) }])
     }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("sokoban") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -551,6 +557,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -560,7 +567,7 @@ records = |model| {
 ## replays every step, undo, restart and episode change. The rest is kept as
 ## a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -570,6 +577,7 @@ snapshot = |model| encode(
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Replay from the seed; any command that does not apply, or a field that
@@ -577,15 +585,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "history"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, command| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, command| {
                 next = apply(acc.model, command)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "episode") == m.episode + 1 and strings_field(doc, "rows") == grid_rows(m) and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -599,18 +607,6 @@ set_u64 = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -800,3 +796,14 @@ expect {
     }
 }
 
+
+## WASD/arrows are first-class buttons, and next advances after a clear.
+expect {
+    g = start_of(0)
+    cleared = update(g, 0, "lll")
+    update(g, 0, "a") == update(g, 0, "l")
+    and update(g, 0, "\u(1b)[D") == update(g, 0, "l")
+    and cleared.won
+    and update(cleared, 0, "next").episode == 1
+    and !(update(cleared, 0, "next").won)
+}

@@ -178,7 +178,7 @@ deal = |model| {
     deck = shuffled(model.seed, hand_no)
     first = first_seat(hand_no, seats)
     dealt_count = seats * size
-    hands = List.map(seq(seats), |s| sort_cards(List.map(List.keep_if(seq(dealt_count), |k| (first + k) % seats == s), |k| List.get(deck, k) ?? 0)))
+    hands = List.map(RocList.indices(seats), |s| sort_cards(List.map(List.keep_if(RocList.indices(dealt_count), |k| (first + k) % seats == s), |k| List.get(deck, k) ?? 0)))
     up = List.get(deck, dealt_count) ?? 52
     commit = commitment(hand_no, deck)
     base = {
@@ -215,6 +215,9 @@ update = |model, _pid, raw| {
         "bid" => handle_bid(model, arg(cmd.args, 0))
         "play" => handle_play(model, arg(cmd.args, 0))
         "new" => handle_new(model, arg(cmd.args, 0))
+        "cpu" => handle_cpu(model)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE oh-hell" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
@@ -223,7 +226,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1..p5|spectator | seats <3-5> | bid <0-hand size> | play <card> | new <seed> | quit. Cards are rank then suit: 2C, 10D or TD, QS, AH"
+help_text = "COMMANDS: as p1..p5|spectator | seats <3-5> | bid <0-hand size> | play <card> | cpu | hint | next | new <seed> | quit. Cards are rank then suit: 2C, 10D or TD, QS, AH"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -260,6 +263,76 @@ handle_new = |model, text| {
     } else {
         fresh = new_match(seed % 1000000007, model.seats, model.viewer)
         { ..fresh, last_msg: "NEW match seats=${U64.to_str(model.seats)} ${fresh.last_msg}" }
+    }
+}
+
+## Estimated tricks in a hand: aces and trump honours count most.
+cpu_bid : Model, U64 -> U64
+cpu_bid = |model, seat| {
+    points = List.fold(hand_of(model, seat), 0, |acc, c| acc + (if rank(c) == 12 { 2 } else if rank(c) == 11 { 1 } else if suit(c) == trump_suit(model) and rank(c) >= 9 { 1 } else { 0 }))
+    est = (points + 1) / 2
+    size = hand_size(model.hand_no)
+    if est > size { size } else { est }
+}
+
+## The card the CPU plays for `seat`: duck once its bid is made, else the
+## cheapest card that takes the trick so far, else shed low.
+cpu_card : Model, U64 -> U64
+cpu_card = |model, seat| {
+    legal = legal_cards(model, seat)
+    low = List.fold(legal, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    high = List.fold(legal, 52, |acc, c| if acc == 52 or rank(c) > rank(acc) { c } else { acc })
+    need = at(model.bids, seat) > at(model.won, seat)
+    winners = List.keep_if(legal, |c| trick_winner(List.append(model.trick, { seat: seat, card: c }), trump_suit(model)).seat == seat)
+    cheap_win = List.fold(winners, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    if !need {
+        low
+    } else if List.is_empty(model.trick) {
+        high
+    } else if cheap_win != 52 {
+        cheap_win
+    } else {
+        low
+    }
+}
+
+## Play the current seat by CPU, so one human can play solo: bid/play for
+## your own seat, `cpu` for every other seat. Viewer is restored.
+handle_cpu : Model -> Model
+handle_cpu = |model| {
+    if model.phase == "over" {
+        { ..model, last_msg: "ERROR: match_over next starts a new match" }
+    } else {
+        seat = model.turn
+        acting = { ..model, viewer: seat_name(seat) }
+        result = if model.phase == "bid" { handle_bid(acting, U64.to_str(cpu_bid(model, seat))) } else { handle_play(acting, card_name(cpu_card(model, seat))) }
+        { ..result, viewer: model.viewer, last_msg: "CPU ${result.last_msg}" }
+    }
+}
+
+## Suggest the viewer's bid/card without changing the game. Only the seat
+## on turn may ask, so no hidden hand is revealed.
+handle_hint : Model -> Model
+handle_hint = |model| {
+    seat = acting_seat(model)
+    if model.phase == "over" {
+        { ..model, last_msg: "HINT match over: next starts a new match" }
+    } else if seat != model.turn {
+        { ..model, last_msg: "ERROR: hint_only_on_your_turn ${seat_name(model.turn)}" }
+    } else if model.phase == "bid" {
+        { ..model, last_msg: "HINT bid ${U64.to_str(cpu_bid(model, seat))} (exact bid scores 10+bid, a miss scores 0)" }
+    } else {
+        { ..model, last_msg: "HINT play ${card_name(cpu_card(model, seat))} (bid ${U64.to_str(at(model.bids, seat))}, taken ${U64.to_str(at(model.won, seat))})" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "over" {
+        { ..model, last_msg: "ERROR: match_in_progress" }
+    } else {
+        fresh = new_match((model.seed + 1) % 1000000007, model.seats, model.viewer)
+        { ..fresh, steps: model.steps, last_msg: "NEXT match ${fresh.last_msg}" }
     }
 }
 
@@ -393,7 +466,7 @@ hand_points = |bid, took| if bid == took { 10 + bid } else { 0 }
 ## Score the hand, reveal it, and deal the next or end the match.
 end_hand : Model -> Model
 end_hand = |model| {
-    seats = seq(model.seats)
+    seats = RocList.indices(model.seats)
     points = List.map(seats, |s| hand_points(at(model.bids, s), at(model.won, s)))
     scores = List.map(seats, |s| at(model.scores, s) + at(points, s))
     hand = U64.to_str(model.hand_no)
@@ -425,11 +498,14 @@ scores_text = |scores| Str.join_with(List.map_with_index(scores, |s, i| "${seat_
 
 # --- Projection ----------------------------------------------------------------
 
+leader_seat : Model -> U64
+leader_seat = |model| List.fold(RocList.indices(model.seats), 0, |acc, s| if at(model.scores, s) > at(model.scores, acc) { s } else { acc })
+
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    seats = seq(model.seats)
+    seats = RocList.indices(model.seats)
     counts = Str.join_with(List.map(seats, |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
     bids = Str.join_with(List.map(seats, |s| "${seat_name(s)}=${bid_word(at(model.bids, s))}"), " ")
     won = Str.join_with(List.map(seats, |s| "${seat_name(s)}=${U64.to_str(at(model.won, s))}"), " ")
@@ -448,6 +524,8 @@ projection = |model, viewer| {
             "tricks won: ${won}",
             "cards held: ${counts}",
             "trick: ${trick}",
+            "goal: exact bid scores 10+bid, a miss 0; leader ${seat_name(leader_seat(model))}=${U64.to_str(at(model.scores, leader_seat(model)))}; ${U64.to_str(total_hands - model.hand_no)} hands after this",
+            "[Cpu] [Hint] [Next] [Help]",
         ],
         last,
     )
@@ -508,12 +586,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "up_card", value: RocJson.String(card_name(model.up_card)) },
     { key: "trump", value: RocJson.String(suit_name(trump_suit(model))) },
     { key: "commitment", value: RocJson.String(model.commit) },
-    { key: "cards_held", value: RocJson.Array(List.map(seq(model.seats), |s| num(List.len(hand_of(model, s))))) },
+    { key: "cards_held", value: RocJson.Array(List.map(RocList.indices(model.seats), |s| num(List.len(hand_of(model, s))))) },
     { key: "bids", value: RocJson.Array(List.map(model.bids, |b| RocJson.String(bid_word(b)))) },
     { key: "tricks_won", value: RocJson.Array(List.map(model.won, num)) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
     { key: "trick", value: RocJson.String(Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ")) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -521,7 +599,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("oh-hell") },
             { key: "result_kind", value: RocJson.String("match") },
-            { key: "players", value: RocJson.Array(List.map(seq(model.seats), |s| RocJson.String(seat_name(s)))) },
+            { key: "players", value: RocJson.Array(List.map(RocList.indices(model.seats), |s| RocJson.String(seat_name(s)))) },
             { key: "outcome", value: RocJson.String(if model.phase == "over" { Str.join_with(List.map(model.winners, seat_name), " ") } else { "in_progress" }) },
         ]),
     },
@@ -554,7 +632,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
     { key: "winners", value: RocJson.Array(List.map(model.winners, num)) },
     { key: "viewer", value: RocJson.String(model.viewer) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -580,7 +658,7 @@ restore = |raw| match RocJson.decode(raw) {
             } else {
                 dealt = deal({ ..new_match(seed, seats, "p1"), hand_no: hand_no - 1 })
                 size = hand_size(hand_no)
-                hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| parse_cards(json_as_str(v)))
+                hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| parse_cards(RocJson.as_string_or(v, "")))
                 bids = List.map(RocJson.get_array_or(obj, "bids", []), |v| json_num_or(v, no_bid))
                 trick = parse_plays(RocJson.get_string_or(obj, "trick", ""))
                 last_trick = parse_plays(RocJson.get_string_or(obj, "last_trick", ""))
@@ -591,7 +669,7 @@ restore = |raw| match RocJson.decode(raw) {
                 turn = RocJson.get_u64_or(obj, "turn", 0)
                 held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
                 shape_ok = List.len(hands) == seats and List.len(bids) == seats and List.len(won) == seats and List.len(scores) == seats and tricks <= size and turn < seats and List.len(trick) < seats
-                owned_ok = List.all(seq(seats), |s| List.all(list_at(hands, s), |c| holds(list_at(dealt.dealt, s), c))) and List.all(trick, |p| p.seat < seats and holds(list_at(dealt.dealt, p.seat), p.card))
+                owned_ok = List.all(RocList.indices(seats), |s| List.all(list_at(hands, s), |c| holds(list_at(dealt.dealt, s), c))) and List.all(trick, |p| p.seat < seats and holds(list_at(dealt.dealt, p.seat), p.card))
                 cards_ok = distinct(held) == List.len(held) and List.len(held) == seats * size - tricks * seats
                 bids_ok = List.all(bids, |b| b <= size or b == no_bid) and (phase == "bid" or List.all(bids, |b| b != no_bid))
                 counts_ok = List.fold(won, 0, |acc, w| acc + w) == tricks and List.all(winners, |w| w < seats) and (phase == "over") == !(List.is_empty(winners))
@@ -612,7 +690,7 @@ restore = |raw| match RocJson.decode(raw) {
                         scores: scores,
                         winners: winners,
                         viewer: if seat_index(viewer) < seats or viewer == "spectator" { viewer } else { "p1" },
-                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: Panel.journal_read(obj, max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY oh-hell")),
                     }
@@ -676,7 +754,7 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(seq(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
 
 distinct : List(U64) -> U64
 distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
@@ -684,7 +762,7 @@ distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc
 # --- Seats and small helpers ---------------------------------------------------
 
 seat_index : Str -> U64
-seat_index = |name| List.fold(seq(max_seats), max_seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+seat_index = |name| List.fold(RocList.indices(max_seats), max_seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
 
 seat_name : U64 -> Str
 seat_name = |idx| List.get(seat_names, idx) ?? "?"
@@ -704,17 +782,10 @@ holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -740,7 +811,7 @@ run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
 ## Every seat bids the same number in turn.
 bid_all : Model, Str -> Model
-bid_all = |model, word| List.fold(seq(model.seats), model, |m, _| run(m, ["as ${seat_name(m.turn)}", "bid ${word}"]))
+bid_all = |model, word| List.fold(RocList.indices(model.seats), model, |m, _| run(m, ["as ${seat_name(m.turn)}", "bid ${word}"]))
 
 ## The seat on turn plays its first legal card, `count` times.
 autoplay : Model, U64 -> Model
@@ -761,11 +832,11 @@ play_hand = |model| autoplay(bid_all(model, "0"), model.seats * hand_size(model.
 expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 # Cards: names round-trip, 10 and T both read, junk is refused.
-expect List.all(seq(52), |c| parse_card(card_name(c)) == c)
+expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect parse_card("10s") == parse_card("TS") and parse_card("1S") == 52 and parse_card("") == 52
 
 # The ladder climbs 1 to 10 and falls back to 1 over 19 hands.
-expect List.map(List.map(seq(19), |i| i + 1), hand_size) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+expect List.map(List.map(RocList.indices(19), |i| i + 1), hand_size) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
 
 # The first deal: one card each, every card distinct, the up-card dealt to
 # nobody, the commitment matches, the same seed gives the same deal, and the
@@ -936,4 +1007,20 @@ expect {
     and snapshot(restore(stolen)) == snapshot(init(0))
     and snapshot(restore(early)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
+}
+
+# Solo CPU + hint + next (lane SK): cpu bids and plays a whole hand,
+# hint only answers the seat on turn, next rematches after the match.
+expect {
+    m = List.fold(RocList.indices(8), init(7), |acc, _| update(acc, 1, "cpu"))
+    hinted = run(init(7), ["as p2", "hint"])
+    refused = run(init(7), ["as p1", "hint"])
+    over = { ..init(7), phase: "over", winners: [0] }
+    nxt = run(over, ["next"])
+    m.hand_no == 2 and m.phase == "bid"
+    and Str.starts_with(hinted.last_msg, "HINT bid ")
+    and Str.starts_with(refused.last_msg, "ERROR: hint_only_on_your_turn")
+    and nxt.seed == 8 and nxt.phase == "bid" and Str.starts_with(nxt.last_msg, "NEXT match")
+    and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "[Cpu] [Hint] [Next]")
+    and run(init(7), ["next"]).last_msg == "ERROR: match_in_progress"
 }

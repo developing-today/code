@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
@@ -9,13 +10,19 @@ import midway.HistorySave
 # A bounded search adds numbers until the shading is the only answer, or adds
 # one more whenever the search runs out of budget. The player shades cells and
 # wins when every number sees its count, no two shaded cells touch and the
-# white cells are one piece.
+# white cells are one piece. Arcade scoring runs off the public grid only:
+# shaded cells earn, touching pairs, numbers off their count and hints cost,
+# and solving pays a bonus graded S/A/B/C by hints spent. A hint shades the
+# first cell that should be shaded, or clears the first wrongly shaded one;
+# next deals a fresh puzzle, but only once the current one is solved.
 
 Undo : { cell : U64, mark : U8 }
 
 Command : [
     Reset,
     NewPuzzle,
+    NextPuzzle,
+    Hint,
     Mark(U64, U8),
     Cycle(U64),
     UndoLast,
@@ -30,6 +37,7 @@ Model : {
     marks : List(U8),
     undo : List(Undo),
     moves : U64,
+    hints : U64,
     won : Bool,
     message : Str,
     history : List(Str),
@@ -72,7 +80,7 @@ budget : U64
 budget = 1000
 
 help_line : Str
-help_line = "shade B3, keep B3 or clear B3 marks a cell, B3 alone cycles it, undo, new, reset"
+help_line = "shade B3, keep B3 or clear B3 marks a cell, B3 alone cycles it, hint (-150), undo, new, next after solving, reset"
 
 intro : Str
 intro = "Shade cells so each number sees exactly that many white cells along its row and column, itself included, no two shaded cells touch, and the white cells stay connected."
@@ -102,6 +110,7 @@ puzzle_model = |seed, puzzle| {
         marks: List.repeat(0, cell_count),
         undo: [],
         moves: 0,
+        hints: 0,
         won: Bool.False,
         message: intro,
         history: [],
@@ -394,6 +403,23 @@ white_parts = |model| parts(|k| is_white(model, k))
 solved : Model -> Bool
 solved = |model| clues_off(model) == 0 and touching(model) == 0 and white_parts(model) == 1
 
+## Arcade score from the public grid only, never the hidden shading: 50 per
+## shaded cell, -50 per touching pair, -25 per number off its count, -150
+## per hint spent and +500 for solving. Signed, since an untouched puzzle
+## with numbers already off their count starts below zero.
+score : Model -> I64
+score = |model| {
+    win_bonus = if model.won { 500 } else { 0 }
+    shaded_count(model).to_i64_wrap() * 50 - touching(model).to_i64_wrap() * 50 - clues_off(model).to_i64_wrap() * 25 - model.hints.to_i64_wrap() * 150 + win_bonus
+}
+
+## Solve grade by hints spent: S clean, A for 1-2, B for 3-5, C beyond.
+grade_of_hints : U64 -> Str
+grade_of_hints = |hints| if hints == 0 { "S" } else if hints <= 2 { "A" } else if hints <= 5 { "B" } else { "C" }
+
+grade : Model -> Str
+grade = |model| grade_of_hints(model.hints)
+
 # --- commands --------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
@@ -417,6 +443,14 @@ apply = |model, command| match command {
         fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
+    NextPuzzle =>
+        if model.won {
+            fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
+            { ..fresh, message: "Next puzzle." }
+        } else {
+            model
+        }
+    Hint => apply_hint(model)
     Mark(cell, mark) => set_mark(model, cell, mark)
     Cycle(cell) => set_mark(model, cell, (mark_at(model, cell) + 1) % 3)
     UndoLast =>
@@ -444,7 +478,8 @@ set_mark = |model, cell, mark| {
     } else {
         marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         if solved(marked) {
-            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
+            won_model = { ..marked, won: Bool.True }
+            { ..won_model, message: "Solved in ${won_model.moves.to_str()} moves. Grade ${grade(won_model)}. Score ${score(won_model).to_str()}." }
         } else if mark == 1 {
             { ..marked, message: "${cell_name(cell)} is shaded." }
         } else if mark == 2 {
@@ -455,6 +490,43 @@ set_mark = |model, cell, mark| {
     }
 }
 
+## A hint shades the first cell, in reading order, that should be shaded but
+## is not; failing that it clears the first wrongly shaded cell. Only that
+## one cell of the hidden shading is revealed. The change goes through
+## set_mark, so it counts as a move and undo takes the mark back, but the
+## hint itself is charged first and never refunded. Refused once solved, and
+## a no-op when the shading already matches the answer.
+apply_hint : Model -> Model
+apply_hint = |model| {
+    if model.won {
+        model
+    } else {
+        missing = List.keep_if(all_cells, |c| (List.get(model.shade, c) ?? Bool.False) and mark_at(model, c) != 1)
+        wrong = List.keep_if(all_cells, |c| mark_at(model, c) == 1 and !(List.get(model.shade, c) ?? Bool.True))
+        match List.first(missing) {
+            Ok(cell) => hinted(model, cell, 1, "shade")
+            Err(_) =>
+                match List.first(wrong) {
+                    Ok(cell) => hinted(model, cell, 0, "clear")
+                    Err(_) => model
+                }
+        }
+    }
+}
+
+hinted : Model, U64, U8, Str -> Model
+hinted = |model, cell, mark, action| {
+    charged = { ..model, hints: model.hints + 1 }
+    result = set_mark(charged, cell, mark)
+    if result == charged {
+        model
+    } else if result.won {
+        { ..result, message: "Hint: ${action} ${cell_name(cell)}. ${result.message}" }
+    } else {
+        { ..result, message: "Hint: ${action} ${cell_name(cell)}." }
+    }
+}
+
 mark_word : U8 -> Str
 mark_word = |mark| if mark == 1 { "shade" } else if mark == 2 { "keep" } else { "clear" }
 
@@ -462,6 +534,8 @@ canonical : Model, Command -> Str
 canonical = |next, command| match command {
     Reset => "reset"
     NewPuzzle => "new"
+    NextPuzzle => "next"
+    Hint => "hint"
     Mark(cell, _mark) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     Cycle(cell) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     UndoLast => "undo"
@@ -507,6 +581,10 @@ parse_command = |raw| {
             Reset
         } else if text == "new" {
             NewPuzzle
+        } else if text == "next" {
+            NextPuzzle
+        } else if text == "hint" {
+            Hint
         } else if text == "undo" {
             UndoLast
         } else if count == 1 and parse_cell(first) != no_cell {
@@ -523,9 +601,10 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
+        tap = Pointer.read(doc)
+        valid = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if valid and x >= 3 and y >= 1 and (x - 3) / 3 < side and y - 1 < side {
             Cycle((y - 1) * side + (x - 3) / 3)
         } else {
@@ -569,13 +648,16 @@ grid_lines = |model| {
 }
 
 status_line : Model -> Str
-status_line = |model| "Shaded ${shaded_count(model).to_str()} · Clues off ${clues_off(model).to_str()} · Touching ${touching(model).to_str()} · White parts ${white_parts(model).to_str()} · Moves ${model.moves.to_str()}"
+status_line = |model| {
+    grade_part = if model.won { " · Grade ${grade(model)}" } else { "" }
+    "Shaded ${shaded_count(model).to_str()} · Clues off ${clues_off(model).to_str()} · Touching ${touching(model).to_str()} · White parts ${white_parts(model).to_str()} · Moves ${model.moves.to_str()} · Score ${score(model).to_str()} · Hints ${model.hints.to_str()}${grade_part}"
+}
 
 view : Model -> Str
 view = |model| {
     state = if model.won { "solved" } else { "solving" }
     title = "KUROMASU 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\n${model.message}\n${help_line}"
+    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\n${model.message}\n[Hint] [Undo] [Next] [Reset]\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -599,8 +681,9 @@ clue_text = |model| Str.join_with(List.map(model.clues, |n| n.to_str()), ",")
 records : Model -> Str
 records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
+    grade_text = if model.won { grade(model) } else { "-" }
     cells = Str.join_with(List.map(model.marks, |m| if m == 1 { "#" } else if m == 2 { "o" } else { "." }), "")
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("kuromasu") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
@@ -611,6 +694,9 @@ records = |model| {
         { key: "touching", value: RocJson.Number(touching(model).to_str()) },
         { key: "white_parts", value: RocJson.Number(white_parts(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "grade", value: RocJson.String(grade_text) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
@@ -621,9 +707,9 @@ records = |model| {
             { key: "result_kind", value: RocJson.String("puzzle") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
             { key: "outcome", value: RocJson.String(outcome) },
-            { key: "summary", value: RocJson.String("${shaded_count(model).to_str()} shaded cells, ${model.moves.to_str()} moves") },
+            { key: "summary", value: RocJson.String("${shaded_count(model).to_str()} shaded cells, ${model.moves.to_str()} moves, score ${score(model).to_str()}") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
@@ -641,17 +727,6 @@ list_empty = |items| List.len(items) == 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 # --- tests -------------------------------------------------------------------------
 
@@ -684,11 +759,11 @@ expect List.all([0, 7, 42], |seed| play(seed, solve_commands(init(seed))).won)
 
 expect sight(24, |_k| Bool.True) == 13 and sight(0, |k| k != 2 and k != 14) == 3
 
-expect hash(init(0)) == 7977259229271556101 and status_line(init(0)) == "Shaded 0 · Clues off 9 · Touching 0 · White parts 1 · Moves 0"
+expect hash(init(0)) == 7977259229271556101 and score(init(0)) == -225 and status_line(init(0)) == "Shaded 0 · Clues off 9 · Touching 0 · White parts 1 · Moves 0 · Score -225 · Hints 0"
 
 expect {
     m = play(0, solve_commands(init(0)))
-    m.won and m.moves == 13 and m.message == "Solved in 13 moves." and hash(m) == 12611323117471757329 and List.len(m.history) == 13 and update(m, 0, "keep a1") == m and update(m, 0, "undo") == m
+    m.won and m.moves == 13 and m.hints == 0 and score(m) == 1150 and grade(m) == "S" and m.message == "Solved in 13 moves. Grade S. Score 1150." and Str.contains(status_line(m), "Score 1150 · Hints 0 · Grade S") and hash(m) == 12611323117471757329 and List.len(m.history) == 13 and update(m, 0, "keep a1") == m and update(m, 0, "undo") == m and update(m, 0, "hint") == m
 }
 
 expect {
@@ -715,24 +790,63 @@ expect {
 # The public records never carry the hidden shading.
 expect {
     text = records(init(0))
-    !Str.contains(text, shade_text(init(0))) and Str.contains(text, "\"cells\":\".................................................\"") and Str.contains(text, "\"clues_off\":9")
+    !Str.contains(text, shade_text(init(0))) and Str.contains(text, "\"cells\":\".................................................\"") and Str.contains(text, "\"clues_off\":9") and Str.contains(text, "\"score\":-225") and Str.contains(text, "\"hints\":0") and Str.contains(text, "\"grade\":\"-\"")
 }
 
 # Snapshots replay to the same grid and refuse tampering.
 expect {
     m = play(3, ["shade a1", "b2", "b2", "undo", "new", "a2", "keep g7", "keep g6"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     m.history == ["shade A1", "shade B2", "keep B2", "undo", "new", "shade A2", "keep G7"] and hash(m) == 18301105213669492941 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 
 # Rejected commands, numbered cells included, leave the model exactly as it was.
 expect {
     m = init(0)
-    List.all(["", "h1", "a8", "shade", "paint a1", "shade a1 b1", "undo", "reset", "fly", "clear a1", "shade a4", "a4", "keep c1", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":2,\"y\":1}"], |bad| update(m, 0, bad) == m)
+    List.all(["", "h1", "a8", "shade", "paint a1", "shade a1 b1", "undo", "reset", "next", "fly", "clear a1", "shade a4", "a4", "keep c1", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":2,\"y\":1}"], |bad| update(m, 0, bad) == m)
 }
+
+# A hint shades the first missing cell of the answer, names it, and costs
+# score; undo takes the mark back but never refunds the hint.
+expect {
+    m = play(0, ["hint"])
+    undone = update(m, 0, "undo")
+    mark_at(m, 4) == 1 and m.hints == 1 and m.moves == 1 and m.message == "Hint: shade A5." and m.history == ["hint"] and score(m) == -325 and Str.contains(view(m), "[Hint] [Undo] [Next] [Reset]") and mark_at(undone, 4) == 0 and undone.hints == 1 and score(undone) == -375 and undone.history == ["hint", "undo"]
+}
+
+# Hinting repeatedly shades the whole answer and solves, at grade C.
+expect {
+    m = play(0, List.repeat("hint", 13))
+    m.won and m.hints == 13 and m.moves == 13 and grade(m) == "C" and score(m) == -800 and m.message == "Hint: shade G5. Solved in 13 moves. Grade C. Score -800." and List.all(m.history, |line| line == "hint")
+}
+
+# With every answer cell shaded, a hint clears the wrongly shaded cell
+# instead, and that clear can be the solving move.
+expect {
+    m = play(0, List.concat(["shade a1"], solve_commands(init(0))))
+    hinted_model = update(m, 0, "hint")
+    !m.won and hinted_model.won and mark_at(hinted_model, 0) == 0 and hinted_model.hints == 1 and grade(hinted_model) == "A" and score(hinted_model) == 1000 and hinted_model.message == "Hint: clear A1. Solved in 15 moves. Grade A. Score 1000."
+}
+
+# Next is refused before solving and deals the following puzzle after it,
+# resetting moves and hints while keeping the canonical history.
+expect {
+    solved_model = play(0, solve_commands(init(0)))
+    m = update(solved_model, 0, "next")
+    update(init(0), 0, "next") == init(0) and !m.won and m.puzzle == 8748534153485358512 and m.moves == 0 and m.hints == 0 and m.message == "Next puzzle." and List.len(m.history) == 14 and List.last(m.history) == Ok("next") and restore(snapshot(m)) == m
+}
+
+# Snapshots replay hints, undos of hints and re-hints to the same model.
+expect {
+    m = play(0, ["hint", "hint", "undo", "hint"])
+    m.hints == 3 and m.history == ["hint", "hint", "undo", "hint"] and restore(snapshot(m)) == m
+}
+
+# Grade bands by hints spent.
+expect grade_of_hints(0) == "S" and grade_of_hints(1) == "A" and grade_of_hints(2) == "A" and grade_of_hints(3) == "B" and grade_of_hints(5) == "B" and grade_of_hints(6) == "C"

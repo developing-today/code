@@ -201,11 +201,12 @@ remote object with a second `rclone copyto`, and compares its SHA-256 against
 the local bundle. The content-addressed key is under
 `github-backup/cold-bundles/<owner>/<repo>/<head>-<sha256>.bundle`, so a newer
 artifact does not replace an earlier one. A non-zero upload or read-back check
-is a failed run. This command handles one repository only; the daily
-`github-backup-r2.timer` runs the four-fleet-repository uploader through the
-existing runtime-only Bitwarden/R2 credential path. A failed fleet repository makes
-the scheduled run fail; disable the timer until the cause is fixed and a full
-run succeeds. This does not provide a freshness/lag status record or automatic
+is a failed run. This command handles one repository only; the former daily
+`github-backup-r2.timer` is retired in R2 -> Drive migration phase 2 and
+replaced in `nixos/home/github-backup.nix` by `github-backup-drive.timer`
+(daily `02:30` + `30m` randomized delay; see §14). If running a scheduled
+bundle timer, a failed fleet repository makes the run fail; disable the
+timer until the cause is fixed and a full run succeeds. This does not provide a freshness/lag status record or automatic
 issue filing.
 
 ```sh
@@ -331,12 +332,13 @@ All `github-backup` laptop user systemd timers (`infra/github-backup/systemd/*.t
 | ------------------------------------ | ------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | `github-backup-drain.timer`          | laptop user systemd | `OnCalendar=*:0/5`, `OnBootSec=3min`, `Persistent=true`                  | Drain webhook queue into local mirrors                                |
 | `github-backup-fetch.timer`          | laptop user systemd | `OnCalendar=daily`, `RandomizedDelaySec=30m`, `Persistent=true`          | Daily full mirror fetch                                               |
-| `github-backup-r2.timer`             | laptop user systemd | `OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily R2 cold bundle upload (`#8584`)                                 |
-| `github-backup-mirror.timer`         | laptop user systemd | `OnCalendar=*-*-* 02:15:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily plain Git mirror sync (`#8584`)                                 |
-| `github-backup-rehost.timer`         | laptop user systemd | `OnCalendar=*-*-* 03:20:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily Cloudflare rehost pack publish (`#8584`)                        |
-| `github-backup-freshness.timer`      | laptop user systemd | `OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily five-copy freshness probe (`#8584`)                             |
-| `github-backup-reconcile.timer`      | laptop user systemd | `OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`          | Weekly estate plan & clone reconciliation                             |
-| `github-backup-hosted-publisher.yml` | GitHub Actions      | `17 4 * * *` (daily 04:17 UTC) + `workflow_dispatch`                     | Hosted mirror/R2/rehost publish & live clone verification (`#15000`)  |
+| `github-backup-r2.timer`             | laptop user systemd | `OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Retired in R2 -> Drive migration phase 2 (`#8584`; replaced by `github-backup-drive.timer` in `nixos/home/github-backup.nix`) |
+| `github-backup-mirror.timer`         | laptop user systemd | `OnCalendar=*-*-* 02:15:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily plain Git mirror sync (`#8584`)                                                                                          |
+| `github-backup-drive.timer`          | laptop user systemd | `OnCalendar=*-*-* 02:30:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily Drive cold bundle upload (R2 -> Drive migration phase 2; Home Manager `nixos/home/github-backup.nix`)                    |
+| `github-backup-rehost.timer`         | laptop user systemd | `OnCalendar=*-*-* 03:20:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily Cloudflare rehost pack publish (`#8584`)                                                                                 |
+| `github-backup-freshness.timer`      | laptop user systemd | `OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily five-copy freshness probe (`#8584`)                                                                                      |
+| `github-backup-reconcile.timer`      | laptop user systemd | `OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`          | Weekly estate plan & clone reconciliation                                                                                      |
+| `github-backup-hosted-publisher.yml` | GitHub Actions      | `17 4 * * *` (daily 04:17 UTC) + `workflow_dispatch`                     | Hosted mirror/Drive/rehost publish & live clone verification (`#15000`; `bundle_target` defaults to `drive`, `r2` retired)     |
 | `github-backup-tests.yml`            | GitHub Actions      | `47 4 * * *` (daily 04:47 UTC) + `workflow_dispatch`                     | Nightly `infra/github-backup` regression tests (`#17379`)             |
 | `github-backup-hosted-freshness.yml` | GitHub Actions      | `17 5 * * *` (daily 05:17 UTC) + `workflow_dispatch`                     | Hosted five-leg freshness probe & R2 heartbeat (`#15001`)             |
 | `github-backup-hosted-watchdog.yml`  | GitHub Actions      | `23 */6 * * *` (every 6h :23 UTC) + `workflow_dispatch`                  | Missed-run watchdog over the hosted freshness R2 heartbeat (`#15001`) |

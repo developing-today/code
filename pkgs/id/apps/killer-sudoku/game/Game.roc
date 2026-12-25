@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -422,7 +423,17 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "undo" and List.len(args) == 1 {
+        if List.is_empty(model.history) {
+            model
+        } else {
+            List.fold(List.drop_last(model.history, 1), fresh(model.seed, model.level, model.solution, cages_of(model), model.givens), |m, move| apply_move(m, move))
+        }
+    } else if command == "hint" and List.len(args) == 1 {
+        hint_move(model)
+    } else if command == "next" and List.len(args) == 1 {
+        if model.won { deal(model.seed + 1, if model.level < 3 { model.level + 1 } else { 3 }) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { fresh(model.seed, model.level, model.solution, cages_of(model), model.givens) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", RocText.lowercase(List.get(args, 2) ?? "easy"))
@@ -434,6 +445,35 @@ update = |model, _player, raw| {
         shorthand(model, command)
     } else {
         apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+    }
+}
+
+## Live arcade score: 25 per correct non-given digit, -10 per mistake
+## (floored at zero), 500 for the solve.
+score : Model -> U64
+score = |model| {
+    correct = List.len(List.keep_if(RocList.range(0, 81), |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != 0 and (List.get(model.cells, i) ?? 0) == (List.get(model.solution, i) ?? 9)))
+    minus(correct * 25 + (if model.won { 500 } else { 0 }), model.mistakes * 10)
+}
+
+## Hint: place the solution digit in the selected cell when it is empty
+## or wrong, else the first such cell. Recorded as the canonical place.
+hint_move : Model -> Model
+hint_move = |model| {
+    if model.won {
+        model
+    } else {
+        needy = |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != (List.get(model.solution, i) ?? 9)
+        target =
+            if model.selected != no_cell and needy(model.selected) {
+                Ok(model.selected)
+            } else {
+                List.find_first(RocList.range(0, 81), needy)
+            }
+        match target {
+            Ok(i) => apply_move(model, "place ${(i / 9 + 1).to_str()} ${(i % 9 + 1).to_str()} ${(List.get(model.solution, i) ?? 0).to_str()}")
+            Err(_) => model
+        }
     }
 }
 
@@ -547,10 +587,11 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         if !valid or x >= 9 or y >= 9 {
             model
         } else {
@@ -612,9 +653,9 @@ view = |model| {
     filled = List.len(List.keep_if(model.cells, |v| v != 0))
     status =
         if model.won {
-            "SOLVED in ${List.len(model.history).to_str()} moves with ${model.mistakes.to_str()} mistakes"
+            "SOLVED in ${List.len(model.history).to_str()} moves with ${model.mistakes.to_str()} mistakes - score ${score(model).to_str()} - type next"
         } else {
-            "Filled ${filled.to_str()}/81 - mistakes ${model.mistakes.to_str()} - moves ${List.len(model.history).to_str()}"
+            "Score ${score(model).to_str()} - filled ${filled.to_str()}/81 - mistakes ${model.mistakes.to_str()} - moves ${List.len(model.history).to_str()}"
         }
     selected_line =
         if model.selected == no_cell {
@@ -630,7 +671,7 @@ view = |model| {
             cage_text = "cage ${cage_label(k)} total ${target.to_str()} over ${size.to_str()} cells, ${progress.placed.to_str()} placed, ${minus(target, progress.placed).to_str()} to go in ${progress.open.to_str()} empty"
             "Selected row ${(model.selected / 9 + 1).to_str()} col ${(model.selected % 9 + 1).to_str()}: ${kind}; ${cage_text}"
         }
-    help = "select|clear <row> <col>, place|note <row> <col> <1-9>, 1-9 or 0 or n<1-9> on the selected cell, reset, new <seed> [easy|medium|hard]"
+    help = "[Undo] [Hint] [Next] [Reset] - select|clear <row> <col>, place|note <row> <col> <1-9>, 1-9 or 0 or n<1-9> on the selected cell, undo, hint, next, reset, new <seed> [easy|medium|hard]"
     Str.join_with(List.concat(List.concat(List.concat([title, header], lines), total_lines), [status, selected_line, help]), "\n")
 }
 
@@ -646,7 +687,7 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the cage map and totals, the
 ## player's digits and notes, and which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("killer-sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -659,6 +700,7 @@ records = |model| encode(
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, cages_of(model)), |i| RocJson.Number(i.to_str()))) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
@@ -672,6 +714,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -682,7 +725,7 @@ snapshot : Model -> Str
 snapshot = |model| snapshot_with(model, grid_rows(model.givens))
 
 snapshot_with : Model, List(Str) -> Str
-snapshot_with = |model, givens_rows| encode(
+snapshot_with = |model, givens_rows| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -693,6 +736,7 @@ snapshot_with = |model, givens_rows| encode(
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Rebuild the seed's solution and cages and the saved givens, then replay.
@@ -702,26 +746,26 @@ snapshot_with = |model, givens_rows| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        level = level_of(string_field(doc, "level"))
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and level != 0
+        level = level_of(RocJson.get_string_or(doc, "level", ""))
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and level != 0
         if !well_formed {
             init(0)
         } else {
-            seed = number_field(doc, "seed")
+            seed = RocJson.get_number_u64_or(doc, "seed", 0)
             solution = solved_grid(seed)
             cages = make_cages(seed, solution)
-            givens = parse_grid(strings_field(doc, "givens"))
+            givens = parse_grid(RocJson.get_strings_or(doc, "givens", []))
             clues_fit = List.len(givens) == 81 and List.len(List.keep_if(givens, |v| v != 0)) >= clue_target(level) and List.all(RocList.range(0, 81), |i| {
                 v = List.get(givens, i) ?? 0
                 v == 0 or v == (List.get(solution, i) ?? 0)
             })
             base = fresh(seed, level, solution, cages, givens)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = clues_fit and replayed.ok and strings_field(doc, "cells") == grid_rows(m.cells) and has_numeric_field(doc, "mistakes") and number_field(doc, "mistakes") == m.mistakes and bool_field(doc, "won") == m.won
+            consistent = clues_fit and replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(m.cells) and RocJson.has_number_u64(doc, "mistakes") and RocJson.get_number_u64_or(doc, "mistakes", 0) == m.mistakes and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -738,18 +782,6 @@ parse_grid = |rows| {
     ok = List.len(rows) == 9 and List.len(bytes) == 81 and List.all(bytes, |b| b == 46 or (b >= 49 and b <= 57))
     if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -762,9 +794,6 @@ solving_moves = |model| {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 clue_count : Model -> U64
 clue_count = |model| List.len(List.keep_if(model.givens, |v| v != 0))
@@ -890,10 +919,10 @@ expect {
 expect {
     g = deal(1, 1)
     e = first_empty(g)
-    a = update(g, 0, click("primary", e.c - 1, e.r - 1))
+    a = update(g, 0, Pointer.click("primary", e.c - 1, e.r - 1))
     b = update(a, 0, "place ${e.r.to_str()} ${e.c.to_str()} 3")
-    c = update(b, 0, click("secondary", e.c - 1, e.r - 1))
-    a.selected == e.i and (List.get(c.cells, e.i) ?? 9) == 0 and update(g, 0, click("middle", 0, 0)) == g and update(g, 0, click("primary", 9, 0)) == g
+    c = update(b, 0, Pointer.click("secondary", e.c - 1, e.r - 1))
+    a.selected == e.i and (List.get(c.cells, e.i) ?? 9) == 0 and update(g, 0, Pointer.click("middle", 0, 0)) == g and update(g, 0, Pointer.click("primary", 9, 0)) == g
 }
 
 ## A digit that repeats in its row counts as a mistake and is highlighted.
@@ -971,4 +1000,17 @@ expect {
 expect {
     g = deal(0, 1)
     Str.contains(records(play(g, solving_moves(g))), "\"outcome\":\"won\"") and Str.contains(view(g), "KILLER SUDOKU easy seed=0") and Str.contains(view(g), "Cage totals: a=")
+}
+
+## Arcade flow: hint places a correct digit, undo replays one move
+## shorter, next deals a harder puzzle only once solved.
+expect {
+    g = deal(2, 1)
+    hinted = update(g, 0, "hint")
+    List.len(hinted.history) == 1 and score(hinted) == 25 and update(hinted, 0, "undo") == g and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]") and restore(snapshot(hinted)) == hinted
+}
+expect {
+    g = deal(2, 1)
+    done = List.fold(RocList.range(0, 81), g, |m, _i| update(m, 0, "hint"))
+    done.won and update(done, 0, "next").level == 2 and update(done, 0, "next").seed == 3 and !(update(done, 0, "undo").won)
 }

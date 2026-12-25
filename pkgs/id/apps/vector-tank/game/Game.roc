@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -46,6 +47,7 @@ Model : {
     score : U64,
     phase : Str,
     log : List(U64),
+    round : U64,
 }
 
 Game := {}.{
@@ -99,6 +101,19 @@ fire_shell = 4
 wait : U64
 wait = 5
 
+## Continue after a win into the next, harder round.
+continue_round : U64
+continue_round = 6
+
+## Snap turns: four heading steps (45 degrees) in one tick. A plain
+## turn is 1/32 of a circle per 200 ms tick, so a full turn took
+## 6.4 seconds — unplayable in a duel.
+snap_left : U64
+snap_left = 7
+
+snap_right : U64
+snap_right = 8
+
 ## cos and sin of each heading times 1024, and one 50-unit hop.
 cos_table : List(I64)
 cos_table = [1024, 1004, 946, 851, 724, 569, 392, 200, 0, -200, -392, -569, -724, -851, -946, -1004, -1024, -1004, -946, -851, -724, -569, -392, -200, 0, 200, 392, 569, 724, 851, 946, 1004]
@@ -146,7 +161,7 @@ init : U64 -> Model
 init = |seed| {
     tanks = List.map_with_index(spawns, |s, i| { id: i, x: s.x, y: s.y, h: s.h, hp: if i == 0 { 3 } else { 1 }, reload: if i == 0 { 0 } else { 2 + 4 * i }, attack: Bool.False })
     player = List.first(tanks) ?? { id: 0, x: 2000, y: 3600, h: 24, hp: 3, reload: 0, attack: Bool.False }
-    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [] }
+    { seed: seed, tick: 0, blocks: blocks_for(seed), player: player, enemies: List.drop_first(tanks, 1), shells: [], next_shell: 0, score: 0, phase: "play", log: [], round: 1 }
 }
 
 ## ---- geometry ------------------------------------------------------------------
@@ -215,6 +230,40 @@ fire = |m, t| {
     { ..m, shells: List.append(m.shells, shell), next_shell: m.next_shell + 1 }
 }
 
+## Deal the next round: fresh blocks, repaired player (max five hits),
+## tougher tanks (an extra hit per round past the first, capped at
+## three), a fourth tank from round 3, and faster enemy reloads.
+next_round : Model -> Model
+next_round = |m0| {
+    round = m0.round + 1
+    hp = if round >= 3 { 3 } else { round }
+    spots = if round >= 3 {
+        List.append(spawns, { x: 600, y: 3400, h: 8 })
+    } else {
+        spawns
+    }
+    tanks = List.map_with_index(spots, |sp, i| {
+        id: i,
+        x: sp.x,
+        y: sp.y,
+        h: sp.h,
+        hp: if i == 0 { if m0.player.hp < 5 { m0.player.hp + 1 } else { m0.player.hp } } else { hp },
+        reload: if i == 0 { 0 } else { 2 + 4 * i },
+        attack: Bool.False,
+    })
+    player = List.first(tanks) ?? m0.player
+    {
+        ..m0,
+        round,
+        blocks: blocks_for(m0.seed + round * 7919),
+        player,
+        enemies: List.drop_first(tanks, 1),
+        shells: [],
+        phase: "play",
+        log: List.append(m0.log, continue_round),
+    }
+}
+
 act : Model, U64 -> Model
 act = |m0, action| {
     t = m0.tick
@@ -225,6 +274,10 @@ act = |m0, action| {
             { ..m1, player: { ..p, h: (p.h + headings - 1) % headings } }
         } else if action == turn_right {
             { ..m1, player: { ..p, h: (p.h + 1) % headings } }
+        } else if action == snap_left {
+            { ..m1, player: { ..p, h: (p.h + headings - 4) % headings } }
+        } else if action == snap_right {
+            { ..m1, player: { ..p, h: (p.h + 4) % headings } }
         } else if action == forward {
             { ..m1, player: hop(m1, p, 1).tank }
         } else if action == back {
@@ -261,7 +314,7 @@ enemy_turn = |m, id, t| match List.first(List.keep_if(m.enemies, |o| o.id == id)
         e = { ..e0, attack: sees }
         if sees {
             want = bearing(dx, dy)
-            shot = if apart_by(e.h, want) <= 1 and e.reload == 0 { { m: fire(m, e), reload: 14 } } else { { m: m, reload: e.reload } }
+            shot = if apart_by(e.h, want) <= 1 and e.reload == 0 { { m: fire(m, e), reload: if m.round >= 4 { 8 } else { 16 - 2 * m.round } } } else { { m: m, reload: e.reload } }
             turned = { ..e, reload: shot.reload, h: turn_toward(e.h, want) }
             if t % 2 == 0 and d2 > 1200 * 1200 and apart_by(turned.h, want) <= 2 {
                 set_enemy(shot.m, hop(shot.m, turned, 1).tank)
@@ -317,7 +370,7 @@ hit : Model, Tank, U64 -> Model
 hit = |m, o, owner| {
     hurt = { ..o, hp: o.hp - 1 }
     if o.id != 0 and hurt.hp == 0 {
-        { ..m, enemies: List.keep_if(m.enemies, |e| e.id != o.id), score: if owner == 0 { m.score + 100 } else { m.score } }
+        { ..m, enemies: List.keep_if(m.enemies, |e| e.id != o.id), score: if owner == 0 { m.score + 100 * m.round } else { m.score } }
     } else {
         set_tank(m, hurt)
     }
@@ -337,6 +390,10 @@ action_of = |word| {
         turn_right
     } else if word == "x" or word == "fire" or word == "p" {
         fire_shell
+    } else if word == "q" or word == "snap-left" {
+        snap_left
+    } else if word == "e" or word == "snap-right" {
+        snap_right
     } else if word == "." or word == "wait" {
         wait
     } else {
@@ -357,7 +414,9 @@ update = |model, _player, raw| {
             command = RocText.lowercase(List.get(args, 0) ?? "")
             count = List.len(args)
             action = action_of(command)
-            if count == 1 and action != 99 and model.phase == "play" {
+            if count == 1 and (command == "c" or command == "continue") and model.phase == "won" {
+                next_round(model)
+            } else if count == 1 and action != 99 and model.phase == "play" {
                 act(model, action)
             } else if count == 1 and command == "restart" and model.tick > 0 {
                 init(model.seed)
@@ -381,13 +440,14 @@ update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
         if model.phase != "play" {
             model
-        } else if string_field(doc, "cap") == "time.tick" {
+        } else if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             act(model, wait)
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release
+            x = tap.x
+            y = tap.y
             if !valid or x >= screen_width or y >= screen_height {
                 model
             } else if button == "secondary" {
@@ -543,9 +603,9 @@ radar = |m| {
 view : Model -> Str
 view = |m| {
     p = m.player
-    head = "VECTOR TANK seed=${m.seed.to_str()} - ${m.phase}, score ${m.score.to_str()}, hits left ${p.hp.to_str()}, enemies ${List.len(m.enemies).to_str()}, tick ${m.tick.to_str()}, heading ${p.h.to_str()}/32, reload ${p.reload.to_str()}"
+    head = "VECTOR TANK seed=${m.seed.to_str()} round ${m.round.to_str()} - ${m.phase}, score ${m.score.to_str()}, hits left ${p.hp.to_str()}, enemies ${List.len(m.enemies).to_str()}, tick ${m.tick.to_str()}, heading ${p.h.to_str()}/32, reload ${p.reload.to_str()}"
     edge = "+${Str.join_with(List.repeat("-", screen_width), "")}+"
-    help = if m.phase == "play" { "w forward, s back, a left, d right, x fire, . wait, restart, new <seed>" } else { "restart, new <seed>" }
+    help = if m.phase == "play" { "w forward, s back, a/d turn, q/e snap-turn 45deg, x fire, . wait, restart, new <seed>" } else if m.phase == "won" { "c continue to next round, restart, new <seed>" } else { "restart, new <seed>" }
     body = List.map(screen(m), |row| "|${row}|")
     Str.join_with(List.concat(List.concat(List.concat([head, edge], body), [edge, "radar:"]), List.append(radar(m), help)), "\n")
 }
@@ -571,19 +631,20 @@ outcome : Model -> Str
 outcome = |m| if m.phase == "won" { "won" } else if m.phase == "lost" { "lost" } else { "in_progress" }
 
 records : Model -> Str
-records = |m| encode(
+records = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("vector-tank") },
         { key: "seed", value: unum(m.seed) },
         { key: "tick", value: unum(m.tick) },
         { key: "phase", value: RocJson.String(m.phase) },
         { key: "score", value: unum(m.score) },
+        { key: "round", value: unum(m.round) },
         { key: "tank", value: tank_json(m.player) },
         { key: "enemies", value: RocJson.Array(List.map(m.enemies, tank_json)) },
         { key: "shells", value: RocJson.Array(List.map(m.shells, |s| RocJson.Array([unum(s.id), num(s.x), num(s.y), unum(s.h), unum(s.owner), unum(s.life)]))) },
         { key: "blocks", value: RocJson.Array(List.map(m.blocks, |b| RocJson.Array([num(b.cx), num(b.cy), num(b.half)]))) },
-        { key: "screen", value: RocJson.Array(List.map(screen(m), |row| RocJson.String(row))) },
-        { key: "radar", value: RocJson.Array(List.map(radar(m), |row| RocJson.String(row))) },
+        { key: "screen", value: RocJson.from_strings(screen(m)) },
+        { key: "radar", value: RocJson.from_strings(radar(m)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -592,15 +653,16 @@ records = |m| encode(
                 { key: "players", value: RocJson.Array([RocJson.String("tank")]) },
                 { key: "score", value: unum(m.score) },
                 { key: "outcome", value: RocJson.String(outcome(m)) },
-                { key: "summary", value: RocJson.String("score ${m.score.to_str()}, ${List.len(m.enemies).to_str()} enemies left, ${m.player.hp.to_str()} hits left (${m.phase})") },
+                { key: "summary", value: RocJson.String("round ${m.round.to_str()}, score ${m.score.to_str()}, ${List.len(m.enemies).to_str()} enemies left, ${m.player.hp.to_str()} hits left (${m.phase})") },
             ]),
         },
     ]),
+    "{}",
 )
 
 ## A snapshot is the seed and the actions as digits; restore replays them.
 snapshot : Model -> Str
-snapshot = |m| encode(
+snapshot = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: unum(m.seed) },
@@ -608,15 +670,16 @@ snapshot = |m| encode(
         { key: "tick", value: unum(m.tick) },
         { key: "score", value: unum(m.score) },
     ]),
+    "{}",
 )
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
-        replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed")
+        replayed = if ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
         match replayed {
-            Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
+            Ok(m) => if m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) { m } else { init(0) }
             Err(_) => init(0)
         }
     }
@@ -628,7 +691,10 @@ restore = |text| match RocJson.decode(text) {
 replay : U64, Str -> Try(Model, [Bad])
 replay = |seed, digits| List.fold(Str.to_utf8(digits), Ok(init(seed)), |acc, b| {
     match acc {
-        Ok(m) => if m.phase == "play" and b >= 48 and b <= 53 { Ok(act(m, b.to_u64() - 48)) } else { Err(Bad) }
+        Ok(m) =>
+            if m.phase == "won" and b == 54 { Ok(next_round(m)) }
+            else if m.phase == "play" and b >= 48 and b <= 56 { Ok(act(m, b.to_u64() - 48)) }
+            else { Err(Bad) }
         Err(e) => Err(e)
     }
 })
@@ -650,16 +716,6 @@ set_str = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -671,9 +727,6 @@ run = |seed, digits| match replay(seed, digits) {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Runs by the reference bot: three wins and a loss.
 bot_runs : List({ seed : U64, actions : Str, phase : Str, score : U64, hp : U64 })
@@ -752,6 +805,11 @@ expect {
     bad = Str.join_with(Str.split_on(good, "\"actions\":\""), "\"actions\":\"9")
     restore(good) == m and restore(forged) == init(0) and restore(bad) == init(0)
 }
+## A browser seeds the game with the clock, so a save must take any seed.
+expect {
+    m = run(1766560007919, "455")
+    m.tick == 3 and restore(snapshot(m)) == m
+}
 
 ## Words, host ticks and clicks are actions; nothing else is.
 expect {
@@ -763,7 +821,7 @@ expect {
     arrows.log == [2, 0, 4, 3, 1] and arrows.player.h == 24 and List.len(arrows.shells) == 1
 }
 expect {
-    m = play(init(0), [click("primary", 3, 2), click("primary", 30, 9), click("primary", 20, 2), click("primary", 20, 9), click("primary", 20, 6), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 41, 2), click("middle", 20, 6)])
+    m = play(init(0), [Pointer.click("primary", 3, 2), Pointer.click("primary", 30, 9), Pointer.click("primary", 20, 2), Pointer.click("primary", 20, 9), Pointer.click("primary", 20, 6), Pointer.click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", Pointer.click("primary", 41, 2), Pointer.click("middle", 20, 6)])
     m.log == [2, 3, 0, 1, 4, 4, 5]
 }
 expect {
@@ -771,3 +829,22 @@ expect {
     over.phase == "lost" and update(over, 0, "x") == over and Str.contains(wants(over), "[]") and Str.contains(wants(init(0)), "time.tick")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(run(5, "00"), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000", "restart"]) == init(0)
+
+## Snap turns swing 45 degrees in one tick; continue deals a harder
+## round and the snapshot log replays through the win into round 2.
+expect {
+    snapped = update(init(0), 0, "q")
+    snapped.player.h == 20 and update(init(0), 0, "e").player.h == 28
+    and update(snapped, 0, "e").player.h == 24
+}
+expect {
+    bot = List.get(bot_runs, 0) ?? { seed: 0, actions: "", phase: "", score: 0, hp: 0 }
+    won = match replay(bot.seed, bot.actions) { Ok(m) => m, Err(_) => init(0) }
+    cont = update(won, 0, "c")
+    won.phase == "won"
+    and cont.phase == "play" and cont.round == 2 and List.len(cont.enemies) == 3
+    and List.all(cont.enemies, |e| e.hp == 2)
+    and cont.player.hp == won.player.hp + 1 and cont.score == won.score
+    and restore(snapshot(cont)) == cont
+    and Str.contains(view(won), "c continue")
+}

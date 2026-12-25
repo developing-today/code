@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -30,6 +31,7 @@ Model : {
     selected : U64,
     history : List(Str),
     won : Bool,
+    hints : U64,
 }
 
 Game := {}.{
@@ -141,6 +143,7 @@ deal = |seed, n| {
         selected: n * n,
         history: [],
         won: Bool.False,
+        hints: 0,
     }
 }
 
@@ -208,6 +211,14 @@ update = |model, _player, raw| {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "")
+    } else if command == "undo" or command == "u" {
+        undo(model)
+    } else if command == "hint" {
+        hint(model)
+    } else if command == "next" {
+        if model.won and model.size < 8 { deal(model.seed + 1, model.size + 1) } else { deal(model.seed + 1, model.size) }
+    } else if List.contains(["^", "v", "<", ">", "up", "down", "left", "right", "h", "j", "k", "l"], command) and List.len(args) == 1 {
+        navigate(model, command)
     } else if command == "" {
         model
     } else if Str.contains(raw, "{") {
@@ -242,11 +253,11 @@ shorthand = |model, word| {
         model
     } else {
         spot = "${(model.selected / n + 1).to_str()} ${(model.selected % n + 1).to_str()}"
-        if word == "s" or word == "#" {
+        if word == "s" or word == "#" or word == "shade" {
             apply_move(model, "shade ${spot}")
-        } else if word == "o" {
+        } else if word == "o" or word == "circle" {
             apply_move(model, "circle ${spot}")
-        } else if word == "." or word == "0" {
+        } else if word == "." or word == "0" or word == "clear" {
             apply_move(model, "clear ${spot}")
         } else {
             model
@@ -265,6 +276,57 @@ apply_move = |model, move| {
             Err(_) => model
         }
     }
+}
+
+## Undo replays history minus its last move (selection moves included).
+undo : Model -> Model
+undo = |model|
+    if List.is_empty(model.history) {
+        model
+    } else {
+        replayed = play({ ..deal(model.seed, model.size), hints: model.hints }, List.drop_last(model.history, 1))
+        { ..replayed, hints: model.hints }
+    }
+
+## Hint selects a repeat cell the deal shades (or a touching shade to
+## clear); it costs score and is recorded as a select move.
+hint : Model -> Model
+hint = |model| {
+    n = model.size
+    targets = List.keep_if(duplicates(model), |i| List.get(model.answer, i) == Ok(Bool.True) and List.get(model.marks, i) != Ok(shaded))
+    pool = if List.is_empty(targets) { touching(model) } else { targets }
+    fresh = List.keep_if(pool, |i| i != model.selected)
+    pick = List.first(if List.is_empty(fresh) { pool } else { fresh })
+    match pick {
+        Ok(i) => {
+            moved = apply_move(model, "select ${(i / n + 1).to_str()} ${(i % n + 1).to_str()}")
+            if moved == model { { ..model, hints: model.hints + 1, selected: i } } else { { ..moved, hints: model.hints + 1 } }
+        }
+        Err(_) => model
+    }
+}
+
+## Button/keyboard navigation moves the selection without counting a
+## move; snapshot carries the selection explicitly.
+navigate : Model, Str -> Model
+navigate = |model, command| {
+    n = model.size
+    start = if model.selected >= n * n { 0 } else { model.selected }
+    r = start / n
+    c = start % n
+    nr = if command == "^" or command == "up" or command == "k" { (r + n - 1) % n } else if command == "v" or command == "down" or command == "j" { (r + 1) % n } else { r }
+    nc = if command == "<" or command == "left" or command == "h" { (c + n - 1) % n } else if command == ">" or command == "right" or command == "l" { (c + 1) % n } else { c }
+    { ..model, selected: nr * n + nc }
+}
+
+## Live score: progress against repeats, penalties for touching
+## shades, moves and hints, solve bonus scaled by size.
+score : Model -> U64
+score = |model| {
+    base = model.size * model.size * 20
+    penalty = List.len(duplicates(model)) * 15 + List.len(touching(model)) * 40 + List.len(model.history) * 5 + model.hints * 30
+    bonus = if model.won { 500 } else { 0 }
+    if base + bonus > penalty { base + bonus - penalty } else { 0 }
 }
 
 next_state : Model, Str -> Try(Model, [Illegal])
@@ -311,10 +373,11 @@ coord = |n, text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         n = model.size
         if !valid or x >= n or y >= n {
             model
@@ -384,8 +447,8 @@ view = |model| {
             linked = if connected(n, dark_of(model)) { "connected" } else { "split" }
             "Repeats ${List.len(dups).to_str()} - touching ${List.len(near).to_str()} - white cells ${linked} - moves ${List.len(model.history).to_str()}"
         }
-    help = "shade|circle|clear|select <row> <col>, s o . on the selected cell, reset, new <seed> [5|6|7|8]"
-    Str.join_with(List.concat(List.concat(["HITORI ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}", header], lines), [status, help]), "\n")
+    help = "[^][<][v][>] select  [S shade] [O circle] [. clear] [Undo] [Hint] [Next] [Reset]  shade|circle|clear|select <row> <col>, new <seed> [5|6|7|8]"
+    Str.join_with(List.concat(List.concat(["HITORI ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} score=${score(model).to_str()}", header], lines), [status, help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -397,7 +460,7 @@ wants = |_model| "{}"
 ## The public projection: the digits, the player's marks and which cells
 ## break a rule. The generator's shading is never included.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("hitori") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -409,6 +472,8 @@ records = |model| encode(
         { key: "touching", value: json_numbers(touching(model)) },
         { key: "connected", value: RocJson.Bool(connected(model.size, dark_of(model))) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
             key: "app_result",
@@ -417,10 +482,12 @@ records = |model| encode(
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "score", value: RocJson.Number(score(model).to_str()) },
                 { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${List.len(model.history).to_str()} moves") },
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -428,7 +495,7 @@ records = |model| encode(
 ## Canonical complete state: seed and size fix the deal and the history
 ## replays the moves. Marks and won are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -436,7 +503,10 @@ snapshot = |model| encode(
         { key: "history", value: RocJson.from_strings(model.history) },
         { key: "marks", value: RocJson.from_strings(mark_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "selected", value: RocJson.Number(model.selected.to_str()) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or a check field that
@@ -444,18 +514,20 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        n = number_field(doc, "size")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and List.contains(sizes, n)
+        n = RocJson.get_number_u64_or(doc, "size", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and List.contains(sizes, n)
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), n)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), n)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
-            m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "marks") == mark_rows(m) and bool_field(doc, "won") == m.won
+            replayed_model = replayed.model
+            selected = RocJson.get_number_u64_or(doc, "selected", replayed_model.selected)
+            m = { ..replayed_model, hints: RocJson.get_number_u64_or(doc, "hints", 0), selected: if selected <= n * n { selected } else { replayed_model.selected } }
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "marks", []) == mark_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -471,18 +543,6 @@ set_bool = |list, i, v| match List.set(list, i, v) {
 }
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |v| RocJson.Number(v.to_str())))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -496,9 +556,6 @@ solving_moves = |model| {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Deals are deterministic and every size is reachable from the seed.
 expect deal(11, 6) == deal(11, 6)
@@ -520,7 +577,7 @@ expect List.all(RocList.range(0, 8), |s| !(List.is_empty(duplicates(init(s)))) a
 expect {
     g = deal(4, 5)
     List.all(
-        ["shade 0 1", "shade 6 1", "shade 1 x", "clear 1 1", "circle 1", "fill 1 1", "s", "o", "dance", "new x", "new 1 4", "reset", click("middle", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"],
+        ["shade 0 1", "shade 6 1", "shade 1 x", "clear 1 1", "circle 1", "fill 1 1", "s", "o", "dance", "new x", "new 1 4", "reset", Pointer.click("middle", 0, 0), Pointer.click("primary", 5, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
     )
 }
@@ -540,10 +597,10 @@ expect {
 }
 expect {
     g = deal(4, 5)
-    a = update(g, 0, click("primary", 2, 1))
-    b = update(a, 0, click("primary", 2, 1))
-    c = update(b, 0, click("secondary", 2, 1))
-    d = update(c, 0, click("secondary", 2, 1))
+    a = update(g, 0, Pointer.click("primary", 2, 1))
+    b = update(a, 0, Pointer.click("primary", 2, 1))
+    c = update(b, 0, Pointer.click("secondary", 2, 1))
+    d = update(c, 0, Pointer.click("secondary", 2, 1))
     (List.get(a.marks, 7) ?? 0) == shaded and (List.get(b.marks, 7) ?? 9) == plain and (List.get(c.marks, 7) ?? 0) == circled and (List.get(d.marks, 7) ?? 9) == plain
 }
 
@@ -599,3 +656,22 @@ expect {
 }
 expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
 expect Str.contains(view(deal(0, 5)), "HITORI 5x5 seed=0")
+expect {
+    g = deal(4, 5)
+    moved = play(g, ["shade 1 1", "circle 2 2"])
+    undone = update(moved, 0, "undo")
+    List.len(undone.history) == 1 and update(g, 0, "undo") == g
+    and restore(snapshot(undone)) == undone
+}
+expect {
+    g = deal(4, 5)
+    hinted = update(g, 0, "hint")
+    hinted.hints == 1 and hinted.selected < 25 and score(hinted) < score(g) + 100
+    and restore(snapshot(hinted)) == hinted and Str.contains(view(hinted), "[Hint]")
+}
+expect {
+    g = update(deal(4, 5), 0, ">")
+    g.selected == 1 and update(g, 0, "right").selected == 2 and update(g, 0, "^").selected == 21
+    and restore(snapshot(update(g, 0, "right"))) == update(g, 0, "right")
+    and update(play(deal(9, 5), solving_moves(deal(9, 5))), 0, "next").size == 6
+}

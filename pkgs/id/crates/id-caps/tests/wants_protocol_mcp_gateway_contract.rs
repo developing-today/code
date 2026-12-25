@@ -75,7 +75,10 @@ fn empty_gateway(admin_tools: bool) -> McpGateway {
 
 #[test]
 fn constants_and_protocol_versions_contract() {
-    assert_eq!(PROTOCOL_VERSIONS, &["2025-06-18", "2025-03-26", "2024-11-05"]);
+    assert_eq!(
+        PROTOCOL_VERSIONS,
+        &["2025-06-18", "2025-03-26", "2024-11-05"]
+    );
     assert_eq!(ATTACH_TOOL, "id_mcp_attach");
     assert_eq!(DETACH_TOOL, "id_mcp_detach");
     assert_eq!(STATUS_TOOL, "id_mcp_status");
@@ -139,7 +142,10 @@ fn handle_line_jsonrpc_errors_and_initialize_version_negotiation() {
     assert!(init_known.is_some());
     if let Some(resp) = init_known {
         assert_eq!(resp["result"]["protocolVersion"], json!("2024-11-05"));
-        assert_eq!(resp["result"]["capabilities"]["tools"]["listChanged"], json!(true));
+        assert_eq!(
+            resp["result"]["capabilities"]["tools"]["listChanged"],
+            json!(true)
+        );
     }
 
     let init_unknown = gw.handle_line(
@@ -147,7 +153,10 @@ fn handle_line_jsonrpc_errors_and_initialize_version_negotiation() {
     );
     assert!(init_unknown.is_some());
     if let Some(resp) = init_unknown {
-        assert_eq!(resp["result"]["protocolVersion"], json!(PROTOCOL_VERSIONS[0]));
+        assert_eq!(
+            resp["result"]["protocolVersion"],
+            json!(PROTOCOL_VERSIONS[0])
+        );
     }
 
     // Notification returns None.

@@ -626,9 +626,9 @@ impl Visitors {
     ///
     /// # Errors
     ///
-    /// The key is not a visitor, its role is gone, the act needs a scope
-    /// outside the ceiling, an agent holds the item, or the act is the
-    /// owner's.
+    /// The key is not a visitor, the key now holds an agent grant, its role is
+    /// gone, the act needs a scope outside the ceiling, an agent holds the
+    /// item, or the act is the owner's.
     pub fn act(
         &mut self,
         registry: &RoleRegistry,
@@ -655,6 +655,9 @@ impl Visitors {
         act: &VisitorAct,
     ) -> Result<(), VisitorError> {
         let grant = self.grants.get(key).ok_or(VisitorError::NotAVisitor)?;
+        if holds_agent_grant(registry, key) {
+            return Err(VisitorError::AgentAsHuman);
+        }
         let ceiling = registry
             .record(&grant.role)
             .ok_or(VisitorError::UnknownRole)?
@@ -1338,6 +1341,35 @@ mod tests {
             visitors.revoke(OWNER, &HUMAN, T0 + 3),
             Err(VisitorError::NotAVisitor)
         );
+    }
+
+    #[test]
+    fn visitor_act_refuses_key_promoted_to_agent_grant() {
+        let mut registry = registry();
+        let mut visitors = Visitors::new(WORLD, OWNER);
+        visitors
+            .grant(&registry, OWNER, HUMAN, VISITOR_ROLE, T0)
+            .unwrap();
+        assert_eq!(
+            visitors.act(&registry, &HUMAN, &VisitorAct::PostChat, T0),
+            Ok(())
+        );
+
+        // Later granting the same key an agent role must immediately block
+        // human visitor acts so the key cannot operate under a human identity.
+        assert!(
+            registry
+                .grant("participant", AgentId(HUMAN), OWNER, T0 + 1)
+                .decision
+                .is_ok()
+        );
+        assert_eq!(
+            visitors.act(&registry, &HUMAN, &VisitorAct::PostChat, T0 + 2),
+            Err(VisitorError::AgentAsHuman)
+        );
+        let last = visitors.events().last().unwrap();
+        assert_eq!(last.kind, EVENT_VISITOR_ACT);
+        assert_eq!(last.outcome, "refused:agent_as_human");
     }
 
     fn surfaces_with_agent_claim(registry: &RoleRegistry) -> WorkSurfaces {

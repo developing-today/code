@@ -160,6 +160,24 @@ impl CapClass {
     pub const fn disclosing(&self) -> bool {
         self.message.is_some()
     }
+
+    /// True when this class is the messageless [`CLASS_NONE`] slot.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        self.id == CLASS_NONE
+    }
+
+    /// True when this class is the fail-closed [`CLASS_UNKNOWN`] slot.
+    #[must_use]
+    pub fn is_unknown(&self) -> bool {
+        self.id == CLASS_UNKNOWN
+    }
+
+    /// True when this class is a reserved §2.3 slot.
+    #[must_use]
+    pub const fn is_reserved(&self) -> bool {
+        self.reserved
+    }
 }
 
 /// The `unknown` class, as a value: the resolution target for every
@@ -348,6 +366,12 @@ pub fn cap_class(id: &str) -> Option<&'static CapClass> {
 #[must_use]
 pub fn resolve_cap_class(id: &str) -> &'static CapClass {
     cap_class(id).unwrap_or(&UNKNOWN_CAP_CLASS)
+}
+
+/// True when `id` is registered in the shipped [`CAP_CLASSES`] table.
+#[must_use]
+pub fn is_known_cap_class(id: &str) -> bool {
+    cap_class(id).is_some()
 }
 
 impl ProviderManifest {
@@ -598,5 +622,27 @@ mod tests {
         for class in CAP_CLASSES {
             assert_eq!(class.disclosing(), class.id != CLASS_NONE, "{}", class.id);
         }
+    }
+
+    #[test]
+    fn cap_class_predicates_and_known_lookup() {
+        let none = resolve_cap_class(CLASS_NONE);
+        assert!(none.is_none());
+        assert!(!none.is_unknown());
+        assert!(!none.is_reserved());
+
+        let unknown = resolve_cap_class("future.unregistered.class");
+        assert!(unknown.is_unknown());
+        assert!(!unknown.is_none());
+        assert!(!unknown.is_reserved());
+
+        let net_out = resolve_cap_class(CLASS_NET_OUT);
+        assert!(net_out.is_reserved());
+        assert!(!net_out.is_unknown());
+        assert!(!net_out.is_none());
+
+        assert!(is_known_cap_class(CLASS_CHAT_READ));
+        assert!(is_known_cap_class(CLASS_UNKNOWN));
+        assert!(!is_known_cap_class("future.unregistered.class"));
     }
 }

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 
 # Boids Flock: an emergent flocking sandbox. Every boid steers by separation,
@@ -6,7 +7,9 @@ import rng.Rng
 # optional predator, swerves around obstacle circles and drifts to a goal
 # point. All motion is integer fixed point (256 sub-units per cell) on a
 # 48 by 24 torus, and boids update together from the previous tick, so the
-# seed and the command list fix every later state.
+# seed and the command list fix every later state. Challenge: gather the
+# flock to reach the score target (live cohesion plus 5 points per tick);
+# winning unlocks `next`, a fresh flock from seed+level at a higher target.
 
 Boid : { x : I64, y : I64, vx : I64, vy : I64 }
 
@@ -24,6 +27,8 @@ Command : [
     ClearObstacles,
     Goal(I64, I64),
     GoalOff,
+    Next,
+    PredatorToggle,
     Invalid,
 ]
 
@@ -42,6 +47,7 @@ Model : {
     gy : I64,
     running : Bool,
     tick : U64,
+    level : U64,
     history : List(Str),
 }
 
@@ -111,7 +117,7 @@ max_step : U64
 max_step = 10000
 
 help_line : Str
-help_line = "step [n], run, pause, sep|align|cohere 0-10, boids 2-40, predator on|off, obstacle X Y R, clear obstacles, goal X Y, goal off, reset"
+help_line = "step [n], run, pause, sep|align|cohere 0-10, boids 2-40, predator on|off, obstacle X Y R, clear obstacles, goal X Y, goal off, reset, next (after WIN)"
 
 init : U64 -> Model
 init = |seed| {
@@ -129,6 +135,7 @@ init = |seed| {
     gy: 0,
     running: Bool.False,
     tick: 0,
+    level: 0,
     history: [],
 }
 
@@ -162,7 +169,7 @@ update = |model, _player, raw| {
         Running(on) => { ..model, running: on }
         Weight(which, value) =>
             if which == 0 { { ..model, sep: value } } else if which == 1 { { ..model, ali: value } } else { { ..model, coh: value } }
-        Boids(n) => { ..model, boids: make_flock(model.seed, n) }
+        Boids(n) => { ..model, boids: make_flock(model.seed + model.level, n) }
         Predator(on) => { ..model, predator: on }
         AddObstacle(obstacle) =>
             if List.len(model.obstacles) >= max_obstacles or List.contains(model.obstacles, obstacle) {
@@ -173,6 +180,13 @@ update = |model, _player, raw| {
         ClearObstacles => { ..model, obstacles: [] }
         Goal(x, y) => { ..model, goal_on: Bool.True, gx: x, gy: y }
         GoalOff => { ..model, goal_on: Bool.False, gx: 0, gy: 0 }
+        Next =>
+            if won(model) {
+                { ..init(model.seed + model.level + 1), seed: model.seed, level: model.level + 1, history: List.append(model.history, "next") }
+            } else {
+                model
+            }
+        PredatorToggle => { ..model, predator: !model.predator }
         Invalid => model
     }
     if next == model {
@@ -180,8 +194,13 @@ update = |model, _player, raw| {
     } else {
         match command {
             Reset => next
+            Next => next
             Step(n) => { ..next, history: record_steps(model.history, n) }
             Tick => { ..next, history: record_steps(model.history, 1) }
+            PredatorToggle => {
+                word = if next.predator { "predator on" } else { "predator off" }
+                { ..next, history: List.append(model.history, word) }
+            }
             _ => { ..next, history: List.append(model.history, canonical(command)) }
         }
     }
@@ -212,6 +231,8 @@ canonical = |command| match command {
     ClearObstacles => "clear obstacles"
     Goal(x, y) => "goal ${x.to_str()} ${y.to_str()}"
     GoalOff => "goal off"
+    Next => "next"
+    PredatorToggle => "predator"
     Invalid => ""
 }
 
@@ -232,17 +253,21 @@ parse_command = |raw| {
         third = parse_u64(List.get(args, 3) ?? "")
         if Str.starts_with(text, "{") {
             event(raw)
-        } else if text == "reset" {
+        } else if text == "reset" or text == "[reset]" {
             Reset
-        } else if text == "step" {
+        } else if text == "next" or text == "[next]" {
+            Next
+        } else if text == "predator" or text == "[predator]" {
+            PredatorToggle
+        } else if text == "step" or text == "[step]" {
             Step(1)
         } else if head == "step" and count == 2 {
             if first >= 1 and first <= max_step { Step(first) } else { Invalid }
         } else if text == "tick" {
             Tick
-        } else if text == "run" {
+        } else if text == "run" or text == "[run]" or text == "play" {
             Running(Bool.True)
-        } else if text == "pause" {
+        } else if text == "pause" or text == "[pause]" or text == "stop" {
             Running(Bool.False)
         } else if count == 2 and (head == "sep" or head == "align" or head == "cohere") {
             which = if head == "sep" { 0 } else if head == "align" { 1 } else { 2 }
@@ -275,12 +300,13 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) =>
-        if string_field(doc, "cap") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             Tick
         } else {
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            press = Pointer.read(doc)
+            valid = press.release and press.button == "primary" and press.is_click
+            x = press.x
+            y = press.y
             if valid and x < 48 and y < 24 { Goal(x.to_i64_wrap(), y.to_i64_wrap()) } else { Invalid }
         }
     Err(_) => Invalid
@@ -430,6 +456,28 @@ cohesion_score = |model| {
     if n == 0 { 0 } else { (neighbour_total(model) * 100) / n }
 }
 
+## Challenge score: live cohesion (mean neighbours in sight, in hundredths)
+## plus 5 points per tick flown, so gathering the flock wins faster while
+## any flock that keeps flying eventually reaches the target. Derived from
+## existing fields only, so the snapshot format is unchanged.
+score : Model -> I64
+score = |model| cohesion_score(model) + model.tick.to_i64_wrap() * 5
+
+## The target rises by 250 each level; `next` after a win starts level + 1.
+score_target : Model -> I64
+score_target = |model| 1000 + model.level.to_i64_wrap() * 250
+
+won : Model -> Bool
+won = |model| score(model) >= score_target(model)
+
+## The predator is within 4 cells of some boid (boids flee it within 8).
+predator_close : Model -> Bool
+predator_close = |model| model.predator and List.any(model.boids, |boid| {
+    dx = delta(boid.x - model.px, world_w)
+    dy = delta(boid.y - model.py, world_h)
+    dx * dx + dy * dy < 1048576
+})
+
 mean_speed : Model -> I64
 mean_speed = |model| {
     n = List.len(model.boids).to_i64_wrap()
@@ -457,9 +505,19 @@ view = |model| {
     header = "BOIDS FLOCK  seed=${model.seed.to_str()}  tick ${model.tick.to_str()}  ${state}"
     weights = "Boids ${List.len(model.boids).to_str()} · sep ${model.sep.to_str()} · align ${model.ali.to_str()} · cohere ${model.coh.to_str()}"
     extras = "Predator ${on_off(model.predator)} · Goal ${goal_text(model)} · Obstacles ${List.len(model.obstacles).to_str()}"
-    score = cohesion_score(model)
-    metrics = "Neighbours ${(score / 100).to_str()}.${pad2(score % 100)} · Speed ${mean_speed(model).to_str()}"
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${weights}\n${extras}\n${metrics}\n${help_line}"
+    neighbours = cohesion_score(model)
+    metrics = "Neighbours ${(neighbours / 100).to_str()}.${pad2(neighbours % 100)} · Speed ${mean_speed(model).to_str()}"
+    challenge = "Level ${(model.level + 1).to_str()} · Score ${score(model).to_str()} / ${score_target(model).to_str()} - gather the flock (cohesion + 5/tick) to WIN, then next"
+    banner = if won(model) { "\nWIN! Target reached - [Next] for a fresh flock at a higher target" } else { "" }
+    warning = if !won(model) and predator_close(model) {
+        "\nWarning: predator close to the flock!"
+    } else if !won(model) and neighbours < 150 {
+        "\nWarning: cohesion low - the flock is scattered"
+    } else {
+        ""
+    }
+    buttons = "[Run] [Pause] [Step] [Predator] [Reset] [Next]"
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${weights}\n${extras}\n${metrics}\n${challenge}${banner}${warning}\n${buttons}\n${help_line}"
 }
 
 pad2 : I64 -> Str
@@ -487,7 +545,7 @@ records = |model| {
     } else {
         RocJson.Null
     }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("boids-flock") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
@@ -502,6 +560,10 @@ records = |model| {
         { key: "obstacles", value: RocJson.Array(List.map(model.obstacles, |o| RocJson.String("${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}"))) },
         { key: "goal", value: goal },
         { key: "neighbours_x100", value: RocJson.Number(cohesion_score(model).to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "score_target", value: RocJson.Number(score_target(model).to_str()) },
+        { key: "won", value: RocJson.Bool(won(model)) },
         { key: "mean_speed", value: RocJson.Number(mean_speed(model).to_str()) },
         { key: "flock", value: RocJson.Array(List.map(model.boids, |b| RocJson.String("${b.x.to_str()} ${b.y.to_str()} ${b.vx.to_str()} ${b.vy.to_str()}"))) },
         { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
@@ -511,35 +573,35 @@ records = |model| {
             { key: "app_id", value: RocJson.String("boids-flock") },
             { key: "result_kind", value: RocJson.String("sandbox") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String("in_progress") },
+            { key: "outcome", value: RocJson.String(if won(model) { "won" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${List.len(model.boids).to_str()} boids") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command. The tick and
 ## hash are stored too and must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "tick", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "tick")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick")
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == number_field(doc, "tick") and hash(rebuilt).to_str() == string_field(doc, "hash")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -576,20 +638,8 @@ parse_u64 = |text| match U64.from_str(text) { Ok(n) => n Err(_) => 100000 }
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- deterministic test oracle ---------------------------------------------------
 
@@ -677,3 +727,57 @@ expect update(play(3, script), 0, "reset") == init(3)
 expect restore("not json") == init(0)
 expect restore("{\"version\":1,\"seed\":2,\"history\":[\"step 3\"],\"tick\":3,\"hash\":\"0\"}") == init(0)
 expect restore(snapshot(init(2))) == init(2) and init(2) != init(0)
+
+# Challenge, buttons and warnings: button words parse to the same commands,
+# the score target is reachable by a scripted route, and `next` after a win
+# starts the next level (seed + 1 flock, higher target) with replay intact.
+expect {
+    base = init(0)
+    running = update(base, 0, "run")
+    stepped = update(base, 0, "step 3")
+    List.all([
+        update(base, 0, "[Run]") == running,
+        update(base, 0, "play") == running,
+        update(running, 0, "[Pause]") == update(running, 0, "pause"),
+        update(running, 0, "stop") == update(running, 0, "pause"),
+        update(base, 0, "[Step]") == update(base, 0, "step"),
+        update(base, 0, "[Predator]") == update(base, 0, "predator on"),
+        update(base, 0, "predator") == update(base, 0, "predator on"),
+        update(update(base, 0, "predator"), 0, "[Predator]") == update(update(base, 0, "predator on"), 0, "predator off"),
+        update(stepped, 0, "[Reset]") == update(stepped, 0, "reset"),
+        Str.contains(view(base), "[Run] [Pause] [Step] [Predator] [Reset]"),
+    ], |ok| ok)
+}
+expect {
+    fresh = init(0)
+    done = play(0, ["step 200"])
+    List.all([
+        !won(fresh),
+        won(done),
+        score(done) >= score_target(done),
+        Str.contains(view(fresh), "Score "),
+        Str.contains(view(fresh), "/ 1000"),
+        Str.contains(view(done), "WIN!"),
+        update(fresh, 0, "next") == fresh,
+    ], |ok| ok)
+}
+expect {
+    done = play(0, ["step 200"])
+    fresh = update(done, 0, "next")
+    List.all([
+        fresh.level == 1,
+        fresh.seed == 0,
+        fresh.tick == 0,
+        score_target(fresh) == 1250,
+        fresh.history == ["step 200", "next"],
+        fresh.boids == init(1).boids,
+        update(done, 0, "[Next]") == fresh,
+        restore(snapshot(fresh)) == fresh,
+    ], |ok| ok)
+}
+expect {
+    first = List.first(init(0).boids) ?? { x: 0, y: 0, vx: 0, vy: 0 }
+    hunted = { ..init(0), predator: Bool.True, px: first.x, py: first.y }
+    scattered = { ..init(0), boids: [{ x: 0, y: 0, vx: 48, vy: 0 }, { x: 6144, y: 3072, vx: 48, vy: 0 }] }
+    Str.contains(view(hunted), "Warning: predator close") and Str.contains(view(scattered), "Warning: cohesion low")
+}

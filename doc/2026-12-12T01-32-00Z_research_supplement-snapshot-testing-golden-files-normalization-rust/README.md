@@ -79,3 +79,10 @@ To prevent blind snapshot acceptance during code review:
    and generated directory layouts with built-in `[..]` and `[ROOT]` elisions.
 4. Keep golden-file updates out of unrelated refactoring PRs and verify zero leftover
    `.snap.new` artifacts in CI.
+| Dimension | `insta` | `expect-test` | `snapbox` |
+| --- | --- | --- | --- |
+| Primary strength | Structured serialization (JSON, YAML, RON, Debug) + interactive review | Inline source-code snapshots (`expect![[...]]`) with `UPDATE_EXPECT=1` | CLI stdout/stderr, exit codes, and filesystem directory tree assertions |
+| Storage model | External `.snap` files or inline macros | Inline in `.rs` test source or external `expect_file!` | Inline string literals or `.stdout`/`.stderr`/directory fixtures |
+| Review workflow | `cargo insta review` interactive diff & accept/reject | `git diff` after `UPDATE_EXPECT=1 cargo test` | `SNAPSHOTS=overwrite cargo test` + `git diff` |
+| Built-in redaction | Path-based JSON/YAML selectors + regex/closure redactors | Manual normalization helpers before `.assert_eq()` | Wildcard/elision patterns (`[..]`, `[EXE]`, `[ROOT]`) |
+| Best fit in ID | API payloads, rendered AST/IR dumps, structured diagnostics | Parser/compiler/CRDT unit tests where locality aids review | End-to-end `id` CLI integration tests and workspace fixtures |

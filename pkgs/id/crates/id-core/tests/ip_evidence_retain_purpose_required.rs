@@ -7,7 +7,7 @@ use id_core::ip_evidence::{
 };
 use id_core::residency::PrivacyClass;
 
-fn obs() -> IpObservation {
+const fn obs() -> IpObservation {
     IpObservation {
         socket_ip: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 2)),
         forwarded_for: None,
@@ -28,7 +28,7 @@ fn blank_purpose_rejected_for_raw_or_derived_geography() {
         inside_boundary: Some(true),
     });
     assert_eq!(
-        retain(derived.clone(), Some(&obs()), false, Some(blank.clone())),
+        retain(derived, Some(&obs()), false, Some(blank.clone())),
         Err(RetentionError::PurposeMissing)
     );
 

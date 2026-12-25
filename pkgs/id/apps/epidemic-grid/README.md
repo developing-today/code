@@ -21,6 +21,8 @@ The knobs and patient zero are fixed once the first tick runs. When the outbreak
 
 ## Test
 
+`game/Game.roc` contains 18 inline `expect` checks:
+
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/epidemic-grid/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/program/build.sh
@@ -30,4 +32,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/epidemic-grid` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/epidemic-grid-web.wasm"`.
+`app.toml` registers `id = "epidemic-grid"` (`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`) and declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/epidemic-grid` (`mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`), and `wasm_bundle = "web/epidemic-grid-web.wasm"`.
+
+Lane SF: goal (keep 3/4 of the town untouched) with S/A/B/C grade, DANGER warning when over a quarter are sick, setup `undo`, `next` after the outbreak deals seed+1 at the same size, arrow/place/step/run word aliases, `[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Undo] [Next] [Reset]` button row.

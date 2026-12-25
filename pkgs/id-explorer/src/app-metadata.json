@@ -27,7 +27,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/abyss-ledger.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -66,7 +65,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/akari-lightup.png",
     "tags": [
       "cli",
       "game",
@@ -100,7 +98,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/anagram-arena.png",
     "tags": [
       "cli",
       "game",
@@ -134,7 +131,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ant-colony-sim.png",
     "tags": [
       "cli",
       "real-time",
@@ -169,7 +165,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/aquarium-stocking.png",
     "tags": [
       "calculator",
       "cli",
@@ -207,7 +202,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/arc-sling.png",
     "tags": [
       "arcade",
       "cli",
@@ -248,7 +242,6 @@
     "primaryGenre": "deduction",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/archivists-conspiracy.png",
     "tags": [
       "cli",
       "deduction",
@@ -285,7 +278,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/artillery-wind.png",
     "tags": [
       "cli",
       "game",
@@ -321,7 +313,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/asteroids.png",
     "tags": [
       "action",
       "arcade",
@@ -357,7 +348,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/atc-sequencing.png",
     "tags": [
       "cli",
       "real-time",
@@ -391,7 +381,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 20,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/atlas-notes.png",
     "tags": [
       "dev-tool",
       "productivity",
@@ -422,7 +411,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/aurora-reach.png",
     "tags": [
       "adventure",
       "arcade",
@@ -458,7 +446,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/awg-wire-drop.png",
     "tags": [
       "calculator",
       "cli",
@@ -496,7 +483,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/axiom-blocks.png",
     "tags": [
       "cli",
       "game",
@@ -534,7 +520,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/backgammon.png",
     "tags": [
       "board",
       "cli",
@@ -570,7 +555,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/basalt-borough.png",
     "tags": [
       "adventure",
       "cli",
@@ -606,7 +590,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/base-encoding-inspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -643,7 +626,6 @@
     "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bastion-turn.png",
     "tags": [
       "cli",
       "game",
@@ -681,7 +663,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/battery-pack-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -716,7 +697,6 @@
     "primaryGenre": "board",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/battleship.png",
     "tags": [
       "board",
       "cli",
@@ -752,7 +732,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bellhop-peak.png",
     "tags": [
       "adventure",
       "cli",
@@ -788,7 +767,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/berzerk-rooms.png",
     "tags": [
       "cli",
       "game",
@@ -827,7 +805,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/bill-split.png",
     "tags": [
       "calculator",
       "cli",
@@ -865,7 +842,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/binairo.png",
     "tags": [
       "cli",
       "game",
@@ -903,7 +879,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bloodline-ascent.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -942,7 +917,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/body-metrics-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -976,7 +950,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/boids-flock.png",
     "tags": [
       "cli",
       "game",
@@ -1011,7 +984,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bomber-arena.png",
     "tags": [
       "cli",
       "game",
@@ -1046,7 +1018,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/bookmarks.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1081,7 +1052,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/brass-darts.png",
     "tags": [
       "cli",
       "dice",
@@ -1120,7 +1090,6 @@
     "primaryGenre": "interactive-fiction",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/brass-lantern-if.png",
     "tags": [
       "adventure",
       "bbs-door",
@@ -1157,7 +1126,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bricks.png",
     "tags": [
       "action",
       "arcade",
@@ -1193,7 +1161,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/bridge.png",
     "tags": [
       "card",
       "cli",
@@ -1228,7 +1195,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/bridge-builder.png",
     "tags": [
       "cli",
       "real-time",
@@ -1263,7 +1229,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/btu-sizing.png",
     "tags": [
       "calculator",
       "cli",
@@ -1298,7 +1263,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/bulls-and-cows.png",
     "tags": [
       "cli",
       "game",
@@ -1335,7 +1299,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 79,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/burrow.png",
     "tags": [
       "adventure",
       "canvas-screen",
@@ -1371,7 +1334,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/burrow-bell.png",
     "tags": [
       "adventure",
       "cli",
@@ -1410,7 +1372,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/cage-sudoku.png",
     "tags": [
       "cli",
       "game",
@@ -1446,7 +1407,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cairn.png",
     "tags": [
       "board",
       "cli",
@@ -1481,7 +1441,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cal-personal.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1514,7 +1473,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cal-shared.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -1548,7 +1506,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-basic.png",
     "tags": [
       "calculator",
       "cli",
@@ -1583,7 +1540,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-graph.png",
     "tags": [
       "calculator",
       "cli",
@@ -1618,7 +1574,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-prog.png",
     "tags": [
       "calculator",
       "cli",
@@ -1653,7 +1608,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-sci-rpn.png",
     "tags": [
       "calculator",
       "cli",
@@ -1688,7 +1642,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/calc-units-fx.png",
     "tags": [
       "calculator",
       "cli",
@@ -1722,7 +1675,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/canasta.png",
     "tags": [
       "cli",
       "game",
@@ -1757,7 +1709,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/capacitor-code.png",
     "tags": [
       "calculator",
       "cli",
@@ -1792,7 +1743,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cart-runner.png",
     "tags": [
       "arcade",
       "cli",
@@ -1827,7 +1777,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/case-slug-convert.png",
     "tags": [
       "calculator",
       "cli",
@@ -1862,7 +1811,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cave-copter.png",
     "tags": [
       "action",
       "arcade",
@@ -1900,7 +1848,6 @@
     "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cells.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -1935,7 +1882,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/centipede-trail.png",
     "tags": [
       "cli",
       "game",
@@ -1973,7 +1919,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chain-blobs.png",
     "tags": [
       "arcade",
       "cli",
@@ -2010,7 +1955,6 @@
     "primaryGenre": "board",
     "qualityScore": 95,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/checkers.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -2046,7 +1990,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/checklist.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2081,7 +2024,6 @@
     "primaryGenre": "board",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chess.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -2117,7 +2059,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/chip8.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2150,7 +2091,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/chmod-bitmask.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2187,7 +2127,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/chomper-maze.png",
     "tags": [
       "arcade",
       "cli",
@@ -2224,7 +2163,6 @@
     "primaryGenre": "music",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/chord-scale-finder.png",
     "tags": [
       "cli",
       "music",
@@ -2257,7 +2195,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cistern-keep.png",
     "tags": [
       "cli",
       "game",
@@ -2294,7 +2231,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/citadel-race.png",
     "tags": [
       "board",
       "cli",
@@ -2329,7 +2265,6 @@
     "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cloud-cobbler.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2365,7 +2300,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/codenames.png",
     "tags": [
       "calculator",
       "cli",
@@ -2404,7 +2338,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/coffee-brew-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -2441,7 +2374,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/colony.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2474,7 +2406,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/color-contrast-palette.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2508,7 +2439,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/comet-rally.png",
     "tags": [
       "action",
       "arcade",
@@ -2547,7 +2477,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/compass-flip.png",
     "tags": [
       "cli",
       "game",
@@ -2583,7 +2512,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/compost-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -2618,7 +2546,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/compound-growth.png",
     "tags": [
       "calculator",
       "cli",
@@ -2653,7 +2580,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/concrete-gravel-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -2688,7 +2614,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/connect-four.png",
     "tags": [
       "board",
       "cli",
@@ -2724,7 +2649,6 @@
     "primaryGenre": "social",
     "qualityScore": 77,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/contacts.png",
     "tags": [
       "cli",
       "collaboration",
@@ -2757,7 +2681,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/copper-current.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -2792,7 +2715,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/coral-casino.png",
     "tags": [
       "cli",
       "dice",
@@ -2831,7 +2753,6 @@
     "primaryGenre": "programming",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/core-arena.png",
     "tags": [
       "async-multiplayer",
       "bot-wars",
@@ -2870,7 +2791,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 87,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/core-graph.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -2905,7 +2825,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/crank-castle.png",
     "tags": [
       "cli",
       "game",
@@ -2943,7 +2862,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/craps.png",
     "tags": [
       "cli",
       "dice",
@@ -2978,7 +2896,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/crest-tricks.png",
     "tags": [
       "card",
       "cli",
@@ -3013,7 +2930,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/cribbage.png",
     "tags": [
       "card",
       "cli",
@@ -3048,7 +2964,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/cron-explain.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3082,7 +2997,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/crown-crossing.png",
     "tags": [
       "board",
       "cli",
@@ -3117,7 +3031,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cryptogram.png",
     "tags": [
       "cli",
       "game",
@@ -3152,7 +3065,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/cube-drills.png",
     "tags": [
       "cli",
       "game",
@@ -3191,7 +3103,6 @@
     "primaryGenre": "word",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/daily-lexicon.png",
     "tags": [
       "cli",
       "daily",
@@ -3227,7 +3138,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/data-schema-format.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3261,7 +3171,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/date-business-days.png",
     "tags": [
       "calculator",
       "cli",
@@ -3299,7 +3208,6 @@
     "primaryGenre": "deckbuilder",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/deck-delver.png",
     "tags": [
       "cli",
       "deckbuilder",
@@ -3337,7 +3245,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/decks.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3370,7 +3277,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/default-view.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3404,7 +3310,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/defender-scroll.png",
     "tags": [
       "cli",
       "game",
@@ -3439,7 +3344,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/delta-works.png",
     "tags": [
       "cli",
       "game",
@@ -3476,7 +3380,6 @@
     "primaryGenre": "dice",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/dice-notation-lab.png",
     "tags": [
       "calculator",
       "cli",
@@ -3510,7 +3413,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/diff-patch-view.png",
     "tags": [
       "cli",
       "sandbox",
@@ -3545,7 +3447,6 @@
     "primaryGenre": "strategy",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -3583,7 +3484,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/dipole-antenna.png",
     "tags": [
       "calculator",
       "cli",
@@ -3618,7 +3518,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/dockyard-dash.png",
     "tags": [
       "action",
       "arcade",
@@ -3654,7 +3553,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/docs-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -3688,7 +3586,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/domino-docks.png",
     "tags": [
       "board",
       "cli",
@@ -3724,7 +3621,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/domino-topple.png",
     "tags": [
       "board",
       "cli",
@@ -3765,7 +3661,6 @@
     "primaryGenre": "bbs-door",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/dragon-inn-door.png",
     "tags": [
       "adventure",
       "async-multiplayer",
@@ -3803,7 +3698,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/drift-salvage.png",
     "tags": [
       "adventure",
       "cli",
@@ -3843,7 +3737,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/drive-time.png",
     "tags": [
       "calculator",
       "cli",
@@ -3884,7 +3777,6 @@
     "primaryGenre": "precision-platformer",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/echo-spire.png",
     "tags": [
       "arcade",
       "async-multiplayer",
@@ -3923,7 +3815,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/eight-queens.png",
     "tags": [
       "cli",
       "game",
@@ -3958,7 +3849,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/eights.png",
     "tags": [
       "card",
       "cli",
@@ -3993,7 +3883,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/elevator-dispatch.png",
     "tags": [
       "cli",
       "sandbox",
@@ -4030,7 +3919,6 @@
     "primaryGenre": "incremental",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/ember-engine-idle.png",
     "tags": [
       "bbs-door",
       "cli",
@@ -4068,7 +3956,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 74,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/emberhold.png",
     "tags": [
       "adventure",
       "cli",
@@ -4104,7 +3991,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/env-config-audit.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4137,7 +4023,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/epidemic-grid.png",
     "tags": [
       "cli",
       "sandbox",
@@ -4171,7 +4056,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/epoch-time-convert.png",
     "tags": [
       "calculator",
       "cli",
@@ -4205,7 +4089,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/euchre-table.png",
     "tags": [
       "card",
       "cli",
@@ -4241,7 +4124,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ev-charging-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -4275,7 +4157,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/falling-sand-lab.png",
     "tags": [
       "cli",
       "id-graph",
@@ -4311,7 +4192,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/farkle.png",
     "tags": [
       "cli",
       "dice",
@@ -4347,7 +4227,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/faultline.png",
     "tags": [
       "cli",
       "game",
@@ -4384,7 +4263,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/fence-post-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -4419,7 +4297,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fifteen-puzzle.png",
     "tags": [
       "cli",
       "game",
@@ -4455,7 +4332,6 @@
     "primaryGenre": "social",
     "qualityScore": 85,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/file-drop-share.png",
     "tags": [
       "cli",
       "collaboration",
@@ -4488,7 +4364,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/file-explorer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4522,7 +4397,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fillomino.png",
     "tags": [
       "cli",
       "game",
@@ -4557,7 +4431,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fish-tank-sim.png",
     "tags": [
       "cli",
       "real-time",
@@ -4591,7 +4464,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/fleet-five.png",
     "tags": [
       "cli",
       "game",
@@ -4630,7 +4502,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/floor-pack.png",
     "tags": [
       "calculator",
       "cli",
@@ -4671,7 +4542,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/focus-blocks.png",
     "tags": [
       "calculator",
       "cli",
@@ -4709,7 +4579,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/frame-mitre-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -4743,7 +4612,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/freecell.png",
     "tags": [
       "card",
       "cli",
@@ -4779,7 +4647,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/futoshiki.png",
     "tags": [
       "cli",
       "game",
@@ -4815,7 +4682,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/galley-rush.png",
     "tags": [
       "action",
       "arcade",
@@ -4851,7 +4717,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gauntlet-crawl.png",
     "tags": [
       "adventure",
       "cli",
@@ -4887,7 +4752,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gear-pulley-ratio.png",
     "tags": [
       "calculator",
       "cli",
@@ -4921,7 +4785,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gemini-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -4958,7 +4821,6 @@
     "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/ghost-armada.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -4995,7 +4857,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gilded-draw.png",
     "tags": [
       "card",
       "cli",
@@ -5030,7 +4891,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/gin-rummy.png",
     "tags": [
       "card",
       "cli",
@@ -5065,7 +4925,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/glass-orchard.png",
     "tags": [
       "cli",
       "game",
@@ -5101,7 +4960,6 @@
     "primaryGenre": "indie",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/glimmer-otter.png",
     "tags": [
       "cli",
       "game",
@@ -5138,7 +4996,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/go.png",
     "tags": [
       "board",
       "cli",
@@ -5173,7 +5030,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/gopher-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5207,7 +5063,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/grade-gpa-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -5241,7 +5096,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/graph-explorer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5275,7 +5129,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/gravity-slalom.png",
     "tags": [
       "action",
       "arcade",
@@ -5322,7 +5175,6 @@
     "primaryGenre": "mmorpg",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/guildhall-frontier.png",
     "tags": [
       "cli",
       "economy",
@@ -5361,7 +5213,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hanabi.png",
     "tags": [
       "card",
       "cli",
@@ -5396,7 +5247,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/harbor-auction.png",
     "tags": [
       "cli",
       "game",
@@ -5432,7 +5282,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/harbor-hex.png",
     "tags": [
       "board",
       "cli",
@@ -5467,7 +5316,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/hash-checksum.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5500,7 +5348,6 @@
     "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hashi-bridges.png",
     "tags": [
       "card",
       "cli",
@@ -5534,7 +5381,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/hearts.png",
     "tags": [
       "card",
       "cli",
@@ -5573,7 +5419,6 @@
     "primaryGenre": "economy",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/heirloom-bazaar.png",
     "tags": [
       "async-multiplayer",
       "auction",
@@ -5612,7 +5457,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hex-minesweeper.png",
     "tags": [
       "cli",
       "game",
@@ -5646,7 +5490,6 @@
     "primaryGenre": "tactics",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hex-tactics.png",
     "tags": [
       "cli",
       "game",
@@ -5680,7 +5523,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/hitori.png",
     "tags": [
       "cli",
       "game",
@@ -5714,7 +5556,6 @@
     "primaryGenre": "board",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/hnefatafl.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -5748,7 +5589,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/holdem.png",
     "tags": [
       "card",
       "cli",
@@ -5784,7 +5624,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/honey-run.png",
     "tags": [
       "action",
       "arcade",
@@ -5821,7 +5660,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/horde-survival.png",
     "tags": [
       "action",
       "arcade",
@@ -5860,7 +5698,6 @@
     "primaryGenre": "bullet-heaven",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/horde-vanguard.png",
     "tags": [
       "action-roguelike",
       "bullet-heaven",
@@ -5898,7 +5735,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/html-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5931,7 +5767,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/http-request-craft.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5964,7 +5799,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/http-status-ref.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -5998,7 +5832,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ice-crown.png",
     "tags": [
       "board",
       "cli",
@@ -6033,7 +5866,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/image-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -6067,7 +5899,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/instagram.png",
     "tags": [
       "cli",
       "collaboration",
@@ -6102,7 +5933,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/irc.png",
     "tags": [
       "cli",
       "collaboration",
@@ -6138,7 +5968,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/jira.png",
     "tags": [
       "cli",
       "collaboration",
@@ -6172,7 +6001,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/joust-flap.png",
     "tags": [
       "cli",
       "game",
@@ -6207,7 +6035,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/jwt-inspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -6241,7 +6068,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kakuro.png",
     "tags": [
       "cli",
       "game",
@@ -6276,7 +6102,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kenken.png",
     "tags": [
       "cli",
       "game",
@@ -6311,7 +6136,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/killer-sudoku.png",
     "tags": [
       "cli",
       "game",
@@ -6346,7 +6170,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/knight-tour.png",
     "tags": [
       "cli",
       "game",
@@ -6382,7 +6205,6 @@
     "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/koi-koi.png",
     "tags": [
       "card",
       "cli",
@@ -6416,7 +6238,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/kuromasu.png",
     "tags": [
       "cli",
       "game",
@@ -6451,7 +6272,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-boxes.png",
     "tags": [
       "board",
       "cli",
@@ -6487,7 +6307,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-karts.png",
     "tags": [
       "action",
       "arcade",
@@ -6523,7 +6342,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-lanes.png",
     "tags": [
       "cli",
       "game",
@@ -6559,7 +6377,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lantern-logic.png",
     "tags": [
       "cli",
       "game",
@@ -6594,7 +6411,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/launchpad.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -6631,7 +6447,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/laundry-symbols.png",
     "tags": [
       "calculator",
       "cli",
@@ -6668,7 +6483,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/layout.png",
     "tags": [
       "cli",
       "productivity",
@@ -6701,7 +6515,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lemming-rescue.png",
     "tags": [
       "cli",
       "game",
@@ -6736,7 +6549,6 @@
     "primaryGenre": "utility",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lending.png",
     "tags": [
       "cli",
       "everyday-tool",
@@ -6769,7 +6581,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/letter-lattice.png",
     "tags": [
       "cli",
       "game",
@@ -6807,7 +6618,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/lexicon-ledger.png",
     "tags": [
       "adventure",
       "cli",
@@ -6845,7 +6655,6 @@
     "primaryGenre": "dice",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/liars-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -6880,7 +6689,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/light-trails.png",
     "tags": [
       "cli",
       "game",
@@ -6916,7 +6724,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lights-out.png",
     "tags": [
       "cli",
       "game",
@@ -6951,7 +6758,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/loan-debt-amortizer.png",
     "tags": [
       "calculator",
       "cli",
@@ -6985,7 +6791,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/log-trace-slicer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7018,7 +6823,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/loom-loop.png",
     "tags": [
       "cli",
       "game",
@@ -7053,7 +6857,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/loomdeep.png",
     "tags": [
       "adventure",
       "cli",
@@ -7092,7 +6895,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lora-link-budget.png",
     "tags": [
       "calculator",
       "cli",
@@ -7127,7 +6929,6 @@
     "primaryGenre": "social",
     "qualityScore": 60,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lounge.png",
     "tags": [
       "cli",
       "collaboration",
@@ -7163,7 +6964,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/lumber-boardfoot.png",
     "tags": [
       "calculator",
       "cli",
@@ -7197,7 +6997,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/lunar-lander.png",
     "tags": [
       "cli",
       "game",
@@ -7231,7 +7030,6 @@
     "primaryGenre": "card",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mahjong-solitaire.png",
     "tags": [
       "card",
       "cli",
@@ -7266,7 +7064,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mancala.png",
     "tags": [
       "board",
       "cli",
@@ -7301,7 +7098,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/marble-roll.png",
     "tags": [
       "cli",
       "game",
@@ -7337,7 +7133,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/markdown-table-pivot.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7371,7 +7166,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mastermind.png",
     "tags": [
       "cli",
       "game",
@@ -7407,7 +7201,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/masyu.png",
     "tags": [
       "cli",
       "game",
@@ -7443,7 +7236,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/maze-race.png",
     "tags": [
       "cli",
       "game",
@@ -7479,7 +7271,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/media-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7513,7 +7304,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 20,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/meeting-planner.png",
     "tags": [
       "calculator",
       "everyday-tool",
@@ -7545,7 +7335,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/metronome-tap-tempo.png",
     "tags": [
       "calculator",
       "cli",
@@ -7580,7 +7369,6 @@
     "primaryGenre": "board",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/mexican-train.png",
     "tags": [
       "board",
       "cli",
@@ -7615,7 +7403,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mind-map.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -7649,7 +7436,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/minesweeper.png",
     "tags": [
       "cli",
       "game",
@@ -7685,7 +7471,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mini-crossword.png",
     "tags": [
       "cli",
       "game",
@@ -7720,7 +7505,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mirror-lasers.png",
     "tags": [
       "cli",
       "game",
@@ -7754,7 +7538,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/mirror-market.png",
     "tags": [
       "cli",
       "game",
@@ -7788,7 +7571,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/missile-command.png",
     "tags": [
       "action",
       "arcade",
@@ -7824,7 +7606,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/moon-wheel.png",
     "tags": [
       "cli",
       "game",
@@ -7860,7 +7641,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/morris-mill.png",
     "tags": [
       "board",
       "cli",
@@ -7896,7 +7676,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/mortgage-refinance.png",
     "tags": [
       "calculator",
       "cli",
@@ -7931,7 +7710,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/moving-load-estimator.png",
     "tags": [
       "calculator",
       "cli",
@@ -7965,7 +7743,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/night-ferryman.png",
     "tags": [
       "cli",
       "game",
@@ -8002,7 +7779,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/nonogram-picross.png",
     "tags": [
       "cli",
       "game",
@@ -8037,7 +7813,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 90,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/notebook.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8071,7 +7846,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/notes-wall.png",
     "tags": [
       "cli",
       "collaboration",
@@ -8104,7 +7878,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/notion.png",
     "tags": [
       "cli",
       "collaboration",
@@ -8138,7 +7911,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/nurikabe.png",
     "tags": [
       "cli",
       "game",
@@ -8172,7 +7944,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/obsidian.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8207,7 +7978,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/oh-hell.png",
     "tags": [
       "card",
       "cli",
@@ -8243,7 +8013,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ohms-led-divider.png",
     "tags": [
       "calculator",
       "cli",
@@ -8282,7 +8051,6 @@
     "primaryGenre": "casual",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/orb-merge.png",
     "tags": [
       "casual",
       "cli",
@@ -8319,7 +8087,6 @@
     "primaryGenre": "indie",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/orbit.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -8354,7 +8121,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orbit-arcade.png",
     "tags": [
       "cli",
       "game",
@@ -8390,7 +8156,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orbit-sweep.png",
     "tags": [
       "cli",
       "game",
@@ -8426,7 +8191,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/orchard-eights.png",
     "tags": [
       "card",
       "cli",
@@ -8462,7 +8226,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/pacifism.png",
     "tags": [
       "action",
       "arcade",
@@ -8499,7 +8262,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/paddle-ball.png",
     "tags": [
       "action",
       "arcade",
@@ -8539,7 +8301,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paint-plan.png",
     "tags": [
       "calculator",
       "cli",
@@ -8577,7 +8338,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pair-paths.png",
     "tags": [
       "cli",
       "game",
@@ -8612,7 +8372,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pairs-parlor.png",
     "tags": [
       "card",
       "cli",
@@ -8648,7 +8407,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/paper-comet.png",
     "tags": [
       "action",
       "arcade",
@@ -8687,7 +8445,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paper-size-ref.png",
     "tags": [
       "calculator",
       "cli",
@@ -8721,7 +8478,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/particle-playground.png",
     "tags": [
       "cli",
       "real-time",
@@ -8755,7 +8511,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/password-entropy.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8788,7 +8543,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pastebin.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8821,7 +8575,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pastebin-snippet.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -8854,7 +8607,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/patience.png",
     "tags": [
       "card",
       "cli",
@@ -8890,7 +8642,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/paycheck-estimator.png",
     "tags": [
       "calculator",
       "cli",
@@ -8925,7 +8676,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pebble-sow.png",
     "tags": [
       "board",
       "cli",
@@ -8960,7 +8710,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/peg-solitaire.png",
     "tags": [
       "card",
       "cli",
@@ -8996,7 +8745,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pentomino-tiling.png",
     "tags": [
       "cli",
       "game",
@@ -9032,7 +8780,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pet-feeding-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -9067,7 +8814,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/phpbb.png",
     "tags": [
       "cli",
       "collaboration",
@@ -9102,7 +8848,6 @@
     "primaryGenre": "dice",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/pig-picnic.png",
     "tags": [
       "cli",
       "dice",
@@ -9139,7 +8884,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pinball-table.png",
     "tags": [
       "action",
       "arcade",
@@ -9175,7 +8919,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/pinochle.png",
     "tags": [
       "card",
       "cli",
@@ -9210,7 +8953,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pinwheel-pier.png",
     "tags": [
       "cli",
       "game",
@@ -9247,7 +8989,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pipe-puzzle.png",
     "tags": [
       "cli",
       "game",
@@ -9284,7 +9025,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/poker-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -9320,7 +9060,6 @@
     "primaryGenre": "social",
     "qualityScore": 77,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/poll.png",
     "tags": [
       "cli",
       "collaboration",
@@ -9354,7 +9093,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pool-chemistry.png",
     "tags": [
       "calculator",
       "cli",
@@ -9392,7 +9130,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/power-cost.png",
     "tags": [
       "calculator",
       "cli",
@@ -9433,7 +9170,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/print-fit.png",
     "tags": [
       "calculator",
       "cli",
@@ -9474,7 +9210,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/prism-match.png",
     "tags": [
       "casual",
       "cli",
@@ -9511,7 +9246,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/prism-quay.png",
     "tags": [
       "cli",
       "game",
@@ -9547,7 +9281,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/pwm-frequency.png",
     "tags": [
       "calculator",
       "cli",
@@ -9582,7 +9315,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/pyramid-sun.png",
     "tags": [
       "cli",
       "game",
@@ -9618,7 +9350,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/qotd.png",
     "tags": [
       "cli",
       "collaboration",
@@ -9652,7 +9383,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/qr.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -9686,7 +9416,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/quarry-four.png",
     "tags": [
       "board",
       "cli",
@@ -9721,7 +9450,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/quiet-march.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -9759,7 +9487,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/race-pace-splits.png",
     "tags": [
       "calculator",
       "cli",
@@ -9797,7 +9524,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rain-diver.png",
     "tags": [
       "action",
       "arcade",
@@ -9834,7 +9560,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/rain-harvest-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -9872,7 +9597,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/reading-pace.png",
     "tags": [
       "calculator",
       "cli",
@@ -9913,7 +9637,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/recipe-scaler.png",
     "tags": [
       "calculator",
       "cli",
@@ -9950,7 +9673,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/recommendations.png",
     "tags": [
       "cli",
       "collaboration",
@@ -9984,7 +9706,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/reef-rush.png",
     "tags": [
       "action",
       "arcade",
@@ -10019,7 +9740,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/regex-glob-test.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10056,7 +9776,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/rent-affordability.png",
     "tags": [
       "calculator",
       "cli",
@@ -10094,7 +9813,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/resistor-code.png",
     "tags": [
       "calculator",
       "cli",
@@ -10129,7 +9847,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/reversi.png",
     "tags": [
       "board",
       "cli",
@@ -10165,7 +9882,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rhythm-lanes.png",
     "tags": [
       "action",
       "arcade",
@@ -10202,7 +9918,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/ribbon-rush.png",
     "tags": [
       "action",
       "arcade",
@@ -10241,7 +9956,6 @@
     "primaryGenre": "board",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/riichi-mahjong.png",
     "tags": [
       "board",
       "cli",
@@ -10278,7 +9992,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/river-crossing.png",
     "tags": [
       "cli",
       "game",
@@ -10315,7 +10028,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/rogue-fov-dungeon.png",
     "tags": [
       "adventure",
       "cli",
@@ -10350,7 +10062,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/roof-pitch-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -10384,7 +10095,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/rummy-500.png",
     "tags": [
       "card",
       "cli",
@@ -10420,7 +10130,6 @@
     "primaryGenre": "roguelike",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/rune-caverns.png",
     "tags": [
       "adventure",
       "cli",
@@ -10461,7 +10170,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sale-price.png",
     "tags": [
       "calculator",
       "cli",
@@ -10502,7 +10210,6 @@
     "primaryGenre": "falling-sand",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/sand-factory.png",
     "tags": [
       "automation",
       "cli",
@@ -10543,7 +10250,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/savings-goal.png",
     "tags": [
       "calculator",
       "cli",
@@ -10580,7 +10286,6 @@
     "primaryGenre": "dev-tool",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/screen-dpi-aspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10614,7 +10319,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 74,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/seed-germination-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -10650,7 +10354,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/semver-range.png",
     "tags": [
       "calculator",
       "cli",
@@ -10684,7 +10387,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/serial-baud-timing.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10718,7 +10420,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/set-daily.png",
     "tags": [
       "cli",
       "game",
@@ -10753,7 +10454,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sheets.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -10790,7 +10490,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/shift-hours.png",
     "tags": [
       "calculator",
       "cli",
@@ -10828,7 +10527,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/shikaku.png",
     "tags": [
       "cli",
       "game",
@@ -10864,7 +10562,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/shoe-size-convert.png",
     "tags": [
       "calculator",
       "cli",
@@ -10899,7 +10596,6 @@
     "primaryGenre": "board",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/shogi.png",
     "tags": [
       "board",
       "cli",
@@ -10935,7 +10631,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/shutter-nine.png",
     "tags": [
       "cli",
       "game",
@@ -10970,7 +10665,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/skat.png",
     "tags": [
       "card",
       "cli",
@@ -11005,7 +10699,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sketch.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -11039,7 +10732,6 @@
     "primaryGenre": "indie",
     "qualityScore": 69,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sky-courier.png",
     "tags": [
       "cli",
       "game",
@@ -11074,7 +10766,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/skyscrapers-puzzle.png",
     "tags": [
       "cli",
       "game",
@@ -11109,7 +10800,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/slipstream-sleds.png",
     "tags": [
       "action",
       "arcade",
@@ -11145,7 +10835,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/slitherlink.png",
     "tags": [
       "cli",
       "game",
@@ -11180,7 +10869,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/snake-arena.png",
     "tags": [
       "cli",
       "game",
@@ -11215,7 +10903,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/sokoban.png",
     "tags": [
       "cli",
       "game",
@@ -11253,7 +10940,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/solar-tilt-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -11287,7 +10973,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sonar-hunt.png",
     "tags": [
       "cli",
       "game",
@@ -11326,7 +11011,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sourdough-hydration.png",
     "tags": [
       "calculator",
       "cli",
@@ -11364,7 +11048,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 87,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/space-invaders.png",
     "tags": [
       "action",
       "arcade",
@@ -11400,7 +11083,6 @@
     "primaryGenre": "card",
     "qualityScore": 90,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/spades.png",
     "tags": [
       "card",
       "cli",
@@ -11435,7 +11117,6 @@
     "primaryGenre": "card",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/spider-solitaire.png",
     "tags": [
       "card",
       "cli",
@@ -11470,7 +11151,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sprite-studio.png",
     "tags": [
       "canvas-screen",
       "cli",
@@ -11504,7 +11184,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ssh-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -11538,7 +11217,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/stair-stringer.png",
     "tags": [
       "calculator",
       "cli",
@@ -11576,7 +11254,6 @@
     "primaryGenre": "bbs-door",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/star-sector-bbs.png",
     "tags": [
       "async-multiplayer",
       "bbs-door",
@@ -11613,7 +11290,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 82,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/sticky-didit.png",
     "tags": [
       "cli",
       "productivity",
@@ -11648,7 +11324,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/stitch-row-counter.png",
     "tags": [
       "calculator",
       "cli",
@@ -11685,7 +11360,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/stix-slice.png",
     "tags": [
       "action",
       "arcade",
@@ -11725,7 +11399,6 @@
     "primaryGenre": "beat-em-up",
     "qualityScore": 95,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/street-brawler.png",
     "tags": [
       "arcade",
       "beat-em-up",
@@ -11763,7 +11436,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/study.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -11796,7 +11468,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/stunt-bike-trials.png",
     "tags": [
       "cli",
       "game",
@@ -11832,7 +11503,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/subnet-cidr.png",
     "tags": [
       "calculator",
       "cli",
@@ -11867,7 +11537,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/sudoku.png",
     "tags": [
       "cli",
       "game",
@@ -11901,7 +11570,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/summit-bluff.png",
     "tags": [
       "card",
       "cli",
@@ -11937,7 +11605,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/summit-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -11974,7 +11641,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/switchback.png",
     "tags": [
       "cli",
       "game",
@@ -12010,7 +11676,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tangram.png",
     "tags": [
       "cli",
       "game",
@@ -12044,7 +11709,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/telnet-viewer.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -12077,7 +11741,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tempest-tunnel.png",
     "tags": [
       "cli",
       "game",
@@ -12112,7 +11775,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tents-and-trees.png",
     "tags": [
       "cli",
       "game",
@@ -12148,7 +11810,6 @@
     "primaryGenre": "board",
     "qualityScore": 87,
     "qualityTier": "arcade",
-    "screenshot": "/try/store/screenshots/territory.png",
     "tags": [
       "board",
       "canvas-screen",
@@ -12188,7 +11849,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/tetromino-well.png",
     "tags": [
       "arcade",
       "cli",
@@ -12229,7 +11889,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/text-counter.png",
     "tags": [
       "calculator",
       "cli",
@@ -12267,7 +11926,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tic-tac-toe.png",
     "tags": [
       "board",
       "cli",
@@ -12302,7 +11960,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tidal-abbey.png",
     "tags": [
       "cli",
       "game",
@@ -12338,7 +11995,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tide-lines.png",
     "tags": [
       "board",
       "cli",
@@ -12374,7 +12030,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tide-merge.png",
     "tags": [
       "cli",
       "game",
@@ -12410,7 +12065,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/tile-grout-calc.png",
     "tags": [
       "calculator",
       "cli",
@@ -12444,7 +12098,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 85,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/timers.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -12477,7 +12130,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tower-defense-grid.png",
     "tags": [
       "cli",
       "game",
@@ -12513,7 +12165,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/traffic-flow-sim.png",
     "tags": [
       "cli",
       "real-time",
@@ -12548,7 +12199,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/traffic-jam.png",
     "tags": [
       "cli",
       "game",
@@ -12583,7 +12233,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/trio-drop.png",
     "tags": [
       "cli",
       "game",
@@ -12623,7 +12272,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/trip-cost.png",
     "tags": [
       "calculator",
       "cli",
@@ -12660,7 +12308,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/tunnel-digger.png",
     "tags": [
       "cli",
       "game",
@@ -12697,7 +12344,6 @@
     "primaryGenre": "board",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twelve-bridges.png",
     "tags": [
       "board",
       "cli",
@@ -12732,7 +12378,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twin-banco.png",
     "tags": [
       "card",
       "cli",
@@ -12768,7 +12413,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/twinstick-arena.png",
     "tags": [
       "action",
       "arcade",
@@ -12805,7 +12449,6 @@
     "primaryGenre": "social",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/twitter.png",
     "tags": [
       "cli",
       "collaboration",
@@ -12840,7 +12483,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 60,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/tyre-size-compare.png",
     "tags": [
       "calculator",
       "cli",
@@ -12878,7 +12520,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/unit-price.png",
     "tags": [
       "calculator",
       "cli",
@@ -12916,7 +12557,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/ups-runtime.png",
     "tags": [
       "calculator",
       "cli",
@@ -12951,7 +12591,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/url-codec.png",
     "tags": [
       "calculator",
       "cli",
@@ -12985,7 +12624,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/uuid-ulid-inspect.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -13019,7 +12657,6 @@
     "primaryGenre": "dice",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/vault-dice.png",
     "tags": [
       "cli",
       "dice",
@@ -13057,7 +12694,6 @@
     "primaryGenre": "stealth-puzzle",
     "qualityScore": 70,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/vaultbreak.png",
     "tags": [
       "async-multiplayer",
       "cli",
@@ -13096,7 +12732,6 @@
     "primaryGenre": "arcade",
     "qualityScore": 82,
     "qualityTier": "featured",
-    "screenshot": "/try/store/screenshots/vector-tank.png",
     "tags": [
       "action",
       "arcade",
@@ -13132,7 +12767,6 @@
     "primaryGenre": "card",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/velvet-twenty-one.png",
     "tags": [
       "card",
       "cli",
@@ -13167,7 +12801,6 @@
     "primaryGenre": "indie",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/volt-vault.png",
     "tags": [
       "cli",
       "game",
@@ -13204,7 +12837,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 69,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/wallpaper-rolls.png",
     "tags": [
       "calculator",
       "cli",
@@ -13238,7 +12870,6 @@
     "primaryGenre": "productivity",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/whiteboard.png",
     "tags": [
       "cli",
       "dev-tool",
@@ -13271,7 +12902,6 @@
     "primaryGenre": "simulation",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/wildfire-spread.png",
     "tags": [
       "cli",
       "sandbox",
@@ -13304,7 +12934,6 @@
     "primaryGenre": "indie",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/window-tax.png",
     "tags": [
       "cli",
       "game",
@@ -13340,7 +12969,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 77,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/wireguard-planner.png",
     "tags": [
       "calculator",
       "cli",
@@ -13374,7 +13002,6 @@
     "primaryGenre": "indie",
     "qualityScore": 70,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/wireworld-lab.png",
     "tags": [
       "cli",
       "game",
@@ -13409,7 +13036,6 @@
     "primaryGenre": "puzzle",
     "qualityScore": 74,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/word-search.png",
     "tags": [
       "cli",
       "game",
@@ -13445,7 +13071,6 @@
     "primaryGenre": "dice",
     "qualityScore": 82,
     "qualityTier": "warehouse",
-    "screenshot": "/try/store/screenshots/yacht.png",
     "tags": [
       "cli",
       "dice",
@@ -13481,7 +13106,6 @@
     "primaryGenre": "calculator",
     "qualityScore": 70,
     "qualityTier": "utility",
-    "screenshot": "/try/store/screenshots/yarn-yardage-scaler.png",
     "tags": [
       "calculator",
       "cli",

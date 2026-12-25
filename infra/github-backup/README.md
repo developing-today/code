@@ -61,7 +61,9 @@ reconcile-YYYY-MM-DD.md  weekly sweep reports
   downloads and compares the remote bytes. It requires the caller to configure
   `r2bak` from runtime credentials (the laptop backup scripts use Bitwarden by
   secret name). `bin/bundle_r2_all.py` attempts each of the four fleet repos
-  in the plan, and the user systemd `github-backup-r2.timer` runs it daily.
+  in the plan; its former daily `github-backup-r2.timer` is retired in R2 ->
+  Drive migration phase 2 and replaced in `nixos/home/github-backup.nix` by
+  `github-backup-drive.timer` (daily `02:30` + `30m` randomized delay).
   This does not provision a bucket or provide freshness/lag reporting.
 - **Plain Git mirror:** `bin/plain_mirror.py --repo OWNER/REPO` pushes every
   branch and tag from a planned local mirror to the corresponding pre-created
@@ -140,6 +142,7 @@ The seven rules, in operator language:
 | `systemd/`             | laptop user units + timers + installer                                                    |
 | `docs/RUNBOOK.md`      | copy-paste operations: install, add org, upgrade, DR                                      |
 | `tests/`               | regression tests (plain python3, no deps; run by the github-backup tests workflow, #5937) |
+
 ## Schedule Registry
 
 All recurring timers and hosted workflows for `github-backup` are tracked in
@@ -148,13 +151,14 @@ All recurring timers and hosted workflows for `github-backup` are tracked in
 - **Surface 2b (laptop user systemd timers; `systemd/` and Home Manager `nixos/home/github-backup.nix`):**
   - `github-backup-drain.timer` (`OnBootSec=3min`, `OnUnitActiveSec=5min` in Home Manager; standalone unit `OnCalendar=*:0/5`, `OnBootSec=3min`, `Persistent=true`)
   - `github-backup-fetch.timer` (`OnCalendar=daily`, `RandomizedDelaySec=30m`, `Persistent=true`)
-  - `github-backup-r2.timer` (`OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-r2.timer` (`OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=30m`, `Persistent=true`; retired in R2 -> Drive migration phase 2 — replaced in `nixos/home/github-backup.nix` by `github-backup-drive.timer`)
   - `github-backup-mirror.timer` (`OnCalendar=*-*-* 02:15:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-drive.timer` (`OnCalendar=*-*-* 02:30:00`, `RandomizedDelaySec=30m`, `Persistent=true`; declared in `nixos/home/github-backup.nix` and `systemd/github-backup-drive.timer`, R2 -> Drive migration phase 2)
   - `github-backup-rehost.timer` (`OnCalendar=*-*-* 03:20:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
   - `github-backup-freshness.timer` (`OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
   - `github-backup-reconcile.timer` (`OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`)
 - **Surface 4 (GitHub Actions schedules):**
-  - `.github/workflows/github-backup-hosted-publisher.yml` (`17 4 * * *` UTC)
+  - `.github/workflows/github-backup-hosted-publisher.yml` (`17 4 * * *` UTC; `bundle_target` defaults to `drive` since 2026-12-24 proof run `51640713077`, `r2` retired)
   - `.github/workflows/github-backup-tests.yml` (`47 4 * * *` UTC)
   - `.github/workflows/github-backup-hosted-freshness.yml` (`17 5 * * *` UTC)
   - `.github/workflows/github-backup-hosted-watchdog.yml` (`23 */6 * * *` UTC)

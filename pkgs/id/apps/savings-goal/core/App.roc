@@ -57,9 +57,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Enter 0 if you are starting from scratch. Use whole weeks and omit currency signs. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -94,10 +91,10 @@ example = |model| apply(model, ["plan", "500", "125", "8"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    goal = Portions.amount(arg(words, 1), 2)
-    saved = Portions.amount(arg(words, 2), 2)
-    weeks = Portions.amount(arg(words, 3), 0)
-    if arg(words, 0) != "plan" or List.len(words) != 4 {
+    goal = Portions.amount(Commands.arg(words, 1), 2)
+    saved = Portions.amount(Commands.arg(words, 2), 2)
+    weeks = Portions.amount(Commands.arg(words, 3), 0)
+    if Commands.arg(words, 0) != "plan" or List.len(words) != 4 {
         { ..model, ok: Bool.False, message: help }
     } else if goal == 0 or goal == Portions.invalid or saved == Portions.invalid {
         { ..model, ok: Bool.False, message: "Use a positive goal and nonnegative savings, up to $999999.99." }
@@ -170,10 +167,10 @@ apply_domain_only = |model, text| {
         Ok({ goal: 0, saved: 0, weeks: 0, message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        goal = Portions.amount(arg(words, 1), 2)
-        saved = Portions.amount(arg(words, 2), 2)
-        weeks = Portions.amount(arg(words, 3), 0)
-        if arg(words, 0) != "plan" or List.len(words) != 4 or goal == 0 or goal == Portions.invalid or saved == Portions.invalid or weeks < 1 or weeks > 5200 {
+        goal = Portions.amount(Commands.arg(words, 1), 2)
+        saved = Portions.amount(Commands.arg(words, 2), 2)
+        weeks = Portions.amount(Commands.arg(words, 3), 0)
+        if Commands.arg(words, 0) != "plan" or List.len(words) != 4 or goal == 0 or goal == Portions.invalid or saved == Portions.invalid or weeks < 1 or weeks > 5200 {
             Err(BadState)
         } else {
             Ok({

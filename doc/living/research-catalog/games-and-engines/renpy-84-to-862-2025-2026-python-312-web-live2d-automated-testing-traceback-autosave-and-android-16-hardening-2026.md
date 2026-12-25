@@ -16,13 +16,13 @@
 
 ## Release Progression (`8.4.0` → `8.6.2`)
 
-| Version | Release Date | Codename | Headline Engineering Changes |
-| :--- | :--- | :--- | :--- |
-| **`8.4.0`** | `2025-07-12` | *Tomorrowland* | **Python 3.12** across all platforms; sole supported line (no Python 2 / Ren'Py 7 equivalent); OpenType ligatures & stylistic sets; **automatic save-state capture on traceback**; Windows 10+ / Ubuntu 20.04+ floor (dropped 32-bit ARM Linux) |
-| **`8.5.0`–`8.5.3`** | `2025-11-16` – `2026-05-15` | *In Good Health* / *We Can Go to the Moon* | **Live2D on Web (`renpyweb`)** (Live2D 5.3 required in `8.5.3`); official **Automated Testing framework**; relaxed local labels; Unicode 17 & Emoji |
-| **`8.6.0`–`8.6.2`** | `2026-11-14` – `2026-11-26` | *Real Artists Ship* | **Android 16 back button/gesture rollback** (`#7533`); immediate Android background-save notifications without 8s stall (`#7534`); Android/system TLS cert store (`certifi` fallback); non-blocking mobile OpenGL context-loss recovery (`#7531`); fractional scaling loop fix (`#7529`); resolution-independent virtual-coordinate `blur` (`#7546`); perspective-camera mesh on-screen sizing |
+| Version             | Release Date                | Codename                                   | Headline Engineering Changes                                                                                                                                                                                                                                                                                                                                                                   |
+| :------------------ | :-------------------------- | :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`8.4.0`**         | `2025-07-12`                | _Tomorrowland_                             | **Python 3.12** across all platforms; sole supported line (no Python 2 / Ren'Py 7 equivalent); OpenType ligatures & stylistic sets; **automatic save-state capture on traceback**; Windows 10+ / Ubuntu 20.04+ floor (dropped 32-bit ARM Linux)                                                                                                                                                |
+| **`8.5.0`–`8.5.3`** | `2025-11-16` – `2026-05-15` | _In Good Health_ / _We Can Go to the Moon_ | **Live2D on Web (`renpyweb`)** (Live2D 5.3 required in `8.5.3`); official **Automated Testing framework**; relaxed local labels; Unicode 17 & Emoji                                                                                                                                                                                                                                            |
+| **`8.6.0`–`8.6.2`** | `2026-11-14` – `2026-11-26` | _Real Artists Ship_                        | **Android 16 back button/gesture rollback** (`#7533`); immediate Android background-save notifications without 8s stall (`#7534`); Android/system TLS cert store (`certifi` fallback); non-blocking mobile OpenGL context-loss recovery (`#7531`); fractional scaling loop fix (`#7529`); resolution-independent virtual-coordinate `blur` (`#7546`); perspective-camera mesh on-screen sizing |
 
-*Sources: [Ren'Py Release List](https://www.renpy.org/release_list.html), [Ren'Py 8.4.0](https://www.renpy.org/release/8.4.0), [Ren'Py 8.5 Released](https://lemmasoft.renai.us/forums/viewtopic.php?t=70458), [Ren'Py 8.6.2](https://www.renpy.org/latest.html).*
+_Sources: [Ren'Py Release List](https://www.renpy.org/release_list.html), [Ren'Py 8.4.0](https://www.renpy.org/release/8.4.0), [Ren'Py 8.5 Released](https://lemmasoft.renai.us/forums/viewtopic.php?t=70458), [Ren'Py 8.6.2](https://www.renpy.org/latest.html)._
 
 ## Architectural Strengths & Failure Modes
 
@@ -32,7 +32,7 @@
 2. **Official Automated Testing (`8.5.0+`)**:
    - Branching narrative games suffer combinatorial state explosion. `8.5.0` promoted Ren'Py's internal test harness to an official **Automated Testing framework** for headless/scripted playthroughs, complementing the event-recorder preservation pattern documented in [ScummVM 2026 CalVer](./scummvm-2026-calver-20261-to-20264-metaengine-osystem-event-recorder-and-multi-engine-preservation-2026.md). Community feedback in 2026 notes that real-world multi-screen test robustness is still maturing and requires careful synchronization around transitions and async screens.
 3. **Real-World Mobile & Android 16 Lifecycle Lessons (`8.6.1`–`8.6.2`)**:
-   - Ren'Py's November 2026 patch notes are a goldmine of concrete Android edge cases that hit *every* custom SDL2/OpenGL/Wasm mobile game host:
+   - Ren'Py's November 2026 patch notes are a goldmine of concrete Android edge cases that hit _every_ custom SDL2/OpenGL/Wasm mobile game host:
      - **Android 16 Predictive Back (`#7533`)**: Must be wired to in-game back/rollback rather than terminating the Activity.
      - **Background Save Deadlines (`#7534`)**: Deferring background lifecycle delivery until foreground resume caused both lost progress on OS kill and 8-second pauses; state must flush immediately on `onPause`/`background` (`config.save_on_mobile_background`).
      - **OpenGL Context Loss & State Cache (`#7531`)**: Never block the main thread waiting for a lost GL context, and always invalidate cached GL state when a new context is created (preventing post-reload black screens).

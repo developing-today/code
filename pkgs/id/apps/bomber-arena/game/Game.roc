@@ -97,12 +97,6 @@ player_start = 12
 rival_start : U64
 rival_start = 86
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 is_wall : U64 -> Bool
 is_wall = |i| {
     row = i / cols
@@ -123,9 +117,9 @@ start = |seed, difficulty| {
         } else if is_clear(i) {
             { ..acc, cells: List.append(acc.cells, floor_c), drops: List.append(acc.drops, floor_c) }
         } else {
-            k = sample(acc.rng, 10)
+            k = Rng.park_miller_sample(acc.rng, 10)
             if k.index < 6 {
-                j = sample(k.rng, 10)
+                j = Rng.park_miller_sample(k.rng, 10)
                 hidden = if j.index < 2 { bomb_up } else if j.index < 4 { reach_up } else { floor_c }
                 { rng: j.rng, cells: List.append(acc.cells, soft_c), drops: List.append(acc.drops, hidden) }
             } else {
@@ -379,20 +373,43 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+
+## Arrow escapes, direction words and space map onto the tape keys, so
+## buttons/keyboard/text all record identically. Pause is tape parity:
+## an odd count of p in the path means paused (snapshot-safe, no field).
+canon : Str -> Str
+canon = |key|
+    if key == "up" or key == "\u(1b)[A" { "w" }
+    else if key == "left" or key == "\u(1b)[D" { "a" }
+    else if key == "down" or key == "\u(1b)[B" { "s" }
+    else if key == "right" or key == "\u(1b)[C" { "d" }
+    else if key == " " or key == "space" { "x" }
+    else { key }
+
+paused : Model -> Bool
+paused = |m| List.len(List.keep_if(Str.to_utf8(m.path), |b| b == 112)) % 2 == 1
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canon(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
+    else if key == "p" or key == "pause" { capped({ ..m, path: "${m.path}p" }) }
+    else if paused(m) { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
-    else { m }
+    else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "bomb" {
+        k = if key == "bomb" { "x" } else { key }
+        capped({ ..m, intent: k, path: "${m.path}${k}" })
+    } else { m }
+}
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !(paused(m)), 250)
 
 points : Model -> U64
-points = |m| if m.phase == "won" { m.cleared * 10 + 500 } else { m.cleared * 10 }
+points = |m| if m.phase == "won" { m.cleared * 10 + 500 + (max_beats - m.beats) } else { m.cleared * 10 }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -424,13 +441,15 @@ notice = |m|
     else if m.phase == "lost" and !(m.p.alive) { "Caught in a blast. Reset to retry." }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "Time is up. Reset to retry." }
+    else if paused(m) { "PAUSED. P resumes." }
+    else if List.any(m.bombs, |b| b.fuse == 1 and List.contains(blast(m.cells, b.at, b.reach), m.p.at)) { "DANGER: you are in a blast line bursting next beat!" }
     else if m.path == "" { "WASD steps and X drops a bomb. Catch the rival (R) in a blast." }
     else { "Bombs burst three beats later in a cross. Break + blocks for b and r." }
 
 view : Model -> Str
 view = |m| {
     status = "Beat ${m.beats.to_str()} of ${max_beats.to_str()}  Bombs ${m.p.cap.to_str()} reach ${m.p.reach.to_str()}  Rival ${m.r.cap.to_str()} reach ${m.r.reach.to_str()}"
-    hint = if m.path == "" { "WASD step  X bomb  V level before play" } else { "WASD step  X bomb" }
+    hint = "[<][^][v][>] [Bomb X] [Pause P] [Reset]"
     "BOMBER ARENA  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -470,7 +489,7 @@ route_zero = "d.x..a.s.w.d.d.s.s.d.d.x.d.d.w.s.x.a.a.s.w.d..x.d.d.w."
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.beats == 28 and out.cleared == 8 and points(out) == 580 and out.p.reach == 3 and out.r.cap == 2 and restore(snapshot(out)) == out
+    out.phase == "won" and out.beats == 28 and out.cleared == 8 and points(out) == 852 and out.p.reach == 3 and out.r.cap == 2 and restore(snapshot(out)) == out
 }
 expect Str.contains(view(play(init(0), route_zero)), "#...+++b+.#\n#.#.#.#P#+#\n#+.******X#\n#.#+#.#b#.#")
 expect board(init(0)) == "###########\n#P.++++++.#\n#.#.#+#.#+#\n#++.....++#\n#.#+#.#+#.#\n#++.+++.+.#\n#+#+#+#+#.#\n#+.+.++..R#\n###########"
@@ -497,5 +516,16 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(ini
 expect play(init(0), "dq").path == "d" and play(init(0), "dddd").intent == "d"
 expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("BA1104") == init(0) and restore("BA1002") == init(0) and restore("BA1") == init(0) and restore("bad") == init(0)
-expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":580")
+expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":852")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and update(init(0), 1, "right") == update(init(0), 1, "d") and update(init(0), 1, " ") == update(init(0), 1, "x")
+expect {
+    held = play(init(0), "dp")
+    held2 = update(held, 1, "tick")
+    paused(held) and held2 == held and !(Str.contains(wants(held), "time.tick")) and !(paused(play(held, "p"))) and restore(snapshot(held)) == held
+}
+expect {
+    out = play(init(0), route_zero)
+    update(out, 1, "next") == start(1, 2) and update(play(init(0), "v"), 1, "reset").difficulty == 3 and Str.contains(view(init(0)), "[Bomb X]")
+}

@@ -5,6 +5,7 @@ import rpg.Health
 import rpg.Inventory
 import rpg.Combat
 import json.JsonText
+import lib.RocApart
 import lib.RocText
 import midway.CommandLog
 
@@ -157,7 +158,7 @@ grid_max : I64
 grid_max = 4
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 20
@@ -888,9 +889,15 @@ record_heir_outcome = |m, outcome, cause| {
         Cleared => Bool.True
         _ => Bool.False
     }
-    meta_reward = match Progression.compute_meta_reward(m.max_floor, m.heat_level, cleared) {
-        Ok(r) => r
-        Err(_) => m.max_floor * 10
+    # No meta currency for a run that never progressed: retry-spam at
+    # floor 1 must not farm the profile (ancestor echo is still recorded).
+    meta_reward = if cleared or m.max_floor > 1 or m.kills > 0 {
+        match Progression.compute_meta_reward(m.max_floor, m.heat_level, cleared) {
+            Ok(r) => r
+            Err(_) => m.max_floor * 10
+        }
+    } else {
+        0
     }
     prof0 = Progression.earn_currency(m.profile, meta_reward)
     prof1 = if cleared { Progression.advance_ascension(prof0, m.heat_level) } else { prof0 }
@@ -962,7 +969,8 @@ spawn_next_heir = |m, trait_id, relic_id, ancestor_att| {
     next_gen = m.generation + 1
     next_tick = m.tick + 1
     next_rng = Combat.step_seed(m.rng)
-    fl = build_floor(m.seed, 1, m.heat_level)
+    next_heat = m.profile.max_ascension
+    fl = build_floor(m.seed, 1, next_heat)
     trait = find_trait(trait_id)
     relic = find_relic(relic_id)
     hp = make_health(compute_base_hp(1, trait, relic), 30 + trait.bonus_mana)
@@ -972,6 +980,11 @@ spawn_next_heir = |m, trait_id, relic_id, ancestor_att| {
         rng: next_rng,
         tick: next_tick,
         generation: next_gen,
+        won: Bool.False,
+        score: 0,
+        kills: 0,
+        max_floor: 1,
+        heat_level: next_heat,
         floor: 1,
         biome: fl.biome,
         px: 2,
@@ -1029,6 +1042,8 @@ update = |m, _pid, raw| {
                 Ok(n) => init(n)
                 Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
             }
+        } else if List.len(m.command_log) >= max_command_log {
+            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
         } else {
             next = dispatch(m, cmd, verb, arg1)
             record_cmd(next, cmd)
@@ -1046,6 +1061,12 @@ stdio_update = |m, line| {
     }
 }
 
+## Run a command as a function of its own (see RocApart). Copied into one
+## dispatcher, the commands made 6.8 MB of code in one piece, and the browser
+## needed over 2 GB of memory to compile it.
+apart : Model, (Model -> Model) -> Model
+apart = |m, step| RocApart.run(m.floor == 1, m, step)
+
 dispatch : Model, Str, Str, Str -> Model
 dispatch = |m, _cmd, verb, arg1| {
     # Inspect toggles work anytime (including fallen/won)
@@ -1061,7 +1082,7 @@ dispatch = |m, _cmd, verb, arg1| {
         if arg1 == "bless" {
             cmd_bless(m)
         } else if arg1 == "duel" {
-            cmd_duel(m)
+            apart(m, cmd_duel)
         } else {
             { ..m, inspect: if m.inspect == "ghosts" { "" } else { "ghosts" } }
         }
@@ -1072,9 +1093,9 @@ dispatch = |m, _cmd, verb, arg1| {
     } else if verb == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else if verb == "retry" or verb == "newheir" {
-        cmd_new_heir(m)
+        apart(m, cmd_new_heir)
     } else if verb == "heir" {
-        cmd_heir(m, arg1)
+        apart(m, |x| cmd_heir(x, arg1))
     } else if m.phase == "fallen" or m.phase == "won" {
         { ..m, notice: "Run ended (${m.phase}). Type 'retry'/'newheir', 'heir <n>', or 'lineage'." }
     } else {
@@ -1091,13 +1112,13 @@ dispatch = |m, _cmd, verb, arg1| {
                 "w" | "west" => cmd_move(base, -1, 0)
                 _ => { ..base, notice: "Usage: move <n|s|e|w>" }
             }
-            "attack" | "a" => cmd_attack(base)
-            "guard" | "g" => cmd_guard(base)
-            "skill" | "k" => cmd_skill(base)
-            "loot" | "t" => cmd_loot(base)
-            "ascend" | "u" => cmd_ascend(base)
+            "attack" | "a" => apart(base, cmd_attack)
+            "guard" | "g" => apart(base, cmd_guard)
+            "skill" | "k" => apart(base, cmd_skill)
+            "loot" | "t" => apart(base, cmd_loot)
+            "ascend" | "u" => apart(base, cmd_ascend)
             "bless" => cmd_bless(base)
-            "duel" => cmd_duel(base)
+            "duel" => apart(base, cmd_duel)
             _ => { ..base, notice: "Unknown command '${verb}'. Type 'help' for controls." }
         }
     }
@@ -1129,7 +1150,12 @@ cmd_heir = |m, choice| {
             "duelist" | "keen_edge" => apply_heir_choice(m, "keen_edge", "ember_shard", 0)
             "mystic" | "spirit_bond" => apply_heir_choice(m, "spirit_bond", "echo_lantern", 0)
             "firstborn" => apply_heir_choice(m, "firstborn", "bronze_signet", 0)
-            "ember" | "ember_will" => apply_heir_choice(m, "ember_will", "sovereign_seal", 0)
+            "ember" | "ember_will" =>
+                if m.profile.max_ascension >= 1 {
+                    apply_heir_choice(m, "ember_will", "sovereign_seal", 0)
+                } else {
+                    { ..m, notice: "Ember Will is sealed: clear the spire once to unlock heir ember." }
+                }
             _ => match RocText.canonical_u64(choice) {
                 Ok(n) => {
                     idx = if n == 0 { 0 } else { n - 1 }
@@ -2340,4 +2366,26 @@ expect {
 expect {
     s = play(init(21), ["n", "newheir", "n", "reset"])
     s.seed == 21 and s.generation == 1 and List.len(s.ancestors) == 0 and snapshot(s) == "BA1:21:0:"
+}
+
+# 35. Quarter-test regressions: post-win heir can refight boss (won/score/
+# max_floor reset, heat rises), ember locked pre-clear, retry farm closed.
+expect {
+    s0 = init(0)
+    locked = update(s0, 1, "heir ember")
+    locked.trait_id != "ember_will" and Str.contains(locked.notice, "sealed")
+}
+expect {
+    s0 = init(0)
+    farmed = play(s0, ["retry", "retry", "retry", "retry", "retry"])
+    farmed.profile.currency == s0.profile.currency
+}
+expect {
+    s0 = init(0)
+    f6 = play(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(climb_with_shrine_loot(s0))))), ["n", "n", "n"])
+    champ = { ..f6, level: 8, hero_hp: make_health(180, 60) }
+    won_run = play(champ, repeat_cmd("a", 8))
+    heir = update(won_run, 1, "retry")
+    won_run.won and !heir.won and heir.score == 0 and heir.max_floor == 1 and
+        heir.heat_level == 1 and heir.phase == "in_progress"
 }

@@ -25,7 +25,7 @@ export const AUTO_CLOSE_MS = 1000
 export const AUTO_CLOSE_GATES = Object.freeze(['gate1w','gate1s','gate1e','gate2w','gate2s','gate2e'])
 const ROOM_RECTS = Object.freeze({
   arcade: Object.freeze({ name:'Arcade', x:-1460, y:220, w:1388, h:1620 }),
-  den: Object.freeze({ name:'Den', x:1900, y:220, w:1172, h:1080 }),
+  den: Object.freeze({ name:'Den', x:840, y:220, w:2232, h:1080 }),
 })
 
 export const CHAT_CHANNELS = Object.freeze({
@@ -34,6 +34,7 @@ export const CHAT_CHANNELS = Object.freeze({
   say:     Object.freeze({ id:'say',     prefix:'/s', label:'Say',     radius:420,      coneHalfRad:Math.PI*0.65, closeRadius:96,       bubble:true }),
   yell:    Object.freeze({ id:'yell',    prefix:'/y', label:'Yell',    radius:960,      coneHalfRad:Math.PI*0.78, closeRadius:140,      bubble:true }),
   whisper: Object.freeze({ id:'whisper', prefix:'/w', label:'Whisper', radius:140,      coneHalfRad:Math.PI*0.55, closeRadius:48,       bubble:false }),
+  cabinet: Object.freeze({ id:'cabinet', prefix:'/c', label:'Cabinet', radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
 })
 const CHANNEL_ALIASES = new Map([
   ['g','global'],['global','global'],
@@ -41,8 +42,9 @@ const CHANNEL_ALIASES = new Map([
   ['s','say'],['say','say'],
   ['y','yell'],['yell','yell'],
   ['w','whisper'],['whisper','whisper'],
+  ['c','cabinet'],['cabinet','cabinet'],
 ])
-const CHAT_PREFIX_RE = /^\/(global|room|say|yell|whisper|g|r|s|y|w)(?:\s+([\s\S]*))?$/i
+const CHAT_PREFIX_RE = /^\/(global|room|say|yell|whisper|cabinet|g|r|s|y|w|c)(?:\s+([\s\S]*))?$/i
 
 export function parseChatChannel(rawText, explicitChannel='') {
   const input = typeof rawText === 'string' ? rawText : ''
@@ -73,6 +75,7 @@ export function canHearMessage(speaker, listener, channel='say', opts={}) {
   const ch = CHANNEL_ALIASES.get(String(channel ?? 'say').toLowerCase()) ?? 'say'
   const spec = CHAT_CHANNELS[ch]
   if (ch === 'global') return true
+  if (ch === 'cabinet') return typeof speaker.game === 'string' && speaker.game !== '' && speaker.game === listener.game
   if (ch === 'room') {
     const roomFn = typeof opts?.room === 'function' ? opts.room : null
     if (roomFn && Number.isFinite(speaker.x) && Number.isFinite(speaker.y) && Number.isFinite(listener.x) && Number.isFinite(listener.y)) {

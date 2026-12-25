@@ -10,7 +10,7 @@ import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 import { bindServerOpener } from "./server-opener";
-import { DraftStore, restoreOfflineDraftState } from "./draft-store";
+import { DraftStore, restoreOfflineDraftState, showDraftQuotaNotice } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -56,7 +56,9 @@ let draftStorePromise: Promise<DraftStore | null> | null = null;
 
 function getDraftStore(): Promise<DraftStore | null> {
   if (draftStorePromise === null) {
-    draftStorePromise = DraftStore.open().catch((err: unknown) => {
+    draftStorePromise = DraftStore.open({
+      onQuotaEviction: (names, latestSaved) => showDraftQuotaNotice(document, names.length, latestSaved),
+    }).catch((err: unknown) => {
       console.warn("[id] Draft store unavailable:", err);
       return null;
     });
@@ -464,6 +466,7 @@ function onMainSwapped(): void {
     bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
+    initShellRepl();
   }
   initHome();
 }
@@ -525,6 +528,26 @@ function refreshSettingsClientId(): void {
       clientIdEl.append(" (temporary, browser storage unavailable)");
     }
   }
+}
+
+/**
+ * Mount the shell-contract REPL panel (#26246) when the page carries a
+ * #shell-repl host. The panel module and the contract document load
+ * lazily so pages without the host pay nothing for them. No-op elsewhere.
+ */
+function initShellRepl(): void {
+  const host = document.getElementById("shell-repl");
+  if (!host) return;
+  void (async () => {
+    const [{ bindReplPanel }, { parseShellContract }, contractJson] = await Promise.all([
+      import("./repl-panel"),
+      import("./shell-contract"),
+      import("../../contract/shell-contract.v1.json"),
+    ]);
+    bindReplPanel(host, parseShellContract(contractJson.default));
+  })().catch((err: unknown) => {
+    console.warn("[id] Shell REPL unavailable:", err);
+  });
 }
 
 /**
@@ -1809,6 +1832,7 @@ async function init(): Promise<void> {
   initPeersAutoRefresh();
   // Populate display name on settings page (if direct navigation)
   initSettingsIdentity();
+  initShellRepl();
   initHome();
 
   // Check if we're on an editor page (direct navigation)

@@ -9,7 +9,7 @@ import rng.Rng
 
 Quote : { text : Str, author : Str }
 
-Command : [Reset, Hint, Map(U8, U8), Clear(U8), Invalid]
+Command : [Reset, New, Hint, Undo, Map(U8, U8), Clear(U8), Invalid]
 
 Model : {
     seed : U64,
@@ -60,7 +60,7 @@ quotes = [
 ]
 
 help_line : Str
-help_line = "Type X=Y to read cipher X as Y, X=. to clear it, hint, or reset"
+help_line = "Type X=Y to read cipher X as Y, X=. to clear it  [hint] [undo] [new] [reset]"
 
 init : U64 -> Model
 init = |seed| deal(seed)
@@ -82,13 +82,15 @@ deal = |seed| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| match parse_command(raw) {
     Reset => deal(model.seed)
+    New => deal(if model.seed == 18446744073709551615 { 0 } else { model.seed + 1 })
     Hint => hint(model)
+    Undo => undo(model)
     Map(c, p) => map_letter(model, c, p)
     Clear(c) => clear_letter(model, c)
     Invalid => model
 }
 
-## `X=Y`, `X=.`, `map X Y`, `clear X`, `hint` and `reset`, in either case.
+## `X=Y`, `X=.`, `map X Y`, `clear X`, `hint`, `reset` and `new`, in either case.
 parse_command : Str -> Command
 parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 64 {
@@ -100,8 +102,12 @@ parse_command = |raw| {
         head = List.get(args, 0) ?? ""
         if text == "RESET" {
             Reset
+        } else if text == "NEW" {
+            New
         } else if text == "HINT" {
             Hint
+        } else if text == "UNDO" {
+            Undo
         } else if List.len(bytes) == 3 and byte_at(bytes, 1) == 61 {
             pair_command(byte_at(bytes, 0), byte_at(bytes, 2))
         } else if head == "MAP" and List.len(args) == 3 {
@@ -178,6 +184,27 @@ hint = |model| {
             Err(_) => model
         }
     }
+}
+
+## Undo replays the accepted history minus its last move.
+undo : Model -> Model
+undo = |model|
+    if List.is_empty(model.history) {
+        model
+    } else {
+        List.fold(List.drop_last(model.history, 1), deal(model.seed), |m, step| update(m, 0, step))
+    }
+
+correct_count : Model -> U64
+correct_count = |model| List.count_if(cipher_letters(model), |c| guess_for(model, c) == plain_for(model, c))
+
+## Live score: right letters pay, hints and conflicts cost, solving banks
+## a bonus. Never below zero.
+points : Model -> U64
+points = |model| {
+    earned = correct_count(model) * 50 + if model.won { 500 } else { 0 }
+    costs = model.hints * 30 + List.len(conflicts(model)) * 20
+    if earned > costs { earned - costs } else { 0 }
 }
 
 finish : Model -> Model
@@ -298,9 +325,9 @@ view = |model| {
     total = List.len(cipher_letters(model))
     clash_note = if List.len(clashes) == 0 { "" } else { " · Conflict on ${letters_str(clashes)}" }
     status = if model.won {
-        "SOLVED in ${List.len(model.history).to_str()} moves with ${model.hints.to_str()} hints — ${quote_of(model).author}"
+        "SOLVED in ${List.len(model.history).to_str()} moves with ${model.hints.to_str()} hints · ${points(model).to_str()} pts — ${quote_of(model).author}"
     } else {
-        "Mapped ${mapped_count(model).to_str()}/${total.to_str()} · Hints ${model.hints.to_str()}${clash_note}"
+        "Mapped ${mapped_count(model).to_str()}/${total.to_str()} · Right ${correct_count(model).to_str()}/${total.to_str()} · Hints ${model.hints.to_str()} · ${points(model).to_str()} pts${clash_note}"
     }
     "CRYPTOGRAM  seed=${model.seed.to_str()}\n${cipher_text(model)}\n${decoded_text(model)}\nKey ${Str.join_with(entries, " ")}\n${status}\n${help_line}"
 }
@@ -327,7 +354,7 @@ records = |model| {
         ])
     })
     total = List.len(cipher_letters(model))
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("cryptogram") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "ciphertext", value: RocJson.String(cipher_text(model)) },
@@ -337,6 +364,8 @@ records = |model| {
         { key: "mapped_letters", value: RocJson.Number(mapped_count(model).to_str()) },
         { key: "total_letters", value: RocJson.Number(total.to_str()) },
         { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "score", value: RocJson.Number(points(model).to_str()) },
+        { key: "correct_letters", value: RocJson.Number(correct_count(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "author", value: RocJson.String(if model.won { quote_of(model).author } else { "" }) },
         { key: "won", value: RocJson.Bool(model.won) },
@@ -345,35 +374,36 @@ records = |model| {
             { key: "result_kind", value: RocJson.String("completion") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
             { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+            { key: "score", value: RocJson.Number(points(model).to_str()) },
             { key: "summary", value: RocJson.String("${mapped_count(model).to_str()}/${total.to_str()} letters mapped, ${model.hints.to_str()} hints") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted move. The guesses,
 ## hint count and result are stored too and must agree with the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "guesses", value: RocJson.String(guess_string(model)) },
     { key: "hints", value: RocJson.Number(model.hints.to_str()) },
     { key: "won", value: RocJson.Bool(model.won) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "guesses", "hints", "won"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "hints")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: deal(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "hints")
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: deal(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and guess_string(rebuilt) == string_field(doc, "guesses") and rebuilt.hints == number_field(doc, "hints") and rebuilt.won == bool_field(doc, "won")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and guess_string(rebuilt) == RocJson.get_string_or(doc, "guesses", "") and rebuilt.hints == RocJson.get_number_u64_or(doc, "hints", 0) and rebuilt.won == RocJson.get_bool_or(doc, "won", Bool.False)
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -412,20 +442,8 @@ bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text E
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 max_u64 = |a, b| if a > b { a } else { b }
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- deterministic test oracle ---------------------------------------------------
 
@@ -534,10 +552,21 @@ expect {
     walk.ok and walk.model.won and restore(snapshot(walk.model)) == walk.model
 }
 expect restore("not json") == init(0)
+
+# `new` deals the next puzzle, even after a win or from the largest seed.
+expect update(fixture, 0, "new") == init(fixture.seed + 1) and update(solve_by_map(fixture), 0, "NEW") == init(fixture.seed + 1) and update(init(18446744073709551615), 0, "new") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":false}") == fixture
 expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":true}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"hint\"],\"guesses\":\"..........................\",\"hints\":1,\"won\":false}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"reset\"],\"guesses\":\"..........................\",\"hints\":0,\"won\":false}") == init(0)
+## Lane RN: undo, live right-count and score, button row.
+expect update(update(fixture, 0, "hint"), 0, "undo") == fixture
+expect update(fixture, 0, "undo") == fixture
+expect {
+    hinted = update(fixture, 0, "hint")
+    correct_count(hinted) == 1 and points(hinted) == 20 and Str.contains(view(hinted), "Right 1/") and Str.contains(view(hinted), "[undo]")
+}
+expect points(solve_by_map(fixture)) == correct_count(solve_by_map(fixture)) * 50 + 500
 
 # Hidden information: the quote and its author stay out of the records.
 expect {

@@ -28,12 +28,6 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
@@ -52,22 +46,14 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
     Err(_) => 0
 }
 
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 Deck : { cards : List(U64), rng : U64 }
 shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
     order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
     List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = sample(prev.rng, i + 1)
+        pick = Rng.park_miller_sample(prev.rng, i + 1)
         j = pick.index
-        swapped = put(put(prev.cards, i, at(prev.cards, j)), j, at(prev.cards, i))
+        swapped = put(put(prev.cards, i, (List.get(prev.cards, j) ?? 0)), j, (List.get(prev.cards, i) ?? 0))
         { cards: swapped, rng: pick.rng }
     })
 }
@@ -89,7 +75,7 @@ rounds : Model -> U64
 rounds = |m| List.len(m.spent) / 4
 
 prize : Model -> U64
-prize = |m| at(m.prizes, rounds(m))
+prize = |m| (List.get(m.prizes, rounds(m)) ?? 0)
 
 pot : Model -> U64
 pot = |m| m.carry + prize(m)
@@ -98,7 +84,7 @@ pot = |m| m.carry + prize(m)
 available : Model, U64 -> List(U64)
 available = |m, p| {
     idx = List.map_with_index(List.repeat("", rounds(m)), |_v, i| i * 4 + p - 1)
-    List.keep_if(ranks, |r| !List.any(idx, |j| at(m.spent, j) == r))
+    List.keep_if(ranks, |r| !List.any(idx, |j| (List.get(m.spent, j) ?? 0) == r))
 }
 
 # Cursor zero covers every pass between people, including the first bid.
@@ -119,8 +105,8 @@ policy : Model -> U64
 policy = |m| {
     cards = available(m, m.seat)
     salt = (m.rng + 997 * m.seat + 97 * rounds(m)) % 2147483646 + 1
-    pick = sample(salt, List.len(cards))
-    if m.difficulty == 1 { at(cards, pick.index) }
+    pick = Rng.park_miller_sample(salt, List.len(cards))
+    if m.difficulty == 1 { (List.get(cards, pick.index) ?? 0) }
     else {
         variation = (m.seat + rounds(m) + pick.rng / 17) % 4
         rivals = List.keep_if(seats, |p| p != m.seat)
@@ -131,7 +117,7 @@ policy = |m| {
             else if pot(m) >= 12 { 13 - variation % 2 }
             else if pot(m) <= 4 { 1 + variation }
             else { pot(m) + variation }
-        List.fold(cards, at(cards, 0), |best, rank|
+        List.fold(cards, (List.get(cards, 0) ?? 0), |best, rank|
             if distance(rank, target) < distance(best, target) { rank } else { best })
     }
 }
@@ -148,12 +134,12 @@ submit = |m, rank| {
     else {
         bids = List.drop_first(spent, rounds(m) * 4)
         top = high(bids)
-        leaders = List.keep_if(seats, |p| at(bids, p - 1) == top)
-        winner = at(leaders, 0)
+        leaders = List.keep_if(seats, |p| (List.get(bids, p - 1) ?? 0) == top)
+        winner = (List.get(leaders, 0) ?? 0)
         tied = List.len(leaders) != 1
         done = rounds(next) == 13
         value = pot(m)
-        scores = if tied { m.scores } else { put(m.scores, winner - 1, at(m.scores, winner - 1) + value) }
+        scores = if tied { m.scores } else { put(m.scores, winner - 1, (List.get(m.scores, winner - 1) ?? 0) + value) }
         award =
             if !tied { "P${winner.to_str()} +${value.to_str()}" }
             else if done { "Lost at sea ${value.to_str()}" }
@@ -169,16 +155,41 @@ restore_move = |m, code|
     else if List.any(available(m, m.seat), |r| r == code - 10) { submit(m, code - 10) }
     else { m }
 
+# Word/button aliases canonicalise to the tape keys.
+normalize : Str -> Str
+normalize = |key|
+    if key == "left" { "a" } else if key == "right" { "d" }
+    else if key == "bid" or key == "reveal" or key == "play" or key == "enter" { "x" }
+    else if key == "auto" { "b" } else if key == "cpu" { "c" }
+    else if key == "humans" { "u" } else if key == "level" { "v" }
+    else if key == "hint" { "h" } else if key == "next" { "n" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, key| step(m, normalize(key))
+
+step : Model, Str -> Model
+step = |m, key|
     if key == "reset" { init(m.seed) }
+    else if m.done and key == "n" {
+        fresh = init(m.seed + 1)
+        prepare({ ..fresh, humans: m.humans, difficulty: m.difficulty })
+    }
     else if m.done { m }
     else if m.path == "" and key == "u" { prepare({ ..m, humans: m.humans % 4 + 1 }) }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
     else if cpu(m) { if key == "c" { submit(m, policy(m)) } else { m } }
     else if key == "b" { submit(m, policy(m)) }
+    else if key == "h" and m.cursor != 0 {
+        # Suggested bid from the public-information policy; only after
+        # reveal, so the pass-and-play cover is never bypassed.
+        cards = available(m, m.seat)
+        index = List.fold(List.map_with_index(cards, |_rank, i| i), 0, |acc, i|
+            if (List.get(cards, i) ?? 0) == policy(m) { i } else { acc })
+        { ..m, cursor: index + 1 }
+    }
     else if m.cursor == 0 { if key == "x" { position(m, 11) } else { m } }
-    else if key == "x" { submit(m, at(available(m, m.seat), m.cursor - 1)) }
+    else if key == "x" { submit(m, (List.get(available(m, m.seat), m.cursor - 1) ?? 0)) }
     else if key == "a" or key == "d" {
         n = 13 - rounds(m)
         index = if key == "a" { (m.cursor + n - 2) % n } else { m.cursor % n }
@@ -204,8 +215,8 @@ view = |m| {
         if m.done { "Tied final cargo is lost." }
         else if cpu(m) { "Bids stay sealed." }
         else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   X reveal" }
-        else { "A/D choose  X bid   K high" }
-    "${header}\n${standings(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}"
+        else { "A/D choose  X bid  H hint" }
+    "${header}\n${standings(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}\n[Left] [Right] [Bid] [Hint] [Auto] [Next]"
 }
 
 # The cursor and each of 52 bids occupy two decimal digits. A turn
@@ -218,8 +229,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -228,13 +239,13 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  reset to replay" }
+    if m.done { "${outcome(m)}  /  N next auction  /  reset to replay" }
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
@@ -253,7 +264,7 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Harbor Auction ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"harbor-auction\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
@@ -349,3 +360,11 @@ expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") 
 expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == init(2147483645)
 expect Str.contains(view(finish), "All cargo") and Str.contains(records(finish), "harbor-auction")
 expect List.all([1, 2, 3], |level| List.any(ranks, |r| policy({ ..init(1), difficulty: level }) == r))
+
+# Lane SA: aliases, post-reveal hint suggests the policy bid, next auction.
+expect update(init(5), 1, "right") == update(init(5), 1, "d")
+    and (List.get(available(init(5), 1), update(init(5), 1, "hint").cursor - 1) ?? 0) == policy(init(5))
+    and update({ ..init(5), cursor: 0 }, 1, "hint").cursor == 0
+    and Str.contains(view(init(5)), "[Bid] [Hint]")
+    and update({ ..init(5), done: Bool.True, humans: 2 }, 1, "next").seed == 6
+    and update({ ..init(5), done: Bool.True, humans: 2 }, 1, "next").humans == 2

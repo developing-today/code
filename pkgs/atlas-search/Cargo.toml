@@ -22,3 +22,6 @@ license = "MIT OR Apache-2.0"
 # release profile must not trade float exactness for speed.
 # (No fast-math style flags exist in rustc, but keep this explicit so a
 # future profile edit has to argue with the comment.)
+# Explicit (#27331): release wraps on integer overflow while
+# tests panic; the divergence is chosen, not inherited.
+overflow-checks = false

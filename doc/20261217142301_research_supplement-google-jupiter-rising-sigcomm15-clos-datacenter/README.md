@@ -35,3 +35,6 @@ Jupiter's 40G datacenter-scale fabric is composed hierarchically from a uniform 
 - Confirm multi-stage fabrics specify exact oversubscription ratios at each tier (ToR-to-MB, MB-to-Spine) and verify failure-domain drain budgets under N-1 block loss.
 - Ensure control-plane designs separate fabric-wide intent/routing computation from per-switch forwarding state so control-plane restarts do not flap data-plane forwarding tables.
 - Validate that horizontal expansion can add modular blocks without recabling existing spine-to-aggregation trunks.
+  - Arjun Singh et al., *Jupiter Rising: A Decade of Clos Topologies and Centralized Control in Google's Datacenter Network*, ACM SIGCOMM 2015: https://conferences.sigcomm.org/sigcomm/2015/pdf/papers/p183.pdf
+  - Google Cloud Blog, *Speed, scale, and reliability: 25 years of data center networking*: https://cloud.google.com/blog/products/networking/speed-scale-reliability-25-years-of-data-center-networking
+Google's *Jupiter Rising* (SIGCOMM '15) documents five generations of datacenter fabrics (culminating in Jupiter, first deployed in production in 2012 and scaling to 1.3 Pb/s of aggregate bisection bandwidth). Three themes unify the design:

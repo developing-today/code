@@ -24,3 +24,6 @@ In the traditional Kubernetes informer pattern, a client performs a full `LIST` 
 
 - Controllers and custom `client-go` informers adopting `WatchList` must buffer or stage synthetic `ADDED` events until the `"k8s.io/initial-events-end": "true"` bookmark arrives before marking their local cache as synced (`HasSynced`).
 - Clients must still handle HTTP `410 Gone` watch expirations by clearing local cache state and restarting the streaming `WatchList` request cleanly.
+  - Kubernetes Documentation, *Kubernetes API Concepts (Streaming Lists / WatchList)*: https://kubernetes.io/docs/reference/using-api/api-concepts/
+  - Kubernetes Blog, *Enhancing Kubernetes API Server Efficiency with API Streaming* (December 17, 2024): https://kubernetes.io/blog/2024/12/17/kube-apiserver-api-streaming/
+  - Kubernetes API Reference, *Event (`sendInitialEvents` / `k8s.io/initial-events-end`)*: https://kubernetes.io/docs/reference/kubernetes-api/core/event-v1/

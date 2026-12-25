@@ -802,7 +802,7 @@ impl QueryFeed {
 /// digest and its position in that record — the identity
 /// [`Snapshot::new`](query::Snapshot::new) dedups by, so a signed record's
 /// assertion slot is one store entry however often it is committed.
-fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
+const fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
     (
         *assertion.graph.as_bytes(),
         *assertion.record.content_id().digest(),
@@ -856,7 +856,7 @@ pub struct FeedDriver {
 impl FeedDriver {
     /// An empty committed set with no feeds.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             assertions: Vec::new(),
             feeds: Vec::new(),
@@ -883,7 +883,7 @@ impl FeedDriver {
 
     /// How many feeds each commit refreshes.
     #[must_use]
-    pub fn feed_count(&self) -> usize {
+    pub const fn feed_count(&self) -> usize {
         self.feeds.len()
     }
 
@@ -1033,7 +1033,7 @@ impl SyncFeedDriver {
     }
     /// Number of registered feeds.
     #[must_use]
-    pub fn feed_count(&self) -> usize {
+    pub const fn feed_count(&self) -> usize {
         self.feeds.len()
     }
     /// Registers `feed` (or refreshes an existing `vis_key`) against `source`.
@@ -2240,7 +2240,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ret.withdrawn, 2);
-        assert!(f2.rows().is_empty());
+        assert_eq!(f2.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Cross-batch colliding add + other retract (W2-FAIL 3).
         let mut f3 = QueryFeed::new(&[2u8; 32], q2, 100);
@@ -2266,7 +2266,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cross.withdrawn, 1);
-        assert!(f3.rows().is_empty());
+        assert_eq!(f3.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Single-pattern colliding add and retract (W2-FAIL 2).
         let q1 = Query {
@@ -2306,7 +2306,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(removed.withdrawn, 2);
-        assert!(f1.rows().is_empty());
+        assert_eq!(f1.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Single-pattern cross-graph colliding support where non-matching sibling is returned first (W2-FAIL 4).
         let qx = Query {

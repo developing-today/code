@@ -22,6 +22,7 @@ Use `example` to try the sample, `help` for usage, or `reset` to clear the calcu
 
 Declared in `app.toml`:
 
+- Identity & program: `id = "trip-cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - Route: `/trip-cost` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`

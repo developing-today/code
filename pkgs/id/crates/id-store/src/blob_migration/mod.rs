@@ -973,3 +973,110 @@ impl<'a> BlobMigrationStore<'a> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use id_core::id_shape::HashProfile;
+    use proptest::prelude::*;
+    use tempfile::tempdir;
+
+    fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
+        prop::array::uniform32(any::<u8>())
+    }
+
+    fn arb_active_state() -> impl Strategy<Value = MigrationState> {
+        prop_oneof![
+            Just(MigrationState::Planned),
+            Just(MigrationState::Staged),
+            Just(MigrationState::Committed),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        #[test]
+        fn decode_active_migration_pin_for_gc_roundtrip_and_key_tamper(
+            plan_bytes in arb_bytes32(),
+            other_key in prop::collection::vec(any::<u8>(), 0..=40),
+            state in arb_active_state(),
+            src_blob in arb_bytes32(),
+            src_cid in arb_bytes32(),
+            tgt_blob in arb_bytes32(),
+            tgt_cid in arb_bytes32(),
+            updated_mono_ms in any::<u64>(),
+        ) {
+            let plan_id = MigrationPlanId::new(plan_bytes);
+            let has_target = !matches!(state, MigrationState::Planned);
+            let pin = ActiveMigrationPin {
+                plan_id,
+                state,
+                source_blob_id: EnvelopeId::from_content_id(ContentId::new(
+                    HashProfile::RawBlake3_256,
+                    src_blob,
+                )),
+                source_content_id: ContentId::new(HashProfile::RawBlake3_256, src_cid),
+                target_blob_id: has_target.then(|| {
+                    EnvelopeId::from_content_id(ContentId::new(
+                        HashProfile::RawBlake3_256,
+                        tgt_blob,
+                    ))
+                }),
+                target_content_id: has_target
+                    .then(|| ContentId::new(HashProfile::RawBlake3_256, tgt_cid)),
+                updated_mono_ms,
+            };
+
+            let encoded = encode_active_pin(&pin).unwrap();
+            let decoded =
+                decode_active_migration_pin_for_gc(plan_id.as_bytes().as_slice(), &encoded)
+                    .unwrap();
+            prop_assert_eq!(decoded, pin);
+
+            if other_key.as_slice() != plan_id.as_bytes().as_slice() {
+                let err = decode_active_migration_pin_for_gc(&other_key, &encoded).unwrap_err();
+                prop_assert!(matches!(err, BlobObjectStoreError::CorruptMigrationState(_)));
+            }
+        }
+
+        #[test]
+        fn ensure_key_matches_plan_id_enforces_exact_byte_equality(
+            plan_bytes in arb_bytes32(),
+            key in prop::collection::vec(any::<u8>(), 0..=48),
+        ) {
+            let plan_id = MigrationPlanId::new(plan_bytes);
+            let res = ensure_key_matches_plan_id(&key, &plan_id, "blob_migrations_v1");
+            if key.as_slice() == plan_id.as_bytes().as_slice() {
+                prop_assert!(res.is_ok());
+            } else {
+                prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })), "expected CorruptRecord");
+            }
+        }
+
+        #[test]
+        fn empty_store_queries_are_consistent_for_arbitrary_ids(
+            plan_bytes in arb_bytes32(),
+            blob_bytes in arb_bytes32(),
+            cid_bytes in arb_bytes32(),
+        ) {
+            let dir = tempdir().unwrap();
+            let blob_store = BlobObjectStore::open(dir.path().join("blobs.redb")).unwrap();
+            let mig = BlobMigrationStore::new(&blob_store);
+
+            let plan_id = MigrationPlanId::new(plan_bytes);
+            let blob_id = EnvelopeId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                blob_bytes,
+            ));
+            let content_id = ContentId::new(HashProfile::RawBlake3_256, cid_bytes);
+
+            prop_assert_eq!(mig.get_migration(&plan_id).unwrap(), None);
+            prop_assert_eq!(mig.get_receipt(&plan_id).unwrap(), None);
+            prop_assert!(mig.list_migrations().unwrap().is_empty());
+            prop_assert!(mig.active_migration_pins().unwrap().is_empty());
+            prop_assert!(!mig.is_blob_pinned_by_migration(&blob_id).unwrap());
+            prop_assert!(!mig.is_content_pinned_by_migration(&content_id).unwrap());
+        }
+    }
+}

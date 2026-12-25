@@ -74,6 +74,12 @@ speed_for_ticks = |ticks| {
     if level > 4 { 4 } else { level }
 }
 
+## How long one step lasts. An obstacle moves one column a step and appears
+## 11 to 15 columns ahead, so a runner has over a second to see it coming at
+## level 1 and most of a second at level 4.
+tick_ms : Model -> U64
+tick_ms = |model| 135 - 15 * speed_for_ticks(model.ticks)
+
 init : U64 -> Model
 init = |seed| init_with_best(seed, 0)
 
@@ -126,14 +132,18 @@ input : Model, Str -> Model
 input = |model, event|
     if event == "tick" {
         tick(model)
-    } else if (event == "jump" or event == "w" or event == "j") and model.phase == "playing" and model.player_y == 0 and model.slide_ticks == 0 {
+    } else if (event == "jump" or event == "w" or event == "j" or event == "x" or event == "up" or event == "space") and model.phase == "playing" and model.player_y == 0 and model.slide_ticks == 0 {
         { ..model, velocity_y: 3, history: push_history(model.history, "jump") }
-    } else if (event == "slide" or event == "s") and model.phase == "playing" and model.player_y == 0 {
+    } else if (event == "slide" or event == "s" or event == "down") and model.phase == "playing" and model.player_y > 0 {
+        # Airborne slide slams back to the ground instead of doing nothing.
+        { ..model, player_y: 0, velocity_y: 0, slide_ticks: 4, history: push_history(model.history, "slide") }
+    } else if (event == "slide" or event == "s" or event == "down") and model.phase == "playing" and model.player_y == 0 {
         { ..model, slide_ticks: 4, history: push_history(model.history, "slide") }
-    } else if event == "reset" or event == "restart" or event == "r" {
+    } else if event == "reset" or event == "restart" or event == "r" or event == "next" {
         run_total = model.score + model.coins * 10
         best = if run_total > model.best_score { run_total } else { model.best_score }
-        init_with_best(model.seed, best)
+        # After a crash, reset deals a fresh course instead of the same seed.
+        init_with_best(if model.phase == "lost" { model.seed + 1 } else { model.seed }, best)
     } else {
         model
     }
@@ -280,7 +290,10 @@ view = |model| {
     } else {
         with_pickup
     }
-    status = if model.phase == "lost" { "Over! R reset" } else { "J jump S slide R rst" }
+    cue = if model.phase == "playing" and model.obstacle_x > player_x.to_i64_wrap() and model.obstacle_x <= player_x.to_i64_wrap() + 4 {
+        if model.obstacle_height == 2 { "!SLIDE! " } else { "!JUMP! " }
+    } else { "" }
+    status = if model.phase == "lost" { "Over! [RESET]" } else if cue != "" { "${cue}[JUMP][SLIDE]" } else { "[JUMP][SLIDE][RESET]" }
     Screen.render_json(Screen.put_text(obstacle, 0, 19, status, normal))
 }
 
@@ -392,7 +405,7 @@ records = |model| {
 
 wants : Model -> Str
 wants = |model|
-    if model.phase == "playing" { "{\"v\":1,\"subscribe\":[\"time.tick:17\"],\"requests\":[]}" }
+    if model.phase == "playing" { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model).to_str()}\"],\"requests\":[]}" }
     else { "{}" }
 
 snapshot : Model -> Str
@@ -536,6 +549,9 @@ expect {
 
 expect restore("invalid snapshot").phase == "playing"
 
+# The clock starts slow enough to react to and quickens with the speed level.
+expect tick_ms(init(0)) == 120 and tick_ms({ ..init(0), ticks: 25 }) == 105 and tick_ms({ ..init(0), ticks: 500 }) == 75
+
 # Pickup oracle: coin boosts coins/total_score; boost grants shield that absorbs a hit.
 expect {
     with_coin = { ..init(5), pickup_x: 4, pickup_y: 0, pickup_kind: 1, obstacle_x: 15 }
@@ -618,4 +634,17 @@ expect {
         and mutated_py != snap42
         and restore(mutated_py) == base
         and compute_hash({ ..init(0), ticks: 18446744073709551615, obstacle_x: -9223372036854775808, pickup_x: 9223372036854775807, velocity_y: -17 }) != 0
+}
+
+# Lane RL: up/space jump, airborne slide slams down, cue + buttons shown,
+# reset after a crash deals the next seed keeping the best score.
+expect {
+    air = input({ ..init(0), player_y: 3, velocity_y: 1 }, "down")
+    lost = { ..init(0), phase: "lost", score: 50 }
+    again = input(lost, "reset")
+    input(init(0), "up").velocity_y == 3 and input(init(0), "space").velocity_y == 3 and
+        air.player_y == 0 and air.slide_ticks == 4 and
+        Str.contains(view({ ..init(0), obstacle_x: 6, obstacle_height: 1 }), "!JUMP!") and
+        Str.contains(view(init(0)), "[JUMP][SLIDE][RESET]") and
+        again.seed == 1 and again.best_score == 50 and again.phase == "playing"
 }

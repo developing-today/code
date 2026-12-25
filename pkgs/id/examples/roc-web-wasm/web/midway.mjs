@@ -297,10 +297,10 @@ export const midway = new Map([
     [["w","North"],["d","East"],["s","South"],["a","West"],["tick","Tick"],["x","Next round"]])],
   ["hex-tactics", game("Hex Tactics",
     "Radius-3 axial hex skirmish for two sides or a deterministic AI bot. Move infantry, archers and riders across seeded shrine, hill and forest terrain; hold the shrine three rounds or eliminate the rival squad.",
-    [["move q1,r1 q2,r2","Move"],["attack q1,r1 q2,r2","Attack"],["end","End turn"],["bot","Toggle bot"],["reset","Reset"]])],
+    [["end","End turn"],["bot","Computer plays B"],["reset","New match"]])],
   ["cart-runner", game("Cart Runner",
     "Fantasy-console fixed-tick endless runner with jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking and replay hash verification.",
-    [["jump","Jump"],["slide","Slide"],["tick","Tick"],["reset","Reset"]], ["time.tick"])],
+    [["jump","Jump"],["slide","Slide"],["reset","Restart"]], ["time.tick"])],
 ]);
 
 export function gameKey(key) {
@@ -308,7 +308,9 @@ export function gameKey(key) {
   if (key === " " || key === "Enter") return "x";
   const arrow = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"].indexOf(key);
   if (arrow >= 0) return arrows[arrow][0];
-  if (key === "reset" || key === "tick") return key;
+  // Word commands that a touch button sends as is. No keyboard event's key is
+  // spelled in lower case like these, so they never shadow a typed key.
+  if (["reset","tick","end","bot","jump","slide"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 

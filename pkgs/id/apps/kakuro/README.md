@@ -16,7 +16,7 @@ The app is pure: it reads no clock and no random source. Each puzzle's grid and 
 
 ## Hidden information
 
-The puzzle's own digits are never shown. Views and records carry the shape, the clues, the entries, the pencil marks, the tally and the journal. A snapshot is the seed and the accepted moves; a restore replays them, so each puzzle is always the one the seed dealt, and a move list that does not replay is refused. The viewer may be `p1`, who solves, or `spectator`, who only watches.
+A live arcade score (100 a run full and right, 10 a filled cell, 50 off a broken run, 150 off a hint, 500 for the solve) and a button row show in the view; solving reports the score and a grade by hints taken (S/A/B/C). The puzzle's own digits are never shown. Views and records carry the shape, the clues, the entries, the pencil marks, the tally and the journal. A snapshot is the seed and the accepted moves; a restore replays them, so each puzzle is always the one the seed dealt, and a move list that does not replay is refused. The viewer may be `p1`, who solves, or `spectator`, who only watches.
 
 ## Commands
 
@@ -28,6 +28,7 @@ The puzzle's own digits are never shown. Views and records carry the shape, the 
 | `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
 | `check`                     | Count right runs and name the broken ones    |
 | `hint`                      | Fill the first empty or wrong cell           |
+| `undo`                      | Take back the last set, clear, mark or hint  |
 | `next`                      | Deal the next puzzle once this one is solved |
 | `new <seed>`                | Start a new match                            |
 | `help`, `quit`              | Show the commands, or end the session        |
@@ -44,3 +45,11 @@ bash apps/kakuro/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
+## Manifest contract (`app.toml`)
+
+- **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/kakuro"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/kakuro-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 19 inline `expect` tests)
+- **Adapter build outputs:** `program/kakuro.wasm`, `web/kakuro-web.wasm`, and `stdio/kakuro-stdio`

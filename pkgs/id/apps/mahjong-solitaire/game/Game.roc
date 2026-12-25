@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -343,7 +344,9 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "next" and List.len(args) == 1 {
+        if model.won or model.lost { deal(model.seed + 1) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed) }
     } else if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
@@ -435,6 +438,10 @@ next_state = |model, move| {
             Ok(before) => Ok({ ..model, faces: before, undo: List.drop_last(model.undo, 1), selected: no_tile })
             Err(_) => Err(Illegal)
         }
+    } else if command == "hint" and List.len(args) == 1 {
+        free = free_tiles(model.faces)
+        first = List.fold(free, no_tile, |acc, i| if acc == no_tile and List.any(free, |j| j != i and matches(List.get(model.faces, i) ?? gone, List.get(model.faces, j) ?? gone)) { i } else { acc })
+        if first == no_tile { Err(Illegal) } else { Ok({ ..model, selected: first }) }
     } else if command == "shuffle" and List.len(args) == 1 {
         if has_pair(model.faces) {
             Err(Illegal)
@@ -465,12 +472,13 @@ tile_at = |faces, x, y| List.fold(RocList.range(0, tile_count), no_tile, |best, 
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click
         if !valid {
             model
         } else if button == "primary" {
-            i = tile_at(model.faces, number_field(event, "x"), number_field(event, "y"))
+            i = tile_at(model.faces, tap.x, tap.y)
             if i == no_tile { model } else { apply_move(model, "select ${(i + 1).to_str()}") }
         } else if button == "secondary" {
             apply_move(model, "deselect")
@@ -509,6 +517,24 @@ map_cell = |model, x, y| {
     }
 }
 
+## Live score: 100 per pair cleared, -25 per hint, -50 per shuffle.
+score_of : Model -> U64
+score_of = |model| {
+    left = List.len(List.keep_if(model.faces, |f| f != gone))
+    cleared = (tile_count - left) / 2
+    hints = List.len(List.keep_if(model.history, |h| h == "hint"))
+    gross = cleared * 100
+    cost = hints * 25 + model.shuffles * 50
+    if gross > cost { gross - cost } else { 0 }
+}
+
+## How many distinct free matching pairs are open right now.
+open_pairs : Model -> U64
+open_pairs = |model| {
+    free = free_tiles(model.faces)
+    List.fold(free, 0, |acc, i| acc + List.len(List.keep_if(free, |j| j > i and matches(List.get(model.faces, i) ?? gone, List.get(model.faces, j) ?? gone))))
+}
+
 view : Model -> Str
 view = |model| {
     rows = List.map(RocList.range(0, 16), |y| Str.join_with(List.map(RocList.range(0, 30), |x| map_cell(model, x, y)), ""))
@@ -517,11 +543,11 @@ view = |model| {
     free_text = Str.join_with(List.map(free, |i| "${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}"), " ")
     status =
         if model.won {
-            "CLEARED in ${List.len(model.history).to_str()} moves with ${model.shuffles.to_str()} shuffles"
+            "CLEARED score=${score_of(model).to_str()} in ${List.len(model.history).to_str()} moves with ${model.shuffles.to_str()} shuffles - next deals a new turtle"
         } else if model.lost {
             "STUCK: no free pair matches and no shuffle can clear the rest - reset or new"
         } else if has_pair(model.faces) {
-            "${left.to_str()} tiles left - ${List.len(free).to_str()} free - shuffles ${model.shuffles.to_str()}"
+            "${left.to_str()} tiles left - score=${score_of(model).to_str()} - ${open_pairs(model).to_str()} open pairs${if open_pairs(model) == 1 { " DANGER only one pair open" } else { "" }} - shuffles ${model.shuffles.to_str()}"
         } else {
             "${left.to_str()} tiles left - no free pair matches: shuffle or undo"
         }
@@ -531,7 +557,7 @@ view = |model| {
         } else {
             "Selected ${(model.selected + 1).to_str()}:${face_code(List.get(model.faces, model.selected) ?? gone)}"
         }
-    help = "select <id>, match <id> <id>, deselect, undo, shuffle (only when stuck), reset, new <seed>"
+    help = "[Hint] [Undo] [Shuffle] [Next] [Reset] select <id>, match <id> <id>, deselect, hint (-25, selects a matching tile), undo, shuffle (only when stuck), next (after clear/stuck), reset, new <seed>"
     Str.join_with(List.concat(List.concat(["MAHJONG SOLITAIRE turtle seed=${model.seed.to_str()}"], rows), [status, selected_line, "Free: ${free_text}", help]), "\n")
 }
 
@@ -555,7 +581,7 @@ records = |model| {
         { key: "free", value: RocJson.Bool(is_free(model.faces, i)) },
     ])
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("mahjong-solitaire") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -564,6 +590,8 @@ records = |model| {
             { key: "selected", value: RocJson.Number(if model.selected == no_tile { "0" } else { (model.selected + 1).to_str() }) },
             { key: "has_pair", value: RocJson.Bool(has_pair(model.faces)) },
             { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
+            { key: "score", value: RocJson.Number(score_of(model).to_str()) },
+            { key: "open_pairs", value: RocJson.Number(open_pairs(model).to_str()) },
             { key: "can_undo", value: RocJson.Bool(!(List.is_empty(model.undo))) },
             { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
             { key: "won", value: RocJson.Bool(model.won) },
@@ -579,6 +607,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -588,7 +617,7 @@ records = |model| {
 ## the moves; the tiles left, selection, shuffles and end flags are kept as
 ## checks. Faces are not stored, so covered faces stay out of saves too.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -599,6 +628,7 @@ snapshot = |model| encode(
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "lost", value: RocJson.Bool(model.lost) },
     ]),
+    "{}",
 )
 
 ## Re-deal the seed and replay. Any move that does not apply, or a check
@@ -606,17 +636,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             left = List.len(List.keep_if(m.faces, |f| f != gone))
-            consistent = replayed.ok and has_numeric_field(doc, "left") and number_field(doc, "left") == left and number_field(doc, "selected") == m.selected and has_numeric_field(doc, "shuffles") and number_field(doc, "shuffles") == m.shuffles and bool_field(doc, "won") == m.won and bool_field(doc, "lost") == m.lost
+            consistent = replayed.ok and RocJson.has_number_u64(doc, "left") and RocJson.get_number_u64_or(doc, "left", 0) == left and RocJson.get_number_u64_or(doc, "selected", 0) == m.selected and RocJson.has_number_u64(doc, "shuffles") and RocJson.get_number_u64_or(doc, "shuffles", 0) == m.shuffles and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost
             if consistent { m } else { init(0) }
         }
     }
@@ -624,18 +654,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -648,9 +666,6 @@ plan_moves = |seed| match arrange(List.repeat(0, tile_count), full_pairs, deal_s
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## The first item that passes, or the fallback.
 first_where : List(U64), U64, (U64 -> Bool) -> U64
@@ -751,10 +766,10 @@ expect {
 }
 expect {
     g = deal(3)
-    top = update(g, 0, click("primary", 13, 7))
-    corner = update(g, 0, click("primary", 2, 15))
-    away = update(top, 0, click("secondary", 0, 0))
-    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, click("primary", 0, 0)) == g and update(g, 0, click("middle", 13, 7)) == g
+    top = update(g, 0, Pointer.click("primary", 13, 7))
+    corner = update(g, 0, Pointer.click("primary", 2, 15))
+    away = update(top, 0, Pointer.click("secondary", 0, 0))
+    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, Pointer.click("primary", 0, 0)) == g and update(g, 0, Pointer.click("middle", 13, 7)) == g
 }
 
 ## Undo takes back the last removal.
@@ -823,4 +838,21 @@ expect {
     uncovered = List.len(List.keep_if(RocList.range(0, tile_count), |i| is_uncovered(g.faces, i)))
     hidden = List.len(Str.split_on(records(g), "\"face\":\"??\"")) - 1
     uncovered == 84 and hidden == 60 and !(Str.contains(snapshot(g), "\"p1\"")) and Str.contains(view(g), "MAHJONG SOLITAIRE turtle seed=6")
+}
+
+## Hint/score/next/buttons (lane SK): hint selects a free matching tile and
+## replays through snapshots, a cleared pair scores 100, next re-deals.
+expect {
+    g = deal(6)
+    hinted = update(g, 0, "hint")
+    matched = update(g, 0, List.first(plan_moves(6)) ?? "")
+    done = play(g, plan_moves(6))
+    hinted.selected != no_tile and is_free(hinted.faces, hinted.selected)
+    and restore(snapshot(hinted)) == hinted
+    and score_of(matched) == 100
+    and open_pairs(g) > 0
+    and done.won and update(done, 0, "next") == deal(7)
+    and update(g, 0, "next") == g
+    and Str.contains(view(g), "[Hint] [Undo] [Shuffle] [Next]")
+    and Str.contains(view(g), "score=0")
 }

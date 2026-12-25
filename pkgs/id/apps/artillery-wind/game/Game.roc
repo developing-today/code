@@ -58,7 +58,7 @@ max_steps = 400
 
 ## Accepted inputs before the run ends.
 max_path : U64
-max_path = 600
+max_path = 2400
 
 seed_count : U64
 seed_count = 90
@@ -133,12 +133,6 @@ near = |a, b| gap(a, b) <= 1
 
 ## ---- seeded field --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## Two seeded hills on a flat plain, each a stepped tent.
 hill : U64, U64, U64 -> U64
 hill = |x, centre, height| {
@@ -149,15 +143,15 @@ hill = |x, centre, height| {
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    c1 = sample(s + 1, 8)
-    c2 = sample(c1.rng, 8)
-    a1 = sample(c2.rng, 5)
-    a2 = sample(a1.rng, 5)
+    c1 = Rng.park_miller_sample(s + 1, 8)
+    c2 = Rng.park_miller_sample(c1.rng, 8)
+    a1 = Rng.park_miller_sample(c2.rng, 5)
+    a2 = Rng.park_miller_sample(a1.rng, 5)
     heights = List.map(RocList.indices(columns), |x| {
         raised = 3 + hill(x, c1.index + 12, a1.index + 4) + hill(x, c2.index + 21, a2.index + 4)
         if raised > 13 { 13 } else { raised }
     })
-    wind = sample(a2.rng, 7)
+    wind = Rng.park_miller_sample(a2.rng, 7)
     {
         seed: s, difficulty, heights, rng: wind.rng, wind: wind.index,
         angle: 6, power: 20, volley: 1, trail: [], cpu_angle: 0, cpu_power: 0, points: 0,
@@ -182,7 +176,7 @@ cpu_pick : Model, List(U64) -> { rng : U64, pick : Pick }
 cpu_pick = |m, heights| {
     spread = if m.difficulty == 1 { 8 } else if m.difficulty == 2 { 6 } else { 4 }
     off = if spread > m.volley - 1 { spread - (m.volley - 1) } else { 0 }
-    side = sample(m.rng, 2)
+    side = Rng.park_miller_sample(m.rng, 2)
     aim = if side.index == 0 { own_column + off } else if own_column > off { own_column - off } else { 0 }
     chosen = List.fold(RocList.indices(13), { distance: 999, angle: 6, power: 20 }, |best, a|
         List.fold(RocList.indices(21), best, |inner, k| {
@@ -196,7 +190,7 @@ cpu_pick = |m, heights| {
 }
 
 winning : Model, Str -> Model
-winning = |m, why| { ..m, phase: "won", points: 300 + 20 * (volley_limit - m.volley), notice: "WIN! ${why}" }
+winning = |m, why| { ..m, phase: "won", points: m.points + 300 + 20 * (volley_limit - m.volley), notice: "WIN! ${why} Press n for the next field." }
 
 fire : Model -> Model
 fire = |m0| {
@@ -217,13 +211,21 @@ fire = |m0| {
             winning({ ..after, heights: dug }, "The enemy shelled itself.")
         } else {
             heights = if reply.impact == missing { dug } else { crater(dug, reply.impact) }
-            gust = sample(answer.rng, 7)
-            settled = { ..after, heights, rng: gust.rng, wind: gust.index }
+            gust = Rng.park_miller_sample(answer.rng, 7)
+            close = if shot.impact == missing or gap(shot.impact, rival_column) >= 6 { 0 } else { 30 - 5 * gap(shot.impact, rival_column) }
+            settled = { ..after, heights, rng: gust.rng, wind: gust.index, points: m.points + close }
             if m.volley >= volley_limit {
                 { ..settled, phase: "lost", notice: "Out of shells. Reset to retry." }
             } else {
-                missed = if shot.impact == missing { "Your shell left the field." } else { "Your shell landed in column ${(shot.impact + 1).to_str()}." }
-                { ..settled, volley: m.volley + 1, notice: "${missed} The enemy fired back." }
+                missed = if shot.impact == missing { "Your shell left the field." } else {
+                    off = gap(shot.impact, rival_column)
+                    close = if off <= 3 { " CLOSE!" } else { "" }
+                    "Your shell landed in column ${(shot.impact + 1).to_str()}, ${off.to_str()} from the enemy.${close}"
+                }
+                scored = if close > 0 { " Close! +${close.to_str()} pts." } else { "" }
+                spread = if m.difficulty == 1 { 8 } else if m.difficulty == 2 { 6 } else { 4 }
+                dialled = if spread <= m.volley { " Enemy aim is dialled in!" } else { "" }
+                { ..settled, volley: m.volley + 1, notice: "${missed}${scored} The enemy fired back.${dialled}" }
             }
         }
     }
@@ -239,15 +241,35 @@ adjust = |m, key|
     else if key == "s" and m.angle > 0 { { ..m, angle: m.angle - 1, path: "${m.path}s" } }
     else if key == "d" and m.power < 30 { { ..m, power: m.power + 1, path: "${m.path}d" } }
     else if key == "a" and m.power > 10 { { ..m, power: m.power - 1, path: "${m.path}a" } }
+    else if key == "h" and m.power < 30 { { ..m, power: if m.power + 5 > 30 { 30 } else { m.power + 5 }, path: "${m.path}h" } }
+    else if key == "g" and m.power > 10 { { ..m, power: if m.power < 15 { 10 } else { m.power - 5 }, path: "${m.path}g" } }
     else { m }
 
+## Buttons, words and capitals canonicalise to the tape byte, so the
+## default deck, text box and terminal all drive the same replay.
+canon : Str -> Str
+canon = |key|
+    if key == "W" or key == "up" or key == "angle+" { "w" }
+    else if key == "S" or key == "down" or key == "angle-" { "s" }
+    else if key == "D" or key == "right" or key == "power+" { "d" }
+    else if key == "A" or key == "left" or key == "power-" { "a" }
+    else if key == "X" or key == "fire" or key == "FIRE" or key == "shoot" or key == "enter" or key == "space" { "x" }
+    else if key == "n" { "next" }
+    else if key == "V" or key == "level" { "v" }
+    else if key == "power+5" { "h" }
+    else if key == "power-5" { "g" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canon(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "x" { capped(fire(m)) }
     else { capped(adjust(m, key)) }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
@@ -277,8 +299,10 @@ view : Model -> Str
 view = |m| {
     reply = if m.volley == 1 and m.cpu_power == 0 { "" } else { "  Enemy ${degrees(m.cpu_angle).to_str()} deg, power ${m.cpu_power.to_str()}" }
     aim = "Angle ${degrees(m.angle).to_str()} deg  Power ${m.power.to_str()}${reply}"
-    hint = if m.path == "" { "W/S angle  A/D power  X fire  V level before play" } else { "W/S angle  A/D power  X fire" }
-    "ARTILLERY DUEL  ${level(m)}  Volley ${m.volley.to_str()} of ${volley_limit.to_str()}  ${wind_text(m)}\n${field(m)}\n${aim}\n${m.notice}\n${hint}"
+    hint = if m.phase != "in_progress" { "[next] new field  [reset] retry" } else if m.path == "" { "[angle-][angle+] [power-][power+] [FIRE]  W/S angle  A/D power  G/H power -/+5  X fire  V level" } else { "[angle-][angle+] [power-][power+] [FIRE]  W/S angle  A/D power  G/H power -/+5  X fire" }
+    danger = if m.phase == "in_progress" and m.volley >= 18 { "  LAST VOLLEYS!" } else { "" }
+    prize = if m.phase == "won" { m.points } else { 300 + 20 * (volley_limit - m.volley) }
+    "ARTILLERY DUEL  ${level(m)}  Volley ${m.volley.to_str()} of ${volley_limit.to_str()}  ${wind_text(m)}  ${m.points.to_str()} pts  Win pays ${prize.to_str()}${danger}\n${field(m)}\n${aim}\n${m.notice}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -348,5 +372,13 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(
 expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("AW1104") == init(0) and restore("AW1002") == init(0) and restore("AW1") == init(0) and restore("bad") == init(0)
-expect Str.contains(view(init(0)), "Wind <<< 3") and Str.contains(view(init(0)), "Angle 45 deg  Power 20") and Str.contains(view(init(0)), "V level before play")
+expect Str.contains(view(init(0)), "Wind <<< 3") and Str.contains(view(init(0)), "Angle 45 deg  Power 20") and Str.contains(view(init(0)), "V level")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
+expect update(init(0), 1, "FIRE") == update(init(0), 1, "x") and update(init(0), 1, "power+5").power == 25 and update(init(0), 1, "power-5").power == 15
+expect {
+    done = play(init(0), route_zero)
+    nxt = update(done, 1, "next")
+    nxt.phase == "in_progress" and nxt.seed == 1 and nxt.difficulty == done.difficulty and update(init(0), 1, "next") == init(0)
+}
+expect update(play(start(0, 3), "x"), 1, "reset").difficulty == 3
+expect Str.contains(view(init(0)), "[FIRE]") and Str.contains(play(init(0), "x").notice, "from the enemy")

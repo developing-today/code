@@ -10,12 +10,12 @@ const adapted=new Set([
   'sudoku','akari-lightup','hitori','shogi',
   'tunnel-digger','chomper-maze','abyss-ledger','sokoban','rhythm-lanes','freecell',
   ...`artillery-wind asteroids backgammon basalt-borough battleship bellhop-peak berzerk-rooms
-  binairo bomber-arena brass-darts bricks bridge burrow burrow-bell cairn cave-copter cells
+  binairo bomber-arena brass-darts bricks bridge burrow burrow-bell cairn cart-runner cave-copter cells
   centipede-trail checkers chess cistern-keep citadel-race cloud-cobbler comet-rally
   compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing
   defender-scroll delta-works dockyard-dash domino-docks domino-topple drift-salvage
   emberhold euchre-table farkle faultline fleet-five gilded-draw glass-orchard glimmer-otter
-  go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes
+  go harbor-auction hearts hex-tactics honey-run ice-crown lantern-boxes lantern-karts lantern-lanes
   lantern-logic lemming-rescue light-trails loomdeep lunar-lander mancala marble-roll
   maze-race minesweeper mirror-market moon-wheel morris-mill night-ferryman orbit orbit-arcade orbit-sweep
   orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow

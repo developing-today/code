@@ -44,12 +44,12 @@ The **LINBIT DRBD + LINSTOR + Piraeus Operator v2** stack went through its highe
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | LINSTOR + DRBD `9.3.5` (Piraeus `v2.11+`) | OpenEBS Mayastor (SPDK) | Longhorn `v1.13` (SPDK v2) |
-| --- | --- | --- | --- |
-| **Data Path** | Kernel-space DRBD block replication (no dedicated CPU polling cores) | User-space SPDK NVMe-oF (dedicated polling cores; CFS throttling caveats) | User-space SPDK v2 (interrupt mode reduces idle CPU) |
-| **Homelab Power / CPU Idle** | Very low idle CPU & power on 3-node Threadripper cluster | High idle power if polling cores are pinned | Moderate with v2 interrupt mode |
-| **Talos Linux Integration** | Requires Talos `drbd` system extension matching exact kernel ABI | Pure userspace (hugepages + NVMe-oF) | Pure userspace (iSCSI/SPDK extensions) |
-| **Failure Mode Watchouts** | Kernel module version skew across upgrades; split-brain requires quorum (`>=3` nodes or tie-breaker) | CFS throttling & hugepage exhaustion | Rebuild amplification on large volumes |
+| Dimension                    | LINSTOR + DRBD `9.3.5` (Piraeus `v2.11+`)                                                            | OpenEBS Mayastor (SPDK)                                                   | Longhorn `v1.13` (SPDK v2)                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| **Data Path**                | Kernel-space DRBD block replication (no dedicated CPU polling cores)                                 | User-space SPDK NVMe-oF (dedicated polling cores; CFS throttling caveats) | User-space SPDK v2 (interrupt mode reduces idle CPU) |
+| **Homelab Power / CPU Idle** | Very low idle CPU & power on 3-node Threadripper cluster                                             | High idle power if polling cores are pinned                               | Moderate with v2 interrupt mode                      |
+| **Talos Linux Integration**  | Requires Talos `drbd` system extension matching exact kernel ABI                                     | Pure userspace (hugepages + NVMe-oF)                                      | Pure userspace (iSCSI/SPDK extensions)               |
+| **Failure Mode Watchouts**   | Kernel module version skew across upgrades; split-brain requires quorum (`>=3` nodes or tie-breaker) | CFS throttling & hugepage exhaustion                                      | Rebuild amplification on large volumes               |
 
 - **Upgrade Gotchas (Verified)**:
   - **RBAC Change in Piraeus**: Recent Piraeus releases tightened secret RBAC (removing default cluster-wide secret read); operators using **LINSTOR S3 Backups** must follow the upgrade guide to grant explicit secret access ([Piraeus Operator Releases](https://github.com/piraeusdatastore/piraeus-operator/releases)).

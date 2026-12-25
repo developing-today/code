@@ -106,8 +106,8 @@ suit_set = |suits| if suits == 1 { [3] } else if suits == 2 { [2, 3] } else { [0
 full_deck : U64 -> List(U64)
 full_deck = |suits| {
     kinds = suit_set(suits)
-    one = List.fold(kinds, [], |acc, s| List.concat(acc, List.map(seq(13), |r| s * 13 + r)))
-    List.fold(seq(8 / List.len(kinds)), [], |acc, _| List.concat(acc, one))
+    one = List.fold(kinds, [], |acc, s| List.concat(acc, List.map(RocList.indices(13), |r| s * 13 + r)))
+    List.fold(RocList.indices(8 / List.len(kinds)), [], |acc, _| List.concat(acc, one))
 }
 
 shuffled : U64, U64 -> List(U64)
@@ -130,7 +130,7 @@ shuffled = |seed, suits| {
 new_game : U64, U64 -> Model
 new_game = |seed, suits| {
     cards = shuffled(seed, suits)
-    piles = List.map(seq(pile_count), |i| {
+    piles = List.map(RocList.indices(pile_count), |i| {
         start = if i < 4 { i * 6 } else { 24 + (i - 4) * 5 }
         size = if i < 4 { 6 } else { 5 }
         List.sublist(cards, { start: start, len: size })
@@ -167,6 +167,8 @@ update = |model, _pid, raw| {
         "deal" => handle_deal(model)
         "new" => handle_new(model, cmd.args)
         "restart" => restarted(model)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE spider-solitaire" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
@@ -175,7 +177,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | deal | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
+help_text = "COMMANDS: move <from> <to> [count] | deal | hint | next | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -194,6 +196,51 @@ restarted : Model -> Model
 restarted = |model| {
     fresh = new_game(model.seed, model.suits)
     { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
+}
+
+## A legal move as "from to count", preferring one that turns a card up,
+## then a same-suit landing, then any landing; "" when none exists.
+hint_move : Model -> Str
+hint_move = |model| {
+    options = List.fold(RocList.indices(pile_count), [], |acc, from| List.fold(RocList.indices(pile_count), acc, |acc2, to| {
+        n = move_count(model, from, to, 0)
+        if from == to or n == 0 or move_refusal(model, from, to, 0) != "" {
+            acc2
+        } else {
+            src = list_at(model.piles, from)
+            reveals = List.len(src) - n == at(model.down, from) and at(model.down, from) > 0
+            base = at(src, List.len(src) - n)
+            target = List.last(list_at(model.piles, to)) ?? no_card
+            same_suit = target != no_card and suit(base) == suit(target)
+            rank_score = if reveals { 3 } else if same_suit { 2 } else if target == no_card { 0 } else { 1 }
+            List.append(acc2, { text: "move ${U64.to_str(from + 1)} ${U64.to_str(to + 1)} ${U64.to_str(n)}", rank_score: rank_score })
+        }
+    }))
+    best = List.fold(options, { text: "", rank_score: 0 }, |acc, o| if acc.text == "" or o.rank_score > acc.rank_score { o } else { acc })
+    best.text
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    hint = hint_move(model)
+    if won(model) {
+        { ..model, last_msg: "HINT won: next escalates suits" }
+    } else if hint != "" {
+        { ..model, last_msg: "HINT ${hint}" }
+    } else if !List.is_empty(model.stock) and !List.any(model.piles, List.is_empty) {
+        { ..model, last_msg: "HINT deal (no move open)" }
+    } else {
+        { ..model, last_msg: "HINT no moves left: restart or next" }
+    }
+}
+
+## Next game: after a win suits escalate 1 -> 2 -> 4; otherwise a fresh
+## seed at the same suits.
+handle_next : Model -> Model
+handle_next = |model| {
+    suits = if won(model) and model.suits == 1 { 2 } else if won(model) and model.suits == 2 { 4 } else { model.suits }
+    fresh = new_game(norm_seed(model.seed + 1), suits)
+    { ..fresh, steps: model.steps, last_msg: "NEXT ${fresh.last_msg}" }
 }
 
 ## `move 3 7` moves the run from pile 3 that fits on pile 7; `move 2 5 4`
@@ -278,7 +325,7 @@ movable = |model, i| {
     if up == 0 {
         0
     } else {
-        counted = List.fold(seq(up - 1), { len: 1, open: Bool.True }, |acc, k| {
+        counted = List.fold(RocList.indices(up - 1), { len: 1, open: Bool.True }, |acc, k| {
             if acc.open and follows(at(pile, len - 1 - k), at(pile, len - 2 - k)) {
                 { len: acc.len + 1, open: Bool.True }
             } else {
@@ -365,7 +412,7 @@ handle_deal = |model| {
             score: if model.score > 0 { model.score - 1 } else { 0 },
         }
         logged = log(dealt, "${U64.to_str(dealt.moves)}. dealt ten cards, ${U64.to_str(deals_left(dealt))} deals left")
-        swept = List.fold(seq(pile_count), logged, |m, i| collect(m, i))
+        swept = List.fold(RocList.indices(pile_count), logged, |m, i| collect(m, i))
         finished(swept, "DEALT ten cards, ${U64.to_str(deals_left(swept))} deals left")
     }
 }
@@ -389,7 +436,7 @@ pile_text = |model, i| {
     if List.is_empty(pile) {
         "(empty)"
     } else {
-        Str.join_with(List.concat(List.map(seq(d), |_| "##"), List.map(List.drop_first(pile, d), card_name)), " ")
+        Str.join_with(List.concat(List.map(RocList.indices(d), |_| "##"), List.map(List.drop_first(pile, d), card_name)), " ")
     }
 }
 
@@ -400,8 +447,10 @@ projection = |model| {
         "stock: ${U64.to_str(deals_left(model))} deals left",
         "finished runs: ${U64.to_str(List.len(model.done))} of 8 (${finished_runs})",
         "score: ${U64.to_str(model.score)}",
+        "goal: 8 runs; win then next escalates 1->2->4 suits${if !won(model) and hint_move(model) == "" { " DANGER no moves open" } else { "" }}",
+        "[Hint] [Deal] [Next] [Restart]",
     ]
-    List.concat(head, List.map(seq(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}"))
+    List.concat(head, List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}"))
 }
 
 status_line : Model -> Str
@@ -431,6 +480,8 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("Spider Solitaire", root, [
         Ui.action("deal", "deal", "Deal from the stock"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next game"),
         Ui.action("new", "new", "New game"),
         Ui.action("restart", "restart", "Restart game"),
         Ui.action("help", "help", "Help"),
@@ -448,13 +499,13 @@ records : Model -> Str
 records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("spider-solitaire") },
     { key: "suits", value: num(model.suits) },
-    { key: "piles", value: RocJson.Array(List.map(seq(pile_count), |i| RocJson.String(pile_text(model, i)))) },
+    { key: "piles", value: RocJson.Array(List.map(RocList.indices(pile_count), |i| RocJson.String(pile_text(model, i)))) },
     { key: "deals_left", value: num(deals_left(model)) },
     { key: "finished_runs", value: RocJson.Array(List.map(model.done, |s| RocJson.String(suit_word(s)))) },
     { key: "moves", value: num(model.moves) },
     { key: "score", value: num(model.score) },
     { key: "won", value: RocJson.Bool(won(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -483,7 +534,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "done", value: RocJson.Array(List.map(model.done, num)) },
     { key: "moves", value: num(model.moves) },
     { key: "score", value: num(model.score) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -499,7 +550,7 @@ restore = |raw| match RocJson.decode(raw) {
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             suits = RocJson.get_u64_or(obj, "suits", 0)
-            pile_texts = List.map(RocJson.get_array_or(obj, "piles", []), json_as_str)
+            pile_texts = RocJson.get_strings_or(obj, "piles", [])
             stock_text = RocJson.get_string_or(obj, "stock", "")
             piles = List.map(pile_texts, cards_in)
             stock = cards_in(stock_text)
@@ -508,9 +559,9 @@ restore = |raw| match RocJson.decode(raw) {
             score = RocJson.get_u64_or(obj, "score", 99999)
             words_ok = List.all(List.append(pile_texts, stock_text), |t| word_count(t) == List.len(cards_in(t)))
             shape_ok = seed > 0 and seed < 1000000007 and (suits == 1 or suits == 2 or suits == 4) and List.len(piles) == pile_count and List.len(down) == pile_count and List.len(stock) % pile_count == 0 and List.len(stock) <= 50 and List.len(done) <= 8 and score <= start_score + 800
-            down_ok = List.all(seq(pile_count), |i| down_fits(List.len(list_at(piles, i)), at(down, i)))
+            down_ok = List.all(RocList.indices(pile_count), |i| down_fits(List.len(list_at(piles, i)), at(down, i)))
             done_ok = List.all(done, |s| holds(suit_set(suits), s))
-            held = List.concat(List.concat(List.fold(piles, [], List.concat), stock), List.fold(done, [], |acc, s| List.concat(acc, List.map(seq(13), |r| s * 13 + r))))
+            held = List.concat(List.concat(List.fold(piles, [], List.concat), stock), List.fold(done, [], |acc, s| List.concat(acc, List.map(RocList.indices(13), |r| s * 13 + r))))
             cards_ok = same_cards(held, full_deck(suits))
             if !shape_ok or !words_ok or !down_ok or !done_ok or !cards_ok {
                 init(0)
@@ -524,7 +575,7 @@ restore = |raw| match RocJson.decode(raw) {
                     done: done,
                     moves: RocJson.get_u64_or(obj, "moves", 0),
                     score: score,
-                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    journal: Panel.journal_read(obj, max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spider-solitaire")),
                 }
@@ -544,7 +595,7 @@ word_count = |text| List.len(List.keep_if(Str.split_on(text, " "), |w| w != ""))
 
 ## The two lists hold the same cards, each as many times.
 same_cards : List(U64), List(U64) -> Bool
-same_cards = |a, b| List.len(a) == List.len(b) and List.all(seq(52), |v| count_of(a, v) == count_of(b, v))
+same_cards = |a, b| List.len(a) == List.len(b) and List.all(RocList.indices(52), |v| count_of(a, v) == count_of(b, v))
 
 count_of : List(U64), U64 -> U64
 count_of = |cards, v| List.len(List.keep_if(cards, |c| c == v))
@@ -599,17 +650,10 @@ holds : List(U64), U64 -> Bool
 holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -624,7 +668,7 @@ run : Model, List(Str) -> Model
 run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
 zeros : List(U64)
-zeros = List.map(seq(pile_count), |_| 0)
+zeros = List.map(RocList.indices(pile_count), |_| 0)
 
 ## A four-suit table with the given piles, face-down counts and stock.
 table : List(Str), List(U64), Str -> Model
@@ -633,8 +677,8 @@ table = |piles, down, stock| {
     {
         ..start,
         suits: 4,
-        piles: List.map(seq(pile_count), |i| cards_in(at_str(piles, i))),
-        down: List.map(seq(pile_count), |i| at(down, i)),
+        piles: List.map(RocList.indices(pile_count), |i| cards_in(at_str(piles, i))),
+        down: List.map(RocList.indices(pile_count), |i| at(down, i)),
         stock: cards_in(stock),
     }
 }
@@ -645,7 +689,7 @@ quiet = |model| { ..model, last_msg: "", steps: 0 }
 
 ## Every card of the game: the piles, the stock and the finished runs.
 all_cards : Model -> List(U64)
-all_cards = |model| List.concat(List.concat(List.fold(model.piles, [], List.concat), model.stock), List.fold(model.done, [], |acc, s| List.concat(acc, List.map(seq(13), |r| s * 13 + r))))
+all_cards = |model| List.concat(List.concat(List.fold(model.piles, [], List.concat), model.stock), List.fold(model.done, [], |acc, s| List.concat(acc, List.map(RocList.indices(13), |r| s * 13 + r))))
 
 ## A random player: a deal now and then, otherwise a random move.
 wander : Model, U64, U64 -> Model
@@ -788,7 +832,7 @@ expect {
     start = run(init(11), ["new 11 2"])
     script = ["move 1 2", "move 3 4", "deal", "move 5 6", "move 7 8", "deal", "move 2 9", "move 10 1", "deal"]
     finish = run(start, script)
-    List.all(seq(List.len(script) + 1), |k| {
+    List.all(RocList.indices(List.len(script) + 1), |k| {
         s = run(start, List.take_first(script, k))
         restore(snapshot(s)) == s
     })
@@ -806,4 +850,20 @@ expect {
     and restore(snapshot({ ..played, down: RocList.replace_at(played.down, 0, 99) })) == init(0)
     and (List.is_empty(played.stock) or restore(snapshot(bent)) == init(0))
     and restore("junk") == init(0)
+}
+
+# Hint/next/buttons (lane SK): hint names a legal move or says none, a win
+# escalates suits on next, buttons are declared in the projection.
+expect {
+    g = init(11)
+    hinted = update(g, 1, "hint")
+    hint = hint_move(g)
+    moved = if hint == "" { g } else { update(g, 1, hint) }
+    won_game = { ..g, done: [0, 0, 0, 0, 0, 0, 0, 0] }
+    nxt = update(won_game, 1, "next")
+    Str.starts_with(hinted.last_msg, "HINT ")
+    and hinted.piles == g.piles
+    and (hint == "" or moved.moves == g.moves + 1)
+    and nxt.suits == 2 and Str.starts_with(nxt.last_msg, "NEXT ")
+    and Str.contains(Str.join_with(projection(g), "\n"), "[Hint] [Deal] [Next]")
 }

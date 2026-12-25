@@ -16,8 +16,11 @@ async function mobile(signIn = true) {
   p.setDefaultTimeout(14000);
   if (signIn) {
     await p.goto(origin+"/try/store/?account=1");
-    await p.locator("#device-id:enabled").tap();
     await p.locator("#active-profile .id-person").waitFor();
+    const profile = p.locator("dialog.id-inspector[open]");
+    await profile.waitFor();
+    await profile.getByRole("button",{name:"Done",exact:true}).tap();
+    await profile.waitFor({state:"detached"});
   }
   return p;
 }
@@ -34,8 +37,9 @@ try {
   owner = await mobile();
   writer = await mobile();
   await owner.setViewportSize({width:390,height:844});
-  const collaborator = await writer.locator("#active-profile .id-person").getAttribute("title");
-  await owner.locator('a[href="/try/pages/"]').first().tap();
+  const collaborator = await writer.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
+  await owner.locator(".id-shell-toggle").tap();
+  await owner.locator('.id-shell-nav a[href="/try/pages/"]').tap();
   await owner.locator("#new-page:enabled").tap();
   assert.equal(await owner.locator("#page-scope").inputValue(),"personal");
   await owner.locator("#page-title").fill("Flight journal");

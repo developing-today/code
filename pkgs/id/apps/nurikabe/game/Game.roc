@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
@@ -20,6 +21,7 @@ Command : [
     Mark(U64, U8),
     Cycle(U64),
     UndoLast,
+    Hint,
     Invalid,
 ]
 
@@ -73,7 +75,7 @@ max_island : U64
 max_island = 8
 
 help_line : Str
-help_line = "sea B3, dot B3 or clear B3 marks a cell, B3 alone cycles it, undo, new, reset"
+help_line = "sea B3, dot B3 or clear B3 marks a cell, B3 alone cycles it, undo, hint, new, reset\n[Undo] [Hint] [New] [Reset]"
 
 intro : Str
 intro = "Paint the sea: each island holds one number and that many cells, the sea is one piece, and no 2x2 block is all sea."
@@ -346,6 +348,23 @@ solved = |model| {
     }
 }
 
+## Live arcade score: correct sea and completed islands pay, wrong
+## sea, pools and split sea cost. Derived, so replay needs no field.
+islands_complete : Model -> U64
+islands_complete = |model| List.count_if(clue_cells(model), |c| List.len(component(c, |k| !is_sea(model, k))) == clue_at(model, c).to_u64())
+
+overfilled : Model -> Bool
+overfilled = |model| List.any(clue_cells(model), |c| island_size(model, c) > clue_at(model, c).to_u64())
+
+score : Model -> U64
+score = |model| {
+    correct = List.count_if(all_cells, |c| is_sea(model, c) and owner_of(model.owner, c) == sea_owner)
+    wrong = sea_count(model) - correct
+    earned = correct * 10 + islands_complete(model) * 50 + (if model.won { 200 } else { 0 })
+    owed = wrong * 15 + pools(model) * 20 + (if sea_parts(model) > 1 { (sea_parts(model) - 1) * 10 } else { 0 })
+    if earned > owed { earned - owed } else { 0 }
+}
+
 # --- commands --------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
@@ -371,6 +390,12 @@ apply = |model, command| match command {
     }
     Mark(cell, mark) => set_mark(model, cell, mark)
     Cycle(cell) => set_mark(model, cell, (mark_at(model, cell) + 1) % 3)
+    Hint => {
+        target = List.fold(all_cells, no_cell, |found, c| {
+            if found == no_cell and owner_of(model.owner, c) == sea_owner and mark_at(model, c) != 1 { c } else { found }
+        })
+        if target == no_cell { model } else { set_mark(model, target, 1) }
+    }
     UndoLast =>
         if model.won {
             model
@@ -397,6 +422,10 @@ set_mark = |model, cell, mark| {
         marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
+        } else if pools(marked) > 0 {
+            { ..marked, message: "Pool! A 2x2 block of sea at ${cell_name(cell)}." }
+        } else if overfilled(marked) {
+            { ..marked, message: "An island is overfull after ${cell_name(cell)}." }
         } else if mark == 1 {
             { ..marked, message: "${cell_name(cell)} is sea." }
         } else if mark == 2 {
@@ -417,6 +446,10 @@ canonical = |next, command| match command {
     Mark(cell, _mark) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     Cycle(cell) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
     UndoLast => "undo"
+    Hint => match List.last(next.undo) {
+        Ok(entry) => "sea ${cell_name(entry.cell)}"
+        Err(_) => ""
+    }
     Invalid => ""
 }
 
@@ -461,6 +494,8 @@ parse_command = |raw| {
             NewPuzzle
         } else if text == "undo" {
             UndoLast
+        } else if text == "hint" or text == "h" {
+            Hint
         } else if count == 1 and parse_cell(first) != no_cell {
             Cycle(parse_cell(first))
         } else if count == 2 and mark_code(first) <= 2 and parse_cell(second) != no_cell {
@@ -475,10 +510,18 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
-        if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
+        tap = Pointer.read(doc)
+        valid = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
+        if valid and (y == 8 or y == 13) {
+            ## Button row under the grid: [Undo] [Hint] [New] [Reset].
+            if x < 7 { UndoLast }
+            else if x < 14 { Hint }
+            else if x < 20 { NewPuzzle }
+            else if x < 27 { Reset }
+            else { Invalid }
+        } else if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
             Cycle((y - 1) * side + (x - 4) / 2)
         } else {
             Invalid
@@ -508,14 +551,14 @@ grid_lines = |model| {
 }
 
 island_texts : Model -> List(Str)
-island_texts = |model| List.map(clue_cells(model), |c| "${cell_name(c)} ${island_size(model, c).to_str()}/${clue_at(model, c).to_str()}")
+island_texts = |model| List.map(clue_cells(model), |c| "${cell_name(c)} ${island_size(model, c).to_str()}/${clue_at(model, c).to_str()}${if island_size(model, c) > clue_at(model, c).to_u64() { "!" } else { "" }}")
 
 view : Model -> Str
 view = |model| {
     state = if model.won { "solved" } else { "solving" }
     title = "NURIKABE 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
     islands = "Islands: ${Str.join_with(island_texts(model), ", ")}"
-    status = "Sea ${sea_count(model).to_str()} · Sea parts ${sea_parts(model).to_str()} · Pools ${pools(model).to_str()} · Moves ${model.moves.to_str()}"
+    status = "Sea ${sea_count(model).to_str()} · Sea parts ${sea_parts(model).to_str()} · Pools ${pools(model).to_str()} · Moves ${model.moves.to_str()} · Score ${score(model).to_str()} · Islands ${islands_complete(model).to_str()}/${List.len(clue_cells(model)).to_str()}"
     "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${islands}\n${status}\n${model.message}\n${help_line}"
 }
 
@@ -538,18 +581,19 @@ records : Model -> Str
 records = |model| {
     outcome = if model.won { "won" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("nurikabe") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
         { key: "clues", value: RocJson.Array(List.map(clue_cells(model), |c| RocJson.String("${cell_name(c)} ${clue_at(model, c).to_str()}"))) },
         { key: "cells", value: RocJson.String(cells) },
-        { key: "islands", value: RocJson.Array(List.map(island_texts(model), |t| RocJson.String(t))) },
+        { key: "islands", value: RocJson.from_strings(island_texts(model)) },
         { key: "sea", value: RocJson.Number(sea_count(model).to_str()) },
         { key: "sea_parts", value: RocJson.Number(sea_parts(model).to_str()) },
         { key: "pools", value: RocJson.Number(pools(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },
@@ -559,9 +603,10 @@ records = |model| {
             { key: "result_kind", value: RocJson.String("puzzle") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
             { key: "outcome", value: RocJson.String(outcome) },
+            { key: "score", value: RocJson.Number(score(model).to_str()) },
             { key: "summary", value: RocJson.String("${sea_count(model).to_str()} sea cells, ${model.moves.to_str()} moves") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
@@ -579,17 +624,6 @@ list_empty = |items| List.len(items) == 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 # --- tests -------------------------------------------------------------------------
 
@@ -656,12 +690,12 @@ expect {
 expect {
     m = play(3, ["sea a1", "b2", "b2", "undo", "new", "d4", "dot e5"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
-    ]))
+    ]), "{}")
     m.history == ["sea B2", "dot B2", "undo", "new", "sea D4", "dot E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 
@@ -669,4 +703,17 @@ expect {
 expect {
     m = init(0)
     List.all(["", "h1", "a8", "a4", "sea a4", "clear a1", "sea", "paint a1", "sea a1 b1", "undo", "reset", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":3,\"y\":1}"], |bad| update(m, 0, bad) == m)
+}
+
+expect {
+    m = update(init(0), 0, "hint")
+    m.history == ["sea A1"] and score(m) == 10 and restore(snapshot(m)) == m
+}
+expect {
+    click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":8,\"y\":8}"
+    update(init(0), 0, click).history == ["sea A1"] and Str.contains(view(init(0)), "[Hint]")
+}
+expect {
+    m = play(0, solve_commands(init(0)))
+    m.won and score(m) > 200 and islands_complete(m) == List.len(clue_cells(m))
 }

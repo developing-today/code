@@ -189,12 +189,14 @@ tap = |model, lane| {
         (List.get(model.marks, i) ?? 1) == 0 and note.lane == lane and gap(note.at, model.ticks) <= window
     })
     match List.first(open) {
-        Err(_) => { ..model, last: "stray", outcome: "stray" }
+        # A stray tap breaks the combo, so mashing every lane cannot
+        # farm hits: you have to tap the lane that is actually due.
+        Err(_) => { ..model, combo: 0, last: "stray", outcome: "stray" }
         Ok(i) => {
             note = List.get(model.notes, i) ?? { lane, at: model.ticks }
             perfect = gap(note.at, model.ticks) <= perfect_window
             combo = model.combo + 1
-            judged = if perfect { "perfect" } else { "good" }
+            judged = if perfect { "perfect" } else if model.ticks < note.at { "early" } else { "late" }
             {
                 ..model,
                 marks: List.set(model.marks, i, if perfect { 1 } else { 2 }) ?? model.marks,
@@ -415,12 +417,16 @@ expect idle.ticks == 40 and List.take_first(idle.marks, 4) == [3, 0, 0, 0] and i
 # Timing windows: 35 is a miss boundary for the note at 32.
 expect (update(update(seed0, 1, "step 31"), 1, "d")).last == "perfect"
 expect (update(update(seed0, 1, "step 33"), 1, "1")).last == "perfect"
-expect (update(update(seed0, 1, "step 29"), 1, "tap 1")).last == "good"
-expect (update(update(seed0, 1, "step 35"), 1, "d")).last == "good"
+expect (update(update(seed0, 1, "step 29"), 1, "tap 1")).last == "early"
+expect (update(update(seed0, 1, "step 35"), 1, "d")).last == "late"
 expect (update(seed0, 1, "step 36")).last == "miss" and (update(update(seed0, 1, "step 36"), 1, "d")).last == "stray"
 expect (update(update(seed0, 1, "step 28"), 1, "d")).last == "stray"
 expect (update(update(seed0, 1, "step 32"), 1, "f")).last == "stray"
 expect (update(update(seed0, 1, "step 32"), 1, "d")).score == 300
+expect {
+    hit = update(update(seed0, 1, "step 32"), 1, "d")
+    hit.combo == 1 and update(hit, 1, "f").combo == 0 and update(hit, 1, "f").last == "stray"
+}
 expect points(300, 0) == 300 and points(300, 5) == 450 and points(100, 30) == 400 and points(100, 99) == 400
 
 # A host tick is the same step as a text tick.

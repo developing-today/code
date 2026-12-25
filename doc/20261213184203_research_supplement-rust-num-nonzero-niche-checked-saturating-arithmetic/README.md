@@ -39,3 +39,8 @@ This supplement synthesizes `core::num::NonZero<T>` layout guarantees, FFI ABI c
 
 - [`std::num::NonZeroUsize` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/num/type.NonZeroUsize.html)
 - [`core/num/nonzero.rs` -- Rust Standard Library Source](https://doc.rust-lang.org/src/core/num/nonzero.rs.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Immediate Undefined Behavior constructing `NonZero<T>` from `0` | Calling `NonZero::new_unchecked(0)` or transmuting a zeroed buffer into `NonZero<T>` | Use `NonZero::new(v)` (including in `const` contexts) and reserve `new_unchecked` only for mathematically proven non-zero invariants |
+| Silent wraparound bugs in release builds | Using raw `+`/`*` on counters, buffer sizes, or timestamps instead of explicit overflow semantics | Use `checked_*`, `saturating_*`, or `wrapping_*` explicitly to encode intended overflow behavior across both debug and release profiles |
+| Wasted struct padding on optional IDs / file descriptors | Storing `Option<u64>` (16 bytes) instead of `Option<NonZero<u64>>` (8 bytes) when `0` is a sentinel | Represent non-zero domain IDs and capacities as `NonZero<T>` to halve `Option` footprint and document the invariant in the type system |

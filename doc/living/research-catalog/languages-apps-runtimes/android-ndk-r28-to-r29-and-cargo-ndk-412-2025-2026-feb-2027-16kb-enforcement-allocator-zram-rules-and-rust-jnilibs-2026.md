@@ -15,12 +15,14 @@
 ## 1. Executive Summary
 
 By late 2026, Android's native toolchain has consolidated around **Android NDK `r29`** (`29.0.14206865`, released October 2025 alongside `r27d` LTS, with `r28` no longer offered as a primary download) ([NDK Revision History](https://developer.android.com/ndk/downloads/revision_history), [O3DE #19294](https://github.com/o3de/o3de/issues/19294)). Two December 2026 updates directly affect Rust/Zig Android apps like `id` and ROC Arcade:
+
 1. **Hard Play Store Enforcement Date**: Official [Android Developers 16 KB guidance](https://developer.android.com/guide/practices/page-sizes) (updated December 9, 2026) states that **starting February 1, 2027, app updates without 16 KB page-size support will be blocked from release**.
 2. **Custom Memory-Pool & ZRAM Rules**: Beyond ELF `PT_LOAD` alignment (default in NDK `r28+`), Google published five concrete runtime rules for custom allocators and memory pools on 16 KB devices—most notably **dense-first slab allocation**, immediate `madvise(MADV_DONTNEED)` on cached >64 KB buffers, and **zeroing on `free()`** so partially pinned 16 KB pages compress cleanly in ZRAM.
 
 ## 2. Android NDK `r28` → `r29` Toolchain Changes
 
 Verified from [android/ndk Releases](https://github.com/android/ndk/releases) and [NDK Revision History](https://developer.android.com/ndk/downloads/revision_history):
+
 - **16 KB Default Alignment (`r28+`)**: NDK `r28` (Feb 2025) and `r29` (Oct 2025) compile shared libraries (`.so`) 16 KB-aligned by default.
 - **LLVM & Codegen (`r29` / point updates)**: Updated LLVM to `clang-r574158c` (fixing LTO + nested exception handler segfaults `#2073`, ARM `-O3` hangs `#2215`, AArch64 defaulted `operator==` crashes `#2226`, and LLDB failing on the last `.so` entry in an APK `#2234`), improved ARM dot-product codegen, and bumped max NDK sysroot API to **API 37**.
 - **Debugging & Profiling Hygiene**: `ndk-stack` now resolves symbols by ELF build ID even when filenames differ or are absent, and accepts `native-debug-symbols.zip` directly via `--sym` (`#2078`). `simpleperf` dropped its Tk-Inter dependency in non-GUI mode (`#2135`) and fixed invalid report data (`#2146`). `llvm-lipo` (macOS-only) was removed (`#2109`).
@@ -28,6 +30,7 @@ Verified from [android/ndk Releases](https://github.com/android/ndk/releases) an
 ## 3. The Five 16 KB Custom Allocator & Memory-Pool Rules (Dec 2026)
 
 Per [Android Developers — Support 16 KB Page Sizes](https://developer.android.com/guide/practices/page-sizes):
+
 1. **Never Hard-Code Byte Release Thresholds**: Scale `madvise(MADV_DONTNEED)` thresholds dynamically via `sysconf(_SC_PAGESIZE)` (an 8 KB threshold can never trigger on a 16 KB page holding a single 16-byte object).
 2. **Dense-First Slab Allocation**: Allocate from the fullest active 16 KB page first instead of FIFO/round-robin, letting lightly used pages drain to zero so the kernel can reclaim them.
 3. **16 KB Pool & Size-Class Alignment**: Align slabs/pools to exact multiples of runtime page size and trim oversized multi-page spans for small objects.

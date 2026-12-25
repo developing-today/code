@@ -1,8 +1,14 @@
 ## Queue typed writes for bounded replay and trim only a confirmed contiguous prefix.
 Outbox := {}.{
-    Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }.{}
+    Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }.{
+        is_eq : Queue(payload), Queue(payload) -> Bool where [payload.is_eq : payload, payload -> Bool]
+        is_eq = |a, b| a.through == b.through and a.pending == b.pending and a.capacity == b.capacity
+    }
     Batch(payload) := { first : U64, items : List(payload) }.{}
-    Entry(payload) := { sequence : U64, item : payload }.{}
+    Entry(payload) := { sequence : U64, item : payload }.{
+        is_eq : Entry(payload), Entry(payload) -> Bool where [payload.is_eq : payload, payload -> Bool]
+        is_eq = |a, b| a.sequence == b.sequence and a.item == b.item
+    }
 
     ## Pending items have contiguous sequence numbers starting after through.
     restore : U64, List(payload), U64 -> Try(Queue(payload), [Full, Exhausted])
@@ -168,6 +174,95 @@ Outbox := {}.{
         if new_capacity < List.len(queue.pending) { Err(BelowPending) }
         else { Ok({ ..queue, capacity: new_capacity }) }
     }
+
+    ## Sequence number that will be assigned to the next enqueued item (`tail_sequence + 1`).
+    next_sequence : Queue(payload) -> Try(U64, [Exhausted])
+    next_sequence = |queue| match tail_sequence(queue) {
+        Err(Exhausted) => Err(Exhausted)
+        Ok(tail) => {
+            if tail == 18446744073709551615 { Err(Exhausted) }
+            else { Ok(tail + 1) }
+        }
+    }
+
+    ## Look up a retained pending item by its 1-based sequence number without mutating the queue.
+    get_by_sequence : Queue(payload), U64 -> Try(payload, [AlreadyAcknowledged, BeyondTail])
+    get_by_sequence = |queue, seq| {
+        if seq <= queue.through {
+            Err(AlreadyAcknowledged)
+        } else {
+            index = seq - queue.through - 1
+            match List.get(queue.pending, index) {
+                Ok(item) => Ok(item)
+                Err(_) => Err(BeyondTail)
+            }
+        }
+    }
+
+    ## Count of items sent (`<= sent_through`) but not yet acknowledged (`> queue.through`).
+    in_flight_count : Queue(payload), U64 -> Try(U64, [BeyondTail])
+    in_flight_count = |queue, sent_through| {
+        used = List.len(queue.pending)
+        skipped = if sent_through > queue.through { sent_through - queue.through } else { 0 }
+        if skipped > used { Err(BeyondTail) }
+        else { Ok(skipped) }
+    }
+
+    ## True when `count` additional items fit within both `capacity` and U64 sequence space.
+    can_enqueue : Queue(payload), U64 -> Bool
+    can_enqueue = |queue, count| {
+        used = List.len(queue.pending)
+        used <= queue.capacity
+            and count <= queue.capacity - used
+            and used <= 18446744073709551615 - queue.through
+            and count <= (18446744073709551615 - queue.through) - used
+    }
+
+    ## True when `seq` is currently retained as an unacknowledged pending entry.
+    contains_sequence : Queue(payload), U64 -> Bool
+    contains_sequence = |queue, seq| {
+        seq > queue.through and seq - queue.through <= List.len(queue.pending)
+    }
+
+    ## True when `seq` is at or below the cumulative acknowledged watermark `through`.
+    is_acknowledged : Queue(payload), U64 -> Bool
+    is_acknowledged = |queue, seq| seq <= queue.through
+
+    ## Sequence number of the oldest retained pending entry (`through + 1`).
+    oldest_sequence : Queue(payload) -> Try(U64, [Empty, Exhausted])
+    oldest_sequence = |queue| {
+        used = List.len(queue.pending)
+        if used == 0 { Err(Empty) }
+        else if used > 18446744073709551615 - queue.through { Err(Exhausted) }
+        else { Ok(queue.through + 1) }
+    }
+
+    ## Integer percentage (`0..=100`) of configured capacity currently occupied.
+    ## Returns `100` when `capacity == 0` or pending items meet/exceed capacity.
+    utilization_percent : Queue(payload) -> U64
+    utilization_percent = |queue| {
+        used = List.len(queue.pending)
+        if queue.capacity == 0 or used >= queue.capacity {
+            100
+        } else if used <= 184467440737095516 {
+            (used * 100) / queue.capacity
+        } else {
+            used / (queue.capacity / 100)
+        }
+    }
+
+    ## Truncate unacknowledged tail entries after `keep_through` without advancing `through`.
+    ## Values at or below `queue.through` clear all pending items; values beyond the tail fail with `BeyondTail`.
+    drop_unsent_after : Queue(payload), U64 -> Try(Queue(payload), [BeyondTail])
+    drop_unsent_after = |queue, keep_through| {
+        used = List.len(queue.pending)
+        keep_count = if keep_through > queue.through { keep_through - queue.through } else { 0 }
+        if keep_count > used {
+            Err(BeyondTail)
+        } else {
+            Ok({ ..queue, pending: List.take_first(queue.pending, keep_count) })
+        }
+    }
 }
 
 expect {
@@ -195,14 +290,30 @@ expect match Outbox.restore(10, ["a", "b"], 2) {
 }
 
 expect match Outbox.enqueue_all(Outbox.empty(3), ["x", "y"]) {
-    Ok(q) =>
+    Ok(q) => {
+        full = match Outbox.enqueue_all(q, ["z", "w"]) {
+            Err(Full) => Bool.True
+            _ => Bool.False
+        }
+        below = match Outbox.resize_capacity(q, 1) {
+            Err(BelowPending) => Bool.True
+            _ => Bool.False
+        }
+        oldest = match Outbox.peek_oldest(q) {
+            Ok(entry) => entry.sequence == 1 and entry.item == "x"
+            Err(_) => Bool.False
+        }
+        newest = match Outbox.peek_newest(q) {
+            Ok(entry) => entry.sequence == 2 and entry.item == "y"
+            Err(_) => Bool.False
+        }
         Outbox.pending_count(q) == 2
-            and Outbox.peek_oldest(q) == Ok({ sequence: 1, item: "x" })
-            and Outbox.peek_newest(q) == Ok({ sequence: 2, item: "y" })
+            and oldest
+            and newest
             and Outbox.has_unsent(q, 1) == Ok(Bool.True)
             and Outbox.has_unsent(q, 2) == Ok(Bool.False)
-            and Outbox.enqueue_all(q, ["z", "w"]) == Err(Full)
-            and Outbox.resize_capacity(q, 1) == Err(BelowPending)
+            and full
+            and below
             and match Outbox.resize_capacity(q, 5) {
                 Ok(resized) => Outbox.remaining_capacity(resized) == 3
                 Err(_) => Bool.False
@@ -211,10 +322,69 @@ expect match Outbox.enqueue_all(Outbox.empty(3), ["x", "y"]) {
                 Ok(drained) => Outbox.is_empty(drained) and Outbox.tail_sequence(drained) == Ok(2)
                 Err(_) => Bool.False
             }
+    }
     Err(_) => Bool.False
 }
 expect {
     empty_q : Outbox.Queue(Str)
     empty_q = Outbox.empty(2)
-    Outbox.peek_oldest(empty_q) == Err(Empty) and Outbox.peek_newest(empty_q) == Err(Empty)
+    oldest = match Outbox.peek_oldest(empty_q) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    newest = match Outbox.peek_newest(empty_q) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    oldest and newest
+}
+expect match Outbox.restore(10, ["a", "b"], 3) {
+    Ok(q) =>
+        Outbox.next_sequence(q) == Ok(13)
+            and Outbox.get_by_sequence(q, 10) == Err(AlreadyAcknowledged)
+            and Outbox.get_by_sequence(q, 11) == Ok("a")
+            and Outbox.get_by_sequence(q, 12) == Ok("b")
+            and Outbox.get_by_sequence(q, 13) == Err(BeyondTail)
+            and Outbox.in_flight_count(q, 9) == Ok(0)
+            and Outbox.in_flight_count(q, 10) == Ok(0)
+            and Outbox.in_flight_count(q, 11) == Ok(1)
+            and Outbox.in_flight_count(q, 12) == Ok(2)
+            and Outbox.in_flight_count(q, 13) == Err(BeyondTail)
+            and Outbox.can_enqueue(q, 1)
+            and !Outbox.can_enqueue(q, 2)
+    Err(_) => Bool.False
+}
+expect match Outbox.restore(18446744073709551615, [], 4) {
+    Ok(q) => Outbox.next_sequence(q) == Err(Exhausted) and !Outbox.can_enqueue(q, 1)
+    Err(_) => Bool.False
+}
+expect match Outbox.restore(10, ["a", "b", "c"], 4) {
+    Ok(q) =>
+        Outbox.is_acknowledged(q, 10)
+            and !Outbox.is_acknowledged(q, 11)
+            and !Outbox.contains_sequence(q, 10)
+            and Outbox.contains_sequence(q, 11)
+            and Outbox.contains_sequence(q, 13)
+            and !Outbox.contains_sequence(q, 14)
+            and Outbox.oldest_sequence(q) == Ok(11)
+            and Outbox.utilization_percent(q) == 75
+            and Outbox.utilization_percent(Outbox.empty(0)) == 100
+            and match Outbox.drop_unsent_after(q, 11) {
+                Ok(trimmed) => Outbox.pending_count(trimmed) == 1 and Outbox.tail_sequence(trimmed) == Ok(11)
+                Err(_) => Bool.False
+            }
+            and match Outbox.drop_unsent_after(q, 10) {
+                Ok(cleared) => Outbox.is_empty(cleared) and cleared.through == 10
+                Err(_) => Bool.False
+            }
+            and match Outbox.drop_unsent_after(q, 14) {
+                Err(BeyondTail) => Bool.True
+                _ => Bool.False
+            }
+    Err(_) => Bool.False
+}
+expect {
+    empty_q : Outbox.Queue(Str)
+    empty_q = Outbox.empty(4)
+    Outbox.oldest_sequence(empty_q) == Err(Empty) and Outbox.utilization_percent(empty_q) == 0
 }

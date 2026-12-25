@@ -326,6 +326,7 @@ mod tests {
     /// can store the proof, removal, and re-enrolment durably
     /// without changing the outcome.
     #[test]
+    #[expect(clippy::expect_used)]
     fn record_round_trips_through_serde() {
         let mut recovery = ForkRecovery::new("alice", proof());
         recovery.record_removal(removal());

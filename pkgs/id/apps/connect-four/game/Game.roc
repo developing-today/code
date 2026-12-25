@@ -5,8 +5,9 @@ import lib.RocText
 
 # Connect Four: 7x6 2P & Deterministic Alpha-Beta AI Opponent.
 #
-# Default init(0) opens in 2P mode (ai="off") preserving exact 6x7 view, column
-# digits 0..6, pointer click release, reset, records, and legacy 42-char restore.
+# Default init(0) opens in 2P mode (ai="off") preserving the exact 6x7 board
+# rows, column digits 0..6, pointer click release, reset, records, and legacy
+# 42-char restore.
 #
 # Upgraded features:
 # - Deterministic Minimax / Alpha-Beta AI ("ai off|easy|medium|hard", "ai-move", "hint")
@@ -14,6 +15,13 @@ import lib.RocText
 # - Full move history (moves), winning 4-cell line (win_line), and "undo" (marks adjusted).
 # - id.run/v1 metadata, RunGraph proposals, auto_saved persistence, v2 JSON snapshot
 #   (< 512 B) with legacy 42-char board restore support.
+# - Arcade-quarter surface: view ends with a button row
+#   "[0][1][2][3][4][5][6] [hint] [undo] [reset]" (plus " [next]" after a
+#   win/draw), a live deterministic "score=" (see live_score) in view+records,
+#   a "danger=<col>" threat warning when the opponent of the side to move has
+#   an immediate winning column, and a "next" command that starts a fresh
+#   game (keeping ai+seed) once the game is over. Snapshot/restore are
+#   unchanged; records only gain additive "score"/"danger_col" fields.
 
 Model : {
     board : Str,
@@ -64,6 +72,8 @@ update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         { ..init(model.seed), ai: model.ai }
+    } else if trimmed == "next" or trimmed == "NEXT" {
+        do_next(model)
     } else if trimmed == "ai off" {
         { ..model, ai: "off", hint_col: -1 }
     } else if trimmed == "ai easy" {
@@ -84,6 +94,7 @@ update = |model, _pid, ev| {
             AiMove => do_ai_turn(model, if model.ai == "off" { "medium" } else { model.ai })
             Hint => compute_hint(model)
             Undo => do_undo(model)
+            Next => do_next(model)
             NotCmd => {
                 column = move_of(trimmed)
                 if model.winner != "" or model.plays >= 42 or column > 6 {
@@ -103,7 +114,7 @@ update = |model, _pid, ev| {
     }
 }
 
-parse_json_cmd : Str -> [SetAi(Str), AiMove, Hint, Undo, NotCmd]
+parse_json_cmd : Str -> [SetAi(Str), AiMove, Hint, Undo, Next, NotCmd]
 parse_json_cmd = |text|
     match RocJson.decode(text) {
         Err(_) => NotCmd
@@ -122,6 +133,8 @@ parse_json_cmd = |text|
                 Hint
             } else if kind == "Undo" {
                 Undo
+            } else if kind == "Next" {
+                Next
             } else {
                 NotCmd
             }
@@ -167,6 +180,17 @@ do_undo = |model|
         remaining = List.drop_last(model.moves, pop_count)
         rebuilt = replay_moves(remaining, { ..init(model.seed), ai: model.ai, adjusted: Bool.True })
         rebuilt
+    }
+
+# "next" advances to a fresh game only once this one is over (win or draw),
+# keeping the AI level and seed; mid-game it is a no-op (use "reset" to
+# abandon a game in progress).
+do_next : Model -> Model
+do_next = |model|
+    if game_over(model) {
+        { ..init(model.seed), ai: model.ai }
+    } else {
+        model
     }
 
 replay_moves : List(U64), Model -> Model
@@ -370,6 +394,60 @@ line_for_mark = |cells, start, step, mark|
 
 # --- View, Records, Wants, Snapshot ----------------------------------------
 
+game_over : Model -> Bool
+game_over = |model| model.winner != "" or model.plays >= 42
+
+# Column in which the opponent of the side to move would win immediately
+# (255 = no such threat, or the game is already over). Reuses the AI's
+# find_immediate_win so the warning matches what the AI would block.
+danger_col : Model -> U64
+danger_col = |model|
+    if game_over(model) {
+        255
+    } else {
+        opponent = if model.plays % 2 == 0 { o_mark } else { x_mark }
+        find_immediate_win(Str.to_utf8(model.board), opponent)
+    }
+
+# Live score, deterministic (pure function of board/plays/winner/ai; no RNG
+# or clock), ordered so provisional < draw < any win:
+# - Win: level bonus + speed bonus (42 - plays) * 10. The bonus is 300/200/
+#   100 when X beats hard/medium/easy AI (the same formula the RunGraph
+#   leaderboard entry uses), and a flat 100 for any other win (2P, or O).
+#   So the slowest possible win still scores 100.
+# - Draw: 50.
+# - In progress: threat-based provisional score from X's perspective, the
+#   AI's evaluate_board clamped to 0..49 (0 on an empty or X-losing board;
+#   e.g. X taking the center column scores 3, an open X three-in-a-row
+#   saturates the 49 cap).
+live_score : Model -> U64
+live_score = |model|
+    if model.winner != "" {
+        level_bonus =
+            if model.winner == "X" and model.ai == "hard" {
+                300
+            } else if model.winner == "X" and model.ai == "medium" {
+                200
+            } else if model.winner == "X" and model.ai == "easy" {
+                100
+            } else {
+                100
+            }
+        speed_bonus = if model.plays < 42 { (42 - model.plays) * 10 } else { 0 }
+        level_bonus + speed_bonus
+    } else if model.plays >= 42 {
+        50
+    } else {
+        raw = evaluate_board(Str.to_utf8(model.board), x_mark)
+        if raw <= 0 {
+            0
+        } else if raw >= 49 {
+            49
+        } else {
+            raw.to_u64_wrap()
+        }
+    }
+
 view : Model -> Str
 view = |model| {
     state = if model.winner != "" {
@@ -383,7 +461,11 @@ view = |model| {
     rows = rows_text(Str.to_utf8(model.board))
     ai_tag = if model.ai == "off" { "" } else { " ai=${model.ai}" }
     hint_tag = if model.hint_col >= 0 { " hint=${model.hint_col.to_str()}" } else { "" }
-    "${rows}plays=${model.plays.to_str()} ${state}${ai_tag}${hint_tag}"
+    danger = danger_col(model)
+    danger_tag = if danger <= 6 { " danger=${danger.to_str()}" } else { "" }
+    next_tag = if game_over(model) { " [next]" } else { "" }
+    buttons = "[0][1][2][3][4][5][6] [hint] [undo] [reset]${next_tag}"
+    "${rows}plays=${model.plays.to_str()} ${state}${ai_tag}${hint_tag} score=${live_score(model).to_str()}${danger_tag}\n${buttons}"
 }
 
 wants : Model -> Str
@@ -422,8 +504,8 @@ graph_proposal_json : Model -> Str
 graph_proposal_json = |model| {
     run_id = "connect-four-s${model.seed.to_str()}-p${model.plays.to_str()}"
     if model.winner == "X" and model.ai != "off" and !model.adjusted {
-        ai_bonus = if model.ai == "hard" { 300 } else if model.ai == "medium" { 200 } else { 100 }
-        sc = ai_bonus + (if model.plays < 42 { 42 - model.plays } else { 0 }) * 10
+        # Same value the view/records report as score= (see live_score).
+        sc = live_score(model)
         match RunGraph.plan_leaderboard_entry({
             app_id: "connect-four",
             run_id: run_id,
@@ -457,6 +539,8 @@ records : Model -> Str
 records = |model| {
     o_player = if model.ai == "off" { "O" } else { "AI-${model.ai}" }
     milestone = model.winner != "" or model.plays >= 42
+    danger = danger_col(model)
+    danger_text = if danger <= 6 { danger.to_str() } else { "-1" }
     encode_or_crash(
         RocJson.Object([
             { key: "board", value: RocJson.String(model.board) },
@@ -466,6 +550,8 @@ records = |model| {
             { key: "win_line", value: RocJson.Array(List.map(model.win_line, |i| RocJson.Number(i.to_str()))) },
             { key: "ai", value: RocJson.String(model.ai) },
             { key: "hint_col", value: RocJson.Number(model.hint_col.to_str()) },
+            { key: "score", value: RocJson.Number(live_score(model).to_str()) },
+            { key: "danger_col", value: RocJson.Number(danger_text) },
             { key: "adjusted", value: RocJson.Bool(model.adjusted) },
             { key: "run_schema", value: RocJson.String("id.run/v1") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -618,18 +704,12 @@ click_column = |ev| match RocJson.decode(ev) {
     Err(_) => 255
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 u64_field : RocJson, Str -> U64
 u64_field = |value, key| u64_field_or(value, key, 255)
 
 u64_field_or : RocJson, Str, U64 -> U64
 u64_field_or = |value, key, fallback|
-    match RocJson.as_number(field(value, key)) {
+    match RocJson.as_number(RocJson.get_or_null(value, key)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(n) => n
@@ -726,7 +806,7 @@ play = |moves| List.fold(moves, init(0), |m, mv| update(m, 1, mv))
 expect init(0).board == empty_board and List.len(Str.to_utf8(empty_board)) == 42
 expect play(["3"]).board == "--------------------------------------X---"
 expect play(["3", "3"]).board == "-------------------------------O------X---"
-expect view(play(["3"])) == "-------\n-------\n-------\n-------\n-------\n---X---\nplays=1 next=O"
+expect view(play(["3"])) == "-------\n-------\n-------\n-------\n-------\n---X---\nplays=1 next=O score=3\n[0][1][2][3][4][5][6] [hint] [undo] [reset]"
 
 vertical : Model
 vertical = play(["0", "1", "0", "1", "0", "1", "0"])
@@ -816,3 +896,64 @@ expect {
     u = update(m, 1, "undo")
     u.plays == 1 and u.adjusted == Bool.True and Str.contains(records(u), "\"leaderboard_eligible\":false")
 }
+
+# Arcade-quarter surface: button row, "next", live score, danger warning.
+# Button row is always present; [next] appears only after a win/draw.
+expect Str.contains(view(init(0)), "[0][1][2][3][4][5][6] [hint] [undo] [reset]")
+expect !Str.contains(view(init(0)), "[next]")
+expect Str.contains(view(vertical), "winner=X")
+    and Str.contains(view(vertical), "[0][1][2][3][4][5][6] [hint] [undo] [reset] [next]")
+
+drawn : Model
+drawn = restore("XXOOXXOOOXXOOXXXOOXXOOOXXOOXXXOOXXOOOXXOOX")
+
+expect drawn.plays == 42 and drawn.winner == ""
+expect Str.contains(view(drawn), "draw")
+    and Str.contains(view(drawn), "[reset] [next]")
+    and Str.contains(view(drawn), "score=50")
+
+# "next" starts a fresh game after a win/draw, keeping ai+seed; mid-game
+# it is a no-op. Text and JSON forms behave the same.
+expect update(vertical, 1, "next") == init(0)
+expect update(vertical, 1, "NEXT") == init(0)
+expect update(vertical, 1, "{\"kind\":\"Next\"}") == init(0)
+expect update(play(["3"]), 1, "next") == play(["3"])
+expect update(init(0), 1, "next") == init(0)
+expect {
+    seeded_win = update(
+        List.fold(["0", "1", "0", "1", "0", "1", "0"], init(7), |m, mv| update(m, 1, mv)),
+        1,
+        "ai hard",
+    )
+    fresh = update(seeded_win, 1, "next")
+    seeded_win.winner == "X" and fresh == { ..init(7), ai: "hard" }
+        and fresh.board == empty_board and fresh.plays == 0 and fresh.winner == ""
+}
+expect update(update(drawn, 1, "ai medium"), 1, "next") == { ..init(0), ai: "medium" }
+
+# Live score (see live_score): 0 at start, threat-based provisional in
+# progress, level+speed bonus on a win, 50 for a draw; mirrored in records.
+expect Str.contains(view(init(0)), "score=0")
+    and Str.contains(records(init(0)), "\"score\":0")
+expect Str.contains(view(vertical), "score=450")
+    and Str.contains(records(vertical), "\"score\":450")
+expect Str.contains(view(update(vertical, 1, "ai hard")), "score=650")
+expect Str.contains(view(update(vertical, 1, "ai medium")), "score=550")
+expect Str.contains(records(drawn), "\"score\":50")
+expect live_score(play(["3"])) == 3 and live_score(vertical) == 450 and live_score(drawn) == 50
+
+# Danger warning: opponent of the side to move has an immediate winning
+# column. X threatens column 0 here (O to move), and vice versa below.
+expect Str.contains(view(play(["0", "1", "0", "2", "0"])), "next=O")
+    and Str.contains(view(play(["0", "1", "0", "2", "0"])), "danger=0")
+    and Str.contains(records(play(["0", "1", "0", "2", "0"])), "\"danger_col\":0")
+    and Str.contains(view(play(["0", "1", "0", "2", "0"])), "score=49")
+expect Str.contains(view(play(["1", "0", "2", "0", "6", "0"])), "next=X")
+    and Str.contains(view(play(["1", "0", "2", "0", "6", "0"])), "danger=0")
+expect !Str.contains(view(init(0)), "danger=")
+    and !Str.contains(view(play(["3"])), "danger=")
+    and Str.contains(records(init(0)), "\"danger_col\":-1")
+# Blocking the threat clears the warning; no warning once the game is over.
+expect !Str.contains(view(play(["0", "1", "0", "2", "0", "0"])), "danger=")
+expect !Str.contains(view(vertical), "danger=")
+    and !Str.contains(view(drawn), "danger=")

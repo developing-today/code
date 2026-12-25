@@ -47,9 +47,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 ## One hunk of a unified diff: its header ranges, what it adds and removes,
 ## and its lines as pasted, each with its leading mark.
 Hunk : {
@@ -146,7 +143,7 @@ update = |model, _pid, raw| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     count = List.len(words)
     if verb == "paste" and count == 1 {
         { ..model, pasting: Bool.True, pending: [], ok: Bool.True, message: "Pasting. Send each line of the diff, then end. cancel keeps the previous diff." }
@@ -161,7 +158,7 @@ apply = |model, words| {
     } else if (verb == "stats" or verb == "summary") and count == 1 {
         shown(model, "summary", 0)
     } else if (verb == "hunk" or verb == "side") and count <= 2 {
-        n = if count == 1 { if model.focus == 0 { 1 } else { model.focus } } else { number(Str.to_utf8(arg(words, 1))) }
+        n = if count == 1 { if model.focus == 0 { 1 } else { model.focus } } else { number(Str.to_utf8(Commands.arg(words, 1))) }
         if n == 0 or n > List.len(model.hunks) {
             fail(model, "Choose a hunk from 1 to ${List.len(model.hunks).to_str()}.")
         } else {
@@ -396,9 +393,9 @@ scan = |s, line| {
 header : Scan, Str -> Scan
 header = |s, line| {
     words = List.keep_if(Str.split_on(line, " "), |w| w != "")
-    old = range(arg(words, 1), 45)
-    new = range(arg(words, 2), 43)
-    if arg(words, 0) != "@@" or arg(words, 3) != "@@" or !(old.ok) or !(new.ok) {
+    old = range(Commands.arg(words, 1), 45)
+    new = range(Commands.arg(words, 2), 43)
+    if Commands.arg(words, 0) != "@@" or Commands.arg(words, 3) != "@@" or !(old.ok) or !(new.ok) {
         { ..s, error: "Line ${s.line_no.to_str()} is not a hunk header of the form @@ -a,b +c,d @@." }
     } else if old.len == 0 and new.len == 0 {
         { ..s, error: "Line ${s.line_no.to_str()} starts a hunk with no lines." }
@@ -406,7 +403,7 @@ header = |s, line| {
         files = if List.is_empty(s.files) { ["(unnamed)"] } else { s.files }
         hunk = {
             file: List.len(files) - 1,
-            header: "@@ ${arg(words, 1)} ${arg(words, 2)} @@",
+            header: "@@ ${Commands.arg(words, 1)} ${Commands.arg(words, 2)} @@",
             old_start: old.start,
             old_len: old.len,
             new_start: new.start,
@@ -423,8 +420,8 @@ range : Str, U8 -> { ok : Bool, start : U64, len : U64 }
 range = |word, sign| {
     bytes = Str.to_utf8(word)
     parts = Str.split_on(Str.from_utf8_lossy(List.drop_first(bytes, 1)), ",")
-    start = number(Str.to_utf8(arg(parts, 0)))
-    len = if List.len(parts) == 1 { 1 } else { number(Str.to_utf8(arg(parts, 1))) }
+    start = number(Str.to_utf8(Commands.arg(parts, 0)))
+    len = if List.len(parts) == 1 { 1 } else { number(Str.to_utf8(Commands.arg(parts, 1))) }
     ok = (List.first(bytes) ?? 0) == sign and List.len(parts) <= 2 and start != bad and len != bad and len <= max_lines
     { ok: ok, start: start, len: len }
 }

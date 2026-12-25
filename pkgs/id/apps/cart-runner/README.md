@@ -4,9 +4,9 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Controls
 
-- `jump` (`j` / `w`) — leap over low (`#`) and double obstacles.
+- `jump` (`j` / `w` / `x`) — leap over low (`#`) and double obstacles.
 - `slide` (`s`) — duck under high obstacles.
-- `tick` (or `{"cap":"time.tick"}`) — advance one deterministic tick.
+- `tick` (or `{"cap":"time.tick"}`) — advance one deterministic tick. The clock asks for one every 120 ms at speed level 1, and 15 ms sooner at each level up to 75 ms.
 - `reset` (`r` / `restart`) — start a fresh run while preserving `best_score`.
 
 ## Features
@@ -17,7 +17,7 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Hosts and checks
 
-Supports the eight platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "pure"`, and `permissions = []`.
+`app.toml` declares `id = "cart-runner"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "pure"`, and `permissions = []`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing"` and `"{}"` otherwise; `game/Game.roc` contains 13 inline `expect` tests.
 
 From `pkgs/id/apps/cart-runner`:
 

@@ -12,7 +12,7 @@ use id_core::graph::social::{SocialObject, SocialObjectKind};
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn cref(n: u8) -> ObjectRef {
+const fn cref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -82,7 +82,7 @@ fn fold_comment_subtree_mints_comment_view_token_and_clears_children() {
     };
     let folded = fold_comment_subtree(root_comment, &board, &topic, mark, 1, 500, &key).unwrap();
     assert!(folded.folded);
-    assert!(folded.children.is_empty());
+    assert_eq!(folded.children, [] as [id_core::graph::board_view::CommentNode; 0]);
     assert!(folded.token.is_some());
 
     let f = comments_frontier(&topic, mark);

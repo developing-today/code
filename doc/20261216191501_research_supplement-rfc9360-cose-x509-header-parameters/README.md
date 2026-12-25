@@ -42,3 +42,12 @@ Notice the single-certificate optimization in `COSE_X509`: a single certificate 
    - `x5bag` is typically carried in the unprotected header as a hint/cache of auxiliary certificates.
    - As `RFC 9360` notes, `x5t` selects an already-trusted local certificate; its hash algorithm identifies the certificate rather than establishing trust on its own, though collision-resistant hashes (e.g., SHA-256, COSE alg `-16`) should still be used when `x5t` is integrity-protected.
 3. **SSRF and Availability Risks with `x5u`**: Dereferencing arbitrary `x5u` URIs from untrusted COSE messages exposes verifiers to Server-Side Request Forgery (SSRF), latency amplification, and tracking beacons. Verifiers should require HTTPS, restrict allowed origins/allowlists, cap response sizes, and cache retrieved chains.
+| Parameter Name | IANA Label | Value Type | Semantics |
+| --- | --- | --- | --- |
+| `x5bag` | `32` | `COSE_X509` | Unordered bag of DER-encoded X.509 certificates; may include auxiliary intermediates or self-signed roots |
+| `x5chain` | `33` | `COSE_X509` | Ordered chain of DER-encoded X.509 certificates starting with the end-entity signing/encryption certificate, followed by each issuer in order |
+| `x5t` | `34` | `COSE_CertHash` | Hash thumbprint `[hashAlg, hashValue]` identifying an X.509 certificate already known to the recipient |
+| `x5u` | `35` | `uri` (`tstr`) | URI pointing to an external resource containing an ordered X.509 certificate chain |
+| `x5chain-sender` | `-29` | `COSE_X509` | Algorithm header parameter for static-key ECDH (`ECDH-SS`) carrying the sender's key-exchange certificate chain |
+| `x5t-sender` | `-28` | `COSE_CertHash` | Algorithm header parameter carrying the hash thumbprint of the sender's static key-exchange certificate |
+| `x5u-sender` | `-27` | `uri` (`tstr`) | Algorithm header parameter carrying a URI to the sender's static key-exchange certificate chain |

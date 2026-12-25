@@ -22,6 +22,8 @@ Command : [
     Restart,
     Retry,
     Course(U64),
+    ToggleRun,
+    NextCourse,
     Invalid,
 ]
 
@@ -125,7 +127,7 @@ timeout_state : U64
 timeout_state = 3
 
 help_line : Str
-help_line = "gas, coast, brake, lean back|forward|center, step [n], run, pause, restart, retry, course 1-3, reset"
+help_line = "D gas  A brake  S coast  Q/E lean  W center  P run/pause  R restart  T retry  N next course (words work too: gas, lean back, step [n], course 1-3, reset)"
 
 ## Course profiles: one height (in half cells) per control point, 8 cells apart.
 profile : U64 -> List(I64)
@@ -225,6 +227,8 @@ update = |model, _player, raw| {
             Reset => next
             Step(n) => { ..next, history: record_steps(model.history, n) }
             Tick => { ..next, history: record_steps(model.history, 1) }
+            ToggleRun => { ..next, history: List.append(model.history, if next.running { "run" } else { "pause" }) }
+            NextCourse => { ..next, history: List.append(model.history, "course ${next.course.to_str()}") }
             _ => { ..next, history: List.append(model.history, canonical(command)) }
         }
     }
@@ -253,6 +257,11 @@ apply = |model, command| match command {
             fresh = course_model(model.seed, n)
             { ..fresh, running: model.running, history: model.history }
         }
+    ToggleRun => if model.state == riding { { ..model, running: !model.running } } else { model }
+    NextCourse => {
+        fresh = course_model(model.seed, model.course % 3 + 1)
+        { ..fresh, running: model.running, history: model.history }
+    }
     Invalid => model
 }
 
@@ -290,6 +299,8 @@ canonical = |command| match command {
     Restart => "restart"
     Retry => "retry"
     Course(n) => "course ${n.to_str()}"
+    ToggleRun => "run"
+    NextCourse => "course 1"
     Invalid => ""
 }
 
@@ -341,6 +352,28 @@ parse_command = |raw| {
             Retry
         } else if head == "course" and count == 2 {
             if first >= 1 and first <= 3 { Course(first) } else { Invalid }
+        } else if text == "next" {
+            NextCourse
+        } else if text == "d" or text == "right" {
+            Throttle(1)
+        } else if text == "a" or text == "left" {
+            Throttle(2)
+        } else if text == "s" or text == "down" {
+            Throttle(0)
+        } else if text == "q" {
+            Lean(-1)
+        } else if text == "e" {
+            Lean(1)
+        } else if text == "w" or text == "up" {
+            Lean(0)
+        } else if text == "p" or text == "space" or text == "enter" {
+            ToggleRun
+        } else if text == "r" {
+            Restart
+        } else if text == "t" {
+            Retry
+        } else if text == "1" or text == "2" or text == "3" {
+            Course(parse_u64(text))
         } else {
             Invalid
         }
@@ -350,7 +383,7 @@ parse_command = |raw| {
 ## A time.tick event advances a running ride.
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
-    Ok(doc) => if string_field(doc, "cap") == "time.tick" { Tick } else { Invalid }
+    Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { Tick } else { Invalid }
     Err(_) => Invalid
 }
 
@@ -636,13 +669,14 @@ view = |model| {
         if model.state == crashed_state {
             "Crashed: restart from the last checkpoint, or retry the run."
         } else if model.state == finished_state {
-            "Finished in ${seconds(model.time)} with ${model.faults.to_str()} faults. Retry to beat the ghost."
+            grade = if model.faults == 0 { "S" } else if model.faults <= 2 { "A" } else if model.faults <= 5 { "B" } else { "C" }
+            "Finished in ${seconds(model.time)} with ${model.faults.to_str()} faults - grade ${grade}. [Next] course, or retry to beat the ghost."
         } else if model.state == timeout_state {
             "Out of time. Retry the run."
         } else {
             help_line
         }
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n${note}"
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n[< brake] [gas >] [lean back] [lean fwd] [Run/Pause] [Restart] [Next]\n${note}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -702,7 +736,7 @@ records = |model| {
         Ok(point) => RocJson.String("${point.x.to_str()} ${point.y.to_str()}")
         Err(_) => RocJson.Null
     }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("stunt-bike-trials") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "course", value: RocJson.Number(model.course.to_str()) },
@@ -730,32 +764,32 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome(model.state)) },
             { key: "summary", value: RocJson.String("course ${model.course.to_str()}, ${seconds(model.time)}, ${model.faults.to_str()} faults, best ${best_text(model)}") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command. The time and
 ## hash are stored too and must agree with a replay, which also rebuilds the ghost.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "time", value: RocJson.Number(model.time.to_str()) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "time", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed") and has_numeric_field(doc, "time")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "time")
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and rebuilt.time == number_field(doc, "time") and hash(rebuilt).to_str() == string_field(doc, "hash")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.time == RocJson.get_number_u64_or(doc, "time", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -791,19 +825,8 @@ parse_u64 = |text| match U64.from_str(text) { Ok(n) => n Err(_) => 100000 }
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 
 # --- tests -------------------------------------------------------------------------
 
@@ -909,13 +932,13 @@ expect {
 expect {
     m = play(3, ["gas", "lean forward", "step 25", "lean center", "step 5"])
     text = snapshot(m)
-    forged = encode(RocJson.Object([
+    forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "time", value: RocJson.Number("31") },
         { key: "hash", value: RocJson.String(hash(m).to_str()) },
-    ]))
+    ]), "{}")
     restore(text) == m and restore(forged) == init(0) and restore("nonsense") == init(0)
 }
 
@@ -945,3 +968,18 @@ expect Str.contains(view(play(0, ["gas", "step 30"])), "Crashed: restart from th
 
 play_on : Model, List(Str) -> Model
 play_on = |start, commands| List.fold(commands, start, |m, command| update(m, 0, command))
+
+## Lane RS: single keys/buttons canonicalise into history; toggle run and
+## next course round-trip through snapshot.
+expect {
+    m = play(0, ["d", "q", "p"])
+    m.throttle == 1 and m.lean == -1 and m.running
+        and m.history == ["gas", "lean back", "run"]
+        and restore(snapshot(m)) == m
+        and Str.contains(view(m), "[gas >]")
+}
+expect {
+    m = play(0, ["next"])
+    m.course == 2 and m.history == ["course 2"] and restore(snapshot(m)) == m
+        and play(0, ["2"]).course == 2
+}

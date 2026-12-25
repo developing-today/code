@@ -2,7 +2,7 @@
 //!
 //! Step 5 of the pkgs/id crate split (#3447 umbrella, #4408): the
 //! world family lives here, over `id-core`, `id-caps`, `id-store`,
-//! `id-events`, `id-groups` and `id-sync`.
+//! `id-events`, `id-groups`, `id-sync`, and `id-directory`.
 //!
 //! Contents:
 //!
@@ -18,7 +18,9 @@
 //! - [`host`]: host mode's supervisor state for #10693 (packet P1) — the
 //!   lifecycle host file, transitions, rebuild, per-state census, and
 //!   the replaying supervisor over one data root; [`host_opener`] puts
-//!   its admission rule around a hub's storage opener.
+//!   its admission rule around a hub's storage opener; [`host_migration`]
+//!   orchestrates atomic live world migration between hosts (#20627);
+//!   [`host_replica`] manages hosted read-only world replicas (#20628).
 //! - [`creator_announcements`]: scheduled creator announcements — the
 //!   durable local schedule and its evaluator, which fires late after
 //!   downtime and records the lateness (#13743).
@@ -111,7 +113,9 @@ pub mod host;
 pub mod host_control;
 pub mod host_drill;
 pub mod host_drill_schedule;
+pub mod host_migration;
 pub mod host_opener;
+pub mod host_replica;
 pub mod host_snapshots;
 pub mod input_framing;
 pub mod instance_persistence;
@@ -163,6 +167,7 @@ pub mod world_hub;
 pub mod world_intent;
 pub mod world_line;
 pub mod world_memo;
+pub mod world_memo_shared;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;

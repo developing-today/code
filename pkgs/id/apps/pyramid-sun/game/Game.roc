@@ -149,13 +149,27 @@ act = |m, key| {
     }
 }
 
+# Word/button aliases canonicalise to the tape keys, so the journal
+# and snapshot replay are unchanged.
+canonical : Str -> Str
+canonical = |key|
+    if key == "left" or key == "<" { "a" }
+    else if key == "right" or key == ">" { "d" }
+    else if key == "pin" or key == "pair" or key == "king" or key == "enter" or key == "space" { "x" }
+    else if key == "sun" { "z" }
+    else if key == "rotate" or key == "wheel" { "w" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = canonical(raw)
     if key == "reset" { init(m.seed) }
+    else if key == "next" and m.phase != "in_progress" { init(m.seed + 1) }
     else if m.phase != "in_progress" { m }
     else if key == "a" { { ..m, pos: (m.pos + 9) % 10 } }
     else if key == "d" { { ..m, pos: (m.pos + 1) % 10 } }
     else { act(m, key) }
+}
 
 score : Model -> U64
 score = |m| 10 * m.cleared + (if m.phase == "cleared" { 5 * (12 - m.turn) } else { 0 })
@@ -173,13 +187,14 @@ row = |m, indices|
 
 view : Model -> Str
 view = |m| {
-    title = "PYRAMID SUN   Daylight ${m.turn.to_str()}/12"
+    title = "PYRAMID SUN   Daylight ${m.turn.to_str()}/12   Cleared ${m.cleared.to_str()}/10   Score ${score(m).to_str()}"
     wheel = List.fold(m.reserve, "Sun", |s, c| "${s} ${face(c)}")
     top = "        ${row(m, [0])}\n     ${row(m, [1, 2])}"
     base = "   ${row(m, [3, 4, 5])}\n${row(m, [6, 7, 8, 9])}"
     rank = at(m.cards, m.pos) / 4
     status =
-        if m.phase != "in_progress" { "${m.phase} +${score(m).to_str()}  reset" }
+        if m.phase != "in_progress" { "${m.phase} +${score(m).to_str()}  next for a new deal, reset to retry" }
+        else if m.turn == 11 { "DANGER last daylight: pair or clear the king now" }
         else if rank == 0 { "Empty" }
         else if !free(m, m.pos) { "Covered below" }
         else if rank == 13 { "x clear king" }
@@ -189,7 +204,7 @@ view = |m| {
         else if rank + at(m.cards, m.choice) / 4 == 13 { "x pair" }
         else { "Need sum 13" }
     pin = face(at(m.cards, m.choice))
-    "${title}\n${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\na/d move  x pair to 13  K alone\nz use first sun   w rotate\nA=1 J=11 Q=12   Open from below"
+    "${title}\n${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\nControls: a/d move  x pin/pair/K  z use sun  w rotate  reset\n[< left] [> right] [Pin x] [Sun z] [Rotate w] [Next next] [Reset reset]\nLegend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty"
 }
 
 records : Model -> Str
@@ -262,3 +277,32 @@ expect {
     pin = play(init(0), "xdxdx")
     restore(snapshot(pin)) == pin and pin.choice == 8
 }
+
+# Oracle: controls legend names every accepted command and glyph without ANSI escapes.
+expect {
+    v = view(init(0))
+    Str.contains(v, "Controls: a/d move  x pin/pair/K  z use sun  w rotate  reset")
+    and Str.contains(v, "Legend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty")
+    and !Str.contains(v, "\u(001b)")
+}
+
+# Oracle: invalid commands are safe no-ops and reset matches init across seeds.
+expect List.all([0, 7, 39, 63], |seed| {
+    fresh = init(seed)
+    mid = play(fresh, "dxwd")
+    update(fresh, 1, "?") == fresh
+    and update(fresh, 1, "bad") == fresh
+    and update(fresh, 1, "") == fresh
+    and update(fresh, 1, "p") == fresh
+    and update(mid, 1, "reset") == fresh
+})
+
+# Lane SL: aliases, next deal, buttons and live score.
+expect update(init(0), 1, "left") == update(init(0), 1, "a")
+    and update(init(0), 1, "right") == update(init(0), 1, "d")
+    and update(play(init(0), "xdx"), 1, "rotate") == update(play(init(0), "xdx"), 1, "w")
+    and update(won, 1, "next") == init(1)
+    and update(init(0), 1, "next") == init(0)
+    and Str.contains(view(init(0)), "[Pin x]")
+    and Str.contains(view(init(0)), "Score 0")
+    and Str.contains(view(play(init(0), "wwwwwwwwwww")), "DANGER last daylight")

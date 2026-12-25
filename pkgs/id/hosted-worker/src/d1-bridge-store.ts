@@ -435,25 +435,27 @@ const RAISE_HEAD = `UPDATE bridge_meta
  WHERE key = 'log_offset'`;
 
 // The sync set for one author beyond a frontier: stored events, fork
-// proof headers and waiting events, keyed once by id. Binds
-// (author, from) three times.
-const SYNC_FROM = `
-  SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
+// proof headers and waiting events, keyed once by id. The author and
+// frontier are the numbered parameters `?a` and `?f`, which all three
+// tables reuse (#30045).
+function syncFrom(a: number, f: number): string {
+  return `
+  SELECT seq, id, bytes FROM bridge_events WHERE author = ?${a} AND seq >= ?${f}
   UNION ALL
   SELECT seq, id, bytes FROM bridge_proof_headers
-   WHERE author = ? AND seq >= ? AND id NOT IN (SELECT id FROM bridge_events)
+   WHERE author = ?${a} AND seq >= ?${f} AND id NOT IN (SELECT id FROM bridge_events)
   UNION ALL
   SELECT seq, id, bytes FROM bridge_waiting
-   WHERE author = ? AND seq >= ?
+   WHERE author = ?${a} AND seq >= ?${f}
      AND id NOT IN (SELECT id FROM bridge_events)
      AND id NOT IN (SELECT id FROM bridge_proof_headers)
   ORDER BY seq, id`;
+}
 
-const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
-
-/** Authors one page query reads: each binds its six frontier values,
- * its group tag and its limit, under D1's 100 bound parameters. */
-const SYNC_AUTHORS_PER_QUERY = 12;
+/** Authors one page query reads: the page limit is bound once as
+ * `?1`, and each author binds only its author and frontier, under
+ * D1's 100 bound parameters (#30045; 12 when every table bound them). */
+export const SYNC_AUTHORS_PER_QUERY = 49;
 
 /** Every author the log knows, sorted. See knownAuthors. */
 const KNOWN_AUTHORS =
@@ -1026,8 +1028,11 @@ export class D1BridgeStore {
         group.push(wanted[next]);
         next += 1;
       }
-      const parts = group.map(() => `SELECT ? AS g, seq, id, bytes FROM (${SYNC_FROM} LIMIT ?)`);
-      const binds = group.flatMap((w, g) => [g, ...syncBinds(w.author, w.from), remaining + 1]);
+      // The group tag is the part's index, written in as a number.
+      const parts = group.map(
+        (_, g) => `SELECT ${g} AS g, seq, id, bytes FROM (${syncFrom(2 + 2 * g, 3 + 2 * g)} LIMIT ?1)`,
+      );
+      const binds = [remaining + 1, ...group.flatMap((w) => [w.author, w.from])];
       const { results } = await this.db
         .prepare(`${parts.join(" UNION ALL ")} ORDER BY g, seq, id`)
         .bind(...binds)
@@ -1311,17 +1316,43 @@ export class D1BridgeStore {
 
   /** Open fork reports, sorted by (author, seq). No branch is
    * selected: each report names both signed event ids. */
-  async conflictReports(): Promise<D1ConflictReport[]> {
-    const { results } = await this.db
-      .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
-      .bind()
-      .all<{ author: unknown; seq: unknown; first_id: unknown; second_id: unknown }>();
+  async conflictReports(authors?: readonly string[]): Promise<D1ConflictReport[]> {
+    type Row = { author: unknown; seq: unknown; first_id: unknown; second_id: unknown };
+    let results: Row[];
+    if (authors === undefined) {
+      ({ results } = await this.db
+        .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
+        .bind()
+        .all<Row>());
+    } else {
+      // Given authors, only theirs (#30230), in sorted chunks under
+      // D1's 100 bound parameters, so the chunks stay in author order.
+      const unique = [...new Set(authors)].sort();
+      results = [];
+      for (let i = 0; i < unique.length; i += 99) {
+        const chunk = unique.slice(i, i + 99);
+        const page = await this.db
+          .prepare(
+            `SELECT author, seq, first_id, second_id FROM bridge_forks WHERE author IN (${chunk.map(() => "?").join(", ")}) ORDER BY author, seq`,
+          )
+          .bind(...chunk)
+          .all<Row>();
+        results.push(...page.results);
+      }
+    }
     return results.map((row) => {
       const author = String(row.author);
       const seq = Number(row.seq);
       const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
       return { id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`, author, seq, event_ids };
     });
+  }
+
+  /** Whether any author has an applied event, as one row (#30230). */
+  async hasAppliedChain(): Promise<boolean> {
+    return (
+      (await this.db.prepare("SELECT 1 AS x FROM bridge_chains WHERE next_seq > 0 LIMIT 1").bind().first()) !== null
+    );
   }
 
   /** Whether the author's chain is frozen by a recorded fork. */

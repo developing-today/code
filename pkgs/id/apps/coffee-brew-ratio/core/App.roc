@@ -57,9 +57,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -69,13 +66,10 @@ run_words = |model, words| match apply_workspace(model, words) {
     NotWorkspace => apply(model, words)
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 Model : {
@@ -102,9 +96,9 @@ example = |model| apply(model, ["brew", "30", "15"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    coffee = Portions.amount(arg(words, 1), 0)
-    ratio = Portions.amount(arg(words, 2), 0)
-    if arg(words, 0) != "brew" or List.len(words) != 3 {
+    coffee = Portions.amount(Commands.arg(words, 1), 0)
+    ratio = Portions.amount(Commands.arg(words, 2), 0)
+    if Commands.arg(words, 0) != "brew" or List.len(words) != 3 {
         { ..model, ok: Bool.False, message: help }
     } else if coffee == 0 or coffee > 9999 {
         { ..model, ok: Bool.False, message: "Enter coffee from 1 to 9999 grams." }
@@ -161,9 +155,9 @@ apply_domain_only = |model, text| {
         Ok({ coffee: 0, ratio: 0, message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        coffee = Portions.amount(arg(words, 1), 0)
-        ratio = Portions.amount(arg(words, 2), 0)
-        if arg(words, 0) != "brew" or List.len(words) != 3 or coffee == 0 or coffee > 9999 or ratio == 0 or ratio > 30 {
+        coffee = Portions.amount(Commands.arg(words, 1), 0)
+        ratio = Portions.amount(Commands.arg(words, 2), 0)
+        if Commands.arg(words, 0) != "brew" or List.len(words) != 3 or coffee == 0 or coffee > 9999 or ratio == 0 or ratio > 30 {
             Err(BadState)
         } else {
             Ok({

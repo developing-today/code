@@ -44,3 +44,7 @@ This supplement synthesizes the design and consistency guarantees of **COPS** (C
 
 - [Don't Settle for Eventual: Scalable Causal Consistency for Wide-Area Storage with COPS -- SOSP 2011](https://www.cs.cmu.edu/~dga/papers/cops-sosp2011-abstract.html)
 - [Don't Settle for Eventual Consistency -- Communications of the ACM (2014)](https://www.cs.princeton.edu/~wlloyd/papers/causal-cacm14.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Orphaned references (e.g., comment visible before post) | Eventual consistency replicates writes out of causal order | Use Causal+ dependency tracking so dependent writes wait for prerequisite versions at remote clusters |
+| Permanent replica divergence on concurrent updates | Causal consistency alone leaves concurrent writes unordered | Enforce associative, commutative convergent conflict handlers (Causal+) on every mutable key |

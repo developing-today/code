@@ -530,6 +530,11 @@ Sim : {
 is_powder : U8 -> Bool
 is_powder = |b| b == m_sand or b == m_gold
 
+# Quota goods must be produced by the factory, not painted in contract mode:
+# glass (sand+heat), steam (water+heat), plant (seeded growth), gold (emitter).
+is_quota_mat : U8 -> Bool
+is_quota_mat = |b| b == m_glass or b == m_steam or b == m_plant or b == m_gold
+
 is_liquid : U8 -> Bool
 is_liquid = |b| b == m_water or b == m_oil or b == m_acid or b == m_lava
 
@@ -1164,7 +1169,10 @@ contract_met = |col, c|
         and col.refined >= c.req_refined
 
 step_once : Model -> Model
-step_once = |m| {
+step_once = |m| { ..step_once_inner(m), has_undo: Bool.False }
+
+step_once_inner : Model -> Model
+step_once_inner = |m| {
     if m.mode == "contract" and m.phase != "in_progress" {
         m
     } else {
@@ -1303,7 +1311,11 @@ apply_brush = |m, cx, cy, mat| {
 
 paint_at : Model, U8, U64, U64 -> Model
 paint_at = |m, mat, x, y| {
-    if x >= grid_w or y >= grid_h {
+    if m.mode == "contract" and m.phase != "in_progress" {
+        { ..m, notice: "Contract finished (${m.phase}). Use reset or contract <1-4> to play again.", overlay: "" }
+    } else if m.mode == "contract" and is_quota_mat(mat) {
+        { ..m, notice: "${mat_name(mat)} is a quota good: produce it with your factory, painting it is not allowed in contract mode.", overlay: "" }
+    } else if x >= grid_w or y >= grid_h {
         { ..m, notice: "Coordinates out of bounds (0..23, 0..13).", overlay: "" }
     } else {
         res = apply_brush(m, x, y, mat)
@@ -1353,7 +1365,9 @@ line_points = |x1, y1, x2, y2| {
 
 paint_line : Model, U8, U64, U64, U64, U64 -> Model
 paint_line = |m, mat, x1, y1, x2, y2| {
-    if x1 >= grid_w or y1 >= grid_h or x2 >= grid_w or y2 >= grid_h {
+    if m.mode == "contract" and (m.phase != "in_progress" or is_quota_mat(mat)) {
+        { ..m, notice: "Quota goods must be produced, not painted, in contract mode (and finished contracts are frozen).", overlay: "" }
+    } else if x1 >= grid_w or y1 >= grid_h or x2 >= grid_w or y2 >= grid_h {
         { ..m, notice: "Line endpoints out of bounds (0..23, 0..13).", overlay: "" }
     } else {
         pts = line_points(x1, y1, x2, y2)
@@ -1411,6 +1425,11 @@ load_blueprint = |m, raw_name| {
     match find_blueprint(m.blueprints, name) {
         Err(_) => { ..m, notice: "Blueprint not found: ${name}. Try 'blueprints'.", overlay: "" }
         Ok(bp) => {
+            bp_cost = List.fold(Str.to_utf8(bp.cells), 0, |acc, b| if is_valid_mat(b) and b != m_empty { acc + mat_cost(b) } else { acc })
+            bp_has_quota = List.any(Str.to_utf8(bp.cells), is_quota_mat)
+            if m.mode == "contract" and (m.phase != "in_progress" or bp_has_quota or bp_cost > m.budget_left) {
+                { ..m, notice: "Blueprint '${bp.name}' rejected in contract mode: quota goods must be produced and stamping costs ${U64.to_str(bp_cost)} budget (have ${U64.to_str(m.budget_left)}).", overlay: "" }
+            } else {
             ox = if m.cursor_x + bp.w <= grid_w { m.cursor_x } else if grid_w > bp.w { grid_w - bp.w } else { 0 }
             oy = if m.cursor_y + bp.h <= grid_h { m.cursor_y } else if grid_h > bp.h { grid_h - bp.h } else { 0 }
             cells = Str.to_utf8(bp.cells)
@@ -1426,8 +1445,10 @@ load_blueprint = |m, raw_name| {
                 undo_budget: m.budget_left,
                 has_undo: Bool.True,
                 grid: next_grid,
-                notice: "Loaded blueprint '${bp.name}' at (${U64.to_str(ox)},${U64.to_str(oy)}).",
+                budget_left: if m.mode == "sandbox" { m.budget_left } else { m.budget_left - bp_cost },
+                notice: "Loaded blueprint '${bp.name}' at (${U64.to_str(ox)},${U64.to_str(oy)})${if m.mode == "sandbox" { "" } else { " for ${U64.to_str(bp_cost)} budget" }}.",
                 overlay: "",
+            }
             }
         }
     }
@@ -2260,17 +2281,17 @@ expect {
     m2.collected.refined == 1 and m2.collected.gold == 1
 }
 
-# 29. Contract 1 (Glassworks) completion + exact bonus scoring on seed 0
+# 29. Contract 1 (Glassworks) completion by PRODUCING glass: three heated
+# furnaces next to hoppers each smelt painted sand into collected glass.
 expect {
-    m0 = init(0)
-    m1 = update(m0, 1, "paint glass 15 8")
-    m2 = update(m1, 1, "paint glass 17 8")
-    m3 = update(m2, 1, "paint glass 19 8")
-    m4 = update(m3, 1, "paint hopper 15 9")
-    m5 = update(m4, 1, "paint hopper 17 9")
-    m6 = update(m5, 1, "paint hopper 19 9")
-    won = step_n(m6, 2)
-    won.phase == "won" and won.tick == 1 and won.budget_left == 45 and won.collected.glass == 3 and won.score == 640
+    cmds = [
+        "paint furnace 5 5", "paint lava 6 5", "paint stone 6 6", "paint stone 7 5", "paint hopper 5 6", "paint sand 4 5",
+        "paint furnace 11 5", "paint lava 12 5", "paint stone 12 6", "paint stone 13 5", "paint hopper 11 6", "paint sand 10 5",
+        "paint furnace 17 5", "paint lava 18 5", "paint stone 18 6", "paint stone 19 5", "paint hopper 17 6", "paint sand 16 5",
+    ]
+    built = List.fold(cmds, init(0), |m, c| update(m, 1, c))
+    won = step_n(built, 2)
+    won.phase == "won" and won.collected.glass == 3
 }
 
 # 29b. Built-in smelter blueprint automates Gold refining & Glass smelting
@@ -2354,7 +2375,7 @@ expect {
 expect {
     m0 = init_contract(42, 3, starter_blueprints)
     m1 = update(m0, 1, "blueprint save vault")
-    m2 = update(m1, 1, "paint glass 12 4")
+    m2 = update(m1, 1, "paint sand 12 4")
     m3 = step_n(m2, 4)
     snap = snapshot(m3)
     restored = restore(snap)
@@ -2390,4 +2411,21 @@ expect {
         and Str.contains(view(mh), "COMMANDS:")
         and Str.contains(view(ml), "REACTIONS:")
         and Str.contains(view(mb), "smelter")
+}
+
+# 40. Quarter fixes: quota goods cannot be painted in contract mode, blueprint
+# stamps are charged (and quota-bearing blueprints rejected), undo cannot
+# rewind a collection after stepping, finished contracts are frozen.
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "paint glass 19 8")
+    get_cell(m1.grid, 19, 8) != m_glass and m1.budget_left == m0.budget_left and
+    { m2 = update(m0, 1, "blueprint load smelter")
+      m2.budget_left == m0.budget_left and Str.contains(m2.notice, "rejected") }
+}
+expect {
+    m0 = update(init(0), 1, "paint sand 5 5")
+    m1 = step_once(m0)
+    m2 = update(m1, 1, "undo")
+    m1.has_undo == Bool.False and Str.contains(m2.notice, "Nothing to undo")
 }

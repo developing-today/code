@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import lib.RocText
@@ -21,6 +22,19 @@ import lib.RocText
 ## a step that is not orthogonal, a path through another pair's endpoint, a
 ## repeated cell, a move that changes nothing, or any move after the win)
 ## returns the state unchanged.
+##
+## Arcade layer: a live score (10 per filled cell, 150 per joined pair,
+## 500 for the win, minus 50 per hint, floored at zero), `hint` (the next
+## step of the first unfinished colour, as a copyable `draw` command),
+## `undo` (drop the last recorded move and replay the rest; also after a
+## win), and `next` (after a win only: the next seed on a grid one size
+## larger, up to 8x8, at the next level). Direction words (`up`, `north`,
+## `arrowup`, `↑`, `w`, and friends) extend the active path from its tip,
+## and word aliases (`path`, `erase`, `back`, `continue`, `restart`, `?`,
+## the bracketed button labels) are canonicalised to `draw`/`clear` before
+## recording, so the history tape only ever holds canonical moves and
+## snapshot replay stays valid. The view footer carries the button row
+## `[Hint] [Undo] [Next] [Reset]`.
 
 Model : {
     seed : U64,
@@ -33,6 +47,9 @@ Model : {
     active : U64,
     history : List(Str),
     won : Bool,
+    hints : U64,
+    hint : Str,
+    level : U64,
 }
 
 Game := {}.{
@@ -92,6 +109,9 @@ deal = |seed, pref| {
         active: 0,
         history: [],
         won: Bool.False,
+        hints: 0,
+        hint: "",
+        level: 1,
     }
 }
 
@@ -183,14 +203,103 @@ filled = |model| List.len(List.keep_if(owners(model), |v| v > 0))
 solved : Model -> Bool
 solved = |model| connected_count(model) == model.pairs and filled(model) == model.size * model.size
 
+## The live score: 10 per filled cell, 150 per joined pair and 500 for
+## the win, minus 50 per hint taken, floored at zero.
+score : Model -> U64
+score = |model| {
+    earned = connected_count(model) * 150 + filled(model) * 10 + (if model.won { 500 } else { 0 })
+    penalty = model.hints * 50
+    if earned > penalty { earned - penalty } else { 0 }
+}
+
+is_prefix : List(U64), List(U64) -> Bool
+is_prefix = |path, route| List.len(path) <= List.len(route) and List.all(RocList.range(0, List.len(path)), |k| List.get(path, k) == List.get(route, k))
+
+## The next step of the first colour that does not yet match the route
+## the deal was cut from, as a canonical `draw` command the player can
+## copy. A path already following its route (either way round) grows by
+## one cell; a path that has wandered off restarts from its endpoint.
+## Empty when every colour matches its route (the game is won).
+hint_text : Model -> Str
+hint_text = |model| {
+    candidates = List.keep_if(RocList.range(1, model.pairs + 1), |c| {
+        path = path_of(model, c)
+        route = List.get(model.routes, c - 1) ?? []
+        !(List.is_empty(route)) and path != route and path != reverse(route)
+    })
+    color = List.first(candidates) ?? 0
+    if color == 0 {
+        ""
+    } else {
+        path = path_of(model, color)
+        route = List.get(model.routes, color - 1) ?? []
+        back = reverse(route)
+        if is_prefix(path, route) {
+            draw_move(model.size, color, List.append(path, List.get(route, List.len(path)) ?? 0))
+        } else if is_prefix(path, back) {
+            draw_move(model.size, color, List.append(path, List.get(back, List.len(path)) ?? 0))
+        } else {
+            draw_move(model.size, color, List.take_first(route, 2))
+        }
+    }
+}
+
+## Take a hint: charge 50 points (through the hint count) and show it
+## until the next recorded move. Asking again while the same hint is
+## showing, or after the win, changes nothing.
+apply_hint : Model -> Model
+apply_hint = |model| {
+    text = hint_text(model)
+    if model.won or text == "" or model.hint == text {
+        model
+    } else {
+        { ..model, hint: text, hints: model.hints + 1 }
+    }
+}
+
+## The same board with no paths drawn, keeping seed, level and (unless
+## reset) the hint count.
+cleared_board : Model -> Model
+cleared_board = |model| { ..model, paths: List.repeat([], model.pairs), active: 0, history: [], won: Bool.False, hint: "" }
+
+## Undo drops the last recorded move and replays the rest of the tape,
+## so it works after a win too. Hints already paid for stay paid.
+undo_move : Model -> Model
+undo_move = |model| if List.is_empty(model.history) {
+    model
+} else {
+    List.fold(List.drop_last(model.history, 1), cleared_board(model), |m, move| apply_move(m, move))
+}
+
+## Reset restarts the same puzzle at the same level with a fresh score.
+reset_board : Model -> Model
+reset_board = |model| { ..cleared_board(model), hints: 0 }
+
+## Next, after a win only: the next seed on a grid one size larger (up
+## to 8x8) at the next level.
+next_level : Model -> Model
+next_level = |model| if !(model.won) {
+    model
+} else {
+    size = if model.size < 8 { model.size + 1 } else { 8 }
+    seed = if model.seed >= 999999 { 0 } else { model.seed + 1 }
+    { ..deal(seed, size), level: model.level + 1 }
+}
+
 ## ---- moves -------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
+    if (command == "reset" or command == "restart" or command == "[reset]") and List.len(args) == 1 {
+        if List.is_empty(model.history) and model.hints == 0 { model } else { reset_board(model) }
+    } else if (command == "hint" or command == "?" or command == "[hint]") and List.len(args) == 1 {
+        apply_hint(model)
+    } else if (command == "undo" or command == "back" or command == "[undo]") and List.len(args) == 1 {
+        undo_move(model)
+    } else if (command == "next" or command == "continue" or command == "[next]") and List.len(args) == 1 {
+        next_level(model)
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
     } else if command == "" {
@@ -198,7 +307,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+        apply_move(model, canonical_move(model, List.map(args, RocText.lowercase)))
     }
 }
 
@@ -209,6 +318,66 @@ new_game = |model, seed_text, size_text| match U64.from_str(seed_text) {
         Err(_) => model
     }
     Err(_) => model
+}
+
+## Canonicalise a text command before it is recorded: word aliases
+## (`path`/`route`/`line` for `draw`, `erase`/`remove` for `clear`) and
+## direction words, which extend the active path from its tip, all become
+## the canonical `draw`/`clear` form, so the history tape (and snapshot
+## replay) only ever holds canonical moves.
+canonical_move : Model, List(Str) -> Str
+canonical_move = |model, args| {
+    head = List.get(args, 0) ?? ""
+    rest = List.drop_first(args, 1)
+    if (head == "draw" or head == "path" or head == "route" or head == "line") and !(List.is_empty(rest)) {
+        "draw ${Str.join_with(rest, " ")}"
+    } else if (head == "clear" or head == "erase" or head == "remove") and List.len(args) == 2 {
+        "clear ${List.get(args, 1) ?? ""}"
+    } else if List.len(args) == 1 and direction(head) != "" {
+        extend_move(model, direction(head))
+    } else if List.len(args) == 2 and (head == "extend" or head == "step" or head == "go" or head == "move") and direction(List.get(args, 1) ?? "") != "" {
+        extend_move(model, direction(List.get(args, 1) ?? ""))
+    } else {
+        Str.join_with(args, " ")
+    }
+}
+
+## A direction word, compass word, arrow-key name, arrow glyph or WASD
+## key as its canonical direction, or empty when it is none of those.
+direction : Str -> Str
+direction = |word| if word == "up" or word == "north" or word == "arrowup" or word == "↑" or word == "w" {
+    "up"
+} else if word == "down" or word == "south" or word == "arrowdown" or word == "↓" or word == "s" {
+    "down"
+} else if word == "left" or word == "west" or word == "arrowleft" or word == "←" or word == "a" {
+    "left"
+} else if word == "right" or word == "east" or word == "arrowright" or word == "→" or word == "d" {
+    "right"
+} else {
+    ""
+}
+
+## The canonical `draw` that extends the active path one step in `dir`
+## from its tip, cutting it back instead when the step lands on the path
+## itself (as a pointer tap on a path cell does). Empty when there is no
+## active path or the step leaves the grid; legality of the step itself
+## (another pair's endpoint, running past the far endpoint) is left to
+## `legal_path`.
+extend_move : Model, Str -> Str
+extend_move = |model, dir| {
+    n = model.size
+    path = path_of(model, model.active)
+    tip = List.last(path) ?? (n * n)
+    r = tip / n
+    c = tip % n
+    target = if dir == "up" and r > 0 { tip - n } else if dir == "down" and r + 1 < n { tip + n } else if dir == "left" and c > 0 { tip - 1 } else if dir == "right" and c + 1 < n { tip + 1 } else { n * n }
+    if model.active == 0 or List.is_empty(path) or target >= n * n {
+        ""
+    } else if List.contains(path, target) {
+        draw_move(n, model.active, List.take_first(path, index_in(path, target) + 1))
+    } else {
+        draw_move(n, model.active, List.append(path, target))
+    }
 }
 
 ## Apply one canonical move and record it, or return the model unchanged.
@@ -222,7 +391,7 @@ apply_move = |model, move| {
                 if next.paths == model.paths {
                     model
                 } else {
-                    recorded = { ..next, history: List.append(model.history, move) }
+                    recorded = { ..next, history: List.append(model.history, move), hint: "" }
                     { ..recorded, won: solved(recorded) }
                 }
             }
@@ -335,10 +504,11 @@ letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(lette
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        button = press.button
+        valid = press.release and press.is_click and (button == "primary" or button == "secondary")
+        x = press.x
+        y = press.y
         n = model.size
         if !valid or x >= n or y >= n {
             model
@@ -390,11 +560,13 @@ view = |model| {
     own = owners(model)
     numbers = "    ${Str.join_with(List.map(RocList.range(0, n), |c| RocText.pad_left((c + 1).to_str(), 2)), "")}"
     row_line = |r| "${RocText.pad_left((r + 1).to_str(), 2)}  ${Str.join_with(List.map(RocList.range(0, n), |c| " ${cell_char(model, own, r * n + c)}"), "")}"
-    title = "PAIR PATHS ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} pairs=${model.pairs.to_str()}"
+    title = "PAIR PATHS ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()} pairs=${model.pairs.to_str()} level=${model.level.to_str()}"
     active = if model.active > 0 { " - drawing ${letter(model.active)}" } else { "" }
-    status = if model.won { "SOLVED: every pair joined and every cell filled" } else { "Joined ${connected_count(model).to_str()}/${model.pairs.to_str()} - filled ${filled(model).to_str()}/${(n * n).to_str()} - moves ${List.len(model.history).to_str()}${active}" }
-    help = "draw <letter> <row,col> ..., clear <letter>, reset, new <seed> [5|6|7|8]"
-    Str.join_with(List.concat(List.concat([title, numbers], List.map(RocList.range(0, n), row_line)), [status, help]), "\n")
+    status = if model.won { "SOLVED: every pair joined and every cell filled - score ${score(model).to_str()} - moves ${List.len(model.history).to_str()} - hints ${model.hints.to_str()} - next for a harder grid" } else { "Score ${score(model).to_str()} - joined ${connected_count(model).to_str()}/${model.pairs.to_str()} - filled ${filled(model).to_str()}/${(n * n).to_str()} - moves ${List.len(model.history).to_str()} - hints ${model.hints.to_str()}${active}" }
+    help = "draw <letter> <row,col> ..., clear <letter>, up/down/left/right extend, hint, undo, next (after a win), reset, new <seed> [5|6|7|8]"
+    buttons = "[Hint] [Undo] [Next] [Reset]"
+    tail = if model.hint == "" { [status, help, buttons] } else { [status, "Hint (-50): ${model.hint}", help, buttons] }
+    Str.join_with(List.concat(List.concat([title, numbers], List.map(RocList.range(0, n), row_line)), tail), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -403,10 +575,11 @@ layout = |model, _width, _height| view(model)
 wants : Model -> Str
 wants = |_model| "{}"
 
-## The public projection: endpoints, the player's own paths and progress.
-## The routes the deal was cut from never appear.
+## The public projection: endpoints, the player's own paths, progress and
+## the live score. The routes the deal was cut from never appear, and
+## neither does the current hint text (only how many hints were taken).
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("pair-paths") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -417,6 +590,9 @@ records = |model| encode(
         { key: "joined", value: RocJson.Number(connected_count(model).to_str()) },
         { key: "filled", value: RocJson.Number(filled(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
             key: "app_result",
@@ -425,18 +601,23 @@ records = |model| encode(
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${List.len(model.history).to_str()} moves") },
+                { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} level ${model.level.to_str()} in ${List.len(model.history).to_str()} moves, score ${score(model).to_str()}, ${model.hints.to_str()} hints") },
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
 
 ## Canonical complete state: the seed and size choice fix the deal, and the
 ## history replays the moves. The grid is kept as a check on the replay.
+## `hints`, `hint_shown` and `level` are optional additions: a legacy
+## snapshot without them restores with no hints taken, no hint showing and
+## level 1. The hint text itself is never stored; it is a deterministic
+## function of the replayed state, so `hint_shown` alone rebuilds it.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -444,26 +625,36 @@ snapshot = |model| encode(
         { key: "history", value: RocJson.from_strings(model.history) },
         { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "hint_shown", value: RocJson.Bool(model.hint != "") },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or a grid or won field
-## that disagrees with the replay, restores a fresh seed-zero game.
+## that disagrees with the replay, restores a fresh seed-zero game. The
+## optional arcade fields are range-checked, and a shown hint must be the
+## hint the replayed state would give.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        pref = number_field(doc, "size_pref")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
+        pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
+        hints = RocJson.get_number_u64_or(doc, "hints", 0)
+        shown = RocJson.get_bool_or(doc, "hint_shown", Bool.False)
+        level = RocJson.get_number_u64_or(doc, "level", 1)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8)) and hints <= 100000 and level >= 1 and level <= 100000 and (!(shown) or hints >= 1)
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
-            m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "grid") == grid_rows(m) and bool_field(doc, "won") == m.won
+            replayed_model = replayed.model
+            m = { ..replayed_model, hints, level, hint: if shown { hint_text(replayed_model) } else { "" } }
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "grid", []) == grid_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and (!(shown) or (hint_text(replayed_model) != "" and !(replayed_model.won)))
             if consistent { m } else { init(0) }
         }
     }
@@ -484,18 +675,6 @@ upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <=
     Ok(t) => t
     Err(_) => ""
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -505,9 +684,6 @@ solving_moves = |model| List.map_with_index(model.routes, |route, k| draw_move(m
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## A hand-made 3x3 board: A joins the top corners, B joins the middle-left
 ## cell to the bottom-right corner.
@@ -611,12 +787,12 @@ expect {
 ## path cell to cut back, tap the far endpoint to finish, and a secondary
 ## tap clears.
 expect {
-    a = update(tiny, 0, click("primary", 0, 0))
-    b = update(a, 0, click("primary", 1, 0))
-    c = update(b, 0, click("primary", 2, 0))
-    d = update(c, 0, click("primary", 1, 0))
-    e = update(d, 0, click("secondary", 1, 0))
-    f = update(b, 0, click("primary", 1, 1))
+    a = update(tiny, 0, Pointer.click("primary", 0, 0))
+    b = update(a, 0, Pointer.click("primary", 1, 0))
+    c = update(b, 0, Pointer.click("primary", 2, 0))
+    d = update(c, 0, Pointer.click("primary", 1, 0))
+    e = update(d, 0, Pointer.click("secondary", 1, 0))
+    f = update(b, 0, Pointer.click("primary", 1, 1))
     a.history == ["draw a 1,1"]
     and b.paths == [[0, 1], []]
     and c.paths == [[0, 1, 2], []]
@@ -625,9 +801,9 @@ expect {
     and e.paths == [[], []]
     and List.last(e.history) == Ok("clear a")
     and f.paths == [[0, 1, 4], []]
-    and update(tiny, 0, click("primary", 1, 1)) == tiny
-    and update(tiny, 0, click("middle", 0, 0)) == tiny
-    and update(tiny, 0, click("primary", 3, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 1, 1)) == tiny
+    and update(tiny, 0, Pointer.click("middle", 0, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 3, 0)) == tiny
 }
 
 ## Every size is winnable by its routes, and one route short is not a win.
@@ -672,3 +848,158 @@ expect {
 }
 expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
 expect Str.contains(view(deal(0, 5)), "PAIR PATHS 5x5 seed=0")
+
+## Live score and hints: 10 per filled cell, 150 per joined pair, 500 for
+## the win, minus 50 per hint (floored at zero). A hint names the next
+## step of the first unfinished colour as a copyable draw command, is
+## charged once while it is showing, clears on the next move, and never
+## appears in records. The view carries the button row.
+expect {
+    a = update(tiny, 0, "draw a 1,1 1,2 1,3")
+    h = update(a, 0, "hint")
+    diverged = play(tiny, ["draw a 1,1 1,2 1,3", "draw b 2,1 2,2 2,3"])
+    done = play(tiny, solving_moves(tiny))
+    score(tiny) == 0
+    and score(a) == 180
+    and h.hint == "draw b 2,1"
+    and h.hints == 1
+    and score(h) == 130
+    and update(h, 0, "hint") == h
+    and update(a, 0, "?") == h
+    and update(a, 0, "[Hint]") == h
+    and Str.contains(view(h), "Hint (-50): draw b 2,1")
+    and Str.contains(view(h), "Score 130")
+    and Str.contains(view(h), "[Hint] [Undo] [Next] [Reset]")
+    and Str.contains(records(h), "\"score\":130")
+    and Str.contains(records(h), "\"hints\":1")
+    and Str.contains(records(h), "\"level\":1")
+    and !(Str.contains(records(h), h.hint))
+    and update(h, 0, h.hint).hint == ""
+    and update(h, 0, h.hint).hints == 1
+    and update(h, 0, h.hint).paths == [[0, 1, 2], [3]]
+    and update(tiny, 0, "hint").hint == "draw a 1,1"
+    and score(update(tiny, 0, "hint")) == 0
+    and update(diverged, 0, "hint").hint == "draw b 2,1 3,1"
+    and update(done, 0, "hint") == done
+}
+
+## Following hints alone plays a game to completion: one hint per cell,
+## each applied as the draw command it names.
+expect {
+    walk = |start, steps| List.fold(RocList.range(0, steps), start, |m, _| if m.won { m } else {
+        hinted = update(m, 0, "hint")
+        update(hinted, 0, hinted.hint)
+    })
+    tiny_done = walk(tiny, 20)
+    dealt_done = walk(deal(3, 5), 25)
+    tiny_done.won
+    and tiny_done.hints == 9
+    and List.len(tiny_done.history) == 9
+    and score(tiny_done) == 440
+    and dealt_done.won
+    and dealt_done.hints == 25
+}
+
+## Undo drops the last recorded move and replays the rest, including
+## after a win; hints already paid for stay paid.
+expect {
+    a = update(tiny, 0, "draw a 1,1 1,2 1,3")
+    b = update(a, 0, "draw b 2,1 3,1")
+    done = play(tiny, solving_moves(tiny))
+    back_one = update(done, 0, "undo")
+    hinted = update(a, 0, "hint")
+    undone = update(update(hinted, 0, hinted.hint), 0, "undo")
+    update(b, 0, "undo") == a
+    and update(b, 0, "back") == a
+    and update(b, 0, "[Undo]") == a
+    and update(a, 0, "undo") == tiny
+    and update(tiny, 0, "undo") == tiny
+    and !(back_one.won)
+    and back_one.paths == [[0, 1, 2], []]
+    and update(back_one, 0, "draw b 2,1 3,1 3,2 2,2 2,3 3,3").won
+    and undone.hints == 1
+    and undone.hint == ""
+    and undone.paths == [[0, 1, 2], []]
+    and score(undone) == 130
+}
+
+## Next is gated on a win, then deals the next seed one size larger (up
+## to 8x8) at the next level, and that game plays to a win too. Reset
+## restarts the same puzzle at the same level.
+expect {
+    g = deal(2, 5)
+    nxt = update(play(g, solving_moves(g)), 0, "next")
+    nxt_done = play(nxt, solving_moves(nxt))
+    nxt2 = update(nxt_done, 0, "continue")
+    capped = update(play(deal(0, 8), solving_moves(deal(0, 8))), 0, "next")
+    update(g, 0, "next") == g
+    and nxt.size == 6
+    and nxt.seed == 3
+    and nxt.size_pref == 6
+    and nxt.level == 2
+    and List.is_empty(nxt.history)
+    and nxt.hints == 0
+    and !(nxt.won)
+    and List.all(nxt.paths, |p| List.is_empty(p))
+    and Str.contains(view(nxt), "level=2")
+    and Str.contains(records(nxt), "\"level\":2")
+    and nxt_done.won
+    and nxt2.size == 7
+    and nxt2.seed == 4
+    and nxt2.level == 3
+    and capped.size == 8
+    and capped.seed == 1
+    and capped.level == 2
+    and update(update(nxt, 0, List.first(solving_moves(nxt)) ?? ""), 0, "reset") == nxt
+    and update(update(tiny, 0, "hint"), 0, "restart") == tiny
+}
+
+## Word and arrow aliases canonicalise to draw/clear before recording, so
+## the history tape only ever holds canonical moves. Direction words
+## extend the active path from its tip (or cut it back onto itself).
+expect {
+    base = update(tiny, 0, "path A 1,1")
+    right = update(base, 0, "right")
+    b_path = update(tiny, 0, "draw b 2,1 2,2")
+    edge = update(tiny, 0, "draw a 1,3")
+    g = deal(2, 5)
+    solving_first = List.first(solving_moves(g)) ?? ""
+    aliased = update(g, 0, Str.join_with(Str.split_on(solving_first, "draw"), "path"))
+    base.history == ["draw a 1,1"]
+    and update(tiny, 0, "route a 1,1") == base
+    and right.history == ["draw a 1,1", "draw a 1,1 1,2"]
+    and right.paths == [[0, 1], []]
+    and List.all(["east", "d", "→", "ArrowRight", "extend right", "go east"], |cmd| update(base, 0, cmd) == right)
+    and update(right, 0, "down").paths == [[0, 1, 4], []]
+    and update(right, 0, "s") == update(right, 0, "down")
+    and update(right, 0, "left").paths == [[0], []]
+    and update(right, 0, "a") == update(right, 0, "left")
+    and update(b_path, 0, "w").paths == [[], [3, 4, 1]]
+    and List.last(update(right, 0, "erase a").history) == Ok("clear a")
+    and update(right, 0, "erase a").paths == [[], []]
+    and update(right, 0, "remove a") == update(right, 0, "erase a")
+    and update(tiny, 0, "right") == tiny
+    and update(edge, 0, "up") == edge
+    and update(edge, 0, "north") == edge
+    and aliased.history == [solving_first]
+    and restore(snapshot(aliased)) == aliased
+}
+
+## Snapshot: legacy snapshots without the arcade keys restore with the
+## defaults, hinted and next-level states round-trip, and tampered
+## arcade fields fall back to a fresh seed-zero game.
+expect {
+    g = deal(2, 5)
+    legacy = Str.join_with(Str.split_on(snapshot(g), ",\"hints\":0,\"hint_shown\":false,\"level\":1"), "")
+    hinted = update(update(g, 0, List.first(solving_moves(g)) ?? ""), 0, "hint")
+    nxt = update(play(g, solving_moves(g)), 0, "next")
+    bad_hints = Str.join_with(Str.split_on(snapshot(hinted), "\"hints\":1"), "\"hints\":0")
+    bad_level = Str.join_with(Str.split_on(snapshot(g), "\"level\":1"), "\"level\":0")
+    legacy != snapshot(g)
+    and restore(legacy) == g
+    and hinted.hint != ""
+    and restore(snapshot(hinted)) == hinted
+    and restore(snapshot(nxt)) == nxt
+    and restore(bad_hints) == init(0)
+    and restore(bad_level) == init(0)
+}

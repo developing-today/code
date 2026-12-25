@@ -969,3 +969,277 @@ mod tests {
         assert!(!gate.observe_reply(b"Gi=42;OK"));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use std::io::Read as _;
+    use std::num::NonZeroU32;
+
+    use base64::Engine as _;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn png_header(width: u32, height: u32, extra: usize) -> Vec<u8> {
+        let mut bytes = PNG_SIGNATURE.to_vec();
+        bytes.extend_from_slice(&13_u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.resize(bytes.len() + extra, 0xab);
+        bytes
+    }
+
+    fn apcs(stream: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut rest = stream;
+        while !rest.is_empty() {
+            let body = rest.strip_prefix("\x1b_G").expect("APC start");
+            let end = body.find("\x1b\\").expect("APC end");
+            let (keys, payload) = body[..end].split_once(';').unwrap_or((&body[..end], ""));
+            out.push((keys.to_owned(), payload.to_owned()));
+            rest = &body[end + 2..];
+        }
+        out
+    }
+
+    fn unb64(text: &str) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn prop_png_info_parse_round_trip_and_fits_within(
+            width in 1_u32..=2048,
+            height in 1_u32..=2048,
+            extra in 0_usize..=128,
+            max_w in 0_u32..=3000,
+            max_h in 0_u32..=3000,
+        ) {
+            let bytes = png_header(width, height, extra);
+            let parsed = PngInfo::parse(&bytes).unwrap();
+            prop_assert_eq!(parsed, PngInfo { width, height });
+            prop_assert_eq!(
+                parsed.fits_within(max_w, max_h),
+                width <= max_w && height <= max_h
+            );
+        }
+
+        #[test]
+        fn prop_png_info_rejects_zero_and_oversize_dimensions(
+            width in 0_u32..=5000,
+            height in 0_u32..=5000,
+        ) {
+            let bytes = png_header(width, height, 0);
+            let result = PngInfo::parse(&bytes);
+            if width == 0 || height == 0 {
+                prop_assert_eq!(result, Err(KittyGraphicsError::ZeroDimension));
+            } else {
+                let pixels = u64::from(width) * u64::from(height);
+                if pixels > MAX_STILL_PIXELS {
+                    prop_assert_eq!(result, Err(KittyGraphicsError::TooManyPixels(pixels)));
+                } else {
+                    prop_assert_eq!(result, Ok(PngInfo { width, height }));
+                }
+            }
+        }
+
+        #[test]
+        fn prop_encode_still_rgba_chunking_and_round_trip(
+            image_id in 1_u32..=u32::MAX,
+            width in 1_u32..=48,
+            height in 1_u32..=48,
+            compress in any::<bool>(),
+            place in any::<bool>(),
+            placement_id in proptest::option::of(1_u32..=u32::MAX),
+            columns in proptest::option::of(any::<u16>()),
+            rows in proptest::option::of(any::<u16>()),
+            z_index in proptest::option::of(any::<i32>()),
+            seed in any::<u8>(),
+        ) {
+            let len = (width as usize) * (height as usize) * 4;
+            let pixels: Vec<u8> = (0..len)
+                .map(|i| seed.wrapping_add((i % 251) as u8))
+                .collect();
+            let id = NonZeroU32::new(image_id).unwrap();
+            let action = if place {
+                Action::Place(Placement {
+                    placement_id: placement_id.and_then(NonZeroU32::new),
+                    columns,
+                    rows,
+                    z_index,
+                })
+            } else {
+                Action::Store
+            };
+            let encoded = encode_still(
+                id,
+                StillPayload::Rgba {
+                    data: &pixels,
+                    width,
+                    height,
+                    compress,
+                },
+                action,
+            )
+            .unwrap();
+            let chunks = apcs(&encoded);
+            prop_assert!(!chunks.is_empty());
+            let expected_verb = if place { "a=T" } else { "a=t" };
+            prop_assert!(chunks[0].0.starts_with(expected_verb));
+            prop_assert!(chunks[0].0.contains(&format!(",i={image_id}")), "first chunk must carry the image id");
+            prop_assert!(chunks[0].0.contains(",q=2"));
+            prop_assert_eq!(chunks[0].0.contains(",o=z"), compress);
+
+            let mut joined = String::new();
+            for (idx, (keys, payload)) in chunks.iter().enumerate() {
+                let is_last = idx + 1 == chunks.len();
+                if idx == 0 {
+                    let expected_more = if is_last { ",m=0" } else { ",m=1" };
+                    prop_assert!(keys.ends_with(expected_more));
+                } else {
+                    prop_assert_eq!(
+                        keys.as_str(),
+                        if is_last { "m=0,q=2" } else { "m=1,q=2" }
+                    );
+                }
+                if is_last {
+                    prop_assert!(!payload.is_empty() && payload.len() <= CHUNK_CHARS);
+                } else {
+                    prop_assert_eq!(payload.len(), CHUNK_CHARS);
+                }
+                joined.push_str(payload);
+            }
+            let decoded = unb64(&joined);
+            let recovered = if compress {
+                let mut inflated = Vec::new();
+                flate2::read::ZlibDecoder::new(decoded.as_slice())
+                    .read_to_end(&mut inflated)
+                    .unwrap();
+                inflated
+            } else {
+                decoded
+            };
+            prop_assert_eq!(recovered, pixels);
+        }
+
+        #[test]
+        fn prop_encode_still_rgba_size_mismatch_rejected(
+            width in 1_u32..=32,
+            height in 1_u32..=32,
+            delta in 1_usize..=16,
+            shorter in any::<bool>(),
+        ) {
+            let expected = (width as usize) * (height as usize) * 4;
+            let actual_len = if shorter {
+                expected.saturating_sub(delta)
+            } else {
+                expected + delta
+            };
+            let data = vec![0_u8; actual_len];
+            let res = encode_still(
+                NonZeroU32::new(1).unwrap(),
+                StillPayload::Rgba {
+                    data: &data,
+                    width,
+                    height,
+                    compress: false,
+                },
+                Action::Store,
+            );
+            prop_assert_eq!(
+                res,
+                Err(KittyGraphicsError::SizeMismatch {
+                    expected: expected as u64,
+                    actual: actual_len as u64,
+                })
+            );
+        }
+
+        #[test]
+        fn prop_encode_placement_and_delete_format(
+            image_id in 1_u32..=u32::MAX,
+            placement_id in proptest::option::of(1_u32..=u32::MAX),
+            columns in proptest::option::of(any::<u16>()),
+            rows in proptest::option::of(any::<u16>()),
+            z_index in proptest::option::of(any::<i32>()),
+        ) {
+            let id = NonZeroU32::new(image_id).unwrap();
+            let placement = Placement {
+                placement_id: placement_id.and_then(NonZeroU32::new),
+                columns,
+                rows,
+                z_index,
+            };
+            let placed = encode_placement(id, placement);
+            prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={image_id}")), "placement must start with the image id");
+            prop_assert!(placed.ends_with(",q=2\x1b\\"));
+            prop_assert_eq!(placed.contains(",p="), placement.placement_id.is_some());
+            prop_assert_eq!(placed.contains(",c="), columns.is_some());
+            prop_assert_eq!(placed.contains(",r="), rows.is_some());
+            prop_assert_eq!(placed.contains(",z="), z_index.is_some());
+            prop_assert_eq!(
+                encode_delete(id),
+                format!("\x1b_Ga=d,d=I,i={image_id},q=2\x1b\\")
+            );
+        }
+
+        #[test]
+        fn prop_graphics_gate_state_machine(
+            kitty_graphics in any::<bool>(),
+            ops in proptest::collection::vec((0_u8..4, 0_u8..3, any::<bool>()), 1..40),
+        ) {
+            let mut gate = GraphicsGate::new(kitty_graphics);
+            let mut model_outstanding = [false; 3];
+            let mut model_accepted = [None; 3];
+
+            for (op, class_idx, ok_flag) in ops {
+                let class = PayloadClass::ALL[class_idx as usize];
+                let idx = class.index();
+                match op {
+                    0 => {
+                        let q = gate.query(class);
+                        if kitty_graphics {
+                            prop_assert_eq!(q.as_deref(), Some(encode_query(class)));
+                            model_outstanding[idx] = true;
+                            model_accepted[idx] = None;
+                        } else {
+                            prop_assert_eq!(q, None);
+                        }
+                    }
+                    1 => {
+                        let body = if ok_flag {
+                            format!("Gi={};OK", class.query_id())
+                        } else {
+                            format!("Gi={};ENOTSUPPORTED", class.query_id())
+                        };
+                        let consumed = gate.observe_reply(body.as_bytes());
+                        if model_outstanding[idx] {
+                            prop_assert!(consumed);
+                            model_outstanding[idx] = false;
+                            model_accepted[idx] = Some(ok_flag);
+                        } else {
+                            prop_assert!(!consumed);
+                        }
+                    }
+                    2 => {
+                        gate.record_answer(class, ok_flag);
+                        model_outstanding[idx] = false;
+                        model_accepted[idx] = Some(ok_flag);
+                    }
+                    _ => {
+                        prop_assert!(!gate.observe_reply(b"Gi=31;OK"));
+                    }
+                }
+                for c in PayloadClass::ALL {
+                    let expected = kitty_graphics && matches!(model_accepted[c.index()], Some(true));
+                    prop_assert_eq!(gate.accepts(c), expected);
+                }
+            }
+        }
+    }
+}

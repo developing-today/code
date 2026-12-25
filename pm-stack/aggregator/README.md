@@ -1360,7 +1360,14 @@ All recurring loops owned by the live aggregator process are inventoried in
 - **C7 daily report publisher** (`5m` + startup, `src/report-scheduler.ts`)
 - **Spend rollup ingestion** (`cfg.alerts.tickMs`, default `60s` + startup when `PM_SPEND_INGESTION_ENABLED` is `1`/`true`, `src/spend-ingestion.ts` via `src/server-wiring.ts`)
 
-Companion laptop systemd timers under `pm-stack/aggregator/systemd/`
-(`digest-weekly.timer`, `age-feed-drill.timer`, `drop-service-drill.timer`) are
-tracked in **Surface 2b** of `doc/fleet-schedule-registry.md`. Update the
-registry whenever any interval, timer cadence, or gating condition changes.
+Companion laptop systemd timers under `pm-stack/aggregator/systemd/` are tracked
+in **Surface 2b** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`systemd/age-feed-drill.timer`](systemd/age-feed-drill.timer) (`OnCalendar=Wed 03:43`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
+- [`systemd/design-register-audit.timer`](systemd/design-register-audit.timer) (`OnCalendar=Sun *-*-* 03:45:00`, `RandomizedDelaySec=10min`, `Persistent=true`, `#8986`)
+- [`systemd/digest-daily.timer`](systemd/digest-daily.timer) (`OnCalendar=*-*-* 07:00:00`, `RandomizedDelaySec=60`, `Persistent=true`, `#1278`)
+- [`systemd/digest-weekly.timer`](systemd/digest-weekly.timer) (`OnCalendar=Mon *-*-* 07:05:00`, `RandomizedDelaySec=60`, `Persistent=true`, `#1278`)
+- [`systemd/drop-service-drill.timer`](systemd/drop-service-drill.timer) (`OnCalendar=Fri 04:07`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
+- [`systemd/standing-refresh.timer`](systemd/standing-refresh.timer) (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=true`, `#13983`)
+
+Update the registry whenever any interval, timer cadence, or gating condition changes.

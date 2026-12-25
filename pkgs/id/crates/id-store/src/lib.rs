@@ -15,9 +15,48 @@
 //!   types as fields, so their definitions live with the chain, and the
 //!   facade modules that fold them re-export them from here.
 //!
-//! This crate depends on `id-core` only. The facade re-exports each module
-//! at its historical `id::` path, so no call site outside the moved
-//! modules changed.
+//! Among workspace crates, this crate depends on `id-core` and `id-grants`
+//! only. The facade re-exports each module at its historical `id::` path,
+//! so no call site outside the moved modules changed.
+//!
+//! ## Modules
+//!
+//! - **Core storage, event chain & lifecycle:** [`store`], [`store_traits`],
+//!   [`event_types`], [`event_rows`], [`range`], [`chain`], [`admission`],
+//!   [`content_store`], [`blob_object_store`], [`blob_migration`],
+//!   [`dedup_scope`], [`gc`], [`cold_compactor`], [`node_backup`],
+//!   [`turso`], [`port_adapter`], [`default_home_store`],
+//!   [`instance_persistence`], [`migration_record`], [`removal_visibility`],
+//!   [`use_count_bounds`].
+//! - **Graph indexes, journals & live queries:** [`graph_index`],
+//!   [`graph_gc`], [`graph_journal_store`], [`graph_journal_maintenance`],
+//!   [`graph_query_ir`], [`graph_live_feed`], [`graph_live_sub`],
+//!   [`app_graph_sync`], [`array_query`], [`replay_graph`],
+//!   [`reference_generation`], [`stream_subscribe`].
+//! - **Documents, notes, chat, tags, search & recommendations:**
+//!   [`documents`], [`media`], [`notes`], [`note_blocks`],
+//!   [`note_checkpoints`], [`note_links`], [`note_navigation`],
+//!   [`note_projections`], [`chat`], [`chat_anchor`], [`talk_page`],
+//!   [`thread_resolution`], [`thread_text`], [`tags`], [`tag_claims`],
+//!   [`tag_index`], [`search`], [`recommendation_object`],
+//!   [`recommendation_store`], [`recommendation_turso_store`],
+//!   [`license_evidence`].
+//! - **Identity, grants, custody, login & OIDC:** [`identity`], [`policy`],
+//!   [`issuer_rotation`], [`device_delegations`], [`fork_recovery`],
+//!   [`grant_authority`], [`grant_store`], [`read_authority`],
+//!   [`session_checkpoint`], [`session_replay`], [`setup_custody`],
+//!   [`setup_journal`], [`login_authorizer`], [`login_binding`],
+//!   [`login_wire`], [`opaque_accounts`], [`oidc_http`],
+//!   [`oidc_relying_party`].
+//! - **Namespaces, sidecars, shared buckets, VFS & vectorization:**
+//!   [`name_candidates`], [`name_lens`], [`resolution_chain`],
+//!   [`namespace_registry`], [`namespace_binding_resolution`],
+//!   [`namespace_stack`], [`numeric_registry`], [`bucket_broker`],
+//!   [`bucket_locator`], [`location_index`], [`location_policy`],
+//!   [`related_links`], [`sidecar_snapshot`], [`sidecar_migration`],
+//!   [`vfs_manifest`], [`vfs_projector`], [`vfs_rebuild`],
+//!   [`vfs_reconciler`], [`vfs_rows`], [`vfs_snapshot`],
+//!   [`vfs_turso_store`], [`vector_envelope`], [`vector_job`].
 
 /// The port contract (`record-store` port kind) this crate's adapters
 /// advertise against, owned by `id-core` (slice 9110-02, #10160).

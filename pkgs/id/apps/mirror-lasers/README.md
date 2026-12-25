@@ -23,7 +23,7 @@ do not depend on wall-clock state or host randomness.
 From the repository root, through Fleet:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
@@ -36,8 +36,9 @@ are thin adapters over the same deterministic program.
 
 Declared in `app.toml` and `game/Game.roc`:
 
-- **Route:** `/mirror-lasers`
+- **Identity & genres:** `id = "mirror-lasers"`, `name = "Mirror Lasers"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/mirror-lasers"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/mirror-lasers-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 15 inline `expect` checks in `game/Game.roc`)

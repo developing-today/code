@@ -71,12 +71,6 @@ chart_rows = 6
 chart_columns : U64
 chart_columns = 32
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 width : U64 -> U64
 width = |size| if size == 1 { 12 } else if size == 2 { 16 } else { 20 }
 
@@ -121,9 +115,9 @@ Mixing : { people : List(Person), rng : U64 }
 mix : Model -> Mixing
 mix = |m|
     List.fold(RocList.indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
-        roll = sample(acc.rng, 10)
+        roll = Rng.park_miller_sample(acc.rng, 10)
         if roll.index < m.mobility {
-            way = sample(roll.rng, 4)
+            way = Rng.park_miller_sample(roll.rng, 4)
             q = neighbour(m.size, c, way.index)
             if q == missing {
                 { ..acc, rng: way.rng }
@@ -150,7 +144,7 @@ spread = |m, mixed|
             if exposed == 0 {
                 { ..acc, next_people: List.append(acc.next_people, p) }
             } else {
-                roll = sample(acc.rng, 100)
+                roll = Rng.park_miller_sample(acc.rng, 100)
                 odds = exposed * m.transmission * 10
                 caught = roll.index < (if odds > 100 { 100 } else { odds })
                 { next_people: List.append(acc.next_people, if caught { { status: infected, days: 0 } } else { p }), rng: roll.rng }
@@ -206,9 +200,44 @@ steer = |m, key| {
     if moved == missing { m } else { { ..m, cursor: moved, path: "${m.path}${key}" } }
 }
 
+## Goal: finish with at least three quarters of the town untouched.
+goal : Model -> U64
+goal = |m| List.len(m.people) * 3 / 4
+
+grade : Model -> Str
+grade = |m|
+    if m.phase != "ended" { "-" }
+    else if untouched(m) * 10 >= List.len(m.people) * 9 { "S" }
+    else if untouched(m) >= goal(m) { "A" }
+    else if untouched(m) * 2 >= List.len(m.people) { "B" }
+    else { "C" }
+
+## Undo during setup replays the tape without its last key.
+undo_setup : Model -> Model
+undo_setup = |m|
+    if m.clock != 0 or m.path == "" { m }
+    else {
+        bytes = List.drop_last(Str.to_utf8(m.path), 1)
+        match Str.from_utf8(bytes) {
+            Ok(shorter) => play(start(m.seed, m.size), shorter)
+            Err(_) => m
+        }
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw_key| {
+    key =
+        if raw_key == "up" or raw_key == "^" { "w" }
+        else if raw_key == "down" or raw_key == "v" and m.path != "" { "s" }
+        else if raw_key == "left" or raw_key == "<" { "a" }
+        else if raw_key == "right" or raw_key == ">" { "d" }
+        else if raw_key == "place" or raw_key == "enter" or raw_key == "space" { "x" }
+        else if raw_key == "step" { "n" }
+        else if raw_key == "run" { "g" }
+        else { raw_key }
+    if key == "reset" { start(m.seed, m.size) }
+    else if key == "next" and m.phase == "ended" { start(m.seed + 1, m.size) }
+    else if key == "undo" or key == "z" { undo_setup(m) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if key == "n" or key == "g" {
         if sick_now(m) == 0 { m } else { advance({ ..m, path: "${m.path}${key}" }, if key == "n" { 1 } else { tick_cap }) }
@@ -221,6 +250,7 @@ update = |m, _pid, key|
     else if key == "m" { { ..m, mobility: (m.mobility + 1) % 10, path: "${m.path}m" } }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
@@ -306,7 +336,7 @@ view = |m| {
         else if m.clock > 0 { "N step  G run" }
         else if m.path == "" { "WASD move  X patient zero  T R M knobs  N step  G run  V size" }
         else { "WASD move  X patient zero  T R M knobs  N step  G run" }
-    "EPIDEMIC GRID  ${size_name(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${chart(m)}\n${status}\n${notice(m)}\n${hint}"
+    "EPIDEMIC GRID  ${size_name(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${chart(m)}\n${status}\n${notice(m)}\n${hint}\nGoal: keep ${goal(m).to_str()}+ untouched  Grade ${grade(m)}${if sick_now(m) * 4 > List.len(m.people) { "  DANGER: outbreak out of control" } else { "" }}\n[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Undo] [Next] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -316,7 +346,7 @@ records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
     result = "{\"app_id\":\"epidemic-grid\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Epidemic Grid ${m.phase} on ${size_name(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.size.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"untouched\":${untouched(m).to_str()},\"peak\":${peak(m).to_str()},\"ticks\":${m.clock.to_str()},\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.size.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"untouched\":${untouched(m).to_str()},\"peak\":${peak(m).to_str()},\"ticks\":${m.clock.to_str()},\"goal\":${goal(m).to_str()},\"grade\":\"${grade(m)}\",\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -370,3 +400,14 @@ expect Str.contains(view(init(0)), "S 160  I 0  R 0  Peak 0\nMove with WASD and 
 expect restore(snapshot(play(start(3, 1), "axtnn"))) == play(start(3, 1), "axtnn") and restore("${snapshot(play(init(0), "ax"))}q") == init(0)
 expect restore("EG1104") == init(0) and restore("EG1002") == init(0) and restore("EG1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), "xg")), "\"outcome\":\"ended\"") and Str.contains(records(play(init(0), "xg")), "\"p1\":1100")
+
+# Lane SF: goal/grade/undo/next/aliases/buttons.
+expect {
+    done = play(init(0), "xg")
+    goal(init(0)) == 120 and grade(done) == "B"
+    and update(play(init(0), "ax"), 1, "undo") == play(init(0), "a")
+    and update(done, 1, "next") == start(1, 2)
+    and update(init(0), 1, "down").cursor == init(0).cursor + 16
+    and update(init(0), 1, "place") == play(init(0), "x")
+    and Str.contains(view(init(0)), "[Place]") and Str.contains(records(done), "\"grade\":\"B\"")
+}

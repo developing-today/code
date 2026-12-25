@@ -11,7 +11,9 @@
 # NON-BLOCKING BY DESIGN: this workflow is separate from the required
 # "nix flake check" gate in id-check.yml, the bench step is
 # continue-on-error, and the compare script always exits 0. A regression
-# flag informs the PR — it never fails a required check. Baselines were
+# flag informs maintainers on nightly main runs (17 7 * * * UTC) and manual
+# workflow_dispatch — it never fails a required check (see
+# doc/fleet-schedule-registry.md Surface 4). Baselines were
 # taken on the fleet laptop (see pkgs/id/benches/BASELINES.md); shared
 # CI runners are a different machine class, so flags are a prompt to
 # investigate, not a verdict.

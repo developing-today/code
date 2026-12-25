@@ -92,6 +92,18 @@ impl PayloadId {
     pub const fn content_id(&self) -> &ContentId {
         &self.0
     }
+
+    /// Hash profile used to derive this payload ID.
+    #[must_use]
+    pub const fn profile(&self) -> HashProfile {
+        self.0.profile()
+    }
+
+    /// Raw 32-byte digest of the payload.
+    #[must_use]
+    pub const fn digest(&self) -> &[u8; DIGEST_BYTES] {
+        self.0.digest()
+    }
 }
 
 /// Identity of a complete canonical signed envelope.
@@ -109,6 +121,18 @@ impl EnvelopeId {
     #[must_use]
     pub const fn content_id(&self) -> &ContentId {
         &self.0
+    }
+
+    /// Hash profile used to derive this envelope ID.
+    #[must_use]
+    pub const fn profile(&self) -> HashProfile {
+        self.0.profile()
+    }
+
+    /// Raw 32-byte digest of the canonical signed envelope.
+    #[must_use]
+    pub const fn digest(&self) -> &[u8; DIGEST_BYTES] {
+        self.0.digest()
     }
 }
 
@@ -214,6 +238,23 @@ impl EnvelopeError {
     }
 }
 
+impl EnvelopeError {
+    /// Whether this error indicates an invalid key, key mismatch, or invalid signature.
+    #[must_use]
+    pub const fn is_signature_or_key_error(&self) -> bool {
+        matches!(self, Self::BadKey | Self::KeyMismatch | Self::BadSignature)
+    }
+
+    /// Whether this error indicates a payload length or content digest mismatch.
+    #[must_use]
+    pub const fn is_payload_error(&self) -> bool {
+        matches!(
+            self,
+            Self::PayloadLength { .. } | Self::Id(IdShapeError::DigestMismatch)
+        )
+    }
+}
+
 impl fmt::Display for EnvelopeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -284,6 +325,30 @@ fn map(mut entries: Vec<(&'static str, Value)>) -> Value {
 }
 
 impl Body {
+    /// Whether this body commits a scoped subject reference.
+    #[must_use]
+    pub const fn has_subject(&self) -> bool {
+        self.subject.is_some()
+    }
+
+    /// Whether this body commits a logical graph reference.
+    #[must_use]
+    pub const fn has_graph(&self) -> bool {
+        self.graph.is_some()
+    }
+
+    /// Whether this body commits a predecessor envelope reference.
+    #[must_use]
+    pub const fn has_predecessor(&self) -> bool {
+        self.predecessor.is_some()
+    }
+
+    /// Whether this body declares the V1 Ed25519 signature suite.
+    #[must_use]
+    pub fn is_ed25519(&self) -> bool {
+        self.suite == SUITE_ED25519
+    }
+
     /// The body as a canonical CBOR value.
     ///
     /// # Errors
@@ -545,6 +610,36 @@ pub struct Envelope {
 }
 
 impl Envelope {
+    /// Signing domain committed in the envelope body.
+    #[must_use]
+    pub fn domain(&self) -> &str {
+        &self.body.domain
+    }
+
+    /// Context scope committed in the envelope body.
+    #[must_use]
+    pub fn context(&self) -> &str {
+        &self.body.context
+    }
+
+    /// Signer identifier committed in the envelope body.
+    #[must_use]
+    pub fn signer_id(&self) -> &str {
+        &self.body.signer_id
+    }
+
+    /// Committed payload identity from the envelope body.
+    #[must_use]
+    pub const fn payload_id(&self) -> PayloadId {
+        self.body.payload_id
+    }
+
+    /// Exact byte length of the carried raw payload.
+    #[must_use]
+    pub const fn payload_len(&self) -> usize {
+        self.payload.len()
+    }
+
     /// Signs `body` with `key` and pairs it with `payload`.
     ///
     /// # Errors
@@ -702,4 +797,66 @@ fn check_payload(
     }
     dispatch.verify_bytes(body.payload_id.content_id(), payload)?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn envelope_sign_verify_and_accessors() {
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let payload = b"signed envelope payload".to_vec();
+        let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap();
+        assert_eq!(payload_id.profile(), HashProfile::RawBlake3_256);
+        assert_eq!(payload_id.digest().len(), DIGEST_BYTES);
+
+        let body = Body {
+            domain: "id.assertion".to_owned(),
+            context: "tenant-alpha".to_owned(),
+            subject: Some(*payload_id.content_id()),
+            graph: Some(LogicalGraphId::new([0x44; DIGEST_BYTES])),
+            predecessor: None,
+            signer_id: "node-1".to_owned(),
+            key: signing_key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id,
+            payload_length: payload.len() as u64,
+        };
+        assert!(body.has_subject());
+        assert!(body.has_graph());
+        assert!(!body.has_predecessor());
+        assert!(body.is_ed25519());
+
+        let env = Envelope::sign(body, payload.clone(), &signing_key).unwrap();
+        assert_eq!(env.domain(), "id.assertion");
+        assert_eq!(env.context(), "tenant-alpha");
+        assert_eq!(env.signer_id(), "node-1");
+        assert_eq!(env.payload_id(), payload_id);
+        assert_eq!(env.payload_len(), payload.len());
+
+        let encoded = env.canonical_bytes().unwrap();
+        let decoded = Envelope::decode(&encoded).unwrap();
+        decoded.verify(&ProfileDispatch::default()).unwrap();
+
+        let env_id = decoded.id(HashProfile::RawBlake3_256).unwrap();
+        assert_eq!(env_id.profile(), HashProfile::RawBlake3_256);
+        assert_eq!(env_id.digest().len(), DIGEST_BYTES);
+
+        assert!(EnvelopeError::BadKey.is_signature_or_key_error());
+        assert!(EnvelopeError::KeyMismatch.is_signature_or_key_error());
+        assert!(EnvelopeError::BadSignature.is_signature_or_key_error());
+        assert!(!EnvelopeError::BadSignature.is_payload_error());
+
+        assert!(
+            EnvelopeError::PayloadLength {
+                declared: 10,
+                actual: 5,
+            }
+            .is_payload_error()
+        );
+        assert!(EnvelopeError::Id(IdShapeError::DigestMismatch).is_payload_error());
+        assert!(!EnvelopeError::Id(IdShapeError::DigestMismatch).is_signature_or_key_error());
+    }
 }

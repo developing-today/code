@@ -22,20 +22,20 @@ Building directly on that lineage, **Loro CRDT (`v1.5.0`, Oct 2026)** packages h
 
 ## Architectural Comparison (Verified)
 
-| Dimension | Eg-walker / `diamond-types` (Rust) | Loro CRDT (`v1.5.0+`, Rust/Wasm) | Classic State-Heavy CRDTs (e.g., older Yjs/RGA) |
-| --- | --- | --- | --- |
-| **Core Algorithm** | Hybrid CRDT/OT event-graph replay; temporary CRDT built on demand and discarded | Eg-walker-inspired history + **Fugue** (text/list) + **Moveable Tree** + Rich Text CRDT | Persistent per-character CRDT tombstones/metadata in RAM |
-| **Offline / Branch Merge Cost** | Avoids OT's $O(n^2)$ divergence penalty while keeping RAM orders of magnitude lower than classic CRDTs | Fast local/remote merge with full Git-like version travel | Fast merge, high permanent RAM & load-time overhead |
-| **Data Model** | `diamond-types` main focuses on plain text (`more_types` branch adds JSON types) | Full JSON-like types: Text, Rich Text, List, Movable List, Map, **Moveable Tree** | Text, Map, Array (tree moves rarely native) |
-| **Ecosystem / Packaging** | Rust (`diamond-types`, note crates.io lags git main), Wasm/npm | Rust crate + Wasm/JS/Swift/Python bindings; bring-your-own storage & transport | Broad editor bindings (ProseMirror, CodeMirror, TipTap) |
+| Dimension                       | Eg-walker / `diamond-types` (Rust)                                                                     | Loro CRDT (`v1.5.0+`, Rust/Wasm)                                                        | Classic State-Heavy CRDTs (e.g., older Yjs/RGA)          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| **Core Algorithm**              | Hybrid CRDT/OT event-graph replay; temporary CRDT built on demand and discarded                        | Eg-walker-inspired history + **Fugue** (text/list) + **Moveable Tree** + Rich Text CRDT | Persistent per-character CRDT tombstones/metadata in RAM |
+| **Offline / Branch Merge Cost** | Avoids OT's $O(n^2)$ divergence penalty while keeping RAM orders of magnitude lower than classic CRDTs | Fast local/remote merge with full Git-like version travel                               | Fast merge, high permanent RAM & load-time overhead      |
+| **Data Model**                  | `diamond-types` main focuses on plain text (`more_types` branch adds JSON types)                       | Full JSON-like types: Text, Rich Text, List, Movable List, Map, **Moveable Tree**       | Text, Map, Array (tree moves rarely native)              |
+| **Ecosystem / Packaging**       | Rust (`diamond-types`, note crates.io lags git main), Wasm/npm                                         | Rust crate + Wasm/JS/Swift/Python bindings; bring-your-own storage & transport          | Broad editor bindings (ProseMirror, CodeMirror, TipTap)  |
 
 ## Key Technical Insights & Trade-Offs (Verified)
 
 1. **Why Eg-walker Beats Both Pure OT and Classic CRDTs**:
    - In pure OT, merging two offline branches of $n$ operations requires at least $O(n^2)$ transformations ([Eg-walker EuroSys '25](https://arxiv.org/pdf/2409.14252)).
    - Classic CRDTs avoid $O(n^2)$ merges by keeping every historical character ID and tombstone in RAM forever.
-   - **Eg-walker** stores only the compact causal event graph on disk plus the current plain-text state, reconstructing a tiny temporary CRDT *only* over the concurrent window during merge and discarding it immediately — satisfying Attiya et al.'s strong list specification and strong eventual consistency under non-Byzantine reliable broadcast ([Eg-walker HTML](https://arxiv.org/html/2409.14252v1)).
-2. **Loro's Moveable Tree & Rich Text Advantage**: For applications that model folders, scene graphs, or nested documents, Loro's native **Moveable Tree** (implementing Kleppmann et al.'s *A Highly-Available Move Operation for Replicated Trees*) avoids the cycle-creation bugs that plague ad-hoc parent-pointer maps in generic JSON CRDTs ([Loro CRDT](https://loro.dev/)).
+   - **Eg-walker** stores only the compact causal event graph on disk plus the current plain-text state, reconstructing a tiny temporary CRDT _only_ over the concurrent window during merge and discarding it immediately — satisfying Attiya et al.'s strong list specification and strong eventual consistency under non-Byzantine reliable broadcast ([Eg-walker HTML](https://arxiv.org/html/2409.14252v1)).
+2. **Loro's Moveable Tree & Rich Text Advantage**: For applications that model folders, scene graphs, or nested documents, Loro's native **Moveable Tree** (implementing Kleppmann et al.'s _A Highly-Available Move Operation for Replicated Trees_) avoids the cycle-creation bugs that plague ad-hoc parent-pointer maps in generic JSON CRDTs ([Loro CRDT](https://loro.dev/)).
 3. **Production Caveats**:
    - `diamond-types` itself explicitly warns that its published Cargo crate is out of date compared to git `main` and primarily targets plain text ([diamond-types GitHub](https://github.com/josephg/diamond-types)).
    - Neither Eg-walker nor Loro assumes Byzantine resistance; pairing them with **Keyhive** / **Willow Meadowcap** / **Iroh** authenticated sync is required for untrusted P2P peers.

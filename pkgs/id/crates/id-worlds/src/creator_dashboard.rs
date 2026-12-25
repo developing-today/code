@@ -373,7 +373,7 @@ fn read_journal<R: BufRead>(
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     loop {
-        line += 1;
+        line = line.saturating_add(1);
         buf.clear();
         let read = journal.by_ref().take(cap).read_until(b'\n', &mut buf)?;
         if read == 0 {

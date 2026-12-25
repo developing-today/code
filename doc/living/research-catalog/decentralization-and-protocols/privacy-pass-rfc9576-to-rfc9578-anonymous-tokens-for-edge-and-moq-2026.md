@@ -31,12 +31,12 @@ By late 2026, **Cloudflare** operates shared public `RFC 9578` Blind RSA issuers
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Privacy Pass (`RFC 9576`–`9578`) | UCAN / Capability JWTs | API Keys / Bearer Sessions |
-| --- | --- | --- | --- |
-| **Cross-Request Unlinkability** | Strong (blind signatures prevent origin/issuer correlation) | Linkable via issuer DID / delegation chain | Fully linkable |
-| **Offline / Edge Verification** | Publicly verifiable Blind RSA (`token type 2`) in Workers | Public-key signature verification | Requires DB/KV lookup or HMAC |
-| **Replay Prevention** | Requires per-challenge nonce / spent-token tracking at Origin | Short TTL or revocation list | Server-side session revocation |
-| **Anonymity-Set Risk** | Small issuer key sets or rare challenge strings shrink anonymity set | N/A | N/A |
+| Dimension                       | Privacy Pass (`RFC 9576`–`9578`)                                     | UCAN / Capability JWTs                     | API Keys / Bearer Sessions     |
+| ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------ | ------------------------------ |
+| **Cross-Request Unlinkability** | Strong (blind signatures prevent origin/issuer correlation)          | Linkable via issuer DID / delegation chain | Fully linkable                 |
+| **Offline / Edge Verification** | Publicly verifiable Blind RSA (`token type 2`) in Workers            | Public-key signature verification          | Requires DB/KV lookup or HMAC  |
+| **Replay Prevention**           | Requires per-challenge nonce / spent-token tracking at Origin        | Short TTL or revocation list               | Server-side session revocation |
+| **Anonymity-Set Risk**          | Small issuer key sets or rare challenge strings shrink anonymity set | N/A                                        | N/A                            |
 
 - **Operational Gotchas**:
   - **Key Rotation vs. Anonymity Set**: Rotating Issuer keys too frequently or issuing per-origin private keys collapses the anonymity set; using a shared public Issuer (like Cloudflare's) preserves a large anonymity set.
@@ -46,7 +46,7 @@ By late 2026, **Cloudflare** operates shared public `RFC 9578` Blind RSA issuers
 ## Relevance to `developing-today/code` (`id`, Launchpad, Fleet, Cloudflare)
 
 - **Zero-Tracking Public Edge Metering**: Combining **Cloudflare Workers** native Privacy Pass redemption with **Oblivious HTTP** gives **id** and **Launchpad** a clean way to gate public relays, telemetry endpoints, or free-tier APIs against abuse without storing user IP addresses or persistent tracking cookies.
-- **Complementary to UCAN / ReBAC**: Use Privacy Pass for *anonymous anti-abuse / quota tokens* at the edge, while keeping UCAN/SpiceDB/Keyhive for *authenticated capability delegation* inside workspaces.
+- **Complementary to UCAN / ReBAC**: Use Privacy Pass for _anonymous anti-abuse / quota tokens_ at the edge, while keeping UCAN/SpiceDB/Keyhive for _authenticated capability delegation_ inside workspaces.
 
 ## Primary Citations
 

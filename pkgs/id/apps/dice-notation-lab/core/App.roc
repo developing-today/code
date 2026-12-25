@@ -48,9 +48,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 160) {
     TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
@@ -109,9 +106,6 @@ init = |seed| {
 example : Model -> Model
 example = |model| apply(model, ["dice", "4d6kh3"])
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 ## Every accepted command leaves a message that depends only on the state,
 ## so a restored snapshot reads exactly like the session that made it.
 settle : Model -> Model
@@ -128,31 +122,31 @@ settle = |model| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "dice" and count == 2 {
-        choose_dice(model, arg(words, 1))
+        choose_dice(model, Commands.arg(words, 1))
     } else if command == "roll" and count == 1 {
         roll_times(model, 1)
     } else if command == "roll" and count == 2 {
-        times = digits(Str.to_utf8(arg(words, 1)), 7)
+        times = digits(Str.to_utf8(Commands.arg(words, 1)), 7)
         if times.ok {
             roll_times(model, times.value)
         } else {
-            chosen = choose_dice(model, arg(words, 1))
+            chosen = choose_dice(model, Commands.arg(words, 1))
             if chosen.ok { roll_times(chosen, 1) } else { chosen }
         }
     } else if command == "seed" and count == 2 {
-        seed = digits(Str.to_utf8(arg(words, 1)), 10)
+        seed = digits(Str.to_utf8(Commands.arg(words, 1)), 19)
         if seed.ok {
             settle({ ..model, seed: seed.value, rng: start_rng(seed.value), rolls: 0, last: [] })
         } else {
-            refuse(model, "Enter a seed as a whole number of at most 10 digits.")
+            Commands.fail(model, "Enter a seed as a whole number of at most 19 digits.")
         }
     } else if count == 1 and parse_dice(command).ok {
         choose_dice(model, command)
     } else {
-        refuse(model, help)
+        Commands.fail(model, help)
     }
 }
 
@@ -163,18 +157,18 @@ choose_dice = |model, text| {
         next = { ..model, picked: Bool.True, dice: parsed.dice, label: text, rng: start_rng(model.seed), rolls: 0, last: [] }
         settle(next)
     } else {
-        refuse(model, parsed.why)
+        Commands.fail(model, parsed.why)
     }
 }
 
 roll_times : Model, U64 -> Model
 roll_times = |model, times| {
     if !model.picked {
-        refuse(model, "Enter dice first, like 4d6kh3.")
+        Commands.fail(model, "Enter dice first, like 4d6kh3.")
     } else if times == 0 {
-        refuse(model, "Roll at least once.")
+        Commands.fail(model, "Roll at least once.")
     } else if model.rolls + times > max_rolls {
-        refuse(model, "Make at most 1000000 rolls per seed. Enter seed to restart.")
+        Commands.fail(model, "Make at most 1000000 rolls per seed. Enter seed to restart.")
     } else {
         rolled = List.fold(List.repeat(0, times), { rng: model.rng, last: model.last }, |acc, _x| roll_once(acc.rng, model.dice))
         settle({ ..model, rng: rolled.rng, rolls: model.rolls + times, last: rolled.last })
@@ -514,6 +508,8 @@ expect snapshot(fixture) == "seed 0; dice 4d6kh3"
 expect restore(snapshot(fixture)) == fixture
 expect snapshot(seeded) == "seed 42; dice 4d6kh3; roll 2"
 expect restore(snapshot(seeded)) == seeded
+# A browser starts the lab with the clock as its seed, and a save keeps it.
+expect restore(snapshot(init(1766560007919))).seed == 1766560007919
 expect restore(snapshot(init(7))) == init(7)
 expect restore("seed 0; dice 4d6kh9") == init(0) and restore("seed 0; nope") == init(0) and restore("") == init(0)
 expect view(restore(snapshot(seeded))) == view(seeded)

@@ -18,8 +18,12 @@ from a xorshift PRNG carried in the model, so the journal replays a
 game exactly. `update` routes host events by their JSON `cap` field
 and everything else through `Key.parse`.
 
-Controls: Left/Right arrows or A/D move, Space or Up fires, Enter
-(or R) starts the next wave after a clear and retries after a loss.
+Controls: Left/Right arrows, A/D or J/L move **two columns per press**
+(buttons `[<] [>] [FIRE]`), Space/Up/F fires, Enter (or R) starts
+the next wave after a clear and retries after a loss. Clearing a wave
+pays a `100*wave` bonus and an extra life (max 5); the formation
+marches faster as it thins (extra step at ≤16 aliens on odd ticks,
+≤8 every tick), like the arcade original.
 
 The frame is data: `view`/`layout` render a `Screen` document, and
 the shell paints it in whichever presentation mode the session
@@ -53,8 +57,10 @@ id world join HOST_NODE --capability TOKEN       # then: arrow keys / A/D, Space
 
 The `id roc game` workflow (`.github/workflows/id-roc-game.yml`,
 #14939) builds the game with the pinned toolchain, runs the Roc
-module tests and this program's expects — including the scripted
-playthrough at the bottom of `program/main.roc` — and drives the
+module tests and inline expects (`roc test game/main.roc` for the 38
+expects in `game/Game.roc` and `roc test stdio/main.roc` for the 9
+expects in `stdio/main.roc`, 47 total — `program/main.roc` is a thin
+entrypoint delegating to `game/Game.roc`), and drives the
 built module through the plaza ABI with the same script
 (`smoke/drive.mjs`; run it after a build with `smoke/smoke.sh`).
 Each green run publishes this directory — including
@@ -66,15 +72,21 @@ rebuilding.
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
 shared across `program/main.roc` (`roc-world` for `id` CLI/server),
-`web/main.roc` (`roc-web-wasm`, `web/space-invaders-web.wasm`), and
+`web/main.roc` (`roc-web-wasm`, web adapter route `/space-invaders`,
+`web/space-invaders-web.wasm`), and
 `stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). `app.toml` also declares
 gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
 `roc-ssh` (`default_surface = "screen"`, `line_mode = false`,
-`purity = "impure"`, `permissions = ["time.tick"]`):
+`purity = "impure"`, `permissions = ["time.tick"]`; `wants` emits
+`{"v":1,"subscribe":["time.tick:1000"],"requests":[]}`):
 
 ```sh
+roc test game/main.roc
+roc test stdio/main.roc
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage all four browser games together:
-bash ../../examples/roc-web-wasm/build-apps.sh
+# Or build and stage space-invaders via the multi-app browser builder (omit the app ID to build all apps):
+bash ../../examples/roc-web-wasm/build-apps.sh space-invaders
 ```
+
+Buttons [<] [>] [FIRE] [PAUSE] [NEXT] / text left/right/fire/pause/next work; tick is 500ms. ~ pops out the terminal.

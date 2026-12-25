@@ -653,7 +653,7 @@ describe("handlePaste batch ordering (#1323)", () => {
 
     xhrFor("first.png").respondJson(okPayload("first.png"));
     await vi.waitFor(() => {
-      expect(imageAlts(v)).toEqual(["first.png", "second.png"]);
+      expect(imageAlts(v)).toEqual(["first", "second"]);
     });
   });
 
@@ -674,7 +674,7 @@ describe("handlePaste batch ordering (#1323)", () => {
 
     xhrFor("one.png").respondJson(okPayload("one.png"));
     await vi.waitFor(() => {
-      expect(imageAlts(v)).toEqual(["one.png", "three.png"]);
+      expect(imageAlts(v)).toEqual(["one", "three"]);
     });
     // The failed upload's placeholder stays as the retry surface (#26191).
     const failed = container!.querySelector(".image-upload-placeholder-failed");
@@ -779,7 +779,7 @@ describe("upload completing after the document shrank (#1379)", () => {
           if (node.type.name === "image") alts.push(String(node.attrs.alt));
           return true;
         });
-        expect(alts).toEqual(["shrunk.png"]);
+        expect(alts).toEqual(["shrunk"]);
       });
       // Neither an upload failure nor an insertion failure was logged:
       // the upload succeeded and the image landed.
@@ -868,7 +868,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
 
     xhr.respondJson({ hash: "progress", name: "progress.png", url: "/blob/progress.png" });
     await vi.waitFor(() => {
-      expect(imageAlts(v)).toEqual(["progress.png"]);
+      expect(imageAlts(v)).toEqual(["progress"]);
     });
     expect(placeholder()).toBeNull();
   });
@@ -910,7 +910,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
     second.respondJson({ hash: "retry", name: "retry.png", url: "/blob/retry.png" });
 
     await vi.waitFor(() => {
-      expect(imageAlts(v)).toEqual(["retry.png"]);
+      expect(imageAlts(v)).toEqual(["retry"]);
     });
     expect(placeholder()).toBeNull();
   });

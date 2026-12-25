@@ -45,11 +45,15 @@ The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and
 
 ## Manifest and capabilities
 
-In `app.toml`, `peg-solitaire` declares `route = "/peg-solitaire"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/peg-solitaire-web.wasm"`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+Declared in `app.toml` (`id = "peg-solitaire"`, `name = "Peg Solitaire"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`):
+
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/peg-solitaire"` (`wasm_bundle = "web/peg-solitaire-web.wasm"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc`
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 17 `expect` checks):
+From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 22 `expect` checks):
 
 ```sh
 roc test apps/peg-solitaire/game/main.roc
@@ -59,3 +63,5 @@ bash apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
+
+Score: 100 per peg removed plus a finish bonus (perfect 5000). `hint` selects and names the jump that leaves the most jumps open. Buttons under the board: [Undo] [Hint] [Reset]; text commands still work in the terminal/text box.

@@ -362,6 +362,10 @@ FAKE_GH
   check "mcpx requires a push" 1 -- is_non_push mcpx
   check "mcpx has no path fallback" 1 -- is_path_filtered mcpx
   run_gate_case fallback 1
+  if ! grep -Fq 'mcpx: no push run on aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (exact-SHA run required; older runs cannot qualify)' "$tmp/output"; then
+    echo "NOT OK: missing MCPX push must identify the uncovered release commit"
+    failures=$((failures + 1))
+  fi
   run_gate_case fallback-red 1
   run_gate_case success 1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
@@ -784,11 +788,8 @@ for wf in "${WATCHED_WORKFLOWS[@]}"; do
   basis="exact-SHA run"
   if [ -z "$run_json" ]; then
     if ! is_path_filtered "$wf"; then
-      # Not path-filtered: this workflow runs on every push to main (or is
-      # expected to), so a missing exact-SHA run means its verdict on the
-      # tagged code does not exist yet — refuse rather than judge an
-      # older run.
-      verdict_fail "$wf: no push run on $SHA (exact-SHA run required; workflow is not path-filtered)"
+      # Trigger paths and permission to reuse older evidence are separate.
+      verdict_fail "$wf: no push run on $SHA (exact-SHA run required; older runs cannot qualify)"
       failures=$((failures + 1))
       continue
     fi

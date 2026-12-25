@@ -1,6 +1,6 @@
 # Kubernetes KEP-5007: DRA Device Binding Conditions
 
-- **Primary Source**: [Kubernetes KEP-5007](https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/5007-device-attach-before-pod-scheduled/README.md) and [Enhancement Tracking Issue #5007](https://github.com/kubernetes/enhancements/issues/5007) -- *DRA: Device Binding Conditions* (SIG Scheduling; feature gate `DRADeviceBindingConditions`; Alpha in 1.35, Beta in 1.36, GA in Kubernetes 1.38)
+- **Primary Source**: [Kubernetes KEP-5007](https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/5007-device-attach-before-pod-scheduled/README.md) and [Enhancement Tracking Issue #5007](https://github.com/kubernetes/enhancements/issues/5007) -- _DRA: Device Binding Conditions_ (SIG Scheduling; feature gate `DRADeviceBindingConditions`; Alpha in 1.35, Beta in 1.36, GA in Kubernetes 1.38)
 - **Batch / Track**: `21513-b621` / Track F (`F820-F822`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

@@ -13,9 +13,11 @@
   - [Willow Protocol & Meadowcap Final Spec (`2026`)](./willow-protocol-and-meadowcap-final-2026-3d-rbsr-lcmux-drop-format-and-willow25-2026.md)
 
 ## Key Takeaways
+
 - **Tap (`atproto`)** solves the hardest operational pain of federated/P2P sync — verifying MST proofs, unifying historical backfill with live streams, recovering from cursor desyncs, and pushing filtered JSON to **serverless webhooks** (a natural fit for Cloudflare Workers).
 - **`did:plc`'s priority-ordered rotation keys + 72-hour override window** offer a pragmatic blueprint for `id` key recovery without forcing single-device key loss to become permanent identity loss.
 - **Scope Boundary**: Because `atproto` is public-only by design, `id`'s private local-first data still belongs on Iroh/Willow/E2EE layers rather than public PDS repos.
 
 ## Open Gaps
+
 - Design a Cloudflare Workers Durable Object receiver that verifies CAR/MST proofs or consumes a self-hosted Tap webhook for `id` public catalog publishing.

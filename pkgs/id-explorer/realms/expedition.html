@@ -2,13 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <meta name="theme-color" content="#0a131e" />
     <title>Lantern Trail · Loomdeep</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a131e'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23f2a451' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff2b6'%3EL%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./trail.css" />
     <script type="module" src="./trail.mjs"></script>
   </head>
   <body data-state="loading">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <header>
       <div class="bar">
         <div class="brand">
@@ -37,7 +46,7 @@
             <h1>Lantern Trail</h1>
           </div>
         </div>
-        <button id="undo" disabled>
+        <button type="button" id="undo" disabled>
           <svg
             aria-hidden="true"
             focusable="false"
@@ -55,15 +64,16 @@
           </svg>
           Undo
         </button>
-        <button id="journal">Journal</button>
-        <button id="menu" aria-label="Settings, saves and game modes">
+        <button type="button" id="journal">Journal</button>
+        <button type="button" id="menu" aria-label="Settings, saves and game modes">
           ☰
         </button>
       </div>
     </header>
     <noscript>Enable JavaScript to play Lantern Trail.</noscript>
-    <div id="loading" role="status">Lighting the first lantern…</div>
-    <main hidden>
+    <div id="main-content" tabindex="-1">
+      <div id="loading" role="status">Lighting the first lantern…</div>
+      <main hidden>
       <section class="scene" aria-label="Your expedition">
         <div class="row heading">
           <div>
@@ -81,13 +91,13 @@
             role="img"
           ></canvas>
           <div id="village" role="group" aria-label="Preview a village job">
-            <button data-site="mend" aria-label="Hall · preview repairs">
+            <button type="button" data-site="mend" aria-label="Hall · preview repairs">
               <span>Hall</span>
             </button>
-            <button data-site="farm" aria-label="Farm · preview harvest">
+            <button type="button" data-site="farm" aria-label="Farm · preview harvest">
               <span>Farm</span>
             </button>
-            <button data-site="mine" aria-label="Mine · preview ore">
+            <button type="button" data-site="mine" aria-label="Mine · preview ore">
               <span>Mine</span>
             </button>
           </div>
@@ -103,7 +113,7 @@
         <div id="bounty" hidden></div>
         <div class="row report">
           <div id="status" role="status" aria-live="polite"></div>
-          <button id="camp" aria-haspopup="dialog">Camp</button>
+          <button type="button" id="camp" aria-haspopup="dialog">Camp</button>
         </div>
       </section>
       <section class="play">
@@ -112,20 +122,21 @@
         <p id="hint"></p>
         <div id="actions"></div>
         <div class="row tools">
-          <button id="planner">Plan jobs</button>
-          <button id="help">How to play</button>
+          <button type="button" id="planner">Plan jobs</button>
+          <button type="button" id="help">How to play</button>
         </div>
         <div id="sequence" hidden>
           <small>Job order · up to 6 days</small>
           <p id="queue" aria-live="polite"></p>
           <div class="row">
-            <button id="auto">Suggest jobs</button>
-            <button id="clear">Clear</button>
-            <button id="run" class="primary">Run plan</button>
+            <button type="button" id="auto">Suggest jobs</button>
+            <button type="button" id="clear">Clear</button>
+            <button type="button" id="run" class="primary">Run plan</button>
           </div>
         </div>
       </section>
-    </main>
+      </main>
+    </div>
     <footer>
       <span id="autosave"></span>
       <a href="./hollow.html">Mine &amp; build in Bell Hollow</a>
@@ -140,16 +151,16 @@
     >
       <div class="row dialog-head">
         <h2 id="siteTitle"></h2>
-        <button data-close>Cancel</button>
+        <button type="button" data-close>Cancel</button>
       </div>
       <p id="siteDescription"></p>
       <p id="siteForecast"></p>
-      <button id="sendJob" class="primary"></button>
+      <button type="button" id="sendJob" class="primary"></button>
     </dialog>
     <dialog id="campPanel" aria-labelledby="campTitle">
       <div class="row dialog-head">
         <h2 id="campTitle">Trail camp</h2>
-        <button data-close>Close</button>
+        <button type="button" data-close>Close</button>
       </div>
       <h3>Travel companion</h3>
       <p id="companionInfo"></p>
@@ -172,7 +183,7 @@
     <dialog id="book" aria-labelledby="book-title">
       <div class="row dialog-head">
         <h2 id="book-title">Trail journal</h2>
-        <button data-close>Close</button>
+        <button type="button" data-close>Close</button>
       </div>
       <div id="summary"></div>
       <h3 id="collection"></h3>
@@ -184,7 +195,7 @@
     <dialog id="rules" aria-labelledby="rules-title">
       <div class="row dialog-head">
         <h2 id="rules-title">How to play</h2>
-        <button data-close>Close</button>
+        <button type="button" data-close>Close</button>
       </div>
       <p>
         Reach the lantern gate at the bottom of each cave. Each job takes one
@@ -238,14 +249,14 @@
     <dialog id="settings" aria-labelledby="settings-title">
       <div class="row dialog-head">
         <h2 id="settings-title">Camp settings</h2>
-        <button data-close>Close</button>
+        <button type="button" data-close>Close</button>
       </div>
-      <button id="sound" aria-pressed="false">Sound off</button>
+      <button type="button" id="sound" aria-pressed="false">Sound off</button>
       <h3>Take your cave with you</h3>
       <p id="save-info"></p>
       <div class="row">
-        <button id="export">Download save</button
-        ><button id="import">Load file</button>
+        <button type="button" id="export">Download save</button
+        ><button type="button" id="import">Load file</button>
       </div>
       <input type="file" accept=".txt,text/plain" hidden id="file" />
       <p id="file-status" role="alert"></p>
@@ -254,7 +265,7 @@
       <p>
         <a href="../player/?app=loomdeep">Play the original programming game</a>
       </p>
-      <button id="reset">New expedition</button>
+      <button type="button" id="reset">New expedition</button>
     </dialog>
   </body>
 </html>

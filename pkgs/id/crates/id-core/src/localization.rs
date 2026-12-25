@@ -112,6 +112,36 @@ impl ValidatedOverlay {
     pub fn publisher_id(&self) -> &str {
         &self.publisher_id
     }
+
+    /// The application identity this validated overlay is bound to.
+    #[must_use]
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    /// The application release targeted by this validated overlay.
+    #[must_use]
+    pub fn app_release(&self) -> &str {
+        &self.app_release
+    }
+
+    /// The Fluent format version targeted by this validated overlay.
+    #[must_use]
+    pub fn format_version(&self) -> &str {
+        &self.format_version
+    }
+
+    /// Number of validated translatable messages supplied by this overlay.
+    #[must_use]
+    pub fn message_count(&self) -> usize {
+        self.message_ids.len()
+    }
+
+    /// Returns `true` if this overlay supplies a translation for `message_id`.
+    #[must_use]
+    pub fn has_message(&self, message_id: &str) -> bool {
+        self.message_ids.contains(message_id)
+    }
 }
 
 /// Whether a result came from the package, an overlay, or a named fallback.
@@ -126,6 +156,23 @@ pub enum ResolutionStatus {
     MissingMessageFallback,
     /// No selected overlay supports the requested locale; use the base.
     UnsupportedLocaleFallback,
+}
+
+impl ResolutionStatus {
+    /// Returns `true` when resolution fell back to the packaged base locale.
+    #[must_use]
+    pub const fn is_fallback(self) -> bool {
+        matches!(
+            self,
+            Self::MissingMessageFallback | Self::UnsupportedLocaleFallback
+        )
+    }
+
+    /// Returns `true` when a selected community overlay supplied the message.
+    #[must_use]
+    pub const fn used_overlay(self) -> bool {
+        matches!(self, Self::CommunityOverlay)
+    }
 }
 
 /// Provenance carried with every resolved message.
@@ -158,6 +205,30 @@ pub enum MessageProvenance {
     },
 }
 
+impl MessageProvenance {
+    /// Returns `true` when the message came from a community overlay.
+    #[must_use]
+    pub const fn is_community(&self) -> bool {
+        matches!(self, Self::Community { .. })
+    }
+
+    /// The locale whose resource produced the formatted message.
+    #[must_use]
+    pub fn locale(&self) -> &str {
+        match self {
+            Self::Packaged { locale, .. } | Self::Community { locale, .. } => locale,
+        }
+    }
+
+    /// The application release associated with the message source.
+    #[must_use]
+    pub fn app_release(&self) -> &str {
+        match self {
+            Self::Packaged { app_release, .. } | Self::Community { app_release, .. } => app_release,
+        }
+    }
+}
+
 /// Resolved host text with explicit fallback state and source provenance.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +245,20 @@ pub struct ResolvedMessage {
     pub provenance: MessageProvenance,
     /// Plain, formatted text for either host renderer.
     pub text: String,
+}
+
+impl ResolvedMessage {
+    /// Returns `true` when resolution fell back to the packaged base locale.
+    #[must_use]
+    pub const fn is_fallback(&self) -> bool {
+        self.status.is_fallback()
+    }
+
+    /// Returns `true` when a selected community overlay supplied this message.
+    #[must_use]
+    pub const fn used_overlay(&self) -> bool {
+        self.status.used_overlay()
+    }
 }
 
 /// Why a catalog or overlay could not be used.
@@ -236,6 +321,30 @@ impl MessageCatalog {
     #[must_use]
     pub const fn base_locale(&self) -> &LanguageIdentifier {
         &self.base_locale
+    }
+
+    /// Packaged application release targeted by this catalog.
+    #[must_use]
+    pub fn app_release(&self) -> &str {
+        &self.overlay_policy.app_release
+    }
+
+    /// Fluent format version enforced by this catalog.
+    #[must_use]
+    pub fn format_version(&self) -> &str {
+        &self.overlay_policy.format_version
+    }
+
+    /// Number of translatable message IDs declared in this catalog.
+    #[must_use]
+    pub fn translatable_count(&self) -> usize {
+        self.overlay_policy.translatable_ids.len()
+    }
+
+    /// Number of protected (non-overridable) message IDs declared in this catalog.
+    #[must_use]
+    pub fn protected_count(&self) -> usize {
+        self.overlay_policy.protected_ids.len()
     }
 
     /// Validate a packaged base catalog and its translatable/protected IDs.
@@ -715,7 +824,7 @@ long-label = عنوان عربي طويل { $value }
             Cow::Borrowed(value) if std::ptr::eq(value, &selected)
         ));
         assert!(matches!(
-            original.clone().overlay_for_catalog(&selected).unwrap(),
+            original.overlay_for_catalog(&selected).unwrap(),
             Cow::Borrowed(_)
         ));
         let independent = catalog();
@@ -954,7 +1063,7 @@ long-label = عنوان عربي طويل { $value }
             next_release.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::InvalidOverlay(_))
         ));
-        let mut fewer_variables = original.clone();
+        let mut fewer_variables = original;
         Arc::make_mut(&mut fewer_variables.overlay_policy)
             .variables_by_id
             .insert("checklist-title".to_owned(), BTreeSet::new());
@@ -1016,5 +1125,46 @@ long-label = عنوان عربي طويل { $value }
                 locale: "en-US".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn catalog_overlay_and_resolution_inspection_helpers() -> Result<(), LocalizationError> {
+        let catalog = catalog();
+        assert_eq!(catalog.app_release(), "0.1.0");
+        assert_eq!(catalog.format_version(), FLUENT_FORMAT_VERSION);
+        assert_eq!(catalog.translatable_count(), 4);
+        assert_eq!(catalog.protected_count(), 2);
+
+        let overlay = catalog.validate_overlay(arabic_overlay())?;
+        assert_eq!(overlay.app_id(), "checklist");
+        assert_eq!(overlay.app_release(), "0.1.0");
+        assert_eq!(overlay.format_version(), FLUENT_FORMAT_VERSION);
+        assert_eq!(overlay.message_count(), 3);
+        assert!(overlay.has_message("item-count"));
+        assert!(!overlay.has_message("empty-state"));
+
+        let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
+        let translated = catalog.resolve("ar", Some(&overlay), "item-count", &args)?;
+        assert!(translated.used_overlay());
+        assert!(!translated.is_fallback());
+        assert!(translated.provenance.is_community());
+        assert_eq!(translated.provenance.locale(), "ar");
+        assert_eq!(translated.provenance.app_release(), "0.1.0");
+
+        let fallback = catalog.resolve("ar", Some(&overlay), "empty-state", &args)?;
+        assert!(!fallback.used_overlay());
+        assert!(fallback.is_fallback());
+        assert!(!fallback.provenance.is_community());
+        assert_eq!(fallback.provenance.locale(), "en-US");
+        assert_eq!(fallback.provenance.app_release(), "0.1.0");
+
+        let unsupported = catalog.resolve("fr", Some(&overlay), "empty-state", &args)?;
+        assert!(unsupported.is_fallback());
+        assert!(!unsupported.used_overlay());
+
+        let base = catalog.resolve("en-US", None, "empty-state", &args)?;
+        assert!(!base.is_fallback());
+        assert!(!base.used_overlay());
+        Ok(())
     }
 }

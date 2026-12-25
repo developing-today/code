@@ -31,9 +31,10 @@ const doors=[
   ['back','arcade',-72,1310],
   ['arcade','atrium',-764,1840],
   ['atrium','hall',928,2260],
+  ['reception','atrium',280,2640],
   ['reception','hall',928,3280],
   ['bar','hall',928,3792],
-  ['den','north',2430,1300],
+  ['den','north',1956,1300],
   ['north','hall',1540,2240],
   ['south','hall',2010,3792],
   ['south','bar',928,4350],
@@ -45,7 +46,7 @@ function zone(p){
     if(p.y<2640)return 'atrium'
     return p.y<3792?'reception':'bar'
   }
-  if(p.y<1300&&p.x>1900)return 'den'
+  if(p.y<1300&&p.x>=840)return 'den'
   if(p.y<2240)return 'north'
   return p.y<3792?'hall':'south'
 }
@@ -124,7 +125,7 @@ function available(api,p){
   if(p.y<220)return p.x>=-WAREHOUSE_HALF_W+20&&p.x<=WAREHOUSE_W*last&&p.y>=-WAREHOUSE_H*last&&(p.y<=195||Math.abs(p.x)<=49)
   if(p.x< -1440||p.x>3052||p.y>5316)return false
   if(p.x<=-60&&p.y<=1852&&api.read('arcade',false))return false
-  if(p.x>=1888&&p.y<=1312&&api.read('den',false))return false
+  if(p.x>=828&&p.y<=1312&&api.read('den',false))return false
   return true
 }
 

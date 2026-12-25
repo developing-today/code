@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 
@@ -164,8 +165,12 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = Str.join_with(List.map(args, RocText.lowercase), " ")
-    if command == "restart" {
+    if command == "restart" or command == "reset" {
         if List.is_empty(model.answers) { model } else { init(model.seed) }
+    } else if command == "undo" or command == "z" {
+        undo_answer(model)
+    } else if command == "next" {
+        if finished(model) { init(model.seed + 1) } else { model }
     } else if List.len(args) == 2 and RocText.lowercase(List.get(args, 0) ?? "") == "new" {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
@@ -210,14 +215,33 @@ answer = |model, choice| {
     }
 }
 
+## Undo replays the drill without its last answer, so score and
+## streaks are recomputed exactly.
+undo_answer : Model -> Model
+undo_answer = |model|
+    if List.is_empty(model.answers) { model }
+    else { List.fold(List.drop_last(model.answers, 1), init(model.seed), answer) }
+
+points : Model -> U64
+points = |model| model.score * 100 + model.best_streak * 25
+
+grade : Model -> Str
+grade = |model|
+    if !finished(model) { "-" }
+    else if model.score >= 10 { "S" }
+    else if model.score == 9 { "A" }
+    else if model.score >= pass_mark { "B" }
+    else { "C" }
+
 ## A primary click on the answer bar (row 0) picks an answer: x = 0 is no
 ## double, 1 is double/take and 2 is double/pass.
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and string_field(event, "button") == "primary" and has_numeric_field(event, "x") and has_numeric_field(event, "y")
-        x = number_field(event, "x")
-        if !valid or number_field(event, "y") != 0 or x > 2 {
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        if !valid or tap.y != 0 or x > 2 {
             model
         } else {
             answer(model, List.get(["nd", "dt", "dp"], x) ?? "")
@@ -277,6 +301,16 @@ board_row = |label, counts| {
     "${label}${Str.join_with(cells, "")}  pips ${pips(counts).to_str()}"
 }
 
+## Race feedback that never reveals the answer: who leads on pips.
+race_line : Spot -> Str
+race_line = |spot| {
+    me = pips(spot.me)
+    opp = pips(spot.opp)
+    if me < opp { "Race: you lead by ${(opp - me).to_str()} pips - doubling territory, mind the take point." }
+    else if opp < me { "Race: they lead by ${(me - opp).to_str()} pips - a double needs more than the race." }
+    else { "Race: level on pips - the position, not the race, decides the cube." }
+}
+
 review_line : Model -> Str
 review_line = |model| {
     count = List.len(model.answers)
@@ -294,12 +328,12 @@ view : Model -> Str
 view = |model| {
     count = List.len(model.answers)
     total = List.len(model.order)
-    title = "CUBE DRILLS seed=${model.seed.to_str()} - score ${model.score.to_str()}/${count.to_str()} - streak ${model.streak.to_str()} (best ${model.best_streak.to_str()})"
+    title = "CUBE DRILLS seed=${model.seed.to_str()} - score ${model.score.to_str()}/${count.to_str()} - ${points(model).to_str()} pts - streak ${model.streak.to_str()} (best ${model.best_streak.to_str()})"
     bar = "[ nd ] [ dt ] [ dp ]   no double / double, take / double, pass"
     body =
         if finished(model) {
             verdict = if model.score >= pass_mark { "PASSED" } else { "NOT PASSED" }
-            ["DRILL OVER: ${verdict} with ${model.score.to_str()}/${total.to_str()} right (pass mark ${pass_mark.to_str()}), best streak ${model.best_streak.to_str()}"]
+            ["DRILL OVER: ${verdict} grade ${grade(model)} with ${model.score.to_str()}/${total.to_str()} right (pass mark ${pass_mark.to_str()}), best streak ${model.best_streak.to_str()}, ${points(model).to_str()} pts"]
         } else {
             spot = current_spot(model)
             [
@@ -307,9 +341,10 @@ view = |model| {
                 "         6  5  4  3  2  1",
                 board_row("Them:  ", spot.opp),
                 board_row("You:   ", spot.me),
+                race_line(spot),
             ]
         }
-    help = "nd | dt | dp (or: no double, take, pass), restart, new <seed>"
+    help = "[nd] [dt] [dp] answer  [Undo]  [Next] after drill  [Restart]  new <seed>"
     Str.join_with(List.concat(List.concat([bar, title], body), [review_line(model), help]), "\n")
 }
 
@@ -354,7 +389,7 @@ records = |model| {
     })
     done = finished(model)
     outcome = if !done { "in_progress" } else if model.score >= pass_mark { "won" } else { "lost" }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("cube-drills") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -376,6 +411,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -384,15 +420,16 @@ records = |model| {
 ## Canonical complete state: the seed fixes the ten positions and the
 ## answers replay the drill. The score and streaks are kept as a check.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "answers", value: RocJson.Array(List.map(model.answers, |a| RocJson.String(a))) },
+        { key: "answers", value: RocJson.from_strings(model.answers) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; an answer that does not apply, or a score or streak
@@ -400,15 +437,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !has_numeric_field(doc, "seed") {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "answers"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, choice| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "answers", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, choice| {
                 next = answer(acc.model, choice)
                 { model: next, ok: acc.ok and List.len(next.answers) == List.len(acc.model.answers) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "score") == m.score and number_field(doc, "streak") == m.streak and number_field(doc, "best_streak") == m.best_streak
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "score", 0) == m.score and RocJson.get_number_u64_or(doc, "streak", 0) == m.streak and RocJson.get_number_u64_or(doc, "best_streak", 0) == m.best_streak
             if consistent { m } else { init(0) }
         }
     }
@@ -423,18 +460,6 @@ put = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -447,9 +472,6 @@ wrong_answers = |model| List.map(right_answers(model), |a| if a == "nd" { "dt" }
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## The bank holds ten positions of each kind, every position has at least
 ## two checkers a side on points 1 to 6, and every decision is clear by at
@@ -492,7 +514,7 @@ expect pips([1, 0, 0, 2, 0, 1]) == 15
 ## Illegal moves leave the state unchanged.
 expect {
     m = init(3)
-    List.all(["", "double", "nd nd", "new", "new x", "restart", click("secondary", 0, 0), click("primary", 3, 0), click("primary", 0, 1), "{not json"], |bad| update(m, 0, bad) == m)
+    List.all(["", "double", "nd nd", "new", "new x", "restart", Pointer.click("secondary", 0, 0), Pointer.click("primary", 3, 0), Pointer.click("primary", 0, 1), "{not json"], |bad| update(m, 0, bad) == m)
 }
 
 ## Right answers all the way pass with a streak of ten; the drill then
@@ -522,7 +544,7 @@ expect {
 expect {
     m0 = init(11)
     xs = List.map(right_answers(m0), |a| if a == "nd" { 0 } else if a == "dt" { 1 } else { 2 })
-    by_click = play(m0, List.map(xs, |x| click("primary", x, 0)))
+    by_click = play(m0, List.map(xs, |x| Pointer.click("primary", x, 0)))
     by_click == play(m0, right_answers(m0))
 }
 
@@ -562,4 +584,16 @@ expect {
     m0 = init(6)
     played = update(m0, 0, "nd")
     update(played, 0, "restart") == m0 and update(played, 0, "new 8") == init(8)
+}
+
+# Lane SF: undo/next/points/grade/race/buttons.
+expect {
+    m0 = init(6)
+    played = update(m0, 0, "nd")
+    done = play(m0, right_answers(m0))
+    update(played, 0, "undo") == m0 and update(m0, 0, "undo") == m0
+    and update(done, 0, "next") == init(7) and update(m0, 0, "next") == m0
+    and points(done) == 1250 and grade(done) == "S"
+    and Str.contains(view(m0), "[Undo]") and Str.contains(view(m0), "Race:")
+    and Str.contains(view(done), "grade S")
 }

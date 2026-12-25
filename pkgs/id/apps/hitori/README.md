@@ -12,11 +12,12 @@ rules wins.
 
 From `app.toml`:
 
-- **App ID / Route:** `hitori` at `/hitori`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Default surface / Line mode:** `text`, `line_mode = true`
-- **WASM bundle:** `web/hitori-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `"{}"`)
+- **App metadata:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/hitori"`
+- **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
+- **WASM bundle:** `wasm_bundle = "web/hitori-web.wasm"`
+- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Deals
 
@@ -70,4 +71,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+All game rules and 21 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+
+Lane RQ: live score, `undo`, `hint` (selects a repeat cell to shade, costs score), `next` (next seed, size up after a solve), `^ v < >`/`hjkl`/arrow-word selection navigation, bare `shade`/`circle`/`clear` on the selected cell, button footer. Snapshot also carries hints and selection.

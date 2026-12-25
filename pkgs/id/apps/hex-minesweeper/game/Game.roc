@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -203,7 +204,17 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "hint" and List.len(args) == 1 {
+        hint_move(model)
+    } else if command == "next" and List.len(args) == 1 {
+        if model.status == "won" {
+            board(model.seed + 1, if model.radius < 5 { model.radius + 1 } else { 5 })
+        } else if model.status == "lost" {
+            board(model.seed + 1, model.radius)
+        } else {
+            model
+        }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { board(model.seed, model.radius) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "")
@@ -213,6 +224,34 @@ update = |model, _player, raw| {
         update_pointer(model, raw)
     } else {
         apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+    }
+}
+
+## Safe cells revealed so far.
+revealed_safe : Model -> U64
+revealed_safe = |model| List.len(List.keep_if(RocList.range(0, List.len(model.cells)), |i| (List.get(model.revealed, i) ?? Bool.False) and !(is_mine(model, i))))
+
+## Live arcade score: 10 per safe cell opened, 500 clear bonus.
+score : Model -> U64
+score = |model| revealed_safe(model) * 10 + (if model.status == "won" { 500 } else { 0 })
+
+## Hint: reveal the first hidden, unflagged safe cell (before the first
+## reveal that is simply a safe opener, since mines arm around it).
+## Recorded as the canonical reveal, so snapshots replay it.
+hint_move : Model -> Model
+hint_move = |model| {
+    if model.status != "playing" {
+        model
+    } else {
+        spot_of = |i| {
+            cell = List.get(model.cells, i) ?? { a: 0, b: 0 }
+            "${(cell.b + 1).to_str()} ${(cell.a - row_start(model.radius, cell.b) + 1).to_str()}"
+        }
+        target = List.find_first(RocList.range(0, List.len(model.cells)), |i| !(List.get(model.revealed, i) ?? Bool.False) and !(List.get(model.flagged, i) ?? Bool.False) and !(is_mine(model, i)))
+        match target {
+            Ok(i) => apply_move(model, "reveal ${spot_of(i)}")
+            Err(_) => model
+        }
     }
 }
 
@@ -303,10 +342,11 @@ next_state = |model, move| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        spot = "${(number_field(event, "y") + 1).to_str()} ${(number_field(event, "x") + 1).to_str()}"
-        i = cell_at(model, (number_field(event, "y") + 1).to_str(), (number_field(event, "x") + 1).to_str())
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        spot = "${(tap.y + 1).to_str()} ${(tap.x + 1).to_str()}"
+        i = cell_at(model, (tap.y + 1).to_str(), (tap.x + 1).to_str())
         if !valid or i >= List.len(model.cells) {
             model
         } else if button == "secondary" {
@@ -356,13 +396,18 @@ board_rows = |model| List.map(row_chars(model), |chars| Str.join_with(chars, "")
 status_line : Model -> Str
 status_line = |model| {
     flags = List.len(List.keep_if(model.flagged, |f| f))
+    mines = mine_count(model.radius)
+    left = if flags >= mines { 0 } else { mines - flags }
+    safe_left = List.len(model.cells) - mines - revealed_safe(model)
     moves = List.len(model.history).to_str()
     if model.status == "won" {
-        "CLEARED in ${moves} moves"
+        "CLEARED in ${moves} moves - score ${score(model).to_str()} - type next for a bigger board"
     } else if model.status == "lost" {
-        "BOOM: a mine went off after ${moves} moves"
+        "BOOM: a mine went off after ${moves} moves - score ${score(model).to_str()} - type next to retry"
+    } else if flags > mines {
+        "Score ${score(model).to_str()} - mines left 0 (over-flagged by ${(flags - mines).to_str()}) - safe left ${safe_left.to_str()} - moves ${moves}"
     } else {
-        "Mines ${mine_count(model.radius).to_str()} - flags ${flags.to_str()} - moves ${moves}"
+        "Score ${score(model).to_str()} - mines left ${left.to_str()} - safe left ${safe_left.to_str()} - flags ${flags.to_str()} - moves ${moves}"
     }
 }
 
@@ -373,7 +418,7 @@ view = |model| {
         "${RocText.pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
     })
     title = "HEX MINESWEEPER radius=${model.radius.to_str()} seed=${model.seed.to_str()}"
-    help = "reveal|flag|chord <row> <place>, reset, new <seed> [3|4|5]"
+    help = "[Hint] [Next] [Reset] - reveal|flag|chord <row> <place>, hint, next, reset, new <seed> [3|4|5]"
     Str.join_with(List.concat(List.concat([title], lines), [status_line(model), help]), "\n")
 }
 
@@ -386,7 +431,7 @@ wants = |_model| "{}"
 ## The public projection: the board as the player sees it. Mines appear
 ## only once the game has ended.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("hex-minesweeper") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -395,6 +440,7 @@ records = |model| encode(
         { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "revealed", value: RocJson.Number(List.len(List.keep_if(model.revealed, |r| r)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "status", value: RocJson.String(model.status) },
         {
             key: "app_result",
@@ -407,6 +453,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -415,7 +462,7 @@ records = |model| encode(
 ## follow from the first reveal in the history. The board and status are
 ## kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -424,23 +471,24 @@ snapshot = |model| encode(
         { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "status", value: RocJson.String(model.status) },
     ]),
+    "{}",
 )
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        radius = number_field(doc, "radius")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and List.contains(radii, radius)
+        radius = RocJson.get_number_u64_or(doc, "radius", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and List.contains(radii, radius)
         if !well_formed {
             init(0)
         } else {
-            base = board(number_field(doc, "seed"), radius)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = board(RocJson.get_number_u64_or(doc, "seed", 0), radius)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "board") == board_rows(m) and string_field(doc, "status") == m.status
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "board", []) == board_rows(m) and RocJson.get_string_or(doc, "status", "") == m.status
             if consistent { m } else { init(0) }
         }
     }
@@ -454,18 +502,6 @@ set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -488,9 +524,6 @@ clearing_moves = |model| {
 ## The centre cell of the board.
 centre : Model -> U64
 centre = |model| index_of(model.cells, model.radius, model.radius, model.radius)
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 first_where : List(U64), U64, (U64 -> Bool) -> U64
 first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, value: fallback }, |acc, k| if !acc.found and pass(k) { { found: Bool.True, value: k } } else { acc }).value
@@ -524,7 +557,7 @@ expect {
     g = update(board(3, 3), 0, "reveal 4 4")
     shown = first_where(RocList.range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
     List.all(
-        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", click("middle", 0, 0), click("primary", 4, 0), "{\"type\":\"pointer\"}"],
+        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", Pointer.click("middle", 0, 0), Pointer.click("primary", 4, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
     )
 }
@@ -537,7 +570,7 @@ expect {
     a = update(g, 0, "flag ${spot(g, hidden)}")
     b = update(a, 0, "flag ${spot(g, hidden)}")
     cell = List.get(g.cells, hidden) ?? { a: 0, b: 0 }
-    c = update(g, 0, click("secondary", cell.a - row_start(3, cell.b), cell.b))
+    c = update(g, 0, Pointer.click("secondary", cell.a - row_start(3, cell.b), cell.b))
     (List.get(a.flagged, hidden) ?? Bool.False) and update(a, 0, "reveal ${spot(g, hidden)}") == a and !(List.get(b.flagged, hidden) ?? Bool.True) and c.flagged == a.flagged
 }
 
@@ -612,3 +645,22 @@ expect {
     Str.contains(records(unarmed), "\"revealed\":0") and !(Str.contains(records(g), "mines\":["))
 }
 expect Str.contains(view(board(0, 3)), "HEX MINESWEEPER radius=3 seed=0")
+
+## Arcade flow: hint opens a safe cell, next only after the end, and a
+## win escalates the radius.
+expect {
+    g = board(4, 3)
+    hinted = update(g, 0, "hint")
+    hinted.status == "playing" and revealed_safe(hinted) > 0 and score(hinted) == revealed_safe(hinted) * 10 and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]") and restore(snapshot(hinted)) == hinted
+}
+expect {
+    g = board(4, 3)
+    opened = update(g, 0, "hint")
+    safe = List.keep_if(RocList.range(0, List.len(opened.cells)), |i| !(is_mine(opened, i)) and !(List.get(opened.revealed, i) ?? Bool.False))
+    spot = |i| {
+        cell = List.get(opened.cells, i) ?? { a: 0, b: 0 }
+        "reveal ${(cell.b + 1).to_str()} ${(cell.a - row_start(3, cell.b) + 1).to_str()}"
+    }
+    done = play(opened, List.map(safe, spot))
+    done.status == "won" and update(done, 0, "next").radius == 4 and update(done, 0, "next").seed == 5
+}

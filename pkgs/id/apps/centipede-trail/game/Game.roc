@@ -85,12 +85,6 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 hp_at : List(U8), U64 -> U8
 hp_at = |hp, i| List.get(hp, i) ?? 0
 
@@ -109,7 +103,7 @@ start = |seed, difficulty| {
     grown = List.fold(RocList.indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
         row = i / cols
         if row >= 1 and row <= rows - 2 and i != player_start {
-            d = sample(acc.rng, 8)
+            d = Rng.park_miller_sample(acc.rng, 8)
             { rng: d.rng, hp: List.append(acc.hp, if d.index == 0 { 3 } else { 0 }) }
         } else {
             { ..acc, hp: List.append(acc.hp, 0) }
@@ -224,12 +218,12 @@ flea_turn = |m| {
         f = m.flea
         row = f / cols
         seeded = if row >= 1 and row <= rows - 2 and hp_at(m.hp, f) == 0 {
-            d = sample(m.rng, 3)
+            d = Rng.park_miller_sample(m.rng, 3)
             { ..m, rng: d.rng, hp: if d.index == 0 { set_hp(m.hp, f, 3) } else { m.hp } }
         } else { m }
         { ..seeded, flea: if row < rows - 1 { f + cols } else { gone } }
     } else if m.beats % 40 == 0 {
-        d = sample(m.rng, cols)
+        d = Rng.park_miller_sample(m.rng, cols)
         { ..m, rng: d.rng, flea: d.index }
     } else { m }
     if moved.flea == moved.at { { ..moved, alive: Bool.False } } else { moved }
@@ -253,7 +247,7 @@ spider_turn = |m| {
             { ..m, spider: gone, spider_down: !turn_up }
         }
     } else if m.beats % 30 == 15 {
-        d = sample(m.rng, 2)
+        d = Rng.park_miller_sample(m.rng, 2)
         cell = (zone_top + 1) * cols + (if d.index == 0 { 0 } else { cols - 1 })
         eat({ ..m, rng: d.rng, spider_right: d.index == 0, spider_down: Bool.True, spider: cell }, cell)
     } else { m }
@@ -272,7 +266,7 @@ scorpion_turn = |m| {
             { ..m, scorpion: gone }
         }
     } else if m.beats % 70 == 35 {
-        d = sample(m.rng, 8)
+        d = Rng.park_miller_sample(m.rng, 8)
         cell = (1 + d.index) * cols
         poison_at({ ..m, rng: d.rng, scorpion: cell }, cell)
     } else { m }
@@ -324,17 +318,40 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+
+## Arrow escapes, direction words and space map onto the tape keys, so
+## buttons/keyboard/text all record identically. Pause is tape parity:
+## an odd count of p in the path means paused (snapshot-safe, no field).
+canon : Str -> Str
+canon = |key|
+    if key == "up" or key == "\u(1b)[A" { "w" }
+    else if key == "left" or key == "\u(1b)[D" { "a" }
+    else if key == "down" or key == "\u(1b)[B" { "s" }
+    else if key == "right" or key == "\u(1b)[C" { "d" }
+    else if key == " " or key == "space" { "x" }
+    else { key }
+
+paused : Model -> Bool
+paused = |m| List.len(List.keep_if(Str.to_utf8(m.path), |b| b == 112)) % 2 == 1
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canon(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
+    else if key == "p" or key == "pause" { capped({ ..m, path: "${m.path}p" }) }
+    else if paused(m) { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
-    else { m }
+    else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "fire" {
+        k = if key == "fire" { "x" } else { key }
+        capped({ ..m, intent: k, path: "${m.path}${k}" })
+    } else { m }
+}
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !(paused(m)), 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -383,13 +400,15 @@ notice = |m|
     else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
     else if m.phase == "lost" { "Caught. Reset to retry." }
     else if m.path == "" { "WASD moves in the bottom four rows and X fires up. Clear every segment." }
+    else if paused(m) { "PAUSED. P resumes." }
+    else if List.any(m.segs, |s| s.at / cols >= rows - 4) { "DANGER: segments in your rows!" }
     else if m.spider != gone { "Spider in your rows!" }
     else { "A hit segment turns into a mushroom and the one behind leads." }
 
 view : Model -> Str
 view = |m| {
     status = "Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}"
-    hint = if m.path == "" { "WASD move  X fire  V level before play" } else { "WASD move  X fire" }
+    hint = "[<][^][v][>] [Fire X] [Pause P] [Reset]"
     "CENTIPEDE TRAIL  ${level(m)}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -474,3 +493,13 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("CT1104") == init(0) and restore("CT1002") == init(0) and restore("CT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1622")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and update(init(0), 1, " ") == update(init(0), 1, "x")
+expect {
+    held = play(init(0), "dp")
+    paused(held) and update(held, 1, "tick") == held and !(paused(play(held, "p"))) and restore(snapshot(held)) == held
+}
+expect {
+    out = play(init(0), route_zero)
+    update(out, 1, "next") == start(1, 2) and update(play(init(0), "v"), 1, "reset").difficulty == 3 and Str.contains(view(init(0)), "[Fire X]")
+}

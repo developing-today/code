@@ -612,10 +612,26 @@ climb_pitch = |m, key, rope| {
     }
 }
 
+# Word/button aliases canonicalise to the tape keys, so the path
+# and snapshot replay are unchanged.
+canonical : Str -> Str
+canonical = |key|
+    if key == "left" or key == "<" { "a" }
+    else if key == "right" or key == ">" { "d" }
+    else if key == "rope" { "x" }
+    else if key == "camp" or key == "rest" { "c" }
+    else if key == "sheltered" { "1" }
+    else if key == "glacier" { "2" }
+    else if key == "ridge" { "3" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, _pid, raw| {
+    key = canonical(raw)
     if key == "reset" {
         init(m.seed)
+    } else if key == "next" and m.phase != "in_progress" {
+        init(m.seed + 1)
     } else if m.phase != "in_progress" {
         m
     } else {
@@ -697,9 +713,10 @@ view = |m| {
     tip =
         if m.phase != "in_progress" { breakdown_block(m) }
         else if m.stamina == 0 { "WARNING: Exhausted! Camp (C) now or next climb falls!" }
+        else if m.slips >= max_slips - 1 { "DANGER: one more slip and you fall to camp. Camp (C) clears a slip." }
         else if m.left == m.right { "Doubles! Either die climbs twice.  ${m.last_event}" }
         else { m.last_event }
-    controls = "A left  D right  X rope  C camp/rest  1/2/3 route  reset"
+    controls = "[< left] [> right] [Rope x] [Camp c] [1 Sheltered] [2 Glacier] [3 Ridge] [Next next] [Reset reset]"
     "${header}\n${wx}\n${route_line(m.route)}\nTrail   1     2     3     4     5     6\n${bars}\n${locks}\n${dice}\n${bonuses}\n${rival}\n${tip}\n${controls}"
 }
 
@@ -908,3 +925,12 @@ expect {
 }
 
 
+
+# Lane SL: aliases, next mountain, buttons, slip danger.
+expect update(init(0), 1, "left") == update(init(0), 1, "a")
+    and update(init(0), 1, "rope") == update(init(0), 1, "x")
+    and update(init(0), 1, "glacier") == update(init(0), 1, "2")
+    and update(summits, 1, "next") == init(1)
+    and update(init(0), 1, "next") == init(0)
+    and Str.contains(view(init(0)), "[Camp c]")
+    and Str.contains(view({ ..init(0), slips: 2 }), "DANGER: one more slip")

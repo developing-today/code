@@ -8,7 +8,7 @@ A UUID may be 36 characters with dashes, 32 hex digits, wrapped in braces or pre
 
 ## Platforms, build, and test
 
-Per `app.toml`, this pure, permission-free app (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`, web adapter route `/uuid-ulid-inspect`, `wasm_bundle = "web/uuid-ulid-inspect-web.wasm"`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package:
+Per `app.toml` (`id = "uuid-ulid-inspect"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/uuid-ulid-inspect` with `mode = "adapter"`), this pure, permission-free app (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/uuid-ulid-inspect-web.wasm"`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package:
 
 ```sh
 roc test core/main.roc        # 36 in-source expect checks in core/App.roc

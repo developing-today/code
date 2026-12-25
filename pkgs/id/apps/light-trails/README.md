@@ -33,7 +33,6 @@ rider not in the race) restores a new game.
 ```sh
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
@@ -41,14 +40,14 @@ workflow's board-games job.
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "light-trails"`, `version = "0.1.0"`):
+Declared in `app.toml` (`id = "light-trails"`, `name = "Light Trails"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`):
 
+- **Program & web interface**: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/light-trails"` (WASM bundle `web/light-trails-web.wasm`)
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Web route**: `/light-trails` (WASM bundle `web/light-trails-web.wasm`)
-- **Surface**: `text` (`line_mode = false`)
-- **Capabilities**: `purity = "impure"`, `permissions = ["time.tick"]`
+- **Surface**: `default_surface = "text"`, `line_mode = false`
+- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` from `wants`
 
-Build and test commands:
+Build and test commands (all 28 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
 
 ```sh
 roc test game/main.roc

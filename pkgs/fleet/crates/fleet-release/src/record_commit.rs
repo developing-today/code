@@ -103,9 +103,16 @@ where
             "record retry policy max_attempts must be >= 1".to_string(),
         ));
     }
-    if path.trim().is_empty() {
+    if path.trim().is_empty()
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+        || path
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
         return Err(BackendError::InvalidData(
-            "record path must not be empty".to_string(),
+            "record path must be a safe relative repository path".to_string(),
         ));
     }
     if commit_message.trim().is_empty() {
@@ -116,9 +123,15 @@ where
     let mut last_reason = String::new();
     for attempt in 1..=policy.max_attempts {
         let snap = recorder.read_main_file(path)?;
-        if snap.head_oid.trim().is_empty() {
+        if snap.head_oid.trim().is_empty()
+            || snap
+                .head_oid
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+            || (snap.head_oid.len() >= 40 && snap.head_oid.bytes().all(|b| b == b'0'))
+        {
             return Err(BackendError::InvalidData(
-                "main snapshot head_oid must not be empty".to_string(),
+                "main snapshot head_oid must be a valid non-zero commit OID".to_string(),
             ));
         }
         let planned =
@@ -131,16 +144,34 @@ where
         };
         match recorder.push_record_commit(&snap.head_oid, path, &new_content, commit_message)? {
             PushResult::Landed { ledger_tip } => {
+                if let Some(tip) = ledger_tip.as_deref() {
+                    if tip.trim().is_empty()
+                        || tip.chars().any(|c| c.is_whitespace() || c.is_control())
+                        || tip == snap.head_oid
+                    {
+                        return Err(BackendError::InvalidData(
+                            "push reported Landed without advancing head_oid".to_string(),
+                        ));
+                    }
+                }
                 return Ok(RecordOutcome::Recorded {
                     attempts: attempt,
                     new_head: ledger_tip,
                 });
             }
             PushResult::Rejected(info) => {
-                last_reason = info.reason;
+                last_reason = if info.reason.trim().is_empty() {
+                    "rejected (no reason provided)".to_string()
+                } else {
+                    info.reason
+                };
             }
             PushResult::Unknown(detail) => {
-                last_reason = detail;
+                last_reason = if detail.trim().is_empty() {
+                    "unknown push outcome (no detail provided)".to_string()
+                } else {
+                    detail
+                };
             }
         }
         if attempt < policy.max_attempts {
@@ -321,5 +352,56 @@ mod tests {
             }
         );
         assert_eq!(clock.sleeps.get(), 0);
+    }
+
+    #[test]
+    fn rejects_traversal_or_absolute_record_paths() {
+        let rec = StubRecorder::new("h0", "v1", None);
+        let clock = DummyClock::new();
+        for bad in ["/etc/passwd", "../VERSION", "a/../b", "a\\b", "a\nb"] {
+            let err = record_with_retry(
+                &rec,
+                &clock,
+                RecordRetryPolicy::default(),
+                bad,
+                "record deploy",
+                |_| Ok("v2".to_string()),
+            )
+            .expect_err("unsafe path must fail closed");
+            assert!(matches!(err, BackendError::InvalidData(_)), "path={bad:?}");
+        }
+        assert_eq!(rec.reads.get(), 0);
+    }
+
+    #[test]
+    fn rejects_all_zero_or_whitespace_head_oid_and_unchanged_landed_tip() {
+        let clock = DummyClock::new();
+        let zero_oid = "0".repeat(40);
+        let rec_zero = StubRecorder::new(&zero_oid, "v1", None);
+        let err = record_with_retry(
+            &rec_zero,
+            &clock,
+            RecordRetryPolicy::default(),
+            "VERSION",
+            "record deploy",
+            |_| Ok("v2".to_string()),
+        )
+        .expect_err("all-zero head_oid must fail closed");
+        assert!(matches!(err, BackendError::InvalidData(_)));
+        assert_eq!(rec_zero.pushes.get(), 0);
+
+        // StubRecorder returns ledger_tip = Some("h1"); if snapshot head_oid is already "h1",
+        // reporting Landed without advancing head_oid must fail closed.
+        let rec_same = StubRecorder::new("h1", "v1", None);
+        let err = record_with_retry(
+            &rec_same,
+            &clock,
+            RecordRetryPolicy::default(),
+            "VERSION",
+            "record deploy",
+            |_| Ok("v2".to_string()),
+        )
+        .expect_err("unchanged landed tip must fail closed");
+        assert!(matches!(err, BackendError::InvalidData(_)));
     }
 }

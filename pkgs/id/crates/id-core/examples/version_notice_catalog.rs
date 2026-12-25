@@ -74,12 +74,11 @@ fn review_catalog(source: &[u8], at: i64, subjects: &[&str]) -> Result<Value, Bo
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).take(MAX_REQUESTS + 3).collect();
-    if let [argument] = args.as_slice() {
-        if argument == "--help" || argument == "-h" {
+    if let [argument] = args.as_slice()
+        && (argument == "--help" || argument == "-h") {
             println!("{HELP}");
             return Ok(());
         }
-    }
     let [path, second, subjects @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };

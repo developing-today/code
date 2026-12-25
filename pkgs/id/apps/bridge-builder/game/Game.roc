@@ -3,6 +3,7 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import lib.RocText
 
 # Bridge Builder: brace a deck across a gap, then send the truck over.
 #
@@ -74,12 +75,6 @@ broken = 3
 deck : U64
 deck = 4
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## ---- the gap -------------------------------------------------------------------
 
 span : U64 -> U64
@@ -106,7 +101,7 @@ start = |seed, difficulty| {
     n = span(difficulty)
     joints = (n + 1) * rows
     laid = List.map(RocList.indices(joints * 4), |i| if i / 4 < n and i % 4 == 0 { deck } else { nothing })
-    spot = sample(s + 1, n - 3)
+    spot = Rng.park_miller_sample(s + 1, n - 3)
     {
         seed: s, difficulty, members: laid, stress: List.repeat(0, joints * 4), spire: (rows - 1) * (n + 1) + spot.index + 2,
         cursor: 1, truck: 0, clock: 0, used: 0, running: Bool.False, phase: "in_progress", path: "",
@@ -282,9 +277,37 @@ toggle = |m, k, key| {
     }
 }
 
+## Buttons, words, arrows and capitals canonicalise to the tape byte.
+canon : Str -> Str
+canon = |key|
+    if key == "W" or key == "up" { "w" }
+    else if key == "S" or key == "down" { "s" }
+    else if key == "A" or key == "left" { "a" }
+    else if key == "D" or key == "right" { "d" }
+    else if key == "H" or key == "member-right" { "h" }
+    else if key == "U" or key == "member-up" { "u" }
+    else if key == "R" or key == "member-up-right" { "r" }
+    else if key == "L" or key == "member-up-left" { "l" }
+    else if key == "X" or key == "send" or key == "truck" { "x" }
+    else if key == "V" or key == "level" { "v" }
+    else { key }
+
+## Undo one build input by replaying the tape without its last byte.
+undo : Model -> Model
+undo = |m|
+    if m.running or m.phase != "in_progress" or m.path == "" { m }
+    else {
+        bytes = Str.to_utf8(m.path)
+        kept = RocText.text_of(List.take_first(bytes, List.len(bytes) - 1))
+        play(start(m.seed, m.difficulty), kept)
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canon(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
+    else if key == "undo" { undo(m) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: "${m.path}." }) } else { m } }
     else if m.running { m }
@@ -296,6 +319,7 @@ update = |m, _pid, key|
     else if key == "l" { toggle(m, 3, key) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
@@ -386,11 +410,15 @@ view = |m| {
     gone = List.count_if(m.members, |kind| kind == broken)
     status = "Budget ${spent.to_str()} of ${budget(m.difficulty).to_str()}  Truck ${truck_weight(m.difficulty).to_str()} at ${m.truck.to_str()} of ${span(m.difficulty).to_str()}  Broken ${gone.to_str()}"
     hint =
-        if m.phase != "in_progress" { "Reset to try again" }
+        if m.phase != "in_progress" { "[next] new gap  [reset] retry" }
         else if m.running { "Watch the truck" }
-        else if m.path == "" { "WASD move  H right  U up  R up-right  L up-left  X send truck  V level" }
-        else { "WASD move  H right  U up  R up-right  L up-left  X send truck" }
-    "BRIDGE BUILDER  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${status}\n${lattice(m)}\n${notice(m)}\n${hint}"
+        else if m.path == "" { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  WASD/HURL/X  V level" }
+        else { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  WASD/HURL/X" }
+    forecast_breaks = List.count_if(RocList.indices(List.len(m.members)), |i|
+        live(kind_of(m, i)) and List.any(RocList.indices(span(m.difficulty)), |j|
+            (List.get(solve({ ..m, truck: j }).stress, i) ?? 0) > holds(kind_of(m, i))))
+    warn = if !m.running and m.phase == "in_progress" and forecast_breaks > 0 { "  WARNING ${forecast_breaks.to_str()} members break under the truck!" } else { "" }
+    "BRIDGE BUILDER  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${warn}\n${status}\n${lattice(m)}\n${notice(m)}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -474,3 +502,10 @@ expect {
 }
 expect Str.contains(view(init(0)), "Budget 0 of 45  Truck 12 at 0 of 8  Broken 0")
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1200")
+expect update(init(0), 1, "member-up-left") == update(init(0), 1, "l") and update(play(init(0), "ll"), 1, "undo") == play(init(0), "l")
+expect {
+    done = play(init(0), route_zero)
+    nxt = update(done, 1, "next")
+    nxt.phase == "in_progress" and nxt.seed == 1 and update(init(0), 1, "next") == init(0) and update(play(start(0, 3), "l"), 1, "reset").difficulty == 3
+}
+expect Str.contains(view(init(0)), "break under the truck") and Str.contains(view(init(0)), "[send]")

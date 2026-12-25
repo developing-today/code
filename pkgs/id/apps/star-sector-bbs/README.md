@@ -9,28 +9,28 @@ Wraps three zero-dependency packages:
 
 ## Controls
 
-| Command             | Alias                   | Turns | Description                                                                              |
-| ------------------- | ----------------------- | ----- | ---------------------------------------------------------------------------------------- |
-| `warp <sector>`     | `w`, `jump`, `go`       | 1     | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons          |
-| `buy <good> <qty>`  | `b`                     | 1     | Buy `ore`, `organics` (`food`), or `equipment` (`eq`)                                    |
-| `sell <good> <qty>` | `s`                     | 1     | Sell cargo aboard at the current port's bid price                                        |
-| `market`            | `mkt`, `prices`, `port` | 0     | Show current port prices and best adjacent arbitrage spread                              |
-| `scan`              | `sc`                    | 0     | Long-range scan of adjacent sectors + `id-star-sector` core hints                        |
-| `map`               | `m`                     | 0     | Full 12-sector ASCII constellation map and shortcut lane note                            |
-| `route <sector>`    | `r`                     | 0     | Shortest BFS warp path and total fuel estimate                                           |
-| `refuel [qty]`      | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
-| `repair [hp]`       | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
-| `upgrade <part>`    | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
-| `bank [deposit      | withdraw <amt>]`        | —     | 0                                                                                        | Galactic Bank savings with 2%/day interest (conserved from `treasury`) |
-| `callsign <name>`   | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
-| `say <msg>`         | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
-| `nextday`           | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
-| `status`            | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
-| `graph`             | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
-| `legend`            | —                       | 0     | Display map & symbol legend                                                              |
-| `help`              | `?`                     | 0     | Display concise command reference                                                        |
-| `records`           | —                       | 0     | Toggle JSON records output (`stdio_program` / `view`)                                    |
-| `reset`             | —                       | 0     | Restart fresh voyage on the same seed                                                    |
+| Command                            | Alias                   | Turns | Description                                                                              |
+| ---------------------------------- | ----------------------- | ----- | ---------------------------------------------------------------------------------------- |
+| `warp <sector>`                    | `w`, `jump`, `go`       | 1     | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons          |
+| `buy <good> <qty>`                 | `b`                     | 1     | Buy `ore`, `organics` (`food`), or `equipment` (`eq`)                                    |
+| `sell <good> <qty>`                | `s`                     | 1     | Sell cargo aboard at the current port's bid price                                        |
+| `market`                           | `mkt`, `prices`, `port` | 0     | Show current port prices and best adjacent arbitrage spread                              |
+| `scan`                             | `sc`                    | 0     | Long-range scan of adjacent sectors + `id-star-sector` core hints                        |
+| `map`                              | `m`                     | 0     | Full 12-sector ASCII constellation map and shortcut lane note                            |
+| `route <sector>`                   | `r`                     | 0     | Shortest BFS warp path and total fuel estimate                                           |
+| `refuel [qty]`                     | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
+| `repair [hp]`                      | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
+| `upgrade <part>`                   | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
+| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 0.25%/day interest (conserved from `treasury`); contract goal due by day 14 or the charter is revoked                   |
+| `callsign <name>`                  | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
+| `say <msg>`                        | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
+| `nextday`                          | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
+| `status`                           | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
+| `graph`                            | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
+| `legend`                           | —                       | 0     | Display map & symbol legend                                                              |
+| `help`                             | `?`                     | 0     | Display concise command reference                                                        |
+| `records`                          | —                       | 0     | Toggle JSON records output (`stdio_program` / `view`)                                    |
+| `reset`                            | —                       | 0     | Restart fresh voyage on the same seed                                                    |
 
 ## Sector Map Legend
 
@@ -60,10 +60,11 @@ Ranks: `Deckhand` (`<1000`), `Courier` (`>=1000`), `Free Trader` (`>=2500`), `Sy
 
 All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require zero host clocks, RNG, or network calls. Declared in `app.toml`:
 
-- `id`: `"star-sector-bbs"`, `route`: `"/star-sector-bbs"`, `mode`: `"adapter"`
-- `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/star-sector-bbs-web.wasm"`
-- `purity`: `"pure"`, `permissions`: `["graph", "graph.read"]` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
-- Supported surfaces: `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- `[app]`: `id = "star-sector-bbs"`, `name = "Star Sector BBS"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "economy", "strategy"]`
+- `[program]` & `[interfaces.web]`: `kind = "roc-world"`, `source = "program/"`, `mode = "adapter"`, `route = "/star-sector-bbs"`
+- Surface & bundle: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/star-sector-bbs-web.wasm"`
+- Purity & permissions: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- Supported platforms (8): `roc-world` (`program/main.roc`; no `program/build.sh`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`; no `stdio/build.sh`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 
 ## Export Schemas
 

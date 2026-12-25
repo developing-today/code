@@ -40,3 +40,8 @@ This supplement synthesizes Amazon DynamoDB's ten-year production architecture -
 - [Amazon DynamoDB: A Scalable, Predictably Performant, and Fully Managed NoSQL Database Service -- USENIX ATC 2022](https://www.usenix.org/conference/atc22/presentation/elhemali)
 - [USENIX ATC 2022 Paper PDF (`atc22-elhemali.pdf`)](https://www.usenix.org/system/files/atc22-elhemali.pdf)
 - [Lessons learned from 10 years of DynamoDB -- Amazon Science](https://www.amazon.science/blog/lessons-learned-from-10-years-of-dynamodb)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Hot-partition throttling despite unused table capacity | Skewed key access overwhelming a single physical partition's local token bucket | Design high-cardinality partition keys and rely on GAC/adaptive capacity only as a burst buffer, not a substitute for balanced key distribution |
+| Cold-start routing latency spikes after fleet scaling | Empty request-router metadata caches triggering synchronized metadata fetches | Warm router caches incrementally and decouple metadata distribution from the main data-plane hot path |
+| Conflating DynamoDB consistency with leaderless Dynamo | Assuming DynamoDB uses vector clocks / sloppy quorums rather than Multi-Paxos leader quorums | Model strongly consistent reads against the Multi-Paxos partition leader and treat eventual reads as follower-served |

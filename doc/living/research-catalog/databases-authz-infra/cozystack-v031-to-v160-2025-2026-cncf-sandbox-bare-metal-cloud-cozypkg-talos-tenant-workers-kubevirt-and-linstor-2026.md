@@ -17,13 +17,13 @@
 
 ## Release Progression (`v0.31` → `v1.6.0`)
 
-| Release Line | Window | Architectural Milestones |
-| :--- | :--- | :--- |
-| **`v0.31`–`v0.33`** | Jul `2025` | Replaced Helm with **`cozypkg`** package manager; Velero S3 backups & optional NFS module; air-gapped Talos Linux install guide; GPU support for tenant K8s clusters; multi-arch **ARM64** builds; VPA expansion; formal Alpha/Beta/RC + `release-X.Y` backport lifecycle |
-| **`v1.0`–`v1.5`** | Early–Mid `2026` | Package-based flavor selection (`cozypkg` networking flavors: Cilium, Kube-OVN, or no-op for existing clusters); GPU passthrough; managed database TLS; built-in backups; growing CNCF `ADOPTERS.md` |
-| **`v1.6.0`** | Late `2026` | **Moves tenant Kubernetes workers onto Talos Linux**; **tenant-controlled OIDC**; **`SecurityGroup` firewall API**; **hierarchical quotas** |
+| Release Line        | Window           | Architectural Milestones                                                                                                                                                                                                                                                  |
+| :------------------ | :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`v0.31`–`v0.33`** | Jul `2025`       | Replaced Helm with **`cozypkg`** package manager; Velero S3 backups & optional NFS module; air-gapped Talos Linux install guide; GPU support for tenant K8s clusters; multi-arch **ARM64** builds; VPA expansion; formal Alpha/Beta/RC + `release-X.Y` backport lifecycle |
+| **`v1.0`–`v1.5`**   | Early–Mid `2026` | Package-based flavor selection (`cozypkg` networking flavors: Cilium, Kube-OVN, or no-op for existing clusters); GPU passthrough; managed database TLS; built-in backups; growing CNCF `ADOPTERS.md`                                                                      |
+| **`v1.6.0`**        | Late `2026`      | **Moves tenant Kubernetes workers onto Talos Linux**; **tenant-controlled OIDC**; **`SecurityGroup` firewall API**; **hierarchical quotas**                                                                                                                               |
 
-*Sources: [Cozystack Blog](https://cozystack.io/blog/), [Cozystack v0.31–0.33](https://cozystack.io/blog/2025/07/cozystack-v0-31-0-33/), [Medium Cozystack Overview (Aug 10, 2026)](https://daminibansal.medium.com/cozystack-turning-bare-metal-into-your-own-cloud-969027485757).*
+_Sources: [Cozystack Blog](https://cozystack.io/blog/), [Cozystack v0.31–0.33](https://cozystack.io/blog/2025/07/cozystack-v0-31-0-33/), [Medium Cozystack Overview (Aug 10, 2026)](https://daminibansal.medium.com/cozystack-turning-bare-metal-into-your-own-cloud-969027485757)._
 
 ## Architectural Design & Trade-Offs
 

@@ -24,6 +24,31 @@ pub struct RosterState {
     members: BTreeSet<VerifyingKey>,
 }
 
+impl RosterState {
+    /// Returns the number of members currently tracked in the roster.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Returns `true` when the roster contains no members.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+
+    /// Returns `true` when `member` is present in the roster.
+    #[must_use]
+    pub fn contains(&self, member: &VerifyingKey) -> bool {
+        self.members.contains(member)
+    }
+
+    /// Iterates over the roster's members in deterministic sorted order.
+    pub fn iter(&self) -> std::collections::btree_set::Iter<'_, VerifyingKey> {
+        self.members.iter()
+    }
+}
+
 impl Roster {
     /// An empty roster, before a create or a welcome.
     pub const fn initial_state() -> RosterState {

@@ -1709,7 +1709,7 @@ fn load_snapshot_in_txn(
 
 fn encode_route_state_envelope(payload: &[u8]) -> ([u8; 32], Vec<u8>) {
     let digest = *blake3::hash(payload).as_bytes();
-    let mut encoded = Vec::with_capacity(32 + payload.len());
+    let mut encoded = Vec::with_capacity(32_usize.saturating_add(payload.len()));
     encoded.extend_from_slice(&digest);
     encoded.extend_from_slice(payload);
     (digest, encoded)
@@ -3912,5 +3912,80 @@ mod tests {
         assert_eq!(snap.qotd_quotes.len(), expected_qotd_len);
         assert_eq!(snap.stream_entries.len(), expected_stream_len);
         assert_eq!(snap.route_states.len(), 1);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+    use tempfile::tempdir;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn route_state_envelope_round_trips_and_detects_truncation_or_tamper(
+            payload in prop::collection::vec(any::<u8>(), 0..=2048),
+            short_len in 0_usize..32_usize,
+            flip_idx in any::<usize>(),
+        ) {
+            let (_digest, encoded) = encode_route_state_envelope(&payload);
+            let decoded = decode_verified_route_state_envelope(&encoded).unwrap();
+            prop_assert_eq!(decoded, payload.clone());
+
+            let truncated = &encoded[..short_len.min(encoded.len())];
+            prop_assert!(matches!(
+                decode_verified_route_state_envelope(truncated),
+                Err(DefaultHomeStoreError::CorruptMeta(_))
+            ));
+
+            let mut tampered = encoded;
+            let idx = flip_idx % tampered.len();
+            tampered[idx] ^= 0x01;
+            prop_assert!(
+                matches!(
+                    decode_verified_route_state_envelope(&tampered),
+                    Err(DefaultHomeStoreError::CorruptBlob { .. })
+                ),
+                "expected CorruptBlob"
+            );
+        }
+
+        #[test]
+        fn route_state_persists_across_reopen_and_verifies_journal(
+            route in "[a-z][a-z0-9_-]{0,24}",
+            payload in prop::collection::vec(any::<u8>(), 0..=1024),
+        ) {
+            let dir = tempdir().unwrap();
+            let db_path = dir.path().join("dh-proptest.redb");
+            let expected_seq = {
+                let store = DefaultHomeStore::open(&db_path, None).unwrap();
+                store
+                    .load_or_seed(DefaultHomeSnapshot {
+                        qotd_quotes: Vec::new(),
+                        stream_entries: Vec::new(),
+                        next_stream_id: 1,
+                        sessions: Vec::new(),
+                        next_session_num: 1,
+                        scoped_hashes: BTreeMap::new(),
+                        carrier_signing_key_bytes: [0; 32],
+                        tofu_pins: BTreeMap::new(),
+                        revoked_caps: BTreeSet::new(),
+                        recommendation_edges: Vec::new(),
+                        route_states: BTreeMap::new(),
+                        journal_seq: 0,
+                        journal_head_hash: [0; 32],
+                    })
+                    .unwrap();
+                store.save_route_state(&route, &payload).unwrap();
+                prop_assert_eq!(store.load_route_state(&route).unwrap(), Some(payload.clone()));
+                store.verify_journal().unwrap()
+            };
+            let reopened = DefaultHomeStore::open(&db_path, None).unwrap();
+            prop_assert_eq!(reopened.load_route_state(&route).unwrap(), Some(payload));
+            prop_assert_eq!(reopened.verify_journal().unwrap(), expected_seq);
+        }
     }
 }

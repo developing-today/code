@@ -1,8 +1,10 @@
 # id-midway-kit
 
 The save, replay and result plumbing that seeded one-seat Midway games share.
-It is pure Roc: it reads no clock, file or host, and depends only on
-[id-json](../id-json/README.md) for string escaping.
+It is pure Roc: it reads no clock, file or host. Its dependencies are
+[id-json](../id-json/README.md) for string escaping and the pure
+[roc-world helpers](../../examples/roc-world/package.roc) for canonical
+integer parsing and JSON replay.
 
 ```roc
 import kit.Tape
