@@ -1,9 +1,10 @@
 # Fantasy-console platform declarations
 
-The first two platform declarations in ID, written for
+Platform declarations in ID, started for
 [IDEA-0491](https://github.com/developing-today/code/issues/18846)
-from the ID research fan-out (#18437, Tracks D and F). A platform
-declaration (IDEA-0524) is the artefact pre-flight reads: signed,
+from the ID research fan-out (#18437, Tracks D and F) and expanded with
+catalogue entries for [#23132](https://github.com/developing-today/code/issues/23132).
+A platform declaration (IDEA-0524) is the artefact pre-flight reads: signed,
 versioned, forward-only, in the provider declaration format family
 (`crates/id-caps/src/declaration.rs`, format version 1), naming
 
@@ -15,7 +16,7 @@ versioned, forward-only, in the provider declaration format family
 - its **companion processes** and their lifecycles, and
 - its **performance class** for ECS-shaped workloads.
 
-These two are filed as built-in catalogue declarations — the
+These entries are filed as built-in catalogue declarations — the
 host-attested degenerate case of the format, the same projection
 built-in providers use — so they carry `provenance =
 "host-attested-catalogue"` instead of a runtime filer's signature.
@@ -24,6 +25,8 @@ built-in providers use — so they carry `provenance =
 | ------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wasm4.toml` | WASM-4   | ID's first fantasy-console platform declaration: fixed components, fixed caps, four-player input, and `input.pointer` + `netplay.rollback` as declared optional specializations. |
 | `chip8.toml` | CHIP-8   | The contract the existing `apps/chip8` app runs under — the second declaration, and the first with a real consumer already in the tree.                                          |
+| `tic80.toml` | TIC-80   | Catalogue declaration (#23132): 240×136 4bpp/16-colour 60 Hz display, 4-channel wave synth, 4 gamepads (optional pointer/keyboard), 1 KiB `pmem` save storage.                   |
+| `pyxel.toml` | Pyxel    | Catalogue declaration (#23132): 256×256 max 4bpp/16-colour 30/60 Hz retro game engine (explicitly **not** a fixed bytecode VM; requires a sandboxed no-native-Python boundary).  |
 
 ## The minimal profile
 
@@ -54,10 +57,11 @@ declaration with no undeclared capability use. The app's scanned
 footprint, read from the tree:
 
 - `apps/chip8/app.toml`: `purity = "pure"`, `permissions = []`.
-- `apps/chip8/game/Game.roc` imports only `lib.RocJson` and
-  `lib.Screen`; its model owns a 64×32 framebuffer, a 16-key keypad
-  state, delay and sound timer registers, and an internal LCG
-  seeded at init (no host entropy).
+- `apps/chip8/game/Game.roc` imports only `lib.RocJson`, `lib.RocText`,
+  `lib.Screen`, and `rng.Rng` (pure deterministic LCG seeded at init —
+  no host entropy, and no `io.*`/`net.*`/`fs.*`/`time.*` imports). Its
+  model owns a 64×32 framebuffer, a 16-key keypad state, and delay and
+  sound timer registers.
 - Its surfaces (`program/`, `web/`, `stdio/`) are thin adapters
   over the same pure program.
 
@@ -69,16 +73,16 @@ reaches for nothing else.
 ## Checking
 
 ```sh
-python3 pkgs/id/platforms/fantasy-console/check_declarations.py
+python3 -B pkgs/id/platforms/fantasy-console/check_declarations.py
+python3 -B -m unittest pkgs/id/platforms/fantasy-console/test_check_declarations.py
 ```
 
-The checker parses both declarations, verifies the format fields
-and each console's fixed caps (WASM-4: 160×160 / 4 colours / 64 KiB
-linear memory / 64 KiB cartridge cap / 1 KiB disk / four 6-button
-gamepads / 4-player netplay; CHIP-8: the exact constants `Game.roc`
-runs with), and re-derives the chip8 footprint from the app's own
-files, failing if any used capability is undeclared or any declared
-cap disagrees with the app. It then checks the minimal profile and
-which declarations satisfy it. It takes no arguments: any CLI argument
-exits `2` before reading files; exit `0` prints `CHECK_OK ...`; exit
-`1` prints one `FAIL` line per violated check.
+The checker discovers and parses every `*.toml` platform declaration
+in this directory (excluding `minimal-profile.toml`), validates the
+format fields and rejects forbidden ambient capability prefixes, verifies
+WASM-4's fixed caps and CHIP-8's constants against `Game.roc`, audits
+all top-level `import` statements in `Game.roc` (not only `lib.*`),
+checks Pyxel's `fixed_bytecode_vm = false` honesty declaration, and
+validates `minimal-profile.toml`. It takes no arguments: any CLI
+argument exits `2` before reading files; exit `0` prints `CHECK_OK ...`;
+exit `1` prints one `FAIL` line per violated check.

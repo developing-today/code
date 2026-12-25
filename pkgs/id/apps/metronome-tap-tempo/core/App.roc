@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -63,7 +63,7 @@ Model : {
 
 title = "Metronome & Tap Tempo"
 app_id = "metronome-tap-tempo"
-help = "Try challenge, then tap <ms> on each beat (five taps at 90%+ clear it); next; hint; retry; or bpm 90; sig 3/4; accent 1 3; beats 6."
+help = "Try challenge, then tap <ms> on each beat; next when cleared; hint; retry; restart keeps your setup; or bpm 90; sig 3/4; accent 1 3; beats 6."
 
 min_bpm : U64
 min_bpm = 2000
@@ -142,7 +142,10 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "BPM counts beats of the time signature's unit. ${help}", { reset: init, example, apply })
+update = |model, _pid, raw| {
+    reset = |_seed| restart_model(model)
+    Commands.dispatch(model, raw, 160, "BPM counts beats of the time signature's unit. ${help}", { reset, example, apply })
+}
 
 ## Seed 0 is the classic 120 BPM start; other seeds start at a different
 ## tempo and step differently on `next`, so replays are not identical.
@@ -187,6 +190,13 @@ victory_target = |model| 10000 + (model.seed % 3) * 1000
 ## score forward.
 fresh_game : Model, U64 -> Model
 fresh_game = |model, target| settle({ ..model, target: target, bpm: target, taps: [], score: 0, lives: max_lives, level: 0, hints: 0 })
+
+## `reset`/`restart` clears the game and tap run but keeps the player's
+## setup (tempo, signature, accents, listed beats) and the seed, so it
+## never wipes configuration the player chose. The dispatch reset
+## callback closes over the current model for the same reason.
+restart_model : Model -> Model
+restart_model = |model| settle({ ..model, taps: [], target: 0, score: 0, lives: max_lives, level: 0, hints: 0 })
 
 ## `retry` (and `tap clear`) clears the run. A judged miss already paid
 ## its life, so retrying it is free; forfeiting an unjudged run whose
@@ -242,13 +252,13 @@ canonical = |word| {
         "next"
     } else if eq_ci(word, "hint") or eq_ci(word, "clue") {
         "hint"
-    } else if eq_ci(word, "retry") or eq_ci(word, "clear") {
+    } else if eq_ci(word, "retry") or eq_ci(word, "clear") or eq_ci(word, "again") {
         "retry"
     } else if eq_ci(word, "help") {
         "help"
     } else if eq_ci(word, "example") {
         "example"
-    } else if eq_ci(word, "reset") {
+    } else if eq_ci(word, "reset") or eq_ci(word, "restart") {
         "reset"
     } else {
         word
@@ -257,7 +267,7 @@ canonical = |word| {
 
 ## The worked example: four taps half a second apart, then four beats.
 example : Model -> Model
-example = |_model| apply(apply(init(0), ["taps", "0", "500", "1000", "1500"]), ["beats", "4"])
+example = |model| apply(apply(init(model.seed), ["taps", "0", "500", "1000", "1500"]), ["beats", "4"])
 
 refuse : Model, Str -> Model
 refuse = |model, message| { ..model, ok: Bool.False, message: message }
@@ -342,7 +352,7 @@ apply = |model, words| {
         } else if !challenge_done(model) {
             refuse(model, "Not yet: ${(required_gaps(model) + 1).to_str()} taps at ${goal_pct(model).to_str()}%+ accuracy clear ${bpm_text(model.target)} BPM; retry restarts the run.")
         } else if model.target >= max_target {
-            settle({ ..model, target: victory_target(model), bpm: victory_target(model), taps: [], score: model.score + win_bonus, lives: RocNum.min_u64(model.lives + 1, max_lives), level: model.level + 1, hints: 0 })
+            settle({ ..model, target: victory_target(model), bpm: victory_target(model), taps: [], score: model.score + (if model.score > 0 { win_bonus } else { 0 }), lives: if model.score > 0 { RocNum.min_u64(model.lives + 1, max_lives) } else { model.lives }, level: model.level + 1, hints: 0 })
         } else {
             settle({ ..model, target: next_target(model), bpm: next_target(model), taps: [], level: model.level + 1, hints: 0 })
         }
@@ -355,9 +365,35 @@ apply = |model, words| {
     } else if command == "example" and count == 1 {
         example(model)
     } else if command == "reset" and count == 1 {
-        init(model.seed)
+        restart_model(model)
+    } else if is_known(command) {
+        refuse(model, "Wrong form (extra words or missing words) for ${command}: try ${usage_for(command)}. Nothing changed.")
     } else {
-        refuse(model, "Unknown command or extra words; nothing changed. ${help}")
+        refuse(model, "Unknown command \"${Commands.arg(words, 0)}\"; nothing changed. ${help}")
+    }
+}
+
+is_known : Str -> Bool
+is_known = |command| List.any(["bpm", "sig", "accent", "tap", "taps", "beats", "challenge", "next", "hint", "retry", "help", "example", "reset"], |known| known == command)
+
+usage_for : Str -> Str
+usage_for = |command| {
+    if command == "bpm" {
+        "bpm 90"
+    } else if command == "sig" {
+        "sig 3/4"
+    } else if command == "accent" {
+        "accent 1 3, or accent none"
+    } else if command == "tap" {
+        "tap 1500, or tap clear"
+    } else if command == "taps" {
+        "taps with one to nine tap times"
+    } else if command == "beats" {
+        "beats 6"
+    } else if command == "challenge" {
+        "challenge, challenge 90, or challenge off"
+    } else {
+        command
     }
 }
 
@@ -368,7 +404,7 @@ apply = |model, words| {
 hint : Model -> Model
 hint = |model| {
     if model.target == 0 {
-        { ..model, ok: Bool.True, message: "Hint: challenge starts a fresh tap-along game at the current tempo, challenge 90 picks one; clear rounds to bank points, misses cost lives." }
+        refuse(model, "Hint is only for a challenge round: type challenge first; there it costs ${hint_cost.to_str()} points, once per round.")
     } else if model.lives == 0 {
         refuse(model, "Game over: type challenge for a fresh game.")
     } else if judged(model) {
@@ -570,18 +606,22 @@ challenge_done = |model| model.target > 0 and List.len(gaps_of(model.taps)) >= r
 
 challenge_grade : Model -> Str
 challenge_grade = |model| {
-    if List.len(gaps_of(model.taps)) < required_gaps(model) {
+    gaps = List.len(gaps_of(model.taps))
+    if gaps == 0 {
         "pending"
-    } else if challenge_accuracy(model) >= 97 {
-        "S"
-    } else if challenge_accuracy(model) >= goal_pct(model) {
-        "A"
-    } else if challenge_accuracy(model) >= 80 {
-        "B"
-    } else if challenge_accuracy(model) >= 70 {
-        "C"
     } else {
-        "D"
+        base = if challenge_accuracy(model) >= 97 {
+            "S"
+        } else if challenge_accuracy(model) >= goal_pct(model) {
+            "A"
+        } else if challenge_accuracy(model) >= 80 {
+            "B"
+        } else if challenge_accuracy(model) >= 70 {
+            "C"
+        } else {
+            "D"
+        }
+        if gaps < required_gaps(model) { "${base} (provisional)" } else { base }
     }
 }
 
@@ -601,9 +641,9 @@ buttons_for = |model| {
     } else if model.target > 0 {
         "Buttons: [Retry retry] [Help help]"
     } else if model.bpm >= min_target and model.bpm <= max_target {
-        "Buttons: [Challenge challenge] [Hint hint] [Help help]"
+        "Buttons: [Challenge challenge] [Help help]"
     } else {
-        "Buttons: [Challenge 120 challenge 120] [Hint hint] [Help help]"
+        "Buttons: [Challenge 120 challenge 120] [Help help]"
     }
 }
 
@@ -632,7 +672,7 @@ lines = |model| {
     }
     with_challenge = if model.target > 0 {
         goal = "GOAL: ${(required_gaps(model) + 1).to_str()} taps at ${goal_pct(model).to_str()}%+ accuracy clear ${bpm_text(model.target)} BPM (level ${(model.level + 1).to_str()}); next raises the tempo"
-        danger = "DANGER: a judged miss or forfeiting a bad run costs a life; hint costs ${hint_cost.to_str()} points; a cleared round cannot be cleared"
+        danger = "DANGER: a judged miss or forfeiting a bad run costs a life; hint costs ${hint_cost.to_str()} points; a cleared round cannot be cleared; bpm or challenge off ends the game and challenge restarts it fresh"
         score_line = if tapped >= 2 {
             unlocked = if challenge_done(model) { ", next unlocked" } else { "" }
             "Score: accuracy ${challenge_accuracy(model).to_str()}%, streak ${challenge_streak(model).to_str()}, grade ${challenge_grade(model)}${unlocked}, points ${model.score.to_str()}, lives ${model.lives.to_str()}, level ${(model.level + 1).to_str()}"
@@ -706,6 +746,14 @@ check_of = |m| {
     List.fold(m.taps, with_accents, |acc, t| (acc + (t % 99991) * 41) % 99991)
 }
 
+## Generous upper bound on a legitimately banked score at a level: each
+## cleared round banks at most accuracy 100 + streak 40 + level bonus,
+## plus at most one win bonus, and rounds banked never exceed level + 1.
+## A forged snapshot claiming more is rejected even with a recomputed
+## checksum.
+score_bound : U64 -> U64
+score_bound = |level| (level + 2) * 1000 + level * level * 10
+
 snapshot : Model -> Str
 snapshot = |m| "${core_snapshot(m)} ${m.score.to_str()},${m.lives.to_str()},${m.level.to_str()},${m.hints.to_str()},${m.seed.to_str()},${check_of(m).to_str()}"
 
@@ -735,7 +783,7 @@ restore = |text| {
         saved_hints = if count == 8 { extra_value(3, 2) } else { 0 }
         saved_seed = if count == 8 { extra_value(4, 6) } else { 0 }
         saved_check = if count == 8 { extra_value(5, 6) } else { 0 }
-        extra_ok = count != 8 or (List.len(extra) == 6 and saved_score <= 999999999 and saved_lives <= max_lives and saved_level <= 999 and saved_hints <= 1 and saved_seed < 99990 and saved_check < 99991)
+        extra_ok = count != 8 or (List.len(extra) == 6 and saved_score <= score_bound(saved_level) and saved_lives <= max_lives and saved_level <= 999 and saved_hints <= 1 and saved_seed < 99990 and saved_check < 99991)
         s1 = apply(init(0), ["sig", field(2)])
         s2 = if s1.ok { apply(s1, ["bpm", field(1)]) } else { s1 }
         accents = items(field(3))
@@ -780,7 +828,7 @@ expect lines(example(init(0))) == [
     "Bar 1 beat 2 at 500 ms",
     "Bar 1 beat 3 at 1000 ms",
     "Bar 1 beat 4 at 1500 ms",
-    "Buttons: [Challenge challenge] [Hint hint] [Help help]",
+    "Buttons: [Challenge challenge] [Help help]",
 ]
 expect {
     waltz = List.fold(["bpm 90", "sig 3/4", "beats 7"], init(0), |m, line| update(m, 1, line))
@@ -796,7 +844,7 @@ expect {
         "Bar 2 beat 2 at 2666.67 ms",
         "Bar 2 beat 3 at 3333.33 ms",
         "Bar 3 beat 1 at 4000 ms (accent)",
-        "Buttons: [Challenge challenge] [Hint hint] [Help help]",
+        "Buttons: [Challenge challenge] [Help help]",
     ]
 }
 ## Uneven taps average their intervals: 0, 400, 1000 is two gaps of 500 ms
@@ -823,7 +871,7 @@ expect update(init(0), 1, "accent 3 1 3").accents == [1, 3]
 expect !update(init(0), 1, "beats 65").ok
 expect !update(init(0), 1, "tap -5").ok
 expect !update(init(0), 1, "").ok
-expect lines(update(init(0), 1, "bpm 92.5")) == ["Tempo: 92.5 BPM", "Time signature: 4/4", "Beat: 648.65 ms, bar: 2594.59 ms", "Accents: > . . .", "Buttons: [Challenge challenge] [Hint hint] [Help help]"]
+expect lines(update(init(0), 1, "bpm 92.5")) == ["Tempo: 92.5 BPM", "Time signature: 4/4", "Beat: 648.65 ms, bar: 2594.59 ms", "Accents: > . . .", "Buttons: [Challenge challenge] [Help help]"]
 ## Snapshot and restore round-trip exactly; anything else restores fresh.
 expect {
     m = List.fold(["taps 0 480 1000", "sig 6/8", "accent 1 4", "beats 3"], init(0), |s, line| update(s, 1, line))
@@ -948,7 +996,7 @@ expect {
     !Str.contains(view(m), "at 500 ms") and Str.contains(view(m), "GOAL:") and Str.contains(view(m), "DANGER:") and Str.contains(view(m), "Buttons: [Hint hint] [Retry retry] [Help help]")
 }
 expect !Str.contains(view(init(0)), "taps 0 500")
-expect Str.contains(view(init(0)), "Buttons: [Challenge challenge] [Hint hint] [Help help]")
+expect Str.contains(view(init(0)), "Buttons: [Challenge challenge] [Help help]") and !Str.contains(view(init(0)), "[Hint hint]")
 ## Case-insensitive commands and aliases drive the same game; unknown or
 ## extra words are refused loudly and change nothing.
 expect update(init(0), 1, "CHALLENGE 120").target == 12000
@@ -987,3 +1035,40 @@ expect {
     m.target == 12000 and m.lives == 3 and m.score == 0 and List.len(m.taps) == 5
 }
 expect List.len(restore("metronome 120 4/4 1 0,500,1000,1500,2000,2500,3000,3500,4000 0 120").taps) == 9
+
+## Reset/restart preserves the player's setup and seed while clearing
+## the game; the example preserves the seed too.
+expect {
+    m = List.fold(["sig 3/4", "accent 1 3", "beats 5", "bpm 90", "challenge 90", "taps 0 667"], init(1), |s, line| update(s, 1, line))
+    r = update(m, 1, "reset")
+    r.bpm == 9000 and r.beats == 3 and r.unit == 4 and r.accents == [1, 3] and r.show == 5 and r.seed == 1 and r.target == 0 and r.taps == [] and r.score == 0 and r.lives == 3 and update(m, 1, "RESTART").accents == [1, 3]
+}
+expect example(init(3)).seed == 3 and example(init(3)).bpm == 12000
+## Hint outside a challenge is refused, not free; button labels work
+## typed exactly as declared in each state.
+expect !update(init(0), 1, "hint").ok and Str.contains(update(init(0), 1, "hint").message, "only for a challenge")
+expect {
+    m = update(init(0), 1, "Challenge")
+    h = update(m, 1, "Hint")
+    m.target == 12000 and h.hints == 1 and update(h, 1, "Retry").taps == [] and update(init(0), 1, "Help").ok
+}
+## Grade is provisional mid-run and final once judged.
+expect {
+    m = List.fold(["challenge 120", "taps 0 500 1000"], init(0), |s, line| update(s, 1, line))
+    challenge_grade(m) == "S (provisional)" and Str.contains(m.message, "provisional")
+}
+## Wrong arity and unknown words explain themselves and change nothing.
+expect Str.contains(update(init(0), 1, "bpm").message, "try bpm 90") and !update(init(0), 1, "bpm").ok
+expect Str.contains(update(init(0), 1, "taps 0 500 1000 1500 2000 2500 3000 3500 4000 4500").message, "one to nine")
+expect Str.contains(update(init(0), 1, "frobnicate").message, "frobnicate")
+## A legacy cleared top round earns no win bonus (no points were banked
+## for it), and a forged score beyond the level bound is rejected even
+## with a recomputed checksum.
+expect {
+    m = update(restore("metronome 240 4/4 1 0,250,500,750,1000 0 240"), 1, "next")
+    m.score == 0 and m.target == 10000 and m.level == 1
+}
+expect {
+    m = List.fold(["challenge 120", "taps 0 500 1000 1500 2000"], init(0), |s, line| update(s, 1, line))
+    restore(snapshot({ ..m, score: 999999 })) == init(0)
+}

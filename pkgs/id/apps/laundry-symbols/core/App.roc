@@ -17,7 +17,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -106,7 +106,9 @@ records : Model -> Str
 records = |model| if model.game_campaign == 0 {
     Panel.records(panel(model))
 } else {
-    "${Panel.records(panel(model))}\ngame:laundry-quiz campaign=${model.game_campaign.to_str()} round=${model.game_round.to_str()} score=${model.game_score.to_str()} lives=${model.game_lives.to_str()} streak=${model.game_streak.to_str()}"
+    data = panel(model)
+    summary = "game:laundry-quiz campaign=${model.game_campaign.to_str()} round=${model.game_round.to_str()} score=${model.game_score.to_str()} lives=${model.game_lives.to_str()} streak=${model.game_streak.to_str()}"
+    Panel.records({ ..data, lines: List.append(data.lines, summary) })
 }
 
 update : Model, U64, Str -> Model

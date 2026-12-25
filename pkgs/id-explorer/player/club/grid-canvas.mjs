@@ -1623,7 +1623,7 @@ function drawDeck(pre,id,r,send,state){
       if(!e.isPrimary || e.button!==0)return;
       const start=cellAt(e);
       if(!nodes[start])return;
-      grid.setPointerCapture(e.pointerId);
+      try{grid.setPointerCapture?.(e.pointerId);}catch{}
       drag={start,at:start,id:e.pointerId,path:paths?startPath(start):null};
     };
     grid.onpointermove=e=>{
@@ -1700,7 +1700,7 @@ function abyssGestures(canvas,send){
     if(e.button!==0||!e.isPrimary)return;
     swiped=false;
     origin={x:e.clientX,y:e.clientY,id:e.pointerId};
-    canvas.setPointerCapture(e.pointerId);
+    try{canvas.setPointerCapture?.(e.pointerId);}catch{}
   });
   canvas.addEventListener("pointercancel",()=>{origin=null;swiped=false});
   canvas.addEventListener("pointerup",e=>{
@@ -2297,7 +2297,7 @@ function drawTabletop(root,id,r,send,state){
       if(e.button!==0||!e.isPrimary||r.won||r.over)return;
       const start=at(e);
       if(!nodes.has(start))return;
-      board.setPointerCapture(e.pointerId);
+      try{board.setPointerCapture?.(e.pointerId);}catch{}
       drag={start,pointer:e.pointerId,moved:false};
     };
     board.onpointermove=e=>{

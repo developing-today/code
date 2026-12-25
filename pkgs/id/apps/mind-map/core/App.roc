@@ -931,7 +931,7 @@ restore = |text| match RocJson.decode(text) {
                 challenge_progress: clamp_u64(u64_field_or(doc, "challenge_progress", 0), 0, 1000000),
                 challenge_hint_used: RocJson.get_bool_or(doc, "challenge_hint_used", Bool.False),
                 challenge_hint_debt: clamp_u64(u64_field_or(doc, "challenge_hint_debt", 0), 0, 1000000),
-                challenge_seed: clamp_u64(u64_field_or(doc, "challenge_seed", 0), 0, 1000000),
+                challenge_seed: u64_field_or(doc, "challenge_seed", 0),
             })
         }
     }
@@ -1561,3 +1561,5 @@ expect {
     and Str.contains(stdio_view(checked), "how many children does root R have")
     and !Str.contains(snapshot(init(1)), "challenge_seed")
 }
+
+expect restore(snapshot(init(1766560007919))).challenge_seed == 1766560007919

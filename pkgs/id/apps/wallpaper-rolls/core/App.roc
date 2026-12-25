@@ -34,7 +34,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -67,6 +67,9 @@ Model : {
     ch_won : Bool,
     ch_hinted : Bool,
     ch_correct : U64,
+    ch_guess : U64,
+    ch_seed : U64,
+    ch_debt : U64,
 }
 
 ## One challenge room, in the calculator's hundredths fixed point.
@@ -89,8 +92,14 @@ wants = |_model| "{}"
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
+## While a room is in play the calculator plan is hidden: a plan entered
+## before (or during) the room with the room's own dimensions would
+## otherwise read the answer straight off the screen.
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: List.concat(lines(model), arcade_lines(model)), message: model.message, ok: model.ok }
+panel = |model| {
+    calc = if model.ch_active and !model.ch_done { [] } else { lines(model) }
+    { app_id, title, lines: List.concat(calc, arcade_lines(model)), message: model.message, ok: model.ok }
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example, challenge or help")
@@ -102,7 +111,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     length: 0,
     height: 0,
     width: 0,
@@ -121,13 +130,21 @@ init = |_seed| {
     ch_won: Bool.False,
     ch_hinted: Bool.False,
     ch_correct: 0,
+    ch_guess: 1,
+    ch_seed: seed % 1000000,
+    ch_debt: 0,
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Measure every length in metres and opening area in square metres. Use 0 for an unpatterned or unbroken wall. ${help} Arcade: challenge starts 5 rooms; answer <rolls> (or just <rolls> during a room) the exact rolls to buy, hint (-25), next or again after a win/lose; again otherwise starts a challenge.", { reset: init, example, apply })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Measure every length in metres and opening area in square metres. Use 0 for an unpatterned or unbroken wall. ${help} Arcade: challenge starts 5 rooms; answer <rolls> (or just <rolls> during a room) the exact rolls to buy, or adjust the guess with up/down/up5/down5 and submit; hint (-25), next or again after a win/lose; again or challenge mid-set restarts the same set. The calculator is locked while a room is in play.", { reset: init, example, apply })
 
 example : Model -> Model
-example = |model| apply(model, ["roll", "14", "2.4", "0.53", "10.05", "0.53", "1.5"])
+example = |model|
+    if model.ch_active and !model.ch_done {
+        { ..model, ok: Bool.False, message: "Calculator locked while a room is in play - work the room out, or answer it first. ${ch_prompt(model)}" }
+    } else {
+        apply(model, ["roll", "14", "2.4", "0.53", "10.05", "0.53", "1.5"])
+    }
 
 ## Smallest accepted measurement in hundredths: 0.01 m.
 smallest = 1
@@ -139,10 +156,14 @@ largest_repeat = 100000
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     cmd = Commands.arg(words, 0)
-    if cmd == "challenge" or cmd == "answer" or cmd == "hint" or cmd == "next" or cmd == "again" {
+    if cmd == "challenge" or cmd == "answer" or cmd == "hint" or cmd == "next" or cmd == "again" or cmd == "up" or cmd == "down" or cmd == "up5" or cmd == "down5" or cmd == "submit" {
         apply_challenge(model, words)
     } else if model.ch_active and !model.ch_done and List.len(words) == 1 and Portions.amount(cmd, 0) != Portions.invalid {
         ch_answer(model, ["answer", cmd])
+    } else if model.ch_active and !model.ch_done {
+        ## No calculator oracle (and no silent unknown command) mid-room:
+        ## every rejection is free and leaves score, lives and guess alone.
+        { ..model, ok: Bool.False, message: "Calculator locked while a room is in play - answer <rolls>, adjust with up/down/up5/down5 then submit, or hint (-25). ${ch_prompt(model)}" }
     } else {
         apply_calc(model, words)
     }
@@ -267,9 +288,13 @@ lines = |m| {
 ## answers by the plan's own max(strip, area) reading are 5, 6, 8, 11, 15
 ## rolls. Later sets lengthen every wall by 0.53 m, raise it by 0.05 m
 ## and add 0.25 sq m of openings per set, so `next` rooms need more rolls.
-ch_params : U64, U64 -> ChRoom
-ch_params = |set, round| {
+## The init seed shifts every wall by a further 0-3 of those length/height
+## steps (seed 0 is the canonical set above), so a fresh seat does not
+## deal the memorised rooms; the seed rides in the challenge snapshot.
+ch_params : U64, U64, U64 -> ChRoom
+ch_params = |set, round, seed| {
     tier = if set == 0 { 0 } else { set - 1 }
+    grow = tier + seed % 4
     base = match round {
         0 => { length: 1060, height: 240, width: 53, roll: 1005, repeat: 0, openings: 0 }
         1 => { length: 1060, height: 240, width: 53, roll: 1005, repeat: 53, openings: 0 }
@@ -279,8 +304,8 @@ ch_params = |set, round| {
     }
     {
         ..base,
-        length: base.length + tier * 53,
-        height: base.height + tier * 5,
+        length: base.length + grow * 53,
+        height: base.height + grow * 5,
         openings: base.openings + tier * 25,
     }
 }
@@ -307,36 +332,53 @@ ch_prompt = |m|
     if m.ch_done and m.ch_won {
         "YOU WIN! All 5 rooms cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next or again for a harder set (score banks)."
     } else if m.ch_done {
-        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()}. Type next or again for a new set (score banks)."
+        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()} Grade: D. Type next or again for a harder set (score banks)."
     } else {
-        r = ch_params(m.ch_set, m.ch_round)
-        "Room ${(m.ch_round + 1).to_str()}/5: wall ${hundredths(r.length)} m long x ${hundredths(r.height)} m high, rolls ${hundredths(r.width)} m wide x ${hundredths(r.roll)} m long, pattern repeat ${hundredths(r.repeat)} m, openings ${hundredths(r.openings)} sq m. Enter answer <rolls>."
+        r = ch_params(m.ch_set, m.ch_round, m.ch_seed)
+        "Room ${(m.ch_round + 1).to_str()}/5: wall ${hundredths(r.length)} m long x ${hundredths(r.height)} m high, rolls ${hundredths(r.width)} m wide x ${hundredths(r.roll)} m long, pattern repeat ${hundredths(r.repeat)} m, openings ${hundredths(r.openings)} sq m. Enter answer <rolls>, or adjust Guess: ${m.ch_guess.to_str()} rolls with up/down/up5/down5 and submit."
     }
 
 ## Hint intermediate: the strip total and the two areas, before either
 ## reading is divided into whole rolls.
 ch_hint_text : Model -> Str
 ch_hint_text = |m| {
-    r = ch_params(m.ch_set, m.ch_round)
+    r = ch_params(m.ch_set, m.ch_round, m.ch_seed)
     drops = ceil_div(r.length, r.width)
     strip_total = drops * (r.height + r.repeat)
     covered = r.length * r.height - r.openings * 100
     "strips: ${drops.to_str()} drops at ${hundredths(r.height + r.repeat)} m = ${hundredths(strip_total)} m of strip; area: ${area_text(covered)} sq m to cover, ${area_text(r.roll * r.width)} sq m per roll. Buy the larger reading in whole rolls."
 }
 
+## Declared buttons, verbatim commands, state-aware: every button shown
+## is live in that state, and a room can be played button-only by
+## adjusting the guess and submitting it. The same commands work typed
+## in the text box / terminal.
+ch_buttons : Model -> Str
+ch_buttons = |m|
+    if m.ch_active and !m.ch_done {
+        hint_btn = if m.ch_hinted { "" } else { " [hint]" }
+        "Buttons: [down5] [down] [up] [up5] [submit]${hint_btn} [help]"
+    } else if m.ch_active {
+        "Buttons: [next] [example] [help] [reset]"
+    } else if m.width == 0 {
+        "Buttons: [challenge] [example] [help]"
+    } else {
+        "Buttons: [challenge] [example] [help] [reset]"
+    }
+
 arcade_lines : Model -> List(Str)
 arcade_lines = |m| {
-    goal = "Goal: clear 5 rooms - work out the exact whole rolls to buy for each wall. 3 lives; harder rooms earn a bigger bonus."
-    buttons = "[Challenge] [Hint] [Next] [Example] [Help] [Reset]"
+    goal = "GOAL: clear 5 rooms - work out the exact whole rolls to buy for each wall. 3 lives; harder rooms earn a bigger bonus. Grade: S at 650, A 550, B 450, C 350."
     if m.ch_active {
-        status = "Challenge set ${m.ch_set.to_str()} - Room ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}"
+        status = "Challenge set ${m.ch_set.to_str()} - Room ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}  Guess: ${m.ch_guess.to_str()}"
+        grade = "Grade pace: S 650+  A 550+  B 450+  C 350+  D below - win all 5 rooms to bank the grade."
         life_danger = if !m.ch_done and m.ch_lives == 1 { ["DANGER: 1 life left!"] } else { [] }
-        pace_danger = if !m.ch_done and m.ch_round == 4 and m.ch_score + ch_points(4) < 650 { ["DANGER: final room - below win pace for an S grade (650 out of reach)."] } else { [] }
+        pace_danger = if !m.ch_done and m.ch_round == 4 and m.ch_score + ch_points(4) - m.ch_debt < 650 { ["DANGER: final room - below win pace for an S grade (650 out of reach)."] } else { [] }
         danger = List.concat(life_danger, pace_danger)
         hint_line = if m.ch_hinted and !m.ch_done { ["Hint: ${ch_hint_text(m)}"] } else { [] }
-        List.concat([goal, status, ch_prompt(m)], List.concat(danger, List.concat(hint_line, [buttons])))
+        List.concat([goal, status, grade, ch_prompt(m)], List.concat(danger, List.concat(hint_line, [ch_buttons(m)])))
     } else {
-        [goal, buttons]
+        [goal, ch_buttons(m)]
     }
 }
 
@@ -355,10 +397,16 @@ ch_start = |model, set, banked| {
         ch_won: Bool.False,
         ch_hinted: Bool.False,
         ch_correct: 0,
+        ch_guess: 1,
+        ch_debt: 0,
         message: "",
     }
     { ..started, message: "Challenge started! ${ch_prompt(started)}" }
 }
+
+## Next harder set, capped so a snapshot always restores the set in play.
+ch_next_set : U64 -> U64
+ch_next_set = |set| if set >= 999 { 999 } else { set + 1 }
 
 apply_challenge : Model, List(Str) -> Model
 apply_challenge = |model, words| {
@@ -366,6 +414,13 @@ apply_challenge = |model, words| {
     if cmd == "challenge" {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Type challenge to start the 5-room wallpaper challenge." }
+        } else if model.ch_active and model.ch_done {
+            ## Refuse rather than discard an unbanked score or drop back
+            ## to the easy set and farm it against a banked total.
+            { ..model, ok: Bool.False, message: "Set finished - type next or again to bank ${model.ch_score.to_str()} and start a harder set, or reset to clear everything." }
+        } else if model.ch_active {
+            ## Restart preserves the setup: same set, same banked total.
+            ch_start(model, model.ch_set, model.ch_banked)
         } else {
             ch_start(model, 1, model.ch_banked)
         }
@@ -373,7 +428,7 @@ apply_challenge = |model, words| {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Type next after a win or lose to bank the score and start a harder set." }
         } else if model.ch_active and model.ch_done {
-            ch_start(model, model.ch_set + 1, model.ch_banked + model.ch_score)
+            ch_start(model, ch_next_set(model.ch_set), model.ch_banked + model.ch_score)
         } else {
             { ..model, ok: Bool.False, message: "Finish the current challenge first (or type challenge to start one)." }
         }
@@ -381,7 +436,9 @@ apply_challenge = |model, words| {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Type again after a win or lose for a harder set, or to start a challenge." }
         } else if model.ch_active and model.ch_done {
-            ch_start(model, model.ch_set + 1, model.ch_banked + model.ch_score)
+            ch_start(model, ch_next_set(model.ch_set), model.ch_banked + model.ch_score)
+        } else if model.ch_active {
+            ch_start(model, model.ch_set, model.ch_banked)
         } else {
             ch_start(model, 1, model.ch_banked)
         }
@@ -393,23 +450,73 @@ apply_challenge = |model, words| {
         } else {
             ch_hint(model)
         }
+    } else if cmd == "submit" {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, message: "Type submit to answer with the current guess of ${model.ch_guess.to_str()} rolls. ${ch_prompt(model)}" }
+        } else {
+            ch_answer(model, ["answer", model.ch_guess.to_str()])
+        }
+    } else if cmd == "up" or cmd == "down" or cmd == "up5" or cmd == "down5" {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, message: "Type ${cmd} alone to adjust the guess. ${ch_prompt(model)}" }
+        } else {
+            ch_adjust(model, cmd)
+        }
     } else {
         ch_answer(model, words)
     }
 }
 
+## Adjusting the guess is free and never consumes a life; it clamps at
+## 1 and at the largest answer the game accepts, saying so when clamped.
+ch_adjust : Model, Str -> Model
+ch_adjust = |model, cmd| {
+    guess = model.ch_guess
+    adjusted =
+        if cmd == "up" {
+            if guess >= 99999 { 99999 } else { guess + 1 }
+        } else if cmd == "up5" {
+            if guess >= 99994 { 99999 } else { guess + 5 }
+        } else if cmd == "down" {
+            if guess <= 1 { 1 } else { guess - 1 }
+        } else if guess <= 5 {
+            1
+        } else {
+            guess - 5
+        }
+    moved = { ..model, ok: Bool.True, ch_guess: adjusted, message: "" }
+    if adjusted == guess {
+        { ..moved, message: "Guess stays at ${adjusted.to_str()} rolls (limit). ${ch_prompt(moved)}" }
+    } else {
+        { ..moved, message: "Guess: ${adjusted.to_str()} rolls - submit to answer. ${ch_prompt(moved)}" }
+    }
+}
+
+## A hint always costs the full 25: any part the current score cannot
+## cover (the old floor made the first hint free) becomes debt taken
+## from the next correct answer.
 ch_hint : Model -> Model
 ch_hint = |model|
     if model.ch_hinted {
         { ..model, ok: Bool.True, message: "Hint already used this room (no extra charge). Hint: ${ch_hint_text(model)} ${ch_prompt(model)}" }
-    } else {
-        score = if model.ch_score >= 25 { model.ch_score - 25 } else { 0 }
+    } else if model.ch_score >= 25 {
+        score = model.ch_score - 25
         {
             ..model,
             ok: Bool.True,
             ch_score: score,
             ch_hinted: Bool.True,
             message: "Hint (-25): ${ch_hint_text(model)} Score: ${score.to_str()}. ${ch_prompt(model)}",
+        }
+    } else {
+        debt = model.ch_debt + 25 - model.ch_score
+        {
+            ..model,
+            ok: Bool.True,
+            ch_score: 0,
+            ch_debt: debt,
+            ch_hinted: Bool.True,
+            message: "Hint (-25 from your next correct answer): ${ch_hint_text(model)} Score: 0, hint debt: ${debt.to_str()}. ${ch_prompt(model)}",
         }
     }
 
@@ -419,10 +526,12 @@ ch_answer = |model, words| {
     if List.len(words) != 2 or guess == 0 or guess > 99999 {
         { ..model, ok: Bool.False, message: "Enter answer <rolls>, e.g. answer 5. ${ch_prompt(model)}" }
     } else {
-        want = ch_answer_for(ch_params(model.ch_set, model.ch_round))
+        want = ch_answer_for(ch_params(model.ch_set, model.ch_round, model.ch_seed))
         if guess == want {
             points = ch_points(model.ch_round)
-            score = model.ch_score + points
+            earned = points - model.ch_debt
+            score = model.ch_score + earned
+            debt_note = if model.ch_debt > 0 { " (${points.to_str()} minus ${model.ch_debt.to_str()} hint debt)" } else { "" }
             if model.ch_round >= 4 {
                 won_model = {
                     ..model,
@@ -433,9 +542,11 @@ ch_answer = |model, words| {
                     ch_won: Bool.True,
                     ch_hinted: Bool.False,
                     ch_correct: model.ch_correct + 1,
+                    ch_guess: want,
+                    ch_debt: 0,
                     message: "",
                 }
-                { ..won_model, message: "Correct! +${points.to_str()} points. ${ch_prompt(won_model)}" }
+                { ..won_model, message: "Correct! +${earned.to_str()} points${debt_note}. ${ch_prompt(won_model)}" }
             } else {
                 advanced = {
                     ..model,
@@ -444,16 +555,19 @@ ch_answer = |model, words| {
                     ch_score: score,
                     ch_hinted: Bool.False,
                     ch_correct: model.ch_correct + 1,
+                    ch_guess: want,
+                    ch_debt: 0,
                     message: "",
                 }
-                { ..advanced, message: "Correct! +${points.to_str()} points. Score: ${score.to_str()}. ${ch_prompt(advanced)}" }
+                { ..advanced, message: "Correct! +${earned.to_str()} points${debt_note}. Score: ${score.to_str()}. ${ch_prompt(advanced)}" }
             }
         } else {
             lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
             direction = if guess > want { "too many rolls" } else { "too few rolls" }
+            tried = { ..model, ch_guess: guess }
             if lives == 0 {
                 lost = {
-                    ..model,
+                    ..tried,
                     ok: Bool.False,
                     ch_lives: 0,
                     ch_done: Bool.True,
@@ -462,9 +576,9 @@ ch_answer = |model, words| {
                 }
                 { ..lost, message: "Wrong - ${direction}. The room needed ${want.to_str()} rolls. ${ch_prompt(lost)}" }
             } else if lives == 1 {
-                { ..model, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. DANGER: 1 life left! ${ch_prompt(model)}" }
+                { ..tried, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. DANGER: 1 life left! ${ch_prompt(tried)}" }
             } else {
-                { ..model, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. Lives left: ${lives.to_str()}. ${ch_prompt(model)}" }
+                { ..tried, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. Lives left: ${lives.to_str()}. ${ch_prompt(tried)}" }
             }
         }
     }
@@ -473,9 +587,13 @@ ch_answer = |model, words| {
 bool_num : Bool -> U64
 bool_num = |b| if b { 1 } else { 0 }
 
+## Additive snapshot: the legacy 10-field ch1 form gains guess, seed and
+## hint debt. Legacy snapshots still restore (guess 1, seed 0, and a
+## floored free hint becomes the debt it should have been); inactive
+## snapshots stay byte-identical to the legacy calculator format.
 ch_snapshot : Model -> Str
 ch_snapshot = |m|
-    "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()}"
+    "ch1 ${m.ch_set.to_str()} ${m.ch_round.to_str()} ${m.ch_score.to_str()} ${m.ch_banked.to_str()} ${m.ch_lives.to_str()} ${bool_num(m.ch_done).to_str()} ${bool_num(m.ch_won).to_str()} ${bool_num(m.ch_hinted).to_str()} ${m.ch_correct.to_str()} ${m.ch_guess.to_str()} ${m.ch_seed.to_str()} ${m.ch_debt.to_str()}"
 
 snapshot : Model -> Str
 snapshot = |m| {
@@ -503,20 +621,46 @@ apply_ch_snapshot = |base, text| {
     won = Portions.amount(Commands.arg(words, 7), 0)
     hinted = Portions.amount(Commands.arg(words, 8), 0)
     correct = Portions.amount(Commands.arg(words, 9), 0)
+    legacy_form = List.len(words) == 10
+    guess = if legacy_form { 1 } else { Portions.amount(Commands.arg(words, 10), 0) }
+    seed = if legacy_form { 0 } else { Portions.amount(Commands.arg(words, 11), 0) }
+    debt = if legacy_form { 0 } else { Portions.amount(Commands.arg(words, 12), 0) }
+    ## Reachable-state invariants, computed on capped values so a forged
+    ## field cannot overflow the check itself: correct answers advance
+    ## the round one-for-one, the score is the rooms' points minus 25
+    ## per hint taken (debt still owed counts as taken), a win keeps at
+    ## least one life and a loss has none.
+    correct_c = if correct <= 5 { correct } else { 0 }
+    set_c = if set <= 999 { set } else { 0 }
+    debt_c = if debt <= 25 { debt } else { 0 }
+    hinted_c = if hinted <= 1 { hinted } else { 0 }
+    max_points = correct_c * 100 + 10 * correct_c * (if correct_c == 0 { 0 } else { correct_c - 1 })
+    paid = if score <= max_points + debt_c { max_points + debt_c - score } else { 999999 }
+    restored_debt = if legacy_form and hinted == 1 and paid == 0 { 25 } else { debt }
     valid = Commands.arg(words, 0) == "ch1"
-        and List.len(words) == 10
+        and (legacy_form or List.len(words) == 13)
         and set >= 1
         and set <= 999
         and round <= 5
-        and score <= 999999
-        and banked <= 999999
+        and correct == round
+        and banked % 5 == 0
+        and banked <= 700 * set_c
         and lives <= 3
         and done <= 1
         and won <= 1
         and hinted <= 1
-        and correct <= 5
-        and (won == 0 or done == 1)
-        and (round < 5 or done == 1)
+        and guess >= 1
+        and guess <= 99999
+        and seed <= 999999
+        and (debt == 0 or debt == 25)
+        and (debt == 0 or (correct == 0 and score == 0 and hinted == 1))
+        and score <= max_points + debt_c
+        and paid % 25 == 0
+        and paid / 25 <= correct_c + hinted_c
+        and (legacy_form or hinted == 0 or paid >= 25)
+        and (won == 0 or (done == 1 and round == 5 and lives >= 1 and hinted == 0))
+        and (done == 0 or won == 1 or (lives == 0 and round < 5))
+        and (done == 1 or (lives >= 1 and round < 5))
     if !valid {
         base
     } else {
@@ -533,9 +677,17 @@ apply_ch_snapshot = |base, text| {
             ch_won: won == 1,
             ch_hinted: hinted == 1,
             ch_correct: correct,
+            ch_guess: guess,
+            ch_seed: seed,
+            ch_debt: restored_debt,
             message: "",
         }
-        if ch_snapshot(restored) == text {
+        canonical = if legacy_form {
+            "ch1 ${set.to_str()} ${round.to_str()} ${score.to_str()} ${banked.to_str()} ${lives.to_str()} ${done.to_str()} ${won.to_str()} ${hinted.to_str()} ${correct.to_str()}"
+        } else {
+            ch_snapshot(restored)
+        }
+        if canonical == text {
             { ..restored, message: ch_prompt(restored) }
         } else {
             base
@@ -638,10 +790,11 @@ expect {
         m.ch_score == 0 and
         Str.contains(m.message, "Room 1/5: wall 10.60 m long x 2.40 m high") and
         Str.contains(m.message, "pattern repeat 0.00 m, openings 0.00 sq m") and
-        Str.contains(view(m), "Goal: clear 5 rooms") and
-        Str.contains(view(m), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]") and
-        Str.contains(view(init(0)), "Goal: clear 5 rooms") and
-        Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]") and
+        Str.contains(view(m), "GOAL: clear 5 rooms") and
+        Str.contains(view(m), "Grade pace: S 650+") and
+        Str.contains(view(m), "Buttons: [down5] [down] [up] [up5] [submit] [hint] [help]") and
+        Str.contains(view(init(0)), "GOAL: clear 5 rooms") and
+        Str.contains(view(init(0)), "Buttons: [challenge] [example] [help]") and
         !update(init(0), 1, "answer 5").ok and
         !update(init(0), 1, "hint").ok
 }
@@ -686,7 +839,8 @@ expect {
 
 ## Arcade oracle: hint costs 25 once per room and reveals the strips/area
 ## intermediate (room 2: 20 drops at 2.93 m = 58.60 m of strip, 25.44 sq m
-## to cover at 5.33 sq m per roll); at score 0 the charge floors at 0.
+## to cover at 5.33 sq m per roll); at score 0 the 25 becomes debt
+## taken from the next correct answer, never a free hint.
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 5")
     m2 = update(m1, 1, "hint")
@@ -700,7 +854,10 @@ expect {
         Str.contains(view(m2), "Hint: strips: 20 drops") and
         m3.ch_score == 75 and
         Str.contains(m3.message, "no extra charge") and
-        m0.ch_score == 0
+        m0.ch_score == 0 and
+        m0.ch_debt == 25 and
+        update(m0, 1, "answer 5").ch_score == 75 and
+        update(m0, 1, "answer 5").ch_debt == 0
 }
 
 ## Arcade oracle: full win path. Hand-computed by max(strip, area):
@@ -772,8 +929,8 @@ expect {
 }
 
 ## Arcade oracle: snapshot round-trips mid-challenge, with and without a
-## calculation underneath; legacy snapshots stay byte-identical and the
-## calculator keeps working (and keeps the challenge) mid-game.
+## calculation underneath; inactive snapshots stay byte-identical, and
+## mid-room the calculator is locked and its plan hidden (no oracle).
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 5")
     m2 = update(m1, 1, "hint")
@@ -781,18 +938,21 @@ expect {
     with_calc = update(update(example(init(0)), 1, "challenge"), 1, "answer 5")
     back2 = restore(snapshot(with_calc))
     calc_mid_game = update(m1, 1, "roll 14 2.4 0.53 10.05 0.53 1.5")
-    snapshot(m2) == "ch1 1 1 75 0 3 0 0 1 1" and
+    snapshot(m2) == "ch1 1 1 75 0 3 0 0 1 1 5 0 0" and
         back.ch_active and
         back.ch_round == 1 and
         back.ch_score == 75 and
         back.ch_hinted and
         snapshot(back) == snapshot(m2) and
         Str.contains(view(back), "Room 2/5") and
-        snapshot(with_calc) == "roll 14.00 2.40 0.53 10.05 0.53 1.50;ch1 1 1 100 0 3 0 0 0 1" and
+        snapshot(with_calc) == "roll 14.00 2.40 0.53 10.05 0.53 1.50;ch1 1 1 100 0 3 0 0 0 1 5 0 0" and
         back2.length == 1400 and
         back2.ch_score == 100 and
         snapshot(back2) == snapshot(with_calc) and
-        lines(calc_mid_game) == lines(example(init(0))) and
+        !calc_mid_game.ok and
+        Str.contains(calc_mid_game.message, "Calculator locked") and
+        calc_mid_game.ch_lives == 3 and
+        !(Str.contains(view(with_calc), "Buy 8 rolls")) and
         calc_mid_game.ch_active and
         calc_mid_game.ch_score == 100 and
         snapshot(example(init(0))) == "roll 14.00 2.40 0.53 10.05 0.53 1.50" and
@@ -862,8 +1022,8 @@ expect {
 }
 
 ## Arcade oracle: final-room pace DANGER. Hinting every room reaches
-## room 5 on 445 points (0 floored, then 75, 170, 285 before each
-## answer), and 445 + 180 cannot reach the 650 S grade; a clean run
+## room 5 on 420 points (hint debt, then 75, 170, 285 before each
+## answer), and 420 + 180 cannot reach the 650 S grade; a clean run
 ## reaches it on 520 and shows no pace warning.
 expect {
     h1 = update(update(init(0), 1, "challenge"), 1, "hint")
@@ -880,9 +1040,165 @@ expect {
     c4 = update(c3, 1, "answer 8")
     clean = update(c4, 1, "answer 11")
     hinted.ch_round == 4 and
-        hinted.ch_score == 445 and
+        hinted.ch_score == 420 and
         Str.contains(view(hinted), "DANGER: final room - below win pace for an S grade") and
         clean.ch_round == 4 and
         clean.ch_score == 520 and
         !(Str.contains(view(clean), "DANGER: final room"))
+}
+
+## Arcade oracle: button-only win. The declared Buttons row adjusts the
+## guess (free, no life spent) and submits it: 1 up x4 submit = 5, then
+## the guess starts at the last answer, so up submit = 6, up up submit
+## = 8, up x3 submit = 11, up5 down submit = 15. Clean set, grade S,
+## and the finished view offers only live buttons.
+expect {
+    b0 = update(init(0), 1, "challenge")
+    b1 = update(b0, 1, "up")
+    b2 = update(b1, 1, "up")
+    b3 = update(b2, 1, "up")
+    b4 = update(b3, 1, "up")
+    b5 = update(b4, 1, "submit")
+    b6 = update(update(b5, 1, "up"), 1, "submit")
+    b7 = update(update(update(b6, 1, "up"), 1, "up"), 1, "submit")
+    b8 = update(update(update(update(b7, 1, "up"), 1, "up"), 1, "up"), 1, "submit")
+    b9 = update(update(update(b8, 1, "up5"), 1, "down"), 1, "submit")
+    b4.ch_guess == 5 and
+        b4.ch_lives == 3 and
+        b4.ch_score == 0 and
+        b5.ch_score == 100 and
+        b5.ch_guess == 5 and
+        b9.ch_done and
+        b9.ch_won and
+        b9.ch_score == 700 and
+        Str.contains(b9.message, "YOU WIN! All 5 rooms cleared. Score: 700 Grade: S") and
+        Str.contains(view(b9), "Buttons: [next] [example] [help] [reset]") and
+        !(Str.contains(view(b9), "[submit]"))
+}
+
+## Arcade oracle: button-only lose, guess clamping and free rejections.
+## Down at guess 1 stays put; submitting 1 three times (too few for the
+## 5-roll room) spends all 3 lives. Extra words on button commands are
+## rejected with a notice and spend nothing.
+expect {
+    l0 = update(init(0), 1, "challenge")
+    clamped = update(l0, 1, "down")
+    jumped = update(update(l0, 1, "up5"), 1, "down5")
+    l1 = update(l0, 1, "submit")
+    l2 = update(l1, 1, "submit")
+    l3 = update(l2, 1, "submit")
+    clamped.ok and
+        clamped.ch_guess == 1 and
+        Str.contains(clamped.message, "Guess stays at 1 rolls (limit)") and
+        jumped.ch_guess == 1 and
+        !l1.ok and
+        l1.ch_lives == 2 and
+        Str.contains(l1.message, "too few rolls") and
+        l3.ch_done and
+        !l3.ch_won and
+        l3.ch_lives == 0 and
+        Str.contains(l3.message, "GAME OVER - out of lives. Score: 0 Grade: D") and
+        Str.contains(view(l3), "Buttons: [next] [example] [help] [reset]") and
+        !update(l0, 1, "up please").ok and
+        update(l0, 1, "up please").ch_guess == 1 and
+        !update(l0, 1, "submit now").ok and
+        update(l0, 1, "submit now").ch_lives == 3 and
+        !update(l0, 1, "hint extra").ok and
+        update(l0, 1, "hint extra").ch_score == 0 and
+        !update(init(0), 1, "submit").ok and
+        !update(init(0), 1, "up").ok
+}
+
+## Arcade oracle: no calculator oracle mid-room, and restart preserves
+## the setup instead of farming the easy set. After banking set 1 and
+## starting set 2, challenge/again restart set 2 with the bank intact;
+## roll, example and unknown commands are locked with a free notice.
+## On a finished set, challenge refuses rather than discarding the
+## unbanked score.
+expect {
+    w1 = update(init(0), 1, "challenge")
+    w2 = update(w1, 1, "answer 5")
+    w3 = update(w2, 1, "answer 6")
+    w4 = update(w3, 1, "answer 8")
+    w5 = update(w4, 1, "answer 11")
+    won = update(w5, 1, "answer 15")
+    refused = update(won, 1, "challenge")
+    set2 = update(won, 1, "next")
+    played = update(set2, 1, "answer 6")
+    restarted = update(played, 1, "challenge")
+    restarted2 = update(played, 1, "again")
+    locked_roll = update(played, 1, "roll 11.13 2.45 0.53 10.05 0.53 0.25")
+    locked_example = update(played, 1, "example")
+    locked_unknown = update(played, 1, "paint the wall")
+    !refused.ok and
+        refused.ch_score == 700 and
+        refused.ch_set == 1 and
+        set2.ch_set == 2 and
+        set2.ch_banked == 700 and
+        restarted.ok and
+        restarted.ch_set == 2 and
+        restarted.ch_banked == 700 and
+        restarted.ch_round == 0 and
+        restarted.ch_score == 0 and
+        restarted.ch_lives == 3 and
+        restarted2.ch_set == 2 and
+        restarted2.ch_banked == 700 and
+        !locked_roll.ok and
+        Str.contains(locked_roll.message, "Calculator locked") and
+        locked_roll.ch_lives == 3 and
+        locked_roll.ch_score == 100 and
+        !locked_example.ok and
+        Str.contains(locked_example.message, "Calculator locked") and
+        !locked_unknown.ok and
+        Str.contains(locked_unknown.message, "Calculator locked") and
+        update(won, 1, "roll 14 2.4 0.53 10.05 0.53 1.5").ok
+}
+
+## Arcade oracle: the init seed deals different rooms. Seed 1 grows
+## room 1 to 11.13 x 2.45 m (21 drops, 6 rolls, as set 2 room 1), the
+## seed rides in the snapshot, and seed 4 wraps to the canonical rooms.
+expect {
+    s1 = update(init(1), 1, "challenge")
+    s2 = update(s1, 1, "answer 6")
+    back = restore(snapshot(s2))
+    s4 = update(init(4), 1, "challenge")
+    Str.contains(s1.message, "Room 1/5: wall 11.13 m long x 2.45 m high") and
+        s2.ok and
+        s2.ch_score == 100 and
+        snapshot(s2) == "ch1 1 1 100 0 3 0 0 0 1 6 1 0" and
+        back.ch_seed == 1 and
+        back.ch_round == 1 and
+        snapshot(back) == snapshot(s2) and
+        Str.contains(s4.message, "Room 1/5: wall 10.60 m long x 2.40 m high")
+}
+
+## Arcade oracle: legacy snapshots restore, forged ones do not. The
+## 10-field form keeps its state (a floored free hint becomes debt);
+## states no play sequence can reach - a win with no correct rooms or
+## no lives, points never earned, a banked total no set paid, an
+## unpaid hint, correct/round mismatch - restore as no challenge.
+expect {
+    legacy = restore("ch1 1 1 75 0 3 0 0 1 1")
+    legacy_free_hint = restore("ch1 1 0 0 0 3 0 0 1 0")
+    legacy_lost = restore("ch1 1 0 0 0 0 1 0 0 0")
+    legacy.ch_active and
+        legacy.ch_score == 75 and
+        legacy.ch_hinted and
+        legacy.ch_guess == 1 and
+        legacy.ch_seed == 0 and
+        snapshot(legacy) == "ch1 1 1 75 0 3 0 0 1 1 1 0 0" and
+        legacy_free_hint.ch_active and
+        legacy_free_hint.ch_hinted and
+        legacy_free_hint.ch_debt == 25 and
+        legacy_lost.ch_active and
+        legacy_lost.ch_done and
+        !legacy_lost.ch_won and
+        !restore("ch1 1 5 700 0 3 1 1 0 0 15 0 0").ch_active and
+        !restore("ch1 1 5 700 0 0 1 1 0 5 15 0 0").ch_active and
+        !restore("ch1 1 0 700 0 3 0 0 0 0 1 0 0").ch_active and
+        !restore("ch1 1 1 100 999995 3 0 0 0 1 5 0 0").ch_active and
+        !restore("ch1 1 0 0 0 3 0 0 1 0 1 0 0").ch_active and
+        !restore("ch1 1 2 220 0 3 0 0 0 1 6 0 0").ch_active and
+        !restore("ch1 1 1 100 0 3 0 0 0 1 5 0 0 extra").ch_active and
+        restore("ch1 1 5 700 0 3 1 1 0 5 15 0 0").ch_won
 }

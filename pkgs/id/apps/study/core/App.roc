@@ -76,7 +76,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
 
     stdio_program : {
         init : U64 -> Model,
@@ -1465,4 +1465,27 @@ expect {
         and resumed.quiz_active and resumed.quiz_round == 1 and resumed.quiz_score == 80
         and resumed.quiz_hint_used and resumed.quiz_lives == 3 and resumed.quiz_front == hinted.quiz_front
         and resumed_wrong.quiz_lives == 2 and resumed_wrong.quiz_answered and resumed_wrong.quiz_score == 80
+}
+
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry `last_msg`, so the program's snapshot
+## keeps them on marker lines after the app's own snapshot, which is unchanged.
+last_msg_marker : Str
+last_msg_marker = "\n#status "
+
+kept_snapshot : Model -> Str
+kept_snapshot = |model| Str.concat(Str.concat(snapshot(model), last_msg_marker), model.last_msg)
+
+kept_restore : Str -> Model
+kept_restore = |text| {
+    rest0 = text
+    split0 = Str.split_on(rest0, last_msg_marker)
+    rest1 = List.first(split0) ?? ""
+    last_msg_value = List.last(split0) ?? ""
+    restored = restore(rest1)
+    if List.len(split0) == 2 and snapshot(restored) == rest1 {
+        { ..restored, last_msg: last_msg_value }
+    } else {
+        restore(text)
+    }
 }

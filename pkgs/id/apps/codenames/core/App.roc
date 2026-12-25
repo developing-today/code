@@ -892,7 +892,14 @@ arg = |xs, i| List.get(xs, i) ?? ""
 
 parse_num : Str -> U64
 parse_num = |s| {
-    parsed = List.fold(Str.to_utf8(s), { valid: Bool.True, value: 0 }, |a, b| if b >= 48 and b <= 57 and a.valid { { valid: Bool.True, value: a.value * 10 + (b - 48).to_u64() } } else { { valid: Bool.False, value: 0 } })
+    # Guard both the multiply and the last digit before doing U64 arithmetic.
+    parsed = List.fold(Str.to_utf8(s), { valid: Bool.True, value: 0 }, |a, b| {
+        if !a.valid or b < 48 or b > 57 or a.value > 1844674407370955161 or (a.value == 1844674407370955161 and b > 53) {
+            { valid: Bool.False, value: 0 }
+        } else {
+            { valid: Bool.True, value: a.value * 10 + (b - 48).to_u64() }
+        }
+    })
     if parsed.valid { parsed.value } else { 0 }
 }
 
@@ -1186,3 +1193,7 @@ expect {
     and Str.contains(book.last_msg, "ANIMAL")
     and Str.contains(stat.last_msg, "GOAL")
 }
+
+expect parse_num("18446744073709551615") == 18446744073709551615
+expect parse_num("18446744073709551616") == 0
+expect parse_num("99999999999999999999") == 0

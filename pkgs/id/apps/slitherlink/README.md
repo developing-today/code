@@ -32,16 +32,20 @@ cell column `col`).
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | stdio, text | `line h 2 3` draws an edge, `cross v 1 4` crosses one out, `clear h 2 3` makes it unknown again                                        |
 | stdio, text | `undo` takes back a move (never refunds a hint); `hint` fixes one wrong edge (−75 points, limited per puzzle); `check` reports contradictions |
-| stdio, text | `next` after a win banks the score and deals seed+1 one size larger; after a loss it skips the puzzle. Before either it explains why not |
-| stdio, text | `reset` repeats the deal, keeping level and banked score; `new <seed> [0\|5\|7\|10]` starts a fresh campaign (`0` selects any size)       |
+| stdio, text | `next` after a win banks the score and deals seed+1 one size larger; after a loss it skips to seed+1 at the same size. Before either it explains why not |
+| stdio, text | `reset` repeats the deal, keeping level, banked score and hints already spent (no hint/reset farming); `new <seed> [0\|5\|7\|10]` starts a fresh campaign (`0` selects any size) |
 | web, world  | Primary click cycles an edge unknown, loop, crossed; secondary click crosses or clears it. Pointer `x` and `y` count lattice positions |
 
 Pointer coordinates run from 0 to 2n each way: points sit at even `x` and
 even `y`, a horizontal edge at odd `x` and even `y`, and a vertical edge at
 even `x` and odd `y`. The view draws `+` for points, `---` and `|` for loop
-edges and `x` for crossed edges, and declares the button row
-`[Undo] [Hint] [Check] [Next] [Reset]`; the same words typed in the text
-box or Quake terminal run the same commands, so keyboard play is identical.
+edges and `x` for crossed edges, opens with a `GOAL:` line, and declares a
+state-aware `Buttons:` row listing only the commands that work right now,
+spelled exactly as typed — `Buttons: [hint] [check] [reset]` on a fresh
+deal, `[undo]` joining once a move exists (and `[hint]` dropping out when
+the allowance is spent), `Buttons: [undo] [next] [reset]` after a win and
+`Buttons: [next] [reset]` after a loss — so the default-controls deck, the
+text box and the Quake terminal all drive the same commands.
 Illegal moves (out of range, malformed, an edge already in that state, or
 any move after the win or loss) leave the board and history unchanged and
 say why in the view's notice line instead of failing silently. Crossing
@@ -51,12 +55,17 @@ edges is optional and only helps you keep track.
 
 The live score is the banked campaign total plus 50 per satisfied
 non-zero clue and, once solved, a bonus of `500 + 10×size + 100×(level−1)`,
-minus 75 per hint used and 25 per live contradiction. Contradictions —
+minus 75 per hint used and 25 per live contradiction. A finished puzzle
+is graded on the share of its maximum score (every non-zero clue plus the
+solved bonus) that it kept: `S` for a clean solve, `A` at 95% (one hint on
+a 10×10), `B` at 90% (one hint on a smaller grid), `C` at 83% (two hints),
+`D` below that (three hints), and `F` for a loss; in progress the grade
+is `-`. Every grade is reachable in the campaign. Contradictions —
 an over-full or unreachable clue, a branching point, a dead-end point, or
 a premature closed loop — raise a `DANGER:` line in the view (derived
 from the clues alone, never the solution) until fixed; `check` asks for
 that verdict on demand. The move budget is every edge once plus
-corrections (`2n(n+1) + 4n`, tightening by 5 per level), shown as moves
+corrections (`2n(n+1) + 4n`, tightening by 5 per level up to `4n`), shown as moves
 left in the view; spending it unsolved loses the puzzle, after which
 moves, hints and undo are refused and `next` (skip) or `reset` (retry)
 are the way out, both keeping the level and banked score.
@@ -68,7 +77,7 @@ are the way out, both keeping the level and banked score.
   `clues` (`n` rows of digits or `.`), `h_edges` (`n+1` rows of `n` characters:
   `#` loop, `x` crossed, `.` unknown), `v_edges` (`n` rows of `n+1`
   characters), `moves`, `moves_left`, `level`, `banked`, `hints_used`,
-  `hints_left`, `danger`, `score`, `clues_met`, `won`, `lost`, and
+  `hints_left`, `danger`, `score`, `grade`, `clues_met`, `won`, `lost`, and
   `app_result` (`app_id: "slitherlink"`, `result_kind: "completion"`,
   `players: ["player"]`, `outcome` in `"won" | "lost" | "in_progress"`,
   `summary`). The solution never appears.
@@ -78,7 +87,10 @@ are the way out, both keeping the level and banked score.
   the campaign fields, restored at level 1 with nothing banked; a legacy
   history longer than today's move budget still replays, with the loss
   derived afterwards). It validates the version, numeric `seed` and
-  `size_pref` (`0`, `5`, `7`, or `10`) and the campaign ranges, re-deals
+  `size_pref` (`0`, `5`, `7`, or `10`) and the campaign plausibility
+  (hints within the level's allowance, banked score no more than the
+  earlier levels could have paid — level 1 banks nothing — and a notice
+  code the game actually sets), re-deals
   and replays every move (requiring history length to increment on each
   move), verifies `h_edges`, `v_edges`, `won` (and `lost` for version 2)
   match the replay, and falls back to `init(0)` on any failure.
@@ -104,7 +116,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/slitherlink/stdio/build.sh
 node pkgs/id/apps/slitherlink/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/slitherlink/game/main.roc` runs the 53 inline `expect`
+- `roc test pkgs/id/apps/slitherlink/game/main.roc` runs the 54 inline `expect`
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/slitherlink.wasm` and `web/build.sh`
   outputs `web/slitherlink-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
@@ -114,4 +126,4 @@ node pkgs/id/apps/slitherlink/test-web.mjs
 All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
 `web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.
 
-Arcade flow (lanes RR + VH): a campaign of escalating puzzles — solving banks the score and `next` deals seed+1 one size larger at the next level with a tighter move budget and fewer hints; spending the budget loses, and `next`/`reset` skip or retry without dropping level or banked score. Live score (50 per satisfied non-zero clue + solved bonus, −75 per hint, −25 per contradiction) with clues/moves/hints progress in the view and `records`, the declared `[Undo] [Hint] [Check] [Next] [Reset]` button row (same typed commands), `undo` (replays history one move shorter, even after the win, never refunding a hint), limited `hint` (fixes the first edge disagreeing with the unique solution, recorded as the canonical move), `check`/`DANGER:` contradiction feedback from the clues alone, and a notice line explaining every invalid or refused command.
+Arcade flow (lanes RR + VH, tightened in lane YK): a campaign of escalating puzzles — solving banks the score and `next` deals seed+1 one size larger at the next level with a tighter move budget and fewer hints; spending the budget loses, and `next`/`reset` skip (same size) or retry without dropping level, banked score or hints already spent, so hint/reset cycles cannot walk the solution out for free. Live score (50 per satisfied non-zero clue + solved bonus, −75 per hint, −25 per contradiction) with an S/A/B/C/D/F grade and clues/moves/hints progress in the view and `records`, a `GOAL:` line and the state-aware `Buttons:` row (labels are the exact typed commands, dead buttons omitted), `undo` (replays history one move shorter, even after the win, never refunding a hint), limited `hint` (fixes the first edge disagreeing with the unique solution, recorded as the canonical move), `check`/`DANGER:` contradiction feedback from the clues alone, a notice line explaining every invalid or refused command, and snapshot validation that rejects forged campaign fields.
