@@ -85,7 +85,10 @@ SELECT
   WHERE t.status IS NOT 'claimed') AS orphaned
 """
 QUARANTINES = """
-SELECT priority, count(*) AS blocked
+SELECT priority, count(*) AS blocked,
+       sum(CASE WHEN json_valid(ready_condition) THEN
+         CASE WHEN json_extract(ready_condition, '$.kind') = 'external' THEN 1 ELSE 0 END
+         ELSE 0 END) AS external_waits
 FROM tasks WHERE status='blocked' AND priority BETWEEN 1 AND 999
   AND instr(last_error, 'quarantined by claim path') = 1
   AND instr(last_error, 'packet.priority') > 0
@@ -234,8 +237,10 @@ def main(argv=None):
         print("live_queue", json.dumps(live))
         if not live["consistent"]:
             sys.exit("D1 lease or snapshot head check failed")
-        if live["sparse_quarantines"]:
+        if any(row["blocked"] > row["external_waits"] for row in live["sparse_quarantines"]):
             print("::warning::In-range priorities still have sparse-scale quarantines")
+        elif live["sparse_quarantines"]:
+            print("Only external waits retain the historical sparse priority error")
     report = evidence(read)
     print("snapshot_checks", json.dumps(report))
     if not report["recent_timer_series"]:

@@ -6,11 +6,12 @@ Pure multi-platform Roc hierarchical mind map with stable node IDs, cycle-reject
 
 From `app.toml`:
 
-- **App ID / Route:** `mind-map` at `/mind-map`
+- **App ID / Version / Genres:** `id = "mind-map"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program / Web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/mind-map"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Default surface / Line mode:** `semantic`, `line_mode = true`
-- **WASM bundle:** `web/mind-map-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `"{}"`)
+- **Default surface / Line mode:** `default_surface = "semantic"`, `line_mode = true`
+- **WASM bundle:** `wasm_bundle = "web/mind-map-web.wasm"`
+- **Purity / Permissions / Tests:** `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, and 6 inline `expect` checks in `core/App.roc`
 
 ## Initial Tree & Invariants
 

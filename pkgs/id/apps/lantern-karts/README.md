@@ -1,6 +1,6 @@
 # Lantern Karts
 
-Two drivers share one keyboard or touch screen. Race three laps of a 24-row festival circuit. Both start when either accelerates. The two views scroll independently. The same track lies ahead for each driver, and a kart one row behind its rival in the same lane earns one charge by drafting. Karts can pass through each other. The first to reach 72 wins, with simultaneous finishes scored as draws.
+Two drivers share one keyboard or touch screen, or race solo: whoever accelerates first races the CPU in the other kart (any key for the CPU kart takes it over for two-player). Race three laps of a 24-row festival circuit. Both start when either accelerates. The two views scroll independently. The same track lies ahead for each driver, and a kart one row behind its rival in the same lane earns one charge by drafting. Karts can pass through each other. The first to reach 72 wins, with simultaneous finishes scored as draws.
 
 | Driver | High gear | Low gear | Steer | Boost |
 | ------ | --------- | -------- | ----- | ----- |

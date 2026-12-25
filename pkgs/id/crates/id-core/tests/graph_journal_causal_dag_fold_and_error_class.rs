@@ -33,7 +33,7 @@ fn causal_dag_admits_concurrent_writers_and_freezes_same_author_equivocation() {
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 16,
             quorum_m: 1,
-            witness_keys: [witness.verifying_key().to_bytes()].into_iter().collect(),
+            witness_keys: std::iter::once(witness.verifying_key().to_bytes()).collect(),
         },
     }
     .sign(graph, "ctx", "w1", &w1)

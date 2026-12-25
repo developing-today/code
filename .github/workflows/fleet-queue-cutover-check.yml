@@ -31,6 +31,28 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python3 scripts/fleet/queue_cutover_check.py d1
+      - name: Report public hosted queue configuration separately from native D1
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin=https://fleet-hosted.developing-today.workers.dev
+          probe() {
+            curl --proto '=https' --fail --silent --show-error --max-time 15 --retry 1 "$origin/$1"
+          }
+          if ! probe health | jq -er '
+            select(.service == "fleet-hosted" and .status == "ok") |
+            {d1_bound: (.storage.d1_bound == true),
+             tenancy: (.auth.tenancy_configured == true),
+             service_auth: (.auth.service_auth_configured == true),
+             rp: (.auth.rp_configured == true)} |
+            "hosted_config " + tojson'; then
+            echo '::warning::Hosted health evidence unavailable'
+          fi
+          if ! probe version | jq -er '
+            select(.service == "fleet-hosted" and .ok == true) |
+            .version | strings | select(test("^[a-f0-9]{7,40}$")) | "hosted_revision " + .'; then
+            echo '::warning::Hosted deployment revision unverified'
+          fi
       - name: Enforce the optional timer recovery check
         if: github.event_name == 'workflow_dispatch' && inputs.require_timer
         env:

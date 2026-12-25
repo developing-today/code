@@ -6,7 +6,7 @@ The plot is 40 x 10 Unicode Braille cells. Each cell holds a 2 x 4 grid of dots,
 
 ## Manifest and capabilities
 
-`app.toml` declares `route = "/calc-graph"` (`mode = "adapter"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-graph-web.wasm"`, `purity = "pure"`, and `permissions = []`. `core/App.roc` implements `wants` as `"{}"` (no host subscriptions or capability requests).
+`app.toml` declares `[app]` (`id = "calc-graph"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/calc-graph"`), and `[platforms]` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-graph-web.wasm"`, `purity = "pure"`, and `permissions = []`). `core/App.roc` implements `wants` as `"{}"` (no host subscriptions or capability requests).
 
 ## Commands and limits
 

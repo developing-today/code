@@ -19,7 +19,7 @@ import lib.RocList
 # fall puts the marble back on the last checkpoint, still and level.
 Model : {
     seed : U64, difficulty : U64, kind : List(U64), height : List(U64), gap : List(U64), length : U64, start : U64, check : U64,
-    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, running : Bool, phase : Str, path : Str,
+    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, banked : U64, visited : List(U64), running : Bool, phase : Str, path : Str,
 }
 
 Game := {}.{
@@ -201,7 +201,7 @@ start = |seed, difficulty| {
     centre_y = (first_cell / columns).to_i64_wrap() * unit + 8
     {
         seed: s, difficulty, kind, height: laid.height, gap, length: n, start: first_cell, check: first_cell,
-        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, running: Bool.False, phase: "in_progress", path: "",
+        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, banked: 0, visited: [first_cell], running: Bool.False, phase: "in_progress", path: "",
     }
 }
 
@@ -266,7 +266,7 @@ tick = |m| {
     landed =
         if k == hole or (k == track and c != p1) {
             { ..rolled, falls: m.falls + 1, x: centre(m.check % columns), y: centre(m.check / columns), vx: 0, vy: 0, tx: 0, ty: 0 }
-        } else if k == checkpoint { { ..rolled, check: c } }
+        } else if k == checkpoint { if List.contains(m.visited, c) { { ..rolled, check: c } } else { { ..rolled, check: c, banked: m.banked + 150, visited: List.append(m.visited, c) } } }
         else if k == goal { { ..rolled, phase: "won" } }
         else { rolled }
     if landed.phase == "in_progress" and landed.clock >= time_limit { { ..landed, phase: "lost" } } else { landed }
@@ -282,6 +282,7 @@ tick = |m| {
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "n" and m.phase == "won" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: if Str.count_utf8_bytes(m.path) < max_path { "${m.path}." } else { m.path } }) } else { m } }
     else if Str.count_utf8_bytes(m.path) >= max_path { m }
@@ -304,7 +305,8 @@ points = |m|
     if m.phase != "won" { 0 }
     else {
         timed = if m.clock <= par(m) { 1000 + 5 * (par(m) - m.clock) } else if 2 * (m.clock - par(m)) >= 1000 { 0 } else { 1000 - 2 * (m.clock - par(m)) }
-        if 100 * m.falls >= timed { 0 } else { timed - 100 * m.falls }
+        total = timed + m.banked
+        if 100 * m.falls >= total { 0 } else { total - 100 * m.falls }
     }
 
 ## Live arcade score while rolling, so every beat and fall shows at once;
@@ -312,7 +314,7 @@ points = |m|
 live_points : Model -> U64
 live_points = |m| {
     spent = m.clock + 100 * m.falls
-    if m.phase == "won" { points(m) } else if spent >= 500 { 0 } else { 500 - spent }
+    if m.phase == "won" { points(m) } else if spent >= 500 + m.banked { 0 } else { 500 + m.banked - spent }
 }
 
 speed : Model -> I64
@@ -363,7 +365,7 @@ tilt_name = |m| {
 
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "The marble reached the goal!" }
+    if m.phase == "won" { "Goal! ${points(m).to_str()} pts. N for the next course." }
     else if m.phase == "lost" { "Out of time. Reset to try again." }
     else if m.clock == 0 { "Tilt with WASD to start rolling." }
     else if speed(m) >= 10 { "Too fast! B brakes, X levels the course." }
@@ -371,9 +373,10 @@ notice = |m|
 
 view : Model -> Str
 view = |m| {
-    status = "Tilt ${tilt_name(m)}  Falls ${m.falls.to_str()}  Par ${par(m).to_str()}  Speed ${speed(m).to_str()}  ${goal_arrow(m)}  Live ${live_points(m).to_str()}"
+    status = "Tilt ${tilt_name(m)}  Falls ${m.falls.to_str()}  Banked ${m.banked.to_str()}  Par ${par(m).to_str()}  Speed ${speed(m).to_str()}  ${goal_arrow(m)}  Live ${live_points(m).to_str()}"
     hint =
-        if m.phase != "in_progress" { "Reset to try again" }
+        if m.phase == "won" { "N next course  Reset replay this one" }
+        else if m.phase != "in_progress" { "Reset to try again" }
         else if m.path == "" { "WASD tilt  B brake  X level  V level choice" }
         else { "WASD tilt  B brake  X level" }
     "MARBLE ROLL  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${status}\n${course(m)}\n${notice(m)}\n${hint}"
@@ -385,7 +388,7 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| Record.completion({
     app_id: "marble-roll", title: "Marble Roll", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "falls", value: m.falls }, { name: "par", value: par(m) }, { name: "ticks", value: m.clock }],
+    fields: [{ name: "falls", value: m.falls }, { name: "par", value: par(m) }, { name: "ticks", value: m.clock }, { name: "banked", value: m.banked }],
 })
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -417,7 +420,7 @@ route_zero = "ds.x.dw.xd.s.xd.a..s.xs.d.a.d..w.xd....w..xd.xw..x.d.x.d.x........
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.clock == 58 and out.falls == 0 and points(out) == 1170 and out.check == 154 and restore(snapshot(out)) == out
+    out.phase == "won" and out.clock == 58 and out.falls == 0 and out.banked == 300 and points(out) == 1470 and out.check == 154 and restore(snapshot(out)) == out
 }
 expect {
     m = init(0)
@@ -445,8 +448,9 @@ expect {
     out = play(init(0), route_zero)
     update(out, 1, "x") == out and update(out, 1, "tick") == out and wants(out) == wants(init(0))
 }
-expect Str.contains(view(init(0)), "Tilt level  Falls 0  Par 92")
-expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1170")
+expect Str.contains(view(init(0)), "Tilt level  Falls 0  Banked 0  Par 92")
+expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1470")
+expect update(play(init(0), route_zero), 1, "n").seed == 1 and update(init(0), 1, "n") == init(0)
 ## Brake halves speed at once; leaning on a tilt key records nothing extra.
 expect {
     fast = play(init(0), "d.....")

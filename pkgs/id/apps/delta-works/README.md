@@ -10,6 +10,8 @@ A turn-based irrigation puzzle for one engineer or a group sharing the same curs
 | `x`             | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn. |
 | `z`             | Wait one turn without spending a job.                                                         |
 | `reset`         | Start again with the same valley.                                                             |
+| `^ < v >`       | Button move (same as `w a s d`); `work` = `x`, `wait` = `z`.                                  |
+| `next`          | After irrigating, survey the next valley.                                                     |
 
 The survey cursor `@` covers one tile. The line below the map shows what is underneath and what you can do there. Rock `#` is permanent. Soil `:` and banks `=` hold back water until dug into dry channels `.`. Only dry ground can be changed. Rejected orders cost nothing.
 
