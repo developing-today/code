@@ -108,6 +108,7 @@ Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 | `preset` and `pin` alone, for apps that switch a view `mode`                | `WorkspaceModes.preset(model, words, first, restore)`, `WorkspaceModes.pin(model, words, first)`   |
 | The same commands for apps that show a `workspace_view`                     | `WorkspaceView.apply(model, words, hooks)`                                                         |
 | `pin a`/`pin b` and `compare`, listed in `extra_lines`                      | `WorkspaceCommands.pin(model, words, current, summary)`, `WorkspaceCommands.compare(model, words)` |
+| `pin a <seq>`, `pin b <seq>` and `pin clear` too                            | `WorkspaceCommands.pin_history(model, words, current, entry_of)`                                   |
 | A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                                               |
 | Whether a workspace is untouched, or holds one calculation                  | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)`                  |
 
