@@ -2,7 +2,7 @@
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     cards : List(U64), reserve : List(U64), turn : U64,
-    cleared : U64, phase : Str, undos : U64, notice : Str,
+    cleared : U64, phase : Str, undos : U64, notice : Str, lap : U64,
 }
 
 Game := {}.{
@@ -101,7 +101,7 @@ init = |seed| {
     {
         seed: deal, pos: 6, choice: 10, journal: "",
         cards: cards, reserve: reserve, turn: 0, cleared: 0, phase: "in_progress",
-        undos: 0, notice: "",
+        undos: 0, notice: "", lap: 0,
     }
 }
 
@@ -126,15 +126,36 @@ has_move = |m| {
     )
 }
 
+# Distinct open cards that can clear now or via the wheel. One
+# remaining route is a danger state worth naming in the view.
+playable : Model -> U64
+playable = |m| {
+    cells = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    rank = |i| at(m.cards, i) / 4
+    List.fold(cells, 0, |n, i|
+        if free(m, i) and (rank(i) == 13
+            or List.any(cells, |j| j != i and free(m, j) and rank(i) + rank(j) == 13)
+            or List.any(m.reserve, |c| c != 0 and rank(i) + c / 4 == 13)) { n + 1 } else { n }
+    )
+}
+
 # Escalation by deal tier: later tiers have a tighter par for the
-# victory bonus and fewer hint/undo assists. Daylight stays 12 so
-# every deal stays winnable and legacy saves keep their phase.
+# victory bonus and fewer hint/undo assists. Wrapping past deal 64
+# starts a new lap with one less daylight (floor 10, still above
+# the 9-daylight hardest deal) and one fewer assist (floor 1), so
+# the campaign keeps tightening instead of resetting to easiest.
+# Lap 0 keeps daylight 12, so legacy saves keep their phase.
 par : Model -> U64
 par = |m| 12 - m.seed / 16
 
+daylight : Model -> U64
+daylight = |m| if m.lap >= 2 { 10 } else { 12 - m.lap }
+
 assist_cap : Model -> U64
-assist_cap = |m|
-    if m.seed / 16 == 0 { 3 } else if m.seed / 16 == 3 { 1 } else { 2 }
+assist_cap = |m| {
+    base = if m.seed / 16 == 0 { 3 } else if m.seed / 16 == 3 { 1 } else { 2 }
+    if m.lap >= base { 1 } else { base - m.lap }
+}
 
 # Hints are journaled paid actions, so the count survives saves.
 hints_used : Model -> U64
@@ -158,7 +179,7 @@ pay = |m, key, cards, reserve, count| {
     board = { ..m, cards: cards, reserve: reserve }
     phase =
         if cleared == 10 { "cleared" }
-        else if turn == 12 { "dusk" }
+        else if turn == daylight(m) { "dusk" }
         else if !has_move(board) { "stranded" }
         else { "in_progress" }
     {
@@ -247,10 +268,12 @@ hint_target = |m| {
     List.first(List.concat(List.concat(List.concat(kings, sun), pairs), wheel)) ?? m.pos
 }
 
-# A hint is a real assist, so it costs one daylight, is capped per
-# deal, clears any pin, and is journaled like any paid action.
-# It never spends the last daylight and never charges when the
-# cursor already sits on the hinted card.
+# A hint is a real assist, so it costs one daylight and 5 score,
+# is capped per deal, clears any pin, and is journaled like any
+# paid action. It never spends the last daylight. When the cursor
+# already sits on the hinted card the advice is free, even at the
+# cap or on the last daylight, since nothing is spent or revealed
+# beyond the visible board and status line.
 hint : Model -> Model
 hint = |m| {
     target = hint_target(m)
@@ -262,15 +285,15 @@ hint = |m| {
         else if at(m.reserve, 0) != 0 and rank + at(m.reserve, 0) / 4 == 13 { "cursor pairs with the front sun card - Sun clears it" }
         else if paired { "pin the cursor, then pick its open partner summing to 13" }
         else { "rotate the sun wheel to bring this card's partner to the front, then Sun" }
-    if hints_used(m) >= assist_cap(m) {
-        { ..m, notice: "Hint limit reached (${assist_cap(m).to_str()} this deal) - no daylight spent" }
-    } else if m.turn >= 11 {
-        { ..m, notice: "Hint would spend the last daylight - pair or clear the king now" }
-    } else if target == m.pos {
+    if target == m.pos {
         { ..m, notice: "Hint: cursor already on a playable card - ${advice}; no daylight spent" }
+    } else if hints_used(m) >= assist_cap(m) {
+        { ..m, notice: "Hint limit reached (${assist_cap(m).to_str()} this deal) - no daylight spent" }
+    } else if m.turn >= daylight(m) - 1 {
+        { ..m, notice: "Hint would spend the last daylight - pair or clear the king now" }
     } else {
         moved = { ..pay(m, "h", m.cards, m.reserve, 0), pos: target }
-        { ..moved, notice: "Hint ${(hints_used(m) + 1).to_str()}/${assist_cap(m).to_str()} (-1 daylight): ${advice}" }
+        { ..moved, notice: "Hint ${(hints_used(m) + 1).to_str()}/${assist_cap(m).to_str()} (-1 daylight, -5 score): ${advice}" }
     }
 }
 
@@ -282,7 +305,7 @@ undo_step = |m| {
     bytes = Str.to_utf8(m.journal)
     kept = List.drop_last(bytes, 3)
     steps = List.map_with_index(kept, |_b, i| i)
-    replayed = List.fold(steps, init(m.seed), |state, i|
+    replayed = List.fold(steps, { ..init(m.seed), lap: m.lap }, |state, i|
         if i % 3 == 0 {
             prior = position(state, number(kept, i + 1), number(kept, i + 2))
             update(prior, 1, char_at(kept, i))
@@ -290,7 +313,7 @@ undo_step = |m| {
             state
         }
     )
-    { ..replayed, undos: m.undos + 1, notice: "Undid last action - undo ${(m.undos + 1).to_str()}/${assist_cap(m).to_str()}, -10 score each" }
+    { ..replayed, undos: m.undos + 1, lap: m.lap, notice: "Undid last action - undo ${(m.undos + 1).to_str()}/${assist_cap(m).to_str()}, -10 score each" }
 }
 
 update : Model, U64, Str -> Model
@@ -301,7 +324,7 @@ update = |m, _pid, raw| {
     if key == "" {
         { ..m, notice: unknown }
     } else if key == "reset" {
-        init(m.seed)
+        { ..init(m.seed), lap: m.lap }
     } else if key == "undo" {
         if m.journal == "" {
             { ..m, notice: "Nothing to undo yet" }
@@ -313,8 +336,11 @@ update = |m, _pid, raw| {
     } else if key == "next" {
         if m.phase == "in_progress" {
             { ..m, notice: "Next unlocks after a win, dusk, or stranded end - Reset retries this deal" }
+        } else if m.seed == 63 {
+            next_lap = if m.lap >= 2 { 2 } else { m.lap + 1 }
+            { ..init(0), lap: next_lap }
         } else {
-            init(m.seed + 1)
+            { ..init(m.seed + 1), lap: m.lap }
         }
     } else if m.phase != "in_progress" {
         { ..m, notice: "Deal over - Next for a new deal, Undo to take back, or Reset to retry" }
@@ -330,14 +356,35 @@ update = |m, _pid, raw| {
 }
 
 # Ten per cleared card, five per daylight under par on a win,
-# minus ten per undo, never below zero.
+# minus ten per undo and five per hint, never below zero. The
+# hint tax keeps assists costly even once the par bonus is gone.
 score : Model -> U64
 score = |m| {
     bonus = if m.phase == "cleared" and m.turn < par(m) { 5 * (par(m) - m.turn) } else { 0 }
     gross = 10 * m.cleared + bonus
-    penalty = 10 * m.undos
+    penalty = 10 * m.undos + 5 * hints_used(m)
     if penalty >= gross { 0 } else { gross - penalty }
 }
+
+# End-of-deal grade against par: S is a clean win three or more
+# daylight under par, A any other under-par win, B at par, C/D
+# slower wins, D also a near-miss loss, F any other loss. Mid-deal
+# there is no grade yet, only the pace line in the view.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "cleared" {
+        if m.turn + 3 <= par(m) and m.undos == 0 and hints_used(m) == 0 { "S" }
+        else if m.turn < par(m) { "A" }
+        else if m.turn == par(m) { "B" }
+        else if m.turn <= par(m) + 2 { "C" }
+        else { "D" }
+    } else if m.phase == "in_progress" {
+        "-"
+    } else if m.cleared >= 8 {
+        "D"
+    } else {
+        "F"
+    }
 
 row : Model, List(U64) -> Str
 row = |m, indices|
@@ -352,12 +399,16 @@ row = |m, indices|
 
 view : Model -> Str
 view = |m| {
-    title = "PYRAMID SUN   Daylight ${m.turn.to_str()}/12   Cleared ${m.cleared.to_str()}/10   Score ${score(m).to_str()}"
-    goal = "GOAL: Clear all 10 cards by daylight 12 - open pairs sum to 13, kings clear alone, the front sun card can pair."
-    assists = "Deal ${(m.seed + 1).to_str()}/64 Tier ${(m.seed / 16 + 1).to_str()} Par ${par(m).to_str()}   Hints ${hints_used(m).to_str()}/${assist_cap(m).to_str()} (1 daylight each)   Undos ${m.undos.to_str()}/${assist_cap(m).to_str()} (-10 score each)"
+    title = "PYRAMID SUN   Daylight ${m.turn.to_str()}/${daylight(m).to_str()}   Cleared ${m.cleared.to_str()}/10   Score ${score(m).to_str()}"
+    goal = "GOAL: Clear all 10 cards by daylight ${daylight(m).to_str()} - open pairs sum to 13, kings clear alone, the front sun card can pair."
+    assists = "Deal ${(m.seed + 1).to_str()}/64 Lap ${(m.lap + 1).to_str()} Tier ${(m.seed / 16 + 1).to_str()} Par ${par(m).to_str()}   Hints ${hints_used(m).to_str()}/${assist_cap(m).to_str()} (1 daylight, -5 score each)   Undos ${m.undos.to_str()}/${assist_cap(m).to_str()} (-10 score each)"
+    grade_line =
+        if m.phase == "in_progress" { "Grade pace: S clean win by daylight ${(par(m) - 3).to_str()}, A under par ${par(m).to_str()}, B at par, C/D slower win" }
+        else { "Grade ${grade(m)} - S clean by daylight ${(par(m) - 3).to_str()}, A under par ${par(m).to_str()}, B at par, D near miss, F loss" }
     danger =
-        if m.phase == "in_progress" and m.turn == 11 { "DANGER last daylight: pair or clear the king now - anything else loses at dusk\n" }
-        else if m.phase == "in_progress" and m.turn == 10 { "DANGER: 2 daylight left - finish the pyramid or lose at dusk\n" }
+        if m.phase == "in_progress" and m.turn == daylight(m) - 1 { "DANGER last daylight: pair or clear the king now - anything else loses at dusk\n" }
+        else if m.phase == "in_progress" and m.turn == daylight(m) - 2 { "DANGER: 2 daylight left - finish the pyramid or lose at dusk\n" }
+        else if m.phase == "in_progress" and m.cleared < 9 and playable(m) == 1 { "DANGER: only one playable card remains - check its pair before spending the sun\n" }
         else { "" }
     wheel = if List.len(m.reserve) == 0 { "Sun -- (wheel empty)" } else { List.fold(m.reserve, "Sun", |s, c| "${s} ${face(c)}") }
     top = "        ${row(m, [0])}\n     ${row(m, [1, 2])}"
@@ -365,9 +416,9 @@ view = |m| {
     rank = at(m.cards, m.pos) / 4
     pin_rank = at(m.cards, m.choice) / 4
     status =
-        if m.phase == "cleared" { "WIN - pyramid cleared before dusk! Score ${score(m).to_str()} - Next for deal ${(((m.seed + 1) % 64) + 1).to_str()}, Reset to retry" }
-        else if m.phase == "dusk" { "LOSE - dusk fell with ${(10 - m.cleared).to_str()} cards left. Score ${score(m).to_str()} - Undo, Next, or Reset" }
-        else if m.phase == "stranded" { "LOSE - stranded: no open pair, king, or sun match remains. Score ${score(m).to_str()} - Undo, Next, or Reset" }
+        if m.phase == "cleared" { "WIN - pyramid cleared before dusk! Score ${score(m).to_str()} Grade ${grade(m)} - Next for deal ${(((m.seed + 1) % 64) + 1).to_str()}, Reset to retry" }
+        else if m.phase == "dusk" { "LOSE - dusk fell with ${(10 - m.cleared).to_str()} cards left. Score ${score(m).to_str()} Grade ${grade(m)} - Undo, Next, or Reset" }
+        else if m.phase == "stranded" { "LOSE - stranded: no open pair, king, or sun match remains. Score ${score(m).to_str()} Grade ${grade(m)} - Undo, Next, or Reset" }
         else if rank == 0 { "Empty slot" }
         else if !free(m, m.pos) { "Covered below" }
         else if rank == 13 { "Pin clears the king alone" }
@@ -378,24 +429,29 @@ view = |m| {
         else { "Pinned card needs ${(13 - pin_rank).to_str()} - cursor sums to ${(rank + pin_rank).to_str()}" }
     pin = face(at(m.cards, m.choice))
     notice = if m.notice == "" { "-" } else { m.notice }
+    # Only declare a primary button that does what it says: no Pin
+    # on an empty/covered slot, and no Pin while another card is
+    # pinned and this one does not pair with it (that press only
+    # earns the sum notice, so Left/Right are the honest buttons).
     primary =
         if free(m, m.pos) and rank == 13 { " [King]" }
         else if m.pos == m.choice { " [Unpin]" }
         else if m.choice != 10 and free(m, m.pos) and rank + pin_rank == 13 { " [Pair]" }
-        else { " [Pin]" }
+        else if m.choice == 10 and free(m, m.pos) { " [Pin]" }
+        else { "" }
     sun_button = if free(m, m.pos) and at(m.reserve, 0) != 0 and rank + at(m.reserve, 0) / 4 == 13 { " [Sun]" } else { "" }
     rotate_button = if List.len(m.reserve) == 0 { "" } else { " [Rotate]" }
-    hint_button = if hints_used(m) < assist_cap(m) and m.turn < 11 { " [Hint]" } else { "" }
+    hint_button = if (hints_used(m) < assist_cap(m) and m.turn < daylight(m) - 1) or hint_target(m) == m.pos { " [Hint]" } else { "" }
     undo_button = if m.journal != "" and m.undos < assist_cap(m) { " [Undo]" } else { "" }
     buttons =
         if m.phase != "in_progress" { "Buttons:${undo_button} [Next] [Reset]" }
         else { "Buttons: [Left] [Right]${primary}${sun_button}${rotate_button}${hint_button}${undo_button} [Reset]" }
-    "${title}\n${goal}\n${assists}\n${danger}${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\nNotice: ${notice}\nControls: a/d or Left/Right move  x Pin/Pair/King  z Sun  w Rotate  h Hint (1 daylight)  Undo (-10 score)  Next (after end)  Reset (same deal)\n${buttons}\nLegend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty"
+    "${title}\n${goal}\n${assists}\n${grade_line}\n${danger}${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\nNotice: ${notice}\nControls: a/d or Left/Right move  x Pin/Pair/King  z Sun  w Rotate  h Hint (1 daylight, -5 score)  Undo (-10 score)  Next (after end)  Reset (same deal)\n${buttons}\nLegend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty"
 }
 
 records : Model -> Str
 records = |m|
-    "{\"turn\":${m.turn.to_str()},\"cleared\":${m.cleared.to_str()},\"score\":${score(m).to_str()},\"app_result\":{\"app_id\":\"pyramid-sun\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${score(m).to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"Pyramid Sun ${m.cleared.to_str()} of 10 cleared\"}}"
+    "{\"turn\":${m.turn.to_str()},\"cleared\":${m.cleared.to_str()},\"score\":${score(m).to_str()},\"app_result\":{\"app_id\":\"pyramid-sun\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${score(m).to_str()},\"outcome\":\"${m.phase}\",\"grade\":\"${grade(m)}\",\"lap\":${m.lap.to_str()},\"summary\":\"Pyramid Sun ${m.cleared.to_str()} of 10 cleared\"}}"
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
@@ -405,32 +461,40 @@ wants = |_m| "{}"
 
 # Two-byte version, one byte each for deal, cursor and choice. Each
 # journal entry stores the legal input and the pre-action selection.
-# Additive suffix: "!N" (N = undos used, 1-3) appears only after an
-# undo, so legacy S2 saves restore byte-for-byte as before. The
+# Additive suffixes: "!N" (N = undos used, 1-3) appears only after
+# an undo and "~L" (L = lap, 1-2) only on later laps, so legacy
+# S2 saves restore byte-for-byte as before. The
 # transient notice is not saved. Replay must reproduce the exact
 # text, so illegal or forged journal entries are rejected.
 snapshot : Model -> Str
 snapshot = |m| {
     suffix = if m.undos == 0 { "" } else { "!${m.undos.to_str()}" }
-    "S2${symbol(m.seed)}${symbol(m.pos)}${symbol(m.choice)}${m.journal}${suffix}"
+    lap_suffix = if m.lap == 0 { "" } else { "~${m.lap.to_str()}" }
+    "S2${symbol(m.seed)}${symbol(m.pos)}${symbol(m.choice)}${m.journal}${suffix}${lap_suffix}"
 }
 
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    suffix_at = if n >= 2 { n - 2 } else { 0 }
-    has_suffix = n >= 2 and byte_at(bytes, suffix_at) == 33
+    lap_at = if n >= 2 { n - 2 } else { 0 }
+    has_lap = n >= 2 and byte_at(bytes, lap_at) == 126
     last = if n >= 1 { byte_at(bytes, n - 1) } else { 0 }
-    valid_suffix = !has_suffix or (last >= 49 and last <= 51)
-    base_len = if has_suffix { n - 2 } else { n }
-    undos = if has_suffix and valid_suffix { last - 48 } else { 0 }
+    valid_lap = !has_lap or (last >= 49 and last <= 50)
+    lap = if has_lap and valid_lap { last - 48 } else { 0 }
+    core_len = if has_lap { n - 2 } else { n }
+    undo_at = if core_len >= 2 { core_len - 2 } else { 0 }
+    has_suffix = core_len >= 2 and byte_at(bytes, undo_at) == 33
+    undo_digit = if core_len >= 1 { byte_at(bytes, core_len - 1) } else { 0 }
+    valid_suffix = !has_suffix or (undo_digit >= 49 and undo_digit <= 51)
+    base_len = if has_suffix { core_len - 2 } else { core_len }
+    undos = if has_suffix and valid_suffix { undo_digit - 48 } else { 0 }
     rejected = { ..init(0), notice: "Save rejected - fresh deal 1" }
-    if base_len < 5 or base_len > 41 or base_len % 3 != 2 or !valid_suffix {
+    if base_len < 5 or base_len > 41 or base_len % 3 != 2 or !valid_suffix or !valid_lap {
         rejected
     } else {
         steps = List.map_with_index(bytes, |_b, i| i)
-        replay = List.fold(steps, init(number(bytes, 2)), |m, i|
+        replay = List.fold(steps, { ..init(number(bytes, 2)), lap: lap }, |m, i|
             if i >= 5 and i < base_len and i % 3 == 2 {
                 prior = position(m, number(bytes, i + 1), number(bytes, i + 2))
                 update(prior, 1, char_at(bytes, i))
@@ -438,7 +502,7 @@ restore = |text| {
                 m
             }
         )
-        candidate = { ..position(replay, number(bytes, 3), number(bytes, 4)), undos: undos }
+        candidate = { ..position(replay, number(bytes, 3), number(bytes, 4)), undos: undos, lap: lap }
         if snapshot(candidate) == text { candidate } else { rejected }
     }
 }
@@ -499,7 +563,7 @@ expect {
 expect {
     v = view(init(0))
     Str.contains(v, "GOAL: Clear all 10 cards by daylight 12")
-    and Str.contains(v, "Controls: a/d or Left/Right move  x Pin/Pair/King  z Sun  w Rotate  h Hint (1 daylight)  Undo (-10 score)  Next (after end)  Reset (same deal)")
+    and Str.contains(v, "Controls: a/d or Left/Right move  x Pin/Pair/King  z Sun  w Rotate  h Hint (1 daylight, -5 score)  Undo (-10 score)  Next (after end)  Reset (same deal)")
     and Str.contains(v, "Buttons: [Left] [Right] [Pin] [Rotate] [Hint] [Reset]")
     and Str.contains(v, "Legend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty")
     and !Str.contains(v, "\u(001b)")
@@ -542,7 +606,7 @@ expect {
     m = init(0)
     hinted = play(m, "ddh")
     free(hinted, hinted.pos) and hinted.pos == 6 and hinted.turn == 1
-    and hints_used(hinted) == 1 and Str.contains(hinted.notice, "Hint 1/3 (-1 daylight)")
+    and hints_used(hinted) == 1 and Str.contains(hinted.notice, "Hint 1/3 (-1 daylight, -5 score)") and score(hinted) == 0
     and snapshot(restore(snapshot(hinted))) == snapshot(hinted)
     and update(m, 1, "hint").turn == 0
     and Str.contains(update(m, 1, "hint").notice, "already on a playable card")
@@ -569,9 +633,14 @@ expect {
 }
 
 # Win on the very last daylight still counts, with no par bonus.
+# Derivation: 4 rotates + 2 paid hints (cursor 8, target 6 both
+# times) + the 6-action winning tape = turn 12; score is 100
+# gross, no par bonus at par, minus 5 per hint = 90.
 expect {
     late = play(init(0), "wwwwddhddhxdxdxdxaaaaxaxazaxaxax")
-    late.phase == "cleared" and late.turn == 12 and late.cleared == 10 and score(late) == 100
+    late.phase == "cleared" and late.turn == 12 and late.cleared == 10 and score(late) == 90
+    and hints_used(late) == 2
+    and grade(late) == "B" and Str.contains(view(late), "Grade B")
 }
 
 # Undo is capped and taxed, the count rides the snapshot suffix,
@@ -609,11 +678,13 @@ expect par(init(0)) == 12 and par(init(16)) == 11 and par(init(32)) == 10 and pa
     and play(init(48), "aaaaaahaaaaaah").turn == 1
     and Str.contains(play(init(48), "aaaaaahaaaaaah").notice, "Hint limit reached")
 
-# Every rejection explains itself and spends nothing.
+# Every rejection explains itself and spends nothing. Eleven
+# rotates reach turn 11, the last daylight; the trailing d moves
+# the cursor off the hint target (6), so the hint is not free.
 expect {
     empty = play(init(0), "xdx")
     dry = { ..init(0), reserve: [] }
-    last = play(init(0), "wwwwwwwwwww")
+    last = play(init(0), "wwwwwwwwwwwd")
     Str.contains(update(empty, 1, "x").notice, "Empty slot")
     and snapshot(update(empty, 1, "x")) == snapshot(empty)
     and Str.contains(update(dry, 1, "w").notice, "Sun wheel is empty")
@@ -630,3 +701,36 @@ expect Str.contains(view(play(init(0), "x")), "[Unpin]")
     and Str.contains(view(play(init(0), "xdxdxdxaaaaxaxa")), "[Sun]")
     and Str.contains(view(play(init(0), "xdxdxdxaaaaxaxazaxaxa")), "[King]")
     and update(play(init(0), "xd"), 1, "[Pair]").cleared == 2
+
+# Grade line and one-route danger: the clean fast win grades S,
+# the dusk loss grades F, and a lone playable card is named.
+expect grade(won) == "S" and Str.contains(view(won), "Grade S")
+    and Str.contains(view(init(0)), "Grade pace: S clean win by daylight 9")
+    and grade(play(init(0), "wwwwwwwwwwww")) == "F"
+    and Str.contains(view(play(init(0), "xdxdxdxaaaaxaxa")), "DANGER: only one playable card remains")
+
+# No dead Pin button on a covered slot or beside a non-pairing
+# pin, and free hint advice survives the cap and last daylight.
+expect !Str.contains(view(play(init(0), "a")), "[Pin]")
+    and !Str.contains(view(play(init(0), "xdd")), "[Pin]")
+    and !Str.contains(view(play(init(0), "xdd")), "[Pair]")
+    and Str.contains(update(play(init(0), "ddhddhddh"), 1, "hint").notice, "already on a playable card")
+    and update(play(init(0), "wwwwwwwwwww"), 1, "hint").turn == 11
+    and Str.contains(view(play(init(0), "ddhddhddh")), "[Hint]")
+
+# Lap escalation: wrapping past deal 64 tightens daylight to 10
+# by lap 3, caps assists at 1, rides the "~L" snapshot suffix,
+# and a forged lap suffix is rejected like any illegal journal.
+expect {
+    wrapped = update({ ..init(63), phase: "cleared", lap: 1 }, 1, "next")
+    dark = play(wrapped, "wwwwwwwwww")
+    wrapped.seed == 0 and wrapped.lap == 2 and daylight(wrapped) == 10
+    and assist_cap(wrapped) == 1 and Str.contains(view(wrapped), "Daylight 0/10")
+    and Str.contains(view(wrapped), "Lap 3")
+    and dark.phase == "dusk" and dark.turn == 10 and grade(dark) == "F"
+    and Str.contains(snapshot(dark), "~2") and restore(snapshot(dark)) == dark
+    and update(dark, 1, "reset").lap == 2
+    and Str.contains(restore("${snapshot(dark)}~1").notice, "Save rejected")
+    and Str.contains(restore("S2AHKxHG~3").notice, "Save rejected")
+    and restore("S2AHKxHG~2").lap == 2 and restore("S2AHKxHG~2").cleared == 2
+}

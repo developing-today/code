@@ -93,8 +93,10 @@ programme workflow `.github/workflows/atlas-search-worker-deploy.yml`:
    `cloudflare.access-atlas-search-client-secret`. No secret value lands
    in a config file or the Nix store.
 3. **Verify bindings** on that version: the `QUERY_CACHE` Durable
-   Object, `SERVICE_BASE`, the exact `HOT_CACHE` D1 binding and its
-   flag, and all four secret names.
+   Object, `SERVICE_BASE`, the exact `HOT_CACHE` D1 binding and
+   `HOT_CACHE_ENABLED`, `VERSION` (#15793), `CF_VERSION_METADATA`
+   (#18610), all four required secret names, and any configured
+   optional MCP secrets (`AGENT_TOKENS`, `AGENT_POLICY`; #8625, #16880).
 4. **Stage and gate.** The workflow keeps the previous version at 100%,
    stages the candidate at 0%, and requires the candidate's `/version`
    endpoint to report the exact merge SHA through a version override.

@@ -14,7 +14,7 @@ Because the vector branch is an exact scan. The production vectors are stored as
 
 ### Why can't the Worker — or an MCP caller — see the secret tier?
 
-Because that surface has exactly one identity and it is pinned at `personal`. The Worker presents the service's `cf-worker` client, whose cap is `personal`, sends ceiling `personal` and context `hosted-per-user` on every search, and verifies the reported effective ceiling before caching anything. No request field can ask for more, and the Worker holds no credential that could search higher — that absence is the design, not a missing permission. Higher ceilings exist only on the laptop service, under named client identities with their own caps; see [Sensitivity tiers and client ceilings](../concepts/sensitivity.md).
+Because outbound, the Worker presents one service client (`cf-worker`, cap `personal`) with the `hosted-per-user` context and `personal` upper bound pinned in code. REST `/v1/search` always sends `personal`, while `/mcp` defaults to `personal` and can be narrowed per agent via `AGENT_POLICY` to `shareable` and/or a `corpora` allowlist (#8625, #16880) — never widened above `personal` — and the Worker verifies both `effective_ceiling` and `effective_corpora` before caching anything. No request field can ask for more, and the Worker holds no credential that could search higher — that absence is the design, not a missing permission. Higher ceilings exist only on the laptop service, under named client identities with their own caps; see [Sensitivity tiers and client ceilings](../concepts/sensitivity.md).
 
 ### Where do vectors live?
 
