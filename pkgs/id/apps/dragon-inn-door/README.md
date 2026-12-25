@@ -8,7 +8,7 @@ A Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RP
 
 ## Multi-Host BBS Fit
 
-Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door"`, `route = "/dragon-inn-door"`, `mode = "adapter"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`; `wants` returns `{"v":1,"subscribe":[],"requests":[]}`) supporting:
+Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "rpg", "adventure"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/dragon-inn-door"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`; `wants` returns `{"v":1,"subscribe":[],"requests":[]}`) supporting:
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
@@ -92,7 +92,7 @@ Emits a single valid JSON object including:
 
 ## Verification
 
-From the repository root (`game/Game.roc` defines 33 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+From the repository root (`game/Game.roc` defines 36 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/dragon-inn-door/game/main.roc
