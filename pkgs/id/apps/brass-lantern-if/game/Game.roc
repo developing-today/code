@@ -35,6 +35,17 @@ Model : {
     turns : U64,
     disc_mask : U64,
     undo_stack : List(UndoFrame),
+    hints : U64,
+    undos : U64,
+    debt : U64,
+    bank : U64,
+    round : U64,
+    wins : U64,
+    losses : U64,
+    ease : U64,
+    banked_seed1 : U64,
+    banked_round : U64,
+    flags : U64,
     last_cmd : Str,
     notice : Str,
     inspect : Str,
@@ -167,6 +178,23 @@ oil_budget = |seed| match seed % 3 {
     _ => 28
 }
 
+# Campaign escalation: each won round trims the oil budget by 2
+# (floor 24, exactly a clean clear's 24 moves: perfect play only);
+# a loss eases the retry by +4 oil.
+budget_at : U64, U64, U64 -> U64
+budget_at = |seed, round, ease| {
+    base = oil_budget(seed)
+    trimmed = if base > round * 2 + 24 { base - round * 2 } else { 24 }
+    trimmed + ease
+}
+
+# Seed varies the solution, not just the weather: even seeds put the
+# rescue channel east (legacy), odd seeds put it west. The harbor log,
+# objective, and hint all state the channel for the current seed, so a
+# memorised "aim east" fails on odd seeds.
+beam_dir : U64 -> Str
+beam_dir = |seed| if seed % 2 == 0 { "east" } else { "west" }
+
 init : U64 -> Model
 init = |seed| {
     clean_seed = seed % max_seed
@@ -180,6 +208,17 @@ init = |seed| {
         turns: 0,
         disc_mask: 0,
         undo_stack: [],
+        hints: 0,
+        undos: 0,
+        debt: 0,
+        bank: 0,
+        round: 0,
+        wins: 0,
+        losses: 0,
+        ease: 0,
+        banked_seed1: 0,
+        banked_round: 0,
+        flags: 0,
         last_cmd: "",
         notice: "A brass lantern hangs in the entry. A workshop lies east; an unlit stair leads north.",
         inspect: "play",
@@ -277,17 +316,60 @@ rank_of = |pts|
 # more oil than its seed budget; then show what it actually holds.
 oil_cap : Model -> U64
 oil_cap = |m| {
-    budget = oil_budget(m.seed)
+    budget = budget_at(m.seed, m.round, m.ease)
     if m.oil > budget { m.oil } else { budget }
 }
 
-score_of : Model -> U64
-score_of = |m| {
+raw_score_of : Model -> U64
+raw_score_of = |m| {
     base = ep1_score(m.ep1) + ep2_score(m.ep2) + ep3_score(m.ep3)
     disc_pts = count_discoveries(m.disc_mask) * 5
     bonus = if all_cleared(m) { 20 } else { 0 }
     base + disc_pts + bonus
 }
+
+# Hint/undo/abandon debt is deducted from the run score. Debt is paid
+# (cleared) only by banking a win; reset/new/seed/quit/restore of a
+# current snapshot never erase it.
+score_of : Model -> U64
+score_of = |m| {
+    raw = raw_score_of(m)
+    if raw > m.debt { raw - m.debt } else { 0 }
+}
+
+# S-F grade on the net score; a lost run is capped at D however many
+# points were gathered before the lantern died.
+grade_of : Model -> Str
+grade_of = |m| {
+    pts = score_of(m)
+    if is_lost(m) {
+        if pts >= 200 { "D" }
+        else if pts >= 100 { "E" }
+        else { "F" }
+    } else if pts >= 380 { "S" }
+    else if pts >= 340 { "A" }
+    else if pts >= 300 { "B" }
+    else if pts >= 240 { "C" }
+    else if pts >= 180 { "D" }
+    else if pts >= 100 { "E" }
+    else { "F" }
+}
+
+max_hints : U64
+max_hints = 6
+
+# Hint n costs 5*n pts of debt (5,10,15,...); undo #1 is free, later
+# undos cost 2,4,6,... These totals are the snapshot forgery floor.
+hint_debt_total : U64 -> U64
+hint_debt_total = |h| (5 * h * (h + 1)) // 2
+
+undo_debt_total : U64 -> U64
+undo_debt_total = |u| u * (if u > 0 { u - 1 } else { 0 })
+
+# Campaign counters saturate at their snapshot bounds so a long
+# campaign always restores instead of falling back to a fresh run.
+cap_add : U64, U64, U64 -> U64
+cap_add = |value, amount, cap| if value + amount > cap { cap } else { value + amount }
 
 # ---------------------------------------------------------------------------
 # Engine Checkpoint Token Helpers
@@ -401,6 +483,11 @@ do_undo = |m| match List.last(m.undo_stack) {
     Err(_) => { ..m, notice: "Nothing to undo.", inspect: "play" }
     Ok(frame) => {
         undone_what = if m.last_cmd == "" { "last action" } else { m.last_cmd }
+        # Meta (hints/debt/bank/round) is not in the frame, so undo
+        # steps the story back without erasing what help cost. The
+        # first undo is free; later undos add escalating debt.
+        cost = if m.undos == 0 { 0 } else { 2 * m.undos }
+        cost_tag = if cost > 0 { " (+${cost.to_str()} debt)" } else { "" }
         {
             ..m,
             active_ep: frame.active_ep,
@@ -411,8 +498,10 @@ do_undo = |m| match List.last(m.undo_stack) {
             turns: frame.turns,
             disc_mask: frame.disc_mask,
             undo_stack: List.drop_last(m.undo_stack, 1),
+            undos: cap_add(m.undos, 1, 999),
+            debt: cap_add(m.debt, cost, 999),
             last_cmd: "undo",
-            notice: "Undone: ${undone_what}.",
+            notice: "Undone: ${undone_what}.${cost_tag}",
             inspect: "play",
         }
     }
@@ -481,7 +570,7 @@ current_pack = |m| match m.active_ep {
 current_hint : Model -> Str
 current_hint = |m| {
     if is_lost(m) {
-        "HINT: GAME OVER - the lantern is out of oil. [undo] steps back, [reset] replays this seed, [new] starts the next seed."
+        "HINT: GAME OVER - the lantern is out of oil. [undo] steps back (debt), [reset]/[new] retry eased on the next seed, debt kept."
     } else {
         hint_for_episode(m)
     }
@@ -504,12 +593,12 @@ hint_for_episode = |m| match m.active_ep {
     _ =>
         if m.ep3.won {
             if all_cleared(m) {
-                "HINT: All 3 episodes cleared! [score] for your rank, [new] for the next seed, [reset] to replay."
+                "HINT: All 3 episodes cleared! [score] for grade/rank, [new]/[reset] for a harder next round."
             } else {
                 "HINT: Harbor cleared! Switch with 'episode 1' or 'episode 2'."
             }
         } else {
-            Harbor.command(m.ep3, "hint").text
+            "${Harbor.command(m.ep3, "hint").text} Seed channel: aim ${beam_dir(m.seed)}."
         }
 }
 
@@ -525,7 +614,7 @@ current_engine_help = |m| match m.active_ep {
 current_objective : Model -> Str
 current_objective = |m| {
     if all_cleared(m) {
-        "All 3 episodes cleared - [new] next seed or [reset] to replay."
+        "All 3 episodes cleared - [new]/[reset] next round (less oil)."
     } else if is_lost(m) {
         "GAME OVER: lantern out of oil - [undo], [reset], or [new]."
     } else {
@@ -547,7 +636,7 @@ current_objective = |m| {
                 if m.ep3.won { "Ep3 cleared - finish the other episodes to win." }
                 else if m.ep3.beam and m.ep3.rope { "Ep3: throw the rescue line to the pilot (pier)." }
                 else if m.ep3.beam { "Ep3: fetch the rescue line from the shed (east)." }
-                else if m.ep3.rope { "Ep3: aim the beacon east from the tower (north)." }
+                else if m.ep3.rope { "Ep3: aim the beacon ${beam_dir(m.seed)} from the tower (north)." }
                 else { "Ep3: take the rescue line from the shed (east)." }
         }
     }
@@ -651,11 +740,11 @@ examine_ep2 = |s, target| match target {
     _ => { text: "You notice nothing unusual about '${target}'.", bit: 0 }
 }
 
-examine_ep3 : Harbor.State, Str -> ExamineResult
-examine_ep3 = |s, target| match target {
+examine_ep3 : Harbor.State, Str, Str -> ExamineResult
+examine_ep3 = |s, target, dir| match target {
     "log" | "harbor log" | "book" =>
         if ep3_room_is(s.room, Harbor.Room.Shed) {
-            { text: "Water-stained harbor log: 'Rescue channel lies east of the tower.'", bit: disc_ep3_log }
+            { text: "Water-stained harbor log: 'Rescue channel lies ${dir} of the tower.'", bit: disc_ep3_log }
         } else { { text: "There is no harbor log here.", bit: 0 } }
     "line" | "rope" | "rescue line" | "floating line" =>
         if s.rope { { text: "Coiled yellow hemp woven with cork floats for harbor rescues.", bit: disc_ep3_line } }
@@ -663,28 +752,44 @@ examine_ep3 = |s, target| match target {
         else { { text: "You do not see a rescue line here.", bit: 0 } }
     "beacon" | "tower" | "lamp" | "light" =>
         if ep3_room_is(s.room, Harbor.Room.Tower) {
-            if s.beam { { text: "The swivel lens cuts a bright gold path east across the channel.", bit: disc_ep3_beacon } }
-            else { { text: "A Fresnel beacon mounted on brass rails. It can aim east or west.", bit: disc_ep3_beacon } }
+            if s.beam { { text: "The swivel lens cuts a bright gold path ${dir} across the channel.", bit: disc_ep3_beacon } }
+            else { { text: "A Fresnel beacon mounted on brass rails. The log says aim ${dir}.", bit: disc_ep3_beacon } }
         } else { { text: "You can only see the beacon tower rising north of the pier.", bit: 0 } }
     "boat" | "pilot" | "pilot boat" | "channel" | "fog" =>
         if ep3_room_is(s.room, Harbor.Room.Pier) {
             if s.won { { text: "The pilot boat rides tethered beside the pier; the pilot is safe.", bit: disc_ep3_boat } }
-            else if s.beam { { text: "Caught in the east beam, the pilot boat bobs close enough for a line.", bit: disc_ep3_boat } }
+            else if s.beam { { text: "Caught in the ${dir} beam, the pilot boat bobs close enough for a line.", bit: disc_ep3_boat } }
             else { { text: "A fogbound pilot boat drifts blindly beyond the end of the pier.", bit: disc_ep3_boat } }
         } else { { text: "The fogbound channel lies back at the pier.", bit: 0 } }
     "room" | "here" => { text: Harbor.command(s, "look").text, bit: 0 }
     _ => { text: "You notice nothing unusual about '${target}'.", bit: 0 }
 }
 
+known_noun : Str -> Bool
+known_noun = |target| {
+    nouns = [
+        "lantern", "brass lantern", "lamp", "oil", "oil flask", "flask",
+        "fuel", "stair", "stairs", "north", "passage", "bell", "signal bell",
+        "bench", "workshop", "note", "maintenance note", "wheel",
+        "valve wheel", "valve", "hook", "pump", "race", "water", "gate",
+        "floodgate", "keeper", "log", "harbor log", "book", "line", "rope",
+        "rescue line", "floating line", "beacon", "tower", "light", "boat",
+        "pilot", "pilot boat", "channel", "fog", "room", "here",
+    ]
+    List.any(nouns, |n| n == target)
+}
+
 do_examine : Model, Str, Str -> Model
 do_examine = |m, target, raw_cmd| {
     if target == "" {
         { ..m, last_cmd: raw_cmd, notice: current_look(m), inspect: "play" }
+    } else if !known_noun(target) {
+        { ..m, last_cmd: raw_cmd, notice: "ERROR: no '${target}' here to examine. Nothing changed; try [look].", inspect: "play" }
     } else {
         res = match m.active_ep {
             1 => examine_ep1(m.ep1, target)
             2 => examine_ep2(m.ep2, target)
-            _ => examine_ep3(m.ep3, target)
+            _ => examine_ep3(m.ep3, target, beam_dir(m.seed))
         }
         already = res.bit == 0 or has_bit(m.disc_mask, res.bit)
         if !already and is_lost(m) {
@@ -708,29 +813,29 @@ do_examine = |m, target, raw_cmd| {
 do_drop : Model, Str, Str -> Model
 do_drop = |m, target, raw_cmd| {
     msg = if target == "" {
-        "Drop what?"
+        "ERROR: drop what? Nothing changed."
     } else {
         match m.active_ep {
             1 => match target {
                 "lantern" | "brass lantern" | "lamp" =>
                     if m.ep1.lantern { "The brass lantern is too precious to leave behind in the fog." }
-                    else { "You are not carrying a lantern." }
+                    else { "ERROR: you are not carrying a lantern." }
                 "oil" | "oil flask" | "flask" =>
                     if m.ep1.oil { "Better keep the oil flask until the lantern is lit." }
-                    else { "You are not carrying an oil flask." }
-                _ => "You are not carrying '${target}'."
+                    else { "ERROR: you are not carrying an oil flask." }
+                _ => "ERROR: you are not carrying '${target}'."
             }
             2 => match target {
                 "wheel" | "valve wheel" | "valve" =>
                     if m.ep2.wheel { "Keep the valve wheel close; the pump north of the quay needs it." }
-                    else { "You are not carrying a valve wheel." }
-                _ => "You are not carrying '${target}'."
+                    else { "ERROR: you are not carrying a valve wheel." }
+                _ => "ERROR: you are not carrying '${target}'."
             }
             _ => match target {
                 "line" | "rope" | "rescue line" | "floating line" =>
                     if m.ep3.rope { "Keep the rescue line coiled; the pilot boat needs it." }
-                    else { "You are not carrying a rescue line." }
-                _ => "You are not carrying '${target}'."
+                    else { "ERROR: you are not carrying a rescue line." }
+                _ => "ERROR: you are not carrying '${target}'."
             }
         }
     }
@@ -823,10 +928,12 @@ translate_verb = |m, cmd| {
                     }
                 _ => Err(Message("You cannot use that in this episode."))
             }
+        # The engine's beam bit means "aimed at the rescue channel";
+        # which compass point that is depends on the seed (see log).
         "aim east" | "turn east" | "point east" | "aim beacon east" | "turn beacon east" | "point beacon east" =>
-            Ok("aim east")
+            Ok(if beam_dir(m.seed) == "east" { "aim east" } else { "aim west" })
         "aim west" | "turn west" | "point west" | "aim beacon west" | "turn beacon west" | "point beacon west" =>
-            Ok("aim west")
+            Ok(if beam_dir(m.seed) == "west" { "aim east" } else { "aim west" })
         "use line" | "use rope" | "throw" | "throw line" | "throw rope" | "toss line" | "throw line to pilot" | "throw rope to pilot" | "toss line to pilot" | "throw line to boat" =>
             Ok("throw line")
         "read" =>
@@ -896,6 +1003,8 @@ canonical_key = |m, cmd| match cmd {
     "next" => "episode ${next_ep_of(m).to_str()}"
     "prev" | "previous" => "episode ${prev_ep_of(m).to_str()}"
     "x" | "inspect" => "examine"
+    "aim east" | "turn east" | "point east" => "aim east"
+    "aim west" | "turn west" | "point west" => "aim west"
     _ =>
         if has_prefix(cmd, "help ") {
             "help"
@@ -984,22 +1093,62 @@ oil_suffix = |oil|
     else if oil <= 10 { " [Oil low: ${oil.to_str()} left]" }
     else { "" }
 
-run_engine_cmd : Model, Str, Str -> Model
-run_engine_cmd = |m, raw_cmd, engine_cmd| {
+# Bank a win / count a loss exactly once per run (flags bit 1/2).
+# Undo does not clear flags or bank, so undo-and-rewin cannot bank
+# twice; banking the last-banked seed again pays 0,
+# so replaying a memorised seed cannot farm the bank.
+settle_terminal : Model -> Model
+settle_terminal = |m| {
+    if all_cleared(m) and !has_bit(m.flags, 1) {
+        gain = if m.banked_seed1 == m.seed + 1 {
+            0
+        } else {
+            score_of(m)
+        }
+        {
+            ..m,
+            bank: cap_add(m.bank, gain, 999999),
+            wins: cap_add(m.wins, 1, 9999),
+            banked_seed1: m.seed + 1,
+            banked_round: m.round,
+            flags: m.flags + 1,
+        }
+    } else if is_lost(m) and !has_bit(m.flags, 2) {
+        { ..m, losses: cap_add(m.losses, 1, 9999), flags: m.flags + 2 }
+    } else {
+        m
+    }
+}
+
+# Only the active episode's real verbs reach its engine. Cross-episode
+# verbs and known-but-nonsense verbs (jump, xyzzy, ...) are a loud
+# ERROR with zero game-state change, never an engine shrug.
+engine_allowed : Model, Str -> Bool
+engine_allowed = |m, engine_cmd| {
+    verbs = match m.active_ep {
+        1 => ["north", "south", "east", "west", "take lantern", "take oil", "light lantern", "ring bell"]
+        2 => ["north", "south", "east", "west", "read note", "take wheel", "fit wheel", "drain", "raise gate", "escort keeper"]
+        _ => ["north", "south", "east", "west", "read log", "take line", "aim east", "aim west", "throw line"]
+    }
+    List.any(verbs, |v| v == engine_cmd)
+}
+
+run_engine_inner : Model, Str, Str -> Model
+run_engine_inner = |m, raw_cmd, engine_cmd| {
     frame = capture_frame(m)
     match m.active_ep {
         1 => {
             rep = Episode.command(m.ep1, engine_cmd)
             changed = ep1_token(rep.state) != ep1_token(m.ep1)
             if changed and m.oil == 0 {
-                { ..m, last_cmd: raw_cmd, notice: "GAME OVER: the lantern is out of oil. [undo] steps back, [reset] replays this seed, [new] starts the next seed.", inspect: "play" }
+                { ..m, last_cmd: raw_cmd, notice: "GAME OVER: the lantern is out of oil. [undo] steps back (debt), [reset]/[new] retry eased on the next seed, debt kept.", inspect: "play" }
             } else if !changed {
                 { ..m, last_cmd: raw_cmd, notice: rep.text, inspect: "play" }
             } else {
                 next_oil = spend_oil(m.oil)
                 next_turns = if m.turns < max_turns { m.turns + 1 } else { m.turns }
                 won_now = !m.ep1.won and rep.state.won
-                base = {
+                raw_base = {
                     ..m,
                     ep1: rep.state,
                     oil: next_oil,
@@ -1008,10 +1157,11 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
                     last_cmd: raw_cmd,
                     inspect: "play",
                 }
+                base = settle_terminal(raw_base)
                 suffix = if won_now and all_cleared(base) {
-                    " ALL 3 EPISODES CLEARED! Final score: ${score_of(base).to_str()}/${max_score.to_str()} - rank: ${rank_of(score_of(base))}. [new] next seed, [reset] replay."
+                    " ALL 3 EPISODES CLEARED! Final score: ${score_of(base).to_str()}/${max_score.to_str()} - grade ${grade_of(base)}, rank: ${rank_of(score_of(base))}, bank ${base.bank.to_str()}. [new]/[reset]: next round, less oil."
                 } else if next_oil == 0 and !all_cleared(base) {
-                    "${if won_now { " EPISODE 1 CLEARED, but" } else { "" }} GAME OVER: lantern out of oil. [undo] [reset] [new]"
+                    "${if won_now { " EPISODE 1 CLEARED, but" } else { "" }} GAME OVER: lantern out of oil, grade ${grade_of(base)} (loss capped at D). [undo] [reset] [new]"
                 } else if won_now {
                     " EPISODE 1 CLEARED! Type 'next' for Episode 2: Floodgate."
                 } else {
@@ -1027,14 +1177,14 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
             next_mask = if new_disc { add_bit(m.disc_mask, disc_ep2_note) } else { m.disc_mask }
             changed = ep2_token(rep.state) != ep2_token(m.ep2) or new_disc
             if changed and m.oil == 0 {
-                { ..m, last_cmd: raw_cmd, notice: "GAME OVER: the lantern is out of oil. [undo] steps back, [reset] replays this seed, [new] starts the next seed.", inspect: "play" }
+                { ..m, last_cmd: raw_cmd, notice: "GAME OVER: the lantern is out of oil. [undo] steps back (debt), [reset]/[new] retry eased on the next seed, debt kept.", inspect: "play" }
             } else if !changed {
                 { ..m, last_cmd: raw_cmd, notice: rep.text, inspect: "play" }
             } else {
                 next_oil = spend_oil(m.oil)
                 next_turns = if m.turns < max_turns { m.turns + 1 } else { m.turns }
                 won_now = !m.ep2.won and rep.state.won
-                base = {
+                raw_base = {
                     ..m,
                     ep2: rep.state,
                     oil: next_oil,
@@ -1044,11 +1194,12 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
                     last_cmd: raw_cmd,
                     inspect: "play",
                 }
+                base = settle_terminal(raw_base)
                 disc_tag = if new_disc { " (+5 discovery!)" } else { "" }
                 suffix = if won_now and all_cleared(base) {
-                    " ALL 3 EPISODES CLEARED! Final score: ${score_of(base).to_str()}/${max_score.to_str()} - rank: ${rank_of(score_of(base))}. [new] next seed, [reset] replay."
+                    " ALL 3 EPISODES CLEARED! Final score: ${score_of(base).to_str()}/${max_score.to_str()} - grade ${grade_of(base)}, rank: ${rank_of(score_of(base))}, bank ${base.bank.to_str()}. [new]/[reset]: next round, less oil."
                 } else if next_oil == 0 and !all_cleared(base) {
-                    "${if won_now { " EPISODE 2 CLEARED, but" } else { "" }} GAME OVER: lantern out of oil. [undo] [reset] [new]"
+                    "${if won_now { " EPISODE 2 CLEARED, but" } else { "" }} GAME OVER: lantern out of oil, grade ${grade_of(base)} (loss capped at D). [undo] [reset] [new]"
                 } else if won_now {
                     " EPISODE 2 CLEARED! Type 'next' for Episode 3: Harbor."
                 } else {
@@ -1064,14 +1215,14 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
             next_mask = if new_disc { add_bit(m.disc_mask, disc_ep3_log) } else { m.disc_mask }
             changed = ep3_token(rep.state) != ep3_token(m.ep3) or new_disc
             if changed and m.oil == 0 {
-                { ..m, last_cmd: raw_cmd, notice: "GAME OVER: the lantern is out of oil. [undo] steps back, [reset] replays this seed, [new] starts the next seed.", inspect: "play" }
+                { ..m, last_cmd: raw_cmd, notice: "GAME OVER: the lantern is out of oil. [undo] steps back (debt), [reset]/[new] retry eased on the next seed, debt kept.", inspect: "play" }
             } else if !changed {
                 { ..m, last_cmd: raw_cmd, notice: rep.text, inspect: "play" }
             } else {
                 next_oil = spend_oil(m.oil)
                 next_turns = if m.turns < max_turns { m.turns + 1 } else { m.turns }
                 won_now = !m.ep3.won and rep.state.won
-                base = {
+                raw_base = {
                     ..m,
                     ep3: rep.state,
                     oil: next_oil,
@@ -1081,19 +1232,30 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
                     last_cmd: raw_cmd,
                     inspect: "play",
                 }
+                base = settle_terminal(raw_base)
                 disc_tag = if new_disc { " (+5 discovery!)" } else { "" }
+                channel_tag = if read_log_hit { " Channel this seed: ${beam_dir(m.seed)}." } else { "" }
                 suffix = if won_now and all_cleared(base) {
-                    " ALL 3 EPISODES CLEARED! Final score: ${score_of(base).to_str()}/${max_score.to_str()} - rank: ${rank_of(score_of(base))}. [new] next seed, [reset] replay."
+                    " ALL 3 EPISODES CLEARED! Final score: ${score_of(base).to_str()}/${max_score.to_str()} - grade ${grade_of(base)}, rank: ${rank_of(score_of(base))}, bank ${base.bank.to_str()}. [new]/[reset]: next round, less oil."
                 } else if next_oil == 0 and !all_cleared(base) {
-                    "${if won_now { " EPISODE 3 CLEARED, but" } else { "" }} GAME OVER: lantern out of oil. [undo] [reset] [new]"
+                    "${if won_now { " EPISODE 3 CLEARED, but" } else { "" }} GAME OVER: lantern out of oil, grade ${grade_of(base)} (loss capped at D). [undo] [reset] [new]"
                 } else if won_now {
                     " EPISODE 3 CLEARED! Switch with 'episode 1' or 'episode 2'."
                 } else {
                     oil_suffix(next_oil)
                 }
-                { ..base, notice: "${rep.text}${disc_tag}${suffix}" }
+                { ..base, notice: "${rep.text}${disc_tag}${channel_tag}${suffix}" }
             }
         }
+    }
+}
+
+run_engine_cmd : Model, Str, Str -> Model
+run_engine_cmd = |m, raw_cmd, engine_cmd| {
+    if engine_allowed(m, engine_cmd) {
+        run_engine_inner(m, raw_cmd, engine_cmd)
+    } else {
+        { ..m, last_cmd: raw_cmd, notice: "ERROR: '${raw_cmd}' does nothing in Episode ${m.active_ep.to_str()} (${episode_name(m.active_ep)}). Nothing changed; goal: ${current_objective(m)}", inspect: "play" }
     }
 }
 
@@ -1101,29 +1263,101 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
 # Command Dispatch
 # ---------------------------------------------------------------------------
 
+next_seed_of : U64 -> U64
+next_seed_of = |seed| if seed + 1 < max_seed { seed + 1 } else { 0 }
+
+# Start the next run on target seed, carrying campaign meta:
+# - after a WIN: bank the net score (once), round+1 (less oil), debt
+#   paid off and hint/undo counters reset;
+# - after a LOSS: round eases down, +4 ease oil, but debt and hint/
+#   undo counters are KEPT (retry never erases debt);
+# - mid-run abandon (reset/new/seed with progress): +10 abandon debt,
+#   everything else kept. Bank/wins/losses always carry.
+start_run : Model, U64, Str -> Model
+start_run = |m, target, last| {
+    if all_cleared(m) {
+        s = settle_terminal(m)
+        {
+            ..init(target),
+            oil: budget_at(target, cap_add(s.round, 1, 99), 0),
+            round: cap_add(s.round, 1, 99),
+            bank: s.bank,
+            wins: s.wins,
+            losses: s.losses,
+            banked_seed1: s.banked_seed1,
+            banked_round: s.banked_round,
+            last_cmd: last,
+        }
+    } else if is_lost(m) {
+        s = settle_terminal(m)
+        eased_round = if s.round > 0 { s.round - 1 } else { 0 }
+        {
+            ..init(target),
+            oil: budget_at(target, eased_round, 4),
+            ease: 4,
+            hints: s.hints,
+            undos: s.undos,
+            debt: s.debt,
+            round: eased_round,
+            bank: s.bank,
+            wins: s.wins,
+            losses: s.losses,
+            banked_seed1: s.banked_seed1,
+            banked_round: s.banked_round,
+            last_cmd: last,
+        }
+    } else {
+        fee = if m.turns > 0 or m.disc_mask > 0 or raw_score_of(m) > 0 { 10 } else { 0 }
+        {
+            ..init(target),
+            oil: budget_at(target, m.round, m.ease),
+            ease: m.ease,
+            hints: m.hints,
+            undos: m.undos,
+            debt: cap_add(m.debt, fee, 999),
+            round: m.round,
+            bank: m.bank,
+            wins: m.wins,
+            losses: m.losses,
+            banked_seed1: m.banked_seed1,
+            banked_round: m.banked_round,
+            last_cmd: last,
+        }
+    }
+}
+
 update_inner : Model, U64, Str -> Model
 update_inner = |m, _pid, raw| {
     cmd = normalize_cmd(raw)
     if cmd == "tick" {
         m
     } else if cmd == "" {
-        { ..m, notice: "Type a command or tap a button below - try [look], [hint], or [help].", inspect: "play" }
+        { ..m, notice: "ERROR: empty command, nothing changed. Type a command or tap a button below - try [look], [hint], or [help].", inspect: "play" }
     } else if cmd == "reset" or cmd == "restart" or cmd == "again" {
-        fresh = init(m.seed)
-        { ..fresh, last_cmd: "reset", notice: "Fresh run started (seed ${m.seed.to_str()}). ${current_look(fresh)}" }
+        # Terminal reset advances the seed (no replaying a revealed
+        # layout); mid-run reset replays the seed at an abandon fee.
+        target = if all_cleared(m) or is_lost(m) { next_seed_of(m.seed) } else { m.seed }
+        fresh = start_run(m, target, "reset")
+        note = if all_cleared(m) {
+            "Round ${(fresh.round + 1).to_str()} started (seed ${fresh.seed.to_str()}, oil ${fresh.oil.to_str()}, channel ${beam_dir(fresh.seed)}). Bank ${fresh.bank.to_str()}; debt paid. ${current_look(fresh)}"
+        } else if is_lost(m) {
+            "Retry eased (+4 oil) on seed ${fresh.seed.to_str()} (oil ${fresh.oil.to_str()}, channel ${beam_dir(fresh.seed)}). Debt ${fresh.debt.to_str()} kept; bank ${fresh.bank.to_str()}. ${current_look(fresh)}"
+        } else {
+            "Fresh run started (seed ${fresh.seed.to_str()}). Debt ${fresh.debt.to_str()} kept; bank ${fresh.bank.to_str()}. ${current_look(fresh)}"
+        }
+        { ..fresh, notice: note }
     } else if cmd == "new" or cmd == "new seed" or cmd == "next seed" {
-        next_seed = if m.seed + 1 < max_seed { m.seed + 1 } else { 0 }
-        fresh = init(next_seed)
-        { ..fresh, last_cmd: "new", notice: "New run started (seed ${next_seed.to_str()}, oil ${oil_budget(next_seed).to_str()}). Goal: clear all 3 episodes before the oil runs out. ${current_look(fresh)}" }
+        fresh = start_run(m, next_seed_of(m.seed), "new")
+        { ..fresh, notice: "New run started (seed ${fresh.seed.to_str()}, oil ${fresh.oil.to_str()}). Round ${(fresh.round + 1).to_str()}, channel ${beam_dir(fresh.seed)}, bank ${fresh.bank.to_str()}, debt ${fresh.debt.to_str()}. Goal: clear all 3 episodes before the oil runs out. ${current_look(fresh)}" }
     } else if cmd == "goal" or cmd == "objective" {
         {
             ..m,
             last_cmd: cmd,
-            notice: "Goal: ${current_objective(m)} Score: ${score_of(m).to_str()}/${max_score.to_str()} (${rank_of(score_of(m))}). Oil: ${m.oil.to_str()}/${oil_cap(m).to_str()}. Cleared: ${episodes_cleared(m).to_str()}/3.",
+            notice: "Goal: ${current_objective(m)} Score: ${score_of(m).to_str()}/${max_score.to_str()} grade ${grade_of(m)} (${rank_of(score_of(m))}), debt -${m.debt.to_str()}, bank ${m.bank.to_str()}, round ${(m.round + 1).to_str()}. Oil: ${m.oil.to_str()}/${oil_cap(m).to_str()}. Cleared: ${episodes_cleared(m).to_str()}/3.",
             inspect: "play",
         }
     } else if cmd == "quit" or cmd == "exit" or cmd == "q" {
-        { ..m, last_cmd: cmd, notice: "The lantern stays lit - no need to quit. [reset] replays this seed, [new] starts the next, or keep playing: [look] [hint].", inspect: "play" }
+        { ..m, last_cmd: cmd, notice: "The lantern stays lit - quitting erases nothing: debt ${m.debt.to_str()} and bank ${m.bank.to_str()} stay. [reset] replays/abandons, [new] next seed, or keep playing: [look] [hint].", inspect: "play" }
     } else if cmd == "records" {
         { ..m, last_cmd: "records", inspect: if m.inspect == "records" { "play" } else { "records" } }
     } else if cmd == "help" or cmd == "?" or cmd == "commands" or has_prefix(cmd, "help ") {
@@ -1142,7 +1376,21 @@ update_inner = |m, _pid, raw| {
         note = "${current_pack(m)} Oil: ${m.oil.to_str()}/${oil_cap(m).to_str()}. Cleared: ${episodes_cleared(m).to_str()}/3."
         { ..m, last_cmd: cmd, notice: note, inspect: "play" }
     } else if cmd == "hint" or cmd == "hints" or has_prefix(cmd, "hint ") {
-        { ..m, last_cmd: "hint", notice: current_hint(m), inspect: "play" }
+        if all_cleared(m) or is_lost(m) {
+            { ..m, last_cmd: "hint", notice: current_hint(m), inspect: "play" }
+        } else if m.hints >= max_hints {
+            { ..m, last_cmd: "hint", notice: "ERROR: hint cap reached (${max_hints.to_str()}/${max_hints.to_str()} this run), nothing changed. Goal: ${current_objective(m)}", inspect: "play" }
+        } else {
+            cost = 5 * (m.hints + 1)
+            {
+                ..m,
+                hints: m.hints + 1,
+                debt: cap_add(m.debt, cost, 999),
+                last_cmd: "hint",
+                notice: "${current_hint(m)} (Hint ${(m.hints + 1).to_str()}/${max_hints.to_str()}, -${cost.to_str()} debt; total debt ${cap_add(m.debt, cost, 999).to_str()}.)",
+                inspect: "play",
+            }
+        }
     } else if cmd == "oil" or cmd == "lantern" {
         {
             ..m,
@@ -1157,12 +1405,12 @@ update_inner = |m, _pid, raw| {
         match RocText.canonical_u64(arg) {
             Ok(n) =>
                 if n < max_seed {
-                    fresh = init(n)
-                    { ..fresh, last_cmd: cmd, notice: "Seed set to ${n.to_str()}. ${weather_of(n)} ${current_look(fresh)}" }
+                    fresh = start_run(m, n, cmd)
+                    { ..fresh, notice: "Seed set to ${n.to_str()}. ${weather_of(n)} Channel ${beam_dir(n)}, oil ${fresh.oil.to_str()}, bank ${fresh.bank.to_str()}, debt ${fresh.debt.to_str()} kept. ${current_look(fresh)}" }
                 } else {
-                    { ..m, last_cmd: cmd, notice: "Seed must be a number from 0 to 999999.", inspect: "play" }
+                    { ..m, last_cmd: cmd, notice: "ERROR: seed must be a number from 0 to 999999. Nothing changed.", inspect: "play" }
                 }
-            Err(_) => { ..m, last_cmd: cmd, notice: "Usage: seed <0..999999>.", inspect: "play" }
+            Err(_) => { ..m, last_cmd: cmd, notice: "ERROR: usage: seed <0..999999>. Nothing changed.", inspect: "play" }
         }
     } else if cmd == "next" {
         switch_episode(m, next_ep_of(m), cmd)
@@ -1172,13 +1420,13 @@ update_inner = |m, _pid, raw| {
         arg = strip_prefix(cmd, "episode ")
         match parse_episode_target(arg) {
             Ok(ep) => switch_episode(m, ep, cmd)
-            Err(_) => { ..m, last_cmd: cmd, notice: "Choose episode 1 (bell), 2 (floodgate), or 3 (harbor).", inspect: "play" }
+            Err(_) => { ..m, last_cmd: cmd, notice: "ERROR: choose episode 1 (bell), 2 (floodgate), or 3 (harbor). Nothing changed.", inspect: "play" }
         }
     } else if List.take_first(Str.to_utf8(cmd), 3) == Str.to_utf8("ep ") {
         arg = strip_prefix(cmd, "ep ")
         match parse_episode_target(arg) {
             Ok(ep) => switch_episode(m, ep, cmd)
-            Err(_) => { ..m, last_cmd: cmd, notice: "Choose ep 1 (bell), 2 (floodgate), or 3 (harbor).", inspect: "play" }
+            Err(_) => { ..m, last_cmd: cmd, notice: "ERROR: choose ep 1 (bell), 2 (floodgate), or 3 (harbor). Nothing changed.", inspect: "play" }
         }
     } else if List.take_first(Str.to_utf8(cmd), 8) == Str.to_utf8("look at ") {
         do_examine(m, strip_prefix(cmd, "look at "), cmd)
@@ -1195,21 +1443,21 @@ update_inner = |m, _pid, raw| {
     } else if List.take_first(Str.to_utf8(cmd), 5) == Str.to_utf8("drop ") {
         do_drop(m, strip_prefix(cmd, "drop "), cmd)
     } else if cmd == "episode" or cmd == "ep" {
-        { ..m, last_cmd: cmd, notice: "Choose [episode 1] Signal Bell, [episode 2] Floodgate, or [episode 3] Harbor.", inspect: "play" }
+        { ..m, last_cmd: cmd, notice: "ERROR: choose [episode 1] Signal Bell, [episode 2] Floodgate, or [episode 3] Harbor. Nothing changed.", inspect: "play" }
     } else if has_prefix(cmd, "go ") and !is_direction(strip_prefix(cmd, "go ")) {
-        { ..m, last_cmd: cmd, notice: "Go where? Exits here: ${current_exits(m)}. Try [north] [south] [east] [west] [up] [down].", inspect: "play" }
+        { ..m, last_cmd: cmd, notice: "ERROR: go where? Nothing changed. Exits here: ${current_exits(m)}.", inspect: "play" }
     } else if has_prefix(cmd, "look ") {
         do_examine(m, strip_prefix(cmd, "look "), cmd)
     } else if !known_verb(cmd) {
         {
             ..m,
             last_cmd: cmd,
-            notice: "I don't know '${first_word(cmd)}'. Goal: ${current_objective(m)} Try a button below, [hint], or [help].",
+            notice: "ERROR: I don't know '${first_word(cmd)}'. Nothing changed. Goal: ${current_objective(m)} Try a button below, [hint], or [help].",
             inspect: "play",
         }
     } else {
         match translate_verb(m, cmd) {
-            Err(Message(msg)) => { ..m, last_cmd: cmd, notice: msg, inspect: "play" }
+            Err(Message(msg)) => { ..m, last_cmd: cmd, notice: "ERROR: ${msg} Nothing changed.", inspect: "play" }
             Ok(engine_cmd) => run_engine_cmd(m, cmd, engine_cmd)
         }
     }
@@ -1363,6 +1611,9 @@ panel_body = |m| match m.inspect {
                 box_line("  goal | seed N          Current objective, or set seed"),
                 box_line("  saves | score | legend Checkpoints, score, and map legend"),
                 box_line("  records                View run record JSON (raw in stdio)"),
+                box_line("  hint costs debt 5,10,15.. (max 6/run); undo #2+ costs 2,4,6.."),
+                box_line("  Win banks net score, next round has less oil; loss retries"),
+                box_line("  eased on a new seed but keeps debt. Grade S-F; loss caps at D."),
                 box_line(""),
             ],
             box_wrapped(current_engine_help(m)),
@@ -1376,6 +1627,7 @@ panel_body = |m| match m.inspect {
         box_line("  Discoveries: examine items and read logs for +5 pts each (12 max)"),
         box_line("  Completion bonus: +20 pts when all 3 episodes are cleared."),
         box_line("  Oil burns on every state-changing move; at 0 the run is lost"),
+        box_line("  Seed sets oil + rescue channel (even=east, odd=west; read log)"),
         box_line("  Type 'look' to return to play."),
     ]
     "saves" => [
@@ -1402,6 +1654,7 @@ panel_body = |m| match m.inspect {
             box_line("  Discoveries:       ${dp.to_str()}/60   (${dc.to_str()}/${max_disc.to_str()} found)"),
             box_line("  All-Clear Bonus:   ${bn.to_str()}/20"),
             box_line("  Rank: ${rank_of(score_of(m))}   Oil: ${m.oil.to_str()}/${oil_cap(m).to_str()}  Turns: ${m.turns.to_str()}  Seed: ${m.seed.to_str()}"),
+            box_line("  Grade: ${grade_of(m)}  Bank: ${m.bank.to_str()}  Round: ${(m.round + 1).to_str()}  Debt: -${m.debt.to_str()}  Hints: ${m.hints.to_str()}/${max_hints.to_str()}  W/L: ${m.wins.to_str()}/${m.losses.to_str()}"),
             box_line("  Type 'look' to return to play."),
         ]
     }
@@ -1410,7 +1663,7 @@ panel_body = |m| match m.inspect {
         box_line("  app_id: ${app_id}   outcome: ${outcome_of(m)}"),
         box_line("  episode: ${m.active_ep.to_str()} (${episode_name(m.active_ep)})   cleared: ${episodes_cleared(m).to_str()}/3"),
         box_line("  score: ${score_of(m).to_str()}/${max_score.to_str()}   oil: ${m.oil.to_str()}/${oil_cap(m).to_str()}   turns: ${m.turns.to_str()}"),
-        box_line("  discoveries: ${count_discoveries(m.disc_mask).to_str()}/${max_disc.to_str()}   seed: ${m.seed.to_str()}"),
+        box_line("  discoveries: ${count_discoveries(m.disc_mask).to_str()}/${max_disc.to_str()}   seed: ${m.seed.to_str()}   grade: ${grade_of(m)}   bank: ${m.bank.to_str()}   debt: -${m.debt.to_str()}"),
         box_line("  ep1: ${ep1_token(m.ep1)}  ep2: ${ep2_token(m.ep2)}  ep3: ${ep3_token(m.ep3)}"),
         box_line("  Type 'look' to return to play."),
     ]
@@ -1435,9 +1688,16 @@ panel_body = |m| match m.inspect {
 # box stays live either way - buttons are shortcuts, not a replacement.
 button_lines : Model -> List(Str)
 button_lines = |m| {
-    core = box_line("Buttons: [look] [hint] [inv] [score] [undo] [goal] [help]")
-    move = box_line("Move:    [north] [south] [east] [west] [up] [down] [next]")
-    meta = box_line("Meta:    [episode 1] [episode 2] [episode 3] [reset] [new]")
+    # Every row starts "Buttons:" and lists exact accepted command
+    # strings for the CURRENT room/state only: no [north] into the
+    # dark stair, no [fit wheel] away from the pump, no [hint] past
+    # the hint cap. Typed commands stay live alongside the buttons.
+    core = if m.hints >= max_hints and !all_cleared(m) and !is_lost(m) {
+        box_line("Buttons: [look] [inv] [score] [undo] [goal] [help]")
+    } else {
+        box_line("Buttons: [look] [hint] [inv] [score] [undo] [goal] [help]")
+    }
+    meta = box_line("Buttons: [episode 1] [episode 2] [episode 3] [next] [reset] [new]")
     if is_lost(m) {
         [
             box_line("GAME OVER - Buttons: [undo] [reset] [new] [score] [records]"),
@@ -1451,15 +1711,74 @@ button_lines = |m| {
             meta,
         ]
     } else {
-        actions = match m.active_ep {
-            1 => [box_line("Actions: [take lantern] [take oil] [light lantern] [ring bell]")]
-            2 => [
-                box_line("Actions: [read note] [take wheel] [fit wheel] [drain]"),
-                box_line("         [raise gate] [escort keeper] [examine gate]"),
-            ]
-            _ => [box_line("Actions: [read log] [take line] [aim east] [throw line]")]
+        moves = match m.active_ep {
+            1 => match m.ep1.room {
+                Episode.Room.Entry => if m.ep1.lit { "[east] [north] [up]" } else { "[east]" }
+                Episode.Room.Workshop => "[west]"
+                Episode.Room.BellVault => "[south] [down]"
+            }
+            2 => match m.ep2.room {
+                Floodgate.Room.Quay => "[north] [east] [west]"
+                Floodgate.Room.Store => "[west]"
+                Floodgate.Room.Pump => "[south]"
+                Floodgate.Room.Gate => "[east]"
+            }
+            _ => match m.ep3.room {
+                Harbor.Room.Pier => "[east] [north] [up]"
+                Harbor.Room.Shed => "[west]"
+                Harbor.Room.Tower => "[south] [down]"
+            }
         }
-        List.concat(List.concat([core, move], actions), [meta])
+        actions = match m.active_ep {
+            1 => match m.ep1.room {
+                Episode.Room.Entry =>
+                    if m.ep1.lantern { "[examine lantern] [examine stair]" }
+                    else { "[take lantern] [examine lantern] [examine stair]" }
+                Episode.Room.Workshop =>
+                    if m.ep1.lantern and m.ep1.oil and !m.ep1.lit { "[light lantern] [examine oil]" }
+                    else if m.ep1.oil or m.ep1.lit { "[examine oil] [examine bench]" }
+                    else { "[take oil] [examine oil] [examine bench]" }
+                Episode.Room.BellVault =>
+                    if m.ep1.won { "[examine bell]" } else { "[ring bell] [examine bell]" }
+            }
+            2 => match m.ep2.room {
+                Floodgate.Room.Quay => "[examine room]"
+                Floodgate.Room.Store =>
+                    if m.ep2.wheel or m.ep2.running { "[read note] [examine note]" }
+                    else { "[read note] [take wheel] [examine wheel]" }
+                Floodgate.Room.Pump =>
+                    if m.ep2.wheel and !m.ep2.running { "[fit wheel] [examine pump]" }
+                    else if m.ep2.running and !m.ep2.drained { "[drain] [examine pump]" }
+                    else { "[examine pump]" }
+                Floodgate.Room.Gate =>
+                    if m.ep2.won { "[examine gate]" }
+                    else if m.ep2.open { "[escort keeper] [examine gate]" }
+                    else { "[raise gate] [examine gate]" }
+            }
+            _ => match m.ep3.room {
+                Harbor.Room.Pier => "[throw line] [examine boat]"
+                Harbor.Room.Shed =>
+                    if m.ep3.rope { "[read log] [examine log]" }
+                    else { "[read log] [take line] [examine line]" }
+                Harbor.Room.Tower => "[aim east] [aim west] [examine beacon]"
+            }
+        }
+        [core, box_line("Buttons: ${moves}"), box_line("Buttons: ${actions}"), meta]
+    }
+}
+
+danger_line : Model -> Str
+danger_line = |m| {
+    if all_cleared(m) {
+        "Danger: none - anthology cleared; [new]/[reset] starts a harder round."
+    } else if is_lost(m) {
+        "DANGER: lantern out - run LOST, grade capped at D; retry keeps debt."
+    } else if m.oil <= 5 {
+        "DANGER: oil critical (${m.oil.to_str()}) - at 0 the run is LOST."
+    } else if m.oil <= 10 {
+        "Danger: oil low (${m.oil.to_str()}); every move burns 1, 0 = LOST."
+    } else {
+        "Danger: oil burns 1 per move; at 0 with episodes open the run is LOST."
     }
 }
 
@@ -1471,6 +1790,8 @@ view = |m| {
         box_line("BRASS LANTERN IF      ${ep_hdr}      Score: ${score_of(m).to_str()}/${max_score.to_str()}"),
         box_line("Oil: ${m.oil.to_str()}/${oil_cap(m).to_str()}  Turns: ${m.turns.to_str()}  Cleared: ${episodes_cleared(m).to_str()}/3  Disc: ${count_discoveries(m.disc_mask).to_str()}/${max_disc.to_str()}  Seed: ${m.seed.to_str()}"),
         box_line("Goal: ${current_objective(m)}"),
+        box_line(danger_line(m)),
+        box_line("Score: ${score_of(m).to_str()}/${max_score.to_str()} Grade: ${grade_of(m)} Bank: ${m.bank.to_str()} Round: ${(m.round + 1).to_str()} Debt: -${m.debt.to_str()} Hints: ${m.hints.to_str()}/${max_hints.to_str()}"),
         border_line,
     ]
     prompt_line = if m.last_cmd == "" { "> (type a command, tap a button, or 'help')" } else { "> ${m.last_cmd}" }
@@ -1556,6 +1877,15 @@ records = |m| {
         "\"max_discoveries\":${max_disc.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"max_score\":${max_score.to_str()}",
+        "\"grade\":${json_quote(grade_of(m))}",
+        "\"bank\":${m.bank.to_str()}",
+        "\"round\":${(m.round + 1).to_str()}",
+        "\"debt\":${m.debt.to_str()}",
+        "\"hints\":${m.hints.to_str()}",
+        "\"undos\":${m.undos.to_str()}",
+        "\"wins\":${m.wins.to_str()}",
+        "\"losses\":${m.losses.to_str()}",
+        "\"beam_dir\":${json_quote(beam_dir(m.seed))}",
         "\"outcome\":${json_quote(outcome)}",
         "\"checkpoints\":${ckpts}",
         "\"snapshot\":${json_quote(snap)}",
@@ -1566,6 +1896,9 @@ records = |m| {
 # ---------------------------------------------------------------------------
 # Canonical Versioned Snapshot / Restore
 # Format: BL1:<seed>:<ep>:<ep1_body>:<ep2_body>:<ep3_body>:<oil>:<turns>:<disc_mask>
+# plus, only when campaign meta is nonzero, an additive suffix
+# :<hints>:<undos>:<debt>:<bank>:<round>:<wins>:<losses>:<ease>
+# :<banked_seed+1>:<banked_round>:<flags>. Legacy saves restore as-is.
 # Every episode body is strictly validated through its id-brass-lantern parser.
 # Malformed, padded, unknown-version, or unreachable input falls back to init(0).
 # ---------------------------------------------------------------------------
@@ -1575,7 +1908,7 @@ snapshot = |m| {
     b1 = strip_prefix(ep1_token(m.ep1), "BL1:")
     b2 = strip_prefix(ep2_token(m.ep2), "BL3:")
     b3 = strip_prefix(ep3_token(m.ep3), "BL2:")
-    Str.join_with([
+    legacy = Str.join_with([
         "BL1",
         m.seed.to_str(),
         m.active_ep.to_str(),
@@ -1586,6 +1919,102 @@ snapshot = |m| {
         m.turns.to_str(),
         m.disc_mask.to_str(),
     ], ":")
+    meta = [m.hints, m.undos, m.debt, m.bank, m.round, m.wins, m.losses, m.ease, m.banked_seed1, m.banked_round, m.flags]
+    # Additive suffix only: a run with no campaign meta encodes
+    # byte-identically to the legacy format.
+    if List.all(meta, |v| v == 0) {
+        legacy
+    } else {
+        "${legacy}:${Str.join_with(List.map(meta, |v| v.to_str()), ":")}"
+    }
+}
+
+# Minimum state-changing moves each cleared episode requires; a save
+# claiming a clear in fewer turns is forged.
+min_win_turns : Model -> U64
+min_win_turns = |m| {
+    t1 = if m.ep1.won { 7 } else { 0 }
+    t2 = if m.ep2.won { 10 } else { 0 }
+    t3 = if m.ep3.won { 7 } else { 0 }
+    t1 + t2 + t3
+}
+
+restore_checked : Str, U64, U64, Str, Str, Str, U64, U64, U64, List(U64) -> Model
+restore_checked = |raw, seed, ep, b1, b2, b3, oil, turns, disc, meta| {
+    match meta {
+        [hints, undos, debt, bank, round, wins, losses, ease, banked_seed1, banked_round, flags] => {
+            meta_ok =
+                hints <= max_hints and undos <= 999 and debt <= 999 and
+                bank <= 999999 and round <= 99 and wins <= 9999 and
+                losses <= 9999 and ease <= 4 and banked_seed1 <= max_seed and
+                banked_round <= 99 and flags <= 3 and
+                debt >= hint_debt_total(hints) + undo_debt_total(undos)
+            # Every turn burns 1 oil from a start of at most 60 (legacy
+            # ceiling), so oil + turns can never exceed 60 in real play.
+            bounds_ok =
+                seed < max_seed and ep >= 1 and ep <= 3 and oil <= max_oil and
+                turns <= max_turns and disc <= max_disc_mask and
+                oil + turns <= max_oil and meta_ok
+            if !bounds_ok {
+                init(0)
+            } else {
+                match (
+                    Checkpoint.restore("BL1:${b1}"),
+                    FloodgateCheckpoint.restore("BL3:${b2}"),
+                    Harbor.restore("BL2:${b3}"),
+                ) {
+                    (Ok(ep1), Ok(ep2), Ok(ep3)) => {
+                        base : Model
+                        base = {
+                            seed,
+                            active_ep: ep,
+                            ep1,
+                            ep2,
+                            ep3,
+                            oil,
+                            turns,
+                            disc_mask: disc,
+                            undo_stack: [],
+                            hints,
+                            undos,
+                            debt,
+                            bank,
+                            round,
+                            wins,
+                            losses,
+                            ease,
+                            banked_seed1,
+                            banked_round,
+                            flags,
+                            last_cmd: "",
+                            notice: "",
+                            inspect: "play",
+                        }
+                        progressed =
+                            ep1_token(ep1) != "BL1:E0000" or
+                            ep2_token(ep2) != "BL3:Q00000" or
+                            ep3_token(ep3) != "BL2:P000"
+                        travel_disc =
+                            has_bit(disc, disc_ep1_bell) or has_bit(disc, disc_ep2_note) or
+                            has_bit(disc, disc_ep2_wheel) or has_bit(disc, disc_ep2_pump) or
+                            has_bit(disc, disc_ep2_gate) or has_bit(disc, disc_ep3_log) or
+                            has_bit(disc, disc_ep3_line) or has_bit(disc, disc_ep3_beacon)
+                        plausible =
+                            turns >= min_win_turns(base) and
+                            (turns > 0 or (!progressed and !travel_disc)) and
+                            (!has_bit(disc, disc_ep1_bell) or ep1.lit)
+                        if plausible and snapshot(base) == raw {
+                            { ..base, notice: current_look(base) }
+                        } else {
+                            init(0)
+                        }
+                    }
+                    _ => init(0)
+                }
+            }
+        }
+        _ => init(0)
+    }
 }
 
 restore : Str -> Model
@@ -1599,39 +2028,30 @@ restore = |raw| match Str.split_on(raw, ":") {
             RocText.canonical_u64(disc_s),
         ) {
             (Ok(seed), Ok(ep), Ok(oil), Ok(turns), Ok(disc)) =>
-                if seed >= max_seed or ep < 1 or ep > 3 or oil > max_oil or turns > max_turns or disc > max_disc_mask {
-                    init(0)
-                } else {
-                    match (
-                        Checkpoint.restore("BL1:${b1}"),
-                        FloodgateCheckpoint.restore("BL3:${b2}"),
-                        Harbor.restore("BL2:${b3}"),
-                    ) {
-                        (Ok(ep1), Ok(ep2), Ok(ep3)) => {
-                            base : Model
-                            base = {
-                                seed,
-                                active_ep: ep,
-                                ep1,
-                                ep2,
-                                ep3,
-                                oil,
-                                turns,
-                                disc_mask: disc,
-                                undo_stack: [],
-                                last_cmd: "",
-                                notice: "",
-                                inspect: "play",
-                            }
-                            if snapshot(base) == raw {
-                                { ..base, notice: current_look(base) }
-                            } else {
-                                init(0)
-                            }
-                        }
-                        _ => init(0)
-                    }
-                }
+                restore_checked(raw, seed, ep, b1, b2, b3, oil, turns, disc, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            _ => init(0)
+        }
+    ["BL1", seed_s, ep_s, b1, b2, b3, oil_s, turns_s, disc_s, h_s, u_s, d_s, bk_s, r_s, w_s, l_s, e_s, bs_s, br_s, f_s] =>
+        match (
+            RocText.canonical_u64(seed_s),
+            RocText.canonical_u64(ep_s),
+            RocText.canonical_u64(oil_s),
+            RocText.canonical_u64(turns_s),
+            RocText.canonical_u64(disc_s),
+            RocText.canonical_u64(h_s),
+            RocText.canonical_u64(u_s),
+            RocText.canonical_u64(d_s),
+            RocText.canonical_u64(bk_s),
+            RocText.canonical_u64(r_s),
+            RocText.canonical_u64(w_s),
+            RocText.canonical_u64(l_s),
+            RocText.canonical_u64(e_s),
+            RocText.canonical_u64(bs_s),
+            RocText.canonical_u64(br_s),
+            RocText.canonical_u64(f_s),
+        ) {
+            (Ok(seed), Ok(ep), Ok(oil), Ok(turns), Ok(disc), Ok(h), Ok(u), Ok(d), Ok(bk), Ok(r), Ok(w), Ok(l), Ok(e), Ok(bs), Ok(br), Ok(f)) =>
+                restore_checked(raw, seed, ep, b1, b2, b3, oil, turns, disc, [h, u, d, bk, r, w, l, e, bs, br, f])
             _ => init(0)
         }
     _ => init(0)
@@ -2068,18 +2488,25 @@ expect {
 expect {
     fresh = view(init(0))
     ep2 = view(update(init(0), 1, "episode 2"))
+    ep2_pump = view(play(init(0), ["episode 2", "east", "take wheel", "west", "north"]))
     ep3 = view(update(init(0), 1, "episode 3"))
+    ep3_tower = view(play(init(0), ["episode 3", "north"]))
     typed = view(update(init(0), 1, "look"))
     has_substr(fresh, "Goal: Ep1: take the brass lantern") and
         has_substr(fresh, "Buttons: [look] [hint] [inv] [score] [undo]") and
         has_substr(fresh, "[take lantern]") and
-        has_substr(fresh, "[north]") and
+        has_substr(fresh, "Buttons: [east]") and
+        !has_substr(fresh, "[north]") and
+        !has_substr(fresh, "[ring bell]") and
+        has_substr(fresh, "Danger: oil burns 1 per move") and
+        has_substr(fresh, "Score: 0/400 Grade: F Bank: 0 Round: 1 Debt: -0") and
         has_substr(fresh, "[episode 1]") and
         has_substr(fresh, "[reset] [new]") and
         has_substr(fresh, "> (type a command, tap a button") and
-        has_substr(ep2, "[fit wheel]") and
-        has_substr(ep2, "[raise gate]") and
-        has_substr(ep3, "[aim east]") and
+        !has_substr(ep2, "[fit wheel]") and
+        has_substr(ep2_pump, "[fit wheel]") and
+        has_substr(ep3, "[throw line]") and
+        has_substr(ep3_tower, "[aim east] [aim west]") and
         has_substr(typed, "> look") and
         has_substr(typed, "Buttons:") and
         view_is_clean(fresh) and
@@ -2133,11 +2560,15 @@ expect {
         last_drop.oil == 0 and
         outcome_of(last_drop) == "won" and
         fresh.seed == 1 and
-        fresh.oil == oil_budget(1) and
+        fresh.oil == budget_at(1, 1, 0) and
+        fresh.round == 1 and
+        fresh.bank == 340 and
         score_of(fresh) == 0 and
         fresh.last_cmd == "new" and
         has_substr(fresh.notice, "New run started (seed 1") and
-        replay.seed == 0 and
+        replay.seed == 1 and
+        replay.round == 1 and
+        replay.bank == 340 and
         score_of(replay) == 0 and
         replay.last_cmd == "reset"
 }
@@ -2198,4 +2629,146 @@ expect {
         rank_of(400) == "Harbor Legend" and
         has_substr(view(update(init(0), 1, "score")), "Rank: New Arrival") and
         play(init(999999), ["new"]).seed == 0
+}
+
+# 45. Hints are capped with escalating debt (5,10,15,...) that undo,
+# reset, and snapshot/restore cannot erase.
+expect {
+    m = play(init(0), ["hint", "hint", "hint"])
+    capped = play(init(0), ["hint", "hint", "hint", "hint", "hint", "hint", "hint"])
+    reset = play(init(0), ["take lantern", "hint", "reset"])
+    undone = play(init(0), ["hint", "take lantern", "undo"])
+    rest = restore(snapshot(m))
+    m.hints == 3 and m.debt == 30 and
+        capped.hints == max_hints and capped.debt == 105 and
+        has_substr(capped.notice, "ERROR: hint cap") and
+        !has_substr(view(capped), "[hint]") and
+        reset.debt == 15 and reset.hints == 1 and reset.seed == 0 and
+        undone.debt == 5 and undone.hints == 1 and !undone.ep1.lantern and
+        rest.debt == 30 and rest.hints == 3 and snapshot(rest) == snapshot(m)
+}
+
+# 46. Undo debt escalates after the first free undo; a win banks the
+# net score once (undo-and-rewin cannot bank twice) and [new]
+# escalates to a tighter-oil next round with debt paid.
+expect {
+    undos = play(init(0), ["take lantern", "east", "undo", "undo"])
+    cmds = [
+        "take lantern", "east", "take oil", "west", "light lantern", "north", "ring bell",
+        "episode 2", "east", "take wheel", "west", "north", "fit wheel", "drain",
+        "south", "west", "raise gate", "escort keeper",
+        "episode 3", "east", "take line", "west", "north", "aim east", "south", "throw line",
+    ]
+    won = play(init(0), cmds)
+    rewon = play(won, ["undo", "throw line"])
+    next = update(won, 1, "new")
+    undos.undos == 2 and undos.debt == 2 and !undos.ep1.lantern and
+        won.bank == 340 and won.wins == 1 and grade_of(won) == "A" and
+        rewon.bank == 340 and rewon.wins == 1 and all_cleared(rewon) and
+        next.seed == 1 and next.round == 1 and next.oil == 32 and
+        next.bank == 340 and next.debt == 0 and next.hints == 0
+}
+
+# 47. Loss is capped at grade D, counted once, and retry advances the
+# seed (new layout), eases oil, and keeps debt/hints.
+expect {
+    lost = play({ ..init(0), oil: 2 }, ["hint", "take lantern", "east"])
+    retry = update(lost, 1, "reset")
+    rich_lost = play({ ..init(0), oil: 18 }, [
+        "x lantern", "x stair", "take lantern", "e", "x oil", "take oil", "w",
+        "light lantern", "n", "x bell", "ring bell",
+        "next", "e", "x wheel", "take wheel", "w", "n", "x pump", "fit wheel",
+        "drain", "s", "w", "x gate", "raise gate", "escort keeper", "east",
+    ])
+    outcome_of(lost) == "lost" and lost.losses == 1 and lost.debt == 5 and
+        grade_of(lost) == "F" and
+        retry.seed == 1 and retry.ease == 4 and retry.oil == 38 and
+        retry.debt == 5 and retry.hints == 1 and retry.losses == 1 and
+        beam_dir(retry.seed) == "west" and
+        outcome_of(rich_lost) == "lost" and score_of(rich_lost) == 255 and
+        grade_of(rich_lost) == "D"
+}
+
+# 48. Seed flips the rescue channel: odd seeds need aim west (the log,
+# objective, and hint say so); a memorised aim east fails there.
+expect {
+    ep3 = ["episode 3", "east", "read log", "take line", "west", "north"]
+    wrong = play(init(1), List.concat(ep3, ["aim east", "south", "throw line"]))
+    right = play(init(1), List.concat(ep3, ["aim west", "south", "throw line"]))
+    logged = play(init(1), ["episode 3", "east", "read log"])
+    objective = view(play(init(1), ["episode 3", "east", "take line", "west"]))
+    beam_dir(0) == "east" and beam_dir(1) == "west" and
+        !wrong.ep3.won and !wrong.ep3.beam and
+        right.ep3.won and right.ep3.beam and
+        has_substr(logged.notice, "Channel this seed: west") and
+        has_substr(objective, "aim the beacon west")
+}
+
+# 49. Junk, cross-episode, and malformed input are loud ERRORs with
+# zero game-state change (snapshot-identical).
+expect {
+    m0 = play(init(0), ["take lantern"])
+    junk = ["frobnicate", "jump", "drain", "examine sword", "seed abc", "go nowhere", "", "xyzzy"]
+    List.all(junk, |c| {
+        r = update(m0, 1, c)
+        has_substr(r.notice, "ERROR:") and snapshot(r) == snapshot(m0) and
+            r.turns == m0.turns and r.oil == m0.oil and r.debt == m0.debt
+    })
+}
+
+# 50. Snapshot suffix round-trips campaign meta; forged debt below
+# the hint/undo floor, oil+turns over the legacy ceiling, and clears
+# in too few turns are rejected to a fresh run.
+expect {
+    m = play(init(0), ["hint", "take lantern"])
+    fresh_tok = snapshot(init(0))
+    forged = [
+        "BL1:0:1:E0000:Q00000:P000:40:0:0:3:0:0:0:0:0:0:0:0:0:0",
+        "BL1:0:1:V1011:Q00000:P000:60:7:0",
+        "BL1:0:1:V1011:Q00000:P000:34:6:0",
+        "BL1:0:1:E0000:Q00000:P000:40:0:8",
+    ]
+    has_substr(snapshot(m), ":1:0:5:0:0:0:0:0:0:0:0") and
+        restore(snapshot(m)).debt == 5 and
+        List.all(forged, |t| snapshot(restore(t)) == fresh_tok)
+}
+
+# 51. Abandoning mid-run (reset/seed) costs debt and preserves bank;
+# quit preserves everything; re-winning the last-banked seed via a
+# seed jump pays no second bank.
+expect {
+    cmds = [
+        "take lantern", "east", "take oil", "west", "light lantern", "north", "ring bell",
+        "episode 2", "east", "take wheel", "west", "north", "fit wheel", "drain",
+        "south", "west", "raise gate", "escort keeper",
+        "episode 3", "east", "take line", "west", "north", "aim east", "south", "throw line",
+    ]
+    won = play(init(0), cmds)
+    rewon = play(play(won, ["seed 0"]), cmds)
+    play(init(0), ["take lantern", "reset"]).debt == 10 and
+        play(init(0), ["reset"]).debt == 0 and
+        play(init(0), ["take lantern", "seed 5"]).debt == 10 and
+        play(init(0), ["take lantern", "seed 5"]).seed == 5 and
+        play(init(0), ["hint", "quit"]).debt == 5 and
+        rewon.bank == 340 and all_cleared(rewon)
+}
+
+# 52. Grade ladder, danger tiers, and records carry grade/bank/channel.
+expect {
+    cmds = [
+        "take lantern", "east", "take oil", "west", "light lantern", "north", "ring bell",
+        "episode 2", "east", "take wheel", "west", "north", "fit wheel", "drain",
+        "south", "west", "raise gate", "escort keeper",
+        "episode 3", "east", "take line", "west", "north", "aim east", "south", "throw line",
+    ]
+    won = play(init(0), cmds)
+    perfect = { ..won, disc_mask: max_disc_mask }
+    low = view({ ..init(0), oil: 3 })
+    grade_of(init(0)) == "F" and grade_of(won) == "A" and
+        grade_of(perfect) == "S" and score_of(perfect) == 400 and
+        has_substr(low, "DANGER: oil critical (3)") and
+        has_substr(records(won), "\"grade\":\"A\"") and
+        has_substr(records(won), "\"bank\":340") and
+        has_substr(records(won), "\"beam_dir\":\"east\"") and
+        view_is_clean(low) and view_is_clean(view(won))
 }

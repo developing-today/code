@@ -33,7 +33,10 @@ import lib.RocJson
 ##                      quit/score; the calculator and tape pause/hide during
 ##                      a round; the seed picks one of eight quantity
 ##                      variants, winning raises the difficulty for the
-##                      next campaign; add1/add10/add100/add1000 and the
+##                      next campaign and losing eases it by one step;
+##                      hints add escalating score debt (15, then 30) that
+##                      survives quit/reset/restore until a correct guess
+##                      pays it; add1/add10/add100/add1000 and the
 ##                      matching sub* commands build a button guess that a
 ##                      bare `guess` submits, so the declared Buttons row
 ##                      alone can play a whole game)
@@ -68,6 +71,7 @@ Model : {
     game_difficulty : U64,
     game_misses : U64,
     game_pending : U64,
+    game_debt : U64,
     prev_level : U64,
     prev_score : U64,
     prev_lives : U64,
@@ -78,6 +82,7 @@ Model : {
     prev_campaign : U64,
     prev_difficulty : U64,
     prev_misses : U64,
+    prev_debt : U64,
     has_prev : Bool,
 }
 
@@ -188,6 +193,7 @@ init = |seed| {
     game_difficulty: 0,
     game_misses: 0,
     game_pending: 0,
+    game_debt: 0,
     prev_level: 0,
     prev_score: 0,
     prev_lives: 3,
@@ -198,6 +204,7 @@ init = |seed| {
     prev_campaign: 0,
     prev_difficulty: 0,
     prev_misses: 0,
+    prev_debt: 0,
     has_prev: Bool.False,
 }
 
@@ -225,7 +232,7 @@ buttons_of = |model| {
 }
 
 help_text : Str
-help_text = "COMMANDS: convert <expr> | <expr> | rates | pinned | units | rate <code> <per-eur> | clear | reset | help | usage | play | guess [<n>] | add1/add10/add100/add1000/sub1/sub10/sub100/sub1000 (build a button guess) | hint | undo | next | quit | score."
+help_text = "COMMANDS: convert <expr> | <expr> | rates | pinned | units | rate <code> <per-eur> | clear | reset | help | usage | play | guess [<n>] | add1/add10/add100/add1000/sub1/sub10/sub100/sub1000 (build a button guess) | hint (debt 15, then 30) | undo | next | quit | score."
 
 ## Command verbs match case-insensitively, so a button label or a typed
 ## `Play`/`HINT`/`Reset` is never a dead command. Expressions and unit
@@ -278,7 +285,7 @@ update = |model, _pid, raw_ev| {
         if argc == 1 and guess_ok(verb) {
             game_guess(model, verb)
         } else {
-            with_msg(model, "GAME PAUSED calculator during round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first")
+            with_msg(model, "ERROR GAME PAUSED calculator during round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first")
         }
     } else {
         match verb {
@@ -304,14 +311,15 @@ help_msg = |model| if model.game_status == 1 { "${help_text} ${buttons_of(model)
 
 ## Reset clears only the game. The tape and supplied rates are the
 ## person's calculator setup and survive (`clear` and `pinned` remove
-## those explicitly); the seed, campaign rotation and earned difficulty
-## also survive, so resetting cannot farm the easy first variant again.
-## A game that had been started rotates the variant (and a won game
-## raises difficulty), exactly as starting the next campaign would.
+## those explicitly); the seed, campaign rotation and unpaid hint debt
+## also survive, so resetting cannot farm the easy first variant again
+## or erase what revealed hints cost. A game that had been started
+## rotates the variant, a won game raises difficulty and a lost game
+## eases it by one step, exactly as starting the next campaign would.
 reset_model : Model -> Model
 reset_model = |model| {
     campaign = if model.game_level > 0 { RocNum.min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
-    difficulty = if model.game_status == 2 { RocNum.min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
+    difficulty = next_difficulty(model)
     shown_campaign = campaign + 1
     {
         ..model,
@@ -336,9 +344,10 @@ reset_model = |model| {
         prev_campaign: campaign,
         prev_difficulty: difficulty,
         prev_misses: 0,
+        prev_debt: model.game_debt,
         has_prev: Bool.False,
         steps: model.steps + 1,
-        last_msg: "RESET game cleared; tape and supplied rates kept (clear/pinned remove those); campaign ${shown_campaign.to_str()}, difficulty ${difficulty.to_str()} kept - type play for the next challenge",
+        last_msg: "RESET game cleared; tape and supplied rates kept (clear/pinned remove those); campaign ${shown_campaign.to_str()}, difficulty ${difficulty.to_str()}${debt_text(model)} - type play for the next challenge",
     }
 }
 
@@ -402,16 +411,23 @@ calculate = |model, input| match evaluate(input, model.table) {
 ##
 ## `play` starts a 6-round arcade challenge: GOAL clear all 6 rounds by
 ## guessing each conversion as a whole number within the round's
-## tolerance. 3 lives, 3 tries per life, up to 2 hints per round (-15
-## each from the round award), and losing a life costs 50 score. A
+## tolerance. 3 lives, 3 tries per life, up to 2 hints per round
+## (escalating hint debt, below), and losing a life costs 50 score. A
 ## correct guess awards 100*level + tries bonus (50/25/0 for 0/1/2+
 ## misses this round, so a life-loss tries reset cannot re-earn it -
 ## important when the -50 penalty floors at a score of 0) + 10*streak
-## + 25*difficulty - 15*hints. The seed picks one of eight quantity
+## + 25*difficulty, minus unpaid hint debt. Hints cost escalating
+## debt (first 15, second 30) that is only paid by a correct guess:
+## quit, reset, calculator use and snapshot restore all keep it, so
+## learning the conversion rule from a hint and bailing out cannot
+## make the next campaign free. The seed picks one of eight quantity
 ## variants per round, so a fresh
 ## seat does not replay the identical game; starting again after a game
-## that was begun rotates the variant, and winning raises the difficulty
-## (tolerances tighten, awards grow) for the next campaign. While a
+## that was begun rotates the variant, winning raises the difficulty
+## (tolerances tighten, awards grow) for the next campaign and losing
+## eases it by one step (never below 0), so a hard campaign is a
+## ladder, not a wall. Grades run S/A/B/C/D for a win by score against
+## the best reachable total; any loss is F, however deep. While a
 ## round is live (game_status 1) the calculator is paused; status 0 is
 ## no game (the plain calculator), 2 is won, 3 is lost.
 ##
@@ -422,9 +438,29 @@ calculate = |model, input| match evaluate(input, model.table) {
 ## answer was revealed. Using the calculator after quitting clears the
 ## undo, so quit -> calculate -> undo cannot bypass the pause.
 
-## Quantity variant for this campaign: seed and campaign both rotate it.
+## Quantity variant for this campaign: seed and campaign both rotate
+## it. Seeds 0-7 keep their legacy variant (seed 0 is the original
+## layout); higher seed bits fold in too, so seed 8 is not a replay of
+## seed 0 and the whole seed actually varies the job set.
 variant_of : Model -> U64
-variant_of = |model| (model.seed % 8 + model.game_campaign % 8) % 8
+variant_of = |model| (model.seed % 8 + (model.seed / 8) % 8 + (model.seed / 64) % 8 + (model.seed / 512) % 8 + model.game_campaign % 8) % 8
+
+## Difficulty for the next campaign: a win raises it, a loss eases it
+## by one step (floor 0), anything else keeps it.
+next_difficulty : Model -> U64
+next_difficulty = |model| {
+    if model.game_status == 2 {
+        RocNum.min_u64(model.game_difficulty + 1, 1000000)
+    } else if model.game_status == 3 and model.game_difficulty > 0 {
+        model.game_difficulty - 1
+    } else {
+        model.game_difficulty
+    }
+}
+
+## Unpaid hint debt, named wherever the score is shown.
+debt_text : Model -> Str
+debt_text = |model| if model.game_debt > 0 { ", hint debt ${model.game_debt.to_str()} owed on the next correct guess" } else { "" }
 
 difficulty_step : Model -> U64
 difficulty_step = |model| RocNum.min_u64(model.game_difficulty, 3)
@@ -519,24 +555,28 @@ prompt_text = |model| {
     tol = tol_of(model, round)
     danger = if model.game_lives <= 1 { " DANGER last life." } else if model.game_tries <= 1 { " DANGER last try on this life." } else { "" }
     revealed = hints_text(model, round)
-    "GAME GOAL clear all 6 rounds. ${round.prompt} (within +/-${tol.to_str()}). Tries ${model.game_tries.to_str()}, lives ${model.game_lives.to_str()}, score ${model.game_score.to_str()}, misses this round ${model.game_misses.to_str()}. Button guess ${model.game_pending.to_str()} (add1/add10/add100/add1000/sub1/sub10/sub100/sub1000, then guess), or guess <n> / just <n>, hint, undo or quit.${danger}${revealed}"
+    "GAME GOAL clear all 6 rounds. ${round.prompt} (within +/-${tol.to_str()}). SCORE ${model.game_score.to_str()}${debt_text(model)}. Tries ${model.game_tries.to_str()}, lives ${model.game_lives.to_str()}, misses this round ${model.game_misses.to_str()}. Button guess ${model.game_pending.to_str()} (add1/add10/add100/add1000/sub1/sub10/sub100/sub1000, then guess), or guess <n> / just <n>, hint, undo or quit.${danger}${revealed}"
 }
 
+## S-F grade: a win grades by score against the best reachable total
+## at this difficulty step (S also needs every life intact); any loss
+## is F, however deep the run got, so progress alone cannot buy a
+## passing grade.
 grade_text : Model -> Str
 grade_text = |model| {
     if model.game_status == 2 {
         best = 2550 + 150 * difficulty_step(model)
-        if model.game_lives >= 3 and model.game_score + 150 >= best {
+        if model.game_lives >= 3 and model.game_score + 100 >= best {
             "S"
-        } else if model.game_score * 4 >= best * 3 {
+        } else if model.game_score * 10 >= best * 9 {
             "A"
-        } else if model.game_score * 2 >= best {
+        } else if model.game_score * 5 >= best * 4 {
             "B"
-        } else {
+        } else if model.game_score * 20 >= best * 13 {
             "C"
+        } else {
+            "D"
         }
-    } else if model.game_level >= 5 {
-        "D"
     } else {
         "F"
     }
@@ -550,17 +590,17 @@ game_status_text = |model| {
         revealed = hints_text(model, round)
         danger = if model.game_lives <= 1 { " DANGER last life." } else if model.game_tries <= 1 { " DANGER last try on this life." } else { "" }
         campaign = model.game_campaign + 1
-        "GAME GOAL clear all 6 rounds. Round ${model.game_level.to_str()}/6 campaign ${campaign.to_str()} difficulty ${model.game_difficulty.to_str()} score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} tries ${model.game_tries.to_str()} streak ${model.game_streak.to_str()} hints ${model.game_hints.to_str()}/2 misses ${model.game_misses.to_str()} button guess ${model.game_pending.to_str()} within +/-${tol.to_str()} - ${round.prompt}.${danger}${revealed}"
+        "GAME GOAL clear all 6 rounds. Round ${model.game_level.to_str()}/6 campaign ${campaign.to_str()} difficulty ${model.game_difficulty.to_str()} score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} tries ${model.game_tries.to_str()} streak ${model.game_streak.to_str()} hints ${model.game_hints.to_str()}/2 misses ${model.game_misses.to_str()} button guess ${model.game_pending.to_str()} within +/-${tol.to_str()} - ${round.prompt}.${debt_text(model)}${danger}${revealed}"
     } else if model.game_status == 2 {
         grade = grade_text(model)
-        "GAME WON final score ${model.game_score.to_str()} lives ${model.game_lives.to_str()} streak ${model.game_streak.to_str()} grade ${grade} - type play or next for a harder campaign, or use the calculator"
+        "GAME WON GOAL cleared. SCORE ${model.game_score.to_str()} final, lives ${model.game_lives.to_str()} streak ${model.game_streak.to_str()} grade ${grade}${debt_text(model)} - type play or next for a harder campaign, or use the calculator"
     } else if model.game_status == 3 {
         grade = grade_text(model)
-        "GAME OVER at round ${model.game_level.to_str()}/6 final score ${model.game_score.to_str()} grade ${grade} - type play or next to try again, or use the calculator"
+        "GAME OVER DANGER spent: out of lives at round ${model.game_level.to_str()}/6. SCORE ${model.game_score.to_str()} final, grade ${grade}${debt_text(model)} - type play or next for an eased retry, or use the calculator"
     } else if model.game_level > 0 {
-        "GAME left at round ${model.game_level.to_str()}/6 with score ${model.game_score.to_str()} - type play for a fresh 6-round challenge, or use the calculator"
+        "GAME GOAL clear all 6 rounds. Left at round ${model.game_level.to_str()}/6, SCORE ${model.game_score.to_str()}${debt_text(model)} - type play for a fresh 6-round challenge, or use the calculator"
     } else {
-        "GAME no challenge yet - type play for the 6-round conversion challenge, or use the calculator"
+        "GAME GOAL clear all 6 rounds. SCORE ${model.game_score.to_str()}${debt_text(model)}, no challenge yet - type play for the 6-round conversion challenge, or use the calculator"
     }
 }
 
@@ -578,16 +618,17 @@ save_prev = |model| {
     prev_campaign: model.game_campaign,
     prev_difficulty: model.game_difficulty,
     prev_misses: model.game_misses,
+    prev_debt: model.game_debt,
     has_prev: Bool.True,
 }
 
 game_start : Model -> Model
 game_start = |model| {
     if model.game_status == 1 {
-        with_msg(model, "GAME already playing round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first")
+        with_msg(model, "ERROR GAME already playing round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first")
     } else {
         campaign = if model.game_level > 0 { RocNum.min_u64(model.game_campaign + 1, 1000000) } else { model.game_campaign }
-        difficulty = if model.game_status == 2 { RocNum.min_u64(model.game_difficulty + 1, 1000000) } else { model.game_difficulty }
+        difficulty = next_difficulty(model)
         next = {
             ..save_prev(model),
             game_level: 1,
@@ -607,6 +648,8 @@ game_start = |model| {
         shown_campaign = campaign + 1
         escalation = if difficulty > model.game_difficulty {
             "GAME campaign ${shown_campaign.to_str()}, difficulty up to ${difficulty.to_str()}: tighter tolerances, +25 award per difficulty step up to step 3. "
+        } else if difficulty < model.game_difficulty {
+            "GAME campaign ${shown_campaign.to_str()}, difficulty eased to ${difficulty.to_str()} after the loss: wider tolerances, smaller awards. "
         } else if campaign > 0 {
             "GAME campaign ${shown_campaign.to_str()}, difficulty ${difficulty.to_str()}. "
         } else {
@@ -640,9 +683,9 @@ guess_mag = |text| List.fold(Str.to_utf8(text), 0, |acc, b| {
 game_guess : Model, Str -> Model
 game_guess = |model, text| {
     if model.game_status != 1 {
-        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+        with_msg(model, "ERROR GAME no round in progress - type play for the 6-round conversion challenge")
     } else if !(guess_ok(text)) {
-        with_msg(model, "GAME guess a whole number, e.g. guess 16 - no try used. ${prompt_text(model)}")
+        with_msg(model, "ERROR GAME guess a whole number, e.g. guess 16 - no try used. ${prompt_text(model)}")
     } else {
         round = current_round(model)
         tol = tol_of(model, round)
@@ -664,7 +707,7 @@ game_guess = |model, text| {
 game_guess_pending : Model -> Model
 game_guess_pending = |model| {
     if model.game_status != 1 {
-        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+        with_msg(model, "ERROR GAME no round in progress - type play for the 6-round conversion challenge")
     } else {
         game_guess(model, model.game_pending.to_str())
     }
@@ -673,7 +716,7 @@ game_guess_pending = |model| {
 game_adjust : Model, Str -> Model
 game_adjust = |model, verb| {
     if model.game_status != 1 {
-        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+        with_msg(model, "ERROR GAME no round in progress - type play for the 6-round conversion challenge")
     } else {
         amount = if verb == "add1" or verb == "sub1" {
             1
@@ -700,8 +743,8 @@ game_correct : Model, Round -> Model
 game_correct = |model, round| {
     tries_bonus = if model.game_misses == 0 { 50 } else if model.game_misses == 1 { 25 } else { 0 }
     base = 100 * model.game_level + tries_bonus + 10 * model.game_streak + 25 * difficulty_step(model)
-    penalty = 15 * model.game_hints
-    award = if base > penalty { base - penalty } else { 0 }
+    award = if base > model.game_debt { base - model.game_debt } else { 0 }
+    debt_left = if model.game_debt > base { model.game_debt - base } else { 0 }
     score = model.game_score + award
     if model.game_level >= 6 {
         next = {
@@ -711,6 +754,7 @@ game_correct = |model, round| {
             game_status: 2,
             game_misses: 0,
             game_pending: 0,
+            game_debt: debt_left,
             steps: model.steps + 1,
             last_msg: "",
         }
@@ -726,6 +770,7 @@ game_correct = |model, round| {
             game_streak: model.game_streak + 1,
             game_misses: 0,
             game_pending: 0,
+            game_debt: debt_left,
             steps: model.steps + 1,
             last_msg: "",
         }
@@ -785,25 +830,29 @@ game_wrong = |model, round, too_low| {
 game_hint : Model -> Model
 game_hint = |model| {
     if model.game_status != 1 {
-        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+        with_msg(model, "ERROR GAME no round in progress - type play for the 6-round conversion challenge")
     } else if model.game_hints >= 2 {
-        with_msg(model, "GAME no hints left this round (2 used). ${prompt_text(model)}")
+        with_msg(model, "ERROR GAME no hints left this round (2 used). ${prompt_text(model)}")
     } else {
         round = current_round(model)
         hint = if model.game_hints == 0 { round.hint1 } else { round.hint2 }
         hints = model.game_hints + 1
+        cost = if model.game_hints == 0 { 15 } else { 30 }
+        debt = RocNum.min_u64(model.game_debt + cost, 1000000)
         {
             ..save_prev(model),
             game_hints: hints,
+            game_debt: debt,
             steps: model.steps + 1,
-            last_msg: "GAME HINT ${hints.to_str()}/2 (-15 from this round's award): ${hint}. Tries ${model.game_tries.to_str()}, lives ${model.game_lives.to_str()}, score ${model.game_score.to_str()}.",
+            last_msg: "GAME HINT ${hints.to_str()}/2 (+${cost.to_str()} hint debt, ${debt.to_str()} owed on the next correct guess; debt survives quit/reset/restore): ${hint}. Tries ${model.game_tries.to_str()}, lives ${model.game_lives.to_str()}, SCORE ${model.game_score.to_str()}.",
         }
     }
 }
 
 ## Undo steps back one move but never refunds what the move revealed or
 ## spent: within a live game the restored state keeps the worse of the
-## two states' tries/lives/score/streak and the larger hint count, so
+## two states' tries/lives/score/streak and the larger hint count and
+## hint debt, so
 ## hint -> undo -> correct still pays for the hint and wrong -> undo
 ## still costs the try. A won/lost game cannot be undone at all (its
 ## answer has been revealed). Undoing a quit or a campaign start, which
@@ -811,9 +860,9 @@ game_hint = |model| {
 game_undo : Model -> Model
 game_undo = |model| {
     if !(model.has_prev) {
-        with_msg(model, "GAME nothing to undo")
+        with_msg(model, "ERROR GAME nothing to undo")
     } else if model.game_status == 2 or model.game_status == 3 {
-        with_msg(model, "GAME finished - undo cannot resurrect a won or lost challenge. Type play or next for another campaign, or use the calculator.")
+        with_msg(model, "ERROR GAME finished - undo cannot resurrect a won or lost challenge. Type play or next for another campaign, or use the calculator.")
     } else {
         live = model.game_status == 1 and model.prev_status == 1
         lives = if live { RocNum.min_u64(model.prev_lives, model.game_lives) } else { model.prev_lives }
@@ -828,6 +877,7 @@ game_undo = |model| {
         score = if live { RocNum.min_u64(model.prev_score, model.game_score) } else { model.prev_score }
         streak = if live { RocNum.min_u64(model.prev_streak, model.game_streak) } else { model.prev_streak }
         misses = if live { RocNum.max_u64(model.prev_misses, model.game_misses) } else { model.prev_misses }
+        debt = if live { RocNum.max_u64(model.prev_debt, model.game_debt) } else { model.prev_debt }
         next = {
             ..model,
             game_level: model.prev_level,
@@ -841,6 +891,7 @@ game_undo = |model| {
             game_difficulty: model.prev_difficulty,
             game_misses: misses,
             game_pending: 0,
+            game_debt: debt,
             has_prev: Bool.False,
             steps: model.steps + 1,
             last_msg: "",
@@ -861,14 +912,14 @@ game_undo = |model| {
 game_quit : Model -> Model
 game_quit = |model| {
     if model.game_status != 1 {
-        with_msg(model, "GAME no round in progress - type play for the 6-round conversion challenge")
+        with_msg(model, "ERROR GAME no round in progress - type play for the 6-round conversion challenge")
     } else {
         {
             ..save_prev(model),
             game_status: 0,
             game_pending: 0,
             steps: model.steps + 1,
-            last_msg: "GAME LEFT round ${model.game_level.to_str()}/6 with score ${model.game_score.to_str()} - calculator ready. Type play to start again, or undo to resume this round.",
+            last_msg: "GAME LEFT round ${model.game_level.to_str()}/6, SCORE ${model.game_score.to_str()}${debt_text(model)} - calculator ready. Type play to start again (variant rotates, debt stays), or undo to resume this round.",
         }
     }
 }
@@ -1576,7 +1627,7 @@ actions_of = |model| {
                 Ui.action("guess", "guess", "Submit the button guess"),
             ],
             List.concat(
-                if model.game_hints < 2 { [Ui.action("hint", "hint", "Hint (-15 from the round award)")] } else { [] },
+                if model.game_hints < 2 { [Ui.action("hint", "hint", "Hint (+15/+30 hint debt on the next correct guess)")] } else { [] },
                 List.concat(
                     if model.has_prev { [Ui.action("undo", "undo", "Undo the last game move")] } else { [] },
                     [
@@ -1684,6 +1735,7 @@ game_json = |model| RocJson.Object([
     { key: "difficulty", value: RocJson.Number(model.game_difficulty.to_str()) },
     { key: "misses", value: RocJson.Number(model.game_misses.to_str()) },
     { key: "pending", value: RocJson.Number(model.game_pending.to_str()) },
+    { key: "debt", value: RocJson.Number(model.game_debt.to_str()) },
 ])
 
 rates_mode : Model -> Str
@@ -1693,9 +1745,13 @@ rates_mode = |model| if List.is_empty(model.supplied) { "pinned" } else { "pinne
 wants : Model -> Str
 wants = |_model| "{}"
 
+## Debt fields are an additive suffix, omitted while both are zero so
+## a debt-free snapshot encodes byte-identically to the previous form;
+## legacy snapshots without them restore with zero debt (sanitize then
+## derives the minimum debt the recorded hints must have cost).
 snapshot : Model -> Str
 snapshot = |model| encode_or_empty(
-    RocJson.Object([
+    RocJson.Object(List.concat([
         { key: "steps", value: RocJson.Number(model.steps.to_str()) },
         { key: "supplied", value: supplied_json(model) },
         { key: "tape", value: tape_json(model.tape) },
@@ -1722,7 +1778,14 @@ snapshot = |model| encode_or_empty(
         { key: "game_misses", value: RocJson.Number(model.game_misses.to_str()) },
         { key: "game_pending", value: RocJson.Number(model.game_pending.to_str()) },
         { key: "game_prev_misses", value: RocJson.Number(model.prev_misses.to_str()) },
-    ]),
+    ], if model.game_debt > 0 or model.prev_debt > 0 {
+        [
+            { key: "game_debt", value: RocJson.Number(model.game_debt.to_str()) },
+            { key: "game_prev_debt", value: RocJson.Number(model.prev_debt.to_str()) },
+        ]
+    } else {
+        []
+    })),
 )
 
 ## One game's fields, sanitized on restore: a tampered snapshot cannot
@@ -1731,13 +1794,15 @@ snapshot = |model| encode_or_empty(
 ## reachable with that many rounds completed at that difficulty (a
 ## forged round-1 score of 9999 becomes 0, not 10000), streak at the
 ## rounds completed, difficulty at the campaign count (difficulty only
-## ever rises together with the campaign), and a lost game's streak
-## at 0. Legit snapshots pass through unchanged, and legacy snapshots
+## ever rises together with the campaign), a lost game's streak
+## at 0, misses covering the tries/lives already spent this round,
+## streak 0 beside any miss, and hint debt at least what the recorded
+## hints cost. Legit snapshots pass through unchanged, and legacy snapshots
 ## without game keys sanitize to the plain calculator. A legacy
 ## mid-round snapshot has no misses field: misses are then derived
 ## from the tries left (the best a legacy state can be reconstructed;
 ## a life already lost in that round is not visible in it).
-GameFields : { level : U64, score : U64, lives : U64, tries : U64, hints : U64, streak : U64, status : U64, campaign : U64, difficulty : U64, misses : U64 }
+GameFields : { level : U64, score : U64, lives : U64, tries : U64, hints : U64, streak : U64, status : U64, campaign : U64, difficulty : U64, misses : U64, debt : U64 }
 
 ## Best score with `completed` rounds cleared first-try, no hints, at
 ## difficulty step `step`: sum of 110*i + 40 + 25*step for i in 1..n.
@@ -1754,24 +1819,47 @@ sanitize_game = |g| {
     difficulty = RocNum.min_u64(clamp_u64(g.difficulty, 0, 1000000), campaign)
     completed = if status == 2 { 6 } else if level == 0 { 0 } else { level - 1 }
     streak_cap = if status == 3 { 0 } else if status == 2 { 6 } else { completed }
-    misses = if level == 0 {
+    raw_misses = if level == 0 {
         0
     } else if g.misses > 9 {
         if tries >= 3 { 0 } else { 3 - tries }
     } else {
         g.misses
     }
+    hints = if level == 0 { 0 } else { clamp_u64(g.hints, 0, 2) }
+    ## Reachable-state tightening: tries only fall on a wrong guess, so
+    ## this round's misses cover the tries spent; at round 1 lost lives
+    ## were lost in this round too. A forged misses=0 beside spent
+    ## tries/lives would otherwise re-earn the tries bonus. Any miss
+    ## this round also zeroes the streak, so a forged streak beside
+    ## misses cannot mint the streak bonus either.
+    spent_tries = if status == 1 and tries < 3 { 3 - tries } else { 0 }
+    spent_lives = if status == 1 and level == 1 and lives < 3 { (3 - lives) * 3 } else { 0 }
+    misses = RocNum.max_u64(raw_misses, spent_tries + spent_lives)
+    streak = if status == 1 and misses > 0 { 0 } else { RocNum.min_u64(g.streak, streak_cap) }
+    ## Mid-round (or quit mid-round) the recorded hints must already
+    ## have cost their escalating debt; a snapshot claiming hints for
+    ## free is raised to the minimum owed. Carryover debt from earlier
+    ## rounds/campaigns (level 0 after reset, or a finished game) is
+    ## kept as recorded, clamped overflow-safe.
+    hint_floor = if hints == 2 { 45 } else if hints == 1 { 15 } else { 0 }
+    debt = if status == 1 or (status == 0 and level > 0) {
+        RocNum.max_u64(clamp_u64(g.debt, 0, 1000000), hint_floor)
+    } else {
+        clamp_u64(g.debt, 0, 1000000)
+    }
     {
         level,
         score: RocNum.min_u64(g.score, max_completed_score(completed, RocNum.min_u64(difficulty, 3))),
         lives,
         tries,
-        hints: if level == 0 { 0 } else { clamp_u64(g.hints, 0, 2) },
-        streak: RocNum.min_u64(g.streak, streak_cap),
+        hints,
+        streak,
         status,
         campaign,
         difficulty,
         misses,
+        debt,
     }
 }
 
@@ -1784,7 +1872,7 @@ sanitize_game = |g| {
 prev_coherent : GameFields, GameFields -> Bool
 prev_coherent = |game, prev| {
     campaign_ok = prev.campaign == game.campaign or prev.campaign + 1 == game.campaign
-    difficulty_ok = prev.difficulty == game.difficulty or prev.difficulty + 1 == game.difficulty
+    difficulty_ok = prev.difficulty == game.difficulty or prev.difficulty + 1 == game.difficulty or game.difficulty + 1 == prev.difficulty
     transition_ok = if prev.status == 1 and game.status == 1 {
         prev.level == game.level or prev.level + 1 == game.level
     } else if prev.status == 1 and (game.status == 0 or game.status == 2 or game.status == 3) {
@@ -1817,6 +1905,7 @@ restore = |text| match RocJson.decode(text) {
             campaign: RocJson.get_number_u64_or(doc, "game_campaign", 0),
             difficulty: RocJson.get_number_u64_or(doc, "game_difficulty", 0),
             misses: RocJson.get_number_u64_or(doc, "game_misses", 999),
+            debt: RocJson.get_number_u64_or(doc, "game_debt", 0),
         })
         prev = sanitize_game({
             level: RocJson.get_number_u64_or(doc, "game_prev_level", 0),
@@ -1829,6 +1918,7 @@ restore = |text| match RocJson.decode(text) {
             campaign: RocJson.get_number_u64_or(doc, "game_prev_campaign", 0),
             difficulty: RocJson.get_number_u64_or(doc, "game_prev_difficulty", 0),
             misses: RocJson.get_number_u64_or(doc, "game_prev_misses", 999),
+            debt: RocJson.get_number_u64_or(doc, "game_prev_debt", 0),
         })
         keep_prev = RocJson.get_number_u64_or(doc, "game_has_prev", 0) == 1 and prev_coherent(game, prev)
         pending = if game.status == 1 { clamp_u64(RocJson.get_number_u64_or(doc, "game_pending", 0), 0, 99999) } else { 0 }
@@ -1850,6 +1940,7 @@ restore = |text| match RocJson.decode(text) {
             game_difficulty: game.difficulty,
             game_misses: game.misses,
             game_pending: pending,
+            game_debt: game.debt,
             prev_level: prev.level,
             prev_score: prev.score,
             prev_lives: prev.lives,
@@ -1860,6 +1951,7 @@ restore = |text| match RocJson.decode(text) {
             prev_campaign: prev.campaign,
             prev_difficulty: prev.difficulty,
             prev_misses: prev.misses,
+            prev_debt: prev.debt,
             has_prev: keep_prev,
         }
         restored_msg = if start.game_status == 1 {
@@ -1981,7 +2073,7 @@ expect {
 }
 
 # Conversion challenge: play starts round 1, a perfect run wins. Award per
-# round is 100*level + 25*(tries-1) + 10*streak - 15*hints, so first-try
+# round is 100*level + tries bonus + 10*streak - hint debt, so first-try
 # guesses throughout score 150+260+370+480+590+700 = 2550.
 expect {
     m = run(["play"])
@@ -2110,11 +2202,13 @@ expect {
     lost.game_status == 3 and Str.contains(lost.last_msg, "grade F")
     and nxt.game_campaign == 1 and nxt.game_difficulty == 0 and Str.contains(nxt.last_msg, "20 mi to km")
 }
-# Undo cannot refund hints: both hints, undo, correct still pays -30.
+# Undo cannot refund hints: both hints, undo, correct still pays the
+# escalating debt 15+30=45 (was flat -15 each, score 120, before the
+# third arcade pass made the second hint cost more).
 expect {
     m = run(["play", "hint", "hint", "undo"])
     done = update(m, 1, "guess 16")
-    m.game_hints == 2 and done.game_level == 2 and done.game_score == 120
+    m.game_hints == 2 and m.game_debt == 45 and done.game_level == 2 and done.game_score == 105 and done.game_debt == 0
 }
 # Undo cannot refund a wrong guess's try or its tries bonus.
 expect run(["play", "guess 1", "undo", "guess 16"]).game_score == 125
@@ -2291,12 +2385,14 @@ expect {
     and Str.contains(stdio_view(quit), "16.09344")
     and restore(snapshot(m)).tape == m.tape
 }
-# Eight quantity variants: seeds 4-7 ask new quantities, and a seed-4
+# Eight quantity variants: seeds 4-7 ask new quantities (seed 8 folds
+# its higher bits in and asks the 20 mi variant, not a seed-0 replay),
+# and a seed-4
 # perfect run wins (24, 50, 122, 69, 32, 14400).
 expect {
     Str.contains(update(init(4), 1, "play").last_msg, "15 mi to km")
     and Str.contains(update(init(7), 1, "play").last_msg, "50 mi to km")
-    and Str.contains(update(init(8), 1, "play").last_msg, "10 mi to km")
+    and Str.contains(update(init(8), 1, "play").last_msg, "20 mi to km")
     and List.fold(["play", "guess 24", "guess 50", "guess 122", "guess 69", "guess 32", "guess 14400"], init(4), |acc, line| update(acc, 1, line)).game_score == 2550
 }
 # Forged score/difficulty coherence: no score is reachable before
@@ -2332,4 +2428,101 @@ expect {
     m.game_status == 0 and m.supplied == ["USD"] and List.len(m.tape) == 1
     and Str.contains(m.last_msg, "tape and supplied rates kept")
     and Str.contains(update(m, 1, "play").last_msg, "20 mi to km")
+}
+
+# --- third arcade pass regressions ----------------------------------------
+# Any loss is grade F, however deep: four perfect rounds then nine
+# misses in round 5 still grades F (was D at round 5+).
+expect {
+    m = run(["play", "guess 16", "guess 212", "guess 152", "guess 92",
+        "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
+    m.game_status == 3 and m.game_level == 5 and m.game_score == 1160
+    and Str.contains(m.last_msg, "grade F") and Str.contains(m.last_msg, "SCORE 1160")
+}
+# Losing eases difficulty by one step on the next campaign (winning
+# raised it to 1; the loss brings it back to 0) while the variant
+# still rotates, and that eased start survives snapshot/restore with
+# its undo state intact.
+expect {
+    lost = run(["play", "guess 16", "guess 212", "guess 152", "guess 92", "guess 97", "guess 7200", "next",
+        "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1", "guess 1"])
+    nxt = update(lost, 1, "next")
+    lost.game_status == 3 and lost.game_difficulty == 1
+    and nxt.game_campaign == 2 and nxt.game_difficulty == 0 and nxt.game_status == 1
+    and Str.contains(nxt.last_msg, "difficulty eased") and Str.contains(nxt.last_msg, "5 mi to km")
+    and snapshot(restore(snapshot(nxt))) == snapshot(nxt) and restore(snapshot(nxt)).has_prev == nxt.has_prev
+}
+# Hint debt is escalating (15 then 30) and survives quit, reset,
+# calculator use and snapshot/restore: the variant rotates, the debt
+# does not evaporate, and the next correct guess pays it.
+expect {
+    quit = run(["play", "hint", "hint", "quit", "play"])
+    reset = run(["play", "hint", "reset", "play"])
+    calc = run(["play", "hint", "quit", "10 mi to km", "play"])
+    restored = restore(snapshot(run(["play", "hint"])))
+    quit.game_debt == 45 and Str.contains(quit.last_msg, "20 mi to km")
+    and Str.contains(quit.last_msg, "hint debt 45")
+    and update(quit, 1, "guess 32").game_score == 105
+    and reset.game_debt == 15 and update(reset, 1, "guess 32").game_score == 135
+    and calc.game_debt == 15 and List.len(calc.tape) == 1 and update(calc, 1, "guess 32").game_score == 135
+    and restored.game_debt == 15 and update(restored, 1, "guess 16").game_score == 135
+    and Str.contains(snapshot(run(["play", "hint"])), "\"game_debt\":15")
+    and !(Str.contains(snapshot(init(0)), "game_debt"))
+    and !(Str.contains(snapshot(run(["play", "guess 16"])), "game_debt"))
+}
+# Debt larger than one round's award carries the remainder forward
+# instead of vanishing at the floor: four hint-pair bail-outs owe 180,
+# a perfect round 1 pays 150 of it and still owes 30.
+expect {
+    m = run(["play", "hint", "hint", "quit", "play", "hint", "hint", "quit",
+        "play", "hint", "hint", "quit", "play", "hint", "hint", "quit", "play"])
+    done = update(m, 1, "guess 24")
+    m.game_debt == 180 and Str.contains(m.last_msg, "15 mi to km")
+    and done.game_level == 2 and done.game_score == 0 and done.game_debt == 30
+}
+# A sloppy win (both hints and two misses every round) grades C, not
+# the old floor of C-for-any-win at a far lower bar: 1830 of 2550.
+expect {
+    m = run(["play",
+        "hint", "hint", "guess 1", "guess 2", "guess 16",
+        "hint", "hint", "guess 1", "guess 2", "guess 212",
+        "hint", "hint", "guess 1", "guess 2", "guess 152",
+        "hint", "hint", "guess 1", "guess 2", "guess 92",
+        "hint", "hint", "guess 1", "guess 2", "guess 97",
+        "hint", "hint", "guess 1", "guess 2", "guess 7200"])
+    m.game_status == 2 and m.game_score == 1830 and m.game_lives == 3
+    and Str.contains(m.last_msg, "grade C")
+}
+# Snapshot forgery tightening: spent tries/lives imply the misses
+# that spent them, any miss zeroes a forged streak, and recorded
+# hints imply at least their escalating debt.
+expect {
+    a = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_level\":3,\"game_status\":1,\"game_lives\":3,\"game_tries\":1,\"game_misses\":0,\"game_streak\":2,\"game_score\":370}")
+    b = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_level\":1,\"game_status\":1,\"game_lives\":1,\"game_tries\":3,\"game_misses\":0}")
+    c = restore("{\"steps\":0,\"supplied\":[],\"tape\":[],\"game_level\":1,\"game_status\":1,\"game_lives\":3,\"game_tries\":3,\"game_hints\":2,\"game_debt\":0}")
+    a.game_misses == 2 and a.game_streak == 0 and a.game_score == 370
+    and b.game_misses == 6
+    and c.game_debt == 45 and update(c, 1, "guess 16").game_score == 105
+}
+# Junk and out-of-state commands are loud ERRORs with zero game-state
+# change (tries, score, debt, level and tape all untouched).
+expect {
+    bad_guess = run(["play", "guess abc"])
+    junk = run(["play", "foobar"])
+    clear_mid = run(["1 m to cm", "play", "clear"])
+    bad_guess.game_tries == 3 and bad_guess.game_score == 0 and bad_guess.game_debt == 0
+    and Str.contains(bad_guess.last_msg, "ERROR")
+    and junk.game_tries == 3 and junk.game_level == 1 and Str.contains(junk.last_msg, "ERROR GAME PAUSED")
+    and List.len(clear_mid.tape) == 1 and clear_mid.game_status == 1
+    and Str.contains(run(["hint"]).last_msg, "ERROR") and run(["hint"]).game_status == 0
+    and Str.contains(result_of("xyzzy"), "ERROR") and List.is_empty(run(["xyzzy"]).tape)
+}
+# Higher seed bits vary the job set too, and the idle/finished views
+# carry explicit GOAL/SCORE lines.
+expect {
+    Str.contains(update(init(9), 1, "play").last_msg, "5 mi to km")
+    and Str.contains(update(init(64), 1, "play").last_msg, "20 mi to km")
+    and Str.contains(stdio_view(init(0)), "GOAL clear all 6 rounds")
+    and Str.contains(stdio_view(init(0)), "SCORE 0")
+    and Str.contains(stdio_view(run(["play", "guess 16", "guess 212", "guess 152", "guess 92", "guess 97", "guess 7200"])), "SCORE 2550")
 }

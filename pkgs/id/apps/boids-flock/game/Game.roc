@@ -2,7 +2,7 @@ import lib.RocJson
 import lib.Pointer
 import rng.Rng
 
-# Boids Flock: an emergent flocking sandbox. Every boid steers by separation,
+# Boids Flock: an emergent flocking game. Every boid steers by separation,
 # alignment and cohesion with the flock mates it can see, and also flees an
 # optional predator, swerves around obstacle circles and drifts to a goal
 # point. All motion is integer fixed point (256 sub-units per cell) on a
@@ -10,11 +10,17 @@ import rng.Rng
 # seed and the command list fix every later state. Challenge: hold the
 # flock's cohesion (mean neighbours in sight, in hundredths) at or above
 # the level target for 10 straight ticks before the level deadline. The
-# outcome latches: WIN unlocks `next` (a fresh flock from seed+level, a
-# higher target, a shorter deadline, and from level 3 a locked-on
-# predator); LOSE comes from the deadline or from 3 predator strikes, and
-# `reset` rematches the same level with the setup kept. The flock can keep
-# flying after either outcome, but the outcome never changes.
+# outcome latches: WIN banks points once per level, earns an S-F grade and
+# unlocks `next` (a fresh flock from seed+level, a higher target, a shorter
+# deadline, and from level 3 a locked-on predator); LOSE comes from the
+# deadline or from 3 predator strikes and caps the grade at D. `reset`
+# rematches the same level with the setup kept but a NEW flock layout, an
+# escalating score debt, and (after a loss) mercy easing of target and
+# deadline. Hint debt likewise escalates for the whole run and survives
+# reset, next and snapshot restore, because banked score, debt, attempts
+# and mercy are all re-derived by replaying the recorded history. The
+# flock can keep flying after either outcome, but the outcome, the banked
+# points and the grade never change.
 
 Boid : { x : I64, y : I64, vx : I64, vy : I64 }
 
@@ -27,6 +33,7 @@ Command : [
     TypedTick,
     Running(Bool),
     Weight(U64, I64),
+    Adjust(U64, I64),
     Boids(U64),
     Predator(Bool),
     AddObstacle(Obstacle),
@@ -67,6 +74,15 @@ Model : {
     best : I64,
     strikes : U64,
     cooldown : U64,
+    banked : I64,
+    debt : U64,
+    cleared : U64,
+    attempt : U64,
+    resets : U64,
+    hints_total : U64,
+    mercy : U64,
+    grade_points : I64,
+    last_points : I64,
 }
 
 Game := {}.{
@@ -147,7 +163,7 @@ hint_cost : U64
 hint_cost = 30
 
 help_line : Str
-help_line = "step [n], run, pause, hint, sep|align|cohere 0-10, boids 2-40 (setup only), predator on|off, obstacle X Y R, clear obstacles, goal X Y, goal off, reset/rematch, next (after WIN), help"
+help_line = "step [n], run, pause, hint (escalating debt), sep|align|cohere 0-10 or sep+/sep- align+/align- cohere+/cohere-, boids 2-40 (setup only), predator on|off, obstacle X Y R, clear obstacles, goal X Y, goal off, reset/rematch (debt, new layout), next (after WIN), help; [bracketed] buttons work exactly as typed"
 
 init : U64 -> Model
 init = |seed| {
@@ -177,6 +193,15 @@ init = |seed| {
         best: cohesion_of(flock),
         strikes: 0,
         cooldown: 0,
+        banked: 0,
+        debt: 0,
+        cleared: 0,
+        attempt: 0,
+        resets: 0,
+        hints_total: 0,
+        mercy: 0,
+        grade_points: -1,
+        last_points: 0,
     }
 }
 
@@ -216,6 +241,7 @@ update = |model, _player, raw| {
                 word = if next.predator { "predator on" } else { "predator off" }
                 { ..next, history: List.append(model.history, word) }
             }
+            Adjust(which, _delta) => { ..next, history: List.append(model.history, "${weight_word(which)} ${weight_of(next, which).to_str()}") }
             _ => { ..next, history: List.append(model.history, canonical(command)) }
         }
     }
@@ -235,7 +261,14 @@ apply_command = |model, command| {
             if at_start(model) {
                 reject(model, "Rejected: already at the start of this level - step or run to fly")
             } else {
-                accept(fresh_attempt(model, model.level, model.predator))
+                charged = {
+                    ..model,
+                    debt: model.debt + reset_debt(model),
+                    resets: model.resets + 1,
+                    attempt: model.attempt + 1,
+                    mercy: if lost(model) and model.mercy < 3 { model.mercy + 1 } else { model.mercy },
+                }
+                accept(fresh_attempt(charged, model.level, model.predator))
             }
         Step(n) => accept(step_many(cleared, n))
         Tick => if model.running { accept(step_many(cleared, 1)) } else { { model: model, accepted: Bool.False } }
@@ -263,13 +296,25 @@ apply_command = |model, command| {
                 accept({ ..cleared, coh: value })
             }
         }
+        Adjust(which, delta) => {
+            value = weight_of(model, which) + delta
+            if value < 0 or value > 10 {
+                reject(model, "Rejected: ${weight_word(which)} is already ${weight_of(model, which).to_str()}")
+            } else if which == 0 {
+                accept({ ..cleared, sep: value })
+            } else if which == 1 {
+                accept({ ..cleared, ali: value })
+            } else {
+                accept({ ..cleared, coh: value })
+            }
+        }
         Boids(n) =>
             if model.tick > 0 or model.penalty > 0 or model.hints > 0 or model.outcome != 0 {
                 reject(model, "Rejected: flock size is setup only - reset first, then boids N")
             } else if n == List.len(model.boids) {
                 reject(model, "Rejected: the flock already has ${n.to_str()} boids")
             } else {
-                flock = make_flock(model.seed + model.level, n)
+                flock = make_flock(flock_seed(model), n)
                 accept({ ..cleared, boids: flock, best: cohesion_of(flock), hold: 0 })
             }
         Predator(on) =>
@@ -320,7 +365,7 @@ apply_command = |model, command| {
             }
         Next =>
             if model.outcome == 1 {
-                accept(fresh_attempt(model, model.level + 1, model.predator or model.level + 1 >= 2))
+                accept(fresh_attempt({ ..model, attempt: 0, mercy: 0 }, model.level + 1, model.predator or model.level + 1 >= 2))
             } else if model.outcome == 2 {
                 reject(model, "Rejected: this level is lost - reset for a rematch with the setup kept")
             } else {
@@ -342,15 +387,35 @@ reject = |model, reason| { model: { ..model, notice: reason }, accepted: Bool.Fa
 ## start, because reset keeps the setup.
 at_start : Model -> Bool
 at_start = |model|
-    model.tick == 0 and model.penalty == 0 and model.hints == 0 and model.outcome == 0 and !model.running and model.strikes == 0 and model.hold == 0 and model.px == 6144 and model.py == 3072 and model.boids == make_flock(model.seed + model.level, List.len(model.boids))
+    model.tick == 0 and model.penalty == 0 and model.hints == 0 and model.outcome == 0 and !model.running and model.strikes == 0 and model.hold == 0 and model.px == 6144 and model.py == 3072 and model.boids == make_flock(flock_seed(model), List.len(model.boids))
+
+## The flock layout for an attempt. Attempt 0 is the legacy seed+level
+## layout (seed 0 is the original flock); every reset bumps the attempt,
+## so a revealed or memorised layout is never replayed.
+flock_seed : Model -> U64
+flock_seed = |model| model.seed + model.level + model.attempt * 1000003
+
+## Reset is never free: debt grows with how far the attempt got and with
+## every earlier reset, and it is deducted from banked score for good.
+reset_debt : Model -> U64
+reset_debt = |model| {
+    base = if lost(model) { 50 } else if won(model) { 25 } else { 10 }
+    base + umin(model.tick / 10, 50) + 10 * umin(model.resets, 10)
+}
+
+## Hint debt doubles with every hint taken in the whole run (25, 50, 100,
+## 200, then 400), so resetting to refill hints only makes them dearer.
+hint_debt : U64 -> U64
+hint_debt = |total| if total == 0 { 25 } else if total == 1 { 50 } else if total == 2 { 100 } else if total == 3 { 200 } else { 400 }
 
 ## A fresh attempt at the given level: the setup (weights, flock size,
-## obstacles, goal, predator) is kept, the flock respawns from seed+level,
-## and the clock, hints, strikes and outcome start over. The history is
-## kept too, so the replay reproduces the preserved setup.
+## obstacles, goal, predator) is kept, the flock respawns from the attempt
+## layout, and the clock, per-attempt hints, strikes, outcome and grade
+## start over. Banked score, debt, cleared levels, resets, lifetime hints
+## and mercy carry over, as does the history, so replay reproduces all of it.
 fresh_attempt : Model, U64, Bool -> Model
 fresh_attempt = |model, level, predator_on| {
-    flock = make_flock(model.seed + level, List.len(model.boids))
+    flock = make_flock(model.seed + level + model.attempt * 1000003, List.len(model.boids))
     {
         ..model,
         boids: flock,
@@ -368,11 +433,14 @@ fresh_attempt = |model, level, predator_on| {
         best: cohesion_of(flock),
         strikes: 0,
         cooldown: 0,
+        grade_points: -1,
+        last_points: 0,
     }
 }
 
 ## A hint is capped at 3 per attempt and each one burns 30 ticks of the
-## deadline, so it can even lose a level that is nearly out of time.
+## deadline, so it can even lose a level that is nearly out of time, plus
+## escalating score debt that no reset, next or restore can erase.
 hint_attempt : Model -> { model : Model, accepted : Bool }
 hint_attempt = |model| {
     if model.outcome == 1 {
@@ -395,8 +463,9 @@ hint_attempt = |model| {
         } else {
             "cohesion is at the target - keep stepping to finish the 10-tick hold"
         }
-        hinted = { ..model, hints: used, penalty: penalty, notice: "Hint ${used.to_str()}/3 (+30 ticks): ${advice}" }
-        accept(if model.tick + penalty >= deadline(model) { { ..hinted, outcome: 2 } } else { hinted })
+        cost = hint_debt(model.hints_total)
+        hinted = { ..model, hints: used, hints_total: model.hints_total + 1, debt: model.debt + cost, penalty: penalty, notice: "Hint ${used.to_str()}/3 (+30 ticks, +${cost.to_str()} debt): ${advice}" }
+        accept(if model.tick + penalty >= deadline(model) { { ..hinted, outcome: 2, grade_points: loss_grade(hinted), last_points: 0 } } else { hinted })
     }
 }
 
@@ -420,6 +489,7 @@ canonical = |command| match command {
     TypedTick => "step 1"
     Running(on) => if on { "run" } else { "pause" }
     Weight(which, value) => "${weight_word(which)} ${value.to_str()}"
+    Adjust(which, delta) => "${weight_word(which)}${if delta > 0 { "+" } else { "-" }}"
     Boids(n) => "boids ${n.to_str()}"
     Predator(on) => if on { "predator on" } else { "predator off" }
     AddObstacle(o) => "obstacle ${o.x.to_str()} ${o.y.to_str()} ${o.r.to_str()}"
@@ -438,15 +508,24 @@ canonical = |command| match command {
 weight_word : U64 -> Str
 weight_word = |which| if which == 0 { "sep" } else if which == 1 { "align" } else { "cohere" }
 
+weight_of : Model, U64 -> I64
+weight_of = |model, which| if which == 0 { model.sep } else if which == 1 { model.ali } else { model.coh }
+
 ## Button labels work exactly as typed, bracketed or bare, in any case:
-## the whole input is lower-cased before matching, so [Hint], Hint and
-## hint are the same command on the text box and the Quake terminal alike.
+## the whole input is lower-cased and one pair of brackets is unwrapped
+## before matching, so [hint], Hint and hint are the same command on the
+## text box and the Quake terminal alike. Junk or malformed input is a
+## loud ERROR and changes nothing but the notice; a well-formed command
+## that the current state forbids is a Rejected notice, likewise atomic.
 parse_command : Str -> Command
 parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 400 {
-        Rejected("Rejected: input over 400 bytes - try help")
+        Rejected("ERROR: input over 400 bytes - try help")
     } else {
         text = lower_ascii(Str.trim(raw))
+        if Str.starts_with(text, "[") and (List.last(Str.to_utf8(text)) ?? 0) == 93 and Str.count_utf8_bytes(text) > 2 {
+            parse_command(bytes_to_str(List.drop_last(List.drop_first(Str.to_utf8(text), 1), 1), ""))
+        } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
         head = List.get(args, 0) ?? ""
         count = List.len(args)
@@ -456,7 +535,7 @@ parse_command = |raw| {
         if Str.starts_with(text, "{") {
             event(raw)
         } else if text == "" {
-            Rejected("Rejected: empty command - try help")
+            Rejected("ERROR: empty command - try help")
         } else if text == "reset" or text == "[reset]" or text == "rematch" or text == "[rematch]" or text == "restart" or text == "[restart]" {
             Reset
         } else if text == "next" or text == "[next]" {
@@ -470,40 +549,44 @@ parse_command = |raw| {
         } else if text == "step" or text == "[step]" {
             Step(1)
         } else if head == "step" {
-            if count == 2 and first >= 1 and first <= max_step { Step(first) } else { Rejected("Rejected: step needs a count from 1 to 10000") }
+            if count == 2 and first >= 1 and first <= max_step { Step(first) } else { Rejected("ERROR: step needs a count from 1 to 10000") }
         } else if text == "tick" or text == "[tick]" {
             TypedTick
         } else if text == "run" or text == "[run]" or text == "play" or text == "[play]" {
             Running(Bool.True)
         } else if text == "pause" or text == "[pause]" or text == "stop" or text == "[stop]" {
             Running(Bool.False)
+        } else if text == "sep+" or text == "sep-" or text == "align+" or text == "align-" or text == "cohere+" or text == "cohere-" {
+            which = if Str.starts_with(text, "sep") { 0 } else if Str.starts_with(text, "align") { 1 } else { 2 }
+            Adjust(which, if (List.last(Str.to_utf8(text)) ?? 0) == 43 { 1 } else { -1 })
         } else if head == "sep" or head == "align" or head == "cohere" {
             which = if head == "sep" { 0 } else if head == "align" { 1 } else { 2 }
-            if count == 2 and first <= 10 { Weight(which, first.to_i64_wrap()) } else { Rejected("Rejected: ${head} needs a weight from 0 to 10") }
+            if count == 2 and first <= 10 { Weight(which, first.to_i64_wrap()) } else { Rejected("ERROR: ${head} needs a weight from 0 to 10") }
         } else if head == "boids" {
-            if count == 2 and first >= 2 and first <= 40 { Boids(first) } else { Rejected("Rejected: boids needs a flock size from 2 to 40") }
+            if count == 2 and first >= 2 and first <= 40 { Boids(first) } else { Rejected("ERROR: boids needs a flock size from 2 to 40") }
         } else if text == "predator on" {
             Predator(Bool.True)
         } else if text == "predator off" {
             Predator(Bool.False)
         } else if head == "predator" {
-            Rejected("Rejected: predator on, predator off, or predator to toggle")
+            Rejected("ERROR: predator on, predator off, or predator to toggle")
         } else if head == "obstacle" {
             if count == 4 and first < 48 and second < 24 and third >= 1 and third <= 6 {
                 AddObstacle({ x: first.to_i64_wrap(), y: second.to_i64_wrap(), r: third.to_i64_wrap() })
             } else {
-                Rejected("Rejected: obstacle X Y R needs X 0-47, Y 0-23, R 1-6")
+                Rejected("ERROR: obstacle X Y R needs X 0-47, Y 0-23, R 1-6")
             }
         } else if text == "clear obstacles" {
             ClearObstacles
         } else if head == "clear" {
-            Rejected("Rejected: clear obstacles removes every obstacle")
+            Rejected("ERROR: clear obstacles removes every obstacle")
         } else if text == "goal off" {
             GoalOff
         } else if head == "goal" {
-            if count == 3 and first < 48 and second < 24 { Goal(first.to_i64_wrap(), second.to_i64_wrap()) } else { Rejected("Rejected: goal X Y needs X 0-47 and Y 0-23, or goal off") }
+            if count == 3 and first < 48 and second < 24 { Goal(first.to_i64_wrap(), second.to_i64_wrap()) } else { Rejected("ERROR: goal X Y needs X 0-47 and Y 0-23, or goal off") }
         } else {
-            Rejected("Rejected: unknown command - try help")
+            Rejected("ERROR: unknown command - try help")
+        }
         }
     }
 }
@@ -562,8 +645,64 @@ step_once = |model| {
     } else {
         0
     }
-    { ..flown, hold: hold, best: best, strikes: strikes, cooldown: cooldown, outcome: outcome }
+    settled = { ..flown, hold: hold, best: best, strikes: strikes, cooldown: cooldown, outcome: outcome }
+    if model.outcome != 0 or outcome == 0 {
+        settled
+    } else if outcome == 1 {
+        points = bank_points(settled)
+        if settled.level >= settled.cleared {
+            { ..settled, banked: settled.banked + points, cleared: settled.level + 1, last_points: points, grade_points: win_grade(settled) }
+        } else {
+            { ..settled, last_points: 0, grade_points: win_grade(settled) }
+        }
+    } else {
+        { ..settled, last_points: 0, grade_points: loss_grade(settled) }
+    }
 }
+
+/// Points for a first clear of a level: base by level, time left, cohesion
+/// margin over the target, less strikes, scaled down for tiny flocks so
+/// `boids 2` cannot farm a full-size score. Replaying a cleared level
+/// banks nothing.
+bank_points : Model -> I64
+bank_points = |model| {
+    scale = imin(List.len(model.boids).to_i64_wrap(), 24)
+    raw = 500 + 250 * model.level.to_i64_wrap() + ticks_left(model).to_i64_wrap() + imin(model.best - score_target(model), 500) - 100 * model.strikes.to_i64_wrap()
+    imax(100, (raw * scale) / 24)
+}
+
+/// S-F grade points, latched when the outcome is decided. A win grades on
+/// time left, hints, strikes, mercy easing and earlier attempts; a loss
+/// is capped at 39 (a D at best, usually an F).
+win_grade : Model -> I64
+win_grade = |model| clamp(55 + (45 * ticks_left(model).to_i64_wrap()) / deadline(model).to_i64_wrap() - 8 * model.hints.to_i64_wrap() - 12 * model.strikes.to_i64_wrap() - 10 * model.mercy.to_i64_wrap() - 5 * imin(model.attempt.to_i64_wrap(), 4), 0, 100)
+
+loss_grade : Model -> I64
+loss_grade = |model| {
+    target = score_target(model)
+    if target <= 0 { 0 } else { imin(39, (39 * imax(model.best, 0)) / target) }
+}
+
+grade_letter : Model -> Str
+grade_letter = |model|
+    if model.grade_points < 0 {
+        "-"
+    } else if model.grade_points >= 90 {
+        "S"
+    } else if model.grade_points >= 80 {
+        "A"
+    } else if model.grade_points >= 65 {
+        "B"
+    } else if model.grade_points >= 50 {
+        "C"
+    } else if model.grade_points >= 35 {
+        "D"
+    } else {
+        "F"
+    }
+
+final_score : Model -> I64
+final_score = |model| imax(0, model.banked - model.debt.to_i64_wrap())
 
 Sums : { n : I64, cx : I64, cy : I64, avx : I64, avy : I64, sx : I64, sy : I64 }
 
@@ -704,24 +843,27 @@ cohesion_score = |model| cohesion_of(model.boids)
 score : Model -> I64
 score = |model| cohesion_score(model)
 
-## The target is a share of the flock each boid must see: 60% of its
-## flock mates on level 1, 3 points more per level (capped at 85%), plus
-## a flat 25 per level. An untuned flock gathers to roughly half its
-## mates in sight, so merely stepping does not win; tuning the weights
-## and setting a goal does. Scaling with flock size keeps `boids 40`
-## from being a free win and `boids 2` from being impossible early on.
+## The target is a share of the flock each boid must see: 72% of its
+## flock mates on level 1, 3 points more per level (capped at 88%), plus
+## a flat 25 per level. An untuned flock, or one merely drifting to a
+## goal, peaks near two-thirds of its mates in sight and cannot hold the
+## target; tuning the weights and setting a goal does. Scaling with flock
+## size keeps `boids 40` from being a free win and `boids 2` from being
+## impossible early on. Mercy easing after a loss drops the share by 4
+## points per rematch (floor 50%) at the cost of debt and grade.
 score_target : Model -> I64
 score_target = |model| {
     n = List.len(model.boids).to_i64_wrap()
     mates = if n > 1 { n - 1 } else { 0 }
-    share = if model.level >= 9 { 85 } else { 60 + model.level.to_i64_wrap() * 3 }
+    full = if model.level >= 6 { 88 } else { 72 + model.level.to_i64_wrap() * 3 }
+    share = imax(50, full - 4 * model.mercy.to_i64_wrap())
     mates * share + model.level.to_i64_wrap() * 25
 }
 
-## Ticks allowed per attempt: 600 on level 1, 40 fewer per level, floor
-## 300. Hint penalties count against the same budget.
+## Ticks allowed per attempt: 360 on level 1, 30 fewer per level, floor
+## 240, plus 60 per mercy easing. Hint penalties count against the budget.
 deadline : Model -> U64
-deadline = |model| if model.level >= 8 { 300 } else { 600 - model.level * 40 }
+deadline = |model| (if model.level >= 4 { 240 } else { 360 - model.level * 30 }) + 60 * model.mercy
 
 ticks_left : Model -> U64
 ticks_left = |model| {
@@ -782,13 +924,20 @@ view = |model| {
     extras = "Predator ${predator_text} · Goal ${goal_text(model)} · Obstacles ${List.len(model.obstacles).to_str()}"
     neighbours = cohesion_score(model)
     metrics = "Neighbours ${fmt100(neighbours)} · Best ${fmt100(model.best)} · Speed ${mean_speed(model).to_str()}"
-    goal_line = "GOAL: hold cohesion >= ${fmt100(score_target(model))} for ${hold_needed.to_str()} ticks before tick ${deadline(model).to_str()} · Level ${(model.level + 1).to_str()} · Score ${score(model).to_str()} / ${score_target(model).to_str()} · hold ${model.hold.to_str()}/${hold_needed.to_str()} · ticks left ${ticks_left(model).to_str()} · strikes ${model.strikes.to_str()}/${max_strikes.to_str()} · hints ${model.hints.to_str()}/${max_hints.to_str()}"
-    banner = if won(model) {
-        "\nWIN! Cohesion held at the target - [Next] for a harder level, [Reset] to replay this one; the flock can keep flying"
+    mercy_text = if model.mercy > 0 { " · mercy easing x${model.mercy.to_str()}" } else { "" }
+    goal_line = "GOAL: hold cohesion >= ${fmt100(score_target(model))} for ${hold_needed.to_str()} ticks before tick ${deadline(model).to_str()} · Level ${(model.level + 1).to_str()} · hold ${model.hold.to_str()}/${hold_needed.to_str()} · ticks left ${ticks_left(model).to_str()} · hints ${model.hints.to_str()}/${max_hints.to_str()}${mercy_text}"
+    predator_danger = if predator_locked(model) { "predator locked on" } else if model.predator { "predator out" } else { "predator off" }
+    close_text = if predator_close(model) { " · predator CLOSE - a strike lands within 1 cell!" } else { "" }
+    danger_line = "DANGER: ${predator_danger} · strikes ${model.strikes.to_str()}/${max_strikes.to_str()} · deadline tick ${deadline(model).to_str()} (${ticks_left(model).to_str()} left)${close_text}"
+    score_line = "SCORE: Score ${score(model).to_str()} / ${score_target(model).to_str()} · banked ${model.banked.to_str()} - debt ${model.debt.to_str()} = ${final_score(model).to_str()} · Grade ${grade_letter(model)}"
+    banner = if won(model) and model.last_points > 0 {
+        "\nWIN! Cohesion held at the target - banked +${model.last_points.to_str()}, Grade ${grade_letter(model)} - [next] for a harder level, [reset] to replay (debt, new layout, no re-bank); the flock can keep flying"
+    } else if won(model) {
+        "\nWIN! Cohesion held at the target - this level was already banked, Grade ${grade_letter(model)} - [next] for a harder level, [reset] to replay (debt, new layout); the flock can keep flying"
     } else if lost(model) and model.strikes >= max_strikes {
-        "\nLOSE: the predator struck ${max_strikes.to_str()} times - [Reset] rematch with the setup kept; the flock can keep flying"
+        "\nLOSE: the predator struck ${max_strikes.to_str()} times - Grade ${grade_letter(model)} - [reset] rematch: setup kept, new layout, mercy easing, debt charged; the flock can keep flying"
     } else if lost(model) {
-        "\nLOSE: the deadline passed with the flock scattered - [Reset] rematch with the setup kept; the flock can keep flying"
+        "\nLOSE: the deadline passed with the flock scattered - Grade ${grade_letter(model)} - [reset] rematch: setup kept, new layout, mercy easing, debt charged; the flock can keep flying"
     } else {
         ""
     }
@@ -802,9 +951,27 @@ view = |model| {
         ""
     }
     notice_line = if model.notice == "" { "" } else { "\nNotice: ${model.notice}" }
-    buttons = "Buttons: [Run] [Pause] [Step] [Hint] [Predator] [Reset] [Next]"
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${weights}\n${extras}\n${metrics}\n${goal_line}${banner}${warning}${notice_line}\n${buttons}\n${help_line}"
+    buttons = "Buttons: ${Str.join_with(button_labels(model), " ")}"
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${weights}\n${extras}\n${metrics}\n${goal_line}\n${danger_line}\n${score_line}${banner}${warning}${notice_line}\n${buttons}\n${help_line}"
 }
+
+## The button row is state-aware and verbatim: every label shown is an
+## exact accepted command for the current state, and a command the state
+## would reject (next before a win, pause while paused, predator while
+## locked, hint with none left, reset at the start) is not shown.
+button_labels : Model -> List(Str)
+button_labels = |model| {
+    playing = model.outcome == 0
+    start = [if model.running { "[pause]" } else { "[run]" }, "[step]", "[step 10]"]
+    tuned = add_button(add_button(add_button(add_button(add_button(add_button(start, playing and model.sep > 0, "[sep-]"), playing and model.sep < 10, "[sep+]"), playing and model.ali > 0, "[align-]"), playing and model.ali < 10, "[align+]"), playing and model.coh > 0, "[cohere-]"), playing and model.coh < 10, "[cohere+]")
+    goaled = add_button(add_button(tuned, playing and !(model.goal_on and model.gx == 24 and model.gy == 12), "[goal 24 12]"), playing and model.goal_on, "[goal off]")
+    hunted = add_button(add_button(goaled, !predator_locked(model), "[predator]"), playing and model.hints < max_hints, "[hint]")
+    ended = add_button(add_button(hunted, won(model), "[next]"), !at_start(model), "[reset]")
+    List.append(ended, "[help]")
+}
+
+add_button : List(Str), Bool, Str -> List(Str)
+add_button = |labels, show, label| if show { List.append(labels, label) } else { labels }
 
 ## Hundredths as a decimal: 1380 becomes 13.80.
 fmt100 : I64 -> Str
@@ -863,6 +1030,17 @@ records = |model| {
         { key: "strikes", value: RocJson.Number(model.strikes.to_str()) },
         { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         { key: "penalty_ticks", value: RocJson.Number(model.penalty.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+        { key: "final_score", value: RocJson.Number(final_score(model).to_str()) },
+        { key: "grade", value: RocJson.String(grade_letter(model)) },
+        { key: "grade_points", value: RocJson.Number(model.grade_points.to_str()) },
+        { key: "last_points", value: RocJson.Number(model.last_points.to_str()) },
+        { key: "attempt", value: RocJson.Number(model.attempt.to_str()) },
+        { key: "resets", value: RocJson.Number(model.resets.to_str()) },
+        { key: "hints_total", value: RocJson.Number(model.hints_total.to_str()) },
+        { key: "mercy", value: RocJson.Number(model.mercy.to_str()) },
+        { key: "cleared", value: RocJson.Number(model.cleared.to_str()) },
         { key: "notice", value: RocJson.String(model.notice) },
         { key: "mean_speed", value: RocJson.Number(mean_speed(model).to_str()) },
         { key: "flock", value: RocJson.Array(List.map(model.boids, |b| RocJson.String("${b.x.to_str()} ${b.y.to_str()} ${b.vx.to_str()} ${b.vy.to_str()}"))) },
@@ -871,7 +1049,7 @@ records = |model| {
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("boids-flock") },
-            { key: "result_kind", value: RocJson.String("sandbox") },
+            { key: "result_kind", value: RocJson.String("scored") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
             { key: "outcome", value: RocJson.String(outcome_word(model)) },
             { key: "summary", value: RocJson.String("level ${(model.level + 1).to_str()}, tick ${model.tick.to_str()}, ${List.len(model.boids).to_str()} boids, ${outcome_word(model)}") },
@@ -907,7 +1085,10 @@ restore = |text| match RocJson.decode(text) {
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
+        notice = RocJson.get_string_or(doc, "notice", "")
+        notice_valid = Str.count_utf8_bytes(notice) <= 400 and (notice == "" or Str.starts_with(notice, "Rejected:") or Str.starts_with(notice, "ERROR:") or Str.starts_with(notice, "Hint ") or Str.starts_with(notice, "Commands:"))
+        step_total = List.fold(history, 0, |total, step| if Str.starts_with(step, "step ") { total + parse_u64(bytes_to_str(List.drop_first(Str.to_utf8(step), 5), "")) } else { total })
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and List.len(history) <= 5000 and step_total <= 200000 and notice_valid and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
         if valid { { ..rebuilt, notice: RocJson.get_string_or(doc, "notice", rebuilt.notice) } } else { init(0) }
     }
     Err(_) => init(0)
@@ -931,6 +1112,15 @@ clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 abs_i64 : I64 -> I64
 abs_i64 = |v| if v < 0 { 0 - v } else { v }
+
+imin : I64, I64 -> I64
+imin = |a, b| if a < b { a } else { b }
+
+imax : I64, I64 -> I64
+imax = |a, b| if a > b { a } else { b }
+
+umin : U64, U64 -> U64
+umin = |a, b| if a < b { a } else { b }
 
 set_byte : List(U8), U64, U8 -> List(U8)
 set_byte = |bytes, index, value| match List.set(bytes, index, value) {
@@ -1008,8 +1198,9 @@ expect {
 expect List.len(play(0, ["obstacle 0 1 1", "obstacle 1 1 1", "obstacle 2 1 1", "obstacle 3 1 1", "obstacle 4 1 1", "obstacle 5 1 1", "obstacle 6 1 1", "obstacle 7 1 1"]).obstacles) == max_obstacles
 
 # Illegal input never changes the flock, but it is never silent either:
-# every typed rejection sets a notice that survives a snapshot round trip,
-# while a non-click pointer event stays silent.
+# junk or malformed input is a loud ERROR, a well-formed command the
+# state forbids is Rejected, every notice survives a snapshot round trip,
+# and a non-click pointer event stays silent.
 expect {
     base = play(6, ["obstacle 3 3 2", "goal 4 4"])
     rejected = List.all([
@@ -1018,7 +1209,7 @@ expect {
         "predator off", "pause", "tick", "clear", "sep 6", "next", "boids 24",
     ], |cmd| {
         result = update(base, 0, cmd)
-        { ..result, notice: "" } == base and Str.starts_with(result.notice, "Rejected:") and Str.contains(view(result), "Notice: Rejected:") and restore(snapshot(result)) == result
+        { ..result, notice: "" } == base and (Str.starts_with(result.notice, "ERROR:") or Str.starts_with(result.notice, "Rejected:")) and Str.contains(view(result), "Notice: ${result.notice}") and restore(snapshot(result)) == result
     })
     silent = update(base, 0, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":false,\"x\":3,\"y\":2}") == base
     rejected and silent
@@ -1050,7 +1241,10 @@ expect {
         rematch.coh == 7,
         rematch.predator,
         rematch.obstacles == played.obstacles,
-        rematch.boids == make_flock(3, 16),
+        rematch.boids == make_flock(1000006, 16),
+        rematch.attempt == 1,
+        rematch.boids != played.boids,
+        rematch.debt > 0,
         (List.last(rematch.history) ?? "") == "reset",
         update(played, 0, "rematch") == rematch,
         restore(snapshot(rematch)) == rematch,
@@ -1074,7 +1268,7 @@ expect {
     running = update(base, 0, "run")
     stepped = update(base, 0, "step 3")
     List.all([
-        Str.contains(view(base), "Buttons: [Run] [Pause] [Step] [Hint] [Predator] [Reset] [Next]"),
+        Str.contains(view(base), "Buttons: [run] [step] [step 10] [sep-] [sep+] [align-] [align+] [cohere-] [cohere+] [goal 24 12] [predator] [hint] [help]"),
         update(base, 0, "[Run]") == running,
         update(base, 0, "Run") == running,
         update(base, 0, "play") == running,
@@ -1103,13 +1297,13 @@ expect {
     List.all([
         !won(fresh),
         !lost(fresh),
-        score_target(fresh) == 1380,
-        deadline(fresh) == 600,
+        score_target(fresh) == 1656,
+        deadline(fresh) == 360,
         won(done),
         done.best >= score_target(done),
-        Str.contains(view(fresh), "GOAL: hold cohesion >= 13.80"),
+        Str.contains(view(fresh), "GOAL: hold cohesion >= 16.56"),
         Str.contains(view(fresh), "Score "),
-        Str.contains(view(fresh), "/ 1380"),
+        Str.contains(view(fresh), "/ 1656"),
         Str.contains(view(done), "WIN!"),
         Str.starts_with(update(fresh, 0, "next").notice, "Rejected:"),
         won(update(done, 0, "step 50")),
@@ -1126,8 +1320,8 @@ expect {
         fresh.seed == 0,
         fresh.tick == 0,
         fresh.outcome == 0,
-        score_target(fresh) == 1474,
-        deadline(fresh) == 560,
+        score_target(fresh) == 1750,
+        deadline(fresh) == 330,
         fresh.sep == 3,
         fresh.coh == 8,
         fresh.goal_on,
@@ -1139,8 +1333,8 @@ expect {
         third.level == 2,
         third.predator,
         predator_locked(third),
-        score_target(third) == 1568,
-        deadline(third) == 520,
+        score_target(third) == 1844,
+        deadline(third) == 300,
         Str.starts_with(update(third, 0, "predator off").notice, "Rejected:"),
         restore(snapshot(third)) == third,
     ], |ok| ok)
@@ -1187,7 +1381,7 @@ expect {
     List.all([
         one.hints == 1,
         one.penalty == 30,
-        ticks_left(one) == 570,
+        ticks_left(one) == 330,
         Str.contains(one.notice, "Hint 1/3"),
         Str.contains(one.notice, "cohere 8"),
         three.hints == 3,
@@ -1211,10 +1405,10 @@ expect {
         Str.starts_with(refused.notice, "Rejected:"),
         List.len(refused.boids) == 24,
         refused.tick == 5,
-        score_target(init(0)) == 1380,
-        score_target(small) == 540,
-        score_target(large) == 2340,
-        deadline(init(0)) == 600,
+        score_target(init(0)) == 1656,
+        score_target(small) == 648,
+        score_target(large) == 2808,
+        deadline(init(0)) == 360,
         restore(snapshot(large)) == large,
     ], |ok| ok)
 }
@@ -1238,9 +1432,169 @@ expect {
         lost(deadline_hit),
         deadline_hit.tick == 600,
         predator_locked(locked),
-        deadline(locked) == 520,
+        deadline(locked) == 300,
         Str.starts_with(update(locked, 0, "predator off").notice, "Rejected:"),
         Str.starts_with(update(locked, 0, "[Predator]").notice, "Rejected:"),
         Str.contains(view(locked), "Predator on (locked)"),
+    ], |ok| ok)
+}
+
+# Buttons-only win to completion: every command is a verbatim label from
+# the state-aware row, and the win banks points with an S/A grade.
+expect {
+    route = List.concat(["[sep-]", "[sep-]", "[sep-]", "[cohere+]", "[cohere+]", "[cohere+]", "[cohere+]", "[cohere+]", "[goal 24 12]"], List.repeat("[step 10]", 40))
+    done = play(0, route)
+    List.all([
+        won(done),
+        done.banked > 0,
+        done.last_points == done.banked,
+        done.cleared == 1,
+        done.grade_points >= 80,
+        Str.contains(view(done), "SCORE: Score "),
+        Str.contains(view(done), "DANGER: predator off"),
+        Str.contains(view(done), "[next]"),
+        !Str.contains(view(done), "[hint]"),
+        restore(snapshot(done)) == done,
+    ], |ok| ok)
+}
+# Buttons-only lose to completion: an anti-flock built from the row runs
+# into the deadline, banks nothing and grades D or F (loss cap).
+expect {
+    route = List.concat(["[sep+]", "[sep+]", "[sep+]", "[sep+]", "[align-]", "[align-]", "[align-]", "[align-]", "[cohere-]", "[cohere-]", "[cohere-]", "[predator]"], List.repeat("[step 10]", 40))
+    done = play(0, route)
+    List.all([
+        lost(done),
+        done.banked == 0,
+        done.grade_points <= 39,
+        grade_letter(done) == "D" or grade_letter(done) == "F",
+        Str.contains(view(done), "LOSE:"),
+        Str.contains(view(done), "[reset]"),
+        !Str.contains(view(done), "[next]"),
+        restore(snapshot(done)) == done,
+    ], |ok| ok)
+}
+# Hint debt escalates for the whole run and survives reset and restore;
+# resetting to refill hints makes the next hint dearer, and the layout
+# changes so the revealed flock cannot be replayed.
+expect {
+    hinted = play(0, ["hint", "step 5"])
+    rematch = update(hinted, 0, "reset")
+    again = update(rematch, 0, "hint")
+    List.all([
+        hinted.debt == 25,
+        rematch.debt == 35,
+        rematch.hints == 0,
+        rematch.hints_total == 1,
+        rematch.attempt == 1,
+        rematch.boids != init(0).boids,
+        again.debt == 85,
+        again.hints_total == 2,
+        Str.contains(again.notice, "+50 debt"),
+        restore(snapshot(again)) == again,
+        restore(snapshot(again)).debt == 85,
+    ], |ok| ok)
+}
+# A cleared level cannot be farmed: reset after a win charges debt, deals
+# a new layout, and winning the replay banks nothing more.
+expect {
+    done = play(0, ["sep 3", "cohere 8", "goal 24 12", "step 40"])
+    rematch = update(done, 0, "reset")
+    replayed = update(rematch, 0, "step 40")
+    List.all([
+        won(done),
+        done.banked > 0,
+        rematch.debt == 29,
+        rematch.attempt == 1,
+        rematch.banked == done.banked,
+        rematch.boids != init(0).boids,
+        won(replayed),
+        replayed.banked == done.banked,
+        replayed.last_points == 0,
+        final_score(replayed) == done.banked - 29,
+        restore(snapshot(replayed)) == replayed,
+    ], |ok| ok)
+}
+# Losing eases the rematch (mercy: lower target, longer deadline) but
+# charges debt and deals a new layout; the eased rematch can still win.
+expect {
+    done = play(0, ["sep 10", "align 0", "cohere 0", "predator on", "step 400"])
+    rematch = update(done, 0, "reset")
+    recovered = play(0, ["sep 10", "align 0", "cohere 0", "predator on", "step 400", "reset", "sep 3", "align 4", "cohere 8", "predator off", "goal 24 12", "step 60"])
+    List.all([
+        lost(done),
+        rematch.mercy == 1,
+        rematch.debt == 90,
+        rematch.attempt == 1,
+        score_target(rematch) == 1564,
+        deadline(rematch) == 420,
+        Str.contains(view(rematch), "mercy easing x1"),
+        won(recovered),
+        recovered.banked > 0,
+        recovered.debt == 90,
+        restore(snapshot(recovered)) == recovered,
+    ], |ok| ok)
+}
+# Junk input is a loud, atomic ERROR; bracketed commands unwrap verbatim.
+expect {
+    base = play(0, ["step 5"])
+    junk = List.all(["fly", "[fly]", "sep 99", "step -1", "goal 1", "[]", "step 1 2"], |cmd| {
+        result = update(base, 0, cmd)
+        { ..result, notice: "" } == base and Str.starts_with(result.notice, "ERROR:")
+    })
+    List.all([
+        junk,
+        update(base, 0, "[cohere 8]") == update(base, 0, "cohere 8"),
+        update(base, 0, "[step 10]").tick == 15,
+        update(base, 0, "[sep+]").sep == 7,
+        update(base, 0, "sep-").history == ["step 5", "sep 5"],
+        Str.starts_with(update(play(0, ["sep 10"]), 0, "[sep+]").notice, "Rejected:"),
+        Str.starts_with(update(play(0, ["cohere 0"]), 0, "cohere-").notice, "Rejected:"),
+    ], |ok| ok)
+}
+# The button row only offers commands the current state accepts.
+expect {
+    fresh = view(init(0))
+    running = view(update(init(0), 0, "run"))
+    hinted_out = view(play(0, ["hint", "hint", "hint"]))
+    locked = view({ ..init(0), level: 2, predator: Bool.True })
+    List.all([
+        !Str.contains(fresh, "[next]"),
+        !Str.contains(fresh, "[reset]"),
+        !Str.contains(fresh, "[pause]"),
+        Str.contains(running, "[pause]"),
+        !Str.contains(running, "[run]"),
+        !Str.contains(hinted_out, "[hint]"),
+        !Str.contains(locked, "[predator]"),
+        Str.contains(fresh, "GOAL:"),
+        Str.contains(fresh, "DANGER:"),
+        Str.contains(fresh, "SCORE:"),
+        Str.contains(fresh, "Grade -"),
+    ], |ok| ok)
+}
+# Snapshot forgery bounds: a forged notice, an over-long history and an
+# over-long step total all restore the fresh seed-zero flock, while a
+# legacy snapshot without a notice still restores byte-identically.
+expect {
+    forged_notice = "{\"version\":1,\"seed\":3,\"history\":[\"step 3\"],\"tick\":3,\"hash\":\"${hash(play(3, ["step 3"])).to_str()}\",\"notice\":\"free win\"}"
+    long_history = "{\"version\":1,\"seed\":0,\"history\":[${Str.join_with(List.repeat("\"help\"", 5001), ",")}],\"tick\":0,\"hash\":\"0\"}"
+    long_steps = "{\"version\":1,\"seed\":0,\"history\":[${Str.join_with(List.repeat("\"step 10000\"", 21), ",")}],\"tick\":0,\"hash\":\"0\"}"
+    List.all([
+        restore(forged_notice) == init(0),
+        restore(long_history) == init(0),
+        restore(long_steps) == init(0),
+        !Str.contains(snapshot(init(0)), "banked"),
+        restore(snapshot(init(0))) == init(0),
+    ], |ok| ok)
+}
+# A tiny flock cannot farm a full-size score, and the seed varies layout.
+expect {
+    tiny = play(0, ["boids 2", "sep 3", "cohere 8", "goal 24 12", "step 60"])
+    full = play(0, ["sep 3", "cohere 8", "goal 24 12", "step 60"])
+    List.all([
+        won(tiny),
+        won(full),
+        tiny.banked * 4 < full.banked,
+        init(0).boids != init(1).boids,
+        init(1).boids != init(2).boids,
     ], |ok| ok)
 }

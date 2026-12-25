@@ -120,9 +120,10 @@ function agree(app, ref, label) {
   for (const b of ref.boids) assert.ok(Math.abs(b.vx) <= MAXV && Math.abs(b.vy) <= MAXV);
 }
 
+// Flock size is setup-only, so `boids 30` comes before the first tick.
 const script = [
-  "step 20", "sep 8", "obstacle 24 12 4", "step 15", "predator on", "step 30", "goal 6 18",
-  "cohere 6", "step 25", "align 1", "boids 30", "step 10", "goal off", "obstacle 4 4 2", "run", "tick", "tick", "step 12",
+  "boids 30", "step 20", "sep 8", "obstacle 24 12 4", "step 15", "predator on", "step 30", "goal 6 18",
+  "cohere 6", "step 25", "align 1", "step 10", "goal off", "obstacle 4 4 2", "run", "tick", "tick", "step 12",
 ];
 let checked = 0;
 for (const seed of [0, 1, 7, 42]) {
@@ -149,14 +150,43 @@ for (const seed of [0, 1, 7, 42]) {
   assert.equal(resumed.records().hash, hash(apply(ref, "step 40")));
 }
 
-// Illegal input never changes state, and a goal can be set with a tap.
+// Illegal input never changes state (only the notice), junk is a loud
+// ERROR, and a goal can be set with a tap.
 const app = await WebWasmApp.instantiate(bytes, 5n);
 for (const bad of ["", "step 0", "step 10001", "sep 11", "boids 1", "boids 41", "obstacle 48 0 2", "obstacle 1 1 7", "goal 0 24", "tick", "pause", "predator off", "fly"]) {
-  const before = app.snapshot();
+  const before = JSON.parse(app.snapshot());
   app.update(1, bad);
-  assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
+  const after = JSON.parse(app.snapshot());
+  assert.deepEqual(after.history, before.history, `illegal command changed history: ${bad}`);
+  assert.equal(after.tick, before.tick, `illegal command changed tick: ${bad}`);
+  assert.equal(after.hash, before.hash, `illegal command changed flock: ${bad}`);
+  assert.match(app.view(), /Notice: (ERROR|Rejected):/, `illegal command was silent: ${bad}`);
 }
+app.update(1, "fly");
+assert.ok(app.view().includes("Notice: ERROR: unknown command"), "junk input is not a loud ERROR");
+for (const line of ["GOAL:", "DANGER:", "SCORE:", "Buttons: [run] [step] [step 10]"]) {
+  assert.ok(app.view().includes(line), `view is missing ${line}`);
+}
+assert.ok(!app.view().includes("[next]"), "button row offers next before a win");
 app.update(1, JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x: 30, y: 9 }));
 assert.deepEqual(app.records().goal, { x: 30, y: 9 });
 assert.ok(app.view().includes("Goal 30,9"));
+
+// Buttons-only win banks points and a grade; hint debt survives reset.
+const game = await WebWasmApp.instantiate(bytes, 0n);
+for (const cmd of ["[sep-]", "[sep-]", "[sep-]", "[cohere+]", "[cohere+]", "[cohere+]", "[cohere+]", "[cohere+]", "[goal 24 12]"]) game.update(1, cmd);
+for (let k = 0; k < 40; k++) game.update(1, "[step 10]");
+assert.equal(game.records().outcome, "won");
+assert.ok(game.records().banked > 0, "win banked nothing");
+assert.ok(["S", "A"].includes(game.records().grade), `unexpected grade ${game.records().grade}`);
+assert.equal(game.records().app_result.result_kind, "scored");
+const hinted = await WebWasmApp.instantiate(bytes, 0n);
+hinted.update(1, "[hint]");
+hinted.update(1, "[step 10]");
+hinted.update(1, "[reset]");
+assert.equal(hinted.records().debt, 36, "hint+reset debt did not survive reset");
+assert.equal(hinted.records().attempt, 1);
+const resumed = await WebWasmApp.instantiate(bytes, 9n);
+resumed.restore(hinted.snapshot());
+assert.equal(resumed.records().debt, 36, "debt did not survive restore");
 console.log(`Boids Flock web WASM matched the reference flock after ${checked} commands across 4 seeds`);
