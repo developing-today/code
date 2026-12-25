@@ -37,24 +37,35 @@ labels are the same commands the text box and terminal accept
 (case-insensitively; `clue` aliases `hint`, `giveup` aliases `quit`).
 
 During a round the suite is locked and one-shot tools (`match`, `glob`,
-`explain`, `example`, `run`, `replace`, preset save/load) are locked too,
-so there are no fake wins or free trials: each `run-suite` spends one of
-6/5/4 tries (rounds 1/2/3), `hint` spends a try and 15 points (two per
-round, never free, and locked on your last try), and in-round `reset`
-restarts the starter for a try. `next` only works after a win — no
-skipping — and banks `100 + 25` per try left; a clean campaign grades S.
-Running out of tries loses the round; `reset` (or `challenge`) retries it
-for 50 points. `quit` pauses without refunding tries or hints, and
-resuming restores the starter. Winning round 3 and entering `next` starts
-a harder lap with extra suite cases and fewer tries instead of an
-identical replay. Outside a round, `reset` clears only the workbench and
-keeps presets, pin, seed, score and campaign progress; `reset now` and
-other extra-word forms are rejected without changing anything, as are
-unknown and empty commands.
+`explain`, `example`, `run`, `replace`, preset save/load/list, `history`,
+`pin`/`unpin`/`unsave`) are locked too — presets and history could leak an
+earlier solution — so there are no fake wins or free trials: each
+`run-suite` spends one of 6/5/4 tries (rounds 1/2/3; one fewer from lap 2
+on), `hint` spends a try and 15 points (two per round, locked on your last
+try), and in-round `reset` restarts the starter for a try. Unpaid hint or
+retry points become debt taken from the next win, so they are never free
+at score 0, and used hints stay used across `reset`, `quit` and retries.
+`next` only works after a win — no skipping — and banks `100 + 25` per try
+left (minus any debt paid off); a clean campaign grades S. Running out of
+tries loses the round; `reset` (or `challenge`) retries it for 50 points.
+`quit` pauses without refunding tries, hints or debt, tools stay locked
+while paused, and resuming restores the starter. Winning round 3 and
+entering `next` starts a harder lap instead of an identical replay: lap 2
+adds stricter cases, lap 3 admits plus/dot email local parts, uppercase
+hex and digits in slugs, lap 4 admits subdomains, 8-digit hex and
+underscore slug joins, and lap 5+ demands both twists — a memorised
+earlier-lap pattern fails. Outside a campaign, `reset` clears only the
+workbench and keeps presets, pin, seed, score, debt and campaign
+progress; `reset now` and other extra-word forms are rejected without
+changing anything, as are unknown and empty commands.
 
 Snapshots keep the legacy plain-command and `id.workspace/v1` forms;
-game state is additive fields plus a checksum, and a restored in-round
-state must match the canonical round for its seed/step/lap (fixed suite
-and subject, plausible tries, a won pattern that really passes), so
-edited scores, suites or wins are rejected. Legacy snapshots without
-game fields restore exactly as before with game defaults.
+game state is additive fields (including `debt`) plus a checksum, and a
+restored in-round or paused state must match the canonical round for its
+seed/step/lap (fixed suite and subject, plausible tries, a won pattern
+that really passes, a lost one that really fails) with scores under the
+maximum reachable at that step/lap, so edited scores, suites or wins are
+rejected even with a recomputed checksum. Legacy snapshots without game
+fields restore exactly as before with game defaults, pre-debt snapshots
+still verify (debt joins the checksum only when nonzero), and pre-twist
+lap suites restore and upgrade on resume.

@@ -25,6 +25,7 @@
 # rectangle, -5 per cell in a bad (#) rectangle and -25 per hint, with that
 # live part clamped at 0. Solving adds the old bonus on top: 500, plus 10
 # for every x/f press under three times the count of numbers.
+import lib.RocNum
 import kit.Record
 import kit.Tape
 import lib.RocText
@@ -226,12 +227,6 @@ step = |m, key| {
     }
 }
 
-lesser : U64, U64 -> U64
-lesser = |a, b| if a < b { a } else { b }
-
-greater : U64, U64 -> U64
-greater = |a, b| if a > b { a } else { b }
-
 ## The first X marks a corner; the second draws the rectangle.
 corner : Model -> Model
 corner = |m| {
@@ -239,7 +234,7 @@ corner = |m| {
     if !m.marking {
         { ..pressed, marking: Bool.True, ar: m.cy, ac: m.cx }
     } else {
-        fresh = { r0: lesser(m.ar, m.cy), c0: lesser(m.ac, m.cx), r1: greater(m.ar, m.cy), c1: greater(m.ac, m.cx) }
+        fresh = { r0: RocNum.min_u64(m.ar, m.cy), c0: RocNum.min_u64(m.ac, m.cx), r1: RocNum.max_u64(m.ar, m.cy), c1: RocNum.max_u64(m.ac, m.cx) }
         rects = List.append(List.keep_if(m.rects, |q| !overlaps(q, fresh)), fresh)
         drawn = { ..pressed, rects, marking: Bool.False }
         if solved(drawn) { { ..drawn, phase: "won" } } else { drawn }

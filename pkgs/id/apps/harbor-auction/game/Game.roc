@@ -1,5 +1,6 @@
 # Four-seat sealed-bid cargo auction. Players spend the same 13 ranks.
 # Only completed rounds become public. A tied high bid carries the prize.
+import lib.RocNum
 import lib.RocText
 import rng.Rng
 import kit.Tape
@@ -96,9 +97,6 @@ position = |m, code|
     if m.done or cpu(m) or code <= 10 or code > 23 or code > 23 - rounds(m) { m }
     else { { ..m, cursor: code - 10 } }
 
-distance : U64, U64 -> U64
-distance = |a, b| if a > b { a - b } else { b - a }
-
 # No access to sealed bids. Different seat offsets keep bot strategies
 # from colliding on every bid when the four hands start out identical.
 policy : Model -> U64
@@ -118,7 +116,7 @@ policy = |m| {
             else if pot(m) <= 4 { 1 + variation }
             else { pot(m) + variation }
         List.fold(cards, (List.get(cards, 0) ?? 0), |best, rank|
-            if distance(rank, target) < distance(best, target) { rank } else { best })
+            if RocNum.abs_diff(rank, target) < RocNum.abs_diff(best, target) { rank } else { best })
     }
 }
 

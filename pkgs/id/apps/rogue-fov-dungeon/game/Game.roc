@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocText
 import lib.Line
 import live.Seed
@@ -136,11 +137,8 @@ tile_at = |tiles, x, y|
 set_u8 : List(U8), U64, U8 -> List(U8)
 set_u8 = |xs, idx, v| List.set(xs, idx, v) ?? xs
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
+manhattan = |x1, y1, x2, y2| RocNum.abs_diff(x1, x2) + RocNum.abs_diff(y1, y2)
 
 is_walkable : U8 -> Bool
 is_walkable = |t| t != tile_wall
@@ -438,8 +436,8 @@ populate_floor = |floor, difficulty, far_idx, rooms, px, py, sx, sy, rng0, depth
 ## exact symmetry: has_los(tiles, a, b) == has_los(tiles, b, a).
 has_los : List(U8), U64, U64, U64, U64 -> Bool
 has_los = |tiles, x0, y0, x1, y1| {
-    dx = abs_diff(x1, x0).to_i64_wrap()
-    dy = abs_diff(y1, y0).to_i64_wrap()
+    dx = RocNum.abs_diff(x1, x0).to_i64_wrap()
+    dy = RocNum.abs_diff(y1, y0).to_i64_wrap()
     sx : I64
     sx = if x0 < x1 { 1 } else if x0 > x1 { -1 } else { 0 }
     sy : I64
@@ -800,7 +798,7 @@ step_toward = |tiles, all_ms, mon, tx, ty| {
     h_moves = List.map(dx_cand, |nx| { x: nx, y: mon.y })
     v_moves = List.map(dy_cand, |ny| { x: mon.x, y: ny })
     # Prefer the axis with larger delta first
-    ordered = if abs_diff(tx, mon.x) >= abs_diff(ty, mon.y) {
+    ordered = if RocNum.abs_diff(tx, mon.x) >= RocNum.abs_diff(ty, mon.y) {
         List.concat(h_moves, v_moves)
     } else {
         List.concat(v_moves, h_moves)

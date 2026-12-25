@@ -1,0 +1,27 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "tic80/beacon",
+    "systemId": "tic80",
+    "profileId": "tic80-v1",
+    "title": "Beacon",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "671c947fb2a4f6dc76c691844abd0ef315b246e925b3e08cedb3c95e1d85d2b4",
+    "sizeBytes": 50417,
+    "description": "Original clean-room TIC-80 binary cartridge exercising PALETTE, TILES, SPRITES, MAP, FLAGS, rect, circ, tri, line, spr, print, btn/btnp, pmem persistence, poke/peek RAM, sfx metadata, and trace.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/tic80.json",
+    "quirks": {},
+    "keyMap": {
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "z": "A (increment & save pmem[0])"
+    },
+    "deepLink": "/try/system/tic80/cart/beacon/?sha256=671c947fb2a4"
+  }
+]

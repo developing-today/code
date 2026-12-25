@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Screen
@@ -287,9 +288,6 @@ finished : Model -> Bool
 finished = |model|
     model.phase == "supplied" or model.phase == "thriving" or model.phase == "collapsed" or model.phase == "abandoned"
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 # Typed, tapped and bracketed orders are the same order: trim, strip
 # one pair of brackets, lowercase and collapse whitespace, so
 # `[Mine East]`, `MINE  east` and `mine east` all mine east.
@@ -370,7 +368,7 @@ do_undo = |model|
                 used = model.undos + 1
                 {
                     ..restored,
-                    hints: max_u64(model.hints, restored.hints),
+                    hints: RocNum.max_u64(model.hints, restored.hints),
                     undos: used,
                     level: model.level,
                     quit: Bool.False,
@@ -737,7 +735,7 @@ score_costs = |model| hint_cost * model.hints + undo_cost * model.undos
 play_score : Model -> U64
 play_score = |model| {
     raw = if model.mode == "frontier" { model.frontier_score } else { model.stored_ore * 100 + model.pack_ore * 25 }
-    sub_sat(raw, score_costs(model))
+    RocNum.sub_floor(raw, score_costs(model))
 }
 
 goal_score : Model -> U64
@@ -956,7 +954,7 @@ frontier_walk = |model, direction|
                 } else {
                     next_crew = List.map(model.colonists, |c|
                         if c.id == model.selected_colonist {
-                            { ..c, x: target.x, y: target.y, energy: sub_sat(c.energy, 2) }
+                            { ..c, x: target.x, y: target.y, energy: RocNum.sub_floor(c.energy, 2) }
                         } else {
                             c
                         })
@@ -978,7 +976,7 @@ frontier_harvest = |model, direction|
             Inside(target) => {
                 yield = if model.tools > 0 { 2 } else { 1 }
                 next_crew = List.map(model.colonists, |c|
-                    if c.id == model.selected_colonist { { ..c, energy: sub_sat(c.energy, 8) } } else { c })
+                    if c.id == model.selected_colonist { { ..c, energy: RocNum.sub_floor(c.energy, 8) } } else { c })
                 if has_pos(model.ore_cells, target) and model.stored_ore >= model.storage_cap {
                     notice(model, "storage-full: ore store at cap ${model.storage_cap.to_str()}; build stockpile first.")
                 } else if has_pos(model.wood_cells, target) and model.wood >= model.storage_cap {
@@ -1150,7 +1148,7 @@ end_day = |model| {
 
     ev_food =
         if ev_name == "Blight" {
-            sub_sat(food_after, 3)
+            RocNum.sub_floor(food_after, 3)
         } else if ev_name == "WanderingTrader" {
             clamp(food_after + 3, 0, model.storage_cap)
         } else {
@@ -1160,21 +1158,21 @@ end_day = |model| {
         if ev_name == "RichVein" {
             clamp(raw_ore + 3, 0, model.storage_cap)
         } else if ev_name == "RaiderProbe" and towers == 0 {
-            sub_sat(raw_ore, 2)
+            RocNum.sub_floor(raw_ore, 2)
         } else {
             raw_ore
         }
     ev_wood =
         if ev_name == "RaiderProbe" and towers == 0 {
-            sub_sat(raw_wood, 2)
+            RocNum.sub_floor(raw_wood, 2)
         } else {
             raw_wood
         }
 
     cold_penalty = if (is_winter or ev_name == "ColdSnap") and hearths == 0 { 15 } else { 0 }
     next_crew = List.map(model.colonists, |c| {
-        next_hunger = if starving { clamp(c.hunger + 34, 0, 100) } else { sub_sat(c.hunger, 10) }
-        next_energy = clamp(sub_sat(c.energy + 25, cold_penalty + (if starving { 15 } else { 0 })), 0, 100)
+        next_hunger = if starving { clamp(c.hunger + 34, 0, 100) } else { RocNum.sub_floor(c.hunger, 10) }
+        next_energy = clamp(RocNum.sub_floor(c.energy + 25, cold_penalty + (if starving { 15 } else { 0 })), 0, 100)
         { ..c, hunger: next_hunger, energy: next_energy }
     })
 
@@ -1203,7 +1201,7 @@ end_day = |model| {
     next_phase =
         if all_collapsed {
             "collapsed"
-        } else if next_year >= 2 or sub_sat(next_score, score_costs(model)) >= goal_score(model) {
+        } else if next_year >= 2 or RocNum.sub_floor(next_score, score_costs(model)) >= goal_score(model) {
             "thriving"
         } else {
             "frontier"
@@ -1281,9 +1279,6 @@ target_of = |from, direction, w, h|
 
 has_pos : List(Pos), Pos -> Bool
 has_pos = |cells, pos| List.any(cells, |c| c == pos)
-
-sub_sat : U64, U64 -> U64
-sub_sat = |a, b| if a > b { a - b } else { 0 }
 
 range_u64 : U64, U64 -> List(U64)
 range_u64 = |start, stop| range_go(start, stop, [])
@@ -1762,7 +1757,7 @@ restore_v2 = |doc|
                 if mode == "frontier" {
                     if raw_phase == "abandoned" {
                         "abandoned"
-                    } else if raw_phase == "thriving" and (raw_year >= 2 or sub_sat(raw_score, hint_cost * hints + undo_cost * undos) >= 500 + 100 * (lvl - 1)) {
+                    } else if raw_phase == "thriving" and (raw_year >= 2 or RocNum.sub_floor(raw_score, hint_cost * hints + undo_cost * undos) >= 500 + 100 * (lvl - 1)) {
                         "thriving"
                     } else if raw_phase == "collapsed" and (List.is_empty(crew) or List.all(crew, |c| c.hunger >= 100)) {
                         "collapsed"

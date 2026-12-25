@@ -95,7 +95,8 @@ button_row = "Buttons: [challenge] [example] [more-seeds] [fresh] [earlier] [has
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| {
-    rendered = Panel.render(panel(model), [
+    data = panel(model)
+    Panel.render({ ..data, lines: List.append(data.lines, button_row) }, [
         { id: "challenge", action: "challenge", label: "Start challenge" },
         { id: "example", action: "example", label: "Try worked example" },
         { id: "more-seeds", action: "more-seeds", label: "Sow 50 more seeds" },
@@ -107,7 +108,6 @@ layout = |model, _width, _height| {
         { id: "help", action: "help", label: "How to use" },
         { id: "reset", action: "reset", label: "Reset (keeps plan)" },
     ])
-    "${rendered}\n${button_row}"
 }
 
 stdio_view : Model -> Str

@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import lib.RocList
@@ -593,9 +594,6 @@ outcomes = |count, sides| List.fold(List.repeat(0, count), 1, |acc, _x| {
     if acc > max_outcomes / sides { max_outcomes + 1 } else { acc * sides }
 })
 
-smaller : U64, U64 -> U64
-smaller = |a, b| if a < b { a } else { b }
-
 ## n choose k, exact at every step.
 choose : U64, U64 -> U64
 choose = |n, k| List.fold(RocList.indices(k), 1, |acc, i| acc * (n - i) / (i + 1))
@@ -627,7 +625,7 @@ distribution = |dice| {
             placed = dice.count - left
             choices = if last { [left] } else { RocList.indices(left + 1) }
             List.fold(choices, built, |inner, c| {
-                gained = smaller(placed + c, dice.keep) - smaller(placed, dice.keep)
+                gained = RocNum.min_u64(placed + c, dice.keep) - RocNum.min_u64(placed, dice.keep)
                 dest = left - c
                 old = List.get(inner, dest) ?? zeros
                 List.set(inner, dest, add_shifted(old, src, face * gained, choose(left, c))) ?? inner

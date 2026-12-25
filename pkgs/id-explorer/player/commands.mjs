@@ -289,7 +289,7 @@ export function commands(id, token, records) {
       const code = parseInt(key,16);
       return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
     }
-    return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+    return /^(step|reset|restart|eject|pause|stop|resume|play|run|runframe|demo(?: [123])?|next|tick|keyup [0-9a-f]|load .+)$/.test(key) ? [key] : [];
   }
   if (id === "cloud-cobbler") {
     if (["shift","arrowup","arrowdown","a"].includes(key)) return ["shift"];

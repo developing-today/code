@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -695,11 +696,11 @@ restore = |text| match RocJson.decode(text) {
             safe_round = clamp_round(RocJson.get_number_u64_or(doc, "round", 1))
             safe_need = safe_round + 1
             safe_budget = safe_need + quest_slack(safe_round)
-            safe_didits = min_u64(RocJson.get_number_u64_or(doc, "rdidits", 0), safe_need)
-            safe_notes = min_u64(RocJson.get_number_u64_or(doc, "rnotes", 0), 1)
-            safe_moves = min_u64(RocJson.get_number_u64_or(doc, "rmoves", 0), safe_budget + 1)
-            safe_score = min_u64(RocJson.get_number_u64_or(doc, "score", 0), 100 * safe_round * safe_round + 100)
-            safe_rpoints = min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), min_u64(safe_score, 15 * safe_need + 5))
+            safe_didits = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rdidits", 0), safe_need)
+            safe_notes = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rnotes", 0), 1)
+            safe_moves = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rmoves", 0), safe_budget + 1)
+            safe_score = RocNum.min_u64(RocJson.get_number_u64_or(doc, "score", 0), 100 * safe_round * safe_round + 100)
+            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), RocNum.min_u64(safe_score, 15 * safe_need + 5))
             safe_qstate = if safe_didits >= safe_need and safe_notes >= 1 {
                 "won"
             } else if safe_moves > safe_budget {
@@ -736,9 +737,6 @@ clamp_round = |n| if n == 0 { 1 } else if n > 100 { 100 } else { n }
 
 clamp_target : U64 -> U64
 clamp_target = |n| if n == 0 { 1 } else { n }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 # --- Shared helpers --------------------------------------------------------
 

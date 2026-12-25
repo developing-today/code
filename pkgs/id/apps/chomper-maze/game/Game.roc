@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocText
 import lib.RocJson
 import maze.Maze
@@ -176,9 +177,6 @@ fallback_maze = {
 
 sat_add : U64, U64 -> U64
 sat_add = |a, b| if a > max_u64 - b { max_u64 } else { a + b }
-
-max_of : U64, U64 -> U64
-max_of = |a, b| if a >= b { a } else { b }
 
 cell_x : U64 -> I64
 cell_x = |cell| U64.to_i64_wrap(cell % 7)
@@ -541,7 +539,7 @@ apply_move = |m, dir|
                             ..m,
                             maze: next_maze,
                             turns: next_turns,
-                            best_score: max_of(m.best_score, cur_total),
+                            best_score: RocNum.max_u64(m.best_score, cur_total),
                             notice,
                             inspect: "",
                             history: next_history,
@@ -570,7 +568,7 @@ apply_move = |m, dir|
                             ..m,
                             maze: next_maze,
                             banked_score: new_banked,
-                            best_score: max_of(m.best_score, if new_banked >= m.penalty { new_banked - m.penalty } else { 0 }),
+                            best_score: RocNum.max_u64(m.best_score, if new_banked >= m.penalty { new_banked - m.penalty } else { 0 }),
                             turns: next_turns,
                             phase: next_phase,
                             notice,
@@ -596,7 +594,7 @@ apply_move = |m, dir|
                                 ..m,
                                 maze: next_maze,
                                 lives: 0,
-                                best_score: max_of(m.best_score, cur_total),
+                                best_score: RocNum.max_u64(m.best_score, cur_total),
                                 turns: next_turns,
                                 phase: "lost",
                                 notice: "Caught by ghost! Out of lives. Retry this stage or reset for a new run.",
@@ -621,7 +619,7 @@ apply_move = |m, dir|
                                 ..m,
                                 maze: respawned,
                                 lives: next_lives,
-                                best_score: max_of(m.best_score, cur_total),
+                                best_score: RocNum.max_u64(m.best_score, cur_total),
                                 turns: next_turns,
                                 phase: "playing",
                                 notice: "Caught! ${U64.to_str(next_lives)} life/lives left. Respawned.",

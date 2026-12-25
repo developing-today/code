@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 # Loomdeep. Each colony addresses the same ring from its own origin.
@@ -119,9 +120,6 @@ valid = |s, live| {
 cap : U64, U64 -> U64
 cap = |n, limit| if n < limit { n } else { limit }
 
-sub : U64, U64 -> U64
-sub = |n, amount| if n >= amount { n - amount } else { 0 }
-
 crew : Colony -> U64
 crew = |h| if h.depth >= 3 { 3 } else { 2 }
 
@@ -163,7 +161,7 @@ debt : Model -> U64
 debt = |m| 25 * m.hints
 
 eff_score : Model -> U64
-eff_score = |m| sub(score(m.moss), debt(m))
+eff_score = |m| RocNum.sub_floor(score(m.moss), debt(m))
 
 # Arena: collapse, or highest score at day 48. Expedition: collapse,
 # downing three rivals, completing all three works, or highest score
@@ -235,7 +233,7 @@ run_worker = |w, ring, pc, home, day| {
         { ..base, hall: { ..moved, ore: h.ore - 1 },
             incoming: write(w.incoming, (pc + 3) % 12, copied) }
     } else if op == "." {
-        { ..base, hall: { ..moved, hp: sub(h.hp, 2) } }
+        { ..base, hall: { ..moved, hp: RocNum.sub_floor(h.hp, 2) } }
     } else {
         base
     }
@@ -255,12 +253,12 @@ commit : Work, Work, U64 -> Colony
 commit = |own, other, day| {
     h = own.hall
     need = if day % 2 == 0 { crew(h) } else { 0 }
-    hungry = sub(need, h.food)
+    hungry = RocNum.sub_floor(need, h.food)
     quake = if day % 48 == 0 { 5 } else if day % 12 == 0 { 2 } else { 0 }
-    shock = if h.works == 3 { sub(quake, 1) } else { quake }
+    shock = if h.works == 3 { RocNum.sub_floor(quake, 1) } else { quake }
     {
         ..h, ready: 0, ram: if own.shield { h.plan } else { other.incoming },
-        food: sub(h.food, need), hp: sub(h.hp, other.hit + shock + 2 * hungry),
+        food: RocNum.sub_floor(h.food, need), hp: RocNum.sub_floor(h.hp, other.hit + shock + 2 * hungry),
     }
 }
 
@@ -286,7 +284,6 @@ step = |m|
 
 advance : Model, U64 -> Model
 advance = |m, count| if count == 1 { step(m) } else { List.fold(slots, m, |state, _| step(state)) }
-
 
 # Installing code never clears damaged memory. Only a P instruction
 # repairs corruption. New instructions take effect at the current PC.
@@ -651,7 +648,7 @@ view = |m| {
         }
         else if m.auto { "Running - stop halts the clock" }
         else if m.arena { "Highest score at day 48 wins" }
-        else { "Quake in ${sub(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}/3" }
+        else { "Quake in ${RocNum.sub_floor(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}/3" }
     goal = if m.arena { "GOAL outscore Iris by day 48 or down Iris first; Moss collapse loses" }
         else if versus(m) { "GOAL down Iris or finish 3 works before day 480; collapse loses" }
         else { "GOAL down 3 rivals (${m.wins.to_str()}/3) or finish 3 works (${m.moss.works.to_str()}/3) before day 480; Moss collapse loses" }

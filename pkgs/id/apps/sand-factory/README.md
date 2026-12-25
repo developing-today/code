@@ -5,7 +5,7 @@ A deterministic 24×14 falling-sand physics, cellular reaction, and conveyor log
 ## Quickstart
 
 - **Contract mode** (default): complete 4 escalating production contracts before each deadline (2× par) while staying within budget and protecting containment and hoppers from acid and lava hazards. Campaign score carries through `next`; winning contract 4 completes the campaign and `next` starts New Game+.
-- **Sandbox mode** (`mode sandbox`): unlimited budget and disabled hazard failure for open-ended physics experiments.
+- **Sandbox mode** (`mode sandbox`): unlimited budget and disabled hazard failure for open-ended physics experiments. Sandbox is **unscored** (records report score 0, outcome `sandbox`): entering it zeroes score/collections, `reset` there zeroes them again, and `mode contract` restarts the current contract with the campaign score kept — sandbox points can never be farmed into a campaign.
 
 ## Controls
 
@@ -19,17 +19,17 @@ A deterministic 24×14 falling-sand physics, cellular reaction, and conveyor log
 | `x` / `place`                    | Paint the active `tool` at the cursor                                 |
 | `erase`                          | Clear cells at the cursor (`.`, free in contract mode)                |
 | `step [N]`                       | Advance the simulation by `1` or `N` ticks (`1..50`)                  |
-| `mode <contract\|sandbox>`       | Switch between Contract and Free Sandbox modes                        |
-| `contract <1-4>`                 | Load Factory Contract 1–4 (preserves saved blueprints)                |
+| `mode <contract\|sandbox>`       | Sandbox (unscored, progress discarded, campaign kept) or back to a fresh contract |
+| `contract <1-4>`                 | Replay an unlocked contract; later contracts are locked until won via `next` |
 | `blueprints`                     | List built-in and saved blueprints                                    |
 | `blueprint load <name>`          | Stamp a blueprint at the cursor (clamped inside grid bounds)          |
 | `blueprint save <name>`          | Capture a 6×4 region starting at the cursor                           |
 | `blueprint export [name]`        | Emit shareable `id.sand-factory/v1:...` ID-graph triples              |
 | `undo`                           | Restore the grid and budget prior to the last edit                    |
 | `clear`                          | Clear interior cells while preserving the outer stone frame           |
-| `reset`                          | Reset the current contract or sandbox (preserves saved blueprints)    |
+| `reset`                          | Reset current contract/sandbox (keeps blueprints, tool, brush, cursor, campaign) |
 | `legend` / `help`                | Show the material/reaction table or command guide                     |
-| `hint`                           | Show the current contract hint (also always shown in the view)        |
+| `hint`                           | Contract tip for **3 budget** (free in sandbox/after finish; lowers grade) |
 | `next`                           | After a win: next contract, campaign score carried. After a loss (hazard or deadline): retry, campaign score restored, failed-attempt points discarded |
 | `run`                            | Advance 10 ticks (same as `step 10`)                                  |
 | `up`/`down`/`left`/`right`       | Cursor aliases for `w`/`s`/`a`/`d` (also `^`/`v`/`<`/`>`)             |
@@ -66,16 +66,16 @@ Every tick alternates horizontal scan direction (`tick % 2 == 0`) to prevent dir
 
 1. **Emitters** (`E`) spawn material every 2 ticks when the cell below is empty.
 2. **Machines & Reactions** resolve before gravity pulls neighbors apart:
-   - `Lava + Water` → `Stone + Steam` (+10)
-   - `Lava + Sand` → `Glass` (+15)
-   - `Lava + Ice` → `Stone + Water` (+10)
+   - `Lava + Water` → `Stone + Steam`
+   - `Lava + Sand` → `Glass`
+   - `Lava + Ice` → `Stone + Water`
    - `Fire + Wood / Oil / Plant` → chain `Fire` (with periodic `Steam` from burning wood)
-   - `Fire + Ice` → `Water + Steam` (+5)
+   - `Fire + Ice` → `Water + Steam`
    - `Fire + Water` → `Steam`
    - `Acid` dissolves `w`, `#`, `i`, `p`, `s`, `G` when `(tick + x + y) % 2 == 0` (**never `g`**)
-   - `Water + Plant` → grows a new `p` into an empty neighbor (+10)
-   - `Furnace + Heat + Gold Ore` → `Refined Gold + Gold + Steam` (+60)
-   - `Furnace + Heat + Sand` → `Glass` (+15, or +35 auto-ejected into an adjacent Hopper `C`)
+   - `Water + Plant` → grows a new `p` into an empty neighbor
+   - `Furnace + Heat + Gold Ore` → `Refined Gold + Gold + Steam` (+25 gold / +35 refined, quota-capped)
+   - `Furnace + Heat + Sand` → `Glass` (auto-collected for +20 beside a Hopper `C`, quota-capped)
    - Conveyors (`>`/`<`) push resting solids laterally, feeding adjacent Hoppers (`C`) or heated Furnaces (`F`)
 3. **Density Swaps** sink powders (`s`, `G`) through lighter liquids (`~`, `o`, `a`) and float oil (`o`) above water (`~`).
 4. **Gravity & Dispersion** settle powders downward/diagonally and spread liquids horizontally.
@@ -90,16 +90,30 @@ Every tick alternates horizontal scan direction (`tick % 2 == 0`) to prevent dir
 | 3   | **Gold Smelter**        |     80 | 60t |     120t | `G`     | 2 Gold, 2 Refined                   |  `y >= 12` |
 | 4   | **Perpetual Reactor**   |     95 | 75t |     150t | `o`     | 2 Glass, 2 Gold, 2 Steam, 1 Refined |  `y >= 11` |
 
-The view always shows a `GOAL:` line with quota progress and deadline, a
-per-contract `HINT:` line, `DANGER:` warnings (deadline within 10 ticks,
-acid/lava one row from the hazard line, budget nearly spent), and a declared
-button row (`[^ w] [v s] [< a] [> d] [Place x] [Step step] [Run run] /
-[Undo undo] [Hint hint] [Help help] [Next next] [Reset reset]`) for
-default-controls / text-box / Quake-terminal hosts. Keyboard and text
-commands are unchanged. Missing the deadline is a loss, exactly like a
-hazard breach; meeting the quota on the deadline tick still wins.
+The view always shows `GOAL:` (quota progress and deadline), `DANGER:`
+(none / deadline within 10 ticks / acid-lava one row from the hazard line /
+budget nearly spent / over par), `GRADE:` (S/A/B/C on a win from tick vs
+par, budget left and hints used; F on a loss; projected while playing;
+ungraded in sandbox), a `HINT:` line stating the 3-budget hint cost (the
+tip itself is not shown for free), the seed, and a verbatim state-aware
+button deck for default-controls / text-box / Quake-terminal hosts — every
+label is exactly the command to send: live play shows
+`Buttons: [w] [a] [s] [d] [x] [erase] [step] [run] [undo] [hint] [help] [legend] [reset]`,
+a finished contract shows `Buttons: [next] [reset] [hint] [help] [legend] [blueprints]`,
+and sandbox shows `[mode contract]` instead of `[hint]`/`[legend]`.
+Invalid input (empty, unknown, wrong word count, out-of-range `step`,
+cursor at the edge, locked contract, unaffordable hint, stepping a finished
+contract) is loud and changes nothing beyond the notice. Missing the
+deadline is a loss, exactly like a hazard breach; meeting the quota on the
+deadline tick still wins. The seed shapes each contract layout (two wood
+baffles at seed-derived columns plus a feed jitter cell, never blocking the
+emitter); New Game+ advances the seed for a fresh layout.
 
-Completing a contract awards:
+Contract points come only from collections that count toward the quota,
+capped at the requirement (glass 20, gold 25, steam 15, plant 20, refined
+35): reactions, feedstock (sand/water) collections, and non-quota or
+over-quota goods score 0, so points cannot be farmed past the contract.
+Completing a contract also awards:
 
 - `+250` completion bonus
 - `+(par_ticks - tick) * 5` speed bonus (when `tick <= par_ticks`)
@@ -130,7 +144,14 @@ id.sand-factory/v1:blueprint:smelter	rle	"G.s.g.>>>FLg###C#g6."
 SF1:<seed>:<mode>:<contract>:<phase>:<tick>:<budget>:<score>:<collected>:<meta>:<grid_rle>=<blueprints>
 ```
 
-Malformed snapshots passed to `restore` safely fall back to `init(0)`. The meta field now ends with the campaign score; legacy SF1 snapshots with the old 8-field meta (no campaign) still restore, with campaign `0`.
+Malformed or forged snapshots passed to `restore` safely fall back to
+`init(0)`: restore validates reachable state (phase/quota/deadline
+consistency, budget and hint accounting, score bounded by collections plus
+the win bonus, emitter material, starter blueprints at 6×4, canonical
+numbers and RLE). The meta field now ends with campaign score and hints
+used; legacy SF1 snapshots with 8-field meta (no campaign/hints) or 9-field
+meta (no hints) still restore, with the missing fields `0`, and a legacy
+scoring allowance keeps pre-existing scores valid.
 
 ## Verified Seed-0 Contract 1 Walkthrough
 
@@ -175,7 +196,7 @@ Declared in `app.toml`:
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/sand-factory"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sand-factory-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{}"` — passive `graph_triples` are emitted in `records`, with 61 inline `expect` tests)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{}"` — passive `graph_triples` are emitted in `records`, with 69 inline `expect` tests)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
 
 Lane SW: arrow/word cursor aliases, `run` (= step 10), declared
@@ -189,3 +210,13 @@ New Game+ after contract 4, per-contract `hint` always in the view,
 quota-progress collection feedback, deadline/hazard-proximity DANGER
 warnings, finished contracts frozen against `clear`, legacy 8-field
 SF1 snapshots still restore.
+
+Lane YO (tranche HK): verbatim state-aware `Buttons:` deck, loud invalid
+input with zero state change (empty/extra words/out-of-range step/edge
+cursor), hints cost 3 budget and lower the grade (tip no longer free in the
+view), sandbox unscored in records with reset/entry zeroing, contract
+select locked to unlocked contracts, quota-capped collection scoring with
+reaction/feedstock points removed, reachable-state snapshot validation
+(legacy 8/9-field SF1 preserved), always-on GOAL/DANGER/GRADE lines, seed
+shapes the layout and advances on New Game+, reset/next/mode preserve
+blueprints, tool, brush and cursor.
