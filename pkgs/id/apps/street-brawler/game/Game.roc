@@ -1476,10 +1476,10 @@ ascii_lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 an
 canonical_cmd : Str -> Try(Str, [Unknown])
 canonical_cmd = |raw| {
     c = ascii_lower(Str.trim(raw))
-    if c == "w" or c == "up" { Ok("w") }
-    else if c == "a" or c == "left" { Ok("a") }
-    else if c == "s" or c == "down" { Ok("s") }
-    else if c == "d" or c == "right" { Ok("d") }
+    if c == "w" or c == "up" or c == "\u(1b)[a" { Ok("w") }
+    else if c == "a" or c == "left" or c == "\u(1b)[d" { Ok("a") }
+    else if c == "s" or c == "down" or c == "\u(1b)[b" { Ok("s") }
+    else if c == "d" or c == "right" or c == "\u(1b)[c" { Ok("d") }
     else if c == "j" or c == "jab" { Ok("j") }
     else if c == "k" or c == "heavy" { Ok("k") }
     else if c == "u" or c == "special" { Ok("u") }
@@ -1527,6 +1527,8 @@ handle_setup_cmd = |m, cmd| {
     trimmed = ascii_lower(Str.trim(cmd))
     if trimmed == "reset" {
         Ok(reset_keep_meta(m, m.seed, m.mode, m.fighter))
+    } else if trimmed == "next" and m.phase != "in_progress" {
+        Ok(reset_keep_meta(m, (m.seed + 1) % (max_seed + 1), m.mode, m.fighter))
     } else if trimmed == "help" {
         Ok({ ..m, view_mode: Help, notice: "Help screen (any move returns)." })
     } else if trimmed == "legend" {
@@ -1559,7 +1561,7 @@ update = |m, _pid, raw| {
         Ok(next) => next
         Err(NotSetup) =>
             if m.phase != "in_progress" {
-                { ..m, notice: "Run ended (${m.phase}). Use reset, mode, char, or seed." }
+                { ..m, notice: "Run ended (${m.phase}). [Next] new run, or reset, mode, char, seed." }
             } else {
                 match canonical_cmd(cmd) {
                     Ok(tok) => step_turn({ ..m, view_mode: Play }, tok)
@@ -1714,7 +1716,7 @@ help_view = |m|
         "Move: w/up  a/left  s/down  d/right",
         "Combat: j/jab (chain!)  k/heavy (guard break+kb)  u/special (meter)",
         "Defense: b/block (parry window!)  r/roll (i-frames)  t/throw (vs guard)",
-        "Other: e/pickup  p/wait  reset  help  legend",
+        "Other: e/pickup  p/wait  reset  next (after a run)  help  legend",
         "Setup: char kira|brutus|vex   mode arcade|duel   seed <N>",
         "Combo: j -> j -> k -> u for massive cancel & finisher bonus!",
         "Back: enter any move command. (${m.phase})",
@@ -1752,7 +1754,7 @@ view = |m|
             ghosts = RunHistory.ghosts_on_floor_for_seed(m.history, m.stage, m.seed)
             lanes = Str.join_with([render_lane(m, ghosts, 0), render_lane(m, ghosts, 1), render_lane(m, ghosts, 2)], "\n")
             ctr_tag = if m.player.counter_ticks > 0 { " [COUNTER READY]" } else { "" }
-            footer = "STANCE ${m.player.stance}${ctr_tag}  |  WASD move  J jab  K hook  U spec  B parry  R roll  T throw  E gear"
+            footer = "STANCE ${m.player.stance}${ctr_tag}\n[<][^][v][>] move  [Jab] J  [Heavy] K  [Special] U  [Parry] B\n[Roll] R  [Throw] T  [Gear] E  [Wait] P  [Reset]"
             "${hdr}\n${stats}\n${combo}\n${border}\n${lanes}\n${border}${boss_bar(m)}\n${enemy_telemetry(m)}\n${m.notice}\n${footer}"
         }
     }
@@ -2229,4 +2231,11 @@ expect {
 expect {
     m = play(init(0), List.repeat("k", 80))
     m.phase != "won" and m.player.health.hp < m.player.health.max_hp
+}
+
+# 37. Quarter fixes: arrow-key escapes move, buttons in view, next after end.
+expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and Str.contains(view(init(0)), "[Jab]")
+expect {
+    ended = { ..init(0), phase: "lost" }
+    update(ended, 1, "next").seed == 1 and update(ended, 1, "next").phase == "in_progress" and update(init(0), 1, "next").seed == 0
 }
