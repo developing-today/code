@@ -37,6 +37,11 @@ class InstallUnitsSymlinkAnchorTests(unittest.TestCase):
         write(real / "systemd" / "install-units.sh", source.read_text(encoding="utf-8"))
         for tree, marker in ((real, "REAL"), (decoy, "DECOY")):
             write(tree / "bin" / payload, f"{marker} payload\n")
+            if tool == "worktree-janitor":
+                write(
+                    tree / "bin" / "worktree_inventory.py",
+                    f"{marker} inventory payload\n",
+                )
             write(tree / "systemd" / f"{tool}.service", f"{marker} service\n")
             write(tree / "systemd" / f"{tool}.timer", f"{marker} timer\n")
         link = decoy / "systemd" / "install-units.sh"
@@ -65,6 +70,13 @@ class InstallUnitsSymlinkAnchorTests(unittest.TestCase):
                 self.assertEqual(
                     installed.read_text(encoding="utf-8"), "REAL payload\n"
                 )
+                if tool == "worktree-janitor":
+                    self.assertEqual(
+                        (home / ".local" / "bin" / "worktree-inventory").read_text(
+                            encoding="utf-8"
+                        ),
+                        "REAL inventory payload\n",
+                    )
                 self.assertEqual(
                     (unit_dir / f"{tool}.service").read_text(encoding="utf-8"),
                     "REAL service\n",
