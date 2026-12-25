@@ -1,31 +1,36 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
-import {account,hotelScope,takeRoom,storageKey,roomGate,rooms} from './places.mjs'
+import {account,hotelScope,takeRoom,storageKey,roomGate,rooms,ROOM_REFUSAL_LABELS} from './places.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
 import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
 import {openRoomText} from './room-text.mjs'
 import {roomSafety} from './safety.mjs'
+import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {watchInsets,cameraFrame} from './camera.mjs'
-import {movement,near,catalog,gap} from './play.mjs'
-import {options,settings,tapTarget} from './controls.mjs'
+import {movement,near,catalog,gap,SPRINT_HOLD_SEC} from './play.mjs'
+import {options,settings,tapTarget,pollGamepad} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
-import {clickWalk} from './walk.mjs'
-import {touchControls} from './touch.mjs'
+import {clickWalk,destinations} from './walk.mjs'
+import {touchControls,layoutControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
-import {warehouse} from './tube.mjs'
-import {atmosphere} from './atmosphere.mjs'
-import {backroom} from './backroom.mjs'
-import {connect} from './sync.mjs'
-import {history as journal} from './history.mjs'
+import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
+import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
+import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
+import {connect,movementOnly} from './sync.mjs'
+import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
-import {boards} from './boards.mjs'
+import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
+import {openForums} from './forums.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
+import {createGraphRecorder} from './graph-sync.mjs'
+
+export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
 export const STICK_DEAD_ZONE = 10
 export const STICK_RUN_ZONE = 48
@@ -33,6 +38,126 @@ export const STICK_DIAGONAL_RATIO = 0.383
 export const BACKROOM_MIN_X = -72
 export const BACKROOM_MAX_X = 840
 export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
+
+export function bindDialogClose({
+  dialog,
+  canvas,
+  compose,
+  clean,
+  wake,
+  isRoomClosed = () => false,
+  defer = queueMicrotask,
+}) {
+  let closeHandled = false
+  function refocusIfReady() {
+    if (!dialog.open && compose.hidden && !isRoomClosed()) {
+      canvas.focus({ preventScroll: true })
+    }
+  }
+  function resetCycle() {
+    closeHandled = false
+  }
+  function finish(runClean) {
+    if (runClean) clean()
+    refocusIfReady()
+    wake()
+    defer(refocusIfReady)
+  }
+  function close() {
+    const wasOpen = Boolean(dialog.open)
+    if (wasOpen) {
+      clean()
+      closeHandled = true
+      try {
+        dialog.close()
+      } catch (err) {
+        closeHandled = false
+        throw err
+      }
+    } else {
+      clean()
+    }
+    finish(false)
+  }
+  function onClose() {
+    if (dialog.open) return
+    if (closeHandled) {
+      defer(refocusIfReady)
+      return
+    }
+    closeHandled = true
+    try {
+      finish(true)
+    } catch (err) {
+      closeHandled = false
+      throw err
+    }
+  }
+  function onCancel() {
+    if (dialog.open) closeHandled = false
+  }
+  dialog.addEventListener('close', onClose)
+  dialog.addEventListener('cancel', onCancel)
+  for (const method of ['showModal', 'show']) {
+    if (typeof dialog[method] === 'function') {
+      const original = dialog[method].bind(dialog)
+      try {
+        dialog[method] = (...args) => {
+          closeHandled = false
+          return original(...args)
+        }
+      } catch {
+        // Non-writable dialog method; callers can invoke resetCycle() if needed.
+      }
+    }
+  }
+  return { close, onClose, resetCycle }
+}
+
+export function createSuperBackHandler({
+  documentRef = globalThis.document,
+  dialog,
+  compose,
+  exitBtn,
+  closeDialog,
+  dismissCompose,
+  isRoomClosed = () => false,
+  isIdentityLocked = () => false,
+}) {
+  return function handleBack() {
+    const layoutEditor = documentRef?.getElementById?.('layout-editor')
+    if (layoutEditor?.open) {
+      layoutEditor.close?.()
+      return true
+    }
+    if (compose && !compose.hidden) {
+      dismissCompose?.()
+      return true
+    }
+    if (dialog?.open) {
+      const replaySheet = dialog.querySelector?.('.cabinet-replay-sheet')
+      if (replaySheet) {
+        const closeBtn = replaySheet.querySelector?.('.cabinet-replay-close')
+        if (closeBtn?.click) {
+          try { closeBtn.click() } catch {}
+        } else replaySheet.remove?.()
+        return true
+      }
+      const drawer = dialog.querySelector?.('.cabinet-scores')
+      if (drawer) {
+        const scoresBtn = dialog.querySelector?.('header .cabinet-scores-toggle[aria-expanded="true"]')
+        if (scoresBtn?.click) {
+          try { scoresBtn.click() } catch {}
+        } else drawer.remove?.()
+        return true
+      }
+      if (exitBtn?.hidden || isRoomClosed() || isIdentityLocked()) return true
+      try { closeDialog?.() } catch {}
+      return true
+    }
+    return false
+  }
+}
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 const within = (v, l, r) => (l > r ? (l + r) / 2 : Math.min(r, Math.max(l, v)))
@@ -398,6 +523,12 @@ export function isBackroomShrouded(p, shroudAlpha) {
   return Boolean(p && shroudAlpha > 0.5 && p.x >= -62 && p.x < 830 && p.y >= 230 && p.y < 1830)
 }
 
+export function painterOrderY(o) {
+  // Elevated feet should paint above the tabletop even on its north half.
+  if(!o?.kind && o?.jump>=25)return (o.y??0)+Math.min(128,o.jump*4)
+  return Number.isFinite(o?.paintY) ? o.paintY : (o?.y ?? 0)
+}
+
 export function gatherNearby(p, tubeObjects = [], hotelObjects = []) {
   if (!p || typeof p !== 'object') return []
   const px = Number.isFinite(p.x) ? p.x : 0
@@ -482,6 +613,12 @@ export function createChatTimestamps(clock = () => performance.now()) {
         submitToPaintMs: rec.submitTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.submitTs).toFixed(2)) : null,
       }
     },
+    discard: key => {
+      const k = String(key)
+      entries.delete(k)
+      const idx = order.indexOf(k)
+      if (idx >= 0) order.splice(idx, 1)
+    },
     flush: () => { entries.clear(); order.length = 0 },
   }
 }
@@ -557,6 +694,294 @@ export function formatReducedMotionIndicator(indicator) {
   return ''
 }
 
+export function makeChatEntry({id,name,text,seq,proof,timingKey,channel},at=Date.now()) {
+  return channel?{id,name,text,seq,proof,timingKey,channel,at}:{id,name,text,seq,proof,timingKey,at}
+}
+
+export function formatRoomDeniedMessage(reason='',scope='guest') {
+  const detail=typeof reason==='string'&&Object.hasOwn(ROOM_REFUSAL_LABELS,reason)?ROOM_REFUSAL_LABELS[reason]:''
+  if(detail)return detail
+  return scope==='guest'
+    ?'Sign in to Launchpad and reopen your original room link.'
+    :'Check your connection and ask the owner for access or a current invitation.'
+}
+
+function skinOverridesFromTheme(module,themeId){
+  const preset=module?.THEME_PRESETS?.[themeId]
+  if(!preset)return null
+  const active=module.getActiveTheme?.()?.themeId===themeId?module.getActiveTheme():preset
+  const sfxMap={poolHit:'pool',chessMove:'chess',drink:'glass'}
+  const sfxOverrides={}
+  for(const [k,v] of Object.entries(active.sfxOverrides??{}))sfxOverrides[sfxMap[k]??k]=v
+  const audioStems={}
+  for(const [k,v] of Object.entries(active.audioStems??{})){
+    audioStems[k]={...v,tempoBpm:Number.isFinite(v.tempoBpm)?Math.max(50,Math.min(180,Math.round(v.tempoBpm))):112}
+  }
+  return {
+    tilesheetOverrides:active.tilesheetOverrides??{},
+    spriteOverrides:active.spriteOverrides??{},
+    audioStems,
+    sfxOverrides,
+    itemNames:active.itemNames??{},
+    skyboxTint:active.skyboxTint??{},
+    uiChrome:active.uiChrome??{},
+  }
+}
+
+export function hydrateSkinMarks({api,module,explicitSkinApplied=false}) {
+  api.marks=module
+  if(!explicitSkinApplied){
+    const latest=skin(api)
+    module.setActiveTheme?.(latest.themeId??'default')
+    api.skin=skin(api)
+  }else{
+    const id=api.skin?.id
+    const themeId=api.skin?.themeId??(id==='frost'?'winter_festival':id==='parade'?'spring_parade':'default')
+    module.setActiveTheme?.(themeId)
+    const overrides=skinOverridesFromTheme(module,themeId)
+    if(api.skin&&overrides){
+      const existing=api.skin.overrides&&typeof api.skin.overrides==='object'&&!Array.isArray(api.skin.overrides)?api.skin.overrides:{}
+      api.skin={...api.skin,themeId,overrides:{...overrides,...existing}}
+    }
+  }
+  return module.chrome(api.skin.id)
+}
+
+export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}) {
+  if(!next||typeof next!=='object'||Array.isArray(next))return {applied:false,chrome:undefined}
+  api.skin={...next,overrides:next.overrides??{}}
+  api.palette=api.skin.palette
+  hotel?.setPalette?.(api.palette)
+  if(hotel)for(const o of hotel.objects){
+    if(baseLabels&&!baseLabels.has(o)&&o.label!==undefined)baseLabels.set(o,o.label)
+    o.label=api.skin.labels?.[o.kind]??baseLabels?.get(o)??o.label??''
+  }
+  atmo?.setSkin?.(api.skin)
+  let nextChrome
+  if(marks){
+    marks.setActiveTheme?.(api.skin.themeId??'default')
+    nextChrome=marks.chrome(api.skin.id)
+  }
+  wraps?.clear?.()
+  wake?.()
+  return {applied:true,chrome:nextChrome}
+}
+
+export function resolvePlayerIdentity({
+  scope='guest', actor=null, savedName=null, savedNameEdited=false, savedColor=null,
+  defaultName='Visitor', defaultColor='#85daca', defaultAvatar='',
+}={}) {
+  const actorAlias=typeof actor?.alias==='string'&&actor.alias.trim()?actor.alias.trim():''
+  const signedIn=scope!=='guest'&&Boolean(actorAlias)
+  const validSaved=typeof savedName==='string'&&savedName.trim()?savedName.trim():''
+  const name=signedIn
+    ?(savedNameEdited===true&&validSaved?validSaved:actorAlias)
+    :(validSaved||actorAlias||defaultName)
+  const avatar=(signedIn&&typeof actor?.avatar==='string'&&actor.avatar)?actor.avatar:(actor?.avatar||defaultAvatar)
+  const color=typeof savedColor==='string'&&savedColor?savedColor:defaultColor
+  return { name, avatar, color }
+}
+
+export function shouldDrawWarehouse(player) {
+  const px=Number.isFinite(player?.x)?player.x:0
+  const py=Number.isFinite(player?.y)?player.y:Infinity
+  return py<220||(px>=BACKROOM_MIN_X&&px<=72&&py<780)
+}
+
+export function seatActivity(seat) {
+  if(seat?.activity==='chess')return {kind:'chess',label:'Chess'}
+  if(seat?.activity==='crt')return {kind:'crt',label:'Computer'}
+  return null
+}
+
+export function trimChessHistory(value,maxBytes=7500) {
+  if(!value||typeof value!=='object'||Array.isArray(value)||!Array.isArray(value.history))return value
+  const enc=new TextEncoder()
+  const byteLen=v=>enc.encode(JSON.stringify(v)).length
+  if(byteLen(value)<=maxBytes)return value
+  let history=value.history.slice()
+  while(history.length>0&&byteLen({...value,history})>maxBytes){
+    const drop=Math.max(1,Math.ceil(history.length*0.25))
+    history=history.slice(Math.min(drop,history.length))
+  }
+  return {...value,history}
+}
+
+export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=26) {
+  if(!speaker||!Number.isFinite(speaker.x)||!Number.isFinite(speaker.y))return null
+  if(!Number.isFinite(camX)||!Number.isFinite(camY)||!Number.isFinite(viewW)||!Number.isFinite(viewH)||viewW<=0||viewH<=0)return null
+  const dx=speaker.x-camX, dy=speaker.y-camY
+  const hw=viewW/2, hh=viewH/2
+  if(Math.abs(dx)<=hw+14&&Math.abs(dy)<=hh+14)return null
+  const safeMargin=Math.min(margin,hw*0.45,hh*0.45)
+  const boundX=Math.max(1,hw-safeMargin), boundY=Math.max(1,hh-safeMargin)
+  const scale=Math.max(Math.abs(dx)/boundX,Math.abs(dy)/boundY,1e-6)
+  const sx=dx/scale, sy=dy/scale
+  const side=Math.abs(dx)/boundX>=Math.abs(dy)/boundY?(dx>0?'right':'left'):(dy>0?'bottom':'top')
+  return { x:camX+sx, y:camY+sy, angle:Math.atan2(dy,dx), side }
+}
+
+// Reconcile the HTML <link rel="preload" href="/try/store/api"> against automatic
+// device sign-in. On a fresh visit the preload runs before openDeviceSession()
+// mints __Host-launchpad, so reusing it leaves scope='guest' while the WebSocket
+// upgrade authenticates as u-*, causing 4002 Account changed.
+// Chrome answers a matching fetch() from the preload even with cache:'no-store',
+// so a read that must see the new session needs a URL the preload cannot match.
+export async function fetchBootStore({
+  fetchFn=fetch,
+  openSession=null,
+  canAutoSignIn=false,
+  timeoutMs=3000,
+}={}) {
+  const signal=()=>AbortSignal.timeout(timeoutMs)
+  const readStore=async(noStore)=>{
+    const opts=noStore?{cache:'no-store',credentials:'same-origin',signal:signal()}:{signal:signal()}
+    const res=await fetchFn(noStore?'/try/store/api?session=fresh':'/try/store/api',opts)
+    return res&&typeof res.json==='function'?await res.json():null
+  }
+  let sessionOpened=false
+  if(canAutoSignIn&&typeof openSession==='function'){
+    sessionOpened=Boolean(await openSession().catch(()=>false))
+  }
+  if(sessionOpened){
+    return await readStore(true).catch(()=>null)
+  }
+  const store=await readStore(false).catch(()=>null)
+  // Guard against cross-tab races where another tab finished openDeviceSession()
+  // between this tab's HTML preload and openSession() checking profile.id.
+  if(canAutoSignIn&&hotelScope(store?.actor)==='guest'){
+    try{
+      const res=await fetchFn('/try/player/profile',{
+        mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',signal:signal(),
+      })
+      const profile=res?.ok?await res.json():null
+      if(account(profile?.id)){
+        const fresh=await readStore(true).catch(()=>null)
+        if(fresh&&hotelScope(fresh.actor)===profile.id)return fresh
+        return {...(store&&typeof store==='object'?store:{}),actor:{id:profile.id,guest:false}}
+      }
+    }catch{ /* Offline or transient error: keep existing store/guest fallback. */ }
+  }
+  return store
+}
+
+function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
+  if(!tubeObj||typeof tubeObj.objects!=='function')return {floor:[],props:[]}
+  const left=Math.max(-WAREHOUSE_HALF_W,camX-viewW/2-320), right=camX+viewW/2+320
+  const top=camY-viewH/2-180, bottom=Math.min(220,camY+viewH/2+420)
+  if(bottom<top||right<left)return {floor:[],props:[]}
+  const seen=new Set(), floor=[], props=[]
+  const step=280
+  for(let gx=left;gx<=right+step;gx+=step){
+    for(let gy=top;gy<=bottom+step;gy+=step){
+      const list=tubeObj.objects(Math.min(gx,right),Math.min(gy,bottom))
+      if(!Array.isArray(list))continue
+      for(const o of list){
+        if(!o)continue
+        const key=o.kind+':'+o.x+':'+o.y
+        if(seen.has(key))continue
+        seen.add(key)
+        if(Math.abs(camX-o.x)<viewW/2+(o.w||0)/2+320&&o.y-camY<viewH/2+420&&camY-o.y<viewH/2+185){
+          if(o.kind==='iris')floor.push(o)
+          else props.push(o)
+        }
+      }
+    }
+  }
+  return {floor,props}
+}
+
+const GOTO_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const GOTO_RESERVED_IDS = new Set(['__proto__','constructor','prototype','super'])
+const SECRET_ROOM_RE = /^(?:backroom|den|office|secret|locked|private|service|void)$/i
+
+export function visibleWaypoint(target,player) {
+  return Boolean(target && (target.zone!=='warehouse' || player.y<220))
+}
+
+export function parseGotoTarget(search) {
+  if (typeof search !== 'string' && !(search instanceof URLSearchParams)) return null
+  const params = search instanceof URLSearchParams ? search : new URLSearchParams(search)
+  const raw = params.get('goto')
+  if (typeof raw !== 'string') return null
+  const id = raw.trim().toLowerCase()
+  if (!id || !GOTO_ID_PATTERN.test(id) || GOTO_RESERVED_IDS.has(id)) return null
+  return id
+}
+
+function isPublicArcadeCabinet(o) {
+  if (!o || o.kind !== 'cabinet' || !o.game || typeof o.game.id !== 'string') return false
+  if (o.secret || o.hidden || o.locked || o.restricted) return false
+  if (o.game.secret || o.game.hidden || o.game.locked || o.game.restricted) return false
+  if (typeof o.room === 'string' && SECRET_ROOM_RE.test(o.room.trim())) return false
+  if (Number.isFinite(o.x) && Number.isFinite(o.y)) {
+    // Exclude Backroom, Den, and Locked Office footprints.
+    if (o.x >= -72 && o.x < 840 && o.y >= 220 && o.y < 1840) return false
+    if (o.x >= 840 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
+  }
+  return true
+}
+
+export function locateCabinetByGameId(gameId, hotelObjects = [], warehouseCatalog = []) {
+  const id = typeof gameId === 'string' ? gameId.trim().toLowerCase() : ''
+  if (!id || !GOTO_ID_PATTERN.test(id) || GOTO_RESERVED_IDS.has(id)) return null
+  if (Array.isArray(hotelObjects)) {
+    for (const o of hotelObjects) {
+      if (!isPublicArcadeCabinet(o)) continue
+      if (o.game.id.trim().toLowerCase() !== id) continue
+      const title = String(o.game.title || o.label || o.game.id)
+      return {
+        zone: 'arcade',
+        x: Number.isFinite(o.x) ? o.x : 0,
+        y: Number.isFinite(o.y) ? o.y : 0,
+        title,
+        gameId: o.game.id,
+        slot: Number.isInteger(o.slot) ? o.slot : null,
+        object: o,
+        hint: `Cabinet: ${title} · Arcade`,
+      }
+    }
+  }
+  if (Array.isArray(warehouseCatalog)) {
+    for (let i = 0; i < warehouseCatalog.length; i++) {
+      const entry = warehouseCatalog[i]
+      if (!entry || typeof entry !== 'object') continue
+      if (entry.secret || entry.hidden || entry.locked || entry.restricted) continue
+      if (entry.kind && entry.kind !== 'cabinet') continue
+      if (typeof entry.room === 'string' && SECRET_ROOM_RE.test(entry.room.trim())) continue
+      const gameObj = entry.game && typeof entry.game === 'object' ? entry.game : entry
+      if (gameObj.secret || gameObj.hidden || gameObj.locked || gameObj.restricted) continue
+      const rawId = typeof gameObj.id === 'string' ? gameObj.id.trim() : ''
+      if (!rawId || rawId.toLowerCase() !== id) continue
+      const hasStation = Number.isFinite(entry.station?.x) && Number.isFinite(entry.station?.y)
+      const station = hasStation ? { x: entry.station.x, y: entry.station.y } : warehouseDirectory(i)
+      if (!warehouseAddress(String(station.x), String(station.y))) continue
+      const slot = Number.isInteger(entry.slot) ? entry.slot : (i % 24)
+      let x = Number.isFinite(entry.x) ? entry.x : NaN
+      let y = Number.isFinite(entry.y) ? entry.y : NaN
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        const layout = layoutForStation(station)
+        const [dx, dy] = layout[slot] || [0, 0]
+        x = station.x * WAREHOUSE_W + dx
+        y = -station.y * WAREHOUSE_H + dy
+      }
+      const title = String(gameObj.title || entry.label || rawId)
+      return {
+        zone: 'warehouse',
+        x,
+        y,
+        station,
+        title,
+        gameId: rawId,
+        slot,
+        object: hasStation && entry.kind === 'cabinet' ? entry : null,
+        hint: `Warehouse ${station.x}.${station.y}`,
+      }
+    }
+  }
+  return null
+}
+
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
 if (HAS_DOM) {
   const destination=takeRoom(window)
@@ -570,11 +995,14 @@ if (HAS_DOM) {
   let touch,walker,clearTap
   const preferences=options()
   const insets=watchInsets(document)
-  const keyOwners=createKeyOwners(), joy={x:0,y:0}, bubbles=speech(), chat=[]
+  const keyOwners=createKeyOwners(), joy={x:0,y:0}, drag={x:0,y:0,tier:null}, bubbles=speech(), chat=[]
   const chatTiming=createChatTimestamps()
-  const pendingSubmitQueue=[], bubbleSpeakers=new Set()
+  const pendingSubmitQueue=[], bubbleSpeakers=new Set(), offscreenSpeakers=new Map()
+  let chatChannel='say', runHoldSec=0, prevPadJump=false, prevPadAction=false
+  let padState={x:0,y:0,fast:false,sprint:false,jump:false,action:false}
+  let livePoolBalls=null, lastPoolId=null, lastPoolShotKey='', poolAnimator=null
   const SHARED_STATE_KEYS=[
-    'arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
+    'arcade','breakroom','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
     'fridge','pool','chess','ball0','ball1','ball2','cards',
     'festival','booth0','booth1','booth2','booth3','booth4','booth5','booth6','booth7','booth8',
     'arcadeLineup','music','tune','rally','lineup',
@@ -583,11 +1011,110 @@ if (HAS_DOM) {
   let submitSeq=0
   let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
   let rafId=0, idleTimer=0, scheduler=null, lastWorkMs=null, lastIdleVisualSig=''
+  let identityWatcher=null, identityListeners=[], identityLocked=false
   const motionMedia=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   let mediaReduced=Boolean(motionMedia?.matches)
   const isReduced=()=>Boolean(mediaReduced||(atmo?.prefs?atmo.prefs.gentle:api.stage?.()?.still))
+  function setIdentityLocked(locked){
+    identityLocked=Boolean(locked)
+    if(canvas?.dataset){
+      if(identityLocked)canvas.dataset.identityLocked='true'
+      else delete canvas.dataset.identityLocked
+    }
+    if(dialog?.dataset){
+      if(identityLocked)dialog.dataset.identityLocked='true'
+      else delete dialog.dataset.identityLocked
+    }
+    const privateTriggers=dialog?.querySelectorAll?.('[data-private-control]')??[]
+    for(const el of privateTriggers){
+      el.disabled=identityLocked||el.dataset.baseDisabled==='true'
+    }
+  }
+  function markPrivate(el,baseDisabled=false){
+    if(!el)return el
+    if(el.dataset){
+      el.dataset.privateControl='true'
+      el.dataset.baseDisabled=String(Boolean(baseDisabled))
+    }
+    el.disabled=Boolean(baseDisabled||identityLocked)
+    return el
+  }
+  function invalidateSessionState(){
+    pendingSubmitQueue.length=0
+    chatTiming.flush()
+    bubbles.delete?.(player.id)
+    bubbleSpeakers.clear()
+    offscreenSpeakers.clear()
+    chat.length=0
+    concealPrivate()
+    api.contacts?.lock?.()
+  }
+  function disposeIdentityWatcher(){
+    api.results?.stop()
+    for(const [target,type,fn] of identityListeners.splice(0)){
+      target?.removeEventListener?.(type,fn)
+    }
+    identityWatcher?.dispose?.()
+    identityWatcher=null
+  }
+  function attachIdentityWatcher(){
+    disposeIdentityWatcher()
+    const probe=async()=>{
+      if(typeof navigator!=='undefined'&&navigator.onLine===false)
+        return {ok:false,transient:true,status:0,reason:'offline'}
+      const res=await fetch('/try/player/profile',{mode:'same-origin',credentials:'same-origin',
+        redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})
+      if(!res.ok)return {ok:false,transient:true,status:res.status}
+      const data=await res.json()
+      if(!data||!Object.hasOwn(data,'id'))return {ok:false,transient:true,status:200,reason:'malformed'}
+      if(data.id===null)return 'guest'
+      if(account(data.id))return data.id
+      return {ok:false,transient:true,status:200,reason:'invalid-id'}
+    }
+    identityWatcher=createIdentityWatcher({
+      initialScope:scope,
+      probe,
+      minIntervalMs:5000,
+      onStateChange:st=>{
+        if(roomClosed)return
+        if(scope==='guest'&&st.status==='transient')return
+        setIdentityLocked(st.privateControlsLocked)
+        if(!st.privateControlsLocked)void api.results?.sync()
+      },
+      onTransientError:()=>{
+        if(roomClosed||scope==='guest')return
+        setIdentityLocked(true)
+      },
+      onScopeChange:({to})=>{
+        if(roomClosed)return
+        scope=to
+        setIdentityLocked(true)
+        invalidateSessionState()
+        accountChanged()
+        disposeIdentityWatcher()
+      },
+    })
+    const onVisibility=()=>{if(!document.hidden&&!roomClosed)void identityWatcher?.check('visibility')}
+    const onFocus=()=>{if(!roomClosed)void identityWatcher?.check('focus')}
+    const onOnline=()=>{if(!roomClosed)void identityWatcher?.check('online')}
+    const onStorage=e=>{if(!roomClosed&&e&&'key' in e)void identityWatcher?.notifyStorage(e.key)}
+    const listen=(target,type,fn)=>{target?.addEventListener?.(type,fn);identityListeners.push([target,type,fn])}
+    listen(document,'visibilitychange',onVisibility)
+    listen(window,'focus',onFocus)
+    listen(window,'online',onOnline)
+    listen(window,'storage',onStorage)
+    return identityWatcher
+  }
   function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
-  function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function save(k,v){
+    if(identityLocked&&scope!=='guest'){
+      if(roomClosed||k!=='room.v1')return false
+      v=movementOnly(local(k,null),v)
+      if(!v)return false
+    }
+    try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}
+    catch{say('Device storage full');return false}
+  }
   function clearIdlePoll(){if(idleTimer){clearTimeout(idleTimer);idleTimer=0}}
   function scheduleIdlePoll(){
     if(!idleTimer&&!rafId&&!roomClosed&&!document.hidden&&scheduler){
@@ -608,23 +1135,31 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
+  function applyChatButton(){
+    const talk=$('talk');if(!talk)return
+    if(preferences.chatButton==='top')$('hud').insertBefore(talk,$('settings'))
+    else $('controls').append(talk)
+  }
   function showSettings(){
     settings(api,preferences,next=>{
       Object.assign(preferences,next)
+      applyChatButton()
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
+      api.layout.apply()
       walker.cancel();wake()
     })
   }
   function say(text){notice=text;till=performance.now()+2700;wake()}
   function release(){
+    drag.x=0;drag.y=0;drag.tier=null;runHoldSec=0
     touch?.release();clearTap?.();walker?.cancel()
     const cleared=keyOwners.clear()
     for(const k of cleared)log('input',{key:k,phase:'up'})
   }
   function clean(){for(const fn of exits.splice(0))fn();$('content').replaceChildren();release()}
-  function close(){clean();dialog.close();canvas.focus({preventScroll:true});wake()}
+  const {close}=bindDialogClose({dialog,canvas,compose,clean,wake,isRoomClosed:()=>roomClosed})
   function panel(title){
     clean();compose.hidden=true;$('title').textContent=title
     if(!dialog.open)dialog.showModal()
@@ -634,21 +1169,59 @@ if (HAS_DOM) {
   }
   dialog.oncancel=e=>{e.preventDefault();close()}
   $('exit').onclick=close
+  let dismissCompose=()=>{compose.hidden=true;field.value='';canvas.focus();wake()}
+  function emitSyncState(state,{pending=0,bytes,label}={}){
+    try{
+      const detail={state,pending}
+      if(Number.isFinite(bytes))detail.bytes=bytes
+      if(label)detail.label=label
+      window.dispatchEvent(new CustomEvent('id-sync-state',{detail}))
+    }catch{}
+  }
+  const handleSuperBack=createSuperBackHandler({
+    documentRef:document,
+    dialog,
+    compose,
+    exitBtn:$('exit'),
+    closeDialog:close,
+    dismissCompose:()=>dismissCompose(),
+    isRoomClosed:()=>roomClosed,
+    isIdentityLocked:()=>identityLocked,
+  })
+  window.idSuperHandleBack=handleSuperBack
   function add(root,tag,text){const e=document.createElement(tag);e.textContent=text;root.append(e);return e}
   function button(root,label,fn){const e=add(root,'button',label);e.onclick=fn;return e}
   function link(root,label,url){const a=add(root,'a',label);a.href=url;return a}
-  function message(p,text,seq,proof){
+  function formatSpoken(speaker,channel,text){
+    const who=api.contacts.label(speaker)
+    if(channel==='whisper')return who+' whispers: '+text
+    if(channel==='yell')return who+' yells: '+text
+    if(channel==='global')return who+' [Global] · '+text
+    if(channel==='room')return who+' [Room] · '+text
+    if(channel==='cabinet')return who+' [Cabinet] · '+text
+    return who+' · '+text
+  }
+  function message(p,rawText,seq,proof,explicitChannel=''){
     if(!p||local('mute.'+p.id,false))return
+    const parsed=parseChatChannel(rawText,explicitChannel)
+    const {channel,text}=parsed
+    if(!text)return
+    if(p.id!==player.id&&!canHearMessage(p,player,channel,{room:api.room}))return
     const now=performance.now()
-    bubbles.push(p.id,text,now)
-    bubbleSpeakers.add(p.id)
-    const pendingItem=p.id===player.id?matchPendingSubmit(pendingSubmitQueue,text,now):null
+    if(CHAT_CHANNELS[channel]?.bubble!==false){
+      bubbles.push(p.id,text,now)
+      bubbleSpeakers.add(p.id)
+      if(channel==='say'||channel==='yell'){
+        offscreenSpeakers.set(p.id,{id:p.id,name:api.contacts.label(p,true),text,channel,x:p.x,y:p.y,until:now+6500})
+      }
+    }
+    const pendingItem=p.id===player.id?matchPendingSubmit(pendingSubmitQueue,rawText,now):null
     const pendingKey=pendingItem?.key??null
     const key=seq!=null?'seq:'+seq:(pendingKey??('msg:'+(++submitSeq)))
     if(pendingItem&&key!==pendingKey)chatTiming.markSubmit(key,pendingItem.submitTs)
     chatTiming.markEcho(key,now)
-    $('spoken').textContent=api.contacts.label(p)+' · '+text
-    chat.push({id:p.id,name:p.name,text,seq,proof,timingKey:key});if(chat.length>40)chat.shift()
+    $('spoken').textContent=formatSpoken(p,channel,text)
+    chat.push(makeChatEntry({id:p.id,name:p.name,text,seq,proof,timingKey:key,channel:parsed.explicit?channel:undefined}));if(chat.length>40)chat.shift()
     const summary=chatTiming.summary()
     if(summary)canvas.dataset.chatTiming=JSON.stringify(summary)
     wake()
@@ -656,6 +1229,7 @@ if (HAS_DOM) {
   function clearSpeaker(id){
     bubbles.delete(id)
     bubbleSpeakers.delete(id)
+    offscreenSpeakers.delete(id)
     if(chat.at(-1)?.id===id)$('spoken').textContent=''
     wake()
   }
@@ -686,8 +1260,10 @@ if (HAS_DOM) {
     if(dialog.open)close()
   }
   function accountChanged(){
+    setIdentityLocked(true)
+    disposeIdentityWatcher()
     if(place){roomClosed=true;canvas.hidden=true;session?.stop()}
-    concealPrivate()
+    invalidateSessionState()
     const root=panel('Account changed')
     $('exit').hidden=true
     dialog.oncancel=e=>e.preventDefault()
@@ -695,21 +1271,40 @@ if (HAS_DOM) {
     button(root,'Reload Super',()=>location.reload())
   }
   let roomClosed=false
-  function roomDenied(){
+  const baseLabels=new WeakMap()
+  function roomDenied(reason=''){
     roomClosed=true
+    disposeIdentityWatcher()
     concealPrivate()
     session?.stop()
     canvas.hidden=true
     $('exit').hidden=true
     $('status').textContent='Disconnected'
     dialog.oncancel=e=>e.preventDefault()
-    roomGate(api,'Room unavailable',scope==='guest'
-      ?'Sign in to Launchpad and reopen your original room link.'
-      :'Check your connection and ask the owner for access or a current invitation.')
+    roomGate(api,'Room unavailable',formatRoomDeniedMessage(reason,scope))
     if(scope==='guest')link($('content'),'Open Launchpad','/try/store/')
   }
-  const api={place,roomDenied,owner:()=>scope,applySkin:()=>location.reload(),player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
-    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
+  let explicitSkinApplied=false
+  function applySkin(next=skin(api)){
+    const result=applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake})
+    if(result.applied){
+      explicitSkinApplied=true
+      if(marks)chrome=result.chrome
+    }
+  }
+  const graphRecorder=createGraphRecorder({
+    canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
+  })
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
+    seat:()=>travel?.seat?.()??player.seat??null,
+    seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
+    recordGraph:entry=>{
+      log('fixture',{key:entry?.fixture??'chess',action:entry?.kind,mode:entry?.mode})
+      graphRecorder.record(entry,{actor:typeof player?.id==='string'?player.id:null})
+    },
+    onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
+    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
+    get boardSource(){return resolveBoardSource(api.currentGame?.id)}}
   function log(...args){api.log(...args)}
   function express(value){
     if(tube.riding()||player.emote==='fall'){close();return}
@@ -719,27 +1314,56 @@ if (HAS_DOM) {
   }
   function launch(game,watch=false){
     if(!game)return
+    if(activeGoto&&game.id&&String(game.id).toLowerCase()===activeGoto.gameId.toLowerCase())clearGoto()
+    api.currentGame=game
     log('launch',{game:game.id,phase:watch?'watch':'play'})
     if(game.id==='lanterns'||game.id==='rally'){
       if(game.id==='lanterns')lanterns(api,game.mirror)
       else rally(api,watch,game.seed)
       cabinetView(api,dialog,null,preferences)
+      api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
+      return
+    }
+    if(game.id==='phpbb'){
+      openForums(api,{scope:'super',title:'Forums',author:player.name})
+      api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
     const root=panel(game.title+(api.online()?'':' *'))
+    button(root,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
+    button(root,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
     const url=game.launch&&cabinetURL(game,location.origin)
-    if(!url){add(root,'p','This machine is unavailable.');return}
+    if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
     const frame=add(root,'iframe','')
     frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
-    if(game.id!=='irc')cabinetView(api,dialog,frame,preferences)
-    api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
+    cabinetView(api,dialog,frame,preferences)
+    api.onClose(()=>{if(api.currentGame===game)api.currentGame=null;log('end',{game:game.id});player.game='';player.view='';api.pose()})
   }
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
   function menu(){
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
-    button(root,'Rooms',()=>rooms(api))
+    markPrivate(button(root,'Rooms',()=>rooms(api)))
+    button(root,'Random cabinet',()=>{
+      const pool=api.objects.filter(o=>o.kind==='cabinet'&&o.game).map(o=>o.game)
+      if(!pool.length)return
+      const pick=pool[Math.floor(Math.random()*pool.length)]
+      close()
+      launch(pick)
+    })
     api.contacts.protect()
+    if(preferences.tapWalk&&player.y>=220&&!api.validating()&&!tube.riding())
+      button(root,'Walk to…',()=>{
+        const list=panel('Walk to')
+        add(list,'p','Use a place or play a game on arrival. Steer to cancel.')
+        let section
+        for(const entry of destinations(api)){
+          if(section!==entry.section)add(list,'h3',section=entry.section)
+          button(list,entry.label,()=>{close();entry.go(walker)})
+        }
+        if(api.read('arcade',false))add(list,'p','The arcade is closed for a change of games.')
+      })
+    button(root,'Super forums',()=>openForums(api,{scope:'super',title:'Super forums',author:player.name}))
     button(root,'Read the room (R)',readRoom)
     for(const [id,label] of choices)button(root,label,()=>express(id))
     if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
@@ -748,8 +1372,8 @@ if (HAS_DOM) {
     button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
     button(root,'Sound & light',()=>atmo.settings())
     button(root,'Settings',showSettings)
-    button(root,'Route journal',()=>session.show())
-    button(root,'Change name',()=>{
+    markPrivate(button(root,'Route journal',()=>session.show()))
+    markPrivate(button(root,'Change name',()=>{
       const rootPanel=panel('Public display name')
       const form=document.createElement('form')
       const input=add(form,'input','')
@@ -757,21 +1381,32 @@ if (HAS_DOM) {
       const submit=add(form,'button','Save');submit.type='submit'
       form.onsubmit=e=>{
         e.preventDefault()
+        if(identityLocked&&scope!=='guest')return
         const s=input.value.trim()
-        if(s){player.name=s;save('name',s);api.pose();close()}
+        if(s){player.name=s;save('name',s);save('nameEdited',true);api.pose();close()}
       }
       rootPanel.append(form)
       input.focus()
-    })
+    }))
     button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
-    button(root,'Personal records',()=>boards(api))
-    button(root,'My friends',()=>friends(api,menu)).disabled=!api.contacts.unlock()
-    button(root,'Room safety',()=>roomSafety(api,menu))
+    markPrivate(button(root,'Personal records',()=>{
+      boards(api)
+      const activeId=api.currentGame?.id
+      if(!api.boardSource&&!isPoolGame(activeId)){
+        const validScope=typeof activeId==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(activeId)
+        const note=add($('content'),'p','Official signed standings are unavailable for this session. ')
+        const a=link(note,'Launchpad league feed (unsigned JSON) ↗',validScope?'/try/league/api?scope='+encodeURIComponent(activeId)+'&trust=all':'/try/league/api?scope=all')
+        a.rel='noopener noreferrer'
+      }
+    }))
+    markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
+    markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
+    button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
       const line=add(root,'div',api.contacts.label(p)+' · '+api.room(p.x,p.y)+' ');line.className='people'
-      button(line,'Private contact',()=>editContact(api,menu,p)).disabled=!api.contacts.unlock()
+      markPrivate(button(line,'Private contact',()=>editContact(api,menu,p)),!api.contacts.unlock())
       if(p.game==='rally'&&p.view&&api.read('rally',{}).turn===p.id)button(line,'Watch Rally',()=>launch(api.catalog[0],true))
       if(p.game)button(line,'Open '+p.game,()=>launch(api.catalog.find(g=>g.id===p.game)))
       const k='mute.'+p.id
@@ -782,7 +1417,7 @@ if (HAS_DOM) {
     if(place)add(root,'small','Launchpad games and public feedback use their own services outside this room.')
     for(const s of chat.slice(-12)){
       if(api.safety.hidden(s.id)||local('mute.'+s.id,false))continue
-      const row=add(root,'p',api.contacts.label(s)+' · '+s.text)
+      const row=add(root,'p',formatSpoken(s,s.channel||'say',s.text))
       if(s.id!==player.id&&s.proof)button(row,'Report',()=>roomSafety(api,menu,null,s))
     }
   }
@@ -814,7 +1449,15 @@ if (HAS_DOM) {
     wake()
     log('input',{action:'interact',key:o?.kind})
     if(!direct&&atmo.kick(player.jump>0))return
-    if(travel.seat()){travel.stand();api.pose();return}
+    const seatedObj=travel.seat()
+    if(seatedObj){
+      const seatedAct=seatActivity(seatedObj)
+      if(seatedAct&&!direct){
+        api.sound('click')
+        return backroom(seatedAct.kind,api)
+      }
+      travel.stand();api.pose();return
+    }
     if(!o){say('Move a little closer');return}
     if(o.station&&tube.act(o))return
     api.sound('click')
@@ -827,7 +1470,7 @@ if (HAS_DOM) {
         const root=panel('Reception')
         add(root,'p','Welcome to Super. Walk north for the arcade, east to the pitches, or around the corner for the bar. Press X near an object to use it.')
         button(root,'Meet people',menu)
-        button(root,'Postcards',()=>postcards(api))
+        markPrivate(button(root,'Postcards',()=>postcards(api)))
         button(root,'Bar',()=>atmo.act({kind:'bar'}))
         const discuss=button(root,'Public feedback',()=>launch({id:'irc',title:'Public feedback · Super',
           launch:'/try/player/?app=irc&room=links&target=id%3Aapp%2Fsuper'}))
@@ -847,27 +1490,49 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
-    function talk(){if(!dialog.open){release();compose.hidden=false;field.focus();wake()}}
-    function dismiss(){compose.hidden=true;field.value='';canvas.focus();wake()}
+    // The general HUD is hidden while the composer has focus.
+    const channelSelect=document.createElement('select')
+    channelSelect.setAttribute('aria-label','Chat channel')
+    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['cabinet','Cabinet'],['room','Room'],['global','Global']]){
+      channelSelect.add(new Option(label,id))
+    }
+    channelSelect.value=chatChannel
+    channelSelect.onchange=()=>{chatChannel=channelSelect.value}
+    compose.insertBefore?.(channelSelect,field)
+    const sendError=add(compose,'small','')
+    sendError.setAttribute('role','alert')
+    sendError.hidden=true
+    function clearError(){sendError.hidden=true;sendError.textContent=''}
+    field.addEventListener('input',clearError)
+    function talk(){if(!dialog.open){release();clearError();channelSelect.value=chatChannel;compose.hidden=false;field.focus();wake()}}
+    function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
+    dismissCompose=dismiss
     $('settings').onclick=showSettings
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
     compose.onsubmit=e=>{
       e.preventDefault()
-      const text=field.value.trim()
-      if(!text)return
+      const typed=field.value.trim()
+      if(!typed)return
+      const parsed=parseChatChannel(typed)
+      const wireText=(!parsed.prefixed&&chatChannel!=='say')
+        ?(CHAT_CHANNELS[chatChannel].prefix+' '+typed)
+        :typed
       const submitTs=performance.now()
       const submitKey='local:'+(++submitSeq)
       prunePendingSubmits(pendingSubmitQueue,submitTs)
-      pendingSubmitQueue.push({key:submitKey,text,submitTs})
+      pendingSubmitQueue.push({key:submitKey,text:wireText,submitTs})
       if(pendingSubmitQueue.length>64)pendingSubmitQueue.shift()
       chatTiming.markSubmit(submitKey,submitTs)
-      if(api.chat(text)){log('chat',{action:'send'});dismiss()}
+      if(api.chat(wireText)){log('chat',{action:'send'});dismiss()}
       else{
+        chatTiming.discard(submitKey)
+        sendError.hidden=false
+        sendError.textContent=api.online()?'Could not send. Try again.':'Offline · message not sent'
         const idx=pendingSubmitQueue.findIndex(item=>item.key===submitKey)
         if(idx>=0)pendingSubmitQueue.splice(idx,1)
       }
     }
-    const fast=()=>keyOwners.has('shift')||touch?.running()===true
+    const fast=()=>keyOwners.has('shift')||touch?.running()===true||drag.tier==='run'||drag.tier==='sprint'||padState.fast
     const jump=()=>{walker.cancel();travel.jump(fast());log('input',{action:'jump'});wake()}
     addEventListener('keydown',e=>{
       if(dialog.open)return
@@ -897,7 +1562,7 @@ if (HAS_DOM) {
       }
     })
     addEventListener('blur',()=>{release();wake()})
-    addEventListener('pagehide',e=>{clearIdlePoll();release();if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('pagehide',e=>{clearIdlePoll();release();poolAnimator?.stop(false);if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();disposeIdentityWatcher();api.stop?.()}})
     addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden&&!roomClosed)wake()})
     addEventListener('resize',wake)
     document.addEventListener('visibilitychange',()=>{
@@ -914,25 +1579,89 @@ if (HAS_DOM) {
     })
     const enabled=()=>!dialog.open&&compose.hidden&&!api.validating()
     touch=touchControls({joy,log:(...args)=>{log(...args);wake()},jump,act:()=>interact(),enabled,settings:preferences})
-    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),e=>{
-      wake()
+    const pressPoint=e=>{
       const r=canvas.getBoundingClientRect()
-      const pos=screenToWorld(e.clientX,e.clientY,cam,zoom,{
+      return screenToWorld(e.clientX,e.clientY,cam,zoom,{
         rectLeft:r.left,rectTop:r.top,rectWidth:r.width,rectHeight:r.height,
         offsetWidth:canvas.offsetWidth,offsetHeight:canvas.offsetHeight,
         clientWidth:canvas.clientWidth,clientHeight:canvas.clientHeight,
         clientLeft:canvas.clientLeft,clientTop:canvas.clientTop,
         viewportWidth:innerWidth,viewportHeight:innerHeight,
       })
+    }
+    clearTap=tapTarget(canvas,()=>enabled()&&!tube.riding(),pos=>{
       if(!pos)return
+      wake()
       if(preferences.tapWalk&&player.emote!=='fall')return walker.go(pos)
       const o=near(pos,nearby.filter(o=>gap(player,o)<88))
       if(o&&gap(pos,o)<48)interact(o)
+    },pressPoint,(dx,dy,tier)=>{
+      if(!preferences.dragWalk){drag.x=0;drag.y=0;drag.tier=null;return}
+      drag.x=dx;drag.y=dy;drag.tier=tier
+      if(tier){walker?.cancel();wake()}
     })
-    return ()=>({x:joy.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),y:joy.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),fast:fast()})
+    return ()=>{
+      const ix=clamp(joy.x+drag.x+padState.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),-1,1)
+      const iy=clamp(joy.y+drag.y+padState.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),-1,1)
+      const isFast=fast()
+      const isSprint=drag.tier==='sprint'||padState.sprint||touch?.sprinting()===true
+      return {x:ix,y:iy,fast:isFast,sprint:isSprint}
+    }
   }
 
-  let refreshArcade
+  let refreshArcade, activeGoto=null, gotoBanner=null, gotoArrow=null
+  function clearGoto(){
+    activeGoto=null
+    gotoBanner?.remove()
+    gotoBanner=null
+    gotoArrow=null
+    wake()
+  }
+  function updateGotoBanner(){
+    if(!activeGoto||!gotoBanner||!gotoArrow)return
+    gotoBanner.hidden=!visibleWaypoint(activeGoto,player)
+    if(gotoBanner.hidden)return
+    const dx=activeGoto.x-player.x, dy=activeGoto.y-player.y
+    const dist=Math.hypot(dx,dy)
+    if(dist<12){gotoArrow.textContent='●';return}
+    const deg=((Math.atan2(dy,dx)*180/Math.PI)+360)%360
+    const arrows=['→','↘','↓','↙','←','↖','↑','↗']
+    gotoArrow.textContent=arrows[Math.round(deg/45)%8]
+  }
+  function setGoto(target){
+    clearGoto()
+    if(!target)return
+    activeGoto=target
+    if(typeof document.createElement==='function'&&document.body?.append){
+      const banner=document.createElement('div')
+      banner.id='goto-banner'
+      banner.className='goto-banner'
+      banner.setAttribute('role','status')
+      banner.setAttribute('aria-label',target.hint)
+      const arrow=document.createElement('span')
+      arrow.className='goto-banner-arrow'
+      arrow.setAttribute('aria-hidden','true')
+      arrow.textContent='↑'
+      const label=document.createElement('span')
+      label.className='goto-banner-text'
+      label.textContent=target.hint
+      const dismiss=document.createElement('button')
+      dismiss.type='button'
+      dismiss.className='goto-banner-close'
+      dismiss.textContent='×'
+      dismiss.setAttribute('aria-label','Dismiss waypoint')
+      dismiss.onclick=clearGoto
+      banner.append(arrow,label,dismiss)
+      document.body.append(banner)
+      gotoBanner=banner
+      gotoArrow=arrow
+      updateGotoBanner()
+    }
+    if(target.zone==='arcade'&&target.object&&!api.read('arcade',false)&&!travel.seat()&&!tube.riding()){
+      walker?.go?.(target.object)
+    }
+    wake()
+  }
   let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
   const placed=[],wraps=new Map()
   let labelView,marks,chrome
@@ -946,14 +1675,21 @@ if (HAS_DOM) {
       Math.round(player.x),Math.round(player.y),Math.round(player.jump||0),player.emote,player.game,
       Math.round((player.drunk||0)*100),
       player.color??'',player.hue??'',player.palette??'',
+      player.avatar??'',player.scaleClass??'',player.face??'',
       atmo?.night?.()?1:0,
       atmo?.stage?.()?.style??'',
       skySig,
       atmo?.ballSignature?.()??'',
+      atmo?.alarmState?.()?.active?('a:'+atmo.alarmState().banner+':'+Math.round(atmo.alarmState().intensity*100)):'',
+      Math.round((atmo?.roomLightLevel?.('arcade')??1)*100),
+      Math.round((atmo?.roomLightLevel?.('den')??1)*100),
       $('hint')?.textContent??'',
+      activeGoto?.hint??'',
       $('motion-note')?.hidden?'':($('motion-note')?.textContent??''),
       $('room')?.textContent??'',
       $('status')?.textContent??'',
+      api.skin?.id??'',
+      chrome?.badgeBg??'',
     ]
     for(const p of api.people()){
       parts.push(
@@ -1011,44 +1747,92 @@ if (HAS_DOM) {
     const dpr=Math.min(2,devicePixelRatio||1)
     if(canvas.width!==Math.round(W*dpr)||canvas.height!==Math.round(H*dpr)){canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr)}
     const reduced=isReduced()
+    const time=performance.now()
+    const buzzFx=alcoholStage(player.drunk||0,reduced)
+    if(canvas.style){
+      if(!reduced&&buzzFx.tier!=='sober'){
+        const parts=['saturate('+buzzFx.saturate+')','brightness('+buzzFx.brightness+')']
+        if(buzzFx.blurPx>0)parts.push('blur('+buzzFx.blurPx+'px)')
+        const nextFilter=parts.join(' ')
+        if(canvas.style.filter!==nextFilter)canvas.style.filter=nextFilter
+      }else if(canvas.style.filter){
+        canvas.style.filter=''
+      }
+    }
     cam=cameraFrame(cam,player,hotel,{W,H,dpr,dt,riding:tube.riding(),reduced,
       zoom:preferences.cameraZoom,focus:travel.seat(),insets:insets(W,H)})
     zoom=cam.zoom
     const {x,y,w,h,scale,dx,dy}=cam
-    ctx.setTransform(scale,0,0,scale,dx,dy)
+    const swayDx=!reduced&&buzzFx.swayX?Math.sin(time*0.0021)*buzzFx.swayX*scale:0
+    const swayDy=!reduced&&buzzFx.swayY?Math.cos(time*0.0017)*buzzFx.swayY*scale:0
+    ctx.setTransform(scale,0,0,scale,dx+swayDx,dy+swayDy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
-    if(y+h/2>=220)hotel.draw(...scene)
-    if(y-h/2<=220&&x+w/2> -544)tube.draw(...scene)
+    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
+    const hideBackroom=shroudAlpha>=1
+    const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -WAREHOUSE_HALF_W
+    if(y+h/2>=220)hotel.draw(...scene,{hideBackroom})
+    const wh=showWarehouse?collectWarehouseProps(tube,x,y,w,h):{floor:[],props:[]}
+    const timeSec=time/1000
+    if(showWarehouse){
+      tube.draw(...scene,{skipProps:true})
+      for(const o of wh.floor)tube.paint(ctx,o,{time:timeSec})
+    }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
-    const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
+    const drawables=y+h/2>=180?hotel.objects.filter(o=>visible(o)&&(!hideBackroom||!o.backroomOnly)):[]
+    const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
     walker.draw(ctx)
-    for(const o of [...drawables,...actors].sort((a,b)=>a.y-b.y)){
-      if(o.kind){hotel.paint(ctx,o);continue}
+    if(visibleWaypoint(activeGoto,player)&&visible(activeGoto)){
+      const gw=(activeGoto.object?.w||54)+16,gh=(activeGoto.object?.h||48)+16
+      const pulse=reduced?1:0.65+0.35*Math.sin(time*0.006)
+      ctx.save()
+      ctx.strokeStyle='#7bf6d1'
+      ctx.globalAlpha=pulse
+      ctx.lineWidth=3
+      ctx.strokeRect(activeGoto.x-gw/2,activeGoto.y-gh/2,gw,gh)
+      ctx.restore()
+    }
+    if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
+      const aw=(active.topW||active.w||28)+10,ah=(active.topH||active.h||28)+10
+      ctx.save()
+      ctx.strokeStyle=active.kind==='gate'?'#ffd97acc':'#78f0bd99'
+      ctx.lineWidth=2.5
+      ctx.strokeRect(active.x-aw/2,active.y-ah/2,aw,ah)
+      ctx.restore()
+    }
+    const realRead=api.read
+    for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>painterOrderY(a)-painterOrderY(b))){
+      if(o._warehouse){
+        tube.paint(ctx,o,{time:timeSec})
+        continue
+      }
+      if(o.kind){
+        if(o.kind==='pool'&&livePoolBalls){
+          api.read=(k,f)=>k==='pool'?{...(realRead('pool',{})||{}),balls:livePoolBalls}:realRead(k,f)
+          try{hotel.paint(ctx,o)}finally{api.read=realRead}
+        }else hotel.paint(ctx,o)
+        continue
+      }
       if(o.id===player.id&&tube.riding())continue
+      if(o.id!==player.id&&isBackroomShrouded(o,shroudAlpha))continue
       const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-      sprites.avatar(ctx,{...o,syncState});ctx.restore()
+      sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
     }
-    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
-    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
-      ctx.save()
-      ctx.globalAlpha=shroudAlpha
-      ctx.fillStyle='#130e22'
-      ctx.fillRect(-62,230,892,1600)
-      ctx.restore()
+    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1852){
+      hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     if(y+h/2>=220)atmo.effects(...scene)
     placed.length=0
     labelView=cam.labels
-    const time=performance.now(),visibleActors=[]
+    const visibleActors=[]
     for(const p of actors.reverse()){
       if((p.id===player.id&&tube.riding())||p.ride)continue
       if(Math.abs(p.x-x)>w/2+14)continue
@@ -1085,11 +1869,64 @@ if (HAS_DOM) {
         }
       }
     }
+    for(const [sid,entry] of offscreenSpeakers){
+      if(time>=entry.until||sid===player.id){offscreenSpeakers.delete(sid);continue}
+      const liveSpeaker=api.people().find(q=>q.id===sid)
+      const pos=liveSpeaker?{x:liveSpeaker.x,y:liveSpeaker.y}:{x:entry.x,y:entry.y}
+      const edge=computeOffscreenIndicator(pos,x,y,w,h,26)
+      if(!edge)continue
+      ctx.save()
+      ctx.translate(edge.x,edge.y)
+      ctx.fillStyle=entry.channel==='yell'?'#ffd166':'#fff2cf'
+      ctx.strokeStyle='#171126'
+      ctx.lineWidth=2
+      ctx.beginPath()
+      ctx.arc(0,0,11,0,Math.PI*2)
+      ctx.fill();ctx.stroke()
+      ctx.rotate(edge.angle)
+      ctx.fillStyle='#171126'
+      ctx.beginPath()
+      ctx.moveTo(6,0);ctx.lineTo(-3,-4);ctx.lineTo(-3,4);ctx.closePath();ctx.fill()
+      ctx.restore()
+      ctx.save()
+      ctx.font='bold 11px system-ui';ctx.textAlign=edge.side==='right'?'right':edge.side==='left'?'left':'center'
+      ctx.textBaseline='middle'
+      ctx.fillStyle='#fff2cf'
+      const labelOffset=edge.side==='right'?-16:edge.side==='left'?16:0
+      const labelY=edge.side==='bottom'?-18:edge.side==='top'?18:0
+      ctx.fillText(entry.name.slice(0,12),edge.x+labelOffset,edge.y+labelY)
+      ctx.restore()
+    }
+    if(visibleWaypoint(activeGoto,player)){
+      const edge=computeOffscreenIndicator(activeGoto,x,y,w,h,28)
+      if(edge){
+        ctx.save()
+        ctx.translate(edge.x,edge.y)
+        ctx.fillStyle='#7bf6d1'
+        ctx.strokeStyle='#171126'
+        ctx.lineWidth=2
+        ctx.beginPath()
+        ctx.arc(0,0,10,0,Math.PI*2)
+        ctx.fill();ctx.stroke()
+        ctx.rotate(edge.angle)
+        ctx.fillStyle='#171126'
+        ctx.beginPath()
+        ctx.moveTo(5.5,0);ctx.lineTo(-3,-3.5);ctx.lineTo(-3,3.5);ctx.closePath();ctx.fill()
+        ctx.restore()
+      }
+    }
     for(const p of visibleActors){
       const trophy=p.emote==='trophy'
-      if(!trophy&&!stickers.includes(p.emote))continue
-      if(!marks){tag(p,trophy?'🏆 Court top ten':p.emote,92,true);continue}
-      const box=placeLabel(p.x,p.y-(p.jump||0)-81,trophy?112:30,trophy?45:40,labelView,placed)
+      const hasSticker=stickers.includes(p.emote)
+      const hasBadge=Boolean(marks?.isValidBadge?.(p.badge))
+      if(!trophy&&!hasSticker&&!hasBadge)continue
+      if(!marks){
+        if(!trophy&&!hasSticker)continue
+        tag(p,trophy?'🏆 Court top ten':p.emote,92,true)
+        continue
+      }
+      const badgeBox=trophy||(!hasSticker&&hasBadge)
+      const box=placeLabel(p.x,p.y-(p.jump||0)-81,badgeBox?112:30,badgeBox?45:40,labelView,placed)
       if(!box)continue
       ctx.save()
       const frozen=p.id!==player.id&&resolveSyncState(p,api.online())!=='live'
@@ -1108,25 +1945,58 @@ if (HAS_DOM) {
     if(roomClosed||document.hidden)return
     const now=performance.now()
     const dt=previous?Math.max(0,Math.min(.05,(t-previous)/1000)):0
-    previous=t
+    previous=Math.max(previous,t)
     const curReduced=isReduced()
     if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
-    const input=directions()
-    atmo.step(dt);player.drunk=atmo.drunk()
     const p=player
-    nearby=gatherNearby(p,p.y<310?tube.objects(p.x,p.y):[],hotel.objects)
     const canMove=!api.validating()&&!dialog.open&&compose.hidden&&!tube.riding()&&p.emote!=='fall'
+    const rawPad=pollGamepad(preferences,()=>navigator.getGamepads?.())
+    padState=canMove?rawPad:{x:0,y:0,fast:false,sprint:false,jump:false,action:false}
+    const padJumpEdge=rawPad.jump&&!prevPadJump
+    const padActionEdge=rawPad.action&&!prevPadAction
+    prevPadJump=rawPad.jump;prevPadAction=rawPad.action
+    if(canMove&&padActionEdge)interact()
+    if(canMove&&padJumpEdge&&!tube.riding()){walker.cancel();travel.jump(Boolean(padState.fast||keyOwners.has('shift')));log('input',{action:'jump'});wake()}
+    const rawInput=directions()
+    if(canMove&&rawInput.fast&&!touch.edgeActive()&&Math.hypot(rawInput.x,rawInput.y)>0.1)runHoldSec+=dt
+    else runHoldSec=0
+    const input={...rawInput,sprint:Boolean(rawInput.sprint||runHoldSec>=SPRINT_HOLD_SEC)}
+    atmo.step(dt);player.drunk=atmo.drunk()
+    const poolState=api.read('pool',null)
+    const poolShotKey=poolState?.shot?JSON.stringify([poolState.id??'',poolState.shot.angle,poolState.shot.power]):''
+    if(poolState&&(poolState.id!==lastPoolId||poolShotKey!==lastPoolShotKey)){
+      const hadPrev=lastPoolId!==null||lastPoolShotKey!==''
+      lastPoolId=poolState.id??null
+      lastPoolShotKey=poolShotKey
+      if(hadPrev&&poolState.shot&&Array.isArray(poolState.shot.from)){
+        const frames=shoot(poolState.shot.from,poolState.shot.angle,poolState.shot.power)
+        poolAnimator?.play(frames,{racked:!!poolState.racked})
+      }
+    }
+    nearby=gatherNearby(p,p.y<310?tube.objects(p.x,p.y):[],hotel.objects)
     if(!canMove)walker.cancel()
     const effectiveInput=canMove?walker.steer(dt,input):input
     if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
+      if(!walker.active())atmo.approachDoor(effectiveInput)
       travel.step(dt,effectiveInput,nearby)
+      // Sample offline corners before the next 150 ms network tick can
+      // replace a valid turn around an obstacle with a chord through it.
+      if(!api.online())api.pose(dt)
     }else p.moving=false
     if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
     else if((emoteUntil&&now>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){
       p.emote='';emoteUntil=0
     }
     active=near(p,nearby)
+    if(activeGoto){
+      const arrived=active?.kind==='cabinet'&&active.game?.id&&String(active.game.id).toLowerCase()===activeGoto.gameId.toLowerCase()
+      const closeEnough=Math.hypot(p.x-activeGoto.x,p.y-activeGoto.y)<64
+      if(arrived||closeEnough)clearGoto()
+      else updateGotoBanner()
+    }
     const kick=atmo.canKick()
+    const speed=canMove&&p.moving?(travel.sprinting()?'Sprint':effectiveInput.fast?'Run':'Walk'):''
+    if($('stick').dataset.speed!==speed)$('stick').dataset.speed=speed
     touch.context(active,!!travel.seat(),tube.riding(),kick)
     if(now-lastPose>=150||now<lastPose){
       api.contacts.poll()
@@ -1142,16 +2012,19 @@ if (HAS_DOM) {
       $('status').textContent=api.validating()?'Checking route…':api.online()?'● Online · '+(api.people().length+1):'○ Offline *'
     }
     if(till&&now>=till){notice='';till=0}
-    const hint=now<till?notice:tube.riding()?'':kick?'X · Kick':travel.seat()?'X · Stand':active?'X · '+active.label:''
+    const seatedAct=seatActivity(travel.seat())
+    const hint=now<till?notice:tube.riding()?'':kick?'X · Kick':travel.seat()?(seatedAct?'X · '+seatedAct.label+' · Stand (move)':'X · Stand'):active?'X · '+active.label:''
     if(hint!==$('hint').textContent)$('hint').textContent=hint
     const motionEl=$('motion-note')
     if(motionEl){
-      const motionText=formatReducedMotionIndicator(atmo.reducedMotionIndicator?.())
+      const alarmInfo=atmo.alarmState?.()
+      const alarmBanner=curReduced&&alarmInfo?.active?alarmInfo.banner:''
+      const motionText=alarmBanner||formatReducedMotionIndicator(atmo.reducedMotionIndicator?.())
       motionEl.textContent=motionText
       motionEl.hidden=!motionText
     }
-    const movingInput=Boolean(effectiveInput.x||effectiveInput.y||walker.active()||p.moving||p.jump>0||tube.riding())
-    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||(!curReduced))
+    const movingInput=Boolean(effectiveInput.x||effectiveInput.y||walker.active()||p.moving||p.jump>0||tube.riding()||poolAnimator?.isRunning())
+    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||atmo.alarmState?.()?.active||(!curReduced))
     const sig=curReduced?visualSignature(now):''
     if(curReduced&&sig!==lastIdleVisualSig)scheduler?.markDirty()
     const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}
@@ -1168,10 +2041,31 @@ if (HAS_DOM) {
   async function boot(){
     // Match the HTML preload's CORS and same-origin credentials defaults.
     // Never put the personalized response in the service worker's shell cache.
-    const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
+    const store=await fetchBootStore({
+      canAutoSignIn:location.protocol==='https:'&&window===window.top,
+      openSession:()=>import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()),
+    })
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
-    const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
+    attachIdentityWatcher()
+    try {
+      api.results=resultArchive({
+        storage:localStorage,prefix:storageKey(scope,place,'records.round.v1.'),owner:scope,room:place,
+        current:api.owner,ready:()=>!identityLocked&&!roomClosed&&navigator.onLine!==false,
+        page:account(scope)?privatePage:null,
+      })
+      const retry=()=>{void api.results.sync()}
+      window.addEventListener('online',retry)
+      identityListeners.push([window,'online',retry])
+      retry()
+    } catch { say('Private result storage unavailable') }
+    const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({
+      id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
+      verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+    })=>({
+      id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
+      verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+    }))
     if(listings?.length)save('catalog',listings)
     const available=listings?.length?listings:local('catalog',[])
     api.catalog=catalog(available.filter(o=>o.id!=='lanterns'))
@@ -1179,9 +2073,144 @@ if (HAS_DOM) {
     const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
     save('seed',id)
     const n=parseInt(id.slice(-6),16)||101
-    Object.assign(player,{id,name:local('name',store?.actor?.alias||defaultAlias(n)),color:local('color',colors[n%colors.length]),avatar:store?.actor?.avatar||encodePortrait(portraitFor(id)),hue:n%360})
+    const identity=resolvePlayerIdentity({
+      scope,
+      actor:store?.actor,
+      savedName:local('name',null),
+      savedNameEdited:local('nameEdited',false),
+      savedColor:local('color',null),
+      defaultName:defaultAlias(n),
+      defaultColor:colors[n%colors.length],
+      defaultAvatar:encodePortrait(portraitFor(id)),
+    })
+    Object.assign(player,{id,name:identity.name,color:identity.color,avatar:identity.avatar,hue:n%360})
+    const profileBtn=$('profile')
+    let profileBadge=null
+    function paintProfileChip(){
+      if(!profileBtn)return
+      const avatarSlot=profileBtn.querySelector('.profile-avatar')
+      const nameSlot=profileBtn.querySelector('.profile-name')
+      const label=profileBadge?.name||player.name||'Player'
+      if(nameSlot)nameSlot.textContent=label
+      if(avatarSlot){
+        avatarSlot.replaceChildren()
+        if(profileBadge?.svg&&typeof profileBadge.svg==='string'){
+          const img=document.createElement('img')
+          img.alt=''
+          img.width=24
+          img.height=24
+          img.src='data:image/svg+xml,'+encodeURIComponent(profileBadge.svg)
+          avatarSlot.append(img)
+        }else if(profileBadge?.rgb&&typeof profileBadge.rgb==='string'&&profileBadge.rgb.length===4096){
+          avatarSlot.textContent=label.slice(0,1).toUpperCase()
+        }else if(profileBadge?.symbol&&typeof profileBadge.symbol==='string'){
+          avatarSlot.textContent=profileBadge.symbol.slice(0,2)
+        }else{
+          avatarSlot.textContent=label.slice(0,1).toUpperCase()
+        }
+      }
+      profileBtn.setAttribute('aria-label','Profile and linked accounts · '+label)
+      profileBtn.hidden=false
+    }
+    async function openProfilePanel(){
+      const signed=account(scope)
+      const root=panel('Profile & linked accounts')
+      const card=add(root,'div','')
+      card.className='profile-card-summary'
+      const heading=add(card,'strong',profileBadge?.name||player.name||'Player')
+      if(signed){
+        add(card,'small',' · ID '+scope.slice(0,10)+'…'+scope.slice(-6))
+        const actions=add(root,'div','')
+        actions.className='profile-actions'
+        link(actions,'Open full profile & edit links','/try/community/?from=super')
+        const linkedBox=add(root,'section','')
+        linkedBox.className='profile-linked-section'
+        add(linkedBox,'h3','Linked accounts')
+        const statusEl=add(linkedBox,'p','Loading linked accounts…')
+        statusEl.setAttribute('role','status')
+        try{
+          const res=await fetch('/try/store/auth',{
+            method:'POST',
+            credentials:'same-origin',
+            headers:{'content-type':'application/json'},
+            cache:'no-store',
+            body:JSON.stringify({op:'ids',owner:scope}),
+          })
+          if(!res.ok)throw Error('HTTP '+res.status)
+          const data=await res.json()
+          if(!root.isConnected||account(scope)!==signed)return
+          if(!data||data.ok===false)throw Error('Unavailable')
+          const links=Array.isArray(data.links)?data.links:[]
+          const ids=Array.isArray(data.ids)?data.ids:Array.isArray(data.peers)?data.peers:[]
+          const others=(links.length?links:ids).filter(item=>(typeof item==='string'?item:item?.peer||item?.id)!==scope)
+          linkedBox.replaceChildren()
+          add(linkedBox,'h3',others.length?'Linked accounts ('+others.length+')':'Linked accounts')
+          if(!others.length){
+            add(linkedBox,'p','No other accounts linked yet. Manage links and 6-digit codes from your full profile.')
+          }else{
+            const list=add(linkedBox,'ul','')
+            list.className='profile-linked-list'
+            const rows=others.map(item=>typeof item==='string'?{peer:item}:item)
+            for(const row of rows){
+              const li=add(list,'li','')
+              const peer=String(row?.peer||row?.id||'')
+              const label=row?.alias||(peer?peer.slice(0,10)+'…'+peer.slice(-6):'Account')
+              add(li,'strong',label)
+              if(row?.relation)add(li,'span',' · '+String(row.relation).replaceAll('_',' '))
+              if(row?.note)add(li,'small',' — '+String(row.note))
+              if(Array.isArray(row?.supersedes)&&row.supersedes.length){
+                add(li,'small',' · supersedes '+row.supersedes.map(x=>String(x).slice(-6)).join(', '))
+              }
+              if(Array.isArray(row?.supersededBy)&&row.supersededBy.length){
+                add(li,'small',' · superseded by '+row.supersededBy.map(x=>String(x).slice(-6)).join(', '))
+              }
+            }
+          }
+          if(heading&&data?.alias)heading.textContent=data.alias
+        }catch{
+          if(!root.isConnected)return
+          statusEl.textContent='Linked accounts temporarily unavailable. Open your full profile to manage links.'
+        }
+      }else{
+        add(card,'p','Playing as a guest right now. Link or sign in to sync your profile across devices.')
+        const actions=add(root,'div','')
+        actions.className='profile-actions'
+        link(actions,'Open profile','/try/community/?from=super')
+        link(actions,'Sign in or link device','/try/store/?signin=1')
+      }
+    }
+    if(profileBtn){
+      paintProfileChip()
+      profileBtn.onclick=()=>{void openProfilePanel()}
+      if(account(scope)){
+        fetch('/try/player/profile',{
+          headers:{Accept:'application/vnd.launchpad.badge+json'},
+          credentials:'same-origin',
+          cache:'no-store',
+        }).then(r=>r.ok?r.json():null).then(badge=>{
+          if(badge&&badge.id===scope){
+            profileBadge=badge
+            if(typeof badge.name==='string'&&badge.name.trim())player.name=badge.name.trim()
+            paintProfileChip()
+          }
+        }).catch(()=>{})
+      }
+    }
+    const reportOnline=()=>{
+      emitSyncState(navigator.onLine===false?'offline':account(scope)?'synced':'local-cache',{pending:0})
+    }
+    reportOnline()
+    window.addEventListener('online',reportOnline)
+    window.addEventListener('offline',reportOnline)
+    identityListeners.push([window,'online',reportOnline],[window,'offline',reportOnline])
     hide=local('hide',false)
     Object.assign(api,connect(api,destination))
+    // Do not paint Reception while the profile-bound checkpoint is verified.
+    await api.positionReady
+    const rawWrite=api.write
+    if(typeof rawWrite==='function'){
+      api.write=(k,v)=>rawWrite(k,k==='chess'?trimChessHistory(v,7500):v)
+    }
     api.contacts=contacts(api,()=>{$('spoken').textContent=''})
     addEventListener('storage',api.contacts.storage)
     document.addEventListener('visibilitychange',api.contacts.poll)
@@ -1207,15 +2236,33 @@ if (HAS_DOM) {
     api.skin=skin(api);if(api.skin&&!api.skin.overrides)api.skin.overrides={};api.palette=api.skin.palette
     sprites=art(api,wake);api.cabinet=sprites.cabinet;api.avatar=sprites.avatar
     hotel=floor(api);api.objects=hotel.objects;api.room=hotel.room
-    for(const o of hotel.objects)if(api.skin.labels[o.kind])o.label=api.skin.labels[o.kind]
+    for(const o of hotel.objects){
+      baseLabels.set(o,o.label)
+      if(api.skin.labels?.[o.kind])o.label=api.skin.labels[o.kind]
+    }
     tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
+    poolAnimator=createPoolAnimator({
+      reducedMotion:()=>isReduced(),
+      onFrame:balls=>{livePoolBalls=balls;wake()},
+      onDone:()=>{livePoolBalls=null;wake()},
+    })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
+    applyChatButton()
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
     refreshArcade()
+    const gotoId=parseGotoTarget(location.search)
+    if(gotoId){
+      const cleanURL=new URL(location.href)
+      cleanURL.searchParams.delete('goto')
+      history.replaceState(history.state,'',cleanURL)
+      const target=locateCabinetByGameId(gotoId,hotel.objects,api.catalog)
+      if(target)setGoto(target)
+    }
     directions=startInput()
+    api.layout=layoutControls(api,preferences)
     scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
     log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})
     say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')
@@ -1225,8 +2272,8 @@ if (HAS_DOM) {
       if(!ctx){readRoom();return}
       performance.mark('super:first-frame')
       import('./marks.mjs').then(module=>{
-        chrome=module.chrome(api.skin.id)
         marks=module
+        chrome=hydrateSkinMarks({api,module,explicitSkinApplied})
         wake()
       }).catch(()=>{})
     })

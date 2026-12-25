@@ -16,7 +16,7 @@ function setup(t, cache = null) {
       return { fetch(request) {
         requests.push([name, request]);
         return gardenShard(request, shards.get(name), {
-          actor: req => req.headers.get("cookie") === "__Host-launchpad=signed"
+          actor: req => req.headers.get("cookie") === "__Host-launchpad=" + "a".repeat(64)
             ? { id: "u-" + "1".repeat(64) } : { guest: true },
         });
       } };
@@ -116,7 +116,7 @@ test("oracle: one signed account shares a quota across devices and public reads 
   let time = Date.now();
   t.mock.method(Date, "now", () => time);
   const sign = (n, suffix = "") => post({ plot: 0, moves: [[n, 1]] },
-    { cookie: "__Host-launchpad=signed", "cf-connecting-ip": "192.0.2." + n }, suffix);
+    { cookie: "__Host-launchpad=" + "a".repeat(64), "cf-connecting-ip": "192.0.2." + n }, suffix);
   for (let n = 0; n < 90; ++n) assert.equal((await (await sign(n)).json()).guest, false);
   const limit = await sign(90);
   assert.equal(limit.status, 429);

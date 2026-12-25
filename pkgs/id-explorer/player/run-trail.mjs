@@ -276,10 +276,10 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
   const note=node(host,"small");
   let epoch=0,busy=false,save,watch,erase,notice;
   if(shelf){
-    node(host,"p","Keep one replay on this device for this ID and game build. Other people using this browser profile may see it. Clear clip leaves the saved replay intact.");
+    node(host,"p","Cache one replay clip locally for this ID and game build. Signed-in runs also sync automatically to Cloudflare. Clear clip leaves the cached replay intact.");
     const library=node(host,"div");
     library.className="row";
-    save=button(library,"Save to device",()=>libraryAction("save"));
+    save=button(library,"Cache locally",()=>libraryAction("save"));
     watch=button(library,"Watch saved",()=>libraryAction("watch"));
     erase=button(library,"Delete saved",()=>libraryAction("delete"));
     notice=node(host,"div");
@@ -288,7 +288,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
     window.addEventListener("pagehide",invalidate);
   }
   const dialog=node(host,"dialog");
-  dialog.style.cssText="width:min(94vw,590px);max-height:90dvh;overflow:auto;border:1px solid #6076a4;border-radius:14px;padding:14px;background:#112239;color:#ffeec9";
+  dialog.className="run-trail-dialog";
   dialog.setAttribute("aria-label","Game replay");
   let owner,lastPaused,fresh,cancel=()=>{};
   function refresh(){
@@ -323,7 +323,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
       let message;
       if(op==="save"){
         const saved=await shelf.save(active,clip.frames,clip.reason.includes("partial"));
-        message=saved?"Saved on this device.":"A replay is already saved. Delete it first to keep another.";
+        message=saved?"Cached locally.":"A replay is already cached. Delete it first to keep another.";
       }else if(op==="watch"){
         const copy=await shelf.read(active);
         if(!active())return;
@@ -415,7 +415,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
       const next=button(bar,"Next event",()=>seek(i+1));
       const timeline=node(dialog,"canvas");
       timeline.width=520;timeline.height=64;
-      timeline.style.cssText="width:100%;margin-top:12px;background:#0a192d";
+      timeline.className="run-trail-timeline";
       timeline.setAttribute("aria-label","Event timeline");
       node(dialog,"small","Mint actions · blue clock ticks · gold manual steps. Long gaps are shortened.");
       const paint=visual.has(id)?illustrate(id):null;
@@ -428,7 +428,8 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
           "P"+ev.seat,...ev.inputs,ev.paused?"Paused":""].filter(Boolean).join(" · ");
         const art=ev.board&&paint?.(boardFor(id,ev.board),ev.board,1);
         if(art){
-          art.style.cssText="display:block;width:100%;max-height:42dvh;object-fit:contain";
+          if(art.classList)art.classList.add("run-trail-art");
+          else art.className=art.className?art.className+" run-trail-art":"run-trail-art";
           if(stage.firstChild!==art)stage.replaceChildren(art);
         }else stage.replaceChildren();
         const c=timeline.getContext("2d");

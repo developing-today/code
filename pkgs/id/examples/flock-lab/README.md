@@ -101,14 +101,41 @@ RAYON_NUM_THREADS=4 python3 -I measure.py
 
 The script first checks equality at each scale, then rotates the starting backend over three runs. Each number below pairs median **million bird updates/s** with the median of three **p95 tick times in ms**. Timed sections include field clearing, accumulation, resolution and movement. They exclude process and host startup, plan loading, storage migration, recording, snapshots, checksums and display.
 
-| Birds | Ticks | Bevy ECS | hecs | Packed | Parallel |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | 120 | 47.65 / 0.222 | 49.01 / 0.216 | 51.65 / 0.206 | 53.79 / 0.208 |
-| 100,000 | 120 | 44.66 / 2.292 | 44.87 / 2.273 | 47.26 / 2.161 | 54.94 / 1.895 |
-| 1,000,000 | 48 | 25.89 / 40.308 | 26.41 / 39.373 | 27.12 / 37.997 | 41.06 / 24.737 |
+|     Birds | Ticks |       Bevy ECS |           hecs |         Packed |       Parallel |
+| --------: | ----: | -------------: | -------------: | -------------: | -------------: |
+|    10,000 |   120 |  47.65 / 0.222 |  49.01 / 0.216 |  51.65 / 0.206 |  53.79 / 0.208 |
+|   100,000 |   120 |  44.66 / 2.292 |  44.87 / 2.273 |  47.26 / 2.161 |  54.94 / 1.895 |
+| 1,000,000 |    48 | 25.89 / 40.308 | 26.41 / 39.373 | 27.12 / 37.997 | 41.06 / 24.737 |
 
 The [first Fleet sample](https://github.com/dezren39/fleet/actions/runs/48910642822) ran on Intel(R) Xeon(R) 6975P-C, 4 logical CPUs, four Rayon threads and seed 7. See [all 36 samples and build identifiers](evidence/2026-12-12-a.ndjson). The measurement finished before that job stopped in a separate X11 smoke test due to a missing keyboard library.
 
 The [second sample](evidence/2026-12-12-b.ndjson) on the same CPU model and four logical CPUs measured 26.45, 26.03, 27.32 and 40.69 million bird updates/s respectively at one million birds. Bevy and hecs traded places. The parallel path recorded 24.891 ms median p95. [Fleet](https://github.com/dezren39/fleet/actions/runs/48911355421) also opened the native window, migrated all four hosts, compared canonical state and read the displayed pixels. An independent repository-wide registry check later reported 11 uncovered suites outside this example.
 
 At one million birds the parallel path was the only one whose median p95 in the first run fit a 33.33 ms simulation budget. A render loop and networking still need their own time. Treat these numbers as a starting point for [equal-thread comparisons](https://github.com/developing-today/code/issues/22796), [membership churn](https://github.com/developing-today/code/issues/22771) and [device qualification](https://github.com/developing-today/code/issues/21853). They apply to this model and runner.
+
+## CLI flags, feature gates, and validation limits
+
+Verified against `Cargo.toml` (`id-flock`, Rust edition 2024) and `src/main.rs`:
+
+- **Cargo features**: `live` (`dep:macroquad`), `cpu`
+  (`bevy_ecs/multi_threaded`, `dep:bevy_tasks`), and `roc` (`live`,
+  `dep:id_roc_web_guest`).
+- **Flags and defaults**:
+  - `--help`: prints the CLI usage synopsis.
+  - `--seed <U64>`: RNG seed (default `7`).
+  - `--birds <N>`: bird count, default `10000` (valid range `1..=1_000_000`).
+  - `--ticks <N>`: simulation ticks, default `120` (valid range `1..=65536`).
+  - `--backend <NAME>`: selects a backend (`bevy`, `hecs`, `packed`,
+    `parallel`, or `compare`).
+  - `--workers <1|2|4>`: worker thread count (`1`, `2`, or `4` only);
+    requires `--features live,cpu` with `--live`.
+  - `--sample`: feature-gated on `cpu`; runs `hosts::matched::sample`.
+  - `--wasm <FILE>`: requires `--features roc` with `--live` and cannot be
+    combined with `--plan` or `--ticks`.
+  - `--plan <FILE|->`: loads a plan file or stdin (`-`), capped at 4 MiB
+    (`4_194_304` bytes).
+  - `--switch <TICK:BACKEND>`: requires `0 < tick < ticks` and an explicit
+    single `--backend` (not `compare`) in headless mode (not `--live`).
+  - `--record <FILE>`: requires an explicit single `--backend` (not
+    `compare`) in headless mode (not `--live`) and enforces a 512 MiB cap
+    (`20 + 8 * birds * ticks <= 512 * 1024 * 1024`).

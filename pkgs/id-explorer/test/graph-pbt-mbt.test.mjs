@@ -23,6 +23,7 @@ import {
   savePath,
   serveSaves,
   sweepSaves,
+  TOMBSTONE_SWEEP_STEP,
 } from "../src/save-objects.mjs";
 import { descriptor, digest, pack } from "../graph/pack.mjs";
 import { readSegments } from "../super/segments.mjs";
@@ -217,9 +218,13 @@ test("parseHttpRange RFC 9110 oracle", () => {
   assert.deepEqual(parseHttpRange("bytes=-16", 100), { start: 84, end: 99 });
   assert.deepEqual(parseHttpRange("bytes=-500", 100), { start: 0, end: 99 });
   for (const bad of ["bytes=100-101", "bytes=100-", "bytes=-0", "bytes=50-40", "bytes=0-0,1-1"]) {
-    assert.throws(() => parseHttpRange(bad, 100), (e) => e.status === 416);
+    assert.throws(() => parseHttpRange(bad, 100), (e) => e.status === 416
+      && e.headers?.["accept-ranges"] === "bytes"
+      && e.headers?.["content-range"] === "bytes */100");
   }
-  assert.throws(() => parseHttpRange("bytes=0-0", 0), (e) => e.status === 416);
+  assert.throws(() => parseHttpRange("bytes=0-0", 0), (e) => e.status === 416
+    && e.headers?.["accept-ranges"] === "bytes"
+    && e.headers?.["content-range"] === "bytes */0");
   for (const malformed of ["items=0-5", "bytes=-", "bytes=abc-def", "bytes="]) {
     assert.throws(() => parseHttpRange(malformed, 100), (e) => e.status === 400);
   }
@@ -871,6 +876,7 @@ test("MBT-M2C-01: resumable chunked upload + R2 GC refcounting state machine vs 
   // RFC 9110 length=0 -> 416, If-Range on ?offset=&length=, and contiguous chunk check (missing interior chunk -> 503).
   const emptySliceRes = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=5&length=0`, "GET", null);
   assert.equal(emptySliceRes.status, 416);
+  assert.equal(emptySliceRes.headers.get("accept-ranges"), "bytes");
   assert.equal(emptySliceRes.headers.get("content-range"), "bytes */4608");
   const staleIfRangeOffset = await call(`?blob=${encodeURIComponent(doneA.id)}&offset=0&length=10`, "GET", null, undefined, { "if-range": '"stale"' });
   assert.equal(staleIfRangeOffset.status, 200);
@@ -896,6 +902,10 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   });
   const bucket = makeR2Mock();
   const state = { id: "private-saves-v1-" + id, storage };
+  // One object stands in for the owner's saves, as for owners placed before
+  // sharding (#27758), so record that placement before the first request.
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+  storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
   const store = {
     idFromName: (n) => n,
     get: () => ({ fetch: (url, init) => serveSaves(state, store, new Request(url, { ...init, duplex: "half" }), bucket) }),
@@ -1089,8 +1099,16 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   assert.ok(qAfter.quota.names < 65536);
 
   // Kill M17 & M18: pass graceMs: 0 explicitly; aged tombstones compact, ALL 36 fresh tombstones (< MIN_REPLAY_GRACE_MS) survive!
+  // Each alarm reclaims at most TOMBSTONE_SWEEP_STEP (#27758), so the aged ones drain over several sweeps.
   bucket.setFailDelete(true);
-  await sweepSaves(state, bucket, Date.now(), { graceMs: 0 }); // Should not crash on R2 failure & must preserve fresh tombstones!
+  const tombstones = async () => (await (await send({ op: "quota" })).json()).quota.tombstones;
+  for (let sweeps = 0, before = await tombstones(); before > 36; sweeps++) {
+    assert.ok(sweeps < 32, "aged tombstones must drain in a bounded number of sweeps");
+    await sweepSaves(state, bucket, Date.now(), { graceMs: 0 }); // Should not crash on R2 failure & must preserve fresh tombstones!
+    const after = await tombstones();
+    assert.ok(after < before && before - after <= TOMBSTONE_SWEEP_STEP, "each sweep reclaims a bounded, nonempty batch");
+    before = after;
+  }
   bucket.setFailDelete(false);
   const qFresh = await (await send({ op: "quota" })).json();
   assert.equal(qFresh.quota.tombstones, 36, "M18: sweepSaves(graceMs:0) must preserve fresh tombstones");
@@ -2206,3 +2224,160 @@ test("M2c Iteration 5 regressions: cross-upload blob_chunks clobber/R2 retention
     assert.equal(bucket.store.has("public/v1/" + digest(new Uint8Array([0xaa, i]))), true, `A5: leased chunk ${i} must stay in R2`);
   }
 });
+
+test("FTS5 room-indexed dense-term adaptive recency pagination, zero-dup triggers, and legacy upgrade (#27755)", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite);
+  const bucket = makeR2Mock();
+  const actorA = "u-" + "a".repeat(64);
+  const actorB = "u-" + "b".repeat(64);
+  await searchGraph(db, "warm");
+
+  // Seed 90 dense matches in room="maps" (> DENSE_FTS_THRESHOLD=64) + 80 decoys in room="forum".
+  const mapsIds = [];
+  for (let i = 0; i < 90; i++) {
+    const bytes = utf8.encode(`quantum dense maps item ${i}`);
+    const f = { kind: "file", format: "text", label: "maps-" + i, size: bytes.length, hash: digest(bytes), sources: [] };
+    const oid = descriptor(f);
+    await putChunkedPack(db, bucket, { objects: new Map([[oid, f]]), blobs: new Map([[f.hash, bytes]]) }, {
+      actor: actorA, created: 1000 + i, room: "maps",
+    });
+    mapsIds.push(oid);
+  }
+  for (let i = 0; i < 80; i++) {
+    const bytes = utf8.encode(`quantum dense forum decoy ${i}`);
+    const f = { kind: "file", format: "text", label: "forum-" + i, size: bytes.length, hash: digest(bytes), sources: [] };
+    const oid = descriptor(f);
+    await putChunkedPack(db, bucket, { objects: new Map([[oid, f]]), blobs: new Map([[f.hash, bytes]]) }, {
+      actor: actorA, created: 2000 + i, room: "forum",
+    });
+  }
+
+  // Repost mapsIds[0] into room="maps-2" and again in room="maps" by actorB; objects_fts must keep exactly 1 row per object.
+  const sharedObj = JSON.parse(sqlite.prepare("SELECT body FROM objects WHERE id = ?").get(mapsIds[0]).body);
+  const sharedBytes = utf8.encode("quantum dense maps item 0");
+  await putChunkedPack(db, bucket, { objects: new Map([[mapsIds[0], sharedObj]]), blobs: new Map([[sharedObj.hash, sharedBytes]]) }, {
+    actor: actorB, created: 3000, room: "maps",
+  });
+  await putChunkedPack(db, bucket, { objects: new Map([[mapsIds[0], sharedObj]]), blobs: new Map([[sharedObj.hash, sharedBytes]]) }, {
+    actor: actorA, created: 3001, room: "maps-2",
+  });
+  const totalObjects = sqlite.prepare("SELECT count(*) AS n FROM objects").get().n;
+  const totalFts = sqlite.prepare("SELECT count(*) AS n FROM objects_fts").get().n;
+  assert.equal(totalFts, totalObjects, "objects_fts must stay strictly 1 row per object (0 duplicates)");
+
+  // Default adaptive mode detects dense room term (>64 hits), avoids BM25, and paginates all 90 items cleanly in reverse seq order.
+  const collected = [];
+  let cursor = null;
+  let pages = 0;
+  do {
+    const page = await searchGraph(db, "quantum", { room: "maps", limit: 20, cursor });
+    if (page.next != null) {
+      assert.ok(page.next.startsWith("recent:"), `Expected adaptive dense recent: cursor, got ${page.next}`);
+    }
+    collected.push(...page.items.map((x) => x.id));
+    cursor = page.next;
+    pages++;
+  } while (cursor);
+  assert.equal(pages, 5);
+  assert.equal(collected.length, 90);
+  assert.deepEqual(collected, [...mapsIds].reverse());
+
+  // Dense prefix query ("quant" -> 0 exact hits, 90 prefix hits) uses recentp: cursor and returns all 90 items.
+  const prefixCollected = [];
+  let pCursor = null;
+  do {
+    const page = await searchGraph(db, "quant", { room: "maps", limit: 25, cursor: pCursor });
+    if (page.next != null) {
+      assert.ok(page.next.startsWith("recentp:"), `Expected dense prefix recentp: cursor, got ${page.next}`);
+    }
+    prefixCollected.push(...page.items.map((x) => x.id));
+    pCursor = page.next;
+  } while (pCursor);
+  assert.deepEqual(prefixCollected, [...mapsIds].reverse());
+
+  // Multi-room shared object appears in maps-2 without pulling any other maps posts.
+  const maps2Res = await searchGraph(db, "quantum", { room: "maps-2", limit: 10 });
+  assert.deepEqual(maps2Res.items.map((x) => x.id), [mapsIds[0]]);
+
+  // Strict cursor and sort validation (400 on malformed recent:/recentp: or mismatched sort+cursor).
+  for (const bad of ["recent: 5", "recent:+5", "recent:0", "recentp:-1", "recentp:abc"]) {
+    await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", cursor: bad }), (e) => e.status === 400);
+  }
+  await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", sort: "bogus" }), (e) => e.status === 400);
+  await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", sort: "relevance", cursor: "recent:10" }), (e) => e.status === 400);
+  await assert.rejects(() => searchGraph(db, "quantum", { room: "maps", sort: "recent", cursor: "-1.25:10" }), (e) => e.status === 400);
+
+  // Legacy 3-column objects_fts on a small DB upgrades seamlessly to room_tok on init().
+  const legacySql = new DatabaseSync(":memory:");
+  t.after(() => legacySql.close());
+  legacySql.exec(`
+    CREATE TABLE objects(seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, body TEXT NOT NULL, hash TEXT, src TEXT, dst TEXT, symmetric INTEGER, subject TEXT, actor TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE blobs(hash TEXT PRIMARY KEY, size INTEGER NOT NULL, data BLOB);
+    CREATE TABLE events(seq INTEGER PRIMARY KEY, room TEXT NOT NULL, id TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL, reply TEXT, UNIQUE(room,id,actor));
+    CREATE TABLE post_context(seq INTEGER PRIMARY KEY, target TEXT, category TEXT, quote_id TEXT, image TEXT, preview TEXT);
+    CREATE VIRTUAL TABLE objects_fts USING fts5(oid UNINDEXED, body, preview);
+    INSERT INTO objects(seq,id,body,actor,created) VALUES (1, 'content/raw-blake3-256.' || printf('%064x', 1), '{"kind":"file","format":"text","label":"legacy quantum"}', 'u-1', 100);
+    INSERT INTO events(seq,room,id,actor,created) VALUES (1, 'maps', 'content/raw-blake3-256.' || printf('%064x', 1), 'u-1', 100);
+    INSERT INTO objects_fts(oid,body,preview) VALUES ('content/raw-blake3-256.' || printf('%064x', 1), '{"kind":"file","format":"text","label":"legacy quantum"}', '');
+  `);
+  const legacyDb = makeD1Adapter(legacySql);
+  const upgraded = await searchGraph(legacyDb, "quantum", { room: "maps", limit: 10 });
+  assert.equal(upgraded.items.length, 1);
+  const cols = legacySql.prepare("PRAGMA table_info(objects_fts)").all().map((c) => c.name);
+  assert.ok(cols.includes("room_tok"), "Small legacy 3-column objects_fts should auto-upgrade to include room_tok");
+});
+
+test("RFC 9110 416 Accept-Ranges oracle (#28233) • all 10 416 branches emit accept-ranges: bytes and content-range", async (t) => {
+  // Oracle: RFC 9110 §15.5.17 / §14.1.2 — every 416 response from parseHttpRange, chunked manifest range,
+  // single-object range, and HTTP graphResponse carries accept-ranges: bytes and content-range: bytes */<total>.
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite);
+  const bucket = makeR2Mock();
+  const env = { GRAPH: db, GRAPH_BLOBS: bucket };
+  const owner = { id: "u-" + "c".repeat(64) };
+
+  // Seed a single-object blob (42 bytes) and a chunked manifest blob (9000 bytes, chunkBytes=4096).
+  const smallPayload = new Uint8Array(42).fill(7);
+  const putSmall = await putLargeGraphBlob(db, bucket, smallPayload, { actor: owner.id, chunkBytes: 4096, forceManifest: false });
+  const chunkPayload = new Uint8Array(9000).fill(9);
+  const putChunked = await putLargeGraphBlob(db, bucket, chunkPayload, { actor: owner.id, chunkBytes: 4096 });
+
+  const assert416 = (e, total) => e.status === 416
+    && e.headers?.["accept-ranges"] === "bytes"
+    && e.headers?.["content-range"] === `bytes */${total}`;
+
+  // All 3 chunked manifest branches (length=0, off>=totalSize, start>end).
+  for (const opts of [
+    { offset: 0, length: 0 },
+    { offset: chunkPayload.length, length: 10 },
+    { start: 50, end: 10 },
+  ]) {
+    await assert.rejects(() => getGraphBlobRange(db, bucket, putChunked.id, opts), (e) => assert416(e, chunkPayload.length));
+  }
+  // All 3 single-object branches (length=0, off>=totalSize, start>end).
+  for (const opts of [
+    { offset: 0, length: 0 },
+    { offset: smallPayload.length, length: 10 },
+    { start: 20, end: 10 },
+  ]) {
+    await assert.rejects(() => getGraphBlobRange(db, bucket, putSmall.id, opts), (e) => assert416(e, smallPayload.length));
+  }
+  // HTTP graphResponse forwards both headers on multi-range, suffix 0, start>=total, and start>end.
+  for (const [id, total] of [[putSmall.id, smallPayload.length], [putChunked.id, chunkPayload.length]]) {
+    for (const range of ["bytes=0-1,2-3", "bytes=-0", `bytes=${total}-`, "bytes=10-5"]) {
+      const res = await graphResponse(
+        new Request(`https://id.test/try/graph/api?blob=${encodeURIComponent(id)}`, { headers: { range } }),
+        env,
+        null,
+        () => true,
+      );
+      assert.equal(res.status, 416, `${id} ${range}`);
+      assert.equal(res.headers.get("accept-ranges"), "bytes", `${id} ${range}`);
+      assert.equal(res.headers.get("content-range"), `bytes */${total}`, `${id} ${range}`);
+    }
+  }
+});
+

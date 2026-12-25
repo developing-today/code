@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { boardRows, draw, portrait } from "../player/club/playhouse.mjs";
+import { extractTextGrid } from "../player/club/grid-canvas.mjs";
 
 // Record drawing operations without depending on fonts, antialiasing or
 // native canvas bindings. Actual canvas output is checked in player-browser.
@@ -174,4 +175,47 @@ test("oracle: a previous bank notice never moves the turn marker away from the a
   const prompt="P2 CPU  /  C advance";
   assert.deepEqual(render("P1  House +20",prompt),render("",prompt));
   assert.notDeepEqual(render("",prompt),render("","P3 CPU  /  C advance"));
+});
+
+test("oracle: default playhouse fallback renders themed sprite tiles for games without bespoke scenes",()=>{
+  const caveLines = [
+    "CAVE COPTER  Normal  0 pts",
+    "########################",
+    "#......................#",
+    "#..H...................#",
+    "#......................#",
+    "########################",
+    "Distance 0 of 240",
+  ];
+  const dusk = recorder(), mint = recorder();
+  assert.deepEqual(draw(dusk.c,"cave-copter",caveLines,{tiles:"dusk"}),[1,5]);
+  dusk.balanced();
+  assert.ok(dusk.calls.length > 40);
+  assert.deepEqual(draw(mint.c,"cave-copter",caveLines,{tiles:"mint"}),[1,5]);
+  mint.balanced();
+  assert.notEqual([...dusk.colors].sort().join(),[...mint.colors].sort().join());
+
+  const binairoLines = [
+    "BINAIRO",
+    "0 1 . .",
+    ". . 0 1",
+    "1 . . 0",
+    ". 0 1 .",
+  ];
+  const binOut = recorder();
+  assert.deepEqual(draw(binOut.c,"binairo",binairoLines,{tiles:"ember"}),[1,4]);
+  binOut.balanced();
+  assert.ok(binOut.labels.includes("BINAIRO"));
+  assert.equal(draw(recorder().c,"unknown",["too short"]),null);
+});
+
+test("oracle: extractTextGrid handles 3-row Sokoban episode 1 via records.rows",()=>{
+  const rows = ["########","#.  $@ #","########"];
+  const text = ["SOKOBAN episode 1/7 Loading Dock seed=0",...rows,"Moves 0","Push every crate"].join("\n");
+  const grid = extractTextGrid(text,{rows});
+  assert.ok(grid);
+  assert.equal(grid.startLine,1);
+  assert.equal(grid.endLine,3);
+  assert.equal(grid.rows.length,3);
+  assert.equal(grid.rows[0].length,8);
 });

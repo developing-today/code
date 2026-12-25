@@ -519,7 +519,12 @@ test("ORA-QUEUE-OPTIONAL-BINDING: missing SUPER_JOBS degrades cleanly and public
   const publicTs = readFileSync(new URL("../src/public.ts", import.meta.url), "utf8");
   assert.match(publicTs, /async queue\(/);
   assert.match(publicTs, /consumeQueueBatch\(/);
-  assert.match(publicTs, /leagueResponse\([\s\S]*this\.env,?\s*\)/);
+  const { runEnvironment } = await import("../src/run-evidence.mjs");
+  const env = { SUPER_JOBS: {}, RUN_SERVICES: { RUN_ISSUER: "https://game.example" } };
+  for (const origin of ["https://game.example", "https://alias.example"]) {
+    assert.equal(runEnvironment(env, origin).SUPER_JOBS, env.SUPER_JOBS);
+  }
+  assert.match(publicTs, /return leagueResponse\([^;]*runEnvironment\(this\.env,\s*origin\),?\s*\)/);
 
   const realmsRelease = readFileSync(new URL("../src/realms-release.ts", import.meta.url), "utf8");
   assert.match(realmsRelease, /export default launchpad;/);
@@ -1261,4 +1266,98 @@ test("ORA-QUEUE-WAVE2-REGRESSIONS: notify receipt isolation, zero owner rejectio
   pSql.assertClean();
   pDb.close();
   pD1Db.close();
+});
+
+test("ORA-QUEUE-WAVE2-POLISH: integer notify status, lone surrogate dedupKey rejection, and replay_audit invalid_owner short-circuit", async () => {
+  const ZERO_OWNER = "u-" + "0".repeat(64);
+
+  // (a) isAcceptedNotifyResult rejects non-integer 2xx statuses (200.5, NaN, Infinity)
+  for (const [label, status] of [
+    ["float-200.5", 200.5],
+    ["nan", Number.NaN],
+    ["inf", Number.POSITIVE_INFINITY],
+  ]) {
+    const h = createDefaultQueueHandlers(
+      { STORE: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) } },
+      { notifyActors: async () => [{ status: "fulfilled", value: { ok: true, status } }] },
+    );
+    const st = await consumeQueueBatch(
+      { messages: [makeMsg(validEnvelope("notification", { dedupKey: `p-a-${label}`, payload: { actorIds: [OWNER], event: { t: 1 } } }))] },
+      {},
+      h,
+      { store: createMemoryIdempotencyStore() },
+    );
+    assert.equal(st.acked, 0, `${label} must not ACK`);
+    assert.equal(st.retried, 1, `${label} must retry`);
+  }
+
+  // (b) validateQueueMessage rejects lone surrogates in dedupKey, accepts well-formed surrogate pairs
+  for (const badKey of ["bad\ud800key", "bad\udc00key", "\ud83d\ude00\ud800"]) {
+    assert.throws(
+      () => validateQueueMessage(validEnvelope("gc", { dedupKey: badKey, payload: {} })),
+      (err) => err?.code === "invalid_dedup_key",
+      `Expected invalid_dedup_key for ${JSON.stringify(badKey)}`,
+    );
+  }
+  assert.equal(validateQueueMessage(validEnvelope("gc", { dedupKey: "good-😀-key", payload: {} })).envelope.dedupKey, "good-😀-key");
+
+  // (d) replay_audit fails immediately with invalid_owner when payload.owner is present and invalid (ZERO_OWNER / malformed),
+  // even if runs_public DOES contain a valid row for that runId.
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE runs_public (run_id TEXT PRIMARY KEY, owner TEXT NOT NULL)");
+  db.prepare("INSERT INTO runs_public(run_id, owner) VALUES (?, ?)").run("run_present_01", OWNER);
+  let graphQueries = 0;
+  let storeCalls = 0;
+  const graph = {
+    prepare(sql) {
+      return {
+        bind() {
+          return {
+            async first() {
+              graphQueries++;
+              return db.prepare(sql).get("run_present_01");
+            },
+          };
+        },
+      };
+    },
+  };
+  const store = {
+    idFromName: (n) => ({ toString: () => n }),
+    get: () => ({
+      async fetch() {
+        storeCalls++;
+        return new Response(null, { status: 404 });
+      },
+    }),
+  };
+  const env = { GRAPH: graph, STORE: store };
+  const handlers = createDefaultQueueHandlers(env, {
+    verifyRun: async () => ({ statusCode: 200, result: { ok: true } }),
+  });
+  const dlq = [];
+  const stats = await consumeQueueBatch(
+    {
+      messages: [
+        makeMsg(validEnvelope("replay_audit", { dedupKey: "p-d-zero", payload: { runId: "run_present_01", owner: ZERO_OWNER } })),
+        makeMsg(validEnvelope("replay_audit", { dedupKey: "p-d-bad", payload: { runId: "run_present_01", owner: "not-an-owner" } })),
+      ],
+    },
+    env,
+    handlers,
+    { store: createMemoryIdempotencyStore(), onDeadLetter: async (r) => dlq.push(r) },
+  );
+  assert.equal(stats.deadLettered, 2);
+  assert.equal(stats.retried, 0);
+  assert.equal(stats.acked, 0);
+  assert.equal(graphQueries, 0, "must reject invalid present payload.owner before querying runs_public");
+  assert.equal(storeCalls, 0, "must never hit STORE for invalid present payload.owner");
+  assert.deepEqual(dlq.map((r) => r.reason), ["permanent_error", "permanent_error"]);
+  assert.ok(dlq.every((r) => /valid non-zero owner ID/.test(r.error)));
+  await assert.rejects(
+    () => handlers.replay_audit({ runId: "run_present_01", owner: ZERO_OWNER }, { envelope: { dedupKey: "p-d-direct" } }),
+    (err) => err?.code === "invalid_owner" && err?.retryable === false,
+  );
+  assert.equal(graphQueries, 0, "direct replay_audit call must not query runs_public");
+  db.close();
 });

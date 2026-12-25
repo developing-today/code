@@ -60,3 +60,11 @@ Primary references:
    Remember that `Permissions-Policy` uses Structured Field parentheses and
    quoted origin strings (`(self "https://...")`), whereas `iframe allow` uses
    unquoted origins and `'self'`/`'none'`.
+| Allowlist Value | HTTP `Permissions-Policy` Syntax | `<iframe allow="...">` Equivalent | Effect |
+| --- | --- | --- | --- |
+| **Empty (disable all)** | `geolocation=()` | `allow="geolocation 'none'"` | Disables feature in top-level document AND all nested `<iframe>`s regardless of origin |
+| **Same-origin only** | `camera=(self)` | `allow="camera 'self'"` | Allowed in top-level document and same-origin frames; blocked in cross-origin frames |
+| **Specific origins** | `geolocation=(self "https://maps.example.com")` | `allow="geolocation 'self' https://maps.example.com"` | Note: origins are quoted in the HTTP header, unquoted in `<iframe allow>` |
+| **Frame `src` origin** | N/A (header-only) | `allow="geolocation"` (shorthand for `'src'`) | Grants feature only to the `iframe`'s declared `src` origin (if also permitted by parent's HTTP header) |
+| **All origins** | `fullscreen=*` | `allow="fullscreen *"` | Allowed in top-level and all nested frames (avoid for sensitive sensors) |
+  can only *narrow* or delegate within the parent document's `Permissions-Policy`

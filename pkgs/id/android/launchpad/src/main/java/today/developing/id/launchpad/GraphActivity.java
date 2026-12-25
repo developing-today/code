@@ -7,12 +7,15 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -59,7 +62,10 @@ public final class GraphActivity extends Activity {
     private volatile int ticket;
     private boolean returningFromDiscussion;
     private boolean fetching, failed, retryOlder;
+    private Object backCallback;
     private String catalogNote = "";
+    private TiltSensor tilt;
+    private Button tiltToggle;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -80,6 +86,16 @@ public final class GraphActivity extends Activity {
             history.clear();
             show(graph.nodes.get(LaunchGraph.ROOT));
         }));
+        // #21844: hands-light navigation. Off until the user turns it on; a
+        // flick moves focus like Tab and Shift+Tab, so the same step also
+        // works from a keyboard, and Enter or a tap opens the focused item.
+        tiltToggle = button("Tilt", this::toggleTilt);
+        bar.addView(tiltToggle);
+        tilt = new TiltSensor(new GyroscopeSource(getSystemService(SensorManager.class)));
+        tilt.addListener(new TiltNavigation(TiltNavigation.DEFAULT_TRIGGER_RAD_S,
+                TiltNavigation.DEFAULT_NEUTRAL_RAD_S, TiltNavigation.DEFAULT_MAX_GAP_US,
+                this::screenRotationDegrees, this::tiltStep));
+        showTiltState();
         Button account = button("Sign in", () -> badge.openAccount());
         account.setTextColor(MINT);
         account.setTextSize(13);
@@ -115,9 +131,7 @@ public final class GraphActivity extends Activity {
         scroll.addView(body);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
-        if (Build.VERSION.SDK_INT >= 33)
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        backCallback = ViewerControls.registerBackCallback(this, this::back);
         body.addView(label("Opening graph…", 16, MUTED));
         LaunchGraph retained = (LaunchGraph) getLastNonConfigurationInstance();
         if (retained != null) {
@@ -145,7 +159,10 @@ public final class GraphActivity extends Activity {
     private void ready(LaunchGraph model, Bundle state) {
         graph = model;
         String key = getIntent().getStringExtra(SHARED);
-        if (key == null) key = "listing:" + getIntent().getStringExtra("listingId");
+        if (key == null) {
+            String listingId = getIntent().getStringExtra("listingId");
+            if (listingId != null && !listingId.isEmpty()) key = "listing:" + listingId;
+        }
         if (state != null) {
             key = state.getString("focus", key);
             for (int i = 0; i < state.getInt("depth"); i++) {
@@ -206,17 +223,24 @@ public final class GraphActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        // Stop on background; a resumed graph starts with tilt off again.
+        if (tilt != null) tilt.stop();
+        showTiltState();
         badge.pause();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        badge.close();
+        ViewerControls.unregisterBackCallback(this, backCallback);
+        backCallback = null;
+        if (badge != null) badge.close();
         ++ticket;
         io.shutdownNow();
         super.onDestroy();
     }
 
+    // Fallback for API 26-32 (API 33+ dispatches via OnBackInvokedCallback with manifest opt-in).
+    // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
@@ -228,8 +252,54 @@ public final class GraphActivity extends Activity {
             finish();
         } else {
             Bundle step = history.pop();
-            restore(graph.nodes.get(step.getString("focus")), step);
+            Node previous = graph == null ? null : graph.nodes.get(step.getString("focus"));
+            if (previous != null) restore(previous, step);
+            else finish();
         }
+    }
+
+    private void toggleTilt() {
+        if (tilt.isActive()) {
+            tilt.stop();
+        } else {
+            TiltSensor.Activation result = tilt.activate(SystemClock.elapsedRealtimeNanos());
+            if (result == TiltSensor.Activation.UNAVAILABLE) {
+                Toast.makeText(this, "This device has no gyroscope.", Toast.LENGTH_SHORT).show();
+            } else if (result == TiltSensor.Activation.REFUSED) {
+                Toast.makeText(this, "The motion sensor could not be started.", Toast.LENGTH_SHORT).show();
+            }
+        }
+        showTiltState();
+    }
+
+    private void showTiltState() {
+        if (tiltToggle == null) return;
+        boolean on = tilt != null && tilt.isActive();
+        tiltToggle.setText(on ? "Tilt on" : "Tilt");
+        tiltToggle.setTextColor(on ? MINT : BLUE);
+        tiltToggle.setContentDescription(on
+                ? "Tilt navigation on. Flick right or left to move focus."
+                : "Tilt navigation off");
+    }
+
+    private int screenRotationDegrees() {
+        Display display = Build.VERSION.SDK_INT >= 30 ? getDisplay() : null;
+        @SuppressWarnings("deprecation")
+        int rotation = display != null ? display.getRotation()
+                : getWindowManager().getDefaultDisplay().getRotation();
+        return TiltNavigation.degreesForSurfaceRotation(rotation);
+    }
+
+    /** One tilt step: the focus move Tab (right) or Shift+Tab (left) makes. */
+    private void tiltStep(TiltNavigation.Action action) {
+        View from = getCurrentFocus();
+        if (from == null) from = body;
+        if (from.isInTouchMode()) {
+            // Leave touch mode so the buttons become focus targets.
+            from.requestFocusFromTouch();
+        }
+        View next = from.focusSearch(TiltNavigation.focusDirection(action));
+        if (next != null) next.requestFocus();
     }
 
     private void navigate(Node n) {
@@ -247,6 +317,7 @@ public final class GraphActivity extends Activity {
     }
 
     private void show(Node n) {
+        if (n == null) return;
         ++ticket;
         focus = n;
         fetching = failed = false;
@@ -415,8 +486,13 @@ public final class GraphActivity extends Activity {
     }
 
     private void share(String link) {
-        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, link), "Share public link"));
+        if (link == null || link.isEmpty()) return;
+        try {
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, link), "Share public link"));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(this, "No app could share this link.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void openHosted(Node current, String link) {
@@ -506,6 +582,9 @@ public final class GraphActivity extends Activity {
         }
 
         private void setScaleAndPan(float nextScale, float nextX, float nextY) {
+            if (!Float.isFinite(nextScale)) nextScale = 1.0f;
+            if (!Float.isFinite(nextX)) nextX = 0f;
+            if (!Float.isFinite(nextY)) nextY = 0f;
             scale = Math.max(0.6f, Math.min(3.0f, nextScale));
             float limitX = Math.max(0f, (canvasBox.getWidth() * Math.max(scale - 1f, 0f)) * 0.6f);
             float limitY = Math.max(0f, (canvasBox.getHeight() * Math.max(scale - 1f, 0f)) * 0.6f);

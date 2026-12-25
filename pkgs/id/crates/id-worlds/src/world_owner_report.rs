@@ -100,6 +100,91 @@ pub enum PreflightShortfallError {
 
 const MAX_PREFLIGHT_SHORTFALL_SAMPLES: usize = 65_536;
 
+/// Local bounded aggregation for a caller-authorized observation window.
+/// Does not release partial cells during collection or join adjacent windows.
+pub struct PreflightShortfallAccumulator {
+    minimum_participants: usize,
+    sample_limit: usize,
+    samples_seen: usize,
+    refused: bool,
+    cells: BTreeMap<PreflightShortfallKind, BTreeSet<[u8; 16]>>,
+}
+
+impl fmt::Debug for PreflightShortfallAccumulator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreflightShortfallAccumulator")
+            .field("minimum_participants", &self.minimum_participants)
+            .field("sample_limit", &self.sample_limit)
+            .field("samples_seen", &self.samples_seen)
+            .field("refused", &self.refused)
+            .field("active_categories", &self.cells.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreflightShortfallAccumulator {
+    /// Start an empty window with an explicit sample budget.
+    ///
+    /// # Errors
+    /// Refuses a threshold below two distinct participants.
+    pub fn new(
+        minimum_participants: usize,
+        sample_budget: usize,
+    ) -> Result<Self, PreflightShortfallError> {
+        if minimum_participants < 2 {
+            return Err(PreflightShortfallError::InvalidThreshold);
+        }
+        Ok(Self {
+            minimum_participants,
+            sample_limit: sample_budget.min(MAX_PREFLIGHT_SHORTFALL_SAMPLES),
+            samples_seen: 0,
+            refused: false,
+            cells: BTreeMap::new(),
+        })
+    }
+
+    /// Accept one local sample. Repeated participants still count against
+    /// the input budget but count once in their category's released cell.
+    ///
+    /// # Errors
+    /// Excess input invalidates the whole window. No prefix can be released.
+    pub fn observe(
+        &mut self,
+        sample: PreflightShortfallSample,
+    ) -> Result<(), PreflightShortfallError> {
+        if self.refused || self.samples_seen == self.sample_limit {
+            self.refused = true;
+            self.cells.clear();
+            return Err(PreflightShortfallError::TooManySamples);
+        }
+        self.samples_seen += 1;
+        self.cells
+            .entry(sample.kind)
+            .or_default()
+            .insert(sample.participant);
+        Ok(())
+    }
+
+    /// Finish this window, omitting cells below the distinct-participant threshold.
+    ///
+    /// # Errors
+    /// Returns TooManySamples if any observation was refused for capacity.
+    pub fn finish(self) -> Result<Vec<PreflightShortfallCell>, PreflightShortfallError> {
+        if self.refused {
+            return Err(PreflightShortfallError::TooManySamples);
+        }
+        let minimum = self.minimum_participants;
+        Ok(self
+            .cells
+            .into_iter()
+            .filter_map(|(kind, participants)| {
+                let participants = participants.len();
+                (participants >= minimum).then_some(PreflightShortfallCell { kind, participants })
+            })
+            .collect())
+    }
+}
+
 /// Project a fixed set of preflight shortfall categories with small cells omitted.
 ///
 /// The caller chooses one authorized observation window and stable participant
@@ -114,30 +199,21 @@ pub fn aggregate_preflight_shortfalls(
     minimum_participants: usize,
     sample_budget: usize,
 ) -> Result<Vec<PreflightShortfallCell>, PreflightShortfallError> {
-    if minimum_participants < 2 {
-        return Err(PreflightShortfallError::InvalidThreshold);
-    }
-    if samples.len() > sample_budget.min(MAX_PREFLIGHT_SHORTFALL_SAMPLES) {
+    let mut accumulator = PreflightShortfallAccumulator::new(minimum_participants, sample_budget)?;
+    if samples.len() > accumulator.sample_limit {
         return Err(PreflightShortfallError::TooManySamples);
     }
-    let mut cells: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
-    for sample in samples {
-        cells
-            .entry(sample.kind)
-            .or_default()
-            .insert(sample.participant);
+    for &sample in samples {
+        accumulator.observe(sample)?;
     }
-    Ok(cells
-        .into_iter()
-        .filter_map(|(kind, participants)| {
-            let participants = participants.len();
-            (participants >= minimum_participants)
-                .then_some(PreflightShortfallCell { kind, participants })
-        })
-        .collect())
+    accumulator.finish()
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod shortfall_aggregate_tests {
     use super::*;
 
@@ -191,6 +267,45 @@ mod shortfall_aggregate_tests {
                 .ok()
                 .and_then(|cells| serde_json::to_value(cells).ok()),
             Some(expected)
+        );
+    }
+
+    #[test]
+    fn streamed_shortfalls_match_slice_and_never_release_an_over_budget_prefix() {
+        use PreflightShortfallKind::{IncompatibleProvider, MissingCapability};
+        let input = [
+            sample(2, MissingCapability),
+            sample(1, MissingCapability),
+            sample(2, MissingCapability),
+            sample(1, IncompatibleProvider),
+        ];
+        let mut valid = PreflightShortfallAccumulator::new(2, input.len()).unwrap();
+        let mut capped = PreflightShortfallAccumulator::new(2, input.len() - 1).unwrap();
+        for &event in &input[..3] {
+            valid.observe(event).unwrap();
+            capped.observe(event).unwrap();
+        }
+        valid.observe(input[3]).unwrap();
+        let expected = vec![PreflightShortfallCell {
+            kind: MissingCapability,
+            participants: 2,
+        }];
+        assert_eq!(valid.finish(), Ok(expected.clone()));
+        assert_eq!(
+            aggregate_preflight_shortfalls(&input, 2, input.len()),
+            Ok(expected)
+        );
+        assert_eq!(
+            capped.observe(input[3]),
+            Err(PreflightShortfallError::TooManySamples)
+        );
+        assert_eq!(
+            capped.observe(input[0]),
+            Err(PreflightShortfallError::TooManySamples)
+        );
+        assert_eq!(
+            capped.finish(),
+            Err(PreflightShortfallError::TooManySamples)
         );
     }
 
@@ -923,3 +1038,234 @@ impl OwnerReport {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "world_owner_report_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::io::Cursor;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn kind_strategy() -> impl Strategy<Value = PreflightShortfallKind> {
+        prop_oneof![
+            Just(PreflightShortfallKind::MissingCapability),
+            Just(PreflightShortfallKind::IncompatibleProvider),
+            Just(PreflightShortfallKind::InsufficientBudget),
+        ]
+    }
+
+    fn sample_strategy() -> impl Strategy<Value = PreflightShortfallSample> {
+        (0u8..12, kind_strategy()).prop_map(|(id, kind)| PreflightShortfallSample {
+            participant: [id; 16],
+            kind,
+        })
+    }
+
+    fn unavailable_reason_strategy() -> impl Strategy<Value = UnavailableReason> {
+        prop_oneof![
+            Just(UnavailableReason::JoinTimeNotRecorded),
+            Just(UnavailableReason::RevokeTimeNotRecorded),
+            Just(UnavailableReason::NoJoins),
+            Just(UnavailableReason::LiveStateNotProvided),
+            Just(UnavailableReason::ProgramRunsNotRecorded),
+            Just(UnavailableReason::StorageNotMeasured),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn shortfall_aggregation_matches_reference_model_and_streaming(
+            samples in proptest::collection::vec(sample_strategy(), 0..=40),
+            minimum_participants in 0usize..=8,
+            sample_budget in 0usize..=48,
+        ) {
+            let slice_result = aggregate_preflight_shortfalls(
+                &samples,
+                minimum_participants,
+                sample_budget,
+            );
+
+            if minimum_participants < 2 {
+                prop_assert_eq!(slice_result, Err(PreflightShortfallError::InvalidThreshold));
+                prop_assert!(
+                    PreflightShortfallAccumulator::new(minimum_participants, sample_budget).is_err()
+                );
+                return Ok(());
+            }
+
+            let mut acc = PreflightShortfallAccumulator::new(minimum_participants, sample_budget)
+                .expect("valid threshold >= 2");
+            let mut stream_err = None;
+            for &sample in &samples {
+                if let Err(err) = acc.observe(sample) {
+                    stream_err = Some(err);
+                    break;
+                }
+            }
+            let stream_result = match stream_err {
+                Some(err) => {
+                    prop_assert_eq!(acc.finish(), Err(PreflightShortfallError::TooManySamples));
+                    Err(err)
+                }
+                None => acc.finish(),
+            };
+
+            prop_assert_eq!(slice_result.clone(), stream_result);
+
+            if samples.len() > sample_budget {
+                prop_assert_eq!(slice_result, Err(PreflightShortfallError::TooManySamples));
+            } else {
+                let mut by_kind: BTreeMap<PreflightShortfallKind, BTreeSet<[u8; 16]>> =
+                    BTreeMap::new();
+                for sample in &samples {
+                    by_kind.entry(sample.kind).or_default().insert(sample.participant);
+                }
+                let expected: Vec<PreflightShortfallCell> = by_kind
+                    .into_iter()
+                    .filter_map(|(kind, set)| {
+                        (set.len() >= minimum_participants).then_some(PreflightShortfallCell {
+                            kind,
+                            participants: set.len(),
+                        })
+                    })
+                    .collect();
+                prop_assert_eq!(slice_result, Ok(expected));
+            }
+        }
+
+        #[test]
+        fn shortfall_accumulator_debug_redacts_participant_keys(
+            samples in proptest::collection::vec(sample_strategy(), 1..=16),
+            minimum_participants in 2usize..=6,
+        ) {
+            let mut acc = PreflightShortfallAccumulator::new(minimum_participants, 32)
+                .expect("valid threshold");
+            for &sample in &samples {
+                acc.observe(sample).expect("within sample budget");
+            }
+            let rendered = format!("{acc:?}");
+            prop_assert!(rendered.contains("PreflightShortfallAccumulator"));
+            prop_assert!(rendered.contains("samples_seen"));
+            prop_assert!(!rendered.contains("cells"));
+        }
+
+        #[test]
+        fn project_refuses_inverted_windows_before_reading_journal(
+            from_unix_ms in 1u64..=u64::MAX,
+            delta in 1u64..=10_000,
+            generated_at_unix_ms in any::<u64>(),
+        ) {
+            let to_unix_ms = from_unix_ms.saturating_sub(delta);
+            prop_assume!(to_unix_ms < from_unix_ms);
+            let request = ReportRequest {
+                world_id: "world-prop".to_owned(),
+                generated_at_unix_ms,
+                window: ReportWindow {
+                    from_unix_ms,
+                    to_unix_ms,
+                },
+                limits: ReportLimits::default(),
+            };
+            let result = project(Cursor::new(Vec::<u8>::new()), &request, None);
+            prop_assert!(matches!(result, Err(OwnerReportError::InvalidWindow)));
+        }
+
+        #[test]
+        fn check_schema_version_accepts_only_current_major(version in any::<u64>()) {
+            let value = serde_json::json!({ "schema_version": version });
+            if version == u64::from(OWNER_REPORT_SCHEMA_VERSION) {
+                prop_assert_eq!(check_schema_version(&value), Ok(OWNER_REPORT_SCHEMA_VERSION));
+            } else {
+                prop_assert_eq!(check_schema_version(&value), Err(Some(version)));
+            }
+        }
+
+        #[test]
+        fn measured_json_and_accessors_stay_consistent(
+            known in any::<u64>(),
+            reason in unavailable_reason_strategy(),
+        ) {
+            let m_known: Measured<u64> = Measured::Known(known);
+            prop_assert_eq!(m_known.value(), Some(&known));
+            prop_assert_eq!(m_known.reason(), None);
+            let known_json = serde_json::to_value(&m_known).expect("serialize Measured::Known");
+            prop_assert_eq!(known_json.get("value"), Some(&serde_json::json!(known)));
+            prop_assert_eq!(known_json.get("reason"), None);
+
+            let m_unavail: Measured<u64> = Measured::Unavailable(reason);
+            prop_assert_eq!(m_unavail.value(), None);
+            prop_assert_eq!(m_unavail.reason(), Some(reason));
+            prop_assert!(!reason.describe().is_empty());
+            let unavail_json =
+                serde_json::to_value(&m_unavail).expect("serialize Measured::Unavailable");
+            prop_assert_eq!(unavail_json.get("value"), Some(&serde_json::Value::Null));
+            prop_assert!(unavail_json.get("reason").and_then(serde_json::Value::as_str).is_some());
+        }
+
+        #[test]
+        fn with_live_preserves_durable_sections_and_marks_program_runs_incomplete(
+            from_unix_ms in 0u64..=10_000_000,
+            span in 0u64..=10_000_000,
+            as_of_unix_ms in any::<u64>(),
+            connected_participants in any::<u64>(),
+            sessions in any::<u64>(),
+            update_calls in any::<u64>(),
+            has_program_calls in any::<bool>(),
+        ) {
+            let header = serde_json::to_string(&JournalEntry::Created {
+                world_id: "world-live".to_owned(),
+                version: MAX_JOURNAL_VERSION,
+            })
+            .expect("serialize header");
+            let journal_bytes = format!("{header}\n").into_bytes();
+            let request = ReportRequest {
+                world_id: "world-live".to_owned(),
+                generated_at_unix_ms: from_unix_ms,
+                window: ReportWindow {
+                    from_unix_ms,
+                    to_unix_ms: from_unix_ms.saturating_add(span),
+                },
+                limits: ReportLimits::default(),
+            };
+            let base = project(Cursor::new(journal_bytes), &request, None)
+                .expect("project header-only journal");
+            let program_calls = has_program_calls.then(|| {
+                let mut by_call = BTreeMap::new();
+                by_call.insert("update", update_calls);
+                ProgramCallCounts {
+                    by_call,
+                    since_unix_ms: Some(as_of_unix_ms),
+                }
+            });
+            let live = LiveSnapshot {
+                as_of_unix_ms,
+                connected_participants,
+                sessions,
+                program_calls,
+            };
+            let updated = base.clone().with_live(Some(&live));
+            prop_assert_eq!(updated.schema_version, base.schema_version);
+            prop_assert_eq!(updated.world_id, base.world_id);
+            prop_assert_eq!(updated.journal, base.journal);
+            prop_assert_eq!(updated.joins, base.joins);
+            prop_assert_eq!(updated.storage, base.storage);
+            prop_assert_eq!(updated.members.active_count, Measured::Known(connected_participants));
+            prop_assert_eq!(updated.members.sessions, Measured::Known(sessions));
+            prop_assert_eq!(updated.members.as_of_unix_ms, Some(as_of_unix_ms));
+            prop_assert!(!updated.program_runs.complete);
+            if has_program_calls {
+                prop_assert_eq!(updated.program_runs.count, Measured::Known(update_calls));
+                prop_assert_eq!(updated.program_runs.scope, ProgramRunScope::ProgramInstanceInProcess);
+            } else {
+                prop_assert_eq!(
+                    updated.program_runs.count,
+                    Measured::Unavailable(UnavailableReason::ProgramRunsNotRecorded)
+                );
+                prop_assert_eq!(updated.program_runs.scope, ProgramRunScope::None);
+            }
+        }
+    }
+}

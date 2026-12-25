@@ -1,0 +1,3697 @@
+{
+  "schema": "deploy-units/v1",
+  "map_version": 2,
+  "defaults": {
+    "unmapped_policy": "conservative",
+    "unmapped_scope": "all",
+    "ignored_globs": ["doc/**", "planning/**", "thoughts/**", "*.md", "**/*.md"],
+    "bot_globs": ["pm-stack/platform/workers.json", "PR_SERIES_MANIFEST.json", "PR_SERIES_MANIFEST.md"],
+    "mirror_files": ["pm-stack/platform/workers.json"]
+  },
+  "shared": {
+    "toolchain.rust": {
+      "globs": ["rust-toolchain", "rust-toolchain.toml", "pkgs/fleet/rust-toolchain.toml", "pkgs/rust-toolchain/**"],
+      "explain": "Rust toolchain pins affect Rust binaries and crates.",
+      "affects": "users"
+    },
+    "nix.flake": {
+      "globs": [
+        "flake.nix",
+        "flake.lock",
+        "nix-common.nix",
+        "lib/**",
+        "nix/**",
+        "modules/**",
+        "machines/**",
+        "pkgs/default.nix"
+      ],
+      "explain": "Top-level Nix flake, inputs, and shared library helpers.",
+      "affects": "users"
+    },
+    "ci.worker-release": {
+      "globs": [
+        ".github/workflows/cf-worker-versions-release.yml",
+        ".github/scripts/cf-worker-version-release.sh",
+        ".github/scripts/record-worker-deploy.sh"
+      ],
+      "explain": "Shared Cloudflare Workers staged versions release workflow and scripts.",
+      "affects": "users"
+    },
+    "pkgs.cf-wrangler": {
+      "globs": ["pkgs/cf/**", "pkgs/wrangler/**"],
+      "explain": "Pinned Cloudflare CLI and Wrangler packages used by Worker deploys.",
+      "affects": "users"
+    },
+    "ci.delivery": {
+      "globs": [
+        ".github/scripts/release-gate.sh",
+        ".github/scripts/delivery/**",
+        ".github/workflows/fleet-delivery*.yml"
+      ],
+      "explain": "Shared release gate and delivery orchestration tooling.",
+      "affects": "all"
+    },
+    "registry.units": {
+      "globs": ["deploy/**"],
+      "explain": "Deploy unit registry and schema definitions.",
+      "affects": "users"
+    },
+    "pm-stack.shared-schema": {
+      "globs": ["pm-stack/shared-schema/**", "pm-stack/platform/stores.json"],
+      "explain": "Shared PM stack data schemas consumed by PM services and Workers.",
+      "affects": "users"
+    },
+    "fleet.workspace": {
+      "globs": ["pkgs/fleet/Cargo.toml", "pkgs/fleet/Cargo.lock", "pkgs/fleet/crates/**"],
+      "explain": "Fleet Rust workspace manifests and shared crates.",
+      "affects": "users"
+    },
+    "atlas-search.crates": {
+      "globs": ["pkgs/atlas-search/Cargo.toml", "pkgs/atlas-search/Cargo.lock", "pkgs/atlas-search/crates/**"],
+      "explain": "Atlas Search Rust crates linked by path into fleet and the Atlas Worker.",
+      "affects": "users"
+    },
+    "id.core": {
+      "globs": ["pkgs/id/Cargo.toml", "pkgs/id/Cargo.lock", "pkgs/id/crates/**", "pkgs/id/web/**"],
+      "explain": "Core ID Rust workspace and shared web assets.",
+      "affects": "users"
+    }
+  },
+  "units": [
+    {
+      "id": "agent-inbox",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/agent-inbox/**",
+        "pkgs/external-workers/agent-inbox-deploy.nix",
+        "pkgs/external-workers/agent-inbox-deploy.sh"
+      ],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "agent-inbox",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "agent-inbox/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "agent-inbox",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "source-preserved",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "agent-inbox",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "agent-inbox",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "atlas-search-pkg",
+      "kind": "pkg",
+      "owner": "data",
+      "paths": ["pkgs/atlas-search/**"],
+      "excludes": ["pkgs/atlas-search/worker/**"],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["toolchain.rust", "nix.flake"],
+      "lockfiles": ["pkgs/atlas-search/Cargo.lock"],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "nix-package",
+        "name": "atlas-search-pkg",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "nix",
+        "environment": "local",
+        "channel": null,
+        "serialize_key": "atlas-search-pkg/local"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "atlas-search-pkg",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": null,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "atlas-search-worker",
+      "kind": "worker",
+      "owner": "data",
+      "paths": ["pkgs/atlas-search/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["atlas-search.crates", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/atlas-search-worker-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "atlas-search-worker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "atlas-search-worker/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://atlas-search.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "atlas-search-worker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/atlas-search-worker-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "atlas-search",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "bedside-and-away-backend",
+      "kind": "worker",
+      "owner": "apps",
+      "paths": ["pkgs/bedside-and-away/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/bedside-and-away-release.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "bedside-and-away-backend",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "bedside-and-away-backend/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "bedside-and-away-backend",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28195,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/bedside-and-away-release.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "bedside-and-away-backend",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "cf-container-hello",
+      "kind": "worker",
+      "owner": "lab",
+      "paths": ["pkgs/cf-container-hello/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/cf-container-hello-deploy.yml", ".github/workflows/cf-container-hello.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "cf-container-hello",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "cf-container-hello/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://cf-container-hello.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "cf-container-hello",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/cf-container-hello-deploy.yml", ".github/workflows/cf-container-hello.yml"],
+      "services_nix_target": "cf-container-hello",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "cf-container-hello",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-dns",
+      "kind": "iac",
+      "owner": "infra",
+      "paths": ["infra/cloudflare/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [
+        ".github/workflows/tofu-cloudflare.yml",
+        ".github/scripts/check-tofu-plan-safe.py",
+        "scripts/check_live_workers_drift.py",
+        "scripts/test_check_live_workers_drift.py"
+      ],
+      "iac_inputs": ["infra/cloudflare/*.tf"],
+      "build": {
+        "tool": "tofu",
+        "target": "infra/cloudflare",
+        "remote_only": true
+      },
+      "test": {
+        "suite": "fleet-delivery.tofu-import",
+        "registry": ".github/test-suite-registry.json"
+      },
+      "artifact": {
+        "type": "tofu-plan",
+        "name": "cloudflare-dns",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "iac",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "cloudflare-dns/production"
+      },
+      "verify": {
+        "kind": "tofu-plan-empty",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "cloudflare-dns",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "in-progress",
+        "issue": 28198,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/tofu-cloudflare.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-zones-dns-r2",
+          "id": "developing-today-account",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "cold-store-rehydrator",
+      "kind": "worker",
+      "owner": "data",
+      "paths": ["pkgs/cold-store-reaper/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [
+        ".github/workflows/cold-store-rehydrator-deploy.yml",
+        ".github/workflows/cold-store-rehydrator-promote.yml",
+        ".github/workflows/cold-store-rehydrator-upload.yml",
+        ".github/workflows/cold-store-rehydrator-private-staging.yml"
+      ],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "cold-store-rehydrator",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "cold-store-rehydrator/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://cold-store-rehydrator.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "cold-store-rehydrator",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [
+        ".github/workflows/cold-store-rehydrator-deploy.yml",
+        ".github/workflows/cold-store-rehydrator-promote.yml",
+        ".github/workflows/cold-store-rehydrator-upload.yml",
+        ".github/workflows/cold-store-rehydrator-private-staging.yml"
+      ],
+      "services_nix_target": "cold-store-rehydrator",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "cold-store-rehydrator",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "d1-gateway",
+      "kind": "worker",
+      "owner": "data",
+      "paths": ["pkgs/d1-gateway/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/d1-gateway-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "d1-gateway",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "d1-gateway/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://d1-gateway.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "d1-gateway",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/d1-gateway-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "d1-gateway",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "decision-events",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/decision-events-worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["d1-gateway"],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [
+        ".github/workflows/decision-events-worker-deploy.yml",
+        ".github/workflows/decision-events-worker-release.yml"
+      ],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "decision-events",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "decision-events/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://decision-events.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "decision-events",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [
+        ".github/workflows/decision-events-worker-deploy.yml",
+        ".github/workflows/decision-events-worker-release.yml"
+      ],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "decision-events",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "deploy-py",
+      "kind": "pkg",
+      "owner": "infra",
+      "paths": ["pkgs/deploy/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/deploy-flake-checks.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "nix-package",
+        "name": "deploy-py",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "nix",
+        "environment": "local",
+        "channel": null,
+        "serialize_key": "deploy-py/local"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "deploy-py",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": null,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/deploy-flake-checks.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "desktop-commander",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["pkgs/desktop-commander/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/desktop-commander-auto-release.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "desktop-commander",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "desktop-commander/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://commander.security.cab/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "desktop-commander",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/desktop-commander-auto-release.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "desktop-commander",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "developing-today-backup",
+      "kind": "worker",
+      "owner": "data",
+      "paths": ["infra/github-backup/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/developing-today-backup-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "developing-today-backup",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "developing-today-backup/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://developing-today-backup.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "developing-today-backup",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/developing-today-backup-deploy.yml"],
+      "services_nix_target": "developing-today-backup",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "developing-today-backup",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "drive-door",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/drive-door/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pkgs/fleet/drive-door/bun.lock"],
+      "tooling": [".github/workflows/drive-door-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "drive-door",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "drive-door/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://drive-door.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "drive-door",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/drive-door-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "drive-door",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "fleet",
+      "kind": "binary",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/**", "scripts/muse/publish-fleet.sh", "scripts/muse/bootstrap.sh", "pkgs/fleet-config/**"],
+      "excludes": [
+        "pkgs/fleet/hosted-worker/**",
+        "pkgs/fleet/conductor-hosted/**",
+        "pkgs/fleet/drive-door/**",
+        "pkgs/fleet/book/**"
+      ],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["toolchain.rust", "nix.flake", "atlas-search.crates"],
+      "lockfiles": ["pkgs/fleet/Cargo.lock"],
+      "tooling": [".github/workflows/fleet-static-release.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix",
+        "target": ".#fleet-static",
+        "remote_only": true
+      },
+      "test": {
+        "suite": "fleet.rust",
+        "registry": ".github/test-suite-registry.json"
+      },
+      "artifact": {
+        "type": "release-asset",
+        "name": "fleet-x86_64-linux-musl",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "github-release",
+        "environment": "prerelease",
+        "channel": "prerelease",
+        "serialize_key": "fleet/prerelease"
+      },
+      "verify": {
+        "kind": "asset-sha",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "fleet",
+        "legacy_ignore": ["fleet-static-*", "v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28192,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/fleet-static-release.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "fleet-conductor-hosted",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/conductor-hosted/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pkgs/fleet/conductor-hosted/bun.lock"],
+      "tooling": [".github/workflows/fleet-conductor-hosted-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "fleet-conductor-hosted",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "fleet-conductor-hosted/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://fleet-conductor-hosted.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "fleet-conductor-hosted",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/fleet-conductor-hosted-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "fleet-conductor-hosted",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "fleet-git-rehost",
+      "kind": "worker",
+      "owner": "data",
+      "paths": ["infra/github-backup/rehost/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/fleet-git-rehost-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "fleet-git-rehost",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "fleet-git-rehost/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://git.security.cab/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "fleet-git-rehost",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/fleet-git-rehost-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "fleet-git-rehost",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "fleet-hosted",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/hosted-worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["fleet"],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pkgs/fleet/hosted-worker/package-lock.json"],
+      "tooling": [".github/workflows/fleet-hosted-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "fleet-hosted",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "fleet-hosted/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://fleet-hosted.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "fleet-hosted",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/fleet-hosted-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "fleet-hosted",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "generic-containers",
+      "kind": "container",
+      "owner": "infra",
+      "paths": ["pkgs/generic-containers/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/container-images.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "docker",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "ghcr-image",
+        "name": "generic-containers",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "ghcr",
+        "environment": "ghcr",
+        "channel": null,
+        "serialize_key": "generic-containers/ghcr"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "generic-containers",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28192,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/container-images.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "github-ci",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["pkgs/github-ci/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["d1-gateway"],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/github-ci-worker-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "github-ci",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "github-ci/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://github-ci.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "github-ci",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/github-ci-worker-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "github-ci",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "id-explorer",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["pkgs/id-explorer/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["id-shells"],
+      "uses_shared": ["id.core", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-explorer-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "id-explorer",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-explorer/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://id-explorer.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "id-explorer",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-explorer-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "id-explorer",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "id-hosted-worker",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["pkgs/id/hosted-worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-hosted-worker-deploy.yml", ".github/workflows/id-hosted-worker-tests.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": "pkgs/id/hosted-worker/wrangler.deploy.toml",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "id-hosted-worker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-hosted-worker/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "id-hosted-worker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-hosted-worker-deploy.yml", ".github/workflows/id-hosted-worker-tests.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "id-hosted-worker",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "id-launchpad",
+      "kind": "android",
+      "owner": "id",
+      "paths": ["pkgs/id/android/launchpad/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["id.core", "nix.flake"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-launchpad-android-tests.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "gradle",
+        "target": "pkgs/id/android/launchpad",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "android-apk",
+        "name": "id-launchpad-apk",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "github-release",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-launchpad/production"
+      },
+      "verify": {
+        "kind": "apk-cert",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "id-launchpad",
+        "legacy_ignore": ["id-launchpad-v*", "id-launchpad-android", "v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28192,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-launchpad-android-tests.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "id-launchpad-worker",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["pkgs/id-explorer/wrangler.jsonc"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["id-explorer"],
+      "uses_shared": ["id.core", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-explorer-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "id-launchpad-worker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-launchpad-worker/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://id-launchpad.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "id-launchpad-worker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-explorer-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "id-launchpad",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "id-mail",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["nixos/services/id-mail/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-mail-worker-publish.yml", ".github/workflows/id-mail-worker-promote.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "id-mail",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-mail/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "id-mail",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28195,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-mail-worker-publish.yml", ".github/workflows/id-mail-worker-promote.yml"],
+      "services_nix_target": "id-mail",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "mail",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "id-shells",
+      "kind": "binary",
+      "owner": "id",
+      "paths": ["pkgs/id/**"],
+      "excludes": [
+        "pkgs/id/android/launchpad/**",
+        "pkgs/id/hosted-worker/**",
+        "pkgs/id/worker-poc/**",
+        "pkgs/id/examples/roc-kit-live/room/**"
+      ],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["toolchain.rust", "nix.flake"],
+      "lockfiles": ["pkgs/id/Cargo.lock"],
+      "tooling": [
+        ".github/workflows/id-shell-release.yml",
+        ".github/scripts/id-shell-release.sh",
+        ".github/scripts/id-runtime-artifact.py"
+      ],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix",
+        "target": "pkgs/id",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "workflow-artifact",
+        "name": "id-shells",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "github-release",
+        "environment": "artifact",
+        "channel": null,
+        "serialize_key": "id-shells/artifact"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "id-shells",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28192,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-shell-release.yml", ".github/workflows/id-android-tap-demo.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "infra-systemd-sets",
+      "kind": "systemd-set",
+      "owner": "infra",
+      "paths": [
+        "infra/github-backup/**",
+        "infra/fleet-queue-backup/**",
+        "infra/fleet-converge/**",
+        "infra/laptop-db-backup/**",
+        "infra/turso-mesh-backup/**",
+        "infra/worktree-janitor/**",
+        "infra/worktree-reaper/**",
+        "infra/yard-reaper/**",
+        "infra/cargo-target-janitor/**",
+        "infra/cargo-target-broker/**",
+        "infra/queue-backup/**",
+        "infra/fleet-paperwork/**",
+        "infra/tigerbeetle/**"
+      ],
+      "excludes": ["infra/github-backup/worker/**", "infra/github-backup/rehost/worker/**"],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [".github/workflows/github-backup-hosted-publisher.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "systemd-install",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-unit-set",
+        "name": "infra-systemd-sets",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "infra-systemd-sets/laptop"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "infra-systemd-sets",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/github-backup-hosted-publisher.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "iroh-dns-server",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/deploy/services.nix"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["deploy-py"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "iroh-dns-server",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "iroh-dns-server/laptop"
+      },
+      "verify": {
+        "kind": "systemd-active",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "iroh-dns-server",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "iroh-dns-server",
+      "live_resources": []
+    },
+    {
+      "id": "iroh-relay",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/deploy/services.nix"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["deploy-py"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "iroh-relay",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "iroh-relay/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://127.0.0.1:3340/ping",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "iroh-relay",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "iroh-relay",
+      "live_resources": []
+    },
+    {
+      "id": "lab-ops-hub",
+      "kind": "worker",
+      "owner": "lab",
+      "paths": ["pkgs/lab-ops-hub/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/lab-ops-hub-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "lab-ops-hub",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "lab-ops-hub/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://lab-ops-hub.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "lab-ops-hub",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/lab-ops-hub-deploy.yml"],
+      "services_nix_target": "lab-ops-hub",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "lab-ops-hub",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "laptop-agent",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/laptop-agent/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "laptop-agent",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "laptop-agent/laptop"
+      },
+      "verify": {
+        "kind": "systemd-active",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "laptop-agent",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "laptop-agent",
+      "live_resources": []
+    },
+    {
+      "id": "ledger-svc",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/webhook-gateway/ledger-svc/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "ledger-svc",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "ledger-svc/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "ledger-svc",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "source-preserved",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "ledger-svc",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "mcpx",
+      "kind": "binary",
+      "owner": "mcpx",
+      "paths": ["pkgs/mcpx/**"],
+      "excludes": ["pkgs/mcpx/worker/**", "pkgs/mcpx/docs/**", "pkgs/mcpx/daemon/**"],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": ["pkgs/mcpx/go.sum"],
+      "tooling": [
+        ".github/workflows/mcpx-release.yml",
+        ".github/workflows/goreleaser.yml",
+        ".github/workflows/mcpx-tier2-containers.yml",
+        ".goreleaser.yaml"
+      ],
+      "iac_inputs": [],
+      "build": {
+        "tool": "go",
+        "target": "./pkgs/mcpx",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "release-asset",
+        "name": "mcpx",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "github-release",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "mcpx/production"
+      },
+      "verify": {
+        "kind": "asset-sha",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "mcpx",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28192,
+        "exclusion_reason": null
+      },
+      "workflows": [
+        ".github/workflows/mcpx-release.yml",
+        ".github/workflows/goreleaser.yml",
+        ".github/workflows/mcpx-tier2-containers.yml"
+      ],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "mcpx-docs",
+      "kind": "pages",
+      "owner": "mcpx",
+      "paths": ["pkgs/mcpx/docs/**"],
+      "excludes": [],
+      "keep_ignored": ["pkgs/mcpx/docs/**/*.md"],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [".github/workflows/mcpx-docs.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "mdbook",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "pages-site",
+        "name": "mcpx-docs",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-pages",
+        "environment": "github-pages",
+        "channel": null,
+        "serialize_key": "mcpx-docs/github-pages"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "mcpx-docs",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": null,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/mcpx-docs.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "mcpx-laptop",
+      "kind": "laptop-service",
+      "owner": "mcpx",
+      "paths": ["pkgs/mcpx/daemon/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["mcpx"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "mcpx-laptop",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "mcpx-laptop/laptop"
+      },
+      "verify": {
+        "kind": "systemd-active",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "mcpx-laptop",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "mcpx",
+      "live_resources": []
+    },
+    {
+      "id": "mcpx-worker",
+      "kind": "worker",
+      "owner": "mcpx",
+      "paths": ["pkgs/mcpx/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/mcpx-auto-release.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "mcpx-worker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "mcpx-worker/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://mcpx.security.cab/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "mcpx-worker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/mcpx-auto-release.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "mcpx",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "message-bridge",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["pkgs/message-bridge/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/message-bridge-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "message-bridge",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "message-bridge/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://bridge.security.cab/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "message-bridge",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/message-bridge-deploy.yml"],
+      "services_nix_target": "message-bridge",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "message-bridge",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "muse-agent-handoff",
+      "kind": "worker",
+      "owner": "fleet",
+      "paths": ["scripts/muse/handoff/worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/muse-handoff-upload.yml", ".github/workflows/muse-handoff-promote.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "muse-agent-handoff",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "muse-agent-handoff/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://muse-agent-handoff.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "muse-agent-handoff",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/muse-handoff-upload.yml", ".github/workflows/muse-handoff-promote.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "muse-agent-handoff",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "nixos-amd",
+      "kind": "systemd-set",
+      "owner": "infra",
+      "paths": ["nixos/**", "home/**", "home-manager-users.nix", "nixos-users.nix"],
+      "excludes": ["nixos/services/id-mail/worker/**"],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nixos-rebuild",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-unit-set",
+        "name": "nixos-amd",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "nixos-amd/laptop"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "nixos-amd",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "pkarr",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["pkgs/pkarr-worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/pkarr-worker-auto-release.yml", ".github/workflows/pkarr-worker-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "pkarr",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "pkarr/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://pkarr.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "pkarr",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pkarr-worker-auto-release.yml", ".github/workflows/pkarr-worker-deploy.yml"],
+      "services_nix_target": "pkarr",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "pkarr",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "pm-aggregator",
+      "kind": "laptop-service",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/aggregator/**", "pkgs/pm-aggregator/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "pm-aggregator",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "pm-aggregator/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://127.0.0.1:4870/health",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "pm-aggregator",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "pm-aggregator",
+      "live_resources": []
+    },
+    {
+      "id": "pm-cloudflare",
+      "kind": "iac",
+      "owner": "pm-stack",
+      "paths": ["infra/pm-cloudflare/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [".github/workflows/pm-cloudflare-config.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "python-reconciler",
+        "target": "infra/pm-cloudflare/apply.py",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "reconciler-plan",
+        "name": "pm-cloudflare",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "iac",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "pm-cloudflare/production"
+      },
+      "verify": {
+        "kind": "check-diff",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "pm-cloudflare",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28198,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pm-cloudflare-config.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "pm-console-android",
+      "kind": "android",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/console/android/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [".github/workflows/pm-console-android.yml", ".github/workflows/pm-console-android-offline.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "gradle",
+        "target": "pm-stack/console/android",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "android-apk",
+        "name": "pm-console-android-apk",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "github-release",
+        "environment": "pm-console-android",
+        "channel": null,
+        "serialize_key": "pm-console-android/pm-console-android"
+      },
+      "verify": {
+        "kind": "apk-cert",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "pm-console-android",
+        "legacy_ignore": ["pm-console-android-v*", "pm-console-android", "v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28192,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pm-console-android.yml", ".github/workflows/pm-console-android-offline.yml"],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "pm-console-edge",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/console/**"],
+      "excludes": ["pm-stack/console/android/**", "pm-stack/console/edge/init/**"],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["pm-service", "message-bridge", "pm-cloudflare"],
+      "uses_shared": ["pm-stack.shared-schema", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/pm-console-edge-deploy.yml", ".github/workflows/pm-console-edge-cf-release.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "pm-console-edge",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "pm-console-edge/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://pm.security.cab/console/health",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "pm-console-edge",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pm-console-edge-deploy.yml", ".github/workflows/pm-console-edge-cf-release.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "pm-console-edge",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "pm-dispatch-hosted",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/dispatch-hosted/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": ["pm-stack/dispatch-hosted/bun.lock"],
+      "tooling": [".github/workflows/pm-dispatch-hosted-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "pm-dispatch-hosted",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "pm-dispatch-hosted/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://pm-dispatch-hosted.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "pm-dispatch-hosted",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pm-dispatch-hosted-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "pm-dispatch-hosted",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "pm-notify",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/notify-relay/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["ci.worker-release", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/pm-notify-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "pm-notify",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "pm-notify/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://pm-notify.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "pm-notify",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "wrapper",
+        "issue": 28193,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pm-notify-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "pm-notify",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "pm-projector",
+      "kind": "laptop-service",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/projector/**", "pkgs/pm-projector/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "pm-projector",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "pm-projector/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://127.0.0.1:7801/health",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "pm-projector",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "pm-projector",
+      "live_resources": []
+    },
+    {
+      "id": "pm-service",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/pm-service/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pm-stack.shared-schema", "pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/pm-service-deploy.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "pm-service",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "pm-service/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://pm-service.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "pm-service",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/pm-service-deploy.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "pm-service",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "pm-stack-systemd-sets",
+      "kind": "systemd-set",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/systemd/**",
+        "pm-stack/chatgpt-usage-export/**",
+        "pm-stack/cloudflare-export/**",
+        "pm-stack/external-comms/**",
+        "pm-stack/meta-exporter/**",
+        "pm-stack/opencode-usage-export/**",
+        "pm-stack/queue-bindings-export/**",
+        "pm-stack/opencode-scheduled-jobs/**",
+        "pm-stack/exporters/**",
+        "pm-stack/alignment-handler/**",
+        "pm-stack/dispatch/**",
+        "pm-stack/fleet-monitor/**",
+        "pm-stack/grist/**",
+        "pm-stack/health-hooks/**",
+        "pm-stack/lane-guard/**",
+        "pm-stack/opencode-claimant/**",
+        "pm-stack/pad/**",
+        "pm-stack/provider-usage/**",
+        "pm-stack/scheduled-history/**",
+        "pm-stack/scripts/**",
+        "pm-stack/tests/**",
+        "pm-stack/compose.yml",
+        "pm-stack/connect-repo.sh",
+        "pm-stack/closure-watchdog.py",
+        "pm-stack/host-health-collector.py",
+        "pm-stack/invariant-sweeper.py",
+        "pm-stack/kaneo-projects.json",
+        "pm-stack/kaneo-sync-guard.py",
+        "pm-stack/outcome-labels.json",
+        "pm-stack/quota-check/**",
+        "pm-stack/docs.nix",
+        "pm-stack/book.toml",
+        "pm-stack/github-app-manifest.json"
+      ],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "systemd-install",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-unit-set",
+        "name": "pm-stack-systemd-sets",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "pm-stack-systemd-sets/laptop"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "pm-stack-systemd-sets",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "pm-tunnel",
+      "kind": "laptop-service",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/deploy.sh"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "pm-tunnel",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "pm-tunnel/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://127.0.0.1:20242/ready",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "pm-tunnel",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "pm-tunnel",
+      "live_resources": []
+    },
+    {
+      "id": "porkbun-dns",
+      "kind": "iac",
+      "owner": "infra",
+      "paths": ["infra/dns/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": ["infra/dns/main.tf"],
+      "build": {
+        "tool": "tofu",
+        "target": "infra/dns",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "tofu-plan",
+        "name": "porkbun-dns",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "iac",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "porkbun-dns/production"
+      },
+      "verify": {
+        "kind": "tofu-plan-empty",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "porkbun-dns",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28198,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "queue-broker",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/crates/fleet-queue/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["fleet"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "queue-broker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "queue-broker/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://100.99.113.103:4801/healthz",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "queue-broker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "queue-broker",
+      "live_resources": []
+    },
+    {
+      "id": "quota-recorder",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/crates/fleet-config/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "quota-recorder",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "sandbox",
+        "environment": "sandbox",
+        "channel": null,
+        "serialize_key": "quota-recorder/sandbox"
+      },
+      "verify": {
+        "kind": "systemd-active",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "quota-recorder",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "quota-recorder",
+      "live_resources": []
+    },
+    {
+      "id": "ready-for-agent",
+      "kind": "laptop-service",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/ready-for-agent/**", "pkgs/ready-for-agent/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "ready-for-agent",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "ready-for-agent/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://127.0.0.1:6056/",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "ready-for-agent",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "ready-for-agent",
+      "live_resources": []
+    },
+    {
+      "id": "repo-apps",
+      "kind": "pkg",
+      "owner": "apps",
+      "paths": ["apps/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": [],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "nix-package",
+        "name": "repo-apps",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "nix",
+        "environment": "local",
+        "channel": null,
+        "serialize_key": "repo-apps/local"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "repo-apps",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": null,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "repo-pkgs-misc",
+      "kind": "pkg",
+      "owner": "infra",
+      "paths": ["pkgs/**"],
+      "excludes": [
+        "pkgs/fleet/**",
+        "pkgs/fleet-config/**",
+        "pkgs/mcpx/**",
+        "pkgs/id/**",
+        "pkgs/id-explorer/**",
+        "pkgs/generic-containers/**",
+        "pkgs/github-ci/**",
+        "pkgs/cold-store-reaper/**",
+        "pkgs/lab-ops-hub/**",
+        "pkgs/cf-container-hello/**",
+        "pkgs/message-bridge/**",
+        "pkgs/d1-gateway/**",
+        "pkgs/desktop-commander/**",
+        "pkgs/pkarr-worker/**",
+        "pkgs/atlas-search/**",
+        "pkgs/bedside-and-away/**",
+        "pkgs/external-workers/**",
+        "pkgs/deploy/**",
+        "pkgs/cf/**",
+        "pkgs/wrangler/**",
+        "pkgs/laptop-agent/**",
+        "pkgs/pm-aggregator/**",
+        "pkgs/pm-projector/**",
+        "pkgs/ready-for-agent/**",
+        "pkgs/rust-toolchain/**"
+      ],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "nix-package",
+        "name": "repo-pkgs-misc",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "nix",
+        "environment": "local",
+        "channel": null,
+        "serialize_key": "repo-pkgs-misc/local"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "repo-pkgs-misc",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": null,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": []
+    },
+    {
+      "id": "route-proxy",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/deploy/services.nix"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["deploy-py"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "route-proxy",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "route-proxy/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://127.0.0.1:18750/health",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "route-proxy",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "route-proxy",
+      "live_resources": []
+    },
+    {
+      "id": "sandbox-drift-census",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["scripts/drift-census.py"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "sandbox-drift-census",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "sandbox",
+        "environment": "sandbox",
+        "channel": null,
+        "serialize_key": "sandbox-drift-census/sandbox"
+      },
+      "verify": {
+        "kind": "systemd-active",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "sandbox-drift-census",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "sandbox-drift-census",
+      "live_resources": []
+    },
+    {
+      "id": "secrets-broker",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/crates/fleet-secrets/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["fleet"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "secrets-broker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "systemd",
+        "environment": "laptop",
+        "channel": null,
+        "serialize_key": "secrets-broker/laptop"
+      },
+      "verify": {
+        "kind": "http-healthz",
+        "url": "http://100.99.113.103:4800/health",
+        "expect": null
+      },
+      "tags": {
+        "prefix": "secrets-broker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "secrets-broker",
+      "live_resources": []
+    },
+    {
+      "id": "session-proxy",
+      "kind": "laptop-service",
+      "owner": "fleet",
+      "paths": ["pkgs/fleet/crates/fleet-proxy/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["fleet"],
+      "uses_shared": ["nix.flake"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "nix-deploy-py",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "systemd-generation",
+        "name": "session-proxy",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "sandbox",
+        "environment": "sandbox",
+        "channel": null,
+        "serialize_key": "session-proxy/sandbox"
+      },
+      "verify": {
+        "kind": "systemd-active",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "session-proxy",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28199,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "session-proxy",
+      "live_resources": []
+    },
+    {
+      "id": "voice-line",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/voice-line-worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/voice-line-worker-deploy.yml", ".github/workflows/voice-line-worker-promote.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "voice-line",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "voice-line/production"
+      },
+      "verify": {
+        "kind": "http-version",
+        "url": "https://voice-line.developing-today.workers.dev/version",
+        "expect": "source_sha"
+      },
+      "tags": {
+        "prefix": "voice-line",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28194,
+        "exclusion_reason": null
+      },
+      "workflows": [
+        ".github/workflows/voice-line-worker-deploy.yml",
+        ".github/workflows/voice-line-worker-promote.yml"
+      ],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "voice-line",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "webhook-gateway",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/webhook-gateway/**",
+        "pkgs/external-workers/webhook-gateway-deploy.nix",
+        "pkgs/external-workers/webhook-gateway-deploy.sh"
+      ],
+      "excludes": ["pm-stack/webhook-gateway/ledger-svc/**", "pm-stack/webhook-gateway/sink/**"],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": ["ledger-svc", "webhook-gateway-sink"],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "webhook-gateway",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "webhook-gateway/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "webhook-gateway",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "source-preserved",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "webhook-gateway",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "webhook-gateway",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
+      "id": "webhook-gateway-sink",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/webhook-gateway/sink/**",
+        "pkgs/external-workers/webhook-gateway-sink-deploy.nix",
+        "pkgs/external-workers/webhook-gateway-sink-deploy.sh"
+      ],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "webhook-gateway-sink",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "webhook-gateway-sink/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "webhook-gateway-sink",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "source-preserved",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": "webhook-gateway-sink",
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "webhook-gateway-sink",
+          "iac": "unmanaged"
+        }
+      ]
+    }
+  ],
+  "exclusions": [
+    {
+      "id": "cold-store-reaper",
+      "reason": "Legacy live Cloudflare Worker (last modified 2026-10-25, no matching wrangler source; active replacement is cold-store-rehydrator). Review for retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "fleet-gh-cache",
+      "reason": "Legacy/external live Cloudflare Worker (last modified 2026-11-29, no in-repo wrangler source). Tracked in workers-migration-matrix.json for import or retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "id-roc-kit-room-poc",
+      "reason": "Example wrangler project; not deployed.",
+      "paths": ["pkgs/id/examples/roc-kit-live/room/**"],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "id-worker-poc",
+      "reason": "Proof of concept worker; not deployed.",
+      "paths": ["pkgs/id/worker-poc/**"],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "message-bridge-cf11-drill-20261125-a1",
+      "reason": "CF-11 drill fixture snapshot preserved under doc/2026-12-15T13-23-21Z_record_worker-source-preservation-25907/; not a production service.",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "nix-cache",
+      "reason": "Legacy/external live Cloudflare Worker (last modified 2026-10-07, no in-repo wrangler source). Review for import or retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "pm-console-edge-init",
+      "reason": "Initialization helper wrangler config; not a standalone deployed Worker.",
+      "paths": ["pm-stack/console/edge/init/**"],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "private-laptop-bridge-smoke",
+      "reason": "Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service.",
+      "paths": ["pm-stack/private-laptop-bridge/**"],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "queue-transport-alert",
+      "reason": "Retired live Cloudflare Worker leftover (last modified 2026-11-19, no in-repo source). Tracked in workers-migration-matrix.json for retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "talos-basement-cluster",
+      "reason": "Manual Talos/basement cluster configs; outside Fleet release pipeline.",
+      "paths": ["infra/cluster/**", "infra/talos/**", "infra/basement-cluster/**"],
+      "review_by": "2027-03-01"
+    }
+  ],
+  "classified_paths": [
+    {
+      "globs": [".github/**"],
+      "class": "ci-only",
+      "reason": "GitHub Actions workflows, scripts, and policy files not exclusively owned by a unit."
+    },
+    {
+      "globs": [".agents/**", ".opencode/**", ".jules/**", ".lootbox/**", ".zed/**", ".devcontainer/**"],
+      "class": "agent-config",
+      "reason": "Agent rules, skills, editor, and devcontainer configuration."
+    },
+    {
+      "globs": [
+        "doc/**",
+        "docs/**",
+        "planning/**",
+        "thoughts/**",
+        "projects/**",
+        "pkgs/fleet/book/**",
+        "pm-stack/book/**",
+        "pm-stack/docs/**"
+      ],
+      "class": "docs",
+      "reason": "Documentation, research packages, and planning artifacts."
+    },
+    {
+      "globs": ["scripts/**"],
+      "class": "scripts",
+      "reason": "Operator, maintenance, and verification scripts not claimed by a single deployable unit."
+    },
+    {
+      "globs": [
+        "bin/**",
+        "bootstrap/**",
+        "config/**",
+        "keys/**",
+        "maintainers/**",
+        "patches/**",
+        "secrets/**",
+        "sops/**",
+        "vars/**"
+      ],
+      "class": "repo-infra-meta",
+      "reason": "Top-level helper binaries, encrypted secrets metadata, patches, and bootstrap scripts."
+    },
+    {
+      "globs": ["infra/storage-classes.md"],
+      "class": "docs",
+      "reason": "Infrastructure documentation."
+    },
+    {
+      "globs": ["pm-stack/*.md", "pm-stack/.env.example", "pm-stack/.gitignore"],
+      "class": "docs",
+      "reason": "PM stack top-level docs and examples."
+    },
+    {
+      "globs": ["pm-stack/platform/*.test.ts"],
+      "class": "tests",
+      "reason": "Platform metadata schema tests (non-deployable)."
+    },
+    {
+      "globs": [".*", "*", "archive", "documents", "nixpkgs", "packages", "scratch", "script", "sources", "src"],
+      "class": "repo-root",
+      "reason": "Root-level repository configuration, license, documentation, and Nix helper scripts."
+    }
+  ]
+}

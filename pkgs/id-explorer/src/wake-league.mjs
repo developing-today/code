@@ -1,16 +1,29 @@
-// Wake Rush boards are self-reported. Only a finite set of splits and
+// Legacy Wake Rush boards are self-reported. Only a finite set of splits and
 // categories is accepted. No replay, game save or device identity is stored.
-const controls = ["touch", "pointer", "keyboard", "gamepad", "mixed", "unknown"];
-const orders = { best: "score DESC,frames", fast: "frames,score DESC", recent: "posted DESC" };
+export const controls = ["touch", "pointer", "keyboard", "gamepad", "mixed", "unknown"];
+export const orders = { best: "score DESC,frames", fast: "frames,score DESC", recent: "posted DESC" };
+export const better = {
+  best: "excluded.score > score OR (excluded.score = score AND excluded.frames < frames)",
+  fast: "excluded.frames < frames OR (excluded.frames = frames AND excluded.score > score)",
+  recent: "1",
+};
+
 export function wakeBoard(params, check) {
-  const keys = ["game", "difficulty", "stage", "lap", "control", "sort"];
+  const verified = params.get("trust") === "verified";
+  const receipt = params.get("receipt");
+  const keys = verified && receipt !== null ? ["game", "trust", "receipt"] :
+    ["game", "difficulty", "stage", "lap", "control", "sort", ...(verified ? ["trust"] : [])];
   check([...params.keys()].every(k => keys.includes(k) && params.getAll(k).length === 1),
     "Unexpected Wake Rush parameters.");
+  if (receipt !== null) {
+    check(verified && /^[a-f0-9]{64}$/.test(receipt), "Invalid Wake Rush receipt.");
+    return { verified, receipt };
+  }
   const { difficulty, stage, lap, control, sort } = Object.fromEntries(params);
-  check(/^[0-2]$/.test(difficulty) && /^[0-3]$/.test(stage) && /^(0|[1-9]\d{0,4})$/.test(lap) &&
+  check(/^[0-2]$/.test(difficulty) && /^[0-3]$/.test(stage) && /^(0|[1-9]\d{0,2})$/.test(lap) &&
     (control === "all" || controls.includes(control)) && Object.hasOwn(orders, sort),
     "Choose a valid difficulty, bay, lap and control.");
-  return { difficulty: +difficulty, stage: +stage, lap: +lap, control, sort };
+  return { difficulty: +difficulty, stage: +stage, lap: +lap, control, sort, verified };
 }
 
 export function initializeWake(query) {
@@ -38,14 +51,17 @@ export function submitWake(query, viewer, board, message, check) {
     "Invalid Wake Rush result.");
   check(query("SELECT 1 FROM league_players WHERE id=?", viewer).length,
     "Publish a League name before posting a result.", 409);
+  const existing = query(
+    "SELECT 1 FROM wake_rankings WHERE id=? AND difficulty=? AND stage=? AND lap=? LIMIT 1",
+    viewer, difficulty, stage, lap,
+  ).length > 0;
+  if (!existing) {
+    const count = query("SELECT count(*) AS n FROM wake_rankings WHERE id=?", viewer)[0].n;
+    check(count < 512, "Wake Rush board limit reached for this profile.", 422);
+  }
   const now = Date.now();
   // Each player occupies one place in overall and one in their input class.
   // Keep the fastest crossing independent of the highest-scoring one.
-  const better = {
-    best: "excluded.score > score OR (excluded.score = score AND excluded.frames < frames)",
-    fast: "excluded.frames < frames OR (excluded.frames = frames AND excluded.score > score)",
-    recent: "1",
-  };
   for (const bucket of ["all", control]) for (const [category, where] of Object.entries(better)) {
     query(`INSERT INTO wake_rankings VALUES(?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id,difficulty,stage,lap,category,bucket) DO UPDATE SET

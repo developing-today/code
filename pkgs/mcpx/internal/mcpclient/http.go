@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
@@ -36,6 +37,10 @@ type HTTPTransport struct {
 
 	sessionMu sync.RWMutex
 	sessionID string
+	// sessionGeneration changes whenever the held session id changes,
+	// including a clear before recovery initialize. It lets a caller tie a
+	// failed request to the exact session its transport request used.
+	sessionGeneration uint64
 	// onSessionAdopted, when set, runs after a response installs a
 	// session id this transport did not already hold. The pool uses it
 	// to persist the session for a cold restart (#1415). Set before the
@@ -193,11 +198,12 @@ const headerVersionFloor = "2025-06-18"
 // Modern frames also carry Mcp-Method and Mcp-Name, and never
 // Mcp-Session-Id: 2026-07-28 has no sessions, and a session id minted for an
 // earlier legacy exchange means nothing to a modern request.
-func (t *HTTPTransport) setHeadersFor(req *http.Request, msg []byte) {
+func (t *HTTPTransport) setHeadersFor(req *http.Request, msg []byte) legacySessionIdentity {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	t.sessionMu.RLock()
 	sid, negotiated := t.sessionID, t.negotiated
+	identity := legacySessionIdentity{id: sid, generation: t.sessionGeneration}
 	t.sessionMu.RUnlock()
 	if v := frameVersion(msg); v != "" {
 		req.Header.Set("MCP-Protocol-Version", v)
@@ -216,10 +222,23 @@ func (t *HTTPTransport) setHeadersFor(req *http.Request, msg []byte) {
 		req.Header.Set(k, v)
 	}
 	extraHeaders(req.Context(), req)
+	return identity
 }
 
 // Send POSTs a frame and dispatches the reply asynchronously.
 func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
+	return t.send(ctx, msg, nil)
+}
+
+// sendAdmitted releases a legacy-session admission read lock after this
+// request has snapshotted its session headers and before network I/O. That
+// keeps recovery from admitting a request during the empty-session window
+// without serializing concurrent HTTP round trips.
+func (t *HTTPTransport) sendAdmitted(ctx context.Context, msg []byte, admit func(legacySessionIdentity)) error {
+	return t.send(ctx, msg, admit)
+}
+
+func (t *HTTPTransport) send(ctx context.Context, msg []byte, admit func(legacySessionIdentity)) error {
 	select {
 	case <-t.closed:
 		return errors.New("http transport closed")
@@ -242,7 +261,19 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 		return err
 	}
 	req = req.WithContext(httpDispatchContext(req.Context(), msg))
-	t.setHeadersFor(req, msg)
+	identity := t.setHeadersFor(req, msg)
+	if admit != nil {
+		// Keep the legacy-session read admission through the request write.
+		// Releasing after the header snapshot leaves a gap in which recovery
+		// can begin its initialize handshake before this request reaches the
+		// RoundTripper with the old session header.
+		trace := &httptrace.ClientTrace{
+			WroteRequest: func(httptrace.WroteRequestInfo) {
+				admit(identity)
+			},
+		}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	}
 
 	resp, err := t.hc.Do(req)
 	if err != nil {
@@ -252,6 +283,9 @@ func (t *HTTPTransport) Send(ctx context.Context, msg []byte) error {
 	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
 		t.sessionMu.Lock()
 		adopted := sid != t.sessionID
+		if adopted {
+			t.sessionGeneration++
+		}
 		t.sessionID = sid
 		hook := t.onSessionAdopted
 		t.sessionMu.Unlock()
@@ -870,8 +904,17 @@ func (t *HTTPTransport) SetSessionAdoptedHook(fn func(string)) {
 // sent until the next request.
 func (t *HTTPTransport) Resume(h HTTPHandoff) {
 	t.sessionMu.Lock()
+	if t.sessionID != h.SessionID {
+		t.sessionGeneration++
+	}
 	t.sessionID, t.negotiated = h.SessionID, h.Negotiated
 	t.sessionMu.Unlock()
+}
+
+func (t *HTTPTransport) sessionIdentity() legacySessionIdentity {
+	t.sessionMu.RLock()
+	defer t.sessionMu.RUnlock()
+	return legacySessionIdentity{id: t.sessionID, generation: t.sessionGeneration}
 }
 
 // forgetSession atomically reports and clears the held session id. It is
@@ -892,6 +935,7 @@ func (t *HTTPTransport) forgetSession() bool {
 		return false
 	}
 	t.sessionID = ""
+	t.sessionGeneration++
 	t.negotiated = ""
 	cancel := t.getStreamCancel
 	t.getStreamCancel = nil

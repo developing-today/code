@@ -1,3 +1,5 @@
+import {renderMusicJukebox} from './music-jukebox.mjs'
+
 // The patch counter stores cosmetic choices and visit stamps per device profile.
 // Recipes are collectable colorways. No trade, currency or ranking is involved.
 const key='wardrobe.v1'
@@ -204,7 +206,7 @@ export function wardrobe(api) {
       }
       btn.onclick=()=>{
         if(pressed)return
-        if(!tailor(api,action,id)){live.textContent='Could not save this change on this device.';return}
+        if(!tailor(api,action,id)){live.textContent='Could not update local wardrobe cache.';return}
         live.textContent=action==='sew'?'Sewn and ready to wear.':action==='wear'?'Jacket changed.':'Festival selected.'
         render(action==='sew'?'wear-'+designs.find(d=>d.code===id).color:token)
       }
@@ -229,7 +231,7 @@ export function wardrobe(api) {
       desc.style.color='#f4dfc8'
     }
     el(body,'p',s.stamps.length+' stamps · '+s.stamps.join(' · '))
-    el(body,'small','Stamps and jackets stay on this device. Stitch as many patterns as you unlock. Your jacket is visible to others.')
+    el(body,'small','Stamps and jackets are cached locally. Stitch as many patterns as you unlock. Your jacket is visible to others.')
     const looks=grid('Festival looks')
     for(const pack of packs) {
       const btn=option(looks,pack.name,'theme',pack.id,pack.id===s.theme)
@@ -267,7 +269,33 @@ export function wardrobe(api) {
         note.textContent=res.error||(res.valid?'Receipt verified ('+res.receipt.kind+').':'Receipt invalid.')
       }
     }
+    const musicRow=grid('Garden Music & Jukebox')
+    const musicBtn=el(musicRow,'button','Open plant melody editor')
+    musicBtn.type='button'
+    musicBtn.onclick=()=>renderMusicJukebox(api)
+    el(musicRow,'small','Compose a 16-step melody, sign it with your Iroh ID, and upload from inventory to the jukebox.')
     buttons.get(focus)?.focus()
   }
   render()
+}
+
+export function knownThemes() {
+  return packs.map(p=>p.id)
+}
+
+export function knownRecipes() {
+  return recipes.map(r=>({id:r.id,name:r.name,needs:[...r.needs]}))
+}
+
+export function progress(api) {
+  const s=state(api)
+  return {
+    theme:s.theme,
+    stamps:[...s.stamps],
+    totalRooms:rooms.length,
+    sewnCount:s.sewn.length,
+    readyToSew:designs
+      .filter(d=>d.pack===s.theme && !s.sewn.includes(d.code) && d.needs.every(r=>s.stamps.includes(r)))
+      .map(d=>d.code)
+  }
 }

@@ -1,20 +1,68 @@
-// Only repeat cursor travel and steering that preserves queued boosts/jumps.
-// Other directions may spend air, fuel or an entire turn in a Roc guest.
+// Only repeat cursor travel, directional navigation and steering that preserves
+// queued boosts/jumps. Faultline, loomdeep, drift-salvage and action buttons
+// remain tap-only unless a game explicitly opts in.
 const movement = new Map([
   ["delta-works", "wasd"], ["glass-orchard", "wasd"], ["cairn", "wasd"],
   ["prism-quay", "wasd"], ["tide-lines", "wasd"], ["cistern-keep", "wasd"],
   ["switchback", "ad"], ["lantern-karts", "adjl"], ["dockyard-dash", "adjl"],
+  ["sokoban", "udlr"], ["rune-caverns", "wasd"],
+  ["maze-race", "wasd"], ["river-crossing", "wasd"], ["burrow-bell", "wasd"],
+  ["minesweeper", "wasd"], ["binairo", "wasd"], ["tents-and-trees", "wasd"],
+  ["shikaku", "wasd"], ["window-tax", "wasd"], ["lantern-logic", "wasd"],
+  ["pipe-puzzle", "wasd"], ["tower-defense-grid", "wasd"], ["domino-topple", "wasd"],
+  ["particle-playground", "wasd"], ["wildfire-spread", "wasd"], ["epidemic-grid", "wasd"],
+  ["bridge-builder", "wasd"], ["reef-rush", "wasd"], ["marble-roll", "wasd"],
+  ["ribbon-rush", "wasd"], ["orbit-sweep", "ad"], ["rain-diver", "ad"],
+  ["comet-rally", "ad"], ["honey-run", "wasd"], ["glimmer-otter", "wasd"],
 ]);
 
+// Toggle-based continuous thrust games: press down engages, release cuts off.
+const toggleThrust = new Map([
+  ["cave-copter", "x"],
+]);
+
+export const HOLD_MODE_KEY = "id.player.hold-mode.v1";
+export const HOLD_MODES = ["hold", "tap"];
+
+export function getHoldMode(storage = () => localStorage) {
+  try {
+    const value = storage()?.getItem(HOLD_MODE_KEY);
+    return value === "tap" ? "tap" : "hold";
+  } catch {
+    return "hold";
+  }
+}
+
+export function setHoldMode(mode, storage = () => localStorage) {
+  const next = mode === "tap" ? "tap" : "hold";
+  try {
+    storage()?.setItem(HOLD_MODE_KEY, next);
+  } catch { /* Private/unavailable storage keeps the in-memory preference. */ }
+  return next;
+}
+
+export function isHoldCapable(id) {
+  return movement.has(id) || toggleThrust.has(id) || arcade.has(id);
+}
+
+function resolveMode(option) {
+  const raw = typeof option === "function" ? option() : option;
+  return raw === "tap" ? "tap" : "hold";
+}
+
 // Install once on the pad after its buttons have been created. The original
-// click stays available for keyboard, assistive tech and pointerless browsers.
-export function installHold(pad, id, send, active) {
+// click stays available for keyboard, assistive tech, tap-per-tick mode and
+// pointerless browsers.
+export function installHold(pad, id, send, active, options = {}) {
   const keys = movement.get(id);
-  if (!keys) return () => {};
+  const thrustKeys = toggleThrust.get(id);
+  if (!keys && !thrustKeys) return () => {};
   const doc = pad.ownerDocument;
   const win = doc.defaultView;
   const held = new Map();
-  const steering = !keys.includes("w");
+  const modeOption = options?.mode ?? "hold";
+  const steering = keys ? !keys.includes("w") && !keys.includes("u") : false;
+  const activeThrust = new Map();
 
   function stop(lane) {
     const entry = held.get(lane);
@@ -23,19 +71,64 @@ export function installHold(pad, id, send, active) {
     delete entry.button.dataset.held;
     held.delete(lane);
   }
+  function releaseThrust(key) {
+    const entry = activeThrust.get(key);
+    if (!entry) return;
+    activeThrust.delete(key);
+    delete entry.button.dataset.held;
+    if (!doc.hidden && active() && entry.button.isConnected) {
+      send(key);
+    }
+  }
   function cancel() {
     for (const lane of held.keys()) stop(lane);
+    for (const key of [...activeThrust.keys()]) releaseThrust(key);
   }
 
   for (const button of pad.querySelectorAll("button[data-key]")) {
     const key = button.dataset.key;
-    if (key.length !== 1 || !keys.includes(key) || !button.setPointerCapture) continue;
-    const lane = "jl".includes(key) ? 2 : 1;
+    if (key.length !== 1 || !button.setPointerCapture) continue;
+
+    if (thrustKeys && thrustKeys.includes(key)) {
+      button.dataset.hold = "thrust";
+      let handled = false;
+      button.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        handled = false;
+        if (resolveMode(modeOption) !== "hold") return;
+        if (doc.hidden || !active()) return;
+        try { button.setPointerCapture(event.pointerId); }
+        catch { return; }
+        handled = true;
+        event.preventDefault();
+        if (activeThrust.has(key)) return;
+        activeThrust.set(key, {button, pointer:event.pointerId});
+        button.dataset.held = "";
+        send(key);
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        button.addEventListener(type, event => {
+          const entry = activeThrust.get(key);
+          if (entry?.button === button && entry.pointer === event.pointerId) releaseThrust(key);
+        });
+      }
+      button.addEventListener("click", event => {
+        if (handled && event.detail > 0) {
+          handled = false;
+          event.stopImmediatePropagation();
+        }
+      }, true);
+      continue;
+    }
+
+    if (!keys || !keys.includes(key)) continue;
+    const lane = "jl".includes(key) && id !== "sokoban" ? 2 : 1;
     button.dataset.hold = "";
     let handled = false;
     button.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       handled = false;
+      if (resolveMode(modeOption) !== "hold") return;
       if (doc.hidden || !active()) return;
       try { button.setPointerCapture(event.pointerId); }
       catch { return; } // A UA without capture can still click normally.
@@ -49,7 +142,7 @@ export function installHold(pad, id, send, active) {
       button.dataset.held = "";
       function press(delay) {
         if (held.get(lane) !== entry) return;
-        if (doc.hidden || !active() || !button.isConnected) return stop(lane);
+        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane);
         // Never catch up a backlog of orders after a slow frame.
         entry.timer = win.setTimeout(() => press(steering ? 160 : 110), delay);
         send(key);
@@ -77,10 +170,54 @@ export function installHold(pad, id, send, active) {
   return cancel;
 }
 
+// A momentary engine button is edge-triggered, never auto-repeated.
+export function installThrust(button, send, active, options = {}) {
+  if (!button?.setPointerCapture) return;
+  const doc = button.ownerDocument;
+  const win = doc.defaultView;
+  const unsubscribe = new AbortController();
+  const listenerOptions = {signal:unsubscribe.signal};
+  const modeOption = options?.mode ?? "hold";
+  let pointer = null, handled = false;
+  function cancel() {
+    if (pointer === null) return;
+    pointer = null;
+    delete button.dataset.held;
+    send("thrust-off");
+  }
+  button.dataset.hold = "";
+  button.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    if (pointer !== null) { event.preventDefault(); return; }
+    handled = false;
+    if (resolveMode(modeOption) !== "hold") return;
+    if (doc.hidden || !active()) return;
+    try { button.setPointerCapture(event.pointerId); }
+    catch { return; } // Keep click/keyboard toggle as the fallback.
+    handled = true;
+    pointer = event.pointerId;
+    button.dataset.held = "";
+    event.preventDefault();
+    send("thrust-on");
+  }, listenerOptions);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    button.addEventListener(type, event => {
+      if (event.pointerId === pointer) cancel();
+    }, listenerOptions);
+  }
+  button.addEventListener("click", event => {
+    if (handled && event.detail > 0) event.stopImmediatePropagation();
+  }, {...listenerOptions,capture:true});
+  for (const type of ["blur", "pagehide"]) win.addEventListener(type, cancel, {...listenerOptions,capture:true});
+  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(); }, {...listenerOptions,capture:true});
+  return {cancel,destroy() { cancel(); unsubscribe.abort(); }};
+}
+
 // The Roc arena is 3000 × 2000. A full throw advances 36 world units per
 // sample and partial throws allow fine adjustments. Combining keys happens
 // before normalization, so a diagonal cannot cut through a gatepost.
-export function steerVector(x,y) {
+export function steerVector(x,y,vertical=false) {
+  if (vertical) [x,y]=[-y,x];
   const k=36/Math.max(1,Math.hypot(x,y));
   const dx=Math.trunc(k*x), dy=Math.trunc(k*y);
   return dx || dy ? {cap:"steer",dx,dy} : null;
@@ -121,7 +258,7 @@ function makeStick(pad,keys) {
   return {stick,knob};
 }
 
-export function installArcade({id,pad,surface,encode,send,begin,active,response}) {
+export function installArcade({id,pad,surface,encode,send,begin,active,response,vertical=()=>false}) {
   const repeat=arcade.get(id);
   if (!repeat) return;
   const doc=pad.ownerDocument, win=doc.defaultView;
@@ -153,7 +290,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
   }
   function sample(repeated) {
     const vector=steerVector(x+Number(held.has("d"))-Number(held.has("a")),
-      y+Number(held.has("s"))-Number(held.has("w")));
+      y+Number(held.has("s"))-Number(held.has("w")),vertical());
     if (vector) send(JSON.stringify(vector),repeated);
   }
   function pulse() {
@@ -210,6 +347,12 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
     button.addEventListener("click",e=>{
       // Keyboard activation and a failed pointer capture still click.
       if (captured && e.detail>0) e.stopImmediatePropagation();
+      else if (analog && vertical()) {
+        // Screen-reader activation and capture fallback must fly in the
+        // same on-screen direction as a pointer press.
+        e.stopImmediatePropagation();
+        if (press("click",key)) release("click");
+      }
     },true);
   }
   if (stick) {

@@ -1,6 +1,6 @@
 # Cribbage (cribbage)
 
-Two-seat Cribbage on `roc-world`, `roc-web-wasm` and `roc-stdio`, played to 121 with a hidden crib, pegging and the show. Part of the card games in the hidden-information game suite (#21455).
+Two-seat Cribbage on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, played to 121 with a hidden crib, pegging and the show. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
@@ -15,23 +15,23 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Scoring
 
-| During pegging                         | Points |
-| -------------------------------------- | ------ |
-| Count of 15                            | 2      |
-| Count of 31                            | 2      |
-| Pair, pair royal, double pair royal    | 2, 6, 12 |
-| Run of three or more (any order)       | its length |
-| Go, or last card (when not 31)         | 1      |
+| During pegging                      | Points     |
+| ----------------------------------- | ---------- |
+| Count of 15                         | 2          |
+| Count of 31                         | 2          |
+| Pair, pair royal, double pair royal | 2, 6, 12   |
+| Run of three or more (any order)    | its length |
+| Go, or last card (when not 31)      | 1          |
 
-| In the show                            | Points |
-| -------------------------------------- | ------ |
-| Each combination making 15             | 2      |
-| Each pair                              | 2      |
-| Each run of three or more              | its length |
-| Four-card flush in the hand            | 4, or 5 with the starter |
-| Crib flush (all five cards)            | 5      |
-| Jack of the starter's suit (nobs)      | 1      |
-| Jack cut as the starter (his heels)    | 2 to the dealer |
+| In the show                         | Points                   |
+| ----------------------------------- | ------------------------ |
+| Each combination making 15          | 2                        |
+| Each pair                           | 2                        |
+| Each run of three or more           | its length               |
+| Four-card flush in the hand         | 4, or 5 with the starter |
+| Crib flush (all five cards)         | 5                        |
+| Jack of the starter's suit (nobs)   | 1                        |
+| Jack cut as the starter (his heels) | 2 to the dealer          |
 
 Aces are low. Court cards count 10.
 
@@ -46,13 +46,13 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 ## Commands
 
-| Command                      | Effect                                    |
-| ---------------------------- | ----------------------------------------- |
-| `as p1\|p2\|spectator`       | Choose the viewer                         |
-| `discard <card> <card>`      | Lay two cards away to the crib            |
-| `play <card>`                | Peg a card on your turn                   |
-| `new <seed>`                 | Start a new match                         |
-| `help`, `quit`               | Show the commands, or end the session     |
+| Command                 | Effect                                |
+| ----------------------- | ------------------------------------- |
+| `as p1\|p2\|spectator`  | Choose the viewer                     |
+| `discard <card> <card>` | Lay two cards away to the crib        |
+| `play <card>`           | Peg a card on your turn               |
+| `new <seed>`            | Start a new match                     |
+| `help`, `quit`          | Show the commands, or end the session |
 
 Cards are written rank then suit, in either case: `AC`, `10D` or `TD`, `QS`, `5H`.
 
@@ -66,3 +66,10 @@ bash apps/cribbage/program/build.sh
 bash apps/cribbage/web/build.sh
 bash apps/cribbage/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/cribbage/app.toml` (`id = "cribbage"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter `route = "/cribbage"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/cribbage-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (28 `expect` checks via `roc test pkgs/id/apps/cribbage/core/main.roc`)

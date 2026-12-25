@@ -39,3 +39,9 @@ This supplement synthesizes the relation-tuple ACL model, `zookie` consistency p
 ## 5. Sources
 
 - [Pang et al., _Zanzibar: Google's Consistent, Global Authorization System_ (USENIX ATC 2019)](https://www.usenix.org/system/files/atc19-pang.pdf)
+This supplement synthesizes the relation-tuple ACL model, `zookie` consistency protocol for preventing the "new enemy" problem, optimistic lock-tuple mutations, and distributed evaluation architecture from [Pang et al., *Zanzibar: Google's Consistent, Global Authorization System* (USENIX ATC 2019)](https://www.usenix.org/system/files/atc19-pang.pdf).
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Lost updates during concurrent ACL edits | Blindly issuing non-conditional tuple writes without conflict detection | Gate read-modify-write ACL mutations with a per-object lock tuple / CAS version check and retry loop |
+| Unbounded latency from recursive group lookups | Traversing deep nested group graphs synchronously on every `Check` | Maintain snapshot+watch denormalized group-membership indices queried by `aclservers` |
+- [Pang et al., *Zanzibar: Google's Consistent, Global Authorization System* (USENIX ATC 2019)](https://www.usenix.org/system/files/atc19-pang.pdf)

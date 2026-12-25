@@ -39,9 +39,12 @@ application platform built on the Iroh networking stack.
   invites, and keysets, recorded in an append-only journal and replayed
   through the same code path as live changes.
 - **The hosted edition.** A per-user edition of the same system runs as a
-  Cloudflare Worker with one Durable Object per user. In the source tree
-  today it is a local-only scaffold: it is not a deployed service, and
-  this book says so wherever it describes it.
+  Cloudflare Worker (`pkgs/id/hosted-worker`) with one `UserDO` Durable
+  Object per bound user (plus `TenantOpsDO` and `PublicPlaneDO`), backed
+  by D1 (`TENANCY_DB`) and US/EU R2 buckets under jurisdiction rules. It
+  deploys declaratively via `wrangler.deploy.toml` and
+  `.github/workflows/id-hosted-worker-deploy.yml` (#27686); local
+  `wrangler.toml` dev runs still fail closed on jurisdiction.
 
 The code lives in the Cargo workspace at `pkgs/id/` in `developing-today/code`.
 It includes the root `id` facade, crates under `pkgs/id/crates/`, firmware,
@@ -80,23 +83,26 @@ version of them. ID replaces those separate stores with one platform:
   file commands (`put`, `get`, `find`, `list`, `cat`, `show`, `peek`),
   the `tag` family, `serve`, the `world` client commands, `group`,
   `doc`, `claim`, `key`, and `keyset`. Running `id` with no subcommand
-  starts the interactive REPL. The second binary, `id-native-shell`, is
-  the Bevy desktop shell.
+  starts the interactive REPL. Non-default shell workspace binaries
+  include `id-native-shell` (the Bevy desktop shell) and `id-tui-shell`
+  (the ratatui terminal shell).
 - **Agents in worlds.** An agent joins a world with a capability and acts
   through the world session protocol. The MCP bridge in the `id-caps`
   crate translates MCP tool calls into world session frames under a
   policy point that checks a capability ceiling, charges quota before
   execution, and writes one signed audit event per action. The bridge is
-  a library translator for agents in worlds; the general MCP gateway has a stdio host, with graph resolution and endpoint forwarding still pending
+  a library translator for agents in worlds; the general MCP gateway has a stdio host, with graph resolution and endpoint forwarding still pending in
   `pkgs/id`. See [Agents in worlds: the MCP bridge and policy](concepts/mcp-and-agents.md)
   and [The MCP bridge](reference/mcp.md).
 - **Hosted per-user edition users.** A bound hosted user gets one Durable
   Object holding that user's key-value data, blob references, and a
   signed-object bridge store that acts as a sync peer. The binding
   ceremony is native code (`pkgs/id/src/hosted_binding.rs`); the Worker
-  consumes the resolved binding and jurisdiction headers. This edition is
-  a scaffold in the tree, gated on issues #2285 and #3403 for any real
-  deployment. See [The hosted edition](concepts/hosted.md) and
+  side (`pkgs/id/hosted-worker`) implements the HTTP API, Durable Object
+  classes, and declarative production deployment (`wrangler.deploy.toml`
+  and `.github/workflows/id-hosted-worker-deploy.yml`, #27686), while
+  local `wrangler.toml` keeps the local dev/test contract. See
+  [The hosted edition](concepts/hosted.md) and
   [The hosted Worker API](reference/hosted-worker.md).
 
 ## The surface map
@@ -105,15 +111,15 @@ ID is one platform with several surfaces. The map below is the whole
 system on one page; [The shape of the system](getting-started/shape.md)
 explains how the pieces fit together.
 
-| Surface                      | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Where it is covered                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| The crates                   | The `id` facade, split workspace crates, firmware, and example members. | [The crates](library/crates.md), [The id facade crate](library/facade.md) |
-| The `id` binary              | The CLI: 47 top-level commands and 210 leaf commands in the non-web profile, plus `login serve` with web support (per the live Clap recount in [The id command line](reference/cli.md), recounted 2026-12-13), including `serve`, the only command that hosts files, a world, or the web UI                                                                                                                                                                                                                                                                                                                | [The id command line](reference/cli.md)                                                               |
-| The `id-native-shell` binary | A Bevy desktop client for the world shell contract; a workspace member but not a default member, so a normal `id` build never builds it                                                                                                                                                                                                                                                                                                                                  | [id-native-shell](reference/native-shell.md)                                                          |
-| The REPL                     | The interactive shell started by `id repl` or by bare `id`, with its own parser, its own command set, and shell features (command substitution, the `                                                                                                                                                                                                                                                                                                                    | >` pipe-in operator, here-strings, and heredocs)                                                      | [The interactive REPL](reference/repl.md) |
-| The web UI                   | The `id-web` crate served by `id serve --web` (bind default `127.0.0.1`, port default `3000`): file browser, collaborative editor, world pages, program gallery, and the HTTP and WebSocket APIs — 66 distinct paths and 70 method bindings in the main router (surveyed 2026-11-30)                                                                                                                                                                                     | [The web UI: pages and HTTP API](reference/web-ui.md), [WebSocket protocols](reference/websockets.md) |
-| The hosted Worker scaffold   | `pkgs/id/hosted-worker`: a Cloudflare Worker front door forwarding to one `UserDO` Durable Object per bound user, with 26 method routes (17 data-plane and 9 migration-control); local-only, not deployed                                                                                                                                                                                                                                                                | [The hosted Worker API](reference/hosted-worker.md)                                                   |
-| The MCP bridge               | `id_caps::mcp_bridge` and `id_caps::mcp_policy`: a library-level translator from 8 pinned MCP v1 tools to world session frames, plus the host-side policy point; distinct from the general gateway's stdio host                                                                                                                                                                                                                                                          | [The MCP bridge](reference/mcp.md)                                                                    |
+| Surface                      | What it is                                                                                                                                                                                                                                                                                                                                                            | Where it is covered                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| The crates                   | The `id` facade, split workspace crates, firmware, and example members.                                                                                                                                                                                                                                                                                               | [The crates](library/crates.md), [The id facade crate](library/facade.md)                             |
+| The `id` binary              | The CLI: 50 top-level commands and 237 leaf commands in the non-web profile, plus `login serve` with web support (per the live Clap recount in [The id command line](reference/cli.md), recounted 2026-12-22), including `serve`, the only command that hosts files, a world, or the web UI                                                                           | [The id command line](reference/cli.md)                                                               |
+| The `id-native-shell` binary | A Bevy desktop client for the world shell contract; a workspace member but not a default member, so a normal `id` build never builds it                                                                                                                                                                                                                               | [id-native-shell](reference/native-shell.md)                                                          |
+| The REPL                     | The interactive shell started by `id repl` or by bare `id`, with its own parser, its own command set, and shell features (command substitution, the `\|>` pipe-in operator, here-strings, and heredocs)                                                                                                                                                               | [The interactive REPL](reference/repl.md)                                                             |
+| The web UI                   | The `id-web` crate served by `id serve --web` (bind default `127.0.0.1`, port default `3000`): file browser, collaborative editor, world pages, program gallery, and the HTTP and WebSocket APIs — 66 base main-router paths (70 method bindings, surveyed 2026-11-30) plus the merged `registry` (4 routes) and `default_home` (205 route registrations) sub-routers | [The web UI: pages and HTTP API](reference/web-ui.md), [WebSocket protocols](reference/websockets.md) |
+| The hosted Worker            | `pkgs/id/hosted-worker`: a Cloudflare Worker front door forwarding to one `UserDO` Durable Object per bound user (plus `TenantOpsDO`, `PublicPlaneDO`, and `BlobHolderDO`), with 38 `UserDO` method routes across 34 paths (25 caller data-plane, 2 Worker-internal, and 11 migration-control); deployed declaratively via `wrangler.deploy.toml` (#27686)            | [The hosted Worker API](reference/hosted-worker.md)                                                   |
+| The MCP bridge               | `id_caps::mcp_bridge` and `id_caps::mcp_policy`: a library-level translator from 7 pinned MCP v1 tools to world session frames, plus the host-side policy point; distinct from the general gateway's stdio host                                                                                                                                                       | [The MCP bridge](reference/mcp.md)                                                                    |
 
 ## How to read this book
 

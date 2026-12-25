@@ -10,7 +10,7 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
     if (!stores.has(name)) stores.set(name, new Map());
     return stores.get(name);
   };
-  const shell = ensureStore("id-launchpad-shell-v2");
+  const shell = ensureStore("id-launchpad-shell-v9");
   for (const [k, v] of precached) shell.set(k, v);
 
   const caches = {
@@ -31,9 +31,14 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
         },
       };
     },
-    async match(req) {
+    async match(req, opts) {
       const raw = typeof req === "string" ? req : req.url;
       const url = new URL(raw, "https://launchpad.test").href;
+      if (opts?.cacheName !== undefined) {
+        const m = stores.get(opts.cacheName);
+        if (!m) return undefined;
+        return m.get(url) ?? m.get(raw) ?? undefined;
+      }
       for (const m of stores.values()) {
         if (m.has(url)) return m.get(url);
         if (m.has(raw)) return m.get(raw);
@@ -72,6 +77,9 @@ test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and overr
     ["GET", "https://launchpad.test/try/community/stream", { upgrade: "websocket" }],
     ["GET", "https://launchpad.test/try/store/api", {}],
     ["GET", "https://launchpad.test/try/player/?app=chess", {}],
+    ["GET", "https://launchpad.test/try/super", {}],
+    ["GET", "https://launchpad.test/try/super/", {}],
+    ["GET", "https://launchpad.test/try/super/main.mjs", {}],
     ["GET", "https://launchpad.test/try/midway.download", {}],
     ["GET", "https://launchpad.test/try/store/?iroh_id=abc", {}],
     ["POST", "https://launchpad.test/try/store/", {}],
@@ -88,7 +96,24 @@ test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and overr
   }
 });
 
-test("store/sw.js uses offline fallback for navigations and stale-while-revalidate for static assets", async () => {
+test("store/sw.js refreshes code even on a cache hit and retains offline UI", async () => {
+  for (const online of [true, false]) {
+    const { listeners, stores } = loadServiceWorker({ online });
+    for (const path of ["store/account.mjs", "store/store.mjs", "community/panel.css", "community/panel.mjs", "store/icon.svg"]) {
+      const url = "https://launchpad.test/try/" + path;
+      stores.set("id-launchpad-assets-v4", new Map([[url, new Response("old")]]));
+      let response;
+      listeners.get("fetch")({
+        request: { method: "GET", url, mode: "cors", headers: new Headers() },
+        respondWith: (p) => { response = p; },
+        waitUntil: () => {},
+      });
+      assert.equal(await (await response).text(), online && !path.endsWith(".svg") ? "live:" + url : "old");
+    }
+  }
+});
+
+test("store/sw.js uses offline fallback for navigations and revalidates UI assets", async () => {
   const offlineMap = new Map([
     ["https://launchpad.test/try/store/", new Response("cached-store", { status: 200 })],
     ["https://launchpad.test/try/graph/", new Response("cached-graph", { status: 200 })],
@@ -111,7 +136,7 @@ test("store/sw.js uses offline fallback for navigations and stale-while-revalida
   });
   assert.equal(await (await graphResp).text(), "cached-graph");
 
-  // Online static asset caches and serves fresh response, then serves cached response on second call.
+  // Online code requests revalidate on each visit.
   const onlineSw = loadServiceWorker({ online: true });
   const bgTasks = [];
   let firstAsset, secondAsset;
@@ -125,11 +150,41 @@ test("store/sw.js uses offline fallback for navigations and stale-while-revalida
   assert.ok(onlineSw.fetchCalls.length >= 2);
 });
 
+test("store/sw.js install precaches default genre cabinet icon, publish.mjs, and collections.mjs into v9 shell", async () => {
+  const { listeners, stores, fetchCalls } = loadServiceWorker({ online: true });
+  let wait;
+  listeners.get("install")({ waitUntil: (p) => { wait = p; } });
+  await wait;
+
+  const expected = [
+    "https://launchpad.test/try/store/cabinet-icons/genres/default.svg",
+    "https://launchpad.test/try/store/publish.mjs",
+    "https://launchpad.test/try/store/collections.mjs",
+  ];
+  for (const url of expected) {
+    assert.ok(fetchCalls.includes(url), `Expected install to fetch ${url}`);
+    // Response.type in Node mock is "default" rather than "basic", so verify install attempted fetch into v9 shell cache.
+  }
+  assert.equal(stores.has("id-launchpad-shell-v9"), true);
+});
+
 test("store/sw.js activate deletes only older owned caches", async () => {
   const { listeners, stores } = loadServiceWorker();
   stores.set("id-launchpad-shell-v1", new Map());
   stores.set("id-launchpad-shell-v2", new Map());
+  stores.set("id-launchpad-shell-v3", new Map());
+  stores.set("id-launchpad-shell-v4", new Map());
+  stores.set("id-launchpad-shell-v5", new Map());
+  stores.set("id-launchpad-shell-v6", new Map());
+  stores.set("id-launchpad-shell-v7", new Map());
+  stores.set("id-launchpad-shell-v8", new Map());
+  stores.set("id-launchpad-shell-v9", new Map());
   stores.set("id-launchpad-assets-v1", new Map());
+  stores.set("id-launchpad-assets-v2", new Map());
+  stores.set("id-launchpad-assets-v3", new Map());
+  stores.set("id-launchpad-assets-v4", new Map());
+  stores.set("id-super-shell-15", new Map());
+  stores.set("id-player-midway-v1", new Map());
   stores.set("other-app-cache-v1", new Map());
 
   let wait;
@@ -137,12 +192,58 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   await wait;
 
   assert.equal(stores.has("id-launchpad-shell-v1"), false);
-  assert.equal(stores.has("id-launchpad-shell-v2"), true);
-  assert.equal(stores.has("id-launchpad-assets-v1"), true);
+  assert.equal(stores.has("id-launchpad-shell-v2"), false);
+  assert.equal(stores.has("id-launchpad-shell-v3"), false);
+  assert.equal(stores.has("id-launchpad-shell-v4"), false);
+  assert.equal(stores.has("id-launchpad-shell-v5"), false);
+  assert.equal(stores.has("id-launchpad-shell-v6"), false);
+  assert.equal(stores.has("id-launchpad-shell-v7"), false);
+  assert.equal(stores.has("id-launchpad-shell-v8"), false);
+  assert.equal(stores.has("id-launchpad-shell-v9"), true);
+  assert.equal(stores.has("id-launchpad-assets-v1"), false);
+  assert.equal(stores.has("id-launchpad-assets-v2"), false);
+  assert.equal(stores.has("id-launchpad-assets-v3"), false);
+  assert.equal(stores.has("id-launchpad-assets-v4"), true);
+  assert.equal(stores.has("id-super-shell-15"), true);
+  assert.equal(stores.has("id-player-midway-v1"), true);
   assert.equal(stores.has("other-app-cache-v1"), true);
 });
 
-test("community social offline DM outbox flushes on ready, drops 4xx, and keeps transient errors", async () => {
+test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entries in Super, Midway, and asset caches", async () => {
+  const { listeners, stores } = loadServiceWorker({ online: false });
+  const decoys = [
+    ["id-super-shell-15", "https://launchpad.test/try/store/decoy", "super-decoy"],
+    ["id-player-midway-v1", "https://launchpad.test/try/store/", "midway-decoy"],
+    ["id-launchpad-assets-v4", "https://launchpad.test/try/", "asset-decoy"],
+    ["id-super-shell-15", "https://launchpad.test/try/graph/", "super-graph-decoy"],
+  ];
+  for (const [cacheName, url, body] of decoys) {
+    if (!stores.has(cacheName)) stores.set(cacheName, new Map());
+    stores.get(cacheName).set(url, new Response(body, { status: 200 }));
+  }
+
+  for (const path of ["/try/store/decoy", "/try/graph/missing"]) {
+    let resp;
+    listeners.get("fetch")({
+      request: { method: "GET", url: "https://launchpad.test" + path, mode: "navigate", headers: new Headers() },
+      respondWith: (p) => { resp = p; },
+      waitUntil: () => {},
+    });
+    assert.equal((await resp).type, "error", `Expected Response.error() rather than decoy for ${path}`);
+  }
+
+  // Real shell cache fallback still works when present.
+  stores.get("id-launchpad-shell-v9").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
+  let okResp;
+  listeners.get("fetch")({
+    request: { method: "GET", url: "https://launchpad.test/try/store/decoy", mode: "navigate", headers: new Headers() },
+    respondWith: (p) => { okResp = p; },
+    waitUntil: () => {},
+  });
+  assert.equal(await (await okResp).text(), "real-shell");
+});
+
+test("DM outbox oracle: drop permanent failures only, preserve same-nonce peers and queued retries", async () => {
   const storageMap = new Map();
   const prevLS = globalThis.localStorage;
   const prevDoc = globalThis.document;
@@ -152,6 +253,7 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
 
   const makeEl = (tag) => {
     const el = {
+      addEventListener() {},
       tagName: tag.toUpperCase(),
       textContent: "",
       className: "",
@@ -201,7 +303,8 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
     ]));
 
     const sent = [];
-    socialPanel({
+    let failure = 503;
+    const panel = socialPanel({
       viewer,
       subject: viewer,
       expanded: false,
@@ -212,9 +315,15 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
         if (payload.action === "send") {
           sent.push(payload.nonce);
           if (payload.nonce === "n2") throw Object.assign(new Error("forbidden"), { status: 403 });
-          if (payload.nonce === "n3") throw Object.assign(new Error("down"), { status: 503 });
+          if (payload.nonce === "n3" && failure) throw Object.assign(new Error("down"), { status: failure });
+          if (payload.nonce === "n1") {
+            const key = "id.launchpad.outbox.v1";
+            const latest = JSON.parse(storageMap.get(key));
+            latest.push({...latest[0], subject: peerC, text: "new"});
+            storageMap.set(key, JSON.stringify(latest));
+          }
         }
-        return { viewer, subject: payload.subject, edges: [], pairs: [] };
+        return { viewer, subject: payload.subject, ticket: payload.ticket, edges: [], pairs: [] };
       },
     });
 
@@ -224,7 +333,44 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
 
     assert.deepEqual(sent, ["n1", "n2", "n3"]);
     const remaining = JSON.parse(storageMap.get("id.launchpad.outbox.v1") || "[]");
-    assert.deepEqual(remaining.map((x) => x.nonce), ["n3"]);
+    assert.deepEqual(remaining.map((x) => x.nonce), ["n3", "n1"]);
+    const key = "id.launchpad.outbox.v1";
+    for (failure of [401, 408, 409, 429, 503]) {
+      sent.length = 0;
+      await panel.refresh();
+      assert.deepEqual(sent, ["n3"]);
+      assert.deepEqual(JSON.parse(storageMap.get(key)), remaining);
+    }
+    failure = 0;
+    storageMap.set(key, JSON.stringify(remaining.slice(0, 1)));
+    await panel.refresh();
+    assert.deepEqual(JSON.parse(storageMap.get(key)), []);
+    panel.clear();
+
+    const thread = socialPanel({
+      viewer, subject: peerA, expanded: true, active: () => true,
+      command: async ({action}) => {
+        if (action === "send") throw Error("offline");
+        return {viewer, subject: peerA, pair:{accepted:true, ticket:"t1"}, ticket:"t1", messages:[]};
+      },
+    });
+    try {
+      await thread.refresh();
+      const [, , , input, send, feedback] = thread.root.children[1].children[0].children;
+      input.value = "unsent";
+      const full = JSON.stringify(Array(20).fill(remaining[0]));
+      storageMap.set(key, full);
+      send.onclick();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(input.value, "unsent");
+      assert.match(feedback.textContent, /Could not queue/);
+      assert.equal(storageMap.get(key), full);
+      storageMap.set(key, "[]");
+      send.onclick();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(input.value, "");
+      assert.equal(JSON.parse(storageMap.get(key))[0].text, "unsent");
+    } finally { thread.clear(); }
   } finally {
     globalThis.localStorage = prevLS;
     globalThis.document = prevDoc;
@@ -232,5 +378,27 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
     globalThis.WebSocket = prevWS;
     globalThis.location = prevLoc;
+  }
+});
+
+test("store/sw.js bypasses save-session, saves, pair, runs, replay-objects, and player profile/progress", () => {
+  const { listeners } = loadServiceWorker({ online: true });
+  const dynamicPaths = [
+    "/try/store/save-session",
+    "/try/store/saves?kind=app&name=foo",
+    "/try/pair/ws?room=0000",
+    "/try/runs/abc.json",
+    "/try/replay-objects/v1/abc.json",
+    "/try/player/profile",
+    "/try/player/progress",
+  ];
+  for (const path of dynamicPaths) {
+    let intercepted = false;
+    listeners.get("fetch")({
+      request: { method: "GET", url: "https://launchpad.test" + path, mode: "cors", headers: new Headers() },
+      respondWith: () => { intercepted = true; },
+      waitUntil: () => {},
+    });
+    assert.equal(intercepted, false, `Expected ${path} to bypass service worker`);
   }
 });

@@ -30,3 +30,4 @@ Because OS virtual memory pages (4 KB-8 KB) are far larger than typical applicat
   2. Verify two processors concurrently modifying disjoint offsets (`offset 0` and `offset 64`) on the same 4 KB page merge both diffs cleanly at a subsequent barrier with zero lost updates.
   3. Verify vector-timestamp diff filtering omits write notices for intervals already observed by the acquiring processor.
   4. Verify garbage collection reclaims obsolete twins and diffs without losing visibility of any unapplied causal interval.
+- **Primary Source**: P. Keleher, A. L. Cox, S. Dwarkadas, and W. Zwaenepoel, *TreadMarks: Distributed Shared Memory on Standard Workstations and Operating Systems*, USENIX Winter 1994 -- https://www.usenix.org/conference/usenix-winter-1994-technical-conference/treadmarks-distributed-shared-memory-standard

@@ -31,14 +31,18 @@ to handle pasted text, help and reset in the same update loop. Send
 `set Pick up bread` on the terminal or type just `Pick up bread` in the
 browser's Draft field.
 
-| Goal | Command from `pkgs/id` |
-| --- | --- |
-| Rebuild the HTML after edits | `python3 scripts/roc-kit.py build examples/field-notes --replace` |
-| Build the Linux terminal executable | `python3 scripts/roc-kit.py build examples/field-notes --target stdio` |
-| Build the ID world module | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
-| Search beyond the seven portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
-| Limit discovery to one named package | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid` |
-| Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
+| Goal                                            | Command from `pkgs/id`                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------ |
+| Start a seeded game on the save and record kits | `python3 scripts/roc-kit.py new examples/trail-hunt --template game`     |
+| Start a calculator on the workspace kit         | `python3 scripts/roc-kit.py new examples/tally --template tool`          |
+| Start a board puzzle played by click or typing  | `python3 scripts/roc-kit.py new examples/glow-grid --template board`     |
+| Rebuild the HTML after edits                    | `python3 scripts/roc-kit.py build examples/field-notes --replace`        |
+| Build the Linux terminal executable             | `python3 scripts/roc-kit.py build examples/field-notes --target stdio`   |
+| Build the ID world module                       | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
+| Search beyond the seven portable packages       | `python3 scripts/roc-kit.py list --all --json Qr.to_svg`                 |
+| Find a shared `lib` helper such as `RocJson`    | `python3 scripts/roc-kit.py list lib.RocJson.get_strings_or`             |
+| Limit discovery to one named package            | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid`   |
+| Export a package and its local dependencies     | `python3 scripts/roc-kit.py bundle portable --package id-app-kit`        |
 
 To rebuild all three adapters after editing the core, run
 `python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
@@ -78,6 +82,28 @@ The first lookup is from the bundled kit. The second is source discovery:
 do not assume it ships in a generated project. Open the package's public
 consumer fixture and test the same import on the pinned Fleet toolchain.
 A catalogue hit tells you what you can look up, not what a host can run.
+
+Use the package inventory when you know the library rather than the
+function name. From `pkgs/id`:
+
+```sh
+python3 scripts/roc-kit.py packages --package id-sim-sdk --json
+python3 scripts/roc-kit.py packages --without-consumers --json
+python3 scripts/roc-kit.py packages --consumer-manifest packages/id-qr/tests/package.roc --json
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --json
+```
+
+The first command reports the manifest, exported modules, source import
+classification, and observed consumer manifests. The second shows gaps
+in recognized consumer coverage. The third searches in reverse: it lists
+packages that the specified consumer manifest imports. Use a path relative
+to `pkgs/id` for the consumer manifest, but an exact package name such as
+`id-sim-sdk` for `--require-zero-dependency`, not a directory path.
+
+The standalone audit and package inventory both enforce the required
+pure SDK classification. That check is source evidence, not a successful
+compile or proof of host support. Keep the consumer fixture and its pinned
+Fleet test receipt as separate evidence.
 
 Keep the game or app rules in the pure core. For a score table, let the core
 produce a final score from recorded inputs. Put submission, identity, retry,
@@ -161,6 +187,27 @@ accepts both forms without adding requests. An interface declaration describes
 how the app can be opened; it is not authority to read files, make network
 requests, or use hardware. If a later feature needs a provider, declare the
 request and handle refusal separately. A manifest request is not a grant.
+For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
+
+### Top-level `app.toml` sections accepted by `AppManifest`
+
+`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 375 checked-in `pkgs/id/apps/*/app.toml` manifests as of `7454c440`):
+
+| Section             | Key fields                                                                                                                                                                                             | Purpose & current packaged adoption                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[app]` (required)  | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode`, `primary_genre`, `genres`                                                                                       | Identity (`id` must be kebab-case and match the folder name). Required in all 375 apps (all 375 currently declare genre fields).                                                   |
+| `[program]`         | `kind`, and exactly one of `source` or `module_hash`                                                                                                                                                   | Guest program binding (`source` relative path or 1–64 hex `module_hash`).                                                                                                          |
+| `[interfaces]`      | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters. |
+| `[capabilities]`    | `request`, optional `expr` (alias `requirements`)                                                                                                                                                      | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`.                                           |
+| `[resources]`       | `files` (folder-confined relative paths; empty `[]` legal)                                                                                                                                             | Packaged static files for the app folder (used in 2 apps: `atlas-notes`, `meeting-planner`).                                                                                       |
+| `[platforms]`       | `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`, plus `[platforms.transport]`                                                                                      | Multi-platform target declarations and advisory transport suitability (`#21549`; `[platforms.transport]` used in 1 app: `orbit`).                                                  |
+| `[accessibility]`   | `input_modalities`, `timing_pressure`, `colour_dependence`, `text_alternatives`                                                                                                                        | Participant accessibility disclosure (`#18854` / `IDEA-0511`, audited by `pkgs/id/accessibility/gate.py`; used in 3 apps: `chip8`, `copper-current`, `loom-loop`).                 |
+| `[curator]`         | `namespace`, `kinds`, `quota`                                                                                                                                                                          | Curator creation-grant request validated by `id_platform_gemini::curator` (`#18845` / `IDEA-0487`; used in 1 app: `gemini-viewer`).                                                |
+| `[bridge]`          | `namespace`, `kinds`, `quota`, `channels`, `capture_ttl_seconds`                                                                                                                                       | Bridge channel source set and creation-grant request validated by `id_bridge_irc::bridge` (`#18845`; used in 1 app: `irc`).                                                        |
+| `[specializations]` | `SpecializationManifest` (`schema_version`, `portable_core`, `default_equivalence`, `entries`)                                                                                                         | Platform specialization declarations (`IDEA-0447` / `IDEA-0533`; 0 packaged apps yet, tutorial keeps sidecar `specializations.toml`).                                              |
+| `[purity]`          | `level` (`PurityLevel`), optional `composition_mode`, `max_envelope_level`                                                                                                                             | Structured Track G purity declaration (`IDEA-0451` / `IDEA-0536`; 0 packaged apps yet).                                                                                            |
+| `[performance]`     | `max_blob_bytes`, `max_entity_count`, `max_audio_sources`, `complexity_tier` (`low` / `medium` / `high`)                                                                                               | Optional app-wide static performance budget ceilings (schema only; 0 packaged apps yet).                                                                                           |
+| `[assets]`          | `default_pack` (BLAKE3), `slots` (`AssetSlot` list), optional `fallbacks`                                                                                                                              | Asset slot contract declarations (`#21983`; declarations only, 0 packaged apps yet).                                                                                               |
 
 ## Write down what a replay needs
 
@@ -199,6 +246,66 @@ running a browser or posting a score:
 roc test packages/id-pong/tests/package.roc
 roc test packages/id-brick-breaker/tests/package.roc
 ```
+
+### Save, deal and report a seeded game with the shared kits
+
+A one-seat seeded game, such as the Midway puzzles, needs four things that
+other games have already built. Reuse them instead of writing them again.
+`apps/window-tax/game/Game.roc` uses all of them.
+
+| Need                                              | Reach for                                                                                                                | Package alias in `game/main.roc`                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| Deal from a seed so every index is equally likely | `Rng.park_miller_draw(state, count)`                                                                                     | `rng: "../../../packages/id-rng/package.roc"`           |
+| Save as a seed, a level and the accepted keys     | `Tape.write(tag, seed, level, keys)`                                                                                     | `kit: "../../../packages/id-midway-kit/package.roc"`    |
+| Restore a save by replaying it, refusing any edit | `Tape.replay(text, tag, limits, start, step, snapshot)`, or `Tape.write_seed` and `replay_seed` for a save with no level | `kit`                                                   |
+| Report the result a Midway playthrough reads      | `Record.completion({ app_id, title, phase, level, difficulty, score, fields })`                                          | `kit`                                                   |
+| Save every command instead of every key           | `CommandLog.write(tag, seed, log)`, `CommandLog.restore(text, tag, max_count, start, step, snapshot)`                    | `kit`                                                   |
+| Save a puzzle's history with a hash               | `HistorySave.write(seed, history, hash)`, `HistorySave.restore(text, start, step, history_of, hash_of)`                  | `kit`                                                   |
+| Name the level, and stop a run at the tape budget | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                                          | `kit`                                                   |
+| Write the whole `stdio/main.roc`                  | `program = Inspect.stdio(Game.program)`                                                                                  | `midway: "../../../packages/id-midway-kit/package.roc"` |
+| Read a saved JSON value with a fallback           | `RocJson.get_string_or`, `get_bool_or`, `get_u64_or`, `get_array_or`, `encode_or`                                        | `lib`                                                   |
+| Turn bytes into text, or trim ASCII space         | `RocText.text_of`, `RocText.trim`                                                                                        | `lib`                                                   |
+
+`Tape.replay` returns the restored state only when its replay saves back to
+exactly the same text. A tape with a key the game would ignore, a foreign
+tag, or a seed or level out of range is refused, so end the call with
+`?? init(0)`. A live game that tapes a manual tick as a dot passes a step
+that turns `.` into `tick`, as `apps/maze-race/game/Game.roc` does.
+
+From `pkgs/id`, dispatch the kits' consumer suites and your game's tests to a
+remote runner, never a laptop:
+
+```sh
+roc test packages/id-midway-kit/tests/package.roc
+roc test packages/id-rng/tests/package.roc
+roc test apps/window-tax/game/main.roc
+```
+
+### Build a utility app on the workspace kit
+
+A calculator-style utility app keeps a workspace: the active input, recent
+history, saved presets and two pinned slots to compare.
+`packages/id-utility-kit` already holds the state and its text commands, so
+an app writes only its own calculation. Pick the command module that matches
+how the app answers:
+
+| How the app answers      | Module              | Entry point                                                                |
+| ------------------------ | ------------------- | -------------------------------------------------------------------------- |
+| Rows in `extra_lines`    | `WorkspaceCommands` | `export`, `history`, `preset`, `presets`, `pin`, `compare`, `undo`, `redo` |
+| One line in `message`    | `WorkspaceLine`     | `apply(model, words, app_id, hooks)`                                       |
+| Switching a view `mode`  | `WorkspaceModes`    | `apply(model, words, hooks)`, or `preset` and `pin` alone                  |
+| A `workspace_view` field | `WorkspaceView`     | `apply(model, words, hooks)`                                               |
+
+Each takes the app's own model and needs only the fields it touches, such as
+`workspace`, `ok` and `message`. The app passes its own steps as functions,
+such as `restore(model, workspace, message)`, which re-runs the calculation
+for a restored input. `Workspace.encode_lines` and `decode_lines` save the
+workspace one record per line, and `Workspace.format_slot` prints a pinned
+slot. A developer tool that proposes graph records uses
+`Graph.workspace_proposal`, and writes its backup manifest with
+`Backup.manifest_json` from `packages/id-graph`. The book's
+[Shared Roc helpers](../reference/roc-shared-helpers.md) page lists every
+shared call with its package alias.
 
 ## First exercise: a plain-text counter
 
@@ -267,7 +374,7 @@ The app lives under `examples/tutorials/`, not `apps/`, on purpose: `apps/` is t
 
 ### Step 1: write the app once, as a pure package
 
-`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui` and `Line` with no platform attached. `core/App.roc` defines the model and exports two records of functions:
+`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes ten modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, and `Viewer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
 
 - `App.program`, the eight entry points every Plaza-style platform requires (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; the table is in [Add a Roc guest app](add-a-guest.md)).
 - `App.stdio_program`, the three entry points `roc-stdio` requires: `init`, a two-argument `update` (no participant id on a single-user terminal), and an escape-free text `view`.
@@ -311,12 +418,12 @@ bash pkgs/id/examples/tutorials/notes-wall/verify.sh
 
 `verify.sh` runs four stages and stops at the first failure:
 
-| Stage | What runs | What it proves |
-| --- | --- | --- |
-| 1 | `roc test core/main.roc` | the app's 11 expects plus the shared library's expects pass |
-| 2 | `program/build.sh`, `web/build.sh`, `stdio/build.sh` | the same package compiles for roc-world Wasm, roc-web-wasm and native x64musl |
-| 3 | `python3 -B verify_specializations.py` | the sidecar declaration is well formed (Step 4) |
-| 4 | `node verify.mjs` | the built artifacts behave the same on every surface |
+| Stage | What runs                                            | What it proves                                                                |
+| ----- | ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 1     | `roc test core/main.roc`                             | the app's 11 expects plus the shared library's expects pass                   |
+| 2     | `program/build.sh`, `web/build.sh`, `stdio/build.sh` | the same package compiles for roc-world Wasm, roc-web-wasm and native x64musl |
+| 3     | `python3 -B verify_specializations.py`               | the sidecar declaration is well formed (Step 4)                               |
+| 4     | `node verify.mjs`                                    | the built artifacts behave the same on every surface                          |
 
 `verify.mjs` drives real artifacts, with no mocks:
 
@@ -364,7 +471,7 @@ Why a sidecar file: `AppManifest` (`id-cli::app_manifest`) now accepts optional 
 
 ### What clients on other platforms see
 
-The validator then prints the pre-flight card each platform's client would be shown. In `notes-wall`'s `verify_specializations.py`, these cards remain **simulated** against the tutorial sidecar, while the live wire endpoints are now shipped in Pass 4 (`#18437`): HTTP `GET /.well-known/id/world/{world_id}/preflight` + `POST /api/caps/{preflight,agreement-diff,purity-regression,parity-drift}` (`id-web`), Gemini `/.id-preflight` & `/.id-preflight.json` (`id-platform-gemini`), and `/id-world/1` query-phase `PreflightQuery` / `PreflightManifest` + `Join` agreement pinning (`id-worlds`, `id-cli::commands::world::join`); standalone `id world preflight` CLI subcommand and browser UI rendering remain follow-up work (`IDEA-0668`). For a web client the card reads:
+The validator then prints the pre-flight card each platform's client would be shown. In `notes-wall`'s `verify_specializations.py`, these cards remain **simulated** against the tutorial sidecar, while the live wire endpoints are now shipped in Pass 4 (`#18437`): HTTP `GET /.well-known/id/world/{world_id}/preflight` + `POST /api/caps/{preflight,agreement-diff,purity-regression,parity-drift}` (`id-web`), Gemini `/.id-preflight` & `/.id-preflight.json` (`id-platform-gemini`), and `/id-world/1` query-phase `PreflightQuery` / `PreflightManifest` + `Join` agreement pinning (`id-worlds`, `id-cli::commands::world::join`); the standalone `id world preflight` CLI subcommand (`id world preflight --manifest <FILE> [--expect-manifest-digest <HEX>] [--json]`, `#27773`/`#27836`/`#27842`) is now shipped in `crates/id-cli/src/cli/world.rs`, while browser UI rendering remains follow-up work (`IDEA-0668`). For a web client the card reads:
 
 ```text
 [roc-web-wasm] world notes-wall — feature-extended
@@ -375,12 +482,12 @@ The `roc-world` card lists the entry as active, with `needs: fs.sandbox.write`. 
 
 What is real today, and what is not:
 
-| Piece | Status |
-| --- | --- |
-| The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries |
-| `export` recording the request in the model on every platform | **Shipped**: a pure `update` branch, covered by expects and the stdio check |
-| Declaration format, validation, and pre-flight card text | **Shipped in Rust + live wire endpoints**: validated and rendered by both `verify_specializations.py` and `id-caps::{specialization,session_synth}`, with live HTTP `/.well-known/id/world/{world_id}/preflight` + `POST /api/caps/*`, Gemini `/.id-preflight[.json]`, and `/id-world/1` `PreflightQuery`/`PreflightManifest` shipped in Pass 4; browser UI rendering and standalone `id world preflight` remain follow-up (`IDEA-0668`) |
-| A host actually writing files for `export` on `roc-world` | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`) |
+| Piece                                                                     | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `export` recording the request in the model on every platform             | **Shipped**: a pure `update` branch, covered by expects and the stdio check                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Declaration format, validation, and pre-flight card text                  | **Shipped in Rust + live wire endpoints**: validated and rendered by both `verify_specializations.py` and `id-caps::{specialization,session_synth}`, with live HTTP `/.well-known/id/world/{world_id}/preflight` + `POST /api/caps/*`, Gemini `/.id-preflight[.json]`, and `/id-world/1` `PreflightQuery`/`PreflightManifest` shipped in Pass 4; standalone `id world preflight` is shipped (`#27773`/`#27836`/`#27842`); browser UI rendering remains follow-up (`IDEA-0668`)                                                                   |
+| A host actually writing files for `export` on `roc-world`                 | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`)                                                                                                                                                                                                                                                                                                                                                                                 |
 | Hosts refusing undeclared specializations; signed specialization manifest | **Library contract & `app.toml` promotion landed; runtime host refusal follow-up** (`IDEA-0447` / `IDEA-0533`): `id-caps::{specialization,session_synth}` signs and verifies canonical `WorldPreflightManifest` digests, `id-cli::app_manifest` accepts optional `[capabilities.expr]`/`[specializations]`/`[purity]` sections with `to_preflight_manifest()`, and `platform_declaration.rs` reserves the `specializations` extension name; `notes-wall` sidecar cutover and runtime host refusal of undeclared specializations remain follow-up |
 
 ## Choosing a purity level and effects
@@ -424,6 +531,26 @@ Further reading for apps that grow beyond a single self-contained model:
 - [Graph access, live query, and OCAP: who may ask the graph what](../research/research-graph-access.md) — live queries, external graph edits, and query capabilities.
 - [Apps: kinds not yet built, a starter library, and fantasy consoles](../research/research-apps.md) — graph-manipulating app kinds, user-supplied assets, and the starter conformance library.
 
+### Verify a line-mode game before listing another host
+
+A turn-based game can have `line_mode = true` without advertising any of the protocol hosts below. The [generated app roster](../reference/app-roster.md) records manifest declarations, not a live test. The five protocol hosts here are also distinct from the five catalog matrix columns (`web`, `world`, `stdio`, `native`, and `android`).
+
+Start with **Go, Shogi, Sokoban, Minesweeper, or Nonogram Picross**: their manifests declare line mode and stdio, which gives you a reference transcript. Reversi and Backgammon declare line mode but not stdio; don't assume that they have the same reference entry point.
+
+1. Choose an explicit seed, one legal move, one rejected move, and a saved position. Record the initial view, the result of each move, and the restored view on a supported reference host. Use the game's documented commands.
+2. Exercise the same sequence against each candidate host on a GitHub-hosted Fleet runner. Compare player-visible board coordinates, next turn, legal actions and restore behavior. Compare semantics rather than HTML, ANSI or protocol framing byte for byte.
+3. Advertise only the hosts that passed. Check the [roster generator](../../scripts/app_roster.py), [catalog tests](../../scripts/test_roc_kit_catalog.py), and [store discovery tests](../../../id-explorer/test/store-discovery.test.mjs) on that revision; keep the protocol receipts separate from those metadata checks.
+
+| Candidate                                     | What the receipt needs to show                                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [HTML](../../examples/roc-html/README.md)     | Read the board and submit one legal move through the semantic HTML page without Wasm.                                                                     |
+| [Gopher](../../examples/roc-gopher/README.md) | Read the full board as a text item or menu, then exercise a usable selector or input route for the move. A rendered menu alone is not interactive parity. |
+| [Gemini](../../examples/roc-gemini/README.md) | Fetch the Gemtext view over the native protocol and exercise the move using a link or input prompt.                                                       |
+| [Telnet](../../examples/roc-telnet/README.md) | Exercise line mode on loopback with an ordinary line command and readable board output. Do not change the plaintext non-loopback policy for a test.       |
+| [SSH](../../examples/roc-ssh/README.md)       | Verify the per-app text route and complete the command sequence with terminal styling disabled.                                                           |
+
+A format-only test or a demo app that passes does not verify a specific game's route. Leave unverified targets off the manifest and say which action or transport is still missing.
+
 ## Minimal-boilerplate run, settings, snapshot, and 5-host discovery contracts
 
 New Roc apps built from `roc-kit.py new` start with a complete `app.toml` validated against `crates/id-cli/src/app_manifest.rs` rules (`[interfaces.web]` + `wasm_bundle` for web targets, `[interfaces.cli]` for terminal-only targets, `[program] kind = "roc-core"` with `supported = []` for core-only scaffolds without host adapters, and `[interfaces.web]`/`wasm_bundle`-free `supported = ["roc-world"]` for world-only apps) alongside shared SDK helpers:
@@ -431,11 +558,11 @@ New Roc apps built from `roc-kit.py new` start with a complete `app.toml` valida
 - **Deterministic seeds & play/step lifecycle ([id-live](../../packages/id-live/README.md), [id-scene](../../packages/id-scene/README.md)).** `live.Seed` provides xorshift64 draws, bounded draws, stream splitting, and total JSON codecs. `live.TickLoop` and `scene.StepClock` enforce that continuous `step_play` / `advance_play` run only while unpaused and single-step `step_next_tick` runs only while paused, latching `next_tick_assisted` and preserving settings revisions across restarts.
 - **Declarative settings, cohorts, and `id.run/v1` envelopes ([id-app-kit](../../packages/id-app-kit/README.md)).** `kit.Commands.parse_host_control` decodes plain lines and JSON controls (`pause`, `resume`, `next_tick`, `restart`, `tick`, `settings`, `frame`). `kit.Settings` validates JSON and `key=value` patches and hashes cohort-affecting keys separately from cosmetic themes. `kit.RunEnvelope` emits canonical `records`, `wants`, and total `id.snapshot/v1` payloads while excluding `"pool"` and `"super-backroom-pool"` (`"pool_has_no_score"`) without excluding unrelated apps such as `"pool-chemistry"`.
 - **Zero-dependency simulation snapshots, run/leaderboard graph plans, and theme packs ([id-sim-sdk](../../packages/id-sim-sdk/README.md), [id-graph](../../packages/id-graph/README.md), [id-sprites](../../packages/id-sprites/README.md)).** `id-sim-sdk` is strictly verified `zero-dependency` (`SimSnapshot` adds pure FNV-1a64 checksums and verified `sim1|...` snapshot envelopes). `graph.RunGraph` plans `id.run/v1` headers, frame batches, and `id.leaderboard/v1` claims with pool exclusion. `sprites.Sprites` adds `ThemePack` festival/event slot overrides and slot manifests matched by `resolveThemeManifest` in `packages/id-sprites/web/binding.mjs`.
-- **Five-host compatibility matrix & unified discovery.** Run `python3 -I scripts/roc-kit.py matrix --verify --json` from `pkgs/id` to evaluate every `app.toml` across `web`, `world`, `stdio`, `native`, and `android`, keeping `evidence_basis = "manifest-declaration"` strictly separated from historical task observations in [app-receipts.toml](../reference/app-receipts.toml). Launchpad's `GET /try/store/api?discovery=1` (`pkgs/id-explorer/src/store.mjs`) projects the same 5-host capability and run/leaderboard metadata from `src/packaged.json` and checked-in manifest/Roc inspections—including `roc-world`-only apps (`eights`, `harbor-hex`), JS/DO web apps, and `"pool_has_no_score"` exclusions (by `id` or `name`)—without changing the default `GET /try/store/api` `listings` contract.
+- **Five-host compatibility matrix & unified discovery.** Run `python3 -I scripts/roc-kit.py matrix --verify --json` from `pkgs/id` to evaluate every `app.toml` across `web`, `world`, `stdio`, `native`, and `android`, keeping `evidence_basis = "manifest-declaration"` strictly separated from historical task observations in [app-receipts.toml](../reference/app-receipts.toml). Launchpad's `GET /try/store/api?discovery=1` (`pkgs/id-explorer/src/store.mjs`) projects the same 5-host capability and run/leaderboard metadata from `pkgs/id-explorer/src/packaged.json` and checked-in manifest/Roc inspections—including `roc-world`-only manifests (note that `eights` and `harbor-hex` have since added `roc-web-wasm` and `roc-stdio` support in their `app.toml` manifests), JS/DO web apps, and `"pool_has_no_score"` exclusions (by `id` or `name`)—without changing the default `GET /try/store/api` `listings` contract.
 
 ## What changes as the app matures?
 
-After three months, make the launch and replay receipts a routine contributor check (`id app verify <dir>` plus CI running `verify.sh` on every change to `examples/roc-*`). After one year, keep fixtures for both the baseline and any extension, including refusal when the extension is unavailable, with specializations parsed from `app.toml` and real pre-flight cards served on every transport (IDEA-0447). After two years, make upgrades explicitly describe what happens to saved state and input fixtures, backed by a conformance kit that diffs lowered output across shells. After five years, make the guest portable to new shells and self-hosted peers without assuming the original provider or a central server still exists, with `semantic/1` and snapshot formats staying restorable across versions.
+After three months, make the launch and replay receipts a routine contributor check (`id app verify <dir>` plus CI running `verify.sh` on every change to `examples/roc-*`). After one year, keep fixtures for both the baseline and any extension, including refusal when the extension is unavailable, completing the `notes-wall` sidecar cutover to inline `app.toml` `[specializations]` (parser support and HTTP/Gemini/`/id-world/1` pre-flight endpoints landed in Pass 4 `#18437`) alongside browser Parity Card rendering (standalone `id world preflight` is now shipped per `#27773`/`#27836`/`#27842`; IDEA-0447, IDEA-0668). After two years, make upgrades explicitly describe what happens to saved state and input fixtures, backed by a conformance kit that diffs lowered output across shells. After five years, make the guest portable to new shells and self-hosted peers without assuming the original provider or a central server still exists, with `semantic/1` and snapshot formats staying restorable across versions.
 
 ## Keep it current
 

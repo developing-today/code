@@ -1,3 +1,4 @@
+import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { performance } from "node:perf_hooks";
@@ -8,6 +9,7 @@ import { catalogDb } from "./catalog-db.mjs";
 import {
   POOL_EXCLUDED_IDS,
   compareLeaderboardRows,
+  invalidateLeagueCache,
   isPoolExcluded,
   leagueResponse,
   mergeShardStandings,
@@ -56,10 +58,34 @@ async function read(pending, status = 200) {
   return result;
 }
 
+// Synthetic releases isolate ranking invariants from signing and replay
+// (the end-to-end suite uses real Ed25519 and a precompiled Wasm fixture).
+const release = { buildSha256: "a".repeat(64), validatorSha256: "a".repeat(64) };
+const proofEnv = {
+  RUN_ISSUER: "https://id.test",
+  RUN_VALIDATORS: new Proxy({}, { get: () => release }),
+  verifyRunReceipt: async (_, signature) => signature === "fixture",
+};
+function receiptFor(row) {
+  const claims = {
+    format: "id.run.receipt/v1", issuer: proofEnv.RUN_ISSUER, mode: "replay",
+    appId: row.app_id, playerId: row.owner, runId: row.run_id, score: row.score,
+    settingsHash: row.settings_hash, finalStateHash: row.final_state_hash, ...release,
+  };
+  return { receipt: { ...claims, resultId: sha256HexSync(canonicalRunJson(claims)), signature: "fixture" } };
+}
+
+function withReceipt(row) {
+  row.build_sha256 = release.buildSha256;
+  row.final_state_hash = "c".repeat(64);
+  row.proof_json = JSON.stringify(receiptFor(row));
+}
+
 function d1Shim() {
   const db = new DatabaseSync(":memory:");
   for (const stmt of runsPublicSchemaSql) db.exec(stmt);
   const env = {
+    ...proofEnv,
     GRAPH: {
       prepare(sql) {
         const make = args => ({
@@ -109,6 +135,8 @@ function d1Shim() {
       updated_at: 2000,
     };
     const r = { ...defaults, ...row };
+    if (r.trust === "verified" && r.offline === 0 && r.replayed === 1 && !row.header_json)
+      r.header_json = JSON.stringify({ scoreProof: receiptFor(r) });
     db.prepare(`INSERT OR REPLACE INTO runs_public(
       run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
       seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
@@ -824,6 +852,7 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
   assert.equal((await ask(null, undefined, "scope=shogi")).rows.length, 0);
   const postWd = Date.now() + 5000;
   d1.insertRun({ run_id: "run_post_wd_1", owner: wActor.id, app_id: "shogi", settings_hash: "default", score: 456, started_at: postWd, ended_at: postWd, updated_at: postWd });
+  invalidateLeagueCache(storage);
   assert.deepEqual((await ask(null, undefined, "scope=shogi")).rows.map(r => r.runId), ["run_post_wd_1"]);
 
   // H-2: NULL flags and string/hex/space/negative/huge scores in runs_public fail closed (real SQLite + corrupt JS D1 shim).
@@ -837,6 +866,8 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
   ins.run("r_neg_score", actor(25).id, "checkers", "default", 1, 2, "ended", -5, "points", "verified", 1, 0, 0, 0, 0, 10);
   ins.run("r_big_score", actor(26).id, "checkers", "default", 1, 2, "ended", 1e15, "points", "verified", 1, 0, 0, 0, 0, 10);
   ins.run("r_null_off", actor(27).id, "checkers", "default", 1, 2, "ended", 500, "points", "verified", 1, null, 0, 0, 0, 10);
+  for (const name of ["build_sha256", "final_state_hash", "header_json"])
+    h2Db.exec(`ALTER TABLE runs_public ADD COLUMN ${name} TEXT`);
   const h2Env = { GRAPH: { prepare: sql => ({ bind(...a) { return { async all() { return { results: h2Db.prepare(sql).all(...a) }; } }; }, async all() { return { results: h2Db.prepare(sql).all() }; } }) } };
   const h2Def = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, h2Env), 200);
   assert.deepEqual(h2Def.rows, []);
@@ -907,7 +938,7 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
 });
 
 test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000-row latency benchmark", async t => {
-  const { ask, d1 } = harness(t);
+  const { ask, d1, storage } = harness(t);
   const flagship = [
     "shogi", "rhythm-lanes", "connect-four", "reversi", "mancala",
     "checkers", "chess", "metronome-tap-tempo", "pool-chemistry",
@@ -936,10 +967,23 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
   assert.deepEqual(ten.rows.slice(0, 4).map(r => r.rank), [1, 1, 1, 4]);
 
   const measure = async (label, count, hash) => {
-    for (let w = 0; w < 5; w++) {
+    const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.ceil(p * arr.length) - 1)];
+    const statsOf = arr => {
+      const s = [...arr].sort((a, b) => a - b);
+      return { p50: pct(s, 0.5), p95: pct(s, 0.95), p99: pct(s, 0.99), max: s[s.length - 1] };
+    };
+    const coldSamples = [];
+    for (let k = 0; k < 5; k++) {
+      invalidateLeagueCache(storage);
+      const start = performance.now();
       const res = await ask(null, undefined, `scope=bricks&cohort=${hash}`);
+      const elapsed = performance.now() - start;
       assert.equal(res.rows.length, 100);
+      coldSamples.push(elapsed);
     }
+    const cold = statsOf(coldSamples);
+    console.log(`M2b ${label} cold (N=${count}, 5 samples) ms: p50=${cold.p50.toFixed(2)} p95=${cold.p95.toFixed(2)} p99=${cold.p99.toFixed(2)} max=${cold.max.toFixed(2)}`);
+
     const samples = [];
     for (let k = 0; k < 25; k++) {
       const start = performance.now();
@@ -948,12 +992,15 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
       assert.equal(res.rows.length, 100);
       samples.push(elapsed);
     }
-    samples.sort((a, b) => a - b);
-    const pct = p => samples[Math.min(samples.length - 1, Math.ceil(p * samples.length) - 1)];
-    const stats = { p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), max: samples[samples.length - 1] };
-    console.log(`M2b ${label} (N=${count}, 25 samples) ms: p50=${stats.p50.toFixed(2)} p95=${stats.p95.toFixed(2)} p99=${stats.p99.toFixed(2)} max=${stats.max.toFixed(2)}`);
-    return stats;
+    const stats = statsOf(samples);
+    console.log(`M2b ${label} warm (N=${count}, 25 samples) ms: p50=${stats.p50.toFixed(2)} p95=${stats.p95.toFixed(2)} p99=${stats.p99.toFixed(2)} max=${stats.max.toFixed(2)}`);
+    return { cold, warm: stats };
   };
+
+  // Verify mock D1 schema creates the partial index runs_public_board_rank (src/runs.mjs:101).
+  const idxRows = d1.db.prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND name='runs_public_board_rank'").all();
+  assert.equal(idxRows.length, 1, "mock D1 schema must create runs_public_board_rank partial index");
+  assert.match(idxRows[0].sql, /WHERE status='ended' AND score IS NOT NULL/i);
 
   // 1000-row benchmark in `runs_public`.
   const benchHash = "f".repeat(64);
@@ -968,9 +1015,10 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
     });
   }
   const s1000 = await measure("1000-row leaderboard latency", 1000, benchHash);
-  assert.ok(s1000.p95 < 100, `expected N=1000 p95 < 100ms, got ${s1000.p95.toFixed(2)}ms`);
+  assert.ok(s1000.warm.p50 < 5, `expected N=1000 warm p50 < 5ms, got ${s1000.warm.p50.toFixed(2)}ms`);
+  assert.ok(s1000.warm.p95 < 100, `expected N=1000 warm p95 < 100ms, got ${s1000.warm.p95.toFixed(2)}ms`);
 
-  // 2000-row benchmark (reported honestly; covering index tracked in #27962 item 5).
+  // 2000-row benchmark (reported honestly; covering index + partial index from runsPublicSchemaSql).
   for (let i = 1001; i <= 2000; i++) {
     d1.insertRun({
       run_id: `run_bench_${i.toString().padStart(4, "0")}`,
@@ -981,6 +1029,7 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
       updated_at: 5000 + i,
     });
   }
+  invalidateLeagueCache(storage);
   await measure("2000-row leaderboard latency", 2000, benchHash);
 });
 
@@ -1109,7 +1158,9 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     { run_id: "r_wm_neg_upd", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 800, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: -1 },
     { run_id: "r_wm_post_ok", owner: wmUser.id, app_id: "mancala", settings_hash: "default", started_at: cutoff + 100, ended_at: cutoff + 200, status: "ended", score: 50, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: cutoff + 200 },
   ];
+  wmRows.forEach(withReceipt);
   const wmEnv = {
+    ...proofEnv,
     GRAPH: {
       prepare: sql => ({
         bind() { return { async all() { return { results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRows }; } }; },
@@ -1183,10 +1234,10 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     },
   };
   const corruptRes = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, corruptEnv), 200);
-  assert.equal(corruptRes.rows[0].metric, null);
-  assert.equal("runId" in corruptRes.rows[0], false);
-  assert.equal(corruptRes.rows[1].metric, "points");
-  assert.equal(corruptRes.rows[1].runId, "ok_run_1");
+  assert.equal(corruptRes.selfReportedRows[0].metric, null);
+  assert.equal("runId" in corruptRes.selfReportedRows[0], false);
+  assert.equal(corruptRes.selfReportedRows[1].metric, "points");
+  assert.equal(corruptRes.selfReportedRows[1].runId, "ok_run_1");
 
   // R2-L2: tighter d1TableExists, POST charset validation, runId status/next_tick_assisted/moderation checks.
   const makeErrEnv = msg => ({
@@ -1237,6 +1288,7 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     [bob.id, 300, "2"],
   ]);
   sSolo.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", alice.id, "player", "bricks", "abuse", 1);
+  invalidateLeagueCache(sSolo);
   const soloMod = await soloAsk(null, undefined, "game=bricks&difficulty=2");
   assert.deepEqual(soloMod.rows.map(r => [r.id, r.rank]), [[bob.id, 1]]);
   const soloGenMod = await soloAsk(null, undefined, "scope=bricks&trust=self_reported");
@@ -1291,7 +1343,9 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     { run_id: "r_nowm_inverted", owner: alice.id, app_id: "go", settings_hash: "default", started_at: 300, ended_at: 200, status: "ended", score: 680, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 400 },
     { run_id: "r_nowm_ok", owner: bob.id, app_id: "go", settings_hash: "default", started_at: 100, ended_at: 200, status: "ended", score: 42, metric: "points", trust: "verified", replayed: 1, offline: 0, next_tick_assisted: 0, settings_changed: 0, restarted: 0, updated_at: 200 },
   ];
+  wmRowsR4.forEach(withReceipt);
   const wmEnvR4 = {
+    ...proofEnv,
     GRAPH: {
       prepare: sql => {
         const exec = async () => ({ results: sql.includes("sqlite_master") ? [{ ok: 1 }] : wmRowsR4 });
@@ -1351,4 +1405,813 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     [bob.id, 500],
     [alice.id, Number.MAX_SAFE_INTEGER],
   ]);
+});
+
+test("Unicode dash pool scope normalization oracle (#28234) • GET 200 disabled and POST 403 for all Unicode dash and ideographic full stop variants", async (t) => {
+  // Oracle: Unicode Dash_Punctuation (\p{Pd}), hyphen bullet (\u2043), minus sign (\u2212),
+  // ideographic full stop (\u3002), and halfwidth ideographic full stop (\uff61)
+  // collapse to ASCII '-' identically to '-', so pool exclusion cannot be bypassed raw or percent-encoded.
+  const storage = catalogDb();
+  t.after(() => storage.close());
+  const dashes = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2043", "\u2212", "\ufe63", "\uff0d", "\u3002", "\uff61"];
+  for (const ch of dashes) {
+    const raw = `super${ch}backroom${ch}pool`;
+    const enc1 = encodeURIComponent(raw);
+    const enc2 = encodeURIComponent(enc1);
+    for (const variant of [raw, enc1, enc2]) {
+      assert.equal(normalizeScopeToken(variant), "super-backroom-pool", `sep U+${ch.codePointAt(0).toString(16)}`);
+      assert.equal(isPoolExcluded(variant), true, `excluded U+${ch.codePointAt(0).toString(16)}`);
+    }
+    const expectedDisabled = {
+      format: "id.leaderboard/v1",
+      scope: "super-backroom-pool",
+      disabled: true,
+      reason: "pool_has_no_score",
+      rows: [],
+      selfReportedRows: [],
+      stepAssistedRows: [],
+      offlineRows: [],
+    };
+    // GET returns 200 disabled with empty rows.
+    const getRes = await read(
+      leagueResponse(new Request(endpoint + "scope=" + enc1), storage, null, () => true, null),
+      200,
+    );
+    assert.deepEqual(getRes, expectedDisabled);
+    // Double-encoded GET also returns 200 disabled.
+    const getRes2 = await read(
+      leagueResponse(new Request(endpoint + "scope=" + enc2), storage, null, () => true, null),
+      200,
+    );
+    assert.deepEqual(getRes2, expectedDisabled);
+    // POST returns 403 disabled.
+    const postRes = await read(
+      leagueResponse(new Request(endpoint + "scope=" + enc1, send({ action: "score", score: 42 })), storage, actor(7), () => true, null),
+      403,
+    );
+    assert.equal(postRes.disabled, true);
+    assert.equal(postRes.reason, "pool_has_no_score");
+  }
+  // Normal scope tokens remain completely unaffected.
+  assert.equal(normalizeScopeToken("midway"), "midway");
+  assert.equal(normalizeScopeToken("asteroids-web"), "asteroids-web");
+  assert.equal(normalizeScopeToken("super-backroom-pool"), "super-backroom-pool");
+  assert.equal(isPoolExcluded("midway"), false);
+  assert.equal(isPoolExcluded("asteroids-web"), false);
+});
+
+test("officialProof & d1TableExists cache isolation (#27962 item 5 / #28328): hits valid entries, misses every tampered key/issuer/validator field, never caches failures or missing tables", async t => {
+  const storage = catalogDb();
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    storage.close();
+    db.close();
+  });
+
+  let verifyCalls = 0;
+  let verifyAllow = true;
+  let tableCheckCalls = 0;
+  const currentRelease = { buildSha256: "a".repeat(64), validatorSha256: "a".repeat(64) };
+  const env = {
+    RUN_ISSUER: "https://id.test",
+    RUN_VALIDATORS: { bricks: currentRelease },
+    verifyRunReceipt: async (_msg, signature) => {
+      verifyCalls++;
+      return verifyAllow && signature === "fixture";
+    },
+    GRAPH: {
+      prepare(sql) {
+        if (/sqlite_master/i.test(sql)) tableCheckCalls++;
+        const make = args => ({
+          async all() {
+            return { results: db.prepare(sql).all(...args) };
+          },
+        });
+        return {
+          bind: (...args) => make(args),
+          all: () => make([]).all(),
+        };
+      },
+    },
+  };
+
+  const getBoard = (scope = "bricks", query = "") =>
+    read(leagueResponse(new Request(`${endpoint}scope=${scope}${query}`), storage, null, () => true, env), 200);
+
+  // 1. d1TableExists must NOT cache false: missing table is re-checked and picked up as soon as created.
+  const beforeTable = await getBoard();
+  assert.equal(beforeTable.sources.runsPublic, false);
+  assert.equal(tableCheckCalls, 1);
+  const beforeTable2 = await getBoard();
+  assert.equal(beforeTable2.sources.runsPublic, false);
+  assert.equal(tableCheckCalls, 2, "false d1TableExists must never be cached");
+
+  for (const stmt of runsPublicSchemaSql) db.exec(stmt);
+  const baseRow = {
+    run_id: "run_cache_001",
+    owner: actor(1).id,
+    app_id: "bricks",
+    app_version: "1.0.0",
+    build_sha256: "a".repeat(64),
+    mode_root: "standard",
+    world_id: null,
+    cabinet_id: null,
+    instance_id: null,
+    seed: "1",
+    settings_hash: "default",
+    started_at: 1000,
+    ended_at: 2000,
+    status: "ended",
+    frame_count: 10,
+    total_bytes: 512,
+    ticks: 10,
+    rounds: 1,
+    offline: 0,
+    next_tick_assisted: 0,
+    settings_changed: 0,
+    restarted: 0,
+    trust: "verified",
+    replayed: 1,
+    score: 500,
+    metric: "points",
+    final_state_hash: "c".repeat(64),
+    graph_action_id: null,
+    header_json: "{}",
+    updated_at: 2000,
+  };
+  baseRow.header_json = JSON.stringify({ scoreProof: receiptFor(baseRow) });
+
+  const putRow = r => {
+    invalidateLeagueCache(storage);
+    db.exec("DELETE FROM runs_public");
+    db.prepare(`INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      r.run_id, r.owner, r.app_id, r.app_version, r.build_sha256, r.mode_root, r.world_id, r.cabinet_id, r.instance_id,
+      r.seed, r.settings_hash, r.started_at, r.ended_at, r.status, r.frame_count, r.total_bytes, r.ticks, r.rounds,
+      r.offline, r.next_tick_assisted, r.settings_changed, r.restarted, r.trust, r.replayed, r.score, r.metric,
+      r.final_state_hash, r.graph_action_id, r.header_json, r.updated_at,
+    );
+  };
+  putRow(baseRow);
+
+  // 2. Negative receipt verification is never cached.
+  verifyAllow = false;
+  const failFirst = await getBoard();
+  assert.equal(failFirst.sources.runsPublic, true);
+  assert.equal(tableCheckCalls, 3, "table creation noticed immediately");
+  assert.equal(failFirst.rows.length, 0, "failed verification must fail closed");
+  assert.equal(verifyCalls, 1);
+
+  verifyAllow = true;
+  invalidateLeagueCache(storage);
+  const passSecond = await getBoard();
+  assert.equal(tableCheckCalls, 3, "true d1TableExists must be cached per db");
+  assert.equal(passSecond.rows.length, 1, "negative verification must not be cached");
+  assert.equal(verifyCalls, 2);
+
+  // 3. Repeated identical verified row hits officialProof cache (no repeat verifyRunReceipt call).
+  const passThird = await getBoard();
+  assert.equal(tableCheckCalls, 3);
+  assert.equal(passThird.rows.length, 1);
+  assert.equal(verifyCalls, 2, "valid receipt should hit officialProof cache");
+
+  // 4. Tampering ANY signed field misses cache and fails closed.
+  const tamperedProof = JSON.parse(baseRow.header_json);
+  tamperedProof.scoreProof.receipt.signature = "tampered";
+  const tampers = [
+    ["run_id", { run_id: "run_cache_999" }],
+    ["owner", { owner: actor(2).id }],
+    ["app_id", { app_id: "shogi" }, "shogi"],
+    ["trust", { trust: "audited" }],
+    ["score", { score: 999 }],
+    ["settings_hash", { settings_hash: "d".repeat(64) }, "bricks", "&cohort=" + "d".repeat(64)],
+    ["build_sha256", { build_sha256: "e".repeat(64) }],
+    ["final_state_hash", { final_state_hash: "f".repeat(64) }],
+    ["proof_json", { header_json: JSON.stringify(tamperedProof) }],
+  ];
+  for (const [field, patch, scope = "bricks", query = ""] of tampers) {
+    putRow({ ...baseRow, ...patch });
+    const res = await getBoard(scope, query);
+    assert.equal(res.rows.length, 0, `tampering ${field} must miss cache and fail closed`);
+  }
+
+  // 5. Changing env.RUN_ISSUER misses cache and fails closed.
+  putRow(baseRow);
+  env.RUN_ISSUER = "https://other.test";
+  assert.equal((await getBoard()).rows.length, 0, "issuer change must miss cache and fail closed");
+  env.RUN_ISSUER = "https://id.test";
+  assert.equal((await getBoard()).rows.length, 1);
+  assert.equal(verifyCalls, 3, "tampered proof_json caused 1 extra signature check; issuer miss failed claim check first");
+
+  // 6. Changing installed validatorSha256 or buildSha256 misses cache and fails closed.
+  env.RUN_VALIDATORS = { bricks: { buildSha256: "a".repeat(64), validatorSha256: "9".repeat(64) } };
+  assert.equal((await getBoard()).rows.length, 0, "validatorSha256 change must miss cache and fail closed");
+  assert.equal(verifyCalls, 4, "validatorSha256 miss re-ran verification before rejecting");
+
+  env.RUN_VALIDATORS = { bricks: { buildSha256: "8".repeat(64), validatorSha256: "a".repeat(64) } };
+  assert.equal((await getBoard()).rows.length, 0, "buildSha256 change must miss cache and fail closed");
+  assert.equal(verifyCalls, 5, "buildSha256 miss re-ran verification before rejecting");
+
+  // Restoring original installed release serves cached valid entry cleanly.
+  env.RUN_VALIDATORS = { bricks: currentRelease };
+  assert.equal((await getBoard()).rows.length, 1);
+  assert.equal(verifyCalls, 5, "original key remains cached without redundant verification");
+});
+
+
+test("shard oracle: keep each build, mode and cohort's high score with its original receipt", () => {
+  const make = (runId, score, trust, build, gameMode, cohort = "standard") => ({
+    playerId: actor(1).id, scope: "bricks", cohort, score, trust, runId, updatedAt: 10,
+    receipt: { runId, score, buildSha256: build.repeat(64), gameMode, mode: trust === "audited" ? "live" : "replay" },
+  });
+  const best = make("best", 90, "verified", "a", "solo");
+  const live = make("live", 80, "audited", "a", "solo");
+  const older = make("older", 70, "verified", "b", "solo");
+  const duo = make("duo", 60, "verified", "a", "duo");
+  const fast = make("fast", 50, "verified", "a", "solo", "fast");
+  const shards = [[best, older], [live, duo], [fast, best]];
+  const expected = [best, older, duo, fast].map((row, i) => ({
+    ...row, rank: i + 1, adjusted: false, nextTickAssisted: false, offline: false,
+  }));
+  for (const order of [shards, [...shards].reverse(), [mergeShardStandings(shards.slice(0, 2)), shards[2]]]) {
+    assert.deepEqual(mergeShardStandings(order), expected);
+  }
+  assert.deepEqual(mergeShardStandings(shards, {trust: "audited"}).map(r => r.runId), ["live"]);
+  const tied = make("witness", 90, "audited", "a", "solo");
+  assert.equal(mergeShardStandings([[best], [tied]])[0].receipt, tied.receipt);
+});
+
+test("same executable keeps separate winners across signed competition boundaries", () => {
+  const make = (runId, score, patch = {}) => ({
+    playerId: actor(1).id, scope: "bricks", cohort: "standard", score, runId, updatedAt: 10,
+    trust: patch.mode === "live" ? "audited" : "verified",
+    receipt: { runId, score, appId: "bricks", issuer: "https://one.test", mode: "replay", gameMode: "solo",
+      buildSha256: "a".repeat(64), validatorSha256: "b".repeat(64), revision: "c".repeat(40),
+      abi: "id.roc-web-wasm/v1", settingsHash: "d".repeat(64), ...patch },
+  });
+  const rows = [
+    make("best", 90), make("validator", 80, { validatorSha256: "e".repeat(64) }),
+    make("source", 70, { revision: "f".repeat(40) }), make("abi", 60, { abi: "id.roc-web-wasm/v2" }),
+    make("rules", 50, { settingsHash: "1".repeat(64) }), make("server", 40, { issuer: "https://two.test" }),
+    make("old", 30, { settingsHash: undefined, settings: { speed: 1 } }),
+    make("fast", 20, { settingsHash: undefined, settings: { speed: 2 } }),
+  ];
+  const shards = [rows.slice(1, 4), [make("lower", 45, { mode: "live" }), ...rows.slice(4)], [rows[0]]];
+  for (const order of [shards, [...shards].reverse(), [mergeShardStandings(shards.slice(0, 2)), shards[2]]]) {
+    assert.deepEqual(mergeShardStandings(order).map(r => r.receipt), rows.map(r => r.receipt));
+  }
+});
+
+test("materialized top-100 board cache (#27962 item 5 / #28328 item 3): hits anonymous global reads (<5ms p50, 0 redundant D1 queries), invalidates on every write/withdraw/profile/moderation, bypasses personalized & Pool scopes", async t => {
+  const storage = catalogDb();
+  const d1 = d1Shim();
+  t.after(() => {
+    storage.close();
+    d1.close();
+  });
+
+  let d1QueryCount = 0;
+  const origPrepare = d1.env.GRAPH.prepare.bind(d1.env.GRAPH);
+  const env = {
+    ...d1.env,
+    GRAPH: {
+      prepare(sql) {
+        d1QueryCount++;
+        return origPrepare(sql);
+      },
+    },
+  };
+
+  const ask = (viewer, data, params, status = 200) => {
+    const req = new Request(endpoint + params, data === undefined ? undefined : send(data));
+    return read(leagueResponse(req, storage, viewer, () => true, env), status);
+  };
+
+  // Seed runs_public with 120 verified rows so board returns top-100 and uses runs_public_board_rank.
+  const idx = d1.db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='runs_public_board_rank'").get();
+  assert.ok(idx, "runs_public_board_rank index must exist");
+  for (let i = 1; i <= 120; i++) {
+    d1.insertRun({
+      run_id: `run_mat_${i.toString().padStart(3, "0")}`,
+      owner: actor(i).id,
+      app_id: "bricks",
+      settings_hash: "default",
+      score: 1000 + i,
+      updated_at: 2000 + i,
+    });
+  }
+
+  // 1. Cold anonymous global read hits D1 and populates the cache.
+  const cold = await ask(null, undefined, "scope=bricks");
+  assert.equal(cold.rows.length, 100);
+  assert.equal(cold.sources.runsPublic, true);
+  assert.ok(d1QueryCount >= 2, `expected D1 table check + board read, got ${d1QueryCount}`);
+  const afterCold = d1QueryCount;
+
+  // 2. Warm anonymous global reads hit materialized cache: zero redundant D1 queries & <5ms p50.
+  const warmSamples = [];
+  for (let k = 0; k < 25; k++) {
+    const start = performance.now();
+    const res = await ask(null, undefined, "scope=bricks");
+    warmSamples.push(performance.now() - start);
+    assert.equal(res.rows.length, 100);
+    assert.equal(res.rows[0].score, 1120);
+  }
+  assert.equal(d1QueryCount, afterCold, "warm anonymous global GET must issue zero redundant D1 queries");
+  warmSamples.sort((a, b) => a - b);
+  const warmP50 = warmSamples[Math.ceil(0.5 * warmSamples.length) - 1];
+  assert.ok(warmP50 < 5, `expected warm p50 < 5ms, got ${warmP50.toFixed(2)}ms`);
+
+  // 3. Different cache-key parameters miss cleanly and keep separate entries.
+  const allTrust = await ask(null, undefined, "scope=bricks&trust=all");
+  assert.equal(allTrust.trustFilter, "all");
+  assert.equal(d1QueryCount, afterCold + 1, "trust=all must miss verified_tier cache entry");
+
+  // 4. Bypass rules: authenticated global, filter=mine, filter=friends, Pool-excluded scopes never hit cache.
+  const p1 = actor(120);
+  const beforeBypass = d1QueryCount;
+  const authGlobal = await ask(p1, undefined, "scope=bricks");
+  assert.equal(authGlobal.viewer, p1.id);
+  assert.equal(d1QueryCount, beforeBypass + 1, "authenticated global view must bypass cache");
+
+  const mine = await ask(p1, undefined, "scope=bricks&filter=mine");
+  assert.equal(mine.viewer, p1.id);
+  assert.equal(d1QueryCount, beforeBypass + 2, "filter=mine must bypass cache");
+
+  const friends = await ask(p1, undefined, "scope=bricks&filter=friends");
+  assert.equal(friends.viewer, p1.id);
+  assert.equal(d1QueryCount, beforeBypass + 3, "filter=friends must bypass cache");
+
+  const poolRes = await ask(null, undefined, "scope=super-backroom-pool");
+  assert.equal(poolRes.disabled, true);
+  assert.equal(poolRes.reason, "pool_has_no_score");
+  assert.equal(d1QueryCount, beforeBypass + 3, "Pool-excluded scope must veto before D1/cache");
+
+  // 5. Mutations immediately invalidate cached standings (zero stale reads).
+  // 5a. Profile write invalidates cache immediately and new displayName appears.
+  const beforeProfile = d1QueryCount;
+  await ask(p1, profile("ChampUpdated"), "scope=bricks");
+  assert.ok(d1QueryCount > beforeProfile);
+  const afterProfileQueries = d1QueryCount;
+  const afterProfileGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterProfileGet.rows[0].displayName, "ChampUpdated");
+  assert.equal(d1QueryCount, afterProfileQueries + 1, "profile write must invalidate cached board");
+
+  // 5b. Score write invalidates cache immediately.
+  const afterScoreWarm = d1QueryCount;
+  await ask(p1, { action: "score", score: 5000 }, "scope=bricks&trust=self_reported");
+  const afterScorePost = d1QueryCount;
+  const selfBoard = await ask(null, undefined, "scope=bricks&trust=self_reported");
+  assert.equal(selfBoard.rows[0].score, 5000);
+  assert.equal(d1QueryCount, afterScorePost + 1, "score write must invalidate cached board");
+  assert.ok(afterScorePost > afterScoreWarm);
+
+  // 5c. Withdraw immediately invalidates cache (top row disappears).
+  await ask(p1, { action: "withdraw" }, "scope=bricks");
+  const afterWithdraw = d1QueryCount;
+  const afterWithdrawGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterWithdrawGet.rows[0].score, 1119, "withdraw must immediately drop player from cached board");
+  assert.equal(d1QueryCount, afterWithdraw + 1, "withdraw must invalidate cached board");
+
+  // 5d. External moderation write + invalidateLeagueCache(storage) immediately hides player.
+  storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", actor(119).id, "player", "bricks", "test", Date.now());
+  invalidateLeagueCache(storage);
+  const afterMod = d1QueryCount;
+  const afterModGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterModGet.rows[0].score, 1118, "moderation + invalidateLeagueCache must immediately hide player");
+  assert.equal(d1QueryCount, afterMod + 1);
+
+  // 5e. TTL expiry (5s) forces a fresh read automatically without explicit invalidation.
+  const realNow = Date.now;
+  const baseNow = realNow();
+  try {
+    Date.now = () => baseNow + 6000;
+    const afterTtlGet = await ask(null, undefined, "scope=bricks");
+    assert.equal(afterTtlGet.rows[0].score, 1118);
+    assert.equal(d1QueryCount, afterMod + 2, "expired 5s TTL must re-query D1");
+  } finally {
+    Date.now = realNow;
+  }
+
+  // 6. Legacy POST also invalidates generalized cached board (e.g., player profile update on ?game=).
+  const beforeLegacy = d1QueryCount;
+  await ask(actor(118), profile("LegacyAlias"), "game=pacifism&difficulty=21");
+  const afterLegacyGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterLegacyGet.rows[0].displayName, "LegacyAlias");
+  assert.equal(d1QueryCount, beforeLegacy + 1, "legacy POST must invalidate generalized board cache");
+});
+
+test("R5-M1 oracle: 9,420-row full ranking, viewerRank #9,420, pagination, aroundViewer, trust=all, validation, cache separation, and Pool veto", async (t) => {
+  const storage = catalogDb();
+  const d1 = d1Shim();
+  t.after(() => {
+    storage.close();
+    d1.close();
+  });
+
+  // Track D1 queries to verify pagination/limit cache separation and zero extra queries.
+  let d1QueryCount = 0;
+  const origPrepare = d1.env.GRAPH.prepare.bind(d1.env.GRAPH);
+  const env = {
+    ...d1.env,
+    GRAPH: {
+      prepare(sql) {
+        d1QueryCount++;
+        return origPrepare(sql);
+      },
+    },
+  };
+  const ask = (viewer, data, params, status = 200) => {
+    const req = new Request(endpoint + params, data === undefined ? undefined : send(data));
+    return read(leagueResponse(req, storage, viewer, () => true, env), status);
+  };
+
+  // Seed display_profiles & player profile via leagueResponse so tables exist first.
+  const viewerBottom = actor(9420);
+  const viewerPortrait = encodePortrait(portraitFor(viewerBottom.id));
+  await ask(viewerBottom, profile("BottomRunner", viewerPortrait), "scope=bricks");
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
+
+  // Bulk insert 9,419 runs_public rows (1..9419) in a single transaction, plus:
+  // - viewer #9420 via league_entries (proves mixed runs_public + entries ranking)
+  // - a deliberate tie at rank #9418/#9419 (both score 2)
+  // - top rows include verified (Ed25519 receipt), step-assisted, and self-reported rows
+  const insert = d1.db.prepare(`
+    INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,'1','default',1000,2000,'ended',10,100,10,1,0,?,0,0,?,?,?,'points',?,NULL,?,?)
+  `);
+  d1.db.exec("BEGIN");
+  for (let i = 1; i <= 9418; i++) {
+    const score = i === 9418 ? 2 : i === 9417 ? 2 : 10000 - i;
+    insert.run(
+      `r9420_${String(i).padStart(5, "0")}`,
+      actor(i).id,
+      "bricks",
+      "1.0.0",
+      "a".repeat(64),
+      "standard",
+      0,
+      "self_reported",
+      0,
+      score,
+      "c".repeat(64),
+      "{}",
+      2000 + i,
+    );
+  }
+  d1.db.exec("COMMIT");
+
+  // Add one real Ed25519-signed verified row (highest score -> #1 under trust=all)
+  d1.insertRun({
+    run_id: "r9420_verified_01",
+    owner: actor(99999).id,
+    app_id: "bricks",
+    settings_hash: "default",
+    score: 12000,
+    updated_at: 1500,
+  });
+  // Total distinct players across runs_public (9418 + 1 = 9419) + viewer #9420 in league_entries = 9,420!
+  storage.sql.exec(
+    "INSERT INTO league_entries(id, scope, cohort, score, metric, trust, next_tick_assisted, adjusted, offline, run_id, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    viewerBottom.id,
+    "bricks",
+    "default",
+    1,
+    "points",
+    "self_reported",
+    0,
+    0,
+    0,
+    null,
+    99999,
+  );
+  // Step-assisted run on a separate check (so main board count stays exact 9,420 with viewer at #9,420)
+  d1.insertRun({
+    run_id: "r9420_step_01",
+    owner: actor(50).id,
+    app_id: "bricks-step",
+    settings_hash: "default",
+    trust: "self_reported",
+    replayed: 0,
+    next_tick_assisted: 1,
+    score: 500,
+    header_json: "{}",
+    updated_at: 5000,
+  });
+  const stepBoard = await ask(null, undefined, "scope=bricks-step&trust=all");
+  assert.equal(stepBoard.rows.length, 1);
+  assert.equal(stepBoard.rows[0].nextTickAssisted, true);
+  assert.equal(stepBoard.rows[0].badge, "step-assisted");
+
+  // 1. Default page with trust=all for viewer at exact bottom rank #9,420
+  const page1 = await ask(viewerBottom, undefined, "scope=bricks&trust=all");
+  assert.equal(page1.rows.length, 100);
+  assert.equal(page1.totalPlayers, 9420);
+  assert.equal(page1.offset, 0);
+  assert.equal(page1.hasMore, true);
+  assert.equal(page1.nextCursor, "100");
+  assert.equal(page1.rows[0].trust, "verified");
+  assert.equal(page1.rows[0].rank, 1);
+  assert.equal(page1.rows[0].score, 12000);
+  assert.equal(page1.rows[1].trust, "self_reported");
+  assert.equal(page1.rows[1].badge, "self-reported");
+  assert.equal(page1.rows[1].rank, 2);
+  assert.ok(page1.viewerRank, "viewerRank must be present for ranked viewer at #9,420");
+  assert.equal(page1.viewerRank.rank, 9420);
+  assert.equal(page1.viewerRank.totalPlayers, 9420);
+  assert.equal(page1.viewerRank.score, 1);
+  assert.equal(page1.viewerRank.trust, "self_reported");
+  assert.equal(page1.viewerRank.row.playerId, viewerBottom.id);
+  assert.equal(page1.viewerRank.row.displayName, "BottomRunner");
+  assert.equal(validPortrait(page1.viewerRank.row.avatarP2), true);
+  assert.equal(page1.viewerRank.row.rank, 9420);
+  assert.equal(page1.viewerWindow, undefined, "viewerWindow omitted when aroundViewer is not set");
+
+  // 2. Deep offset page at bottom: offset=9400&limit=50 -> ranks ending at 9420, hasMore=false, nextCursor=null
+  const tail = await ask(viewerBottom, undefined, "scope=bricks&trust=all&offset=9400&limit=50");
+  assert.equal(tail.offset, 9400);
+  assert.equal(tail.totalPlayers, 9420);
+  assert.equal(tail.rows.length, 20);
+  assert.equal(tail.hasMore, false);
+  assert.equal(tail.nextCursor, null);
+  assert.equal(tail.rows.at(-1).playerId, viewerBottom.id);
+  assert.equal(tail.rows.at(-1).rank, 9420);
+  assert.equal(tail.rows.at(-1).displayName, "BottomRunner");
+  // Tied rows right above #9,420 share the exact same competition rank (9418)
+  assert.equal(tail.rows.at(-2).score, 2);
+  assert.equal(tail.rows.at(-3).score, 2);
+  assert.equal(tail.rows.at(-2).rank, 9418);
+  assert.equal(tail.rows.at(-3).rank, 9418);
+
+  // 3. Cursor pagination: cursor=100&limit=25 -> exact rows 101..125, offset=100, nextCursor="125"
+  const cur = await ask(null, undefined, "scope=bricks&trust=all&cursor=100&limit=25");
+  assert.equal(cur.offset, 100);
+  assert.equal(cur.rows.length, 25);
+  assert.equal(cur.hasMore, true);
+  assert.equal(cur.nextCursor, "125");
+  assert.equal(cur.totalPlayers, 9420);
+  assert.equal(cur.rows[0].rank, 101, "page 2 must preserve true global rank, never reset to 1");
+  assert.equal(cur.viewerRank, null, "guest viewer must have viewerRank === null");
+
+  // 4. Unranked signed-in viewer -> viewerRank === null
+  const unranked = actor(888888);
+  const unrankedRes = await ask(unranked, undefined, "scope=bricks&trust=all&aroundViewer=1");
+  assert.equal(unrankedRes.viewerRank, null);
+  assert.deepEqual(unrankedRes.viewerWindow, []);
+
+  // 5. aroundViewer=1 returns surrounding window ending at #9,420 with enriched identities
+  const around = await ask(viewerBottom, undefined, "scope=bricks&trust=all&aroundViewer=1");
+  assert.ok(Array.isArray(around.viewerWindow));
+  assert.equal(around.viewerWindow.length, 6); // 5 above + viewer at bottom
+  assert.equal(around.viewerWindow.at(-1).playerId, viewerBottom.id);
+  assert.equal(around.viewerWindow.at(-1).rank, 9420);
+  assert.equal(around.viewerWindow.at(-1).displayName, "BottomRunner");
+  assert.equal(validPortrait(around.viewerWindow.at(-1).avatarP2), true);
+  assert.ok(around.viewerWindow.every((r) => r.displayName && validPortrait(r.avatarP2)));
+
+  // 6. limit=500 safely caps to MAX_PAGE_LIMIT (250)
+  const capped = await ask(null, undefined, "scope=bricks&trust=all&limit=500");
+  assert.equal(capped.rows.length, 250);
+  assert.equal(capped.hasMore, true);
+  assert.equal(capped.nextCursor, "250");
+
+  // 7. Pagination & aroundViewer parameter validation -> 400
+  for (const badQuery of [
+    "scope=bricks&limit=0",
+    "scope=bricks&limit=-5",
+    "scope=bricks&limit=abc",
+    "scope=bricks&offset=-1",
+    "scope=bricks&offset=1.5",
+    "scope=bricks&cursor=abc",
+    "scope=bricks&offset=0&cursor=10",
+    "scope=bricks&aroundViewer=yes",
+  ]) {
+    await ask(null, undefined, badQuery, 400);
+  }
+
+  // 8. Cache key separation (offset=0 vs offset=100, limit=10 vs limit=100) and aroundViewer=1 bypasses cache
+  invalidateLeagueCache(storage);
+  const c0 = d1QueryCount;
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10");
+  assert.equal(d1QueryCount, c0 + 1);
+  // Warm hit on identical params -> 0 extra D1 queries
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10");
+  assert.equal(d1QueryCount, c0 + 1);
+  // Different offset -> cache miss (+1)
+  await ask(null, undefined, "scope=bricks&trust=all&offset=100&limit=10");
+  assert.equal(d1QueryCount, c0 + 2);
+  // Different limit -> cache miss (+1)
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=100");
+  assert.equal(d1QueryCount, c0 + 3);
+  // aroundViewer=1 -> bypasses anonymous cache (+1 every call)
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10&aroundViewer=1");
+  assert.equal(d1QueryCount, c0 + 4);
+  await ask(null, undefined, "scope=bricks&trust=all&offset=0&limit=10&aroundViewer=1");
+  assert.equal(d1QueryCount, c0 + 5);
+
+  // 9. Pool-excluded scope with offset/limit/aroundViewer still vetoes immediately with zero D1 queries
+  const beforePool = d1QueryCount;
+  const poolRes = await ask(viewerBottom, undefined, "scope=super-backroom-pool&offset=0&limit=50&aroundViewer=1");
+  assert.deepEqual(poolRes, {
+    format: "id.leaderboard/v1",
+    scope: "super-backroom-pool",
+    disabled: true,
+    reason: "pool_has_no_score",
+    rows: [],
+    selfReportedRows: [],
+    stepAssistedRows: [],
+    offlineRows: [],
+  });
+  assert.equal(d1QueryCount, beforePool);
+});
+
+test("R5-M7 oracle: wake_verified is indexed in generalizedStandings for wake-rush with fail-closed proofs, cohort filtering, optoutWatermarks, and trust-first dedupe", async (t) => {
+  const { ask, storage } = harness(t);
+  const onlyVerified = actor(1);
+  const arcadeVerified = actor(2);
+  const bothTied = actor(3);
+  const bothSelfHigher = actor(4);
+  const onlySelfStorm = actor(5);
+  const lowVerified = actor(6);
+  const orphanPlayer = actor(7);
+  const badIssuerPlayer = actor(8);
+  const emptyIssuerPlayer = actor(9);
+  const corruptReceiptPlayer = actor(10);
+  const optoutPlayer = actor(11);
+  const rules = "wake-rush/60hz-wr1/v1";
+  const buildSha = "b".repeat(64);
+  const rev = "1".repeat(40);
+  const makeReceipt = (player, artifact, diff, stage, lap, score, frames, posted) => JSON.stringify({
+    format: "id.run.receipt/v1",
+    appId: "wake-rush",
+    mode: "replay",
+    issuer: origin,
+    playerId: player.id,
+    runId: artifact,
+    receivedAt: posted,
+    revision: rev,
+    abi: rules,
+    buildSha256: buildSha,
+    validatorSha256: buildSha,
+    seed: 0,
+    settings: { difficulty: diff, stage, lap, control: "touch" },
+    settingsHash: "c".repeat(64),
+    metric: "points",
+    score,
+    frames,
+    elapsedMs: Math.round(frames * 1000 / 60),
+    evidenceSha256: artifact,
+    finalStateHash: "d".repeat(64),
+    resultId: artifact,
+  });
+  const seedVerified = (player, diff, stage, lap, score, frames, posted, tag, opts = {}) => {
+    const artifact = tag.repeat(64);
+    const receipt = opts.receipt ?? makeReceipt(player, artifact, diff, stage, lap, score, frames, posted);
+    if (!opts.orphan) {
+      storage.sql.exec(
+        "INSERT INTO wake_proofs VALUES(?,?,?,?,?,?,?)",
+        artifact, player.id, artifact, opts.issuer ?? origin, receipt, "{}", 2,
+      );
+    }
+    storage.sql.exec(
+      "INSERT INTO wake_verified VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      player.id, rules, buildSha, diff, stage, lap, "best", "all", "touch", score, frames, posted, artifact,
+    );
+    return artifact;
+  };
+
+  for (const [p, name] of [
+    [onlyVerified, "VerifiedOnly"],
+    [arcadeVerified, "ArcadePilot"],
+    [bothTied, "TiedPilot"],
+    [bothSelfHigher, "SelfHigherPilot"],
+    [onlySelfStorm, "StormRunner"],
+    [lowVerified, "LowVerified"],
+    [orphanPlayer, "OrphanPilot"],
+    [badIssuerPlayer, "BadIssuerPilot"],
+    [emptyIssuerPlayer, "EmptyIssuerPilot"],
+    [corruptReceiptPlayer, "CorruptReceiptPilot"],
+    [optoutPlayer, "OptoutPilot"],
+  ]) {
+    await ask(p, { action: "profile", name }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
+  }
+
+  // 1. Player with ONLY a wake_verified Calm full-run row (0:0:0).
+  seedVerified(onlyVerified, 0, 0, 0, 500, 1200, 1000, "1");
+  // 2. Player with wake_verified Arcade full-run row (1:0:0) — excluded on cohort=default, included on cohort=all.
+  seedVerified(arcadeVerified, 1, 0, 0, 900, 1100, 2000, "2");
+  // 3. Player with BOTH wake_verified and wake_rankings tied at 600 (0:0:0) -> deduped once, verified wins tie.
+  seedVerified(bothTied, 0, 0, 0, 600, 1000, 3000, "3");
+  await ask(bothTied, { action: "result", score: 600, frames: 900, control: "touch" }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
+  // 4. Player with wake_verified (400 on 0:0:0) AND higher wake_rankings (850 on 0:1:1) -> keeps verified 400 (never demoted behind V100!).
+  seedVerified(bothSelfHigher, 0, 0, 0, 400, 1300, 4000, "4");
+  await ask(bothSelfHigher, { action: "result", score: 850, frames: 800, control: "touch" }, "game=wake-rush&difficulty=0&stage=1&lap=1&control=all&sort=best");
+  // 5. Player with only wake_rankings Storm row (2:0:0) -> excluded on cohort=default, included on cohort=all.
+  await ask(onlySelfStorm, { action: "result", score: 777, frames: 1500, control: "touch" }, "game=wake-rush&difficulty=2&stage=0&lap=0&control=all&sort=best");
+  // 6. Low-scoring verified player (100 on 0:0:0) to prove bothSelfHigher (verified 400 + self 850) stays ABOVE lowVerified (verified 100).
+  seedVerified(lowVerified, 0, 0, 0, 100, 1600, 5000, "5");
+  // 7. Second verified cohort for ArcadePilot (0:0:0 with lower score 300) to prove trust=verified&cohort=all deduplicates per player keeping 900.
+  seedVerified(arcadeVerified, 0, 0, 0, 300, 1400, 5500, "6");
+
+  // Fail-closed rows that MUST NEVER be emitted as verified:
+  seedVerified(orphanPlayer, 0, 0, 0, 9999, 100, 6000, "7", { orphan: true });
+  seedVerified(badIssuerPlayer, 0, 0, 0, 9998, 100, 6100, "8", { issuer: "https://evil.example" });
+  seedVerified(emptyIssuerPlayer, 0, 0, 0, 9997, 100, 6200, "9", { issuer: "" });
+  seedVerified(corruptReceiptPlayer, 0, 0, 0, 9996, 100, 6300, "a", { receipt: "{not-json" });
+  // Pre-optout wake_verified row must be excluded by league_optout_watermarks.
+  seedVerified(optoutPlayer, 0, 0, 0, 9995, 100, 5000, "b");
+  storage.sql.exec("INSERT INTO league_optout_watermarks VALUES(?, ?)", optoutPlayer.id, 6000);
+
+  // cohort=all & trust=all: only the 6 valid players counted ONCE each!
+  const allTrust = await ask(onlyVerified, undefined, "scope=wake-rush&trust=all&cohort=all&aroundViewer=1");
+  assert.equal(allTrust.totalPlayers, 6);
+  assert.ok(allTrust.viewerRank, "verified-only player must have real viewerRank");
+  assert.equal(allTrust.viewerRank.totalPlayers, 6);
+  assert.equal(allTrust.viewerRank.trust, "verified");
+  assert.equal(allTrust.viewerRank.score, 500);
+  assert.equal(allTrust.viewerRank.row.displayName, "VerifiedOnly");
+  assert.equal(validPortrait(allTrust.viewerRank.row.avatarP2), true);
+  assert.equal(new Set(allTrust.rows.map(r => r.playerId)).size, 6);
+
+  // Exact trust-first order: ArcadePilot (v:900), TiedPilot (v:600), VerifiedOnly (v:500),
+  // SelfHigherPilot (v:400, NOT demoted to sr:850!), LowVerified (v:100), StormRunner (sr:777).
+  assert.deepEqual(
+    allTrust.rows.map(r => [r.playerId, r.trust, r.score]),
+    [
+      [arcadeVerified.id, "verified", 900],
+      [bothTied.id, "verified", 600],
+      [onlyVerified.id, "verified", 500],
+      [bothSelfHigher.id, "verified", 400],
+      [lowVerified.id, "verified", 100],
+      [onlySelfStorm.id, "self_reported", 777],
+    ],
+  );
+
+  // trust=verified & cohort=all includes all 5 valid verified players ONCE each (ArcadePilot kept at 900, not duplicated with 300).
+  const verAll = await ask(onlyVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
+  assert.equal(verAll.totalPlayers, 5);
+  assert.equal(new Set(verAll.rows.map(r => r.playerId)).size, 5);
+  assert.ok(verAll.rows.every(r => r.trust === "verified"));
+  assert.equal(verAll.rows.find(r => r.playerId === arcadeVerified.id).score, 900);
+  assert.ok(verAll.viewerRank);
+  assert.equal(verAll.viewerRank.totalPlayers, 5);
+  assert.equal(verAll.viewerRank.rank, 3); // 900 (#1), 600 (#2), 500 (#3), 400 (#4), 100 (#5)
+
+  // Missing env.RUN_ISSUER fails closed (no verified rows emitted).
+  const noEnvRes = await read(
+    leagueResponse(
+      new Request(`${endpoint}scope=wake-rush&trust=verified&cohort=all`),
+      storage,
+      onlyVerified,
+      () => true,
+      null,
+    ),
+    200,
+  );
+  assert.equal(noEnvRes.totalPlayers, 0);
+
+  // trust=self_reported skips wake_verified completely.
+  const srOnly = await ask(onlyVerified, undefined, "scope=wake-rush&trust=self_reported&cohort=all");
+  assert.ok(srOnly.rows.every(r => r.trust === "self_reported"));
+  assert.equal(srOnly.rows.find(r => r.playerId === onlyVerified.id), undefined);
+
+  // cohort=default excludes Arcade (1:0:0), Storm (2:0:0), and split/lap>1 (0:1:1); ArcadePilot's 0:0:0 (300) IS present.
+  const defAll = await ask(onlySelfStorm, undefined, "scope=wake-rush&trust=all&cohort=default&aroundViewer=1");
+  assert.equal(defAll.totalPlayers, 5);
+  assert.equal(defAll.viewerRank, null, "Storm-only player must be excluded on cohort=default");
+  assert.deepEqual(
+    new Set(defAll.rows.map(r => r.playerId)),
+    new Set([onlyVerified.id, bothTied.id, bothSelfHigher.id, lowVerified.id, arcadeVerified.id]),
+  );
+
+  // Explicit difficulty cohort=1 includes only ArcadePilot (900).
+  const arcadeOnly = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=all&cohort=1&aroundViewer=1");
+  assert.equal(arcadeOnly.totalPlayers, 1);
+  assert.equal(arcadeOnly.viewerRank.rank, 1);
+  assert.equal(arcadeOnly.viewerRank.score, 900);
+
+  // Moderation on wake_verified artifact (2*64) hides ArcadePilot's 1:0:0 row, leaving its 0:0:0 (300) row on cohort=all.
+  storage.sql.exec(
+    "INSERT INTO league_moderation VALUES(?, 'run', 'wake-rush', 'test', 9999)",
+    `wake-rush:${"2".repeat(64)}`,
+  );
+  const afterMod = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
+  assert.equal(afterMod.totalPlayers, 5);
+  assert.equal(afterMod.viewerRank.score, 300);
+  // Moderating its remaining artifact hides it completely.
+  storage.sql.exec(
+    "INSERT INTO league_moderation VALUES(?, 'run', 'wake-rush', 'test', 9999)",
+    `wake-rush:${"6".repeat(64)}`,
+  );
+  const afterModAll = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
+  assert.equal(afterModAll.totalPlayers, 4);
+  assert.equal(afterModAll.viewerRank, null);
 });

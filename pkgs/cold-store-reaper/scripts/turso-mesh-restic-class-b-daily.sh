@@ -73,14 +73,20 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 turso_bin="${TURSO_BIN:-turso}"
 python_bin="${PYTHON_BIN:-python3}"
 runner="${TURSO_MESH_RESTIC_RUNNER:-${script_dir}/turso-mesh-restic-runner.py}"
+freshness_updater="${TURSO_MESH_RESTIC_FRESHNESS_UPDATER:-${script_dir}/turso-mesh-class-b-freshness.py}"
 export_one="${TURSO_MESH_EXPORT_ONE:-${script_dir}/turso-mesh-export-one.sh}"
 restic_bin="${RESTIC_BIN:-restic}"
 compress_cmd="${TURSO_MESH_RESTIC_COMPRESS_CMD:-zstd -q -c}"
 work_dir="${TURSO_MESH_RESTIC_WORK_DIR:-${TMPDIR:-/tmp}/turso-mesh-restic-class-b}"
 run_record="${TURSO_MESH_RESTIC_RUN_RECORD:-${HOME}/backups/mesh/class-b-last-run.json}"
+freshness_record="${TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD:-${HOME}/backups/mesh/class-b-last-success.json}"
 
 [[ -f $runner ]] || {
   printf 'turso-mesh-restic-class-b-daily: Restic runner is unavailable\n' >&2
+  exit 1
+}
+[[ -f $freshness_updater ]] || {
+  printf 'turso-mesh-restic-class-b-daily: freshness updater is unavailable\n' >&2
   exit 1
 }
 [[ -x $export_one ]] || {
@@ -183,5 +189,10 @@ if ! mv -f -- "$record_tmp" "$run_record"; then
   exit 1
 fi
 record_tmp=""
+if ! printf '%s\n' "$inventory_names" | "$python_bin" "$freshness_updater" update \
+  --run-record "$run_record" --inventory - --state "$freshness_record" >/dev/null; then
+  printf 'turso-mesh-restic-class-b-daily: could not update per-database freshness record\n' >&2
+  exit 1
+fi
 cat -- "$run_record"
 exit "$runner_status"

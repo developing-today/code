@@ -3,6 +3,8 @@ id = "gopher-viewer"
 name = "Gopher Viewer"
 version = "0.1.0"
 description = "RFC 1436 Gopher menu and document client with search selector support, dot-unstuffing, and safe malformed-line degradation."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

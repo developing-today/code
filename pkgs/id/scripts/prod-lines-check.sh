@@ -127,6 +127,10 @@ test_only_reason() {
     printf 'module-gated test module (#[cfg(test)] mod tests in src/groups/mod.rs)'
     return 0
     ;;
+  src/blob_migration/tests.rs)
+    printf 'module-gated test module (#[cfg(test)] mod tests in src/blob_migration/mod.rs)'
+    return 0
+    ;;
   esac
   return 1
 }
@@ -171,18 +175,24 @@ max_file=""
 max_lines=0
 grandfather_hits=0
 
+# Match directory names below the package only. Fleet checks out under
+# .../target/pkgs/id, where an absolute */target/* filter hides every file.
+scan_tree() {
+  find "$root" -mindepth 1 \( -type d \( -name target -o -name node_modules -o -name .git \) -prune \) -o "$@" -print0
+}
+
 # Capture both find listings with find's exit status checked (#23799):
 # inside a process substitution a failed find (unreadable subtree) is
 # invisible and the guard passes having scanned only part of the tree.
 # NUL-delimited so a newline in a path cannot split one entry in two.
 listing_dir="$(mktemp -d)"
 trap 'rm -rf "$listing_dir"' EXIT
-if ! find "$root" -type l -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 |
+if ! scan_tree -type l |
   sort -z >"$listing_dir/links"; then
   echo "::error::prod-lines-check: cannot list symlinks under $root — refusing to certify a partial scan" >&2
   exit 2
 fi
-if ! find "$root" -name '*.rs' -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 |
+if ! scan_tree -name '*.rs' |
   sort -z >"$listing_dir/files"; then
   echo "::error::prod-lines-check: cannot list .rs files under $root — refusing to certify a partial scan" >&2
   exit 2

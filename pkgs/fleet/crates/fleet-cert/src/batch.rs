@@ -992,8 +992,8 @@ fn manifest_sha(dir: &Path) -> Option<String> {
 pub fn status(batch: &Batch, base: &Path) -> Result<Report> {
     let receipt = read_receipt(base, batch)?;
     let mut ops = Vec::new();
-    let overall;
-    match receipt {
+
+    let overall = match receipt {
         Some(r) if r.batch_sha256 != batch.sha256 => {
             for step in &batch.steps {
                 ops.push(op_report(step, "conflict"));
@@ -1026,7 +1026,7 @@ pub fn status(batch: &Batch, base: &Path) -> Result<Report> {
                 all_ok &= op.status == "applied";
                 ops.push(op);
             }
-            overall = if all_ok { "applied" } else { "drift" };
+            if all_ok { "applied" } else { "drift" }
         }
         None => {
             let mut any = false;
@@ -1035,9 +1035,9 @@ pub fn status(batch: &Batch, base: &Path) -> Result<Report> {
                 any |= exists;
                 ops.push(op_report(step, if exists { "conflict" } else { "pending" }));
             }
-            overall = if any { "conflict" } else { "pending" };
+            if any { "conflict" } else { "pending" }
         }
-    }
+    };
     Ok(report(batch, overall, ops))
 }
 

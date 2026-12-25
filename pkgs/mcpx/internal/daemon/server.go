@@ -518,6 +518,15 @@ func (s *Server) Listen(tcpPort int) error {
 		s.logger.Printf("socket relocated to %s: state path is %d bytes, limit %d",
 			s.paths.Socket, len(preferred), maxSocketPath)
 	}
+	// Serialize concurrent daemon starts (e.g. parallel CLI autostart) across
+	// stale-socket probe, bind, supervisor adoption, and info publication so a
+	// second daemon cannot unlink the first daemon's freshly-bound socket or
+	// overwrite daemon-<key>.json with a mismatched PID (#26579).
+	unlock, err := lockListenPath(s.paths.Socket + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A stale socket from a crashed daemon must not block a fresh one.
 	if err := s.clearStaleSocket(); err != nil {
 		return err
@@ -671,6 +680,31 @@ func (s *Server) startHTTP() {
 	}
 }
 
+// lockListenPath takes an exclusive advisory flock on path so concurrent daemon
+// starts targeting the same socket serialize across stale-socket probe, bind,
+// supervisor adoption, and info publication. The lock file is intentionally left
+// in place so waiters never lock an unlinked inode.
+func lockListenPath(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, defaults.PrivateMode)
+	if err != nil {
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock daemon socket %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 func (s *Server) clearStaleSocket() error {
 	info, err := os.Lstat(s.paths.Socket)
 	if err != nil {
@@ -689,6 +723,10 @@ func (s *Server) clearStaleSocket() error {
 	if err == nil {
 		_ = c.Close()
 		return fmt.Errorf("a daemon is already listening on %s", s.paths.Socket)
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return fmt.Errorf("a daemon is already listening on %s (probe timed out: %w)", s.paths.Socket, err)
 	}
 	s.logger.Printf("removing stale socket %s", s.paths.Socket)
 	return os.Remove(s.paths.Socket)

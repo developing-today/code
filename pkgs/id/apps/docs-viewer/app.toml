@@ -3,6 +3,8 @@ id = "docs-viewer"
 name = "Docs Viewer"
 version = "0.1.0"
 description = "Pure multi-section Markdown, PDF 1.4, and EPUB document viewer with Table of Contents, pagination, search, deterministic id-pdf export, and container validation."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

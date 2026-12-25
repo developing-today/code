@@ -190,8 +190,8 @@ expect {
 expect {
     batch = [{ name: "a", id: 9.U64 }, { name: "b", id: 4 }, { name: "a", id: 2 }, { name: "b", id: 7 }]
     maxima = OrderedLog.high_water(batch, |item| item.name, |item| item.id)
-    Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
-    and Dict.get(maxima, "absent") == Err(KeyNotFound)
+    (match Dict.get(maxima, "a") { Ok(got__) => got__ == 9, _ => Bool.False }) and (match Dict.get(maxima, "b") { Ok(got__) => got__ == 7, _ => Bool.False })
+    and (match Dict.get(maxima, "absent") { Err(KeyNotFound) => Bool.True, _ => Bool.False })
 }
 
 expect Cursor.contiguous_through(0, [4, 0, 2, 1, 2]) == 2
@@ -368,27 +368,6 @@ expect {
     List.all([0, 19, 20, 21, 22, 23, 24, 18446744073709551615], |cursor|
         List.all([0, 1, 2, 3, 20], |limit| replay_page_matches_model(fixture_queue, cursor, limit)))
 }
-expect {
-    fresh : Outbox.Queue(Str)
-    fresh = Outbox.empty(3)
-    full = Outbox.restore(20, ["a", "b", "c"], 3) ?? crash "full outbox"
-    partial = Outbox.restore(20, ["a"], 3) ?? crash "partial outbox"
-    Outbox.is_empty(fresh) and
-        !Outbox.is_full(fresh) and
-        Outbox.len(fresh) == 0 and
-        Outbox.remaining_capacity(fresh) == 3 and
-        Outbox.tail(fresh) == Ok(0) and
-        Outbox.is_full(full) and
-        Outbox.remaining_capacity(full) == 0 and
-        Outbox.tail(full) == Ok(23) and
-        Outbox.remaining_capacity(partial) == 2 and
-        Outbox.unsent_count(full, 18) == Ok(3) and
-        Outbox.unsent_count(full, 20) == Ok(3) and
-        Outbox.unsent_count(full, 22) == Ok(1) and
-        Outbox.unsent_count(full, 23) == Ok(0) and
-        Outbox.unsent_count(full, 24) == Err(BeyondTail)
-}
-expect Outbox.tail({ through: ceiling, pending: ["overflow"], capacity: 1 }) == Err(Exhausted)
 
 # Model edits as a set of distinct values different from the saved base.
 reconcile_matches_value_set = |base, left, right, actual| {
@@ -415,22 +394,26 @@ expect {
     ))
 }
 
-## Oracle: zero, max_stamp, is_after, and remaining_capacity respect the total order.
+## Oracle: zero, is_before, is_after, and max agree with compare's total order.
 expect {
     z = LogicalClock.zero(7)
-    a = { tick: 5, writer: 1 }
-    b = { tick: 5, writer: 2 }
-    c = { tick: 6, writer: 0 }
+    a : LogicalClock.Stamp
+    a = { tick: 4, writer: 1 }
+    b : LogicalClock.Stamp
+    b = { tick: 4, writer: 2 }
+    c : LogicalClock.Stamp
+    c = { tick: 5, writer: 0 }
+    # Stamps are nominal, so compare their fields.
+    same = |x, y| x.tick == y.tick and x.writer == y.writer
     z.tick == 0 and z.writer == 7 and
-        LogicalClock.remaining_capacity(z) == ceiling and
-        LogicalClock.remaining_capacity({ tick: ceiling, writer: 7 }) == 0 and
-        LogicalClock.remaining_capacity({ tick: ceiling - 4, writer: 7 }) == 4 and
-        LogicalClock.max_stamp(a, b) == b and
-        LogicalClock.max_stamp(b, a) == b and
-        LogicalClock.max_stamp(b, c) == c and
-        LogicalClock.max_stamp(c, c) == c and
+        LogicalClock.is_before(z, a) and
+        LogicalClock.is_before(a, b) and
+        LogicalClock.is_before(b, c) and
         LogicalClock.is_after(b, a) and
-        LogicalClock.is_after(c, b) and
-        !LogicalClock.is_after(a, b) and
-        !LogicalClock.is_after(a, a)
+        !LogicalClock.is_before(a, a) and
+        !LogicalClock.is_after(a, a) and
+        same(LogicalClock.max(a, b), b) and
+        same(LogicalClock.max(b, a), b) and
+        same(LogicalClock.max(b, c), c) and
+        same(LogicalClock.max(c, c), c)
 }

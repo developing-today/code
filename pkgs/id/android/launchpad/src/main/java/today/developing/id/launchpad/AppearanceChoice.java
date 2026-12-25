@@ -3,14 +3,22 @@ package today.developing.id.launchpad;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Only these bounded, non-identifying preferences can cross between the two WebView origins. */
 final class AppearanceChoice {
     static final String KEY = "id.launchpad.appearance.v1";
     static final int LIMIT = 512;
+    static final int MIN_SIZE = 14;
+    static final int MAX_SIZE = 24;
+    static final int MIN_TITLE_SCALE = 80;
+    static final int MAX_TITLE_SCALE = 150;
+    static final int MIN_CODE_SCALE = 80;
+    static final int MAX_CODE_SCALE = 160;
     static final AppearanceChoice DEFAULT =
             new AppearanceChoice("app", "theme", "theme", "theme", 16, 100, 100);
 
@@ -80,37 +88,63 @@ final class AppearanceChoice {
         add("contrast", "system", "system", "000000 000000 101010 e4e4e4 ffffff d8d8d8 ffff54 7ee9ff ffd765 ff9e96 000000");
     }
 
+    /** Returns true when {@code theme} is {@code "auto"} or a known palette key. */
+    static boolean isValidTheme(String theme) {
+        return "auto".equals(theme) || (theme != null && PALETTES.containsKey(theme));
+    }
+
+    /** Returns true when {@code face} is an allowed appearance font-family key. */
+    static boolean isValidFace(String face) {
+        if (face == null) return false;
+        switch (face) {
+            case "theme": case "system": case "sans": case "serif": case "mono":
+            case "rounded": case "humanist": case "book": case "terminal": case "condensed":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Returns an unmodifiable view of all built-in palette names (excluding {@code "auto"}). */
+    static Set<String> paletteNames() {
+        return Collections.unmodifiableSet(PALETTES.keySet());
+    }
+
+    /** Resolves {@code "auto"} to {@code "midnight"} or {@code "sky"} based on dark mode. */
+    String resolvedTheme(boolean dark) {
+        return "auto".equals(theme) ? (dark ? "midnight" : "sky") : theme;
+    }
+
+    /** Returns true when this choice matches {@link #DEFAULT} across all fields. */
+    boolean isDefault() {
+        return equals(DEFAULT);
+    }
+
     Palette palette(boolean dark) {
-        return PALETTES.get("auto".equals(theme) ? (dark ? "midnight" : "sky") : theme);
+        return PALETTES.get(resolvedTheme(dark));
     }
 
     enum Role { BODY, TITLE, CODE }
 
     String font(Role role, Palette palette) {
-        Role resolvedRole = role == null ? Role.BODY : role;
-        String requested = resolvedRole == Role.TITLE ? title : resolvedRole == Role.CODE ? code : body;
+        String requested = role == Role.TITLE ? title : role == Role.CODE ? code : body;
         if (!"theme".equals(requested) || "app".equals(theme)) return requested;
-        Palette resolvedPalette = palette != null ? palette : palette(false);
-        return resolvedRole == Role.TITLE ? resolvedPalette.title : resolvedRole == Role.CODE ? "mono" : resolvedPalette.body;
+        if (role == Role.CODE) return "mono";
+        if (palette == null) return "system";
+        return role == Role.TITLE ? palette.title : palette.body;
     }
 
     float scaleSp(float original, Role role) {
         if (!Float.isFinite(original) || original <= 0f) return 0f;
-        Role resolvedRole = role == null ? Role.BODY : role;
-        int percent = resolvedRole == Role.TITLE ? titleScale : resolvedRole == Role.CODE ? codeScale : 100;
+        int percent = role == Role.TITLE ? titleScale : role == Role.CODE ? codeScale : 100;
         return original * (size / 16f) * (percent / 100f);
     }
 
     private static String face(JSONObject data, String key) throws JSONException {
-        Object raw = data.opt(key);
-        if (!(raw instanceof String)) throw new JSONException("Expected a string");
-        String value = (String) raw;
-        switch (value) {
-            case "theme": case "system": case "sans": case "serif": case "mono":
-            case "rounded": case "humanist": case "book": case "terminal": case "condensed":
-                return value;
-            default: throw new JSONException("Unknown font");
-        }
+        Object raw = data.get(key);
+        if (!(raw instanceof String value)) throw new JSONException("Expected a font name");
+        if (!isValidFace(value)) throw new JSONException("Unknown font");
+        return value;
     }
 
     private static int number(JSONObject data, String key, int min, int max) throws JSONException {
@@ -125,16 +159,18 @@ final class AppearanceChoice {
 
     // Missing or incompatible web storage must never reset a previously working preference.
     static AppearanceChoice decode(String raw) {
-        if (raw == null || raw.length() > LIMIT || !raw.startsWith("{")) return null;
+        if (raw == null || raw.length() > LIMIT) return null;
+        String trimmed = raw.trim();
+        if (!trimmed.startsWith("{")) return null;
         try {
-            JSONObject data = new JSONObject(raw);
-            Object rawTheme = data.opt("theme");
-            if (!(rawTheme instanceof String)) return null;
-            String theme = (String) rawTheme;
-            if (!"auto".equals(theme) && !PALETTES.containsKey(theme)) return null;
+            JSONObject data = new JSONObject(trimmed);
+            Object rawTheme = data.get("theme");
+            if (!(rawTheme instanceof String theme)) return null;
+            if (!isValidTheme(theme)) return null;
             return new AppearanceChoice(theme, face(data, "body"), face(data, "title"), face(data, "code"),
-                    number(data, "size", 14, 24), number(data, "titleScale", 80, 150),
-                    number(data, "codeScale", 80, 160));
+                    number(data, "size", MIN_SIZE, MAX_SIZE),
+                    number(data, "titleScale", MIN_TITLE_SCALE, MAX_TITLE_SCALE),
+                    number(data, "codeScale", MIN_CODE_SCALE, MAX_CODE_SCALE));
         } catch (JSONException invalid) {
             return null;
         }
@@ -153,14 +189,23 @@ final class AppearanceChoice {
 
     @Override public boolean equals(Object other) {
         if (this == other) return true;
-        if (!(other instanceof AppearanceChoice)) return false;
-        AppearanceChoice that = (AppearanceChoice) other;
-        return size == that.size && titleScale == that.titleScale && codeScale == that.codeScale
-                && theme.equals(that.theme) && body.equals(that.body)
-                && title.equals(that.title) && code.equals(that.code);
+        if (!(other instanceof AppearanceChoice that)) return false;
+        return size == that.size
+                && titleScale == that.titleScale
+                && codeScale == that.codeScale
+                && theme.equals(that.theme)
+                && body.equals(that.body)
+                && title.equals(that.title)
+                && code.equals(that.code);
     }
 
     @Override public int hashCode() {
         return Objects.hash(theme, body, title, code, size, titleScale, codeScale);
+    }
+
+    @Override public String toString() {
+        return "AppearanceChoice{theme=" + theme + ", body=" + body + ", title=" + title
+                + ", code=" + code + ", size=" + size + ", titleScale=" + titleScale
+                + ", codeScale=" + codeScale + "}";
     }
 }

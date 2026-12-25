@@ -57,3 +57,10 @@ Primary references:
    experimental exporters onto dedicated pipelines/receivers so they cannot
    stall primary production telemetry, and shard Prometheus scrape targets when
    horizontally scaling Collectors.
+| Component / Rule | Collector Behavior | Operational Implication |
+| --- | --- | --- |
+| **Processor Ordering** | Data flows strictly in the order listed under `service.pipelines.<type>.processors`; `memory_limiter` MUST be first | Allows `memory_limiter` to apply backpressure at ingress before downstream processors allocate memory |
+| **`memory_limiter` Backpressure** | Polls heap at `check_interval` (e.g., `1s`) against `limit_mib`; refuses new data above limit and records `otelcol_processor_refused_spans` (and per-signal equivalents) | Prevents OOM kills and surfaces overload explicitly as a scrapeable internal metric |
+| **Shared-Receiver Fan-Out** | Referencing one receiver in multiple pipelines creates a single receiver instance feeding a `fanoutconsumer` | If one downstream pipeline blocks, it stalls the shared receiver and blocks all sibling pipelines attached to that receiver |
+| **Per-Pipeline Processor Instances** | Referencing the same processor name in two pipelines creates separate runtime instances; the same processor name cannot appear twice in one pipeline | Memory budgets and batch buffers multiply across pipelines |
+| **Agent vs. Gateway Tiers** | Agents use smaller memory limits, smaller batch sizes, and shorter timeouts; Gateways hold larger memory for batching and `tail_sampling` | Isolates workload hosts from heavy stateful sampling and centralizes backend retry queues (`sending_queue`) |

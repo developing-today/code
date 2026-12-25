@@ -251,17 +251,70 @@ expect match Conversion.convert_power(-1000001, Conversion.PowerUnit.Megawatt, C
     _ => Bool.False
 }
 
-# Oracle: dimension and rational predicate helpers stay consistent with Conversion.convert.
-expect Conversion.is_length(Conversion.Unit.Meter)
-expect !Conversion.is_length(Conversion.Unit.Kilogram)
-expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Kilometer)
-expect Conversion.same_dimension(Conversion.Unit.Gram, Conversion.Unit.Pound)
-expect !Conversion.same_dimension(Conversion.Unit.Meter, Conversion.Unit.Gram)
-expect Conversion.is_whole({ numerator: 4, denominator: 1 })
-expect !Conversion.is_whole({ numerator: 5, denominator: 2 })
-expect Conversion.is_zero({ numerator: 0, denominator: 1 })
-expect !Conversion.is_zero({ numerator: 0 - 1, denominator: 4 })
-expect {
-    flipped = Conversion.negate({ numerator: 3, denominator: 4 })
-    flipped.numerator == 0 - 3 and flipped.denominator == 4
+expect match (
+    ConversionText.convert("3.6 km/h -> m/s"),
+    ConversionText.convert("-1 mph -> ft/s"),
+    ConversionText.convert("1 kn -> km/h"),
+    ConversionText.convert("1000 m/s -> km/h"),
+) {
+    (Ok("1 m/s"), Ok("-22/15 ft/s"), Ok("463/250 km/h"), Ok("3600 km/h")) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1000.001 m/s -> km/h"),
+    ConversionText.convert("1 m -> m/s"),
+    ConversionText.convert("1 kn -> K"),
+    ConversionText.convert("1 M/S -> m/s"),
+) {
+    (Err(ConversionText.Failure.OutOfRange), Err(ConversionText.Failure.DifferentDimensions),
+        Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1.5 h -> min"),
+    ConversionText.convert("-1 ms -> s"),
+    ConversionText.convert("0.001 us -> us"),
+    ConversionText.convert("1 wk -> d"),
+    ConversionText.convert("1000 wk -> us"),
+) {
+    (Ok("90 min"), Ok("-1/1000 s"), Ok("1/1000 us"), Ok("7 d"), Ok("604800000000000 us")) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1000.001 wk -> us"),
+    ConversionText.convert("1 m -> min"),
+    ConversionText.convert("1 h -> km/h"),
+    ConversionText.convert("1 H -> min"),
+) {
+    (Err(ConversionText.Failure.OutOfRange), Err(ConversionText.Failure.DifferentDimensions),
+        Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1 ft2 -> in2"),
+    ConversionText.convert("-0.5 ha -> m2"),
+    ConversionText.convert("1 m2 -> cm2"),
+    ConversionText.convert("1 acre -> ft2"),
+    ConversionText.convert("1 gal-us -> cup-us"),
+    ConversionText.convert("1 cup-us -> fl-oz-us"),
+    ConversionText.convert("0.125 L -> mL"),
+) {
+    (Ok("144 in2"), Ok("-5000 m2"), Ok("10000 cm2"), Ok("43560 ft2"),
+        Ok("16 cup-us"), Ok("8 fl-oz-us"), Ok("125 mL")) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    ConversionText.convert("1000.001 m2 -> cm2"),
+    ConversionText.convert("1 m -> m2"),
+    ConversionText.convert("1 oz -> fl-oz-us"),
+    ConversionText.convert("1 gal -> L"),
+) {
+    (Err(ConversionText.Failure.OutOfRange), Err(ConversionText.Failure.DifferentDimensions),
+        Err(ConversionText.Failure.DifferentDimensions), Err(ConversionText.Failure.UnknownUnit)) => Bool.True
+    _ => Bool.False
 }

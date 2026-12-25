@@ -60,3 +60,24 @@ export function intersectionPage(db,query,indexed=true) {
   const cursor=rows.length>limit ? {...query,through,[forward?'after':'before']:items.at(-1).seq}:null
   return {items,cursor}
 }
+
+export function hasActorTargetIndex(db) {
+  const row=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='super_actor_target' LIMIT 1").get()
+  return Boolean(row)
+}
+
+export function countActorTarget(db,{actor,target,through},indexed=true) {
+  check(names(actor)&&names(target)&&positive(through))
+  const filter=indexed?`SELECT seq FROM super_actor_target
+    WHERE actor=? AND target=? AND seq<=?`:
+    `SELECT e.seq FROM events e INDEXED BY event_actor
+      CROSS JOIN post_context c ON c.seq=e.seq
+      WHERE e.actor=? AND c.target=? AND e.seq<=?`
+  const sql=`SELECT COUNT(*) AS n
+    FROM (${filter}) AS hit
+    CROSS JOIN events e ON e.seq=hit.seq
+    CROSS JOIN post_context c ON c.seq=hit.seq
+    WHERE e.actor=? AND c.target=?`
+  const row=db.prepare(sql).get(actor,target,through,actor,target)
+  return Number(row?.n??0)
+}

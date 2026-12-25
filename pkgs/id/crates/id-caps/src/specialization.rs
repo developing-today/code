@@ -47,6 +47,18 @@ pub enum EquivalenceMode {
 }
 
 impl EquivalenceMode {
+    /// Whether this mode asserts identical core rules across all platforms.
+    #[must_use]
+    pub const fn is_identical_rules(self) -> bool {
+        matches!(self, Self::IdenticalRules)
+    }
+
+    /// Whether this mode allows platform-divergent core rules.
+    #[must_use]
+    pub const fn is_platform_divergent(self) -> bool {
+        matches!(self, Self::PlatformDivergent)
+    }
+
     /// Stable kebab-case wire name.
     #[must_use]
     pub const fn wire_name(self) -> &'static str {
@@ -149,6 +161,18 @@ impl DivergenceSeverity {
     pub const fn requires_blocking_interstitial(self) -> bool {
         matches!(self, Self::RulesDivergent)
     }
+
+    /// Whether this divergence is purely cosmetic.
+    #[must_use]
+    pub const fn is_cosmetic(self) -> bool {
+        matches!(self, Self::CosmeticOnly)
+    }
+
+    /// Whether this divergence alters shared core rules across platforms.
+    #[must_use]
+    pub const fn is_rules_divergent(self) -> bool {
+        matches!(self, Self::RulesDivergent)
+    }
 }
 
 /// One declared platform specialization entry (`[[specializations.entries]]`).
@@ -175,6 +199,20 @@ pub struct SpecializationEntry {
     /// Optional structured parameters describing specialization tuning.
     #[serde(default)]
     pub params: BTreeMap<String, ParamVal>,
+}
+
+impl SpecializationEntry {
+    /// Whether activating this entry requires a blocking client interstitial.
+    #[must_use]
+    pub const fn requires_interstitial(&self) -> bool {
+        self.divergence.requires_blocking_interstitial()
+    }
+
+    /// Whether this entry targets `platform` (exact canonical match).
+    #[must_use]
+    pub fn targets_platform(&self, platform: &str) -> bool {
+        self.platform == platform
+    }
 }
 
 /// Complete specialization declaration manifest (`[specializations]`).
@@ -246,6 +284,35 @@ impl SpecializationManifest {
     #[must_use]
     pub fn digest_hex(&self) -> String {
         to_hex(&self.digest())
+    }
+
+    /// Total number of declared specialization entries.
+    #[must_use]
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// All specialization entries targeting `platform`, in manifest order.
+    #[must_use]
+    pub fn entries_for_platform(&self, platform: &str) -> Vec<&SpecializationEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.targets_platform(platform))
+            .collect()
+    }
+
+    /// Highest [`DivergenceSeverity`] declared across all entries, if any.
+    #[must_use]
+    pub fn max_divergence(&self) -> Option<DivergenceSeverity> {
+        self.entries.iter().map(|entry| entry.divergence).max()
+    }
+
+    /// Whether any entry in this manifest requires a blocking interstitial.
+    #[must_use]
+    pub fn has_blocking_divergence(&self) -> bool {
+        self.entries
+            .iter()
+            .any(SpecializationEntry::requires_interstitial)
     }
 }
 
@@ -480,15 +547,18 @@ fn parity_line_text(value: &str) -> Cow<'_, str> {
     fn separator(character: char) -> bool {
         character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
     }
-    if value.chars().any(separator) {
+    fn directional_format(character: char) -> bool {
+        matches!(
+            character,
+            '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+    }
+    if value.chars().any(|c| separator(c) || directional_format(c)) {
         Cow::Owned(
             value
                 .chars()
-                .map(
-                    |character| {
-                        if separator(character) { ' ' } else { character }
-                    },
-                )
+                .filter(|&c| !directional_format(c))
+                .map(|c| if separator(c) { ' ' } else { c })
                 .collect(),
         )
     } else {
@@ -1467,6 +1537,24 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
     }
 
     #[test]
+    fn parity_card_preserves_natural_rtl_text_without_embedded_controls() {
+        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        manifest.entries[0].summary = "العربية\u{061c}\nRésumé".to_owned();
+        manifest.entries[0].other_platform_behavior = "\u{2068}العربية\u{2069} inline".to_owned();
+        let original = manifest.canonical_bytes();
+        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+        let active = evaluate_specializations(&manifest, "roc-world", &offered);
+        let other = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
+        assert!(active.passes() && other.passes());
+        let active_card = active.render_parity_card("ملاحظات\u{200f}");
+        assert!(active_card.contains("world ملاحظات —"));
+        assert!(active_card.contains("العربية Résumé"));
+        let other_card = other.render_parity_card("Notes");
+        assert!(other_card.contains("Here: العربية inline"));
+        assert_eq!(manifest.canonical_bytes(), original);
+    }
+
+    #[test]
     fn missing_specialization_capability_blocks_only_the_selected_host() {
         let manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
         validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
@@ -1786,5 +1874,55 @@ requires_capabilities = ["fs.sandbox.write"]
                 "bb".repeat(32)
             )
         );
+    }
+
+    #[test]
+    fn specialization_manifest_and_severity_query_helpers_work() {
+        assert!(EquivalenceMode::IdenticalRules.is_identical_rules());
+        assert!(!EquivalenceMode::IdenticalRules.is_platform_divergent());
+        assert!(EquivalenceMode::PlatformDivergent.is_platform_divergent());
+
+        assert!(DivergenceSeverity::CosmeticOnly.is_cosmetic());
+        assert!(!DivergenceSeverity::CosmeticOnly.is_rules_divergent());
+        assert!(DivergenceSeverity::RulesDivergent.is_rules_divergent());
+
+        let manifest = SpecializationManifest {
+            schema_version: SPECIALIZATION_SCHEMA_VERSION,
+            portable_core: PORTABLE_CORE_SEMANTIC_V1.to_owned(),
+            default_equivalence: EquivalenceMode::PlatformDivergent,
+            entries: vec![
+                SpecializationEntry {
+                    id: "kitty-gfx".to_owned(),
+                    platform: "roc-world".to_owned(),
+                    kind: SpecializationKind::KittyGraphics,
+                    divergence: DivergenceSeverity::CosmeticOnly,
+                    summary: "Crisp sprites".to_owned(),
+                    affects_other_platforms: false,
+                    other_platform_behavior: "ASCII glyphs".to_owned(),
+                    requires_capabilities: vec![],
+                    params: BTreeMap::new(),
+                },
+                SpecializationEntry {
+                    id: "local-save".to_owned(),
+                    platform: "roc-world".to_owned(),
+                    kind: SpecializationKind::LocalFsAccess,
+                    divergence: DivergenceSeverity::RulesDivergent,
+                    summary: "Offline save slot".to_owned(),
+                    affects_other_platforms: true,
+                    other_platform_behavior: "Session-only state".to_owned(),
+                    requires_capabilities: vec![],
+                    params: BTreeMap::new(),
+                },
+            ],
+        };
+
+        assert_eq!(manifest.entry_count(), 2);
+        assert_eq!(manifest.entries_for_platform("roc-world").len(), 2);
+        assert!(manifest.entries_for_platform("roc-web-wasm").is_empty());
+        assert_eq!(
+            manifest.max_divergence(),
+            Some(DivergenceSeverity::RulesDivergent)
+        );
+        assert!(manifest.has_blocking_divergence());
     }
 }

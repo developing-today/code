@@ -14,3 +14,5 @@ mv cal-personal-web.wasm.opt cal-personal-web.wasm
 $WASM_TOOLS strip cal-personal-web.wasm -o cal-personal-web.wasm.stripped
 mv cal-personal-web.wasm.stripped cal-personal-web.wasm
 $WASM_TOOLS validate cal-personal-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cal-personal cal-personal-web.wasm

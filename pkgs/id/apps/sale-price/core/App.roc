@@ -1,6 +1,8 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import util.Workspace
+import util.WorkspaceView
 
 App := {}.{
     State : Model
@@ -47,37 +49,56 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Tax applies after the discount. Use 25 for 25% and 0 for no tax. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Tax applies after the discount. Use 25 for 25% and 0 for no tax. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match handle_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
-Model : { cents : U64, discount : U64, tax : U64, message : Str, ok : Bool }
+ViewMode : [Calc, Lines(List(Str))]
+
+Model : {
+    cents : U64,
+    discount : U64,
+    tax : U64,
+    message : Str,
+    ok : Bool,
+    workspace : Workspace.State,
+    workspace_view : ViewMode,
+}
 
 title = "Sale Price"
 app_id = "sale-price"
+history_cap = 32
 help = "Enter price, discount % and sales tax %. Try sale 80 25 5.5"
+ws_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
-init = |_seed| { cents: Portions.invalid, discount: 0, tax: 0, message: help, ok: Bool.True }
+init = |_seed| {
+    cents: Portions.invalid,
+    discount: 0,
+    tax: 0,
+    message: help,
+    ok: Bool.True,
+    workspace: Workspace.initial(history_cap),
+    workspace_view: Calc,
+}
+
+reset_fields : Model -> Model
+reset_fields = |model| { ..model, cents: Portions.invalid, discount: 0, tax: 0 }
 
 example : Model -> Model
 example = |model| apply(model, ["sale", "80", "25", "5.5"])
 
-apply : Model, List(Str) -> Model
-apply = |model, words| {
-    cents = Portions.amount(arg(words, 1), 2)
-    discount = Portions.amount(arg(words, 2), 2)
-    tax = Portions.amount(arg(words, 3), 2)
-    if arg(words, 0) != "sale" or List.len(words) != 4 {
+parse_calc : Model, List(Str) -> Model
+parse_calc = |model, words| {
+    cents = Portions.amount(Commands.arg(words, 1), 2)
+    discount = Portions.amount(Commands.arg(words, 2), 2)
+    tax = Portions.amount(Commands.arg(words, 3), 2)
+    if Commands.arg(words, 0) != "sale" or List.len(words) != 4 {
         { ..model, ok: Bool.False, message: help }
     } else if cents == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter an original price from 0 to 999999.99." }
@@ -86,7 +107,51 @@ apply = |model, words| {
     } else if tax > 10000 {
         { ..model, ok: Bool.False, message: "Enter sales tax from 0 to 100% with up to two decimals." }
     } else {
-        { cents, discount, tax, ok: Bool.True, message: "The discount applies before sales tax." }
+        { ..model, cents, discount, tax, ok: Bool.True, message: "The discount applies before sales tax." }
+    }
+}
+
+apply : Model, List(Str) -> Model
+apply = |model, words| {
+    next = parse_calc(model, words)
+    if !next.ok {
+        next
+    } else {
+        cmd = snapshot(next)
+        summary = summary_line(next)
+        committed = Workspace.commit(model.workspace, { input: cmd, summary })
+        next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
+        { ..next, workspace: next_ws, workspace_view: Calc }
+    }
+}
+
+handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
+handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
+
+summary_line : Model -> Str
+summary_line = |model| Commands.arg(calc_lines(model), 0)
+
+apply_snapshot : Model, Workspace.State, Str, Str -> Model
+apply_snapshot = |model, next_ws, input, msg| {
+    base = { ..reset_fields(model), workspace: next_ws, workspace_view: Calc }
+    if input == "" {
+        { ..base, ok: Bool.True, message: msg }
+    } else {
+        loaded = parse_calc(base, Str.split_on(input, " "))
+        if loaded.ok {
+            { ..loaded, workspace: next_ws, workspace_view: Calc, ok: Bool.True, message: msg }
+        } else {
+            { ..loaded, workspace: next_ws, workspace_view: Calc }
+        }
+    }
+}
+
+current_entry : Model, Str -> Workspace.Entry
+current_entry = |model, cmd| {
+    summary = summary_line(model)
+    match List.first(Workspace.recent_entries(model.workspace)) {
+        Ok(latest) if latest.input == cmd => latest
+        _ => { seq: 0, label: cmd, input: cmd, summary }
     }
 }
 
@@ -104,8 +169,8 @@ fixed = |value, divisor| {
 portion : U64, U64 -> U64
 portion = |cents, rate| (cents * rate + 5000) / 10000
 
-lines : Model -> List(Str)
-lines = |model| {
+calc_lines : Model -> List(Str)
+calc_lines = |model| {
     if model.cents == Portions.invalid or !model.ok {
         []
     } else {
@@ -118,6 +183,18 @@ lines = |model| {
             "Sale price: $${fixed(subtotal, 100)}",
             "Sales tax: $${fixed(tax, 100)}",
         ]
+    }
+}
+
+lines : Model -> List(Str)
+lines = |model| {
+    if !model.ok {
+        []
+    } else {
+        match model.workspace_view {
+            Lines(extra) => extra
+            Calc => calc_lines(model)
+        }
     }
 }
 
@@ -147,3 +224,87 @@ expect restore("trip 300 30 3.5 2") == init(0)
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Sale Price")
 expect Str.contains(records(example(init(0))), "$63.30")
+
+## Workspace: presets save/load/list/delete and error paths.
+expect {
+    m1 = update(init(0), 1, "sale 80 25 5.5")
+    m2 = update(m1, 1, "preset save spring deal")
+    m3 = update(m2, 1, "sale 100 10 8")
+    listed = update(m3, 1, "presets")
+    loaded = update(listed, 1, "preset load spring deal")
+    deleted = update(loaded, 1, "preset del spring deal")
+    empty_list = update(deleted, 1, "presets")
+    missing = update(empty_list, 1, "preset load spring deal")
+    m2.ok
+    and Commands.arg(lines(listed), 0) == "spring deal: sale 80.00 25.00 5.50 (Total: $63.30)"
+    and loaded.ok
+    and lines(loaded) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
+    and deleted.ok
+    and lines(empty_list) == []
+    and !missing.ok
+}
+
+## Workspace: history ring buffer ordering and clear.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "sale 100 10 0")
+    hist = update(m2, 1, "history")
+    cleared = update(hist, 1, "history clear")
+    after_clear = update(cleared, 1, "history")
+    List.len(lines(hist)) == 2
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 sale 100.00 10.00 0.00")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 sale 80.00 25.00 5.50")
+    and cleared.ok
+    and lines(after_clear) == []
+}
+
+## Workspace: A/B comparison slots and compare view.
+expect {
+    m1 = update(init(0), 1, "sale 80 25 5.5")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "sale 100 10 0")
+    m4 = update(m3, 1, "pin b")
+    cmp = update(m4, 1, "compare")
+    m2.ok and m4.ok and cmp.ok
+    and Workspace.has_comparison(m4.workspace)
+    and Commands.arg(lines(cmp), 0) == "Slot A: sale 80.00 25.00 5.50 -> Total: $63.30"
+    and Commands.arg(lines(cmp), 1) == "Slot B: sale 100.00 10.00 0.00 -> Total: $90.00"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
+}
+
+## Workspace: undo and redo including empty state boundary.
+expect {
+    m1 = update(init(0), 1, "sale 80 25 5.5")
+    m2 = update(m1, 1, "sale 100 10 0")
+    u1 = update(m2, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    u3 = update(u2, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    r3 = update(r2, 1, "redo")
+    lines(u1) == lines(m1)
+    and lines(u2) == []
+    and snapshot(u2) == ""
+    and !u3.ok
+    and lines(r1) == lines(m1)
+    and lines(r2) == lines(m2)
+    and !r3.ok
+}
+
+## Workspace: CSV, Markdown, JSON, and ID-graph exports plus legacy restore.
+expect {
+    m1 = update(init(0), 1, "sale 80 25 5.5")
+    m2 = update(m1, 1, "preset save base")
+    m3 = update(m2, 1, "pin a")
+    csv = update(m3, 1, "export csv")
+    md = update(m3, 1, "export md")
+    json = update(m3, 1, "export json")
+    graph = update(m3, 1, "export graph")
+    legacy = restore("sale 80 25 5.5")
+    Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
+    and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:sale-price:preset:base")
+    and lines(legacy) == ["Total: $63.30", "You save $20.00", "Sale price: $60.00", "Sales tax: $3.30"]
+    and snapshot(legacy) == "sale 80.00 25.00 5.50"
+}

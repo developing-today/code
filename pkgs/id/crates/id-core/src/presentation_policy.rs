@@ -73,6 +73,29 @@ impl Rung {
     pub fn poorer(self, other: Self) -> Self {
         self.max(other)
     }
+
+    /// Stable snake_case wire label for this rung.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rich => "rich",
+            Self::Static => "static",
+            Self::Tileset => "tileset",
+            Self::Glyph => "glyph",
+        }
+    }
+
+    /// Whether this is the richest presentation rung.
+    #[must_use]
+    pub const fn is_rich(self) -> bool {
+        matches!(self, Self::Rich)
+    }
+
+    /// Whether this is the universal glyph fallback rung.
+    #[must_use]
+    pub const fn is_glyph(self) -> bool {
+        matches!(self, Self::Glyph)
+    }
 }
 
 /// Allow or deny.
@@ -83,6 +106,29 @@ pub enum Permit {
     Allow,
     /// Denied.
     Deny,
+}
+
+impl Permit {
+    /// Whether this permit allows the action.
+    #[must_use]
+    pub const fn is_allowed(self) -> bool {
+        matches!(self, Self::Allow)
+    }
+
+    /// Whether this permit denies the action.
+    #[must_use]
+    pub const fn is_denied(self) -> bool {
+        matches!(self, Self::Deny)
+    }
+
+    /// Stable snake_case wire label for this permit.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
 }
 
 /// A shader format from the closed registry (#6013 §3.1). Only a trusted
@@ -328,6 +374,14 @@ pub struct ShadersPolicy {
     pub formats: Vec<ShaderFormat>,
 }
 
+impl ShadersPolicy {
+    /// Whether shaders are enabled and `format` is in the world's enabled list.
+    #[must_use]
+    pub fn allows_format(&self, format: ShaderFormat) -> bool {
+        self.enabled && self.formats.contains(&format)
+    }
+}
+
 /// `fallback:` — the world's own lower-rung art (§4). Carried for the
 /// fallback resolver; this slice only validates it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,6 +396,20 @@ pub struct FallbackOverrides {
     /// The world's tileset asset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tileset: Option<AssetRef>,
+}
+
+impl FallbackOverrides {
+    /// Whether a themed world glyph is declared for `cell_kind`.
+    #[must_use]
+    pub fn has_world_glyph(&self, cell_kind: &str) -> bool {
+        self.world_glyphs.contains_key(cell_kind)
+    }
+
+    /// Whether this world declares a fallback tileset asset.
+    #[must_use]
+    pub const fn has_tileset(&self) -> bool {
+        self.tileset.is_some()
+    }
 }
 
 /// A world's `presentation:` declaration. Published in join and preview
@@ -751,5 +819,35 @@ mod tests {
             PresentationPolicy::from_json(&formats(MAX_POLICY_ENTRIES + 1)).unwrap_err(),
             PolicyError::TooManyEntries("shaders.formats").to_string()
         );
+    }
+
+    #[test]
+    fn rung_permit_shader_and_fallback_helpers_match_policy() {
+        assert_eq!(Rung::Rich.as_str(), "rich");
+        assert!(Rung::Rich.is_rich());
+        assert!(!Rung::Rich.is_glyph());
+        assert_eq!(Rung::Glyph.as_str(), "glyph");
+        assert!(Rung::Glyph.is_glyph());
+
+        assert!(Permit::Allow.is_allowed());
+        assert!(!Permit::Allow.is_denied());
+        assert_eq!(Permit::Allow.as_str(), "allow");
+        assert!(Permit::Deny.is_denied());
+        assert_eq!(Permit::Deny.as_str(), "deny");
+
+        let mut shaders = ShadersPolicy::default();
+        assert!(!shaders.allows_format(ShaderFormat::ShadertoyGlslFragmentV1));
+        shaders.formats.push(ShaderFormat::ShadertoyGlslFragmentV1);
+        assert!(!shaders.allows_format(ShaderFormat::ShadertoyGlslFragmentV1));
+        shaders.enabled = true;
+        assert!(shaders.allows_format(ShaderFormat::ShadertoyGlslFragmentV1));
+
+        let mut fallback = FallbackOverrides::default();
+        assert!(!fallback.has_world_glyph("tree"));
+        assert!(!fallback.has_tileset());
+        fallback
+            .world_glyphs
+            .insert("tree".to_owned(), Glyph::new("♣").unwrap());
+        assert!(fallback.has_world_glyph("tree"));
     }
 }

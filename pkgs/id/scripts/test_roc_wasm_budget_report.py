@@ -80,5 +80,43 @@ class Report(unittest.TestCase):
                 self.assertEqual(self.invoke(*items)[:2], (2, None))
 
 
+
+    def test_summary_and_custom_limit_support_fleet_sweeps(self):
+        small = self.fixture("small.wasm", 16)
+        big = self.fixture("big.wasm", 32)
+        missing = self.root / "missing.wasm"
+        out, err = StringIO(), StringIO()
+        argv = [
+            "--exclusive-limit-bytes", "32",
+            "--summary",
+            "--item", "alpha/web", str(small),
+            "--item", "beta/program", str(big),
+            "--item", "gamma/web", str(missing),
+        ]
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(argv)
+        self.assertEqual((code, err.getvalue()), (2, ""))
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["exclusive_limit_bytes"], 32)
+        self.assertEqual(report["summary"], {
+            "total": 3,
+            "within": 1,
+            "over": 1,
+            "unmeasurable": 1,
+            "total_bytes": 48,
+        })
+
+    def test_non_positive_exclusive_limit_rejected(self):
+        a = self.fixture("first.wasm", 18)
+        for bad_limit in ("0", "-1"):
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                with self.assertRaises(SystemExit) as ctx:
+                    main(["--exclusive-limit-bytes", bad_limit, "--item", "app/web", str(a)])
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("positive integer", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

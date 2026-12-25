@@ -1,9 +1,11 @@
 # Move changes between ID copies
 
 Open **Compare copies** from Everyday apps. The sample opens automatically.
-Choose **Missing from A**, check the list, and download the selected changes.
-The JSON includes signed event bytes and the files those changes cite.
-Use a trusted transfer method. There is no encryption in the downloaded file.
+Choose **Missing from A**, check the list, and download the selected changes
+(`id-changes.json`). The JSON includes signed event bytes and the files those
+changes cite; individual attached files can also be saved as
+`id-<change-id>.bin`. Use a trusted transfer method. There is no encryption in
+the downloaded file.
 
 To bring two real copies together on another device, open its bridge export
 as A and the transferred JSON as B. Select **All locations** and **All changes**
@@ -12,9 +14,13 @@ as A and the same transfer as B should now show nothing missing from A.
 The viewer always writes a separate file and leaves the originals alone.
 
 Narrow the selection by type, then by signing key and individual change.
-A saved Willow filter carries that path but no changes or files.
+A saved Willow filter (`id-view.cbor`, canonical CBOR
+`["id-willow/v1", "area", <DOMAIN_TAG>, [kind?, author?, id?], null, null]`
+with `start` and `end` both `null`, 64-char lowercase hex for `author`/`id`,
+and a 1,024-byte upload cap) carries that path but no changes or files.
 Missing-from and shared status depend on the two current copies and stay
-local. The filter and the transfer have different file formats.
+local. The filter (`.cbor`) and the transfer (`.json`) have different file
+formats.
 
 ## Contract
 
@@ -45,6 +51,10 @@ nix-shell starter-tools.nix --arg browser true --run '
 '
 ```
 
-The scenario serves only the three viewer assets and rejects other requests.
-It transfers the missing sample change, recombines it with the shared set,
-and checks an exact filter round trip at phone and desktop widths.
+`browser.mjs` takes no arguments (any extra argument throws a usage error) and
+also honours `ID_BROWSER_FONTS` (mapped to `FONTCONFIG_FILE`). The scenario
+serves only `/try/peers/`, `/try/peers/view.css`, and `/try/peers/main.js`
+over `GET` on `https://id.test` and rejects other requests. It transfers the
+missing sample change, recombines it with the shared set, and checks an exact
+filter round trip at 360×800 (phone) and 1200×800 (desktop) viewports with no
+horizontal overflow or page errors.

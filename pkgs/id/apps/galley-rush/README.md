@@ -9,26 +9,35 @@ information in this first slice.
 
 ## Play
 
-- Choose `0` Soup, `1` Stew or `2` Tart for the active cook.
-- `Tab` swaps cooks. A cook can lock only once per round.
-- On touch, tap one of the three recipe cells on the third displayed row.
-- At widths below 48 layout columns, the compact view keeps the ticket and all
-  three recipe targets on short, stable rows for phone screens.
-- The eight round ticket sequence is derived from the saved seed. Six or more
-  matched tickets saves the service.
-- `R` or `reset` starts the shift again. Each action is a manual game step.
-- The line host also accepts explicit commands such as `a soup` and `b tart`,
-  plus `records`, `reset` and `quit`.
+Inputs are ASCII-trimmed before matching:
 
-The manifest advertises `roc-world`, `roc-web-wasm` and `roc-stdio`. This game
-is hotseat only in this slice; it does not claim paired network seats. Its
-version-1 save contains a bounded set of counters and at most two pending
-claims. The result record includes the app id, round result and summary.
+- Choose `0` (`soup`/`Soup`), `1` (`stew`/`Stew`), or `2` (`tart`/`Tart`) for the active cook.
+- `tab`, `next`, or `p` swaps the active cook until one of them locks a dish; then the other cook chooses. A cook can lock only once per round.
+- Explicit cook claims are accepted as `a 0`, `a 1`, `a 2`, `a soup`/`A soup`, `a stew`/`A stew`, `a tart`/`A tart`, and the matching `b`/`B` forms.
+- On touch, a primary pointer release click (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":0..2,"y":2}`) selects Soup (`0`), Stew (`1`), or Tart (`2`) for the active cook. Press, drag, secondary clicks, and off-row taps are ignored.
+- At widths below 48 layout columns (`layout(model, width, height)`), the compact view keeps the ticket and all three recipe targets on short, stable rows for phone screens.
+- The eight-round ticket sequence (`(seed + round - 1) % 3`) is derived from `seed % 1000000`. Six or more matched tickets saves the service (`service_saved`); fewer yields `service_failed`.
+- `r`, `R`, `reset`, or `RESET` restarts the shift with the same seed. Once `done` is true, all other gameplay inputs are ignored until reset.
+- The `roc-stdio` wrapper (`stdio/main.roc`) opens with `READY galley-rush round=1/8 cook=A`, accepts `records` or `state` (returns `Game.program.records`), `quit` or `exit` (returns `BYE galley-rush <records>`), and empty lines (re-renders `view`).
 
-## Build and check
+## Records, Wants, and Snapshots
+
+- **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
+- **`records`**: Emits JSON with `round`, `score`, `burnt`, `baked`, `active_cook` (`"A"` or `"B"`), `ticket` (`"Soup"`, `"Stew"`, or `"Tart"`), `done`, and `app_result` (`app_id: "galley-rush"`, `result_kind: "match"`, `players: ["Cook A", "Cook B"]`, `outcome` in `"in_progress" | "service_saved" | "service_failed"`, `summary`).
+- **`snapshot` / `restore`**: Version-1 JSON save (`<= 256` UTF-8 bytes) containing `version` (`1`), `seed` (`0..=999999`), `round` (`1..=8`), `score`, `burnt`, `baked`, `claim_a`, `claim_b` (`9` when unlocked, `0..=2` when locked), and `active` (`0` or `1`). `restore` validates all counter and pending-claim invariants and falls back to `init(0)` on invalid or oversized saves.
+
+## Platforms, Build, and Check
+
+Declared in `app.toml`:
+
+- **App ID / Route**: `galley-rush` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/galley-rush`, `wasm_bundle = "web/galley-rush-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
+
+Build and test commands:
 
 ```sh
-cd game && roc test main.roc
+cd game && roc test main.roc   # 14 inline expect tests in game/Game.roc
 cd ../program && ./build.sh
 cd ../web && ./build.sh
 cd ../stdio && ./build.sh

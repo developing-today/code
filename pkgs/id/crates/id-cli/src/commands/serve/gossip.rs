@@ -352,8 +352,8 @@ pub(super) fn presence_heartbeat_period() -> std::time::Duration {
 /// This function runs until the sender/receiver are dropped (on shutdown).
 pub(super) async fn run_gossip_loop(
     node_id: EndpointId,
-    sender: distributed_topic_tracker::GossipSender,
-    mut receiver: distributed_topic_tracker::GossipReceiver,
+    sender: super::discovery_wiring::UnifiedGossipSender,
+    mut receiver: super::discovery_wiring::UnifiedGossipReceiver,
     peer_discovery: PeerDiscovery,
     chat_presence: PresenceTable,
     groups_log: PathBuf,

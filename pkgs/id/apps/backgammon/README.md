@@ -40,12 +40,24 @@ generator state and the seed. One that play could not leave (not fifteen
 checkers a side, a point shared by both sides, dice before a roll, no move
 left while moving, or a winner short of fifteen off) restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+`app.toml` registers `backgammon` (`primary_genre = "board"`,
+`genres = ["board", "strategy"]`) on `/backgammon` (`mode = "adapter"`) and
+declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
+`purity = "pure"`, `permissions = []`). All 33 `expect` tests live in `game/Game.roc`
+(`stdio/main.roc` is present; a standalone `stdio/build.sh` script is not checked in yet).
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/backgammon.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/backgammon-web.wasm)
+bash web/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

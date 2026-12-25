@@ -8,6 +8,7 @@
 //   - Graph segments / sharded DOs (path to 100M rows): shard by actor hash
 //     prefix and spill cold pages past 1,280 stops to immutable graph segments
 //     while keeping permanent meta flags + hot 128-stop snapshot in the DO.
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,WAREHOUSE_HALF_H} from './tube.mjs'
 const DEFAULT_HOT_LIMIT=128
 const DEFAULT_MAX_GUEST=655360
 const DEFAULT_MAX_SIGNED=655360
@@ -170,13 +171,13 @@ export function openRegistration(sql,opts={}) {
       }
       const r=e?.trip
       if(e?.phase!=='start'||!Array.isArray(r)||r.length!==6||!r.every(v=>typeof v==='number'&&Number.isFinite(v))||r[5]!==0)continue
-      const p={x:norm(r[1]/1088),y:norm(-r[2]/896)}
+      const p={x:norm(r[1]/WAREHOUSE_W),y:norm(-r[2]/WAREHOUSE_H)}
       if(!isEntry(p))continue
       const id=p.x+','+p.y
       if(index.has(id))order.splice(order.indexOf(id),1)
       index.set(id,p)
       order.push(id)
-      const tx=norm(r[3]/1088),ty=norm(-r[4]/896)
+      const tx=norm(r[3]/WAREHOUSE_W),ty=norm(-r[4]/WAREHOUSE_H)
       if(validTarget({x:tx,y:ty})&&far({x:tx,y:ty}))warned=1
     }
     if(!order.length&&!existing.cnt)return null
@@ -209,7 +210,7 @@ export function openRegistration(sql,opts={}) {
     // Reconstruct only server-observed departures/receipts, never client station lists.
     const recovered=recoverFromEvents(actor,now,existing)
     if(recovered)return snapshot(actor,recovered,optsRestore.limit)
-    if(anchor&&anchor.y<220&&(anchor.x>544||anchor.y<-448))return {...empty,rescue:true}
+    if(anchor&&anchor.y<220&&(anchor.x>WAREHOUSE_HALF_W||anchor.y<-WAREHOUSE_HALF_H))return {...empty,rescue:true}
     return empty
   }
   function register(player,point,target,now) {
@@ -217,7 +218,7 @@ export function openRegistration(sql,opts={}) {
     if(typeof player.x!=='number'||!Number.isFinite(player.x)||typeof player.y!=='number'||!Number.isFinite(player.y))return null
     if(!isEntry(point)||player.y>=220)return null
     const px=norm(point.x),py=norm(point.y)
-    const dx=player.x-px*1088,dy=player.y+py*896
+    const dx=player.x-px*WAREHOUSE_W,dy=player.y+py*WAREHOUSE_H
     if(Math.min(Math.hypot(dx,dy),Math.hypot(dx-114,dy-73))>154)return null
     if(target!==undefined&&(!validTarget(target)||!far(target)))return null
     const at=typeof now==='number'&&Number.isFinite(now)?now:0
@@ -290,6 +291,9 @@ export function openRegistration(sql,opts={}) {
   }
   function deleteActor(actor) {
     if(typeof actor!=='string'||!actor)return {deletedStops:0,deletedMeta:0}
+    // Explicit deletion also erases the journal inputs used by cold
+    // recovery. Normal guest cache eviction must still permit recovery.
+    sql.exec("DELETE FROM events WHERE actor=? AND kind IN ('freight','trip')",actor)
     return purge(actor)
   }
   // Expose advisory ceiling so callers/diagnostics can track shard readiness.

@@ -1,0 +1,11 @@
+{
+  "schema": "iroh-relay-ping-hosts/v1",
+  "source": "https://github.com/n0-computer/iroh/blob/v1.2.0/iroh/src/defaults.rs",
+  "hosts": [
+    "use1-1.relay.n0.iroh.link",
+    "usw1-1.relay.n0.iroh.link",
+    "euc1-1.relay.n0.iroh.link",
+    "aps1-1.relay.n0.iroh.link",
+    "relay.security.cab"
+  ]
+}

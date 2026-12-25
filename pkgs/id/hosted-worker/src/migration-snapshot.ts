@@ -33,6 +33,8 @@ export const MIGRATED_TABLES = [
   "bridge_waiting",
   "bridge_waiting_by_dep",
   "bridge_meta",
+  "bridge_log_offsets",
+  "bridge_consumer_groups",
 ] as const;
 export type MigratedTable = (typeof MIGRATED_TABLES)[number];
 
@@ -94,6 +96,16 @@ interface SqlLike {
 import { base64ToBytes, bytesToBase64 } from "../../../hosted-primitives/src/encoding.ts";
 
 const COLUMN = /^[a-z_][a-z0-9_]{0,63}$/;
+const MIGRATED_TABLE_SET: ReadonlySet<string> = new Set(MIGRATED_TABLES);
+const CONTINUITY_META_KEY_SET: ReadonlySet<string> = new Set(CONTINUITY_META_KEYS);
+const CONTINUITY_INT_KEYS: ReadonlySet<string> = new Set([
+  "requests",
+  "request_window_count",
+  "request_window_start_ms",
+  "store_seq",
+]);
+const BUDGET_STEPS: ReadonlySet<string> = new Set(["normal", "warning", "degraded", "refused"]);
+const CONTINUITY_PLACEHOLDERS = CONTINUITY_META_KEYS.map(() => "?").join(", ");
 
 function encodeCell(value: unknown): SnapshotCell {
   if (value === null || typeof value === "string") return value;
@@ -144,15 +156,21 @@ export function readMigratedTables(sql: SqlLike): Record<MigratedTable, Snapshot
 /** Read only the operational metadata that follows a user's state.
  * Object identity, fences, and target activation records stay local. */
 export function readMigrationContinuity(sql: SqlLike): MigrationContinuity {
+  const rows = sql
+    .exec(`SELECT key, value FROM meta WHERE key IN (${CONTINUITY_PLACEHOLDERS})`, ...CONTINUITY_META_KEYS)
+    .toArray();
+  const byKey = new Map<string, unknown>();
+  for (const row of rows) {
+    if (typeof row.key === "string") byKey.set(row.key, row.value);
+  }
   const continuity: MigrationContinuity = {};
   for (const key of CONTINUITY_META_KEYS) {
-    const value = sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray()[0]?.value;
-    if (value !== undefined) {
-      if (typeof value !== "string") {
-        throw new FailClosed(500, "continuity_unencodable", `migration metadata ${key} is not text`);
-      }
-      continuity[key] = value;
+    if (!byKey.has(key)) continue;
+    const value = byKey.get(key);
+    if (typeof value !== "string") {
+      throw new FailClosed(500, "continuity_unencodable", `migration metadata ${key} is not text`);
     }
+    continuity[key] = value;
   }
   return continuity;
 }
@@ -173,7 +191,7 @@ export function writeMigrationContinuity(sql: SqlLike, continuity: MigrationCont
 
 /** Remove only state written by writeMigrationContinuity. */
 export function clearMigrationContinuity(sql: SqlLike): void {
-  for (const key of CONTINUITY_META_KEYS) sql.exec("DELETE FROM meta WHERE key = ?", key);
+  sql.exec(`DELETE FROM meta WHERE key IN (${CONTINUITY_PLACEHOLDERS})`, ...CONTINUITY_META_KEYS);
 }
 
 /** Whether every migrated table is empty. */
@@ -237,7 +255,7 @@ export function parseSnapshot(body: unknown): MigrationSnapshot {
   if (typeof s.tables !== "object" || s.tables === null || Array.isArray(s.tables)) invalid("tables must be an object");
   const tables = s.tables as Record<string, unknown>;
   for (const name of Object.keys(tables)) {
-    if (!(MIGRATED_TABLES as readonly string[]).includes(name)) invalid(`unknown table ${name}`);
+    if (!MIGRATED_TABLE_SET.has(name)) invalid(`unknown table ${name}`);
   }
   for (const name of MIGRATED_TABLES) {
     const rows = tables[name];
@@ -255,14 +273,14 @@ export function parseSnapshot(body: unknown): MigrationSnapshot {
     invalid("continuity must be an object");
   }
   for (const [key, value] of Object.entries(continuity as Record<string, unknown>)) {
-    if (!(CONTINUITY_META_KEYS as readonly string[]).includes(key)) invalid(`unknown continuity field ${key}`);
+    if (!CONTINUITY_META_KEY_SET.has(key)) invalid(`unknown continuity field ${key}`);
     if (typeof value !== "string") invalid(`continuity field ${key} must be text`);
-    if (["requests", "request_window_count", "request_window_start_ms", "store_seq"].includes(key)) {
+    if (CONTINUITY_INT_KEYS.has(key)) {
       if (!/^(0|[1-9][0-9]*)$/.test(value)) invalid(`continuity field ${key} must be a non-negative integer`);
       if (!Number.isSafeInteger(Number(value))) invalid(`continuity field ${key} exceeds the safe integer range`);
     }
     if (key === "budget_step" || key === "d1_budget_step") {
-      if (!(value === "normal" || value === "warning" || value === "degraded" || value === "refused")) {
+      if (!BUDGET_STEPS.has(value)) {
         invalid(`continuity field ${key} is not a storage budget step`);
       }
     }
@@ -276,8 +294,10 @@ export function parseSnapshot(body: unknown): MigrationSnapshot {
 
 /** Whether the destination already contains any transferable state. */
 export function migrationContinuityEmpty(sql: SqlLike): boolean {
-  return CONTINUITY_META_KEYS.every(
-    (key) => sql.exec("SELECT 1 AS x FROM meta WHERE key = ? LIMIT 1", key).toArray().length === 0,
+  return (
+    sql
+      .exec(`SELECT 1 AS x FROM meta WHERE key IN (${CONTINUITY_PLACEHOLDERS}) LIMIT 1`, ...CONTINUITY_META_KEYS)
+      .toArray().length === 0
   );
 }
 
@@ -314,7 +334,8 @@ export function readStagedTarget(raw: string | null): StagedTarget | null {
       t.routing_epoch >= 1 &&
       typeof t.digest === "string" &&
       /^[0-9a-f]{64}$/.test(t.digest) &&
-      Number.isSafeInteger(t.watermark)
+      Number.isSafeInteger(t.watermark) &&
+      t.watermark >= 0
     ) {
       return t;
     }

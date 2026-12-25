@@ -13,7 +13,7 @@ import {rack,place,shoot,chessStart,legal,move} from './backroom.mjs'
 const stations={
   pool:[[407,1310],[665,1310]],
   chess:[[550,1468],[550,1612]],
-  fridge:[[704,1540],[704,1500]]
+  fridge:[[446,1715],[416,1715]]
 }
 async function hotel(t,key) {
   const dir=mkdtempSync(join(tmpdir(),'super-fixtures-'))

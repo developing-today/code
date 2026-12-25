@@ -1,6 +1,7 @@
 //! Closed Roc request declarations derived from registry metadata.
 //!
-//! First composer slice for #21984. The dated design record lives under
+//! Typed declarations and the pure-profile composition seam for #21984. The
+//! dated design record lives under
 //! `doc/2026-12-11T15-30-00Z_feature_typed_roc_requests/` in the repository.
 
 use std::collections::BTreeSet;
@@ -20,9 +21,12 @@ use crate::world_caps::{ArgumentSchema, ArgumentType, ProviderKind, PurityLevel}
 /// Unsupported declarations fail closed rather than receive untyped payloads.
 pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result<String> {
     let names = request_names(doc)?;
-    // An empty surface needs the pure platform's no-request ABI rather than a
-    // fabricated inhabited request tag. Keep that integration for the composer.
+    // An empty pure surface omits the capability module entirely rather than
+    // fabricating an inhabited request tag. Other empty declarations fail closed.
     if names.is_empty() {
+        if purity == PurityLevel::L1Pure {
+            return Ok(String::new());
+        }
         bail!("empty request surface requires the pure platform ABI");
     }
 
@@ -45,12 +49,8 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
         let ArgumentSchema::JsonObject(arguments) = manifest.argument_schema else {
             bail!("unsupported argument schema: {name}");
         };
-        source.push_str("    Req");
-        // Hex encoding is injective, valid after the alphabetic tag prefix,
-        // and avoids punctuation collisions (a.b versus a_b versus ab).
-        for byte in name.as_str().bytes() {
-            write!(source, "{byte:02X}")?;
-        }
+        source.push_str("    ");
+        source.push_str(&request_tag_name(name));
         if !arguments.is_empty() {
             source.push_str("({ ");
             for (index, argument) in arguments.iter().enumerate() {
@@ -93,6 +93,12 @@ pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Res
     // Use the same declaration, scope and purity admission as the request side.
     generate_cap_req(doc, purity)?;
     let names = request_names(doc)?;
+    if names.is_empty() {
+        if purity == PurityLevel::L1Pure {
+            return Ok(String::new());
+        }
+        bail!("empty result surface requires the pure platform ABI");
+    }
     let mut source =
         String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
     for name in names {
@@ -100,14 +106,37 @@ pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Res
             .manifest()
             .roc_success_u64_field()
             .ok_or_else(|| anyhow::anyhow!("no typed result schema: {name}"))?;
-        source.push_str("    Got");
-        for byte in name.as_str().bytes() {
-            write!(source, "{byte:02X}")?;
-        }
-        writeln!(source, "({{ {field} : U64 }}),")?;
+        writeln!(
+            source,
+            "    {}({{ {field} : U64 }}),",
+            result_tag_name(name)
+        )?;
     }
     source.push_str("    Refused({ code : Str }),\n].{}\n");
     Ok(source)
+}
+
+fn encode_tag(prefix: &str, cap: CapName) -> String {
+    // Hex encoding is injective, valid after the alphabetic tag prefix,
+    // and avoids punctuation collisions (a.b versus a_b versus ab).
+    let mut tag = String::with_capacity(prefix.len() + cap.as_str().len() * 2);
+    tag.push_str(prefix);
+    for byte in cap.as_str().bytes() {
+        let _ = write!(tag, "{byte:02X}");
+    }
+    tag
+}
+
+/// Canonical Roc request union tag name (`Req<HEX>`) for `cap`.
+#[must_use]
+pub fn request_tag_name(cap: CapName) -> String {
+    encode_tag("Req", cap)
+}
+
+/// Canonical Roc result union tag name (`Got<HEX>`) for `cap`.
+#[must_use]
+pub fn result_tag_name(cap: CapName) -> String {
+    encode_tag("Got", cap)
 }
 
 /// A complete typed declaration pair for one composed capability surface.
@@ -117,6 +146,20 @@ pub struct RocCapabilityDeclarations {
     pub cap_req: String,
     /// Closed result union, including the required refusal case.
     pub cap_result: String,
+}
+
+impl RocCapabilityDeclarations {
+    /// Whether `cap_req` declares the canonical request tag for `cap`.
+    #[must_use]
+    pub fn has_request_tag(&self, cap: CapName) -> bool {
+        self.cap_req.contains(&request_tag_name(cap))
+    }
+
+    /// Whether `cap_result` declares the canonical result tag for `cap`.
+    #[must_use]
+    pub fn has_result_tag(&self, cap: CapName) -> bool {
+        self.cap_result.contains(&result_tag_name(cap))
+    }
 }
 
 /// Compose both declaration modules, or omit the pair for a pure platform.
@@ -130,7 +173,10 @@ pub fn compose_capability_declarations(
     purity: PurityLevel,
 ) -> Result<Option<RocCapabilityDeclarations>> {
     if request_names(doc)?.is_empty() {
-        return Ok(None);
+        if purity == PurityLevel::L1Pure {
+            return Ok(None);
+        }
+        bail!("empty request surface requires the pure platform ABI");
     }
 
     // Build both before returning so callers cannot publish a request-only
@@ -231,10 +277,16 @@ mod tests {
     }
 
     #[test]
-    fn pure_profile_composition_omits_the_capability_pair() {
+    fn pure_empty_profile_emits_no_request_or_result_declarations() {
         // Oracle: platform-pure.roc omits RocCap and wants for an empty surface.
+        let empty = doc(&[]);
+        assert_eq!(generate_cap_req(&empty, PurityLevel::L1Pure).unwrap(), "");
         assert_eq!(
-            compose_capability_declarations(&doc(&[]), PurityLevel::L1Pure).unwrap(),
+            generate_cap_result(&empty, PurityLevel::L1Pure).unwrap(),
+            ""
+        );
+        assert_eq!(
+            compose_capability_declarations(&empty, PurityLevel::L1Pure).unwrap(),
             None
         );
     }
@@ -393,5 +445,22 @@ mod tests {
         assert!(generate_cap_req(&requirements, PurityLevel::UnscopedImpure).is_err());
         requirements.schema_version = 999;
         assert!(generate_cap_req(&requirements, PurityLevel::UnscopedImpure).is_err());
+    }
+
+    #[test]
+    fn tag_name_helpers_match_generated_declarations() {
+        let time_now = CapName::parse("time.now").unwrap();
+        let random_u64 = CapName::parse("random.u64").unwrap();
+        assert_eq!(request_tag_name(time_now), "Req74696D652E6E6F77");
+        assert_eq!(result_tag_name(time_now), "Got74696D652E6E6F77");
+
+        let decls =
+            compose_capability_declarations(&doc(&["time.now"]), PurityLevel::UnscopedImpure)
+                .unwrap()
+                .unwrap();
+        assert!(decls.has_request_tag(time_now));
+        assert!(decls.has_result_tag(time_now));
+        assert!(!decls.has_request_tag(random_u64));
+        assert!(!decls.has_result_tag(random_u64));
     }
 }

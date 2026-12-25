@@ -25,7 +25,14 @@ fn byte_range_to_chunks_maps_aligned_and_partial_ranges() {
 
 #[test]
 fn empty_byte_range_never_selects_a_chunk() {
-    for offset in [0, 1, CHUNK_BYTES - 1, CHUNK_BYTES, CHUNK_BYTES + 1, u64::MAX] {
+    for offset in [
+        0,
+        1,
+        CHUNK_BYTES - 1,
+        CHUNK_BYTES,
+        CHUNK_BYTES + 1,
+        u64::MAX,
+    ] {
         let first = offset / CHUNK_BYTES;
         assert_eq!(
             byte_range_to_chunks(ByteRange::new(offset, offset)),
@@ -48,11 +55,9 @@ fn chunk_intervals_match_enumerated_bytes_at_boundaries() {
                 let touched: std::collections::BTreeSet<_> =
                     (start..end).map(|offset| offset / CHUNK_BYTES).collect();
                 match (touched.first(), touched.last()) {
-                    (Some(first), Some(last)) => assert_eq!(
-                        mapped,
-                        (*first, *last + 1),
-                        "range {start}..{end}"
-                    ),
+                    (Some(first), Some(last)) => {
+                        assert_eq!(mapped, (*first, *last + 1), "range {start}..{end}")
+                    }
                     _ => assert_eq!(mapped.0, mapped.1, "range {start}..{end}"),
                 }
             }

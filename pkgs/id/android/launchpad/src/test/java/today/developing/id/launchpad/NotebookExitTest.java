@@ -29,4 +29,46 @@ public class NotebookExitTest {
         assertEquals(IGNORE, exit.result(first, "true"));
         assertEquals(CONFIRM, exit.result(second, "false"));
     }
+
+    @Test public void cancelAdvancesGenerationAndNonPositiveTokensAreIgnored() {
+        NotebookExit exit = new NotebookExit();
+        assertEquals(false, exit.isChecking());
+        assertEquals(0L, exit.generation());
+
+        long first = exit.begin();
+        assertEquals(true, exit.isChecking());
+        assertEquals(first, exit.generation());
+        assertEquals(IGNORE, exit.result(0L, "true"));
+        assertEquals(IGNORE, exit.result(-1L, "true"));
+        assertEquals(true, exit.isChecking());
+
+        exit.cancel();
+        assertEquals(false, exit.isChecking());
+        assertEquals(first + 1L, exit.generation());
+        assertEquals(IGNORE, exit.result(first, "true"));
+    }
+
+    @Test public void currentTokenTimeoutAndCleanValueBehaveFailClosed() {
+        NotebookExit exit = new NotebookExit();
+        assertEquals(true, NotebookExit.isCleanValue("true"));
+        assertEquals(false, NotebookExit.isCleanValue("TRUE"));
+        assertEquals(false, NotebookExit.isCleanValue("false"));
+        assertEquals(false, NotebookExit.isCleanValue(null));
+
+        assertEquals(false, exit.isCurrentToken(0L));
+        assertEquals(false, exit.isCurrentToken(1L));
+
+        long first = exit.begin();
+        assertEquals(true, exit.isCurrentToken(first));
+        assertEquals(false, exit.isCurrentToken(first + 1L));
+
+        long second = exit.begin();
+        assertEquals(false, exit.isCurrentToken(first));
+        assertEquals(true, exit.isCurrentToken(second));
+        assertEquals(IGNORE, exit.timeout(first));
+        assertEquals(CONFIRM, exit.timeout(second));
+        assertEquals(false, exit.isChecking());
+        assertEquals(false, exit.isCurrentToken(second));
+        assertEquals(IGNORE, exit.timeout(second));
+    }
 }

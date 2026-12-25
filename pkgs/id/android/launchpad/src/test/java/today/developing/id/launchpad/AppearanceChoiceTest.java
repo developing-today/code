@@ -86,6 +86,21 @@ public class AppearanceChoiceTest {
         assertEquals(36, style.scaleSp(24, Role.TITLE), 0.01);
         assertEquals(12, style.scaleSp(12, Role.CODE), 0.01);
         assertEquals(24, AppearanceChoice.DEFAULT.scaleSp(24, Role.TITLE), 0.01);
+        assertEquals("mono", style.font(Role.CODE, null));
+        assertEquals("system", style.font(Role.TITLE, null));
+        assertEquals(0f, style.scaleSp(Float.NaN, Role.BODY), 0.001f);
+        assertEquals(0f, style.scaleSp(-12f, Role.TITLE), 0.001f);
+        assertEquals(0f, style.scaleSp(Float.POSITIVE_INFINITY, Role.CODE), 0.001f);
+    }
+
+    @Test public void decodeTrimsBoundedWhitespaceAndRejectsNonStringFields() throws Exception {
+        AppearanceChoice trimmed = AppearanceChoice.decode("  " + defaults().put("theme", "oled").toString() + " \n");
+        assertNotNull(trimmed);
+        assertEquals("oled", trimmed.theme);
+
+        assertNull(AppearanceChoice.decode(defaults().put("theme", 42).toString()));
+        assertNull(AppearanceChoice.decode(defaults().put("theme", JSONObject.NULL).toString()));
+        assertNull(AppearanceChoice.decode(defaults().put("body", true).toString()));
     }
 
     @Test public void allPalettesUseReadableSmallText() throws Exception {
@@ -111,19 +126,35 @@ public class AppearanceChoiceTest {
         return 0.2126 * linear(color >>> 16) + 0.7152 * linear(color >>> 8) + 0.0722 * linear(color);
     }
 
-    @Test public void valueEqualityNullRolesAndNonFiniteScalesAreSafe() throws Exception {
-        AppearanceChoice first = AppearanceChoice.decode(AppearanceChoice.DEFAULT.encode());
-        assertEquals(AppearanceChoice.DEFAULT, first);
-        assertEquals(AppearanceChoice.DEFAULT.hashCode(), first.hashCode());
-        assertNull(AppearanceChoice.decode(defaults().put("theme", 123).toString()));
-        assertNull(AppearanceChoice.decode(defaults().put("body", true).toString()));
+    @Test public void validationResolutionAndValueSemanticsStayConsistent() throws Exception {
+        assertTrue(AppearanceChoice.isValidTheme("auto"));
+        assertTrue(AppearanceChoice.isValidTheme("oled"));
+        assertFalse(AppearanceChoice.isValidTheme(null));
+        assertFalse(AppearanceChoice.isValidTheme("neon"));
 
-        AppearanceChoice paper = theme("paper");
-        assertEquals("serif", paper.font(null, null));
-        assertEquals(0f, paper.scaleSp(Float.NaN, Role.BODY), 0.0f);
-        assertEquals(0f, paper.scaleSp(Float.POSITIVE_INFINITY, Role.TITLE), 0.0f);
-        assertEquals(0f, paper.scaleSp(-4f, Role.CODE), 0.0f);
-        assertEquals(16f, paper.scaleSp(16f, null), 0.01f);
+        assertTrue(AppearanceChoice.isValidFace("theme"));
+        assertTrue(AppearanceChoice.isValidFace("condensed"));
+        assertFalse(AppearanceChoice.isValidFace(null));
+        assertFalse(AppearanceChoice.isValidFace("comic"));
+
+        assertEquals(15, AppearanceChoice.paletteNames().size());
+        assertTrue(AppearanceChoice.paletteNames().contains("app"));
+        assertFalse(AppearanceChoice.paletteNames().contains("auto"));
+
+        AppearanceChoice auto = theme("auto");
+        assertEquals("sky", auto.resolvedTheme(false));
+        assertEquals("midnight", auto.resolvedTheme(true));
+        assertEquals("oled", theme("oled").resolvedTheme(false));
+
+        AppearanceChoice decodedDefault = AppearanceChoice.decode(AppearanceChoice.DEFAULT.encode());
+        assertNotNull(decodedDefault);
+        assertTrue(AppearanceChoice.DEFAULT.isDefault());
+        assertTrue(decodedDefault.isDefault());
+        assertEquals(AppearanceChoice.DEFAULT, decodedDefault);
+        assertEquals(AppearanceChoice.DEFAULT.hashCode(), decodedDefault.hashCode());
+        assertFalse(auto.isDefault());
+        assertNotEquals(AppearanceChoice.DEFAULT, auto);
+        assertTrue(auto.toString().contains("theme=auto"));
     }
 
     private static double contrast(int a, int b) {

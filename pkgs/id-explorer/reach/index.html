@@ -133,12 +133,16 @@
       </div>
       <nav class="wakeModes" aria-label="Other ways to play">
         <a href="#rescue">Turn-based rescue</a
-        ><a href="#free">Free sail · Multiplayer ↗</a>
+        ><a href="#free">Free sail · Multiplayer</a
+        ><a href="/try/store/">Launchpad</a>
       </nav>
       <dialog id="surfDialog" aria-labelledby="surfCaption"></dialog>
     </section>
     <section hidden id="rescue" aria-label="Last Rescue campaign">
-      <a class="wakeReturn" href="#live">‹ Play Wake Rush in real time</a>
+      <nav aria-label="Launchpad">
+        <a class="wakeReturn" href="#live">‹ Play Wake Rush in real time</a>
+        · <a class="wakeReturn" href="/try/store/">Launchpad</a>
+      </nav>
       <div class="r-head">
         <div class="r-brand">
           <svg viewBox="0 0 56 56" aria-hidden="true">
@@ -173,7 +177,7 @@
         </div>
         <nav>
           <a id="toOcean" href="#free" title="Online ocean and Iroh crews"
-            >Free sail <span>↗</span></a
+            >Free sail</a
           >
           <button
             id="soundToggle"
@@ -314,7 +318,22 @@
                 <span>⚓</span> <span>Home<span id="homeCost"></span></span>
               </button>
               <button id="rescueUndo" title="Rewind one turn (Z)">
-                ↶ Undo
+                <svg
+                  aria-hidden="true"
+                  focusable="false"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  style="vertical-align: -0.2em"
+                >
+                  <path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 5 5" />
+                </svg>
+                Undo
               </button>
             </div>
           </div>
@@ -329,7 +348,10 @@
       <dialog id="rescueDialog" aria-labelledby="rescueTitle"></dialog>
     </section>
     <div id="sailing" hidden>
-      <a href="#live" id="backRescue">‹ Wake Rush</a>
+      <nav aria-label="Launchpad">
+        <a href="#live" id="backRescue">‹ Wake Rush</a>
+        · <a class="wakeReturn" href="/try/store/">Launchpad</a>
+      </nav>
       <header>
         <div class="brand">
           <svg class="crest" viewBox="0 0 60 60" aria-hidden="true">

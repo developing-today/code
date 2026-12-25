@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /** Narrow wire contract for the offline Notebook. No paths, arbitrary MIME or URI parameters. */
@@ -28,6 +29,28 @@ final class NotebookDocument {
         this.bytes = bytes;
     }
 
+    boolean isOpen() {
+        return bytes == null;
+    }
+
+    boolean isSave() {
+        return bytes != null;
+    }
+
+    int byteLength() {
+        return bytes == null ? 0 : bytes.length;
+    }
+
+    static String mimeForFormat(String format) {
+        if (format == null) return null;
+        switch (format) {
+            case "ipynb": return "application/x-ipynb+json";
+            case "html": return "text/html";
+            case "roc": return "text/x-roc";
+            default: return null;
+        }
+    }
+
     static boolean accepts(String page) {
         return OfflineAssets.page("notebook").equals(page);
     }
@@ -39,6 +62,7 @@ final class NotebookDocument {
     }
 
     static NotebookDocument parse(JSONObject fields) throws IOException, JSONException {
+        if (fields == null) throw new IOException("Invalid request.");
         int id = requestId(fields);
         if (id == 0) throw new IOException("Invalid request.");
         if ("open".equals(fields.opt("action")) && fields.length() == 2)
@@ -48,15 +72,13 @@ final class NotebookDocument {
                 || fields.length() != (fields.has("name") ? 5 : 4))
             throw new IOException("Unsupported file request.");
         String format = fields.getString("format");
-        String mime;
-        switch (format) {
-            case "ipynb": mime = "application/x-ipynb+json"; break;
-            case "html": mime = "text/html"; break;
-            case "roc": mime = "text/x-roc"; break;
-            default: throw new IOException("Unsupported export type.");
+        String mime = mimeForFormat(format);
+        if (mime == null) throw new IOException("Unsupported export type.");
+        Object rawName = fields.opt("name");
+        String stem = rawName instanceof String ? (String) rawName : "Notebook";
+        if (stem.toLowerCase(Locale.ROOT).endsWith("." + format)) {
+            stem = stem.substring(0, stem.length() - format.length() - 1);
         }
-        String stem = fields.optString("name", "Notebook");
-        if (stem.endsWith("." + format)) stem = stem.substring(0, stem.length() - format.length() - 1);
         if (!SAFE_STEM.matcher(stem).matches()) stem = "Notebook";
         String text = fields.getString("text");
         if (text.length() > EXPORT_LIMIT) throw new IOException("Export exceeds 1 MiB.");
@@ -68,7 +90,7 @@ final class NotebookDocument {
     }
 
     static String read(InputStream input) throws IOException {
-        if (input == null) throw new IOException("Invalid input.");
+        if (input == null) throw new IOException("Missing document stream.");
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] block = new byte[8192];
         int count;

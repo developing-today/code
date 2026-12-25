@@ -12,8 +12,9 @@
 # Jobs:
 # - pm-dashboard-backup (daily ~04:30): the PM dashboard / orchestration
 #   state set as a dated tar.zst with a sha256 manifest to the local
-#   backup dir, Cloudflare R2 (bucket supabase-backups, a legacy R2
-#   bucket name) and Google Drive
+#   backup dir, the dedicated backup Drive (0x111dev; the R2
+#   supabase-backups bucket until the R2 → Drive migration) and
+#   Google Drive
 #   (Cloud/cold-store/db-backups/pm-aggregator/<date>/), every copy
 #   sha256-verified, 30-day retention. Runs the code#1514 DB-dump script
 #   first when it exists at ~/tools/pm-stack-db-backup.sh, and its dumps
@@ -27,8 +28,8 @@
 # - laptop-state-backup (daily ~05:40): the small irreplaceable laptop
 #   state no other routine covers (code#1849) — ~/.local/state/opencode,
 #   ~/secrets/*.sops.yaml, ~/.ssh — as restic snapshots to a dedicated
-#   restic-laptop-state repository on each backend (local + R2 +
-#   Drive), same password key as repo-archive, independent
+#   restic-laptop-state repository on each backend (local + backup
+#   Drive + Drive), same password key as repo-archive, independent
 #   retention/listing. Script: ./laptop-state-backup.sh (vendored here;
 #   same Bitwarden-at-runtime credential pattern).
 # - opencode-db-backup (daily ~06:05): the OpenCode session database
@@ -41,8 +42,9 @@
 #   Bitwarden-at-runtime credential pattern).
 # - openclaw-backup (daily ~04:05): the OpenClaw state dir (~/.openclaw,
 #   minus the tmp/ and cache/ scratch trees) as a dated tar.zst with a
-#   sha256 manifest to the local backup dir, R2 (supabase-backups,
-#   openclaw/<date>/) and Google Drive (Cloud/cold-store/db-backups/
+#   sha256 manifest to the local backup dir, the backup Drive
+#   (supabase-backups tree, openclaw/<date>/) and Google Drive
+#   (Cloud/cold-store/db-backups/
 #   openclaw/<date>/), every copy sha256-verified, 30-day retention.
 #   The agent state DB is snapshotted with sqlite3 .backup so the
 #   archived copy is transaction-consistent. Script:
@@ -62,10 +64,11 @@
 #   the script stays as the rollback path until one nightly cycle
 #   has run on the verb.
 # - cold-store-nightly (daily 03:12): the cold-store reaper's nightly
-#   backup set (D1 exports, Turso exports) to Google
-#   Drive. Migrated from the sandbox 2026-10-28 (code#1723). Script:
-#   ~/tools/cold-store-nightly.sh (wrapper; the job script itself lives
-#   in developing-today/code, pkgs/cold-store-reaper).
+#   backup set (D1 exports, Turso exports) to Google Drive. The
+#   fleet-managed wrapper materializes credentials and then refreshes a
+#   dedicated checkout from origin/main before running the job script;
+#   it never reads the nightly script from the shared mutable checkout
+#   (code#6581, code#1723).
 # - cold-store-drill (monthly, day 1, 05:12; the script self-gates to
 #   Jan/Apr/Jul/Oct): restore drill for the cold-store backups.
 #   Script: ~/tools/cold-store-drill.sh (code#1723).
@@ -133,6 +136,12 @@ let
   watchdogPkg = pkgs.writeShellScriptBin "laptop-backups-watchdog" (
     builtins.readFile ./laptop-backups-watchdog.sh
   );
+  coldStoreNightlyLauncher = pkgs.writeShellScriptBin "cold-store-nightly-launcher" (
+    builtins.readFile ../../pkgs/cold-store-reaper/scripts/nightly-from-main.sh
+  );
+  coldStoreNightlyPkg = pkgs.writeShellScriptBin "cold-store-nightly" (
+    builtins.readFile ./cold-store-nightly.sh
+  );
   # The watchdog checks only the jobs that are enabled: a disabled job
   # has no run record and no timer, so requiring them would fail the
   # watchdog forever in a supported configuration.
@@ -172,7 +181,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Daily PM dashboard backup to local dir + R2 + Google Drive (code#1516).";
+        description = "Daily PM dashboard backup to local dir + backup Drive + Google Drive (code#1516).";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
@@ -203,7 +212,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Daily OpenClaw state backup (~/.openclaw) to local dir + R2 + Google Drive.";
+        description = "Daily OpenClaw state backup (~/.openclaw) to local dir + backup Drive + Google Drive.";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
@@ -229,7 +238,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Daily restic backup of the small irreplaceable laptop state (opencode state, secrets, ssh) to local + R2 + Drive (code#1849).";
+        description = "Daily restic backup of the small irreplaceable laptop state (opencode state, secrets, ssh) to local + backup Drive + Drive (code#1849).";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
@@ -264,8 +273,8 @@ in
       };
       script = lib.mkOption {
         type = lib.types.str;
-        default = "${home}/tools/cold-store-nightly.sh";
-        description = "Path of the cold-store nightly wrapper script to run.";
+        default = "${coldStoreNightlyPkg}/bin/cold-store-nightly";
+        description = "Fleet-managed wrapper: materialize credentials, then run the nightly script from a dedicated origin/main checkout.";
       };
     };
 
@@ -322,7 +331,12 @@ in
       meshClassBEnable = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "Check the daily class-B mesh runner's service result and latest per-database run record without enabling the separate quarterly restore-verification matrix.";
+        description = "Check the daily class-B runner result, failed cohort outcomes, and per-database snapshot age without enabling the separate quarterly restore-verification matrix.";
+      };
+      meshClassBMaxSnapshotAgeHours = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 384;
+        description = "Maximum age in hours for a class-B database's last successful snapshot (16 days allows the 14-day rotation, one retry night, and schedule jitter).";
       };
       meshEnable = lib.mkOption {
         type = lib.types.bool;
@@ -377,7 +391,7 @@ in
     systemd.user.services = lib.mkMerge [
       (lib.mkIf cfg.dashboard.enable {
         pm-dashboard-backup = {
-          Unit.Description = "Daily PM dashboard backup - local + R2 + Drive (code#1516, nix#976)";
+          Unit.Description = "Daily PM dashboard backup - local + backup Drive + Drive (code#1516, nix#976)";
           Service = {
             Type = "oneshot";
             ExecStart = "${dashboardPkg}/bin/pm-dashboard-backup";
@@ -400,7 +414,7 @@ in
       })
       (lib.mkIf cfg.openclaw.enable {
         openclaw-backup = {
-          Unit.Description = "Daily OpenClaw state backup - local + R2 + Drive";
+          Unit.Description = "Daily OpenClaw state backup - local + backup Drive + Drive";
           Service = {
             Type = "oneshot";
             ExecStart = "${openclawPkg}/bin/openclaw-backup";
@@ -432,7 +446,7 @@ in
       })
       (lib.mkIf cfg.state.enable {
         laptop-state-backup = {
-          Unit.Description = "Daily small-state restic backup - local + R2 + Drive (code#1849)";
+          Unit.Description = "Daily small-state restic backup - local + backup Drive + Drive (code#1849)";
           Service = {
             Type = "oneshot";
             ExecStart = "${statePkg}/bin/laptop-state-backup";
@@ -460,6 +474,13 @@ in
           Service = {
             Type = "oneshot";
             ExecStart = cfg.coldStoreNightly.script;
+            # code#6581: the job launcher comes from the nix store and
+            # refreshes its own origin/main checkout, so a scheduled run
+            # never inherits the shared development checkout's branch.
+            Environment = [
+              "COLD_STORE_LAUNCHER=${coldStoreNightlyLauncher}/bin/cold-store-nightly-launcher"
+              "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
+            ];
             # 360m, not 120m: on 2026-11-20 the atlas Turso dump
             # (past 10 GB) was still downloading when the 120m
             # timeout killed the run, and nothing after it was
@@ -490,12 +511,14 @@ in
             Type = "oneshot";
             ExecStart = "${watchdogPkg}/bin/laptop-backups-watchdog ${toString cfg.watchdog.maxAgeHours} ${watchdogJobs}";
             # LAPTOP_BACKUPS_OFFSITE_CHECK (#3914): the watchdog also
-            # asserts the dashboard backup's date dir exists on R2.
+            # asserts the dashboard backup's date dir exists on the backup Drive.
             # servicePath carries rclone and ~/tools/bin carries bws.
             Environment = [
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
               "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
+              "LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD=${home}/backups/mesh/class-b-last-success.json"
+              "LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS=${toString cfg.watchdog.meshClassBMaxSnapshotAgeHours}"
               "LAPTOP_BACKUPS_MESH_LEGS=${lib.concatStringsSep "," cfg.watchdog.meshLegs}"
               "LAPTOP_BACKUPS_MESH_STORES=${lib.concatStringsSep "," cfg.watchdog.meshStores}"
             ];

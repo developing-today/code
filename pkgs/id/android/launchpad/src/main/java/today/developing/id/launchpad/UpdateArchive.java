@@ -15,13 +15,17 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.function.IntConsumer;
 
 /** Only accepted, single-signer release APKs ever enter the FileProvider directory. */
 @SuppressWarnings("deprecation")
 final class UpdateArchive {
+    static final String CACHE_DIR_NAME = "launchpad-updates";
+    private static final java.util.regex.Pattern SHA256_HEX = java.util.regex.Pattern.compile("[0-9a-f]{64}");
     private final Context context;
     private final PackageManager packages;
     private final File directory;
@@ -36,7 +40,7 @@ final class UpdateArchive {
         signer = certificate(current);
         installed = code(current);
         version = current.versionName;
-        directory = new File(context.getCacheDir(), "launchpad-updates");
+        directory = new File(context.getCacheDir(), CACHE_DIR_NAME);
     }
 
     private static int flags() {
@@ -58,17 +62,69 @@ final class UpdateArchive {
         return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
     }
 
+    static String providerAuthority() {
+        return UpdateRelease.PACKAGE + ".updates";
+    }
+
+    static File apkFile(File directory, String sha256) {
+        if (directory == null || sha256 == null || !SHA256_HEX.matcher(sha256).matches()) return null;
+        return new File(directory, sha256 + ".apk");
+    }
+
     private File apk(UpdateRelease release) {
-        return new File(directory, release.hash + ".apk");
+        return apkFile(directory, release.hash);
+    }
+
+    static boolean isCachedFile(File file, long expectedSize) {
+        return file != null && expectedSize > 0 && file.isFile() && file.length() == expectedSize;
+    }
+
+    static boolean isValidApkFilename(String name) {
+        return name != null && name.length() > 4 && name.endsWith(".apk")
+                && !name.contains("/") && !name.contains("\\");
+    }
+
+    static int pruneDirectory(File dir) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
+        int deleted = 0;
+        for (File file : files) {
+            if (file.isFile() && isValidApkFilename(file.getName()) && file.delete()) {
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
+    static void moveIntoPlace(Path source, Path target) throws IOException {
+        if (source == null || target == null) throw new IOException("Missing update path");
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException fallback) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    static int pruneDirectory(File directory) {
+        if (directory == null || !directory.isDirectory()) return 0;
+        File[] files = directory.listFiles();
+        if (files == null) return 0;
+        int removed = 0;
+        for (File file : files) {
+            if (file.isFile() && file.getName().endsWith(".apk") && file.delete()) {
+                removed++;
+            }
+        }
+        return removed;
     }
 
     boolean cached(UpdateRelease release) {
-        return apk(release).length() == release.size;
+        return release != null && isCachedFile(apk(release), release.size);
     }
 
     void prune() {
-        File[] files = directory.listFiles();
-        if (files != null) for (File file : files) if (file.getName().endsWith(".apk")) file.delete();
+        pruneDirectory(directory);
     }
 
     private void check(UpdateRelease release, File file) throws IOException {
@@ -80,21 +136,25 @@ final class UpdateArchive {
     }
 
     void download(UpdateRelease release, IntConsumer progress) throws IOException {
+        if (release == null) throw new IOException("Missing release");
         File temp = File.createTempFile("launchpad-", ".apk", context.getCacheDir());
         try {
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 release.download(out, progress);
             }
             check(release, temp);
-            if (!directory.isDirectory() && !directory.mkdir()) throw new IOException("No update cache");
+            if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+                throw new IOException("No update cache");
+            }
             prune();
-            Files.move(temp.toPath(), apk(release).toPath(), StandardCopyOption.ATOMIC_MOVE);
+            moveIntoPlace(temp.toPath(), apk(release).toPath());
         } finally {
             temp.delete();
         }
     }
 
     Intent installer(UpdateRelease release) throws IOException {
+        if (release == null) throw new IOException("Missing release");
         File file = apk(release);
         try {
             try (FileInputStream in = new FileInputStream(file)) { release.verify(in, null, null); }
@@ -103,7 +163,7 @@ final class UpdateArchive {
             file.delete();
             throw untrusted;
         }
-        Uri uri = FileProvider.getUriForFile(context, UpdateRelease.PACKAGE + ".updates", file);
+        Uri uri = FileProvider.getUriForFile(context, providerAuthority(), file);
         return new Intent(Intent.ACTION_INSTALL_PACKAGE, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     }
 }

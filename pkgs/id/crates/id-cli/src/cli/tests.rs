@@ -147,7 +147,12 @@ fn test_cli_parse_compact_retention() {
             let cli = try_parse_on_big_stack(["id", "compact"]).unwrap();
             assert!(matches!(
                 cli.command,
-                Some(Command::Compact { json: false, retain_recent })
+                Some(Command::Compact {
+                    json: false,
+                    retain_recent,
+                    redb: false,
+                    data_dir: None,
+                })
                     if retain_recent == crate::commands::compact::DEFAULT_RETAIN_RECENT
             ));
             let cli = try_parse_on_big_stack([
@@ -165,7 +170,9 @@ fn test_cli_parse_compact_retention() {
                 cli.command,
                 Some(Command::Compact {
                     json: true,
-                    retain_recent: 0
+                    retain_recent: 0,
+                    redb: false,
+                    data_dir: None,
                 })
             ));
             for invalid in ["-1", "not-a-number", "4294967296"] {
@@ -975,6 +982,7 @@ fn test_cli_parse_peers_default() {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -990,6 +998,7 @@ fn test_cli_parse_peers_default() {
             assert!(!no_default_topic);
             assert!(!no_relay);
             assert!(!no_mdns);
+            assert!(!dht);
             assert!(node.is_none());
             assert!(!abuse);
         }
@@ -1974,6 +1983,26 @@ fn test_cli_parse_peers_no_mdns() {
     match cli.command {
         Some(Command::Peers { no_mdns, .. }) => {
             assert!(no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_peers_dht() {
+    // Oracle: S5.16 — DHT is strictly opt-in (false by default, true only with --dht).
+    let default_cli = parse_on_big_stack(["id", "peers"]);
+    match default_cli.command {
+        Some(Command::Peers { dht, no_mdns, .. }) => {
+            assert!(!dht);
+            assert!(!no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+    let dht_cli = parse_on_big_stack(["id", "peers", "--dht"]);
+    match dht_cli.command {
+        Some(Command::Peers { dht, .. }) => {
+            assert!(dht);
         }
         _ => panic!("Expected Peers command"),
     }
@@ -3190,6 +3219,39 @@ fn test_world_client_commands_never_dispatch_serve() {
 }
 
 #[test]
+fn world_announce_accepts_complete_pre_join_facts_inputs() {
+    let node = "ab".repeat(32);
+    let parsed = Cli::try_parse_from([
+        "id",
+        "world",
+        "announce",
+        "--key-file",
+        "world.key",
+        "--node",
+        &node,
+        "--name",
+        "Harbor",
+        "--ruleset",
+        "harbor-rules-v1",
+        "--capability",
+        "chat.say",
+        "--capability",
+        "players.list",
+        "--persistence-policy",
+        "local-durable",
+        "--platform",
+        "roc-world",
+        "--facts-epoch",
+        "2",
+    ]);
+
+    assert!(
+        parsed.is_ok(),
+        "pre-join facts flags should parse: {parsed:?}"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_roles_and_list_json() {
     let node = "a".repeat(64);
     let cli = parse_on_big_stack([
@@ -4380,6 +4442,11 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
+            HostedCommand::Sync { .. }
+            | HostedCommand::Custody { .. }
+            | HostedCommand::Export { .. } => {
+                unreachable!("unexpected hosted subcommand: {action}")
+            }
         };
         assert_eq!(index, expect, "{action}");
         let target = command.target();
@@ -4387,6 +4454,69 @@ fn test_cli_parse_hosted_actions() {
         assert_eq!(target.binding, HOSTED_BINDING);
         assert_eq!(target.key_file, Some(std::path::PathBuf::from("k.key")));
     }
+}
+
+#[test]
+fn test_cli_parse_hosted_export() {
+    let args = [
+        "id",
+        "hosted",
+        "export",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+        "--out",
+        "backup",
+    ];
+    match parse_hosted(&args).expect("export parses").1 {
+        HostedCommand::Export { out, target } => {
+            assert_eq!(out, PathBuf::from("backup"));
+            assert_eq!(target.binding, HOSTED_BINDING);
+        }
+        other => panic!("expected export, got {other:?}"),
+    }
+    assert!(parse_hosted(&args[..8]).is_err(), "--out is required");
+}
+
+#[test]
+fn test_cli_parse_hosted_pull_log_options() {
+    let base = [
+        "id",
+        "hosted",
+        "pull",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+    ];
+    let parse = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        parse_hosted(&args).map(|(_, command)| command)
+    };
+    match parse(&[]).expect("pull parses") {
+        HostedCommand::Pull {
+            log_group,
+            per_author,
+            ..
+        } => {
+            assert_eq!(log_group, None);
+            assert!(!per_author);
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--log-group", "peer:desk"]).expect("pull parses") {
+        HostedCommand::Pull { log_group, .. } => {
+            assert_eq!(log_group.as_deref(), Some("peer:desk"))
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--per-author"]).expect("pull parses") {
+        HostedCommand::Pull { per_author, .. } => assert!(per_author),
+        other => panic!("expected pull, got {other:?}"),
+    }
+    assert!(parse(&["--per-author", "--log-group", "peer:desk"]).is_err());
 }
 
 #[test]

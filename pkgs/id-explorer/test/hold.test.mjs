@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {installHold,installArcade,steerVector} from "../player/hold.mjs";
+import {getHoldMode,installArcade,installHold,installThrust,isHoldCapable,setHoldMode,steerVector} from "../player/hold.mjs";
+import {commandPad,commands,formatControlHint} from "../player/commands.mjs";
 
 // A manual clock allows exact checks of start, repeat and cancellation
 // independent of runner speed. Each fire executes one pending timer per lane.
@@ -161,4 +162,94 @@ test("independent paddle controls, repeated flight actions and no repeat for boa
     assert.ok(!clock);
     assert.equal(b.dataset.held,undefined);
   }
+});
+
+test("Cave Copter thrust follows pointer ownership and always releases", () => {
+  const win = new EventTarget();
+  const doc = Object.assign(new EventTarget(),{defaultView:win,hidden:false});
+  const button=Object.assign(new EventTarget(),{ownerDocument:doc,dataset:{},setPointerCapture(){}});
+  const sent=[];
+  const thrust=installThrust(button,key=>sent.push(key),()=>true);
+  function pointer(type,pointerId=1) {
+    button.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{button:0,pointerId}));
+  }
+  for (const release of ["pointerup","pointercancel","lostpointercapture"]) {
+    pointer("pointerdown");
+    pointer("pointerdown",2);
+    pointer(release,2);
+    assert.equal(sent.at(-1),"thrust-on");
+    pointer(release);
+    pointer("lostpointercapture");
+    assert.equal(sent.at(-1),"thrust-off");
+  }
+  pointer("pointerdown");
+  doc.hidden=true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(sent.at(-1),"thrust-off");
+  doc.hidden=false;
+  pointer("pointerdown");
+  thrust.destroy();
+  pointer("pointerdown");
+  assert.deepEqual(sent,Array.from({length:5},()=>["thrust-on","thrust-off"]).flat());
+});
+
+test("oracle: hold-mode preference toggles between hold-to-move and click-per-tick safely",()=>{
+  const map = new Map();
+  const db = { getItem:k=>map.get(k)??null, setItem:(k,v)=>map.set(k,v) };
+  assert.equal(getHoldMode(()=>db),"hold");
+  assert.equal(setHoldMode("tap",()=>db),"tap");
+  assert.equal(getHoldMode(()=>db),"tap");
+  assert.equal(setHoldMode("invalid",()=>db),"hold");
+  assert.equal(getHoldMode(()=>{ throw new Error("blocked"); }),"hold");
+  assert.ok(isHoldCapable("cave-copter"));
+  assert.ok(isHoldCapable("rune-caverns"));
+  assert.ok(isHoldCapable("sokoban"));
+
+  // In tap mode, pointerdown must not repeat or swallow the normal click.
+  const win = Object.assign(new EventTarget(),{ setTimeout(){ throw new Error("must not schedule"); }, clearTimeout(){} });
+  const doc = Object.assign(new EventTarget(),{ defaultView:win, hidden:false });
+  const btn = Object.assign(new EventTarget(),{ dataset:{key:"w"}, isConnected:true, setPointerCapture(){} });
+  const events = [];
+  installHold({ownerDocument:doc,querySelectorAll:()=>[btn]},"rune-caverns",k=>events.push(k),()=>true,{mode:"tap"});
+  btn.addEventListener("click",()=>events.push("w"));
+  btn.dispatchEvent(Object.assign(new Event("pointerdown"),{button:0,pointerId:1,detail:1}));
+  btn.dispatchEvent(Object.assign(new Event("pointerup"),{button:0,pointerId:1,detail:1}));
+  btn.dispatchEvent(Object.assign(new Event("click"),{button:0,pointerId:1,detail:1}));
+  assert.deepEqual(events,["w"]);
+});
+
+test("oracle: cave-copter engages thrust on press and cuts it once on release",()=>{
+  const win = Object.assign(new EventTarget(),{ setTimeout(){ return 1; }, clearTimeout(){} });
+  const doc = Object.assign(new EventTarget(),{ defaultView:win, hidden:false });
+  const btn = Object.assign(new EventTarget(),{ dataset:{key:"x"}, isConnected:true, setPointerCapture(){} });
+  const events = [];
+  const cancel = installHold({ownerDocument:doc,querySelectorAll:()=>[btn]},"cave-copter",k=>events.push(k),()=>true,{mode:"hold"});
+  assert.equal(btn.dataset.hold,"thrust");
+  btn.dispatchEvent(Object.assign(new Event("pointerdown"),{button:0,pointerId:1}));
+  assert.deepEqual(events,["x"]);
+  assert.equal(btn.dataset.held,"");
+  btn.dispatchEvent(Object.assign(new Event("pointerup"),{button:0,pointerId:1}));
+  btn.dispatchEvent(Object.assign(new Event("lostpointercapture"),{button:0,pointerId:1}));
+  assert.deepEqual(events,["x","x"]);
+  assert.equal(btn.dataset.held,undefined);
+  btn.dispatchEvent(Object.assign(new Event("pointerdown"),{button:0,pointerId:2}));
+  cancel();
+  assert.deepEqual(events,["x","x","x","x"]);
+});
+
+test("oracle: sokoban exposes touch directional pad, undo, restart and touch-safe hints",()=>{
+  const soko = commandPad("sokoban");
+  assert.deepEqual(soko.keys.map(([k])=>k),["u","l","d","r","undo","restart"]);
+  assert.deepEqual(commands("sokoban","arrowup"),["u"]);
+  assert.deepEqual(commands("sokoban","arrowdown"),["d"]);
+  assert.deepEqual(commands("sokoban","arrowleft"),["l"]);
+  assert.deepEqual(commands("sokoban","arrowright"),["r"]);
+  assert.deepEqual(commands("sokoban","undo"),["undo"]);
+  assert.deepEqual(commands("sokoban","restart"),["restart"]);
+  assert.deepEqual(commands("sokoban","uurd"),["uurd"]);
+  assert.deepEqual(commands("sokoban","episode 2"),["episode 2"]);
+
+  const touchHint = formatControlHint("X toggles the engine. B auto is for practice in the terminal. (Keyboard: X, V.)",true);
+  assert.doesNotMatch(touchHint,/B auto|Keyboard:/);
+  assert.match(touchHint,/Tap Engine to toggle thrust/);
 });

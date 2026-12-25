@@ -8,7 +8,7 @@ This chapter describes surfaces: the pages, stores, and jobs that report health,
 
 `/health` and `/api/health` are one assembly: a single health context feeds both (`aggregator/src/server.ts`). The page reports live probes for every stack service, feed section ages, last job runs, this dashboard's own render history, and the services-and-ports topology.
 
-The sources named in code are `aggregator/src/health.ts`, `stack-health.ts`, `host-health.ts`, `build-health.ts`, `watchdog*.ts`, and `slo*.ts`, plus one component outside the aggregator package: the host-health collector (`pm-stack/host-health-collector.py`), a laptop user service on a 5-minute timer (`pm-host-health` service and timer). The collector writes the JSON snapshot the aggregator derives watchdog tier items from (#10141). It exists because the packaged aggregator cannot collect host state itself; the snapshot carries the claimant mode file, the backup last-run record, the running OpenCode service executable revision compared with the repository flake pin, and user-unit and timer states for pm-git-sync, pm-projector-reconcile, pm-kaneo-sync-guard, and pm-dashboard-backup.
+The sources named in code are `aggregator/src/health.ts`, `stack-health.ts`, `host-health.ts`, `build-health.ts`, `watchdog*.ts`, and `slo*.ts`, plus one component outside the aggregator package: the host-health collector (`pm-stack/host-health-collector.py`), a laptop user service on a 5-minute timer (`pm-host-health` service and timer). The collector writes the JSON snapshot the aggregator derives watchdog tier items from (#10141). It exists because the packaged aggregator cannot collect host state itself; the snapshot carries the claimant mode file, the backup last-run record, the running OpenCode service executable revision compared with the repository flake pin, and user-unit states for `pm-git-sync`, `pm-projector-reconcile`, `pm-kaneo-sync-guard`, and `pm-dashboard-backup`, plus the matching `.timer` states for all four units and `pm-host-health.timer` itself.
 
 `/api/health` also exposes the host snapshot’s OpenCode runtime state (`match`, `mismatch`, `unknown`, or `down`); this is based on `/proc/<MainPID>/exe`, not just the configured service command. `/api/health` also returns the render registry: one entry per manifest page with its route, last rendered time, and ok flag (#1147). One page was outside that registry by a manifest gap: `/decisions/\<setId\>` was missing from `SUBROUTE_PARENTS`, so decision-page renders were not counted there (D8; fixed 2026-11-30, #17449 — see [Question sets and the answer-back flow](questions-and-answers.md)).
 
@@ -24,12 +24,13 @@ A hook incident enters the same alert pipeline as every other incident; its path
 
 ## Report-only monitors
 
-fleet-monitor (`pm-stack/fleet-monitor/`) holds two Python monitors. Both are report-only: a finding is a report, never an automatic repair and never a failure state.
+fleet-monitor (`pm-stack/fleet-monitor/`) holds three Python monitors. All three are report-only: a finding is a report, never an automatic repair and never a failure state.
 
 - `epic_close_check.py` is the weekly adapter for the aggregator's epic closure gate. A blocked epic is a finding, not a failure. The gate itself is described in [The roadmap hierarchy: initiatives, projects, epics, aggregators](roadmap-hierarchy.md).
 - `review_loop_checks.py` is the second monitor; the survey names it and its report-only character, and this chapter claims no more than that.
+- `content_creation_gap.py` (#2227) is the report-only adapter for the content-creation gap detector (`content_throttle.py gap-check`), printing one JSON record on exit 0 and surfacing alerts on detector exit 2.
 
-Both monitors carry tests. Their last commit in the surveyed clone is 2026-11-22.
+All three monitors carry unit tests (`test_epic_close_check.py`, `test_review_loop_checks.py`, and `test_content_creation_gap.py`).
 
 ## The quota and usage pages
 
@@ -45,7 +46,7 @@ The console carries its own smaller equivalents: the `#more/platform`, `#more/re
 Four exporter and checker components feed the pages above. None of them renders a page; each writes a store or a snapshot that a page reads.
 
 - **quota-check** (`pm-stack/quota-check/`) is one helper: `turso-mirror-read.py` (#6828). It reads the fleet-platform and fleet-mirror Turso databases per database over the libsql HTTP interface, with per-database tokens fetched by secret name and a single fallback. It explicitly does not use the Turso CLI's org token.
-- **provider-usage** (`pm-stack/provider-usage/`) is `check-usage.py`: a provider-usage and OpenCode fleet snapshot written for the "Jules keeper job", which consults the snapshot when choosing a failover model. `reconcile.py` and tests accompany it. Its snapshot paths point into a goal workspace, which marks it as a Muse-side job's tooling kept in the repository.
+- **provider-usage** (`pm-stack/provider-usage/`) is `check-usage.py`: a provider-usage and OpenCode fleet snapshot written for the "Jules keeper job", which consults the snapshot when choosing a failover model. `reconcile.py`, `daily_reconcile.py` (the daily driver for the #1270 three-leg plan reconciliation diff, exiting `2` on a missing plan store and `3` on unreadable input), and their unit tests (`test_reconcile.py`, `test_daily_reconcile.py`) accompany it. Its snapshot paths point into a goal workspace, which marks it as a Muse-side job's tooling kept in the repository.
 - **Browser-dependent exporters** (`pm-stack/exporters/`) are the watchdog core for quota sources reachable only through a logged-in website (#6032). The decision core is built and tested: failure classes and a repair ladder in `watchdog-state.ts`, and the top-rung hand-off in `watchdog-escalation.ts` (incident issue first, then a queue task, then a NEEDS DREW surfacing line). The only adapter present is a synthetic fixture; Mistral is named as the first real adopter, with the Claude console and Open Design named as later adopters. Live per-provider production use is UNVERIFIED: only the fixture adapter ships.
 - **Dedicated exporters.** `pm-stack/cloudflare-export/` (`cloudflare-quota-export.mjs`, service and timer) exports Cloudflare quota and usage into the quota system. `pm-stack/meta-exporter/` (`meta-quota-export.mjs`, service and timer) exports Meta quota and usage; its README records a flow limitation — an absent tab yields a null pay-as-you-go balance field. opencode-usage-export reads the OpenCode session store into the same surfaces and is treated in [Scheduled jobs and the history they keep](scheduled-jobs.md).
 

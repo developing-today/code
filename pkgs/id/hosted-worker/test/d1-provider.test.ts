@@ -197,56 +197,52 @@ test("the env builder needs both bindings and a real account id", () => {
     cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: "nope", D1_PROVISIONING_API_TOKEN: TOKEN }),
     null,
   );
+  assert.equal(
+    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: "   " }),
+    null,
+  );
+  assert.equal(
+    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: "tok\r\nX: y" }),
+    null,
+  );
   assert.ok(
     cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: TOKEN }) instanceof
       CloudflareD1Provider,
   );
 });
 
-test("findDatabase follows multi-page result_info, normalizes apiBase slashes, and validates timeoutMs", async () => {
-  const seenSignals: Array<AbortSignal | null | undefined> = [];
-  const seenUrls: string[] = [];
-  const paginatedFetch = async (input: string, init?: RequestInit): Promise<Response> => {
-    seenUrls.push(input);
-    seenSignals.push(init?.signal);
-    const url = new URL(input);
-    const page = Number(url.searchParams.get("page") ?? "1");
-    if (page === 1) {
-      return new Response(
-        JSON.stringify({
-          success: true,
-          result: [{ uuid: "near-1", name: `${NAME}-suffix` }],
-          result_info: { page: 1, total_pages: 2 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return new Response(
-      JSON.stringify({
-        success: true,
-        result: [{ uuid: "page2-uuid", name: NAME }],
-        result_info: { page: 2, total_pages: 2 },
-      }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    );
-  };
+test("provider rejects blank/CRLF tokens, normalizes apiBase, validates jurisdiction, and ignores null lookup rows", async () => {
+  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: "   " }), /no API token/);
+  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: "abc\ndef" }), /invalid header/);
 
-  assert.throws(
-    () => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: TOKEN, timeoutMs: 0 }),
-    /timeoutMs/,
-  );
-
+  const api = fakeApi();
   const p = new CloudflareD1Provider({
     accountId: ACCOUNT,
     apiToken: TOKEN,
+    fetch: api.fetchFn,
     apiBase: "https://api.cloudflare.com/client/v4///",
-    timeoutMs: 5_000,
-    fetch: paginatedFetch,
   });
+
+  const badJurisdiction = await providerError(
+    p.createDatabase({
+      requestId: REQUEST,
+      tenantId: TENANT,
+      jurisdiction: "ap" as unknown as "us",
+      backend: "d1",
+    }),
+  );
+  assert.equal(badJurisdiction.retryable, false);
+  assert.equal(api.seen.length, 0);
+
+  const made = await p.createDatabase({ requestId: REQUEST, tenantId: TENANT, jurisdiction: "us", backend: "d1" });
+  assert.equal(api.seen[0]?.url, `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/d1/database`);
+
+  api.script.push(() =>
+    api.json({
+      success: true,
+      result: [null, "corrupt", [], { uuid: made.dbId, name: tenantDatabaseName(REQUEST) }],
+    }),
+  );
   const found = await p.findDatabase(REQUEST);
-  assert.deepEqual(found, { dbId: "page2-uuid" });
-  assert.equal(seenUrls.length, 2);
-  assert.ok(!seenUrls[0].includes("//accounts/"), "trailing slashes on apiBase are stripped");
-  assert.ok(seenUrls[1].includes("&page=2"));
-  assert.ok(seenSignals[0] instanceof AbortSignal);
+  assert.deepEqual(found, made);
 });

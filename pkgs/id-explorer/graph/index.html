@@ -2,15 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Connections · ID Explorer</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Connections · ID Launchpad</title>
     <link rel="stylesheet" href="./graph.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body>
     <header>
-      <a class="brand" href="../"><b>ID</b> Explorer</a
-      ><span>Local collection</span>
+      <a class="brand" href="/try/store/"><b>ID</b> Launchpad</a
+      ><span data-id-sync-badge data-state="local-cache">In this tab</span>
     </header>
     <main>
       <div class="intro">
@@ -39,7 +42,8 @@
         <span id="counts"></span><span id="missing"></span>
       </div>
       <p id="status" role="status">
-        Local until you publish. Download your work before leaving.
+        Stays in this tab until you download a pack or explicitly publish to
+        Cloudflare when signed in to Launchpad.
       </p>
       <details id="public" hidden>
         <summary>Public collections</summary>
@@ -67,21 +71,14 @@
               Only a complete pack sends file bytes and note text.
             </p>
             <p>
-              <a href="/try/store/" target="_blank" rel="noopener noreferrer"
-                >Sign in to publish</a
-              >
+              <a href="/try/store/">Sign in to publish</a>
               · Up to 250 objects and 8 MiB
             </p>
             <div class="tools">
               <button id="publishRefs">Publish references</button>
               <button id="publishFull">Publish complete pack</button>
             </div>
-            <a
-              id="permalink"
-              hidden
-              target="_blank"
-              rel="noopener noreferrer"
-            ></a>
+            <a id="permalink" hidden></a>
           </div>
         </div>
         <form id="public-search-form" class="exchange">

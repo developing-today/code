@@ -521,3 +521,48 @@ test("publication routes fail closed: unknown route, missing binding, missing pu
   assert.equal(keylessRes.status, 503);
   assert.equal(((await keylessRes.json()) as { error: string }).error, "publication_unavailable");
 });
+
+test("public plane fails closed on malformed read contentId, non-numeric content-length, and oversized bodies", async () => {
+  const world = publicPlaneWorld();
+  await seed(world);
+  const stub = publicPlaneStub(world.ns as never, "us");
+
+  // Malformed contentId on GET /v1/publications/read/<bad> fails closed 400 before ETag/If-None-Match handling.
+  const badRead = await stub.fetch(
+    new Request("https://hosted.internal/v1/publications/read/not-a-sha256", {
+      method: "GET",
+      headers: { [HDR_PUBLICATION_PUBLISHER]: PUBLISHER, "if-none-match": "*" },
+    }),
+  );
+  assert.equal(badRead.status, 400);
+
+  // Non-numeric content-length fails closed with 400 invalid_body (not 413).
+  const badLen = await stub.fetch(
+    new Request("https://hosted.internal/v1/publications/mint", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "abc",
+        [HDR_PUBLICATION_PUBLISHER]: PUBLISHER,
+      },
+      body: JSON.stringify({ content_id: "ab".repeat(32) }),
+    }),
+  );
+  assert.equal(badLen.status, 400);
+  assert.equal(((await badLen.json()) as { error: string }).error, "invalid_body");
+
+  // Declared content-length above 4096 bytes fails closed with 413 body_too_large.
+  const overLen = await stub.fetch(
+    new Request("https://hosted.internal/v1/publications/mint", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "4097",
+        [HDR_PUBLICATION_PUBLISHER]: PUBLISHER,
+      },
+      body: "{}",
+    }),
+  );
+  assert.equal(overLen.status, 413);
+  assert.equal(((await overLen.json()) as { error: string }).error, "body_too_large");
+});

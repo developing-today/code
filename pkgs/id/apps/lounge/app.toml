@@ -2,7 +2,9 @@
 id = "lounge"
 name = "Lounge"
 version = "0.1.0"
-description = "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio."
+description = "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

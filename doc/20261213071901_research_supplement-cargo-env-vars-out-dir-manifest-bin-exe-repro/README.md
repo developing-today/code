@@ -45,3 +45,8 @@ Embedding `env!("CARGO_BIN_EXE_<name>")`, `env!("CARGO_MANIFEST_DIR")`, or `env!
 - [Changelog -- The Cargo Book](https://doc.rust-lang.org/beta/cargo/CHANGELOG.html)
 - [rust-lang/cargo#8593: Compile-Time vs Runtime Environment Variables](https://github.com/rust-lang/cargo/issues/8593)
 - [Yocto Project Bug 16094: Cargo-Based Test Package Reproducibility](https://bugzilla.yoctoproject.org/show_bug.cgi?id=16094)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Integration test fails with `VarError::NotPresent` | Calling `std::env::var("CARGO_BIN_EXE_...")` at runtime when Cargo only sets it at compile time | Use `std::env::var_os(...).or_else(|| option_env!(...).map(Into::into))` so both `cargo test` and external runners work |
+| Non-reproducible binaries leaking build-host paths | Baking `env!("CARGO_MANIFEST_DIR")` or `env!("OUT_DIR")` strings into production code | Restrict `OUT_DIR` to `include!`/`include_bytes!` and never bake host manifest paths into release artifacts |
+| Fragile `Cargo.toml` path joins | Manually appending `/Cargo.toml` to `CARGO_MANIFEST_DIR` | Use `CARGO_MANIFEST_PATH` where supported (modern Cargo) or `Path::join` |

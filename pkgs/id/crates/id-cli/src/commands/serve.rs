@@ -55,11 +55,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use anyhow::ensure;
-use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
 use iroh::{
     endpoint::{Connection, Endpoint},
@@ -69,7 +68,6 @@ use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
-use iroh_mdns_address_lookup::MdnsAddressLookup;
 use p2panda_core::Hash;
 #[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 use rand::RngExt as _;
@@ -91,7 +89,7 @@ use id_core::waiting::AuthorKey;
 use id_events::groups::{Key as GroupKey, Projection};
 use id_groups::groups::log::GroupLog;
 use id_groups::groups::warnings::{Evaluator, Observation, Warning};
-use id_store::store::{load_or_create_keypair, open_store};
+use id_store::store::{load_or_create_keypair, open_store_with_gc};
 use id_store::tags::TagStore;
 #[cfg(feature = "web")]
 use id_sync::forwarding_sink::ForwardingSink;
@@ -102,6 +100,8 @@ use id_sync::relay_gate::RelayGate;
 #[cfg(feature = "web")]
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
+mod blob_retention;
+pub(super) mod discovery_wiring;
 mod gossip;
 mod protocols;
 mod resources;
@@ -132,12 +132,12 @@ pub use worlds::{
 // `worlds` gates its world-hosting items behind `feature = "world-state"`; these
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
+pub use worlds::WORLDS_DIR;
+#[cfg(feature = "world-state")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
     resolve_compiler,
 };
-#[cfg(feature = "world-state")]
-pub use worlds::{WORLDS_DIR, world_dir};
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
@@ -147,6 +147,7 @@ use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_
 /// that closes the pipe after the first line, or a test harness): the status
 /// lines are informational. The lock file, not stdout, is how clients find
 /// the server.
+#[collapse_debuginfo(yes)]
 macro_rules! status {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -156,6 +157,7 @@ macro_rules! status {
 
 /// Like [`status!`], for stderr.
 #[cfg(any(feature = "web", feature = "world-state"))]
+#[collapse_debuginfo(yes)]
 macro_rules! status_err {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -256,7 +258,7 @@ impl ServeInfo {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// if let Some(info) = get_serve_info().await {
 ///     println!("Serve running: {}", info.node_id);
 ///     // Connect to info.addrs...
@@ -958,8 +960,49 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // local CLI/REPL work with no setup), `--allow-node`, and `.iroh-allowed`.
     let access = build_access_policy(node_id, &allow_node, open_writes).await?;
 
-    let store = open_store(ephemeral).await?;
+    #[cfg(feature = "world-state")]
+    let blob_cache_max_bytes = started_server_config
+        .as_ref()
+        .and_then(|started| started.config.storage().fetched_blob_cache_bytes);
+    #[cfg(not(feature = "world-state"))]
+    let blob_cache_max_bytes: Option<u64> = None;
+    #[cfg(feature = "web")]
+    let blob_lru = match (ephemeral, blob_cache_max_bytes) {
+        (false, Some(_)) => {
+            match blob_retention::BlobLru::open(Path::new(STORE_PATH).join("fetched-blob-lru.json"))
+            {
+                Ok(lru) => Some(lru),
+                Err(error) => {
+                    warn!(%error, "blob LRU: disabled; could not load its state");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    #[cfg(not(feature = "web"))]
+    let blob_lru: Option<blob_retention::BlobLru> = None;
+    #[cfg(feature = "web")]
+    let gc_store = Arc::new(OnceLock::new());
+    #[cfg(feature = "web")]
+    let gc_worlds = Arc::new(OnceLock::<Arc<crate::blob_gate::RefreshingWorlds>>::new());
+    #[cfg(feature = "web")]
+    let blob_gc = match (ephemeral, blob_cache_max_bytes, blob_lru.as_ref()) {
+        (false, Some(max_bytes), Some(lru)) => Some(blob_retention::gc_config(
+            max_bytes,
+            lru.clone(),
+            Arc::clone(&gc_store),
+            Arc::clone(&gc_worlds),
+        )),
+        _ => None,
+    };
+    #[cfg(not(feature = "web"))]
+    let blob_gc = None;
+
+    let store = open_store_with_gc(ephemeral, blob_gc).await?;
     let store_handle = store.as_store();
+    #[cfg(feature = "web")]
+    let _ = gc_store.set(store_handle.clone());
 
     let resolved_defaults = resolve_config(
         &bootstrap,
@@ -979,21 +1022,16 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // The build's defaults.json can disable relays without --no-relay, so
     // everything downstream asks the resolved policy, not the flag.
     let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let discovery_mode = discovery_wiring::resolve_discovery_mode(dht, no_mdns, gossip_enabled)?;
+    let dht_policy = discovery_mode.dht_policy.clone();
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
-    if !no_mdns {
-        builder = builder.address_lookup(MdnsAddressLookup::builder());
-    }
-    let dht_policy = id_sync::dht::DhtPolicy::from_server(dht);
-    #[cfg(feature = "dht")]
-    if dht_policy.is_on() {
-        builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
-    }
-    #[cfg(not(feature = "dht"))]
-    if dht_policy.is_on() {
-        warn!(
-            "--dht was requested, but `id` was compiled without the optional `dht` feature; DHT lookup is not active"
-        );
-    }
+    let relay_dht_guard = discovery_wiring::resolve_relay_and_dht_guard(
+        &dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    builder = discovery_wiring::apply_relay_and_dht_guard(builder, &dht_policy, &relay_dht_guard)?;
     if iroh_port != 0 {
         builder = builder.bind_addr(std::net::SocketAddrV4::new(
             Ipv4Addr::UNSPECIFIED,
@@ -1001,6 +1039,11 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         ))?;
     }
     let endpoint = builder.bind().await?;
+    let mdns_handle = if discovery_mode.mdns_enabled {
+        Some(discovery_wiring::attach_mdns_lookup_with_pump(&endpoint, gossip_enabled).await?)
+    } else {
+        None
+    };
 
     // Do not announce readiness before the endpoint is reachable through
     // its home relay (#3028). The wait is bounded and non-fatal: a dead
@@ -1096,13 +1139,18 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // Without the store there is no document source to index, so blob reads stay
     // ungated this run — push-only, as before — and serve says so at startup.
     #[cfg(feature = "web")]
+    let mut blob_gate_reference_ready = false;
+    #[cfg(feature = "web")]
     let blob_gate: Option<Arc<crate::blob_gate::RefreshingWorlds>> = match &event_events {
         Some(events) => {
             // A failed first build has no previous fold to keep: the gate
             // starts empty — fail-closed, as before — and the refresh task
             // below retries on its cadence (#13821).
             let folded = match build_blob_gate(events, &store_handle, &groups_log).await {
-                Ok(folded) => folded,
+                Ok(folded) => {
+                    blob_gate_reference_ready = true;
+                    folded
+                }
                 Err(error) => {
                     tracing::error!(
                         "blob gate: initial build failed: {error:#}; \
@@ -1124,6 +1172,36 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         warn!(
             "blob gate (#173): inactive — the event store is only opened with the web UI, \
              so blob reads are not membership-checked this run"
+        );
+    }
+    #[cfg(feature = "web")]
+    if let Some(max_bytes) = blob_cache_max_bytes {
+        match (
+            blob_lru.as_ref(),
+            blob_gate.as_ref(),
+            blob_gate_reference_ready,
+            ephemeral,
+        ) {
+            (Some(_), Some(gate), true, false) => {
+                if gc_worlds.set(Arc::clone(gate)).is_err() {
+                    warn!("blob LRU: could not publish the initial blob-reference snapshot");
+                } else {
+                    status!(
+                        "blob cache LRU: enabled (untagged fetched-blob cap {max_bytes} bytes); Iroh tags are outside the cap, and world-referenced untagged blobs may be retained over it"
+                    );
+                }
+            }
+            (_, _, _, true) => status!("blob cache LRU: disabled for ephemeral storage"),
+            (None, _, _, _) => {
+                status!("blob cache LRU: disabled; its use-state file could not be loaded")
+            }
+            _ => warn!("blob cache LRU: disabled; a valid blob-reference index is unavailable"),
+        }
+    }
+    #[cfg(not(feature = "web"))]
+    if blob_cache_max_bytes.is_some() {
+        warn!(
+            "blob cache LRU: configured but disabled because this build has no blob-gate reference index"
         );
     }
 
@@ -1159,14 +1237,17 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let blobs = match &blob_gate {
         Some(gate) => BlobsProtocol::new(
             &store_handle,
-            Some(crate::blob_gate::blob_events_with_blocks_and_range_budgets(
-                Arc::clone(gate),
-                crate::blob_gate::BlobPolicy::default(),
-                access.clone(),
-                None,
-                local_readers,
-                blob_range_budgets,
-            )),
+            Some(
+                crate::blob_gate::blob_events_with_blocks_and_range_budgets_and_activity(
+                    Arc::clone(gate),
+                    crate::blob_gate::BlobPolicy::default(),
+                    access.clone(),
+                    None,
+                    local_readers,
+                    blob_range_budgets,
+                    blob_lru.as_ref().map(blob_retention::BlobLru::observer),
+                ),
+            ),
         ),
         None => BlobsProtocol::new(
             &store_handle,
@@ -1632,6 +1713,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         }
         None => router_builder,
     };
+    let (router_builder, _announcements) =
+        id_sync::dht::directory::install(router_builder, &key, dht_policy.is_on()).await?;
     let router = router_builder.spawn();
     info!("serve startup: router spawned (#190 breadcrumb)");
 
@@ -1685,29 +1768,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         })
     });
 
-    if gossip_enabled {
+    let mdns_bridge = if gossip_enabled {
         let config = resolved_defaults;
-
-        let dtt_topic_id = TopicId::new(config.topic.clone());
-
-        // Convert iroh SecretKey to ed25519-dalek types for RecordPublisher
         let dalek_signing_key = ed25519_dalek::SigningKey::from_bytes(&key.to_bytes());
-
-        let record_publisher = RecordPublisher::new(
-            dtt_topic_id,
-            dalek_signing_key,
-            None,
-            config.topic_secret.clone(),
-            distributed_topic_tracker::Config::default(),
-        );
-
-        // Join gossip topic with auto-discovery (non-blocking)
-        let gossip_topic = gossip
-            .subscribe_and_join_with_auto_discovery_no_wait(record_publisher)
-            .await?;
-        let (sender, receiver) = gossip_topic.split().await?;
-
-        // Join bootstrap peers (both defaults and CLI-provided, already merged)
         let bootstrap_node_ids: Vec<EndpointId> = config
             .bootstrap
             .iter()
@@ -1718,10 +1781,19 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 })
             })
             .collect();
-        if !bootstrap_node_ids.is_empty() {
-            info!("joining {} bootstrap peer(s)", bootstrap_node_ids.len());
-            sender.join_peers(bootstrap_node_ids, None).await?;
-        }
+        // Avoid leaking queries to DTT's hardcoded public Mainline seeds when
+        // an operator pinned ID_PUBLIC_RELAY (directory::install still uses dht_policy).
+        let (sender, receiver, backend) = discovery_wiring::subscribe_gossip_with_policy(
+            &gossip,
+            &config.topic,
+            &config.topic_secret,
+            dalek_signing_key,
+            bootstrap_node_ids,
+            &relay_dht_guard.gossip_dht_policy,
+        )
+        .await?;
+        let bridge = mdns_handle
+            .map(|mdns| discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone()));
 
         // Spawn background gossip task
         let gossip_peer_discovery = peer_discovery.clone();
@@ -1746,8 +1818,17 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             .await;
         });
 
-        status!("peers: gossip enabled (topic: {})", config.topic);
-    }
+        status!(
+            "peers: gossip enabled (topic: {}, backend: {:?}, mdns: {}, dht: {})",
+            config.topic,
+            backend,
+            discovery_mode.mdns_enabled,
+            dht_policy.is_on()
+        );
+        bridge
+    } else {
+        None
+    };
 
     let serve_node_id = router.endpoint().id();
     let bound_addrs = router.endpoint().bound_sockets();
@@ -1856,6 +1937,14 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     if !gossip_enabled {
         status!("peers: disabled");
+        status!(
+            "dht: {}",
+            if dht_policy.is_on() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
     }
     if no_mdns {
         status!("mdns: disabled");
@@ -2002,7 +2091,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             )
             .await?;
             surface.default_home().set_native_app_executor(Arc::new(
-                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
+                protocols::ServeNativeAppExecutor::load(&apps_root),
             ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(
@@ -2274,6 +2363,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // normal shutdown path below lets `store.shutdown()` drain and
     // commit the pending batch first.
     wait_for_shutdown_signal().await?;
+    if let Some(bridge) = mdns_bridge {
+        bridge.shutdown();
+    }
     remove_serve_lock(serve_lock).await?;
     router.shutdown().await?;
     #[cfg(feature = "web")]

@@ -50,7 +50,10 @@ def api(path, *, optional=False):
         stderr = (result.stderr or b"").decode("utf-8", "replace").strip()
         detail = stderr.splitlines()[-1] if stderr else "no stderr"
         raise ValueError(f"gh api {path} failed with exit {result.returncode}: {detail}")
-    return json.loads(result.stdout)
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"gh api {path} returned invalid JSON") from exc
 
 
 def release(*args):
@@ -63,42 +66,64 @@ def digest(path):
 
 
 def trusted(run, artifact):
-    origin = artifact["workflow_run"]
+    if not isinstance(run, dict) or not isinstance(artifact, dict):
+        return False
+    origin = artifact.get("workflow_run")
+    repo = run.get("repository")
+    head_repo = run.get("head_repository")
+    head_sha = run.get("head_sha")
+    size = artifact.get("size_in_bytes")
+    if (
+        not isinstance(origin, dict)
+        or not isinstance(repo, dict)
+        or not isinstance(head_repo, dict)
+        or not isinstance(head_sha, str)
+        or type(size) is not int
+    ):
+        return False
     return (
-        run["path"] == WORKFLOW
-        and run["status"] == "completed"
-        and run["conclusion"] == "success"
-        and run["repository"]["full_name"] == REPO
-        and run["head_repository"]["full_name"] == REPO
-        and run["id"] == origin["id"]
-        and run["head_sha"] == origin["head_sha"]
-        and re.fullmatch(SHA, run["head_sha"])
-        and artifact["name"] == ARTIFACT
-        and not artifact["expired"]
-        and 0 < artifact["size_in_bytes"] <= sum(LIMITS.values()) + 65536
+        run.get("path") == WORKFLOW
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        and repo.get("full_name") == REPO
+        and head_repo.get("full_name") == REPO
+        and run.get("id") == origin.get("id")
+        and head_sha == origin.get("head_sha")
+        and bool(re.fullmatch(SHA, head_sha))
+        and artifact.get("name") == ARTIFACT
+        and artifact.get("expired") is False
+        and 0 < size <= sum(LIMITS.values()) + 65536
         and (
-            (run["event"] in ("push", "workflow_dispatch") and run["head_branch"] == "main")
-            or run["event"] == "release"
+            (run.get("event") in ("push", "workflow_dispatch") and run.get("head_branch") == "main")
+            or run.get("event") == "release"
         )
     )
 
 
 def version_at(sha):
     data = api(f"contents/{PROPERTIES}?ref={sha}")
-    props = base64.b64decode(data["content"]).decode("ascii")
+    try:
+        raw_content = data["content"]
+        props = base64.b64decode(raw_content, validate=False).decode("ascii")
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("Invalid release.properties") from exc
     match = re.fullmatch(r"versionCode=([1-9][0-9]{0,9})\nversionName=(" + VERSION + r")\n?", props)
     require(match and int(match[1]) <= 2100000000, "Invalid release.properties")
     return int(match[1]), match[2]
 
 
 def unpack(path, out, expected, sha):
-    require("sha256:" + digest(path) == expected, "GitHub artifact digest mismatch")
+    require(isinstance(expected, str) and "sha256:" + digest(path) == expected, "GitHub artifact digest mismatch")
     with zipfile.ZipFile(path) as z:
         require(sorted(z.namelist()) == sorted(LIMITS), "Unexpected release inputs")
         for name, bound in LIMITS.items():
-            require(0 < z.getinfo(name).file_size <= bound, "Bad input size")
-            (out / name).write_bytes(z.read(name))
-    require((out / "REVISION").read_text() == sha + "\n", "Wrong workflow revision")
+            info = z.getinfo(name)
+            require(0 < info.file_size <= bound, "Bad input size")
+            with z.open(name) as member:
+                data = member.read(bound + 1)
+            require(len(data) == info.file_size and 0 < len(data) <= bound, "Bad input size")
+            (out / name).write_bytes(data)
+    require((out / "REVISION").read_text(encoding="utf-8", errors="strict") == sha + "\n", "Wrong workflow revision")
 
 
 def read_channel(info):
@@ -116,15 +141,48 @@ def read_channel(info):
         f"repos/{REPO}/releases/assets/{meta['id']}",
     ])
     require("sha256:" + hashlib.sha256(raw).hexdigest() == meta["digest"], "Bad channel digest")
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Invalid channel") from exc
     require(
-        value["schema"] == 1 and value["package"] == PACKAGE
-        and type(value["versionCode"]) is int and 0 < value["versionCode"] <= 2100000000
+        isinstance(value, dict)
+        and value.get("schema") == 1
+        and value.get("package") == PACKAGE
+        and type(value.get("versionCode")) is int
+        and 0 < value["versionCode"] <= 2100000000
+        and isinstance(value.get("versionName"), str)
         and re.fullmatch(VERSION, value["versionName"])
+        and isinstance(value.get("commit"), str)
         and re.fullmatch(SHA, value["commit"]),
         "Invalid channel",
     )
     return value
+
+
+def latest_pointer_missing(info):
+    """True when the channel release exists but its public pointer is gone.
+
+    An interrupted clobber can remove latest.json while previous.json
+    survives. That state is repairable; a healthy channel is not touched.
+    """
+    return bool(info) and not any(a["name"] == "latest.json" for a in info["assets"])
+
+
+def repair_latest_pointer(channel, value, work):
+    """Restore a missing latest.json from the verified channel value.
+
+    Only the pointer is re-uploaded: numbered release assets are never
+    signed, replaced, or re-uploaded here. The restored pointer must
+    read back through the same channel validation before this returns.
+    """
+    require(latest_pointer_missing(channel), "Latest pointer is not missing")
+    meta = work / "latest.json"
+    meta.write_text(json.dumps(value, indent=2) + "\n")
+    release("upload", CHANNEL, str(meta), "--clobber")
+    require(read_channel(api(f"releases/tags/{CHANNEL}")) == value,
+            "Channel repair verification failed")
+    print(f"Repaired missing latest.json for {value['versionName']}")
 
 
 def advances(before, code, name):
@@ -227,6 +285,16 @@ def publish(files, name, sha, run):
     if channel:
         current = read_channel(channel)
         if not advances(current, value["versionCode"], name):
+            # Same version, but the public pointer was lost to an
+            # interrupted clobber: restore it from the verified value
+            # instead of leaving the fixed URL missing (#30577). A
+            # healthy same-version channel remains a no-op, and an
+            # older artifact never repairs over a newer channel.
+            if (latest_pointer_missing(channel)
+                    and current["versionCode"] == value["versionCode"]
+                    and current["versionName"] == name
+                    and current["commit"] == sha):
+                repair_latest_pointer(channel, current, meta.parent)
             return
         if any(a["name"] == "latest.json" for a in channel["assets"]):
             previous = meta.with_name("previous.json")
@@ -263,7 +331,8 @@ def main():
         code, name = version_at(sha)
         if run["event"] == "release":
             check_tag("id-launchpad-v" + name, sha)
-        before = read_channel(api(f"releases/tags/{CHANNEL}", optional=True))
+        channel = api(f"releases/tags/{CHANNEL}", optional=True)
+        before = read_channel(channel)
         if advances(before, code, name):
             if before:
                 require(api(f"compare/{before['commit']}...{sha}?per_page=1")["status"] == "ahead",
@@ -277,6 +346,18 @@ def main():
                 unpack(path, work, item["digest"], sha)
                 files = prepare(work, code, name, sha)
                 publish(files, name, sha, run["id"])
+        elif (before and latest_pointer_missing(channel)
+                and before["versionCode"] == code
+                and before["versionName"] == name
+                and before["commit"] == sha):
+            # The trusted artifact matches the verified previous
+            # pointer, but latest.json itself is missing: restore the
+            # public pointer without a version bump (#30577). Older
+            # or unrelated artifacts fall through as a plain no-op,
+            # and malformed previous metadata already failed closed
+            # in read_channel above.
+            with tempfile.TemporaryDirectory() as tmp:
+                repair_latest_pointer(channel, before, Path(tmp))
         tmp = last.with_suffix(".tmp")
         done.add(str(item["id"]))
         tmp.write_text("\n".join(sorted(done)) + "\n")

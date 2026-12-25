@@ -75,9 +75,283 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 34,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
+    {
+      "id": "id.hosted-worker.package-tests",
+      "paths": [
+        "pkgs/id/hosted-worker/test/admission-gate-ops-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/admission-gate-scale.test.ts",
+        "pkgs/id/hosted-worker/test/admission-gate-telemetry.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-availability-scale.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-availability-summary-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-export-scale.test.ts",
+        "pkgs/id/hosted-worker/test/author-tops.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-backfill.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-batch-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-do-scale.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-do.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-admission-scale.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-auth-scale.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-log-offsets.test.ts",
+        "pkgs/id/hosted-worker/test/conflicts-scope.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-refs-rehome-batch.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-refs-scale.test.ts",
+        "pkgs/id/hosted-worker/test/d1-drain-scale.test.ts",
+        "pkgs/id/hosted-worker/test/d1-log-offsets.test.ts",
+        "pkgs/id/hosted-worker/test/d1-provider-scale.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome-cancellable-adopt.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome-scale.test.ts",
+        "pkgs/id/hosted-worker/test/enablement-audit-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/event-count.test.ts",
+        "pkgs/id/hosted-worker/test/front-door-auth-scale.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-due-stats.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-scale.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-summary-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/heads-by-key.test.ts",
+        "pkgs/id/hosted-worker/test/heads-version.test.ts",
+        "pkgs/id/hosted-worker/test/log-consumers-scale.test.ts",
+        "pkgs/id/hosted-worker/test/log-consumers.test.ts",
+        "pkgs/id/hosted-worker/test/log-poll-range.test.ts",
+        "pkgs/id/hosted-worker/test/log-routes.test.ts",
+        "pkgs/id/hosted-worker/test/meter-rollup-scale.test.ts",
+        "pkgs/id/hosted-worker/test/meter-rollup.test.ts",
+        "pkgs/id/hosted-worker/test/migration-coordinator-scale.test.ts",
+        "pkgs/id/hosted-worker/test/migration-fence-canonical-scale.test.ts",
+        "pkgs/id/hosted-worker/test/migration-fence-scale.test.ts",
+        "pkgs/id/hosted-worker/test/migration-operator-scale.test.ts",
+        "pkgs/id/hosted-worker/test/provisioning-scale.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index-scale.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index-tenant-stats.test.ts",
+        "pkgs/id/hosted-worker/test/range-efficiency-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/range-index-scale.test.ts",
+        "pkgs/id/hosted-worker/test/range-index.test.ts",
+        "pkgs/id/hosted-worker/test/range-scale.test.ts",
+        "pkgs/id/hosted-worker/test/range-within.test.ts",
+        "pkgs/id/hosted-worker/test/rebind-route-scale.test.ts",
+        "pkgs/id/hosted-worker/test/reference-index-drift-summary.test.ts",
+        "pkgs/id/hosted-worker/test/reference-index-scale.test.ts",
+        "pkgs/id/hosted-worker/test/registry-stamp-scale.test.ts",
+        "pkgs/id/hosted-worker/test/registry-stamp.test.ts",
+        "pkgs/id/hosted-worker/test/routing-cache-ops-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/routing-scale.test.ts",
+        "pkgs/id/hosted-worker/test/security-audit-regressions.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-batch-expiry.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-heads.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-scale.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-registry-stamp.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-limits.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-transfer-scale.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-upload-scale.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter-budget-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter-scale.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter.test.ts",
+        "pkgs/id/hosted-worker/test/waiting-scan.test.ts",
+        "pkgs/id/hosted-worker/test/world-blob-store-batch-delete.test.ts",
+        "pkgs/id/hosted-worker/test/world-blob-store-scale.test.ts"
+      ],
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Explicit arguments to the hosted-worker package test script. Tests outside that list are tracked separately."
+    },
+    {
+      "id": "id.android.launchpad.publish-offline",
+      "paths": ["pkgs/id/android/launchpad/test_publish.py", "pkgs/id/android/launchpad/test_verify_offline.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py' && python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "android / Verify release files and build the unsigned signing input",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The Android release job selects the two files separately. This is conditional deployment coverage."
+    },
+    {
+      "id": "id.android.install-signer",
+      "paths": ["pkgs/id/android/launchpad/test_install_signer.sh"],
+      "invocation": "bash pkgs/id/android/launchpad/test_install_signer.sh",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.android.browser-recovery",
+      "paths": ["pkgs/id/android/launchpad/test_recover_browser.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.android.alignment",
+      "paths": ["pkgs/id/android/tests/test_check_16kb_alignment.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/android/tests -p 'test_check_16kb_alignment.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.sprite-studio.bulk",
+      "paths": ["pkgs/id/apps/sprite-studio/studio/bulk.test.mjs"],
+      "invocation": "node --test pkgs/id/apps/sprite-studio/studio/bulk.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.rust.pcap-vectors",
+      "paths": ["pkgs/id/crates/id-pcap/tests/conformance_vectors.rs"],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-pcap --test conformance_vectors",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "id-pcap is outside the default workspace members. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.flock-view.simulator",
+      "paths": [
+        "pkgs/id/examples/flock-view/simulator/engine.test.mjs",
+        "pkgs/id/examples/flock-view/simulator/saves.test.mjs"
+      ],
+      "invocation": "node --test pkgs/id/examples/flock-view/simulator/engine.test.mjs pkgs/id/examples/flock-view/simulator/saves.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.roc-web-wasm.runtime-contracts",
+      "paths": [
+        "pkgs/id/examples/roc-web-wasm/test/embed-cap-bridge.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/live-controls.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/live-session-timing.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/renderer-url-color.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/run-effects.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/runtime.test.mjs"
+      ],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/embed-cap-bridge.test.mjs pkgs/id/examples/roc-web-wasm/test/live-controls.test.mjs pkgs/id/examples/roc-web-wasm/test/live-session-timing.test.mjs pkgs/id/examples/roc-web-wasm/test/renderer-url-color.test.mjs pkgs/id/examples/roc-web-wasm/test/run-effects.test.mjs pkgs/id/examples/roc-web-wasm/test/runtime.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.hosted-worker.outside-package-list",
+      "paths": [
+        "pkgs/id/hosted-worker/test/admission-gate-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-admission-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-admission.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-auth.test.ts",
+        "pkgs/id/hosted-worker/test/currency-crypto.test.ts",
+        "pkgs/id/hosted-worker/test/d1-drain-scale-1946z.test.ts",
+        "pkgs/id/hosted-worker/test/export-scale.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/migration-control-scale-1946z.test.ts",
+        "pkgs/id/hosted-worker/test/migration-fence-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/range-index-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/registry-stamp-scale-1946z.test.ts",
+        "pkgs/id/hosted-worker/test/routing-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/storage-contract-hardening.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-transfer.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter-scale-1946z.test.ts"
+      ],
+      "invocation": "node --experimental-transform-types --test pkgs/id/hosted-worker/test/admission-gate-scale-2046z.test.ts pkgs/id/hosted-worker/test/bridge-admission-scale-2202z.test.ts pkgs/id/hosted-worker/test/bridge-admission.test.ts pkgs/id/hosted-worker/test/bridge-auth.test.ts pkgs/id/hosted-worker/test/currency-crypto.test.ts pkgs/id/hosted-worker/test/d1-drain-scale-1946z.test.ts pkgs/id/hosted-worker/test/export-scale.test.ts pkgs/id/hosted-worker/test/gc-sweep-scale-2046z.test.ts pkgs/id/hosted-worker/test/migration-control-scale-1946z.test.ts pkgs/id/hosted-worker/test/migration-fence-scale-2046z.test.ts pkgs/id/hosted-worker/test/publish-index-scale-2202z.test.ts pkgs/id/hosted-worker/test/range-index-scale-2202z.test.ts pkgs/id/hosted-worker/test/registry-stamp-scale-1946z.test.ts pkgs/id/hosted-worker/test/routing-scale-2202z.test.ts pkgs/id/hosted-worker/test/storage-contract-hardening.test.ts pkgs/id/hosted-worker/test/sync-coord-scale-2046z.test.ts pkgs/id/hosted-worker/test/tenant-worker-transfer.test.ts pkgs/id/hosted-worker/test/usage-meter-scale-1946z.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "These paths are absent from the explicit npm test list. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.asset-catalog",
+      "paths": ["pkgs/id/scripts/test_app_genres_and_icons.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_app_genres_and_icons.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.proposal-readback",
+      "paths": ["pkgs/id/scripts/test_proposal_readback.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_proposal_readback.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.roc-package-contracts",
+      "paths": [
+        "pkgs/id/scripts/test_roc_app_packaging_parity.py",
+        "pkgs/id/scripts/test_roc_package_conformance.py",
+        "pkgs/id/scripts/test_roc_wasm_budget.py",
+        "pkgs/id/scripts/test_roc_wasm_budget_report.py",
+        "pkgs/id/scripts/test_roc_wasm_provenance.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_app_packaging_parity.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_package_conformance.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_budget.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_budget_report.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_provenance.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.release-verifiers",
+      "paths": [
+        "pkgs/id/scripts/test_verify_explorer_release_pair.py",
+        "pkgs/id/scripts/test_verify_release_artifacts.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_verify_explorer_release_pair.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_verify_release_artifacts.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.wasm-size",
+      "paths": ["pkgs/id/scripts/test_wasm_size_budget.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_wasm_size_budget.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.launchpad.release-cutover",
+      "paths": ["pkgs/id/tests/launchpad-release-cutover.test.mjs"],
+      "invocation": "node --test pkgs/id/tests/launchpad-release-cutover.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.apps.portable-and-offline",
+      "paths": [
+        "pkgs/id/tests/test_atlas_shelf_portable.py",
+        "pkgs/id/tests/test_meeting_handoff_rollback.py",
+        "pkgs/id/tests/test_study_offline_receipt.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/tests -p 'test_atlas_shelf_portable.py' && python3 -m unittest discover -s pkgs/id/tests -p 'test_meeting_handoff_rollback.py' && python3 -m unittest discover -s pkgs/id/tests -p 'test_study_offline_receipt.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
     {
       "id": "id.atlas-notes.web-annotation",
       "paths": ["pkgs/id/apps/atlas-notes/verify_web_annotation.py"],
@@ -105,8 +379,20 @@
       "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
     },
     {
+      "id": "id.gui.study-slint-parity",
+      "paths": ["pkgs/id/examples/roc-slint/tests/study_parity.rs"],
+      "invocation": "nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --command bash -c 'bash pkgs/id/apps/study/verify.sh && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml --test study_parity -- --ignored --nocapture'",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "The optional Slint presenter is verified by a Fleet dispatch on the task branch; no existing workflow builds this standalone GUI package. Continuous CI qualification is a later decision on #22770, outside this software-renderer slice."
+    },
+    {
       "id": "id.meeting-planner.python",
-      "paths": ["pkgs/id/apps/meeting-planner/test_meeting.py", "pkgs/id/apps/meeting-planner/test_selection.py"],
+      "paths": [
+        "pkgs/id/apps/meeting-planner/test_meeting.py",
+        "pkgs/id/apps/meeting-planner/test_selection.py",
+        "pkgs/id/apps/meeting-planner/test_handoffs.py"
+      ],
       "invocation": "python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -291,7 +577,7 @@
     },
     {
       "id": "id.meeting-planner.browser",
-      "paths": ["pkgs/id/e2e/meeting-planner/hosts.spec.ts"],
+      "paths": ["pkgs/id/e2e/meeting-planner/hosts.spec.ts", "pkgs/id/e2e/meeting-planner/handoffs.spec.ts"],
       "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -365,6 +651,24 @@
       "notes": "Inline Roc oracles cover one-bake oven contention, same-seed replay, versioned bounded saves and touch release; the workflow builds the shared ID world, browser WASM and stdio hosts."
     },
     {
+      "id": "id.roc.hnefatafl",
+      "paths": [
+        "pkgs/id/apps/hnefatafl/app.toml",
+        "pkgs/id/apps/hnefatafl/game/Game.roc",
+        "pkgs/id/apps/hnefatafl/program/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Hnefatafl rules-core oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26285],
+      "notes": "Roc expect oracles pin the 11x11 opening, piece counts, legal rook movement, blocked and diagonal rejection, turn alternation, king corner escape, and snapshot/restore equality."
+    },
+    {
       "id": "id.roc.flock.host-parity",
       "paths": [
         "pkgs/id/examples/flock-roc/core/Flight.roc",
@@ -393,6 +697,25 @@
       },
       "status": "mapped",
       "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
+    },
+    {
+      "id": "id.roc.stitch-row-counter.host-parity",
+      "paths": [
+        "pkgs/id/apps/stitch-row-counter/**",
+        "pkgs/id/scripts/test_roc_kit_web.mjs",
+        "pkgs/id/packages/README.md",
+        ".github/workflows/id-roc-game.yml"
+      ],
+      "invocation": "nix develop ./pkgs/id --command bash -c 'bash pkgs/id/apps/stitch-row-counter/verify.sh && bash pkgs/id/apps/stitch-row-counter/verify-browser.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify Stitch & Row Counter adapters and browser acceptance",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26131],
+      "notes": "Builds program, browser and stdio adapters from the same Roc core, compares their fixture records and snapshots, then runs the named Playwright browser fixture across desktop, phone and narrow-dark viewports."
     },
     {
       "id": "id.rust.id-import-atproto.integration",
@@ -603,7 +926,7 @@
       },
       "status": "mapped",
       "related_issues": [17818, 9082, 17808],
-      "notes": "Wired by #17818: the IndexedDB adapter conformance suite (#9082) was run by no workflow and unregistered. Its verdict requires a real browser engine (headless Chromium over CDP); the dedicated id-browser-tests.yml runs on ubuntu-latest, whose image ships google-chrome — an accepted findChromium candidate — and the step asserts the suite file and a browser binary exist before running, so a browser-less runner fails loudly instead of passing silently."
+      "notes": "Wired by #17818: the IndexedDB adapter conformance suite (#9082) was run by no workflow and unregistered. Its verdict requires a real browser engine (headless Chromium over CDP); the dedicated id-browser-tests.yml runs on ubuntu-latest, whose image ships google-chrome \u2014 an accepted findChromium candidate \u2014 and the step asserts the suite file and a browser binary exist before running, so a browser-less runner fails loudly instead of passing silently."
     },
     {
       "id": "id.roc.library",
@@ -617,9 +940,11 @@
         "pkgs/id/packages/id-journal/**",
         "pkgs/id/packages/id-foundation/**",
         "pkgs/id/packages/id-interaction/**",
+        "pkgs/id/packages/id-ui/**",
         "pkgs/id/packages/id-runtime/**",
         "pkgs/id/packages/id-scene/**",
         "pkgs/id/packages/id-sync/**",
+        "pkgs/id/apps/yarn-yardage-scaler/**",
         "pkgs/id/packages/id-app-kit/**",
         "pkgs/id/packages/id-live/**",
         "pkgs/id/examples/roc-kit-live/**",
@@ -641,11 +966,19 @@
         "pkgs/id/examples/roc-stdio/host/src/roc_platform_abi.zig",
         "pkgs/id/scripts/roc_package_import_policy.py",
         "pkgs/id/scripts/test_roc_package_import_policy.py",
+        "pkgs/id/scripts/roc_app_host_shape.py",
+        "pkgs/id/scripts/test_roc_app_host_shape.py",
+        "pkgs/id/scripts/roc_changed_scope.py",
+        "pkgs/id/scripts/test_roc_changed_scope.py",
+        "pkgs/id/scripts/roc_shared_helper_guard.py",
+        "pkgs/id/scripts/test_roc_shared_helper_guard.py",
         "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
-        "pkgs/id/examples/roc-kit-starter/**"
+        "pkgs/id/examples/roc-kit-starter/**",
+        "pkgs/id/examples/roc-kit-game/**",
+        "pkgs/id/apps/stitch-row-counter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores, and the documented zero-dependency package import guard and generated host ABI drift gate",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, the documented zero-dependency package import guard, the shared-helper copy guard, the app host shape check and generated host ABI drift gate",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -653,8 +986,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948, 21986, 26112, 26088],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
+      "related_issues": [5957, 19948, 21986, 21988, 26112, 26088],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986). The id-ui consumer checks typed App/Wasm embed kinds, reuses id-layout's EmbedMode, and pins the existing semantic wire projection (#21988)."
     },
     {
       "id": "id.roc.slipstream-sleds",
@@ -736,7 +1069,7 @@
       },
       "status": "mapped",
       "related_issues": [18185],
-      "notes": "Registered by #18185 (lane 0737-A-M): the node:test suite over web/runtime.mjs, web/renderer.mjs and web/embed.mjs landed in f07fb7a01 with no venue and no registry row — check-suite-registry.sh failed on main with it as the only violation. It runs in the web-wasm job of id-roc-game.yml, the venue that already builds its wasm fixtures (build-apps.sh) and runs the sibling smoke.mjs suite. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #18185 (lane 0737-A-M): the node:test suite over web/runtime.mjs, web/renderer.mjs and web/embed.mjs landed in f07fb7a01 with no venue and no registry row \u2014 check-suite-registry.sh failed on main with it as the only violation. It runs in the web-wasm job of id-roc-game.yml, the venue that already builds its wasm fixtures (build-apps.sh) and runs the sibling smoke.mjs suite. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id.examples.plaza-sdk",
@@ -816,7 +1149,7 @@
       "id": "id.examples.flock-component.contract",
       "paths": [
         "pkgs/id/examples/flock-component/Cargo.toml",
-        "pkgs/id/examples/flock-component/Cargo.lock",
+        "pkgs/id/Cargo.lock",
         "pkgs/id/examples/flock-component/src/**",
         "pkgs/id/examples/flock-component/wit/**"
       ],
@@ -829,7 +1162,7 @@
       },
       "status": "mapped",
       "related_issues": [22774],
-      "notes": "Standalone optional Wasmtime component contract; bindgen parses the WIT world and unit tests check bounded, contiguous tick-batch validation. It does not yet instantiate or compare a component guest."
+      "notes": "Workspace member using the shared lockfile. Optional Wasmtime component contract; bindgen parses the WIT world and unit tests check bounded, contiguous tick-batch validation. It does not yet instantiate or compare a component guest."
     },
     {
       "id": "id.examples.zig-sdk",
@@ -838,7 +1171,7 @@
       "venue": null,
       "status": "uncovered",
       "related_issues": [18102],
-      "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 — version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
+      "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 \u2014 version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id.web.signed-world-e2e",
@@ -868,9 +1201,21 @@
         "pkgs/id/crates/id-platform-html/tests/*.rs",
         "pkgs/id/crates/id-platform-gemini/tests/*.rs",
         "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs",
-        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs"
+        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs",
+        "pkgs/id/crates/id-cli/tests/*.rs",
+        "pkgs/id/crates/id-config/tests/*.rs",
+        "pkgs/id/crates/id-directory/tests/*.rs",
+        "pkgs/id/crates/id-grants/tests/*.rs",
+        "pkgs/id/crates/id-groups/tests/*.rs",
+        "pkgs/id/crates/id-import-atproto/tests/*.rs",
+        "pkgs/id/crates/id-import-notion/tests/*.rs",
+        "pkgs/id/crates/id-platform-gopher/tests/*.rs",
+        "pkgs/id/crates/id-render/tests/*.rs",
+        "pkgs/id/crates/id-sync/tests/*.rs",
+        "pkgs/id/crates/id-transport-nats/tests/*.rs",
+        "pkgs/id/crates/id-store/tests/graph_index_secondary/transactional_recovery.rs"
       ],
-      "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
+      "invocation": "cd pkgs/id && cargo test --locked --profile ci-check --features web,sandbox-exec,ssh,world-state -- --skip serve_tests",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check",
@@ -878,7 +1223,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The listed crates are default workspace members. pkgs/id/justfile test-sandbox invokes cargo nextest over all features; id-check.yml runs the full flake check containing test-sandbox. id-worlds/src/shell_listing/tests is a unit-test module compiled by the same lib target. Non-default workspace members are deliberately excluded from this group."
+      "notes": "The id-web runtime derivation's check phase runs Cargo from the workspace root with the web variant features and no package selector. These are default members. The nested transactional_recovery module is included by graph_index_secondary.rs. This mapping describes target discovery, not a passing verdict or coverage of serve_tests."
     },
     {
       "id": "id.web.playwright",
@@ -1085,7 +1430,10 @@
     },
     {
       "id": "id.rust.id-hw-shell.integration",
-      "paths": ["pkgs/id/crates/id-hw-shell/tests/live_wake.rs"],
+      "paths": [
+        "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs"
+      ],
       "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest -p id-hw-shell)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -1414,6 +1762,7 @@
       "id": "mcpx.realsoftware.playwright-isolation",
       "paths": [
         "pkgs/mcpx/internal/e2e/real_playwright_test.go",
+        "pkgs/mcpx/internal/e2e/real_playwright_hover_test.go",
         "pkgs/mcpx/real-browser-servers.nix",
         "lib/default.nix",
         ".github/workflows/mcpx-realsoftware-nightly.yml"
@@ -1428,6 +1777,62 @@
       "status": "mapped",
       "related_issues": [1990],
       "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-type",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_type_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightType$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page greeting visible in a real browser snapshot is the oracle for the browser_type tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-select-option",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_select_option_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightSelectOption$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page change-event result visible in a browser snapshot is the oracle for the browser_select_option tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-press-key",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_press_key_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightPressKey$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. Form submission state visible in a real browser snapshot is the oracle for the browser_press_key tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-console",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_console_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightConsoleMessages$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page console marker returned by browser_console_messages is the oracle for the console tool leg."
     },
     {
       "id": "mcpx.container.tier2",
@@ -1589,7 +1994,7 @@
       },
       "status": "mapped",
       "related_issues": [5222, 17724, 18026],
-      "notes": "Registered by #18026 (boundary-external census remainder, lane 0900-IU): the github-backup systemd argument-contract suites (4 files at registration: drain-wrapper credential fallback, freshness arguments, r2 arguments, rehost arguments) were already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, four dedicated steps each bash-ing one file after a test -f guard) but had no registry row at all — the family's python and worker suites are registered (github-backup.python/.worker/.rehost-worker) while these shell suites were not, and the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #18026 (boundary-external census remainder, lane 0900-IU): the github-backup systemd argument-contract suites (4 files at registration: drain-wrapper credential fallback, freshness arguments, r2 arguments, rehost arguments) were already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, four dedicated steps each bash-ing one file after a test -f guard) but had no registry row at all \u2014 the family's python and worker suites are registered (github-backup.python/.worker/.rehost-worker) while these shell suites were not, and the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "infra.worktree-reaper",
@@ -1673,7 +2078,7 @@
       },
       "status": "mapped",
       "related_issues": [5993, 17860],
-      "notes": "Truthed by #17860: the tailnet-bindings suite was already wired in pm-stack-tests.yml (step asserts the file exists, runs it, and fails the job on a non-zero exit or a SKIP line — the self-skip the old reason worried about cannot count as green there) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
+      "notes": "Truthed by #17860: the tailnet-bindings suite was already wired in pm-stack-tests.yml (step asserts the file exists, runs it, and fails the job on a non-zero exit or a SKIP line \u2014 the self-skip the old reason worried about cannot count as green there) while this entry still read uncovered / venue null. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.tier-drill-probe",
@@ -1729,7 +2134,7 @@
       },
       "status": "mapped",
       "related_issues": [18010],
-      "notes": "Wired and registered by #18010: the restore-rehearsal argument contract suite (the #3352 argv contract for restore-rehearsal.sh, hermetic — temporary HOME, fake commands on PATH, real restore-point gate) was run by no workflow and had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). pm-stack-tests.yml job test gains a guarded step asserting the file exists before running it. The registry records configuration, not an automatic coverage claim."
+      "notes": "Wired and registered by #18010: the restore-rehearsal argument contract suite (the #3352 argv contract for restore-rehearsal.sh, hermetic \u2014 temporary HOME, fake commands on PATH, real restore-point gate) was run by no workflow and had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). pm-stack-tests.yml job test gains a guarded step asserting the file exists before running it. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.pm-git-sync-quarantine",
@@ -1882,7 +2287,7 @@
       },
       "status": "mapped",
       "related_issues": [6351, 17914],
-      "notes": "Registered by #17914: the upload-version suite (11 tests probing upload-version.mjs argument handling and upload-only behaviour with a stubbed cf binary) was already wired in id-mail-worker-tests.yml — the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime — but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17914: the upload-version suite (11 tests probing upload-version.mjs argument handling and upload-only behaviour with a stubbed cf binary) was already wired in id-mail-worker-tests.yml \u2014 the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime \u2014 but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "id-mail.promote",
@@ -1896,7 +2301,7 @@
       },
       "status": "mapped",
       "related_issues": [6351, 17914],
-      "notes": "Registered by #17914: the promote suite (4 tests pinning promotion provenance and manifest validation in promote.mjs / verify-upload-run.mjs) was already wired in id-mail-worker-tests.yml — the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime — but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17914: the promote suite (4 tests pinning promotion provenance and manifest validation in promote.mjs / verify-upload-run.mjs) was already wired in id-mail-worker-tests.yml \u2014 the package.json test script runs it in the same npm test invocation as id-mail.deploy and id-mail.runtime \u2014 but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "quota-exporters",
@@ -1948,7 +2353,7 @@
       },
       "status": "mapped",
       "related_issues": [17840],
-      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered — the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
+      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
     },
     {
       "id": "d1-gateway.worker",
@@ -1962,7 +2367,7 @@
       },
       "status": "mapped",
       "related_issues": [17966],
-      "notes": "Registered by #17966: the d1-gateway Worker's hermetic node suites (Hrana protocol over a node:sqlite D1 stand-in, plus the version answer) were already wired — package.nix runs them in checkPhase and d1-gateway-deploy.yml builds the package on every push and PR touching pkgs/d1-gateway/** — while no registry entry named them. fake-d1.mjs is a test helper, not a suite. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17966: the d1-gateway Worker's hermetic node suites (Hrana protocol over a node:sqlite D1 stand-in, plus the version answer) were already wired \u2014 package.nix runs them in checkPhase and d1-gateway-deploy.yml builds the package on every push and PR touching pkgs/d1-gateway/** \u2014 while no registry entry named them. fake-d1.mjs is a test helper, not a suite. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "decision-events-worker",
@@ -1984,7 +2389,7 @@
       },
       "status": "mapped",
       "related_issues": [9860, 17929],
-      "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts — answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
+      "notes": "Truthed by #17929: the pm-stack-tests step runs a bare bun test over the whole test directory (7 files), but this entry named only events.test.ts and pagination.test.ts \u2014 answers, definitions, deploy-health, list-sets, and seen-store were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "decision-events-worker.release-version-resolver",
@@ -2018,7 +2423,7 @@
       },
       "status": "mapped",
       "related_issues": [17906],
-      "reason": "Wired suite registered by #17906: desktop-commander-worker-tests.yml (active; push to main + pull_request on pkgs/desktop-commander/worker/**) runs npm ci, npm test (vitest) and npm run typecheck in pkgs/desktop-commander/worker; latest main run completed/success 2026-11-30T06:08:10Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+      "reason": "Wired suite registered by #17906: desktop-commander-worker-tests.yml (active; push to main + pull_request on pkgs/desktop-commander/worker/**) runs npm ci, npm test (vitest) and npm run typecheck in pkgs/desktop-commander/worker; latest main run completed/success 2026-11-30T06:08:10Z. The suite was boundary-external \u2014 outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) \u2014 so it had no entry in any status."
     },
     {
       "id": "github-ci.worker",
@@ -2042,7 +2447,7 @@
       },
       "status": "mapped",
       "related_issues": [17908, 7674],
-      "reason": "Wired suite registered by #17908: github-ci-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest, lockfile and suite files exist, then runs npm ci and npm test (vitest) in pkgs/github-ci/worker; latest scheduled main run completed/success 2026-11-30T20:12:27Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+      "reason": "Wired suite registered by #17908: github-ci-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest, lockfile and suite files exist, then runs npm ci and npm test (vitest) in pkgs/github-ci/worker; latest scheduled main run completed/success 2026-11-30T20:12:27Z. The suite was boundary-external \u2014 outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) \u2014 so it had no entry in any status."
     },
     {
       "id": "fleet.hosted-worker",
@@ -2097,7 +2502,7 @@
       },
       "status": "mapped",
       "related_issues": [17910, 17839],
-      "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs npm test in pkgs/fleet/hosted-worker. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+      "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs npm test in pkgs/fleet/hosted-worker. The suite was boundary-external \u2014 outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) \u2014 so it had no entry in any status."
     },
     {
       "id": "fleet.conductor-hosted",
@@ -2111,7 +2516,7 @@
       },
       "status": "mapped",
       "related_issues": [17910, 17839],
-      "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs bun install and bun test in pkgs/fleet/conductor-hosted. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+      "reason": "Wired suite registered by #17910: fleet-hosted-worker-tests.yml (active; workflow_dispatch + nightly schedule) asserts the package manifest and test/auth.test.ts exist, then runs bun install and bun test in pkgs/fleet/conductor-hosted. The suite was boundary-external \u2014 outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) \u2014 so it had no entry in any status."
     },
     {
       "id": "laptop-agent.python",
@@ -2133,7 +2538,7 @@
       },
       "status": "mapped",
       "related_issues": [17911, 17729],
-      "reason": "Wired suite registered by #17911: laptop-agent-tests.yml (active; workflow_dispatch + push to main + pull_request on pkgs/laptop-agent/**) asserts all 7 suite files exist, then runs python3 -m unittest discover with a non-vacuous guard; latest main run completed/success 2026-11-30T22:12:06Z. The suite was boundary-external — outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) — so it had no entry in any status."
+      "reason": "Wired suite registered by #17911: laptop-agent-tests.yml (active; workflow_dispatch + push to main + pull_request on pkgs/laptop-agent/**) asserts all 7 suite files exist, then runs python3 -m unittest discover with a non-vacuous guard; latest main run completed/success 2026-11-30T22:12:06Z. The suite was boundary-external \u2014 outside the registry checker's on-disk boundary (pkgs/id, pkgs/mcpx) \u2014 so it had no entry in any status."
     },
     {
       "id": "pm-service.project-reconcile",
@@ -2241,7 +2646,7 @@
       },
       "status": "mapped",
       "related_issues": [17928],
-      "notes": "Registered by #17928: the pm-stack-tests step runs a bare bun test over the whole pm-stack/pm-service/test directory (18 files), but the registry's five pm-service entries named only tenant-store, collector, read-api, dual-edition-conformance, and worker-auth — these 13 files were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17928: the pm-stack-tests step runs a bare bun test over the whole pm-stack/pm-service/test directory (18 files), but the registry's five pm-service entries named only tenant-store, collector, read-api, dual-edition-conformance, and worker-auth \u2014 these 13 files were executed by the venue yet invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "opencode-claimant.install",
@@ -2362,7 +2767,7 @@
       },
       "status": "mapped",
       "related_issues": [18109, 9467],
-      "notes": "Registered by #18109: the MOB-00 Playwright browser-acceptance spec was executed by the pm-aggregator-tests browser job (playwright.config.ts testDir is test/browser, whose only spec is this file) but named by no registry path — the pm-stack.aggregator entry names only the bun test suites. Separate entry because the invocation is Playwright/Chromium, not bun test."
+      "notes": "Registered by #18109: the MOB-00 Playwright browser-acceptance spec was executed by the pm-aggregator-tests browser job (playwright.config.ts testDir is test/browser, whose only spec is this file) but named by no registry path \u2014 the pm-stack.aggregator entry names only the bun test suites. Separate entry because the invocation is Playwright/Chromium, not bun test."
     },
     {
       "id": "nixos.pm-stack.aggregator-readiness",
@@ -2412,7 +2817,7 @@
       },
       "status": "mapped",
       "related_issues": [18067],
-      "notes": "Registered by #18067: the pm-stack console Android release suites (2 files at registration: release.test.sh pins release.sh against a stand-in gh — the numbered release is made once and never changed, the fixed address always ends up on the newest build; release-built.test.sh pins release-built.sh — which of GitHub's builds is signed on the key-holding machine and that nothing is released or served unless it carries the listed certificate) were already wired in pm-stack-tests.yml (job test, two dedicated steps each bash-ing one file) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #18067: the pm-stack console Android release suites (2 files at registration: release.test.sh pins release.sh against a stand-in gh \u2014 the numbered release is made once and never changed, the fixed address always ends up on the newest build; release-built.test.sh pins release-built.sh \u2014 which of GitHub's builds is signed on the key-holding machine and that nothing is released or served unless it carries the listed certificate) were already wired in pm-stack-tests.yml (job test, two dedicated steps each bash-ing one file) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.console.android-offline",
@@ -2465,7 +2870,7 @@
       },
       "status": "mapped",
       "related_issues": [18092],
-      "notes": "Registered by #18092: the OpenCode scheduled-jobs contract suite (test.sh — hermetic: a temporary directory and a fake opencode executable; pins the quota-freshness-summary job's argument contract and that the fixture's planted secret and usage numbers never reach the job's prompt) was run by no workflow and had no registry row at all. The same change wires it into pm-stack-tests.yml (job test, dedicated step 'Test the OpenCode scheduled jobs contract' that asserts the file exists before running it, so a green run cannot be a silently skipped suite). Verified green at main before wiring (fleet queue dispatch run 46558671673, log line 'opencode-scheduled-jobs: PASS'). The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #18092: the OpenCode scheduled-jobs contract suite (test.sh \u2014 hermetic: a temporary directory and a fake opencode executable; pins the quota-freshness-summary job's argument contract and that the fixture's planted secret and usage numbers never reach the job's prompt) was run by no workflow and had no registry row at all. The same change wires it into pm-stack-tests.yml (job test, dedicated step 'Test the OpenCode scheduled jobs contract' that asserts the file exists before running it, so a green run cannot be a silently skipped suite). Verified green at main before wiring (fleet queue dispatch run 46558671673, log line 'opencode-scheduled-jobs: PASS'). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.dispatch-hosted",
@@ -2483,7 +2888,7 @@
       },
       "status": "mapped",
       "related_issues": [17804, 16886],
-      "notes": "Wired by #17804: the hosted pm-dispatch control plane's suites (29 tests: fail-closed caller auth, jobs-store Hrana wire contract, Worker surface + cron wiring) were run by no workflow and unregistered — the package's own bun test script was invoked nowhere and the release lane promotes the Worker on a /health marker alone; pm-stack-tests.yml gains a guarded step asserting the three files exist before running bun test in the package directory."
+      "notes": "Wired by #17804: the hosted pm-dispatch control plane's suites (29 tests: fail-closed caller auth, jobs-store Hrana wire contract, Worker surface + cron wiring) were run by no workflow and unregistered \u2014 the package's own bun test script was invoked nowhere and the release lane promotes the Worker on a /health marker alone; pm-stack-tests.yml gains a guarded step asserting the three files exist before running bun test in the package directory."
     },
     {
       "id": "pm-stack.claimant.poll",
@@ -2498,7 +2903,7 @@
       "status": "mapped",
       "phase3_issue": 6187,
       "related_issues": [5951, 17875],
-      "notes": "Truthed by #17875: both this suite and pm-stack.grist.choice-options run in the single pm-stack-tests.yml step 'Test claimant and grist Python suites' (the registered job_step names 'Python claimant test step' / 'Python Grist test step' do not exist in the workflow), and a successful post-change run is now evidenced — pm-stack-tests run 46528348927 concluded success overall with that step successful, read firsthand from the jobs API. The registry records configuration, not an automatic coverage claim."
+      "notes": "Truthed by #17875: both this suite and pm-stack.grist.choice-options run in the single pm-stack-tests.yml step 'Test claimant and grist Python suites' (the registered job_step names 'Python claimant test step' / 'Python Grist test step' do not exist in the workflow), and a successful post-change run is now evidenced \u2014 pm-stack-tests run 46528348927 concluded success overall with that step successful, read firsthand from the jobs API. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.claimant.test-claimant",
@@ -2557,7 +2962,7 @@
       "status": "mapped",
       "phase3_issue": 6187,
       "related_issues": [5951, 17875],
-      "notes": "Truthed by #17875: see the pm-stack.claimant.poll note — both suites run in the single pm-stack-tests.yml step 'Test claimant and grist Python suites', evidenced successful in run 46528348927. The registry records configuration, not an automatic coverage claim."
+      "notes": "Truthed by #17875: see the pm-stack.claimant.poll note \u2014 both suites run in the single pm-stack-tests.yml step 'Test claimant and grist Python suites', evidenced successful in run 46528348927. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.seed-smoke",
@@ -2788,7 +3193,7 @@
       },
       "status": "mapped",
       "related_issues": [17802, 17935],
-      "notes": "Registered by #17935: the turso_client session regression suite (wired for #17802; the step asserts the file exists before running it; scheduled main run green 2026-11-30T20:15:49Z, Actions API read by lane 0900-HX) had no registry entry in any status — only the sibling shell suite is registered as agent-backup.shell. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17935: the turso_client session regression suite (wired for #17802; the step asserts the file exists before running it; scheduled main run green 2026-11-30T20:15:49Z, Actions API read by lane 0900-HX) had no registry entry in any status \u2014 only the sibling shell suite is registered as agent-backup.shell. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "openai-cred-watchdog.python",
@@ -2836,7 +3241,7 @@
       "status": "mapped",
       "phase3_issue": 6187,
       "related_issues": [17870, 18003],
-      "notes": "Paths truthed up by #18003: the entry previously named only 3 files (test_cold_store.py, test_nightly_backup.py, test_export_turso.py), but the venue's unittest discover step runs every test_*.py in pkgs/cold-store-reaper/tests — 12 files at truth-up (adding test_dedupe_dump.py, test_dump_line_report.py, test_embedding_store_inventory.py, test_repair_dump_property.py, test_turso_mesh_class_a.py, test_turso_mesh_cohort.py, test_turso_mesh_export_pass.py, test_turso_mesh_restic_runner.py, test_vector_index_dump.py). The glob mirrors the discover semantics so future files in the directory are covered as the venue runs them."
+      "notes": "Paths truthed up by #18003: the entry previously named only 3 files (test_cold_store.py, test_nightly_backup.py, test_export_turso.py), but the venue's unittest discover step runs every test_*.py in pkgs/cold-store-reaper/tests \u2014 12 files at truth-up (adding test_dedupe_dump.py, test_dump_line_report.py, test_embedding_store_inventory.py, test_repair_dump_property.py, test_turso_mesh_class_a.py, test_turso_mesh_cohort.py, test_turso_mesh_export_pass.py, test_turso_mesh_restic_runner.py, test_vector_index_dump.py). The glob mirrors the discover semantics so future files in the directory are covered as the venue runs them."
     },
     {
       "id": "cold-store-reaper.worker",
@@ -2859,7 +3264,7 @@
       "status": "mapped",
       "phase3_issue": 6187,
       "related_issues": [17870, 18060],
-      "notes": "Paths truthed up by #18060: the entry named only 3 of the 7 files the venue runs — the worker-proof job's npm test script in pkgs/cold-store-reaper/worker/package.json also executes token-response.test.mjs, token-response-properties.test.mjs, job-body.test.mjs and version-route.test.mjs, which are now named."
+      "notes": "Paths truthed up by #18060: the entry named only 3 of the 7 files the venue runs \u2014 the worker-proof job's npm test script in pkgs/cold-store-reaper/worker/package.json also executes token-response.test.mjs, token-response-properties.test.mjs, job-body.test.mjs and version-route.test.mjs, which are now named."
     },
     {
       "id": "lab-ops-hub",
@@ -2929,7 +3334,7 @@
       },
       "status": "mapped",
       "related_issues": [17913],
-      "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually — so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually \u2014 so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.workflow-lint",
@@ -2968,7 +3373,7 @@
       },
       "status": "mapped",
       "related_issues": [12235, 5743, 8950, 7089, 6188, 1342, 2605, 12232, 1782, 9546, 14444, 17912, 24281],
-      "notes": "Registered by #17912: the eleven contract-test suites workflow-lint.yml runs across its three basic-tier jobs were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so this venue's suites were invisible to the registry while check-suite-registry.sh read clean. Three of the eleven (main-broken-budget, main-broken-find-existing, check-fork-schedule-stall) also run in scripts-test.yml; workflow-lint.yml is the primary venue named here. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17912: the eleven contract-test suites workflow-lint.yml runs across its three basic-tier jobs were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually \u2014 so this venue's suites were invisible to the registry while check-suite-registry.sh read clean. Three of the eleven (main-broken-budget, main-broken-find-existing, check-fork-schedule-stall) also run in scripts-test.yml; workflow-lint.yml is the primary venue named here. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.fleet-smoke-contracts",
@@ -2981,13 +3386,13 @@
       "invocation": "bash .github/scripts/check-fleet-smoke.test.sh (per-file bash, as fleet-smoke.yml runs them)",
       "venue": {
         "workflow": ".github/workflows/fleet-smoke.yml",
-        "job_step": "basic: fleet per-variant smoke suite / Contract — wiring matches registry and policy (#6400), Fleet Cargo.lock matches the atlas manifests (#10363)",
+        "job_step": "basic: fleet per-variant smoke suite / Contract \u2014 wiring matches registry and policy (#6400), Fleet Cargo.lock matches the atlas manifests (#10363)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [6400, 10363, 17969],
-      "notes": "Registered by #17969: the two contract-test suites fleet-smoke.yml runs in its basic-tier job were wired but had no registry entry in any status (the fleet.smoke entry covers only pkgs/fleet/smoke.sh, the per-variant smoke suite itself), while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so these two were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17969: the two contract-test suites fleet-smoke.yml runs in its basic-tier job were wired but had no registry entry in any status (the fleet.smoke entry covers only pkgs/fleet/smoke.sh, the per-variant smoke suite itself), while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually \u2014 so these two were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.fleet-rust-tests-contract",
@@ -2995,13 +3400,13 @@
       "invocation": "bash .github/scripts/check-fleet-rust-tests.test.sh",
       "venue": {
         "workflow": ".github/workflows/fleet-rust-tests.yml",
-        "job_step": "basic: fleet Rust workspace tests / Contract — wiring matches registry, policy, and toolchain pin (#8941)",
+        "job_step": "basic: fleet Rust workspace tests / Contract \u2014 wiring matches registry, policy, and toolchain pin (#8941)",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [8941, 17970],
-      "notes": "Registered by #17970: the contract-test suite fleet-rust-tests.yml runs in its basic-tier job was wired but had no registry entry in any status (the fleet.rust entry covers the crate sources run by the workspace test step), while sibling .github/scripts suites were registered individually — so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17970: the contract-test suite fleet-rust-tests.yml runs in its basic-tier job was wired but had no registry entry in any status (the fleet.rust entry covers the crate sources run by the workspace test step), while sibling .github/scripts suites were registered individually \u2014 so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.fleet-search-parity-contract",
@@ -3015,7 +3420,7 @@
       },
       "status": "mapped",
       "related_issues": [5920, 5433, 17971],
-      "notes": "Registered by #17971: the contract-test suite fleet-search-parity-guard.yml runs in its basic-tier job was wired but had no registry entry in any status — the string search-parity appeared nowhere in the registry — while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17971: the contract-test suite fleet-search-parity-guard.yml runs in its basic-tier job was wired but had no registry entry in any status \u2014 the string search-parity appeared nowhere in the registry \u2014 while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.pm-scheduled-task-resolver-contract",
@@ -3029,7 +3434,7 @@
       },
       "status": "mapped",
       "related_issues": [5738, 17974],
-      "notes": "Registered by #17974: the contract-test suite pm-scheduled-task-resolver.yml runs in its basic-tier job was wired but had no registry entry in any status — no entry named the suite or its venue — while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17974: the contract-test suite pm-scheduled-task-resolver.yml runs in its basic-tier job was wired but had no registry entry in any status \u2014 no entry named the suite or its venue \u2014 while sibling .github/scripts suites were registered individually, so it was invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.production-line-limit",
@@ -3072,7 +3477,7 @@
       },
       "status": "mapped",
       "related_issues": [434, 435, 18113],
-      "reason": "Registered by #18113 (lane 0900-KA census): the local-proxy port drift guard (#434, #435) executes as a direct step in its dedicated dispatchable workflow proxy-port-fallbacks.yml and again in nix-ci.yml, but no registry entry named it in any status and it has no contract-test file — prior filings #17973 / #17995 registered the other suites of the nix-ci proxy-port-fallbacks job, not this guard script itself."
+      "reason": "Registered by #18113 (lane 0900-KA census): the local-proxy port drift guard (#434, #435) executes as a direct step in its dedicated dispatchable workflow proxy-port-fallbacks.yml and again in nix-ci.yml, but no registry entry named it in any status and it has no contract-test file \u2014 prior filings #17973 / #17995 registered the other suites of the nix-ci proxy-port-fallbacks job, not this guard script itself."
     },
     {
       "id": "bin.node-tests",
@@ -3669,7 +4074,7 @@
       "phase2_issue": 6185,
       "related_issues": [18058],
       "reason": "Wired by #7825: atlas-search-pr.yml runs all four crates with --all-targets on pull_request, push to main, and workflow_dispatch. gate_a's model test remains #[ignore]d (requires ATLAS_ORT_LIB and the pinned model snapshot).",
-      "notes": "Paths truthed up by #18058: the entry previously named only five integration test files, but the venue's --all-targets steps execute every file in crates/atlas-core/tests and crates/atlas-search/tests — 39 further files (38 atlas-core, plus atlas-search/tests/version_output.rs) are now named explicitly."
+      "notes": "Paths truthed up by #18058: the entry previously named only five integration test files, but the venue's --all-targets steps execute every file in crates/atlas-core/tests and crates/atlas-search/tests \u2014 39 further files (38 atlas-core, plus atlas-search/tests/version_output.rs) are now named explicitly."
     },
     {
       "id": "atlas-search.gate-a-runner",
@@ -3720,7 +4125,7 @@
       },
       "status": "mapped",
       "related_issues": [17778, 17881, 17891],
-      "notes": "Registered by #17891: the atlas-search Python suites were wired in atlas-search-python-tests.yml (#17778; docs/test_book_coverage.py added by #17881) but had no registry entry in any status — only atlas-search.rust was registered — so the suites were invisible to the registry while check-suite-registry.sh read clean. The workflow asserts each suite file exists before running it. Named exclusion: tests/test_github_comments_checkpoint.py is an oracle script wired in atlas-search-pr.yml (#17794), not this venue, and is not in this entry's paths. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17891: the atlas-search Python suites were wired in atlas-search-python-tests.yml (#17778; docs/test_book_coverage.py added by #17881) but had no registry entry in any status \u2014 only atlas-search.rust was registered \u2014 so the suites were invisible to the registry while check-suite-registry.sh read clean. The workflow asserts each suite file exists before running it. Named exclusion: tests/test_github_comments_checkpoint.py is an oracle script wired in atlas-search-pr.yml (#17794), not this venue, and is not in this entry's paths. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "atlas-search.worker",
@@ -3760,7 +4165,7 @@
       },
       "status": "mapped",
       "related_issues": [7683, 17890],
-      "notes": "Registered by #17890: the atlas-search cache Worker's vitest suite (25 test files under pkgs/atlas-search/worker/test/) was wired in atlas-search-worker-tests.yml (#7683) but had no registry entry in any status — only atlas-search.rust was registered — so the suite was invisible to the registry while check-suite-registry.sh read clean. The workflow asserts five suite files plus package.json/package-lock.json exist, then runs npm ci + npm test (vitest run; vitest.config.ts sets no include restriction, so all 25 test files execute). fetch-mock.ts and sql-raw.d.ts in the same directory are helpers, not suites. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17890: the atlas-search cache Worker's vitest suite (25 test files under pkgs/atlas-search/worker/test/) was wired in atlas-search-worker-tests.yml (#7683) but had no registry entry in any status \u2014 only atlas-search.rust was registered \u2014 so the suite was invisible to the registry while check-suite-registry.sh read clean. The workflow asserts five suite files plus package.json/package-lock.json exist, then runs npm ci + npm test (vitest run; vitest.config.ts sets no include restriction, so all 25 test files execute). fetch-mock.ts and sql-raw.d.ts in the same directory are helpers, not suites. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "fleet.rust",
@@ -3812,7 +4217,7 @@
       },
       "status": "mapped",
       "related_issues": [11333, 18063],
-      "notes": "Registered and wired by #18063: the behavioural bundle-cap counting oracle for BUNDLE_CLAIM_COUNT_SQL (#11333) was invoked by no harness — its Rust sibling test bundle_cap_count_sql_counts_only_ordinary_picks_11333 asserts the SQL string statically and cites this file as where the behavioural run lives, but nothing executed it. fleet-python-tests.yml now runs it as its own fail-loud step."
+      "notes": "Registered and wired by #18063: the behavioural bundle-cap counting oracle for BUNDLE_CLAIM_COUNT_SQL (#11333) was invoked by no harness \u2014 its Rust sibling test bundle_cap_count_sql_counts_only_ordinary_picks_11333 asserts the SQL string statically and cites this file as where the behavioural run lives, but nothing executed it. fleet-python-tests.yml now runs it as its own fail-loud step."
     },
     {
       "id": "pmo.contract-conformance",
@@ -3851,7 +4256,7 @@
       "invocation": "bash .github/scripts/check-fleet-static-release.sh && bash .github/scripts/check-fleet-static-release.test.sh",
       "venue": {
         "workflow": ".github/workflows/fleet-static-release.yml",
-        "job_step": "publish / Contract — wiring matches registry and policy (#14999)",
+        "job_step": "publish / Contract \u2014 wiring matches registry and policy (#14999)",
         "state": "active",
         "dispatchable": true
       },
@@ -3970,7 +4375,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Wired by #18110 (lane 0900-JO): the facade contract test from the crate split (#8969) — it references each pre-split public path through the start-axum facade, so a dropped or renamed re-export fails at compile time; gated on the ssr feature. The crate is standalone (own Cargo.lock, not in the root workspace), no workflow mentioned the package, and the only other registry row for it (web-gen-api-axum.e2e) covers the separate Playwright scaffold spec. Green on main before wiring, verified firsthand by fleet dispatch run 46559244375 (facade_paths_resolve ok, 1 passed). The new workflow mirrors the note-submission-pr.yml precedent. The registry records configuration, not an automatic coverage claim.",
+      "notes": "Wired by #18110 (lane 0900-JO): the facade contract test from the crate split (#8969) \u2014 it references each pre-split public path through the start-axum facade, so a dropped or renamed re-export fails at compile time; gated on the ssr feature. The crate is standalone (own Cargo.lock, not in the root workspace), no workflow mentioned the package, and the only other registry row for it (web-gen-api-axum.e2e) covers the separate Playwright scaffold spec. Green on main before wiring, verified firsthand by fleet dispatch run 46559244375 (facade_paths_resolve ok, 1 passed). The new workflow mirrors the note-submission-pr.yml precedent. The registry records configuration, not an automatic coverage claim.",
       "related_issues": [8969, 18110]
     },
     {
@@ -4003,7 +4408,7 @@
         "pkgs/bedside-and-away/scripts/check.mjs",
         "pkgs/bedside-and-away/external/test.mjs"
       ],
-      "invocation": "npm test (node scripts/test.mjs) in pkgs/bedside-and-away — runs scripts/check.mjs, external/test.mjs, then every tests/*.mjs in its own process except tests/local-server.mjs (a manual dev server, not a test)",
+      "invocation": "npm test (node scripts/test.mjs) in pkgs/bedside-and-away \u2014 runs scripts/check.mjs, external/test.mjs, then every tests/*.mjs in its own process except tests/local-server.mjs (a manual dev server, not a test)",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "update-nixpkgs-inputs-contract / Run bedside-and-away package tests (#18070)",
@@ -4012,7 +4417,7 @@
       },
       "status": "mapped",
       "related_issues": [18004, 18070],
-      "notes": "Wired by #18070 (lane 0900-JO): registered uncovered by #18004 (boundary-external census remainder, lane 0900-IU) — the runner was confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs) but no CI venue executed it; the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test. The suite now runs as an explicit scripts-test step on the runner's preinstalled Node/npm, in the sibling explicit-suite style. The registry records configuration, not an automatic coverage claim."
+      "notes": "Wired by #18070 (lane 0900-JO): registered uncovered by #18004 (boundary-external census remainder, lane 0900-IU) \u2014 the runner was confirmed (package.json test script -> scripts/test.mjs; 26 files at registration: 24 tests/*.mjs plus scripts/check.mjs and external/test.mjs) but no CI venue executed it; the only workflow naming the package, bedside-and-away-release.yml, is a manual release workflow that never invokes npm test. The suite now runs as an explicit scripts-test step on the runner's preinstalled Node/npm, in the sibling explicit-suite style. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pkgs.idp-provider.rust",
@@ -4077,7 +4482,13 @@
     },
     {
       "id": "deploy.flake-checks",
-      "paths": ["pkgs/deploy/**", "lib/default.nix"],
+      "paths": [
+        "pkgs/deploy/**",
+        "lib/default.nix",
+        "pkgs/pm-aggregator/package.nix",
+        "pkgs/pm-projector/package.nix",
+        ".github/workflows/deploy-flake-checks.yml"
+      ],
       "invocation": "nix build .#checks.x86_64-linux.deploy-list .#checks.x86_64-linux.deploy-list-malformed",
       "venue": {
         "workflow": ".github/workflows/deploy-flake-checks.yml",
@@ -4087,7 +4498,7 @@
       },
       "status": "mapped",
       "related_issues": [7322],
-      "notes": "Basic-tier PR gate for the deploy registry checks (#7322); before this workflow the two checks ran only in the full flake check on main / the nix-ci schedule."
+      "notes": "Narrow basic-tier PR signal for deploy registry checks and the pm-aggregator package hash (#7322, #29500); the workflow runs only for its registered paths and remains optional for merge."
     },
     {
       "id": "pkgs.deploy.drift-census-target",
@@ -4117,7 +4528,7 @@
       },
       "status": "mapped",
       "related_issues": [11417, 13367],
-      "notes": "Eviction accounting for the cargo target broker: a failed LRU removal keeps its row and re-measured bytes (#11417). The broker had no tests before this suite. Paths truthed by #17939: the venue's unittest discovery also runs test_sccache_watchdog.py (the #13367 sccache wedge watchdog suite) on every nightly run — latest main schedules green (46505214535, 2026-11-30) — but the entry previously named only the broker suite file."
+      "notes": "Eviction accounting for the cargo target broker: a failed LRU removal keeps its row and re-measured bytes (#11417). The broker had no tests before this suite. Paths truthed by #17939: the venue's unittest discovery also runs test_sccache_watchdog.py (the #13367 sccache wedge watchdog suite) on every nightly run \u2014 latest main schedules green (46505214535, 2026-11-30) \u2014 but the entry previously named only the broker suite file."
     },
     {
       "id": "yard-reaper.python",
@@ -4425,6 +4836,7 @@
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
         "pkgs/id/crates/id-store/tests/namespace_binding_resolution.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/namespace_registry_lease.rs",
         "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
@@ -4617,6 +5029,26 @@
       "status": "mapped",
       "related_issues": [10330],
       "reason": "mcpx-test.yml runs this suite (step 'Run-seed wrapper regressions (#1949)'). Row was stale; updated by #10330 triage."
+    },
+    {
+      "id": "mcpx.rust-pilot.contract",
+      "paths": [
+        "pkgs/mcpx/rust-pilot/go-reference/main_test.go",
+        "pkgs/mcpx/rust-pilot/rust/src/main.rs",
+        "pkgs/mcpx/scripts/rust-pilot/replay.py",
+        "pkgs/mcpx/scripts/rust-pilot/workload-v1.json",
+        "pkgs/mcpx/scripts/rust-pilot/tests/test_replay_contract.py"
+      ],
+      "invocation": "From pkgs/mcpx: go test ./rust-pilot/go-reference -count=1; go build -o target/rust-pilot-go-reference ./rust-pilot/go-reference; cargo test --locked --manifest-path rust-pilot/rust/Cargo.toml; cargo build --locked --release --manifest-path rust-pilot/rust/Cargo.toml; python3 -I scripts/rust-pilot/tests/test_replay_contract.py; python3 -I scripts/rust-pilot/replay.py --go-bin target/rust-pilot-go-reference --rust-bin <cargo-target-directory>/release/mcpx-rust-pilot --contract-only",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-rust-pilot.yml",
+        "job_step": "mcpx Rust pilot response-equivalence and replay-contract checks",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [13669],
+      "notes": "Pilot-only remote checks; the workload and pre-registered decision remain scoped to issue #13669, with no production cutover."
     },
     {
       "id": "mcpx.scripts.darwin-compile-check",
@@ -5246,7 +5678,7 @@
       },
       "status": "mapped",
       "related_issues": [14757, 17915],
-      "notes": "Added by #17915: the ACP<->MSP adapter regression suite (the #1721 gates and the #5762 home-resolution contract probes) was wired in acpx-wrapper-tests.yml (step asserts the file exists before running node --test; workflow active, green on main) but had no registry entry at all — the checker's unwired-suite boundary is pkgs/id + pkgs/mcpx only, so the suite was invisible to the registry. The registry records configuration, not an automatic coverage claim."
+      "notes": "Added by #17915: the ACP<->MSP adapter regression suite (the #1721 gates and the #5762 home-resolution contract probes) was wired in acpx-wrapper-tests.yml (step asserts the file exists before running node --test; workflow active, green on main) but had no registry entry at all \u2014 the checker's unwired-suite boundary is pkgs/id + pkgs/mcpx only, so the suite was invisible to the registry. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "scripts.muse-handoff-worker",
@@ -5264,7 +5696,7 @@
       },
       "status": "mapped",
       "related_issues": [17896, 17944],
-      "notes": "Added by #17944: the muse handoff Worker suites (12 node:test tests over release-contract.mjs — the module the production muse-handoff-upload/promote workflows execute live — the Worker version answer, and the release workflows' safety shape) were wired in muse-handoff-worker-tests.yml by #17896 (PR #17900; verification run 46543235518 at head 19b522dbf: tests 12 / pass 12 / fail 0, read firsthand) but had no registry entry at all, so the suite was invisible to the registry. The workflow asserts each suite file exists before running node --test. The registry records configuration, not an automatic coverage claim."
+      "notes": "Added by #17944: the muse handoff Worker suites (12 node:test tests over release-contract.mjs \u2014 the module the production muse-handoff-upload/promote workflows execute live \u2014 the Worker version answer, and the release workflows' safety shape) were wired in muse-handoff-worker-tests.yml by #17896 (PR #17900; verification run 46543235518 at head 19b522dbf: tests 12 / pass 12 / fail 0, read firsthand) but had no registry entry at all, so the suite was invisible to the registry. The workflow asserts each suite file exists before running node --test. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "fleet.archer-slack",
@@ -5324,7 +5756,7 @@
       },
       "status": "mapped",
       "related_issues": [17981, 17746],
-      "notes": "Added by #17981: the three guard suites wired by #17746 as individual pm-stack-tests.yml steps (each step asserts the file exists before its unittest discover run) had no registry entry in any status; the fourth suite in pm-stack/tests, test_host_health_collector.py, is registered separately as pm-stack.host-health-collector. Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) all three steps concluded success — the run's only failing step was 'Test console', a different registered suite — read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+      "notes": "Added by #17981: the three guard suites wired by #17746 as individual pm-stack-tests.yml steps (each step asserts the file exists before its unittest discover run) had no registry entry in any status; the fourth suite in pm-stack/tests, test_host_health_collector.py, is registered separately as pm-stack.host-health-collector. Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) all three steps concluded success \u2014 the run's only failing step was 'Test console', a different registered suite \u2014 read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.claimant.hermetic",
@@ -5348,7 +5780,7 @@
       },
       "status": "mapped",
       "related_issues": [17976],
-      "notes": "Added by #17976: the claimant hermetic runner and its three standalone unittest suites run in the pm-stack-tests.yml step 'Test claimant hermetic runner and standalone suites' (the step asserts each file exists before running it, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch). Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) this step concluded success — the run's only failing step was 'Test console', a different registered suite — read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+      "notes": "Added by #17976: the claimant hermetic runner and its three standalone unittest suites run in the pm-stack-tests.yml step 'Test claimant hermetic runner and standalone suites' (the step asserts each file exists before running it, so a green run cannot be a silently skipped suite) but had no registry entry in any status; sibling claimant suites are registered separately (opencode-claimant.install, pm-stack.claimant.poll, pm-stack.claimant.explicit-dispatch). Workflow state active; in the latest main run 46504398052 (2026-11-30T20:16:53Z) this step concluded success \u2014 the run's only failing step was 'Test console', a different registered suite \u2014 read firsthand from the jobs API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.claimant.migrations",
@@ -5384,7 +5816,7 @@
       },
       "status": "mapped",
       "related_issues": [17973, 2581],
-      "notes": "Added by #17973: the three shell suites run as steps of the nix-ci.yml proxy-port-fallbacks job (the job's nixos/home steps are registered as nixos.home.shell-checks; these three were never entered in any status) — the openclaw unit-Wants guard self-test (#2581), the OpenCode unchanged-build deployment test, and the OpenClaw comment-loop pre-filter test; the same steps also run in the PR-event copy proxy-port-fallbacks.yml. Workflow state active and latest main run 46516317889 (2026-11-30T21:23:59Z) concluded success, read firsthand from the Actions API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
+      "notes": "Added by #17973: the three shell suites run as steps of the nix-ci.yml proxy-port-fallbacks job (the job's nixos/home steps are registered as nixos.home.shell-checks; these three were never entered in any status) \u2014 the openclaw unit-Wants guard self-test (#2581), the OpenCode unchanged-build deployment test, and the OpenClaw comment-loop pre-filter test; the same steps also run in the PR-event copy proxy-port-fallbacks.yml. Workflow state active and latest main run 46516317889 (2026-11-30T21:23:59Z) concluded success, read firsthand from the Actions API by lane 0900-IM. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "pm-stack.private-laptop-bridge.bootstrap-smoke",
@@ -5469,7 +5901,7 @@
       },
       "status": "mapped",
       "related_issues": [17986],
-      "notes": "Boundary-external suite: wired in voice-line-worker-deploy.yml (Voice line Worker upload) — the upload job stages a release copy, runs bun test plus the three node contract suites (deployment-config.test.mjs is installed from ci/deployment-config.check.mjs), and typechecks before building/uploading the Worker — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #17986 (boundary-external census, lane 0900-IA)."
+      "notes": "Boundary-external suite: wired in voice-line-worker-deploy.yml (Voice line Worker upload) \u2014 the upload job stages a release copy, runs bun test plus the three node contract suites (deployment-config.test.mjs is installed from ci/deployment-config.check.mjs), and typechecks before building/uploading the Worker \u2014 but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #17986 (boundary-external census, lane 0900-IA)."
     },
     {
       "id": "fleet.placement",
@@ -5495,7 +5927,7 @@
       },
       "status": "mapped",
       "related_issues": [18011],
-      "notes": "Boundary-external suite: wired in placement-build.yml (job 'basic: go build + test (placement)') — the Test step asserts all 11 suite files exist before running go test ./..., after the build and vet steps — but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Distinct from scripts.fleet-machine-placement (a Python suite). Registered by #18011 (boundary-external census, lane 0900-IA)."
+      "notes": "Boundary-external suite: wired in placement-build.yml (job 'basic: go build + test (placement)') \u2014 the Test step asserts all 11 suite files exist before running go test ./..., after the build and vet steps \u2014 but the suite was never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Distinct from scripts.fleet-machine-placement (a Python suite). Registered by #18011 (boundary-external census, lane 0900-IA)."
     },
     {
       "id": "scripts.recovery",
@@ -5716,7 +6148,7 @@
       },
       "status": "mapped",
       "related_issues": [8777, 10386, 18046, 18081],
-      "notes": "Wired by #18081 (lane 0900-JZ): registered uncovered by #18046 (boundary-external census, lane 0900-JN) — the suite was wired only as the Nix checkPhase of the sigterm-witness derivation, consumed solely by the laptop NixOS configuration; no GitHub Actions workflow built that derivation or named the suite. The suite's own invocation (bash pkgs/sigterm-witness/check.sh, which compiles sigterm-witness.c itself with cc when given no binary argument) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
+      "notes": "Wired by #18081 (lane 0900-JZ): registered uncovered by #18046 (boundary-external census, lane 0900-JN) \u2014 the suite was wired only as the Nix checkPhase of the sigterm-witness derivation, consumed solely by the laptop NixOS configuration; no GitHub Actions workflow built that derivation or named the suite. The suite's own invocation (bash pkgs/sigterm-witness/check.sh, which compiles sigterm-witness.c itself with cc when given no binary argument) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "just-recipes-root.drift-guard",
@@ -5730,7 +6162,7 @@
       },
       "status": "mapped",
       "related_issues": [8029, 10948, 18064, 18080],
-      "notes": "Wired by #18080 (lane 0900-JZ): registered uncovered by #18064 (boundary-external census, lane 0900-JN) — the suite executed only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow named that check or the suite (nix-ci.yml runs the full flake check nightly without naming it). The suite's own test invocation (bash scripts/just-recipes-root-check-test.sh, hermetic bash+jq against a stub just binary) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
+      "notes": "Wired by #18080 (lane 0900-JZ): registered uncovered by #18064 (boundary-external census, lane 0900-JN) \u2014 the suite executed only as part of the root flake check just-recipes-root-drift in lib/default.nix; no GitHub Actions workflow named that check or the suite (nix-ci.yml runs the full flake check nightly without naming it). The suite's own test invocation (bash scripts/just-recipes-root-check-test.sh, hermetic bash+jq against a stub just binary) now runs as an explicit scripts-test step. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "dot-bridge.python",
@@ -5852,6 +6284,32 @@
       "notes": "Synthetic Checklist browser scenario exercises the normal roc-wasm-app entry point. Its oracle reads the per-window Checklist operation log and selected ID before and after narrow to wide to narrow resize; two page sessions and cancel prove isolation and no duplicate write. Physical posture is outside this browser receipt."
     },
     {
+      "id": "id.checklist.web-locale",
+      "paths": [
+        "pkgs/id/apps/checklist/core/App.roc",
+        "pkgs/id/apps/checklist/README.md",
+        "pkgs/id/apps/checklist/locales/ar.example.ftl",
+        "pkgs/id/apps/checklist/locales/catalogue.json",
+        "pkgs/id/apps/checklist/locales/en-US.ftl",
+        "pkgs/id/apps/checklist/tests/web-locale.html",
+        "pkgs/id/e2e/checklist-locale.config.ts",
+        "pkgs/id/e2e/checklist-locale.spec.ts",
+        "pkgs/id/examples/roc-web-wasm/web/embed.mjs",
+        "pkgs/id/examples/roc-web-wasm/web/renderer.mjs",
+        "pkgs/id/nix-common.nix"
+      ],
+      "invocation": "Build pkgs/id/apps/checklist/web/checklist-web.wasm, then node node_modules/@playwright/test/cli.js test --config=checklist-locale.config.ts --project=chromium checklist-locale.spec.ts (from pkgs/id/e2e)",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Run Checklist locale selection in headless Chromium",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [21857],
+      "notes": "Packaged Checklist browser locale scenario (slice 2 of #21857) exercises the normal roc-wasm-app entry point. Its oracle reads the guest records (app/release, selected locale and source, op log, task identities) before and after switching between the English base catalog and the explicitly selected Arabic overlay; translated title and plural count, visible overlay publisher, English fallback for the omitted empty-state message, unchanged protected command text, and identical item/event identity for a tick and an edit under the translation are all asserted."
+    },
+    {
       "id": "model-deprecation-watch-sweep.contract",
       "paths": ["scripts/model-deprecation-watch-sweep.test.sh", "scripts/model-deprecation-watch-sweep.sh"],
       "invocation": "bash scripts/model-deprecation-watch-sweep.test.sh (hermetic stub curl; no network)",
@@ -5887,6 +6345,24 @@
       "status": "uncovered",
       "related_issues": [23609],
       "reason": "The suite is invoked by pkgs/id/scripts/verify-midway.sh, but no active workflow or flake check references that wrapper or this test file. id-roc-game.yml runs separate roc-web-wasm tests; it does not run midway-controls.test.mjs."
+    },
+    {
+      "id": "id.examples.run-replay",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437],
+      "reason": "Additive id.run/v1 web replay recorder and verifier unit suite run directly via node --test; no active workflow step yet references run-replay.test.mjs."
+    },
+    {
+      "id": "id.examples.hosting-persistence-client",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437, 20629, 22035, 23029],
+      "reason": "Pure-ESM hosting, pool scaling, autosave, replay BLAKE3, policy, and IDBUNDLE/2 backup client unit suite run directly via node --test; no active workflow step yet references hosting-persistence-client.test.mjs."
     },
     {
       "id": "id.hosted-worker.fork-frozen-equivalence",
@@ -5986,6 +6462,213 @@
       "status": "mapped",
       "related_issues": [23275, 23277],
       "notes": "The unit job invokes this exact unittest discovery command."
+    },
+    {
+      "id": "fleet-delivery.evidence",
+      "paths": [
+        "scripts/test_delivery_evidence.py",
+        "scripts/delivery_evidence.py",
+        "scripts/delivery_evidence.schema.json"
+      ],
+      "invocation": "python3 -I scripts/test_delivery_evidence.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 25899],
+      "notes": "Offline PBT/MBT/differential/mutation suite for P1-P8 and X1-X14."
+    },
+    {
+      "id": "fleet-delivery.checklist",
+      "paths": ["scripts/test_delivery_checklist.py", "scripts/delivery_checklist.py"],
+      "invocation": "python3 -I scripts/test_delivery_checklist.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28200],
+      "notes": "Verifies machine-generated 60-unit migration checklist bijection and fail-closed evidence."
+    },
+    {
+      "id": "fleet-delivery.laptop-converge",
+      "paths": ["scripts/test_laptop_converge.py", "scripts/laptop_converge.py"],
+      "invocation": "python3 -I scripts/test_laptop_converge.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28199],
+      "notes": "Pull-based convergence planner/verifier tests and seeded PBT for laptop/systemd targets."
+    },
+    {
+      "id": "fleet-delivery.workers-matrix",
+      "paths": ["deploy/test_workers_matrix.py", "deploy/workers-migration-matrix.json"],
+      "invocation": "python3 -I deploy/test_workers_matrix.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [28193, 28194, 28195, 28196, 28197],
+      "notes": "Verifies 100% worker/record-only coverage, path existence, and zero secret values."
+    },
+    {
+      "id": "fleet-delivery.tofu-import",
+      "paths": ["infra/cloudflare/test_import_inventory.py", "infra/cloudflare/import_inventory.py"],
+      "invocation": "python3 -I infra/cloudflare/test_import_inventory.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25899, 28198],
+      "notes": "Non-destructive OpenTofu import inventory generator and real infra/cloudflare/*.tf roundtrip tests."
+    },
+    {
+      "id": "fleet-delivery.tofu-plan-safe",
+      "paths": [".github/scripts/check-tofu-plan-safe.test.sh", ".github/scripts/check-tofu-plan-safe.py"],
+      "invocation": "bash .github/scripts/check-tofu-plan-safe.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25899, 28198],
+      "notes": "Fail-closed zero-destroy OpenTofu plan guard and sensitive-field redaction tests."
+    },
+    {
+      "id": "fleet-delivery.two-secret-proof",
+      "paths": [".github/scripts/fleet-two-secret-proof.test.sh", ".github/scripts/fleet-two-secret-proof.sh"],
+      "invocation": "bash .github/scripts/fleet-two-secret-proof.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28191],
+      "notes": "Clean-room env -i two-secret bootstrap proof tests (blocked-hands, zero leaks, digest tamper)."
+    },
+    {
+      "id": "fleet-delivery.worker-adapter",
+      "paths": [".github/scripts/delivery-worker-release.test.sh", ".github/scripts/delivery-worker-release.sh"],
+      "invocation": "bash .github/scripts/delivery-worker-release.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28193],
+      "notes": "Cloudflare Worker deploy -> live /version verify -> fleet release adapter contract tests."
+    },
+    {
+      "id": "fleet-delivery.binary-adapter",
+      "paths": [".github/scripts/delivery-binary-release.test.sh", ".github/scripts/delivery-binary-release.sh"],
+      "invocation": "bash .github/scripts/delivery-binary-release.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28192],
+      "notes": "Binary-only SHA-256 verified release adapter tests (no install, clobber refusal)."
+    },
+    {
+      "id": "fleet-delivery.baseline-seeder",
+      "paths": ["scripts/test_seed_delivery_baselines.py", "scripts/seed_delivery_baselines.py"],
+      "invocation": "python3 -I scripts/test_seed_delivery_baselines.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28197],
+      "notes": "Seeds missing deploy-records/v1 baselines from workers.json and GitHub Releases while preserving existing ledger entries."
+    },
+    {
+      "id": "fleet-delivery.laptop-systemd",
+      "paths": ["infra/fleet-converge/systemd/test-install-units.sh", "infra/fleet-converge/systemd/install-units.sh"],
+      "invocation": "bash infra/fleet-converge/systemd/test-install-units.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28199],
+      "notes": "Offline tests for laptop pull-based fleet-converge systemd unit installer (strict arg contract, dry-run, symlink anchor, mock systemctl)."
+    },
+    {
+      "id": "fleet-delivery.live-workers-drift",
+      "paths": ["scripts/test_check_live_workers_drift.py", "scripts/check_live_workers_drift.py"],
+      "invocation": "python3 -I scripts/test_check_live_workers_drift.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28196],
+      "notes": "Offline contract and PBT suite verifying live Cloudflare Workers drift reconciliation against deploy/units.json."
+    },
+    {
+      "id": "id.roc.cart-runner.core",
+      "paths": ["pkgs/id/apps/cart-runner/game/Game.roc"],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "Cart Runner replay and restore tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26003],
+      "notes": "First core slice: oracles pin seeded obstacle generation, equal-input replay, collision avoidance by jumping, and identical continuation after snapshot restore. App metadata and host adapters remain later slices."
+    },
+    {
+      "id": "id.roc.mirror-lasers",
+      "paths": [
+        "pkgs/id/apps/mirror-lasers/app.toml",
+        "pkgs/id/apps/mirror-lasers/game/Game.roc",
+        "pkgs/id/apps/mirror-lasers/game/main.roc",
+        "pkgs/id/apps/mirror-lasers/program/main.roc",
+        "pkgs/id/apps/mirror-lasers/web/main.roc",
+        "pkgs/id/apps/mirror-lasers/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Mirror Lasers deterministic model tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26000],
+      "notes": "Inline Roc oracles check seeded beam traces, mirror rotation, splitter routing, cycle bounds, canonical replay and restore continuation. The named test_roc_kit_web.mjs suite covers static tool HTML rather than a Roc game record; a game-specific browser record check remains a follow-up."
     }
   ],
   "waivers": []

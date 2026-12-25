@@ -1,4 +1,44 @@
 // One owner per optional room. The default route always targets the hotel.
+// Keep Streamer Mode masking self-contained so Super's unpersonalized offline
+// shell never pulls store/account.mjs auth/linking code into sw.mjs.
+const STREAMER_MODE_KEY='id.streamerMode'
+export function isStreamerMode(){
+  try{
+    const raw=localStorage.getItem(STREAMER_MODE_KEY)
+    return raw==='1'||raw==='true'
+  }catch{return false}
+}
+export function maskId(){return ''}
+export function maskName(nickname){return nickname||'Player'}
+
+export const OBSCURED_INSTANCE_PLACEHOLDER='••••••••'
+export function generateObscuredInstanceName(bytes=null){
+  const raw=bytes instanceof Uint8Array && bytes.length>=4
+    ? bytes.subarray(0,4)
+    : crypto.getRandomValues(new Uint8Array(4))
+  return 'room-'+Array.from(raw,b=>b.toString(16).padStart(2,'0')).join('')
+}
+export function formatInstanceName(name,revealed=false){
+  if(revealed===true)return typeof name==='string'?name:''
+  return OBSCURED_INSTANCE_PLACEHOLDER
+}
+export function createRevealState(initialRevealed=false){
+  let revealed=initialRevealed===true
+  return {
+    isRevealed:()=>revealed,
+    reveal:()=>{revealed=true;return revealed},
+    hide:()=>{revealed=false;return revealed},
+    toggle:()=>{revealed=!revealed;return revealed},
+    display:value=>formatInstanceName(value,revealed),
+  }
+}
+export function formatRoomIdentity(id,name='',streamerMode=isStreamerMode()){
+  if(streamerMode){
+    return {id:maskId(id),name:maskName(name,id),masked:true}
+  }
+  return {id,name,masked:false}
+}
+
 const address=x=>typeof x==='string'&&/^u-[0-9a-f]{32}$/.test(x)
 const secret=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x)
 export const account=x=>x!=='u-'+'0'.repeat(64)&&typeof x==='string'&&/^u-[0-9a-f]{64}$/.test(x)
@@ -190,16 +230,25 @@ function field(root,label,value='',multi=false){
   if(multi)el.rows=2
   return el
 }
-function copyField(root,label,text,status){
-  const el=field(root,label,text)
+function copyField(root,label,text,status,obscure=false,revealLabel='Show',hideLabel='Hide'){
+  const maskedText=address(text)||account(text)?maskId(text):OBSCURED_INSTANCE_PLACEHOLDER
+  let revealed=!obscure
+  const el=field(root,label,revealed?text:maskedText)
   el.readOnly=true
   el.style.maxWidth='100%'
+  if(obscure){
+    const toggle=button(root,revealLabel,()=>{
+      revealed=!revealed
+      el.value=revealed?text:maskedText
+      toggle.textContent=revealed?hideLabel:revealLabel
+    })
+  }
   button(root,'Copy '+label.toLowerCase(),async()=>{
     try{
       await navigator.clipboard.writeText(text)
       status.textContent=label+' copied.'
     }catch{
-      el.focus();el.select()
+      el.value=text;el.focus();el.select()
       status.textContent='Selected. Copy the text using your device.'
     }
   })
@@ -212,6 +261,7 @@ export function roomGate(api,title,message){
 export function rooms(api,notice=''){
   const root=node(api.panel('Rooms'),'div')
   root.className='super-rooms'
+  const streamer=isStreamerMode()
 
   const status=node(root,'p',notice)
   status.setAttribute('role','status')
@@ -222,10 +272,42 @@ export function rooms(api,notice=''){
     node(root,'a','Open Launchpad').href='/try/store/'
     return
   }
-  if(view)node(root,'h3',view.name)
+  if(view){
+    if(streamer){
+      const heading=node(root,'h3',OBSCURED_INSTANCE_PLACEHOLDER)
+      const nameReveal=createRevealState(false)
+      const toggleHeading=button(root,'Show instance name',()=>{
+        const shown=nameReveal.toggle()
+        heading.textContent=nameReveal.display(view.name)
+        toggleHeading.textContent=shown?'Hide instance name':'Show instance name'
+      })
+    }else{
+      node(root,'h3',view.name)
+    }
+  }
   const mine=view?.owner===me
   if(!mine){
     node(root,'p','Your first visit creates a room for your account. Only you can change its settings.')
+    const pendingName=generateObscuredInstanceName()
+    const instanceReveal=createRevealState(false)
+    const createBox=node(root,'div')
+    createBox.className='super-instance-create'
+    const instanceInput=field(createBox,'New instance name',instanceReveal.display(pendingName))
+    instanceInput.readOnly=true
+    instanceInput.setAttribute('aria-label','New instance name')
+    const revealBtn=button(createBox,'Show instance name',()=>{
+      const shown=instanceReveal.toggle()
+      instanceInput.value=instanceReveal.display(pendingName)
+      revealBtn.textContent=shown?'Hide instance name':'Show instance name'
+    })
+    button(createBox,'Copy instance name',async()=>{
+      try{
+        await navigator.clipboard.writeText(pendingName)
+        status.textContent='Instance name copied.'
+      }catch{
+        status.textContent='Reveal the instance name to copy it.'
+      }
+    })
     button(root,'My room',()=>navigate(me))
     const owner=field(root,'Room owner ID')
     button(root,'Enter room',()=>{
@@ -233,8 +315,8 @@ export function rooms(api,notice=''){
       if(!address(id)){status.textContent='Paste the owner’s full hotel ID.';owner.focus();return}
       navigate(id)
     })
-    copyField(root,'My hotel ID',me,status)
-    if(view)copyField(root,'Owner ID',view.owner,status)
+    copyField(root,'My hotel ID',me,status,streamer,'Show ID','Hide ID')
+    if(view)copyField(root,'Owner ID',view.owner,status,streamer,'Show ID','Hide ID')
     return
   }
   let closed=false
@@ -251,6 +333,13 @@ export function rooms(api,notice=''){
   const editor=node(root,'div')
   const name=field(editor,'Room name',view.name)
   name.maxLength=40
+  const nameFieldReveal=createRevealState(false)
+  name.type='password'
+  const toggleNameField=button(editor,'Show instance name',()=>{
+    const shown=nameFieldReveal.toggle()
+    name.type=shown?'text':'password'
+    toggleNameField.textContent=shown?'Hide instance name':'Show instance name'
+  })
   const line=node(editor,'label')
   const open=node(line,'input')
   open.type='checkbox'
@@ -267,9 +356,11 @@ export function rooms(api,notice=''){
   const achField=field(editor,'Required achievement IDs (comma-separated)',(view.requiredAchievements??[]).join(', '))
   const titleField=field(editor,'Required titles (comma-separated)',(view.requiredTitles??[]).join(', '))
   node(editor,'small','Otherwise only listed people and holders of the current invite may enter. Blocks always win. Changes can disconnect visitors.')
-  const allow=field(editor,'Allowed hotel IDs',view.allow.join('\n'),true)
-  const block=field(editor,'Blocked hotel IDs',view.block.join('\n'),true)
-  node(editor,'small','One hotel ID per line. Up to 64 people on each list.')
+  const listHost=streamer?node(editor,'details'):editor
+  if(streamer)node(listHost,'summary','Manage ID lists (hidden in Streamer mode)')
+  const allow=field(listHost,'Allowed hotel IDs',view.allow.join('\n'),true)
+  const block=field(listHost,'Blocked hotel IDs',view.block.join('\n'),true)
+  node(listHost,'small','One hotel ID per line. Up to 64 people on each list.')
   const candidates=new Map()
   for(const person of api.people())if(address(person.id)&&person.id!==me)candidates.set(person.id,person.name)
   for(const id of api.contacts?.friendIDs?.()??[])if(address(id)&&id!==me&&!candidates.has(id))candidates.set(id,'Friend')
@@ -278,8 +369,9 @@ export function rooms(api,notice=''){
     node(list,'summary','Choose from friends and visitors')
     for(const [id,publicName] of candidates){
       const row=node(list,'div')
-      const label=api.contacts?.label?.({id,name:publicName})||publicName
-      node(row,'span',label+' · '+id.slice(-8)+' ')
+      const rawLabel=api.contacts?.label?.({id,name:publicName})||publicName
+      const shown=formatRoomIdentity(id,rawLabel,streamer)
+      node(row,'span',shown.name+' ')
       for(const [title,input] of [['Allow',allow],['Block',block]]){
         button(row,title,()=>{
           const values=new Set(input.value.split(/[\s,]+/).filter(Boolean))
@@ -309,7 +401,7 @@ export function rooms(api,notice=''){
       node(out,'p','Anyone signed in with this link can enter unless blocked. Share privately. This is the only time the link is shown.')
       const note=node(out,'p')
       note.setAttribute('role','status')
-      copyField(out,'Invite link',roomURL(location.origin,me,result.invite),note)
+      copyField(out,'Invite link',roomURL(location.origin,me,result.invite),note,true,'Show invite link','Hide invite link')
       button(out,'Done',()=>rooms(api))
       const conceal=e=>{if(e.type==='pagehide'||document.hidden)api.close()}
       document.addEventListener('visibilitychange',conceal)
@@ -355,7 +447,7 @@ export function rooms(api,notice=''){
     }else{
       confirm('Delete room','delete','Confirm delete','Deleting disconnects all visitors and tombstones this room until restored.')
     }
-    copyField(links,'My hotel ID',me,status)
+    copyField(links,'My hotel ID',me,status,streamer,'Show ID','Hide ID')
   }
   showLinks()
 }

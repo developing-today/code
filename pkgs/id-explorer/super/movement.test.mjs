@@ -1,8 +1,9 @@
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {art,seatedActor} from './art.mjs'
 import {floor} from './floor.mjs'
-import {avatarRadiusPx,createTapWalk,gap,movement,near,SOCCER_GATE_SPEED_FACTOR} from './play.mjs'
+import {avatarRadiusPx,canSitFrom,createTapWalk,gap,movement,near,RUN_SPEED,SOCCER_GATE_SPEED_FACTOR,SPRINT_HOLD_SEC,SPRINT_SPEED} from './play.mjs'
 import {bindPointerControl,computeStick,createKeyOwners,gatherNearby,isButtonLike,isEditableElement,screenToWorld} from './main.mjs'
 
 // Exercise the game's actual footprint sizes and live gate getters, isolating
@@ -37,7 +38,7 @@ test('Speed oracle • a second at walk or run speed covers the same distance on
   }
 })
 
-test('Pitch oracle • a sustained run and well-timed jump clear the rail or closed gate, walking needs an open gate',()=>{
+test('Pitch oracle • any jump above p.jump > 32 clears the rail or closed gate; grounded run is blocked',()=>{
   for(const hz of [30,60,120])for(const barrier of [rail,gate]){
     assert.equal(barrier.solid,true)
     const player=driver(barrier.x,barrier.y-75,[barrier],hz)
@@ -46,11 +47,17 @@ test('Pitch oracle • a sustained run and well-timed jump clear the rail or clo
     assert.ok(player.p.y>barrier.y+15)
     assert.equal(player.p.jump,0)
     assert.deepEqual(player.sounds,['jump'])
-    for(const [takeoff,input] of [[null,run],[false,south],[true,south]]){
-      const slow=driver(barrier.x,barrier.y-57,[barrier],hz)
-      if(takeoff!==null)slow.jump(takeoff)
-      slow.step(hz,input)
-      assert.ok(slow.p.y<=barrier.y-15)
+    // Grounded run without jumping is still blocked by closed rail/gate.
+    const grounded=driver(barrier.x,barrier.y-57,[barrier],hz)
+    grounded.step(hz,run)
+    assert.ok(grounded.p.y<=barrier.y-15)
+    // Short walk-jump clearing p.jump > 32 crosses cleanly with zero invisible wall.
+    for(const takeoff of [false,true]){
+      const walker=driver(barrier.x,barrier.y-57,[barrier],hz)
+      walker.jump(takeoff)
+      walker.step(hz,south)
+      assert.ok(walker.p.y>barrier.y+15)
+      assert.equal(walker.p.emote,'')
     }
   }
   settings[gate.key]=false
@@ -153,21 +160,24 @@ test('Chair exit oracle • jumping off a perch leaves no balance check on the b
   assert.equal(random.mock.callCount(),0)
 })
 
-test('Table oracle • every face of a lounge, card, chess or pool table blocks the whole run-jump arc',()=>{
+test('Table oracle • grounded feet stop, jumping feet clear the real top and walk off either edge',()=>{
   for(const kind of ['table','cards','chess','pool']){
     const table=objects.find(o=>o.kind===kind)
-    for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]])for(const phase of [0,6,12,18,24]){
+    for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){
       const half=(x?table.w:table.h)/2
-      const {p,jump,step}=driver(table.x-x*(half+88),table.y-y*(half+88),[table])
-      let distance
-      for(let frame=0;frame<65;frame++){
-        if(frame===phase)jump(true)
-        step(1,{x,y,fast:true})
-        distance=(table.x-p.x)*x+(table.y-p.y)*y-half
-        assert.ok(distance>=10,kind+' penetration on frame '+frame)
+      const {p,jump,step}=driver(table.x-x*(half+40),table.y-y*(half+40),[table])
+      const input={x,y,fast:true}
+      const along=()=> (p.x-table.x)*x+(p.y-table.y)*y
+      step(30,input)
+      assert.ok(along()<=-half-10)
+      jump(true)
+      for(let i=0;i<85;i++){
+        step(1,input)
+        if(Math.abs(along())<half+10)assert.ok(p.jump>=table.surfaceHeight)
       }
-      assert.ok(distance<=10+278/60+1e-6,kind+' approach did not reach the table')
+      assert.ok(along()>half+10,kind+' did not clear')
       assert.equal(p.jump,0)
+      assert.equal(p.emote,'')
     }
   }
 })
@@ -192,7 +202,7 @@ test('#27748 overshoot oracle • varying dt sequences clamp fall to zero and re
     const nearby={...chair,x:p.x+44,y:p.y}
     c.sit(nearby)
     assert.equal(c.seat(),nearby)
-    assert.deepEqual(p.seat,{x:nearby.x,y:nearby.y})
+    assert.deepEqual(p.seat,{x:nearby.x,y:nearby.y,facing:nearby.facing})
     c.stand()
     c.jump(false)
     c.step(1/60,idle,[rail])
@@ -266,20 +276,21 @@ test('Gate speed oracle (S8.8) • grounded open gate applies 0.72 factor while 
   }finally{delete settings[gate.key]}
 })
 
-test('Takeoff jumpRun oracle • releasing Shift mid-air keeps clearance, pressing Shift mid-air does not, early/late release trips, dt<=0 preserves takeoff',()=>{
+test('Takeoff jumpRun oracle • any jump clearing p.jump > 32 crosses rail/gate, low early/late release trips, dt<=0 preserves takeoff',()=>{
   const released=driver(rail.x,rail.y-75,[rail],60)
   released.jump(true)
   released.step(1,run)
   released.step(59,south)
   assert.ok(released.p.y>rail.y+15)
   assert.equal(released.p.emote,'')
-  const cheated=driver(rail.x,rail.y-57,[rail],60)
-  cheated.jump(false)
-  cheated.step(1,south)
-  cheated.step(59,run)
-  assert.ok(cheated.p.y<=rail.y-15)
-  assert.equal(cheated.p.emote,'fall')
-  // Releasing Shift mid-air after running takeoff from too close (rail.y - 26 or -146) must trip, never vault.
+  // Mid-air Shift press from rail.y-57 reaches p.jump > 32 and clears cleanly (no invisible wall).
+  const cleared=driver(rail.x,rail.y-57,[rail],60)
+  cleared.jump(false)
+  cleared.step(1,south)
+  cleared.step(59,run)
+  assert.ok(cleared.p.y>rail.y+15)
+  assert.equal(cleared.p.emote,'')
+  // Low collisions (p.jump <= 32) while running still trip.
   for(const dist of [26,146]){
     const rel=driver(rail.x,rail.y-dist,[rail],100)
     rel.jump(true)
@@ -384,10 +395,10 @@ test('Occlusion near() oracle • blocks through solid walls/locked doors, ignor
   assert.equal(near({x:30,y:100},[prop,openGate]),prop)
   assert.equal(near({x:30,y:100},[prop,unlockedDoor]),prop)
   assert.equal(near({x:100,y:130},[selfLocked]),selfLocked)
-  // Live Backroom fridge reachable from west (Backroom), occluded from east (Hall behind x=840 wall).
+  // Live Backroom fridge reachable from north (Backroom), occluded from south (Atrium behind y=1840 wall).
   const fridge=objects.find(o=>o.kind==='fridge')
-  assert.equal(near({x:fridge.x-58,y:fridge.y},objects),fridge)
-  assert.equal(near({x:872,y:fridge.y},objects),undefined)
+  assert.equal(near({x:fridge.x,y:fridge.y-fridge.h/2-34},objects),fridge)
+  assert.equal(near({x:fridge.x,y:1872},objects),undefined)
   for(const [kind,dx,dy] of [['desk',0,55],['pool',-85,0],['chess',-60,0],['crt',-85,0],['cabinet',0,50]]){
     const o=objects.find(x=>x.kind===kind)
     assert.equal(near({x:o.x+dx,y:o.y+dy},objects),o,kind+' should be reachable')
@@ -505,7 +516,7 @@ test('CSS/HTML & threshold oracle • 200% zoom lifts #hint above #keys, resets 
   assert.match(css,/@media\s*\(max-width:\s*580px\)\s*and\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?#hud:has\(#recover:not\(\[hidden\]\)\)\s*~\s*#motion-note\s*\{[^}]*top:\s*calc\(116px/)
   assert.match(css,/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*520px\)\s*and\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?bottom:\s*calc\(14px/)
   assert.match(css,/#keys\s*\{[^}]*width:\s*max-content/)
-  assert.match(html,/R · Read room/)
+  assert.match(html,/<div id="keys">[^<]*R\s+·\s+Read\s+room\s*<\/div>/)
   const tubeCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab'}
   const dupCab={kind:'cabinet',x:0,y:156,w:50,h:48,label:'TubeCab2'}
   const hotelProp={kind:'desk',x:0,y:250,w:40,h:40,label:'HotelProp'}
@@ -567,3 +578,157 @@ test('Tap-to-walk oracle • reaches floor spots, stops at fixture edges, cancel
   assert.equal(overridden.x,-1)
   assert.equal(walkManual.target(),null)
 })
+
+test('oracle: tier-3 sprint accelerates past run, coasts on release, and veers on turn',()=>{
+  // 1. Explicit sprint accelerates from RUN_SPEED (278) up to SPRINT_SPEED (380);
+  //    plain fast:true stays capped at RUN_SPEED so tap-to-walk pathfinding stays exact.
+  const runner=driver(1100,2700,[])
+  runner.step(Math.ceil(SPRINT_HOLD_SEC*60)+10,{x:1,y:0,fast:true})
+  assert.equal(runner.sprinting(),false)
+  assert.ok(Math.abs(runner.speed()-RUN_SPEED)<1e-6)
+  runner.step(10,{x:1,y:0,sprint:true})
+  assert.equal(runner.sprinting(),true)
+  assert.ok(runner.speed()>RUN_SPEED)
+  runner.step(40,{x:1,y:0,sprint:true})
+  assert.ok(Math.abs(runner.speed()-SPRINT_SPEED)<1e-6)
+
+  // 2. Veering: snapping input 180° while sprinting cannot reverse instantly.
+  const xBeforeTurn=runner.p.x
+  runner.step(1,{x:-1,y:0,sprint:true})
+  assert.ok(runner.p.x>xBeforeTurn,'sprint must veer forward instead of snapping 180° instantly')
+
+  // 3. Momentum deceleration: releasing input coasts forward and slows down smoothly.
+  const xBeforeRelease=runner.p.x
+  runner.step(1,idle)
+  assert.ok(runner.p.x>xBeforeRelease,'sprint must coast forward on release')
+  assert.ok(runner.speed()<SPRINT_SPEED&&runner.speed()>0)
+  runner.step(60,idle)
+  assert.equal(runner.speed(),0)
+
+  // 4. Below sprint speed, turning 180° responds on a dime.
+  const nimble=driver(1100,2700,[])
+  nimble.step(5,{x:1,y:0,fast:true})
+  const xSnap=nimble.p.x
+  nimble.step(1,{x:-1,y:0,fast:true})
+  assert.ok(nimble.p.x<xSnap,'normal run must turn on a dime')
+
+})
+
+test('Ground contact oracle • stop at solids, slide diagonally and reverse immediately without a fall',()=>{
+  for(const hz of [30,60,120])for(const input of [{},{fast:true},{sprint:true}]){
+    for(const kind of ['wall','chair','table','cabinet','gate','rail','boundary']){
+      const wall={kind,x:1350,y:2700,w:40,h:200,solid:true}
+      const boundary=kind==='boundary'
+      const actor=driver(boundary?2800:1100,2700,boundary?[]:[wall],hz)
+      actor.step(hz*2,{...input,x:1,y:0})
+      const x=actor.p.x
+      const limit=boundary?3052:wall.x-wall.w/2-avatarRadiusPx()
+      assert.ok(x<=limit&&x>=limit-8,kind+' contact at '+x)
+      assert.equal(actor.speed(),0)
+      assert.equal(actor.p.emote,'')
+      assert.deepEqual(actor.sounds,[])
+      actor.step(1,{...input,x:-1,y:0})
+      assert.ok(actor.p.x<x)
+      actor.step(5,{...input,x:1,y:1})
+      assert.ok(actor.p.y>2700&&actor.p.x<=limit)
+      assert.equal(actor.p.emote,'')
+    }
+  }
+})
+
+test('oracle: backrest sit guard blocks approaching from behind and propagates chair.facing onto p.seat',()=>{
+  const southCouch={kind:'chair',x:500,y:500,w:46,h:38,label:'Sit',facing:'s'}
+  const northChair={kind:'chair',x:500,y:700,w:46,h:38,label:'Sit',facing:'n'}
+  const eastChair={kind:'chair',x:800,y:500,w:46,h:38,label:'Sit',facing:'e'}
+  const westChair={kind:'chair',x:1000,y:500,w:46,h:38,label:'Sit',facing:'w'}
+  assert.equal(canSitFrom({x:500,y:470},southCouch),false)
+  assert.equal(canSitFrom({x:500,y:535},southCouch),true)
+  assert.equal(canSitFrom({x:500,y:735},northChair),false)
+  assert.equal(canSitFrom({x:500,y:665},northChair),true)
+  assert.equal(canSitFrom({x:765,y:500},eastChair),false)
+  assert.equal(canSitFrom({x:835,y:500},eastChair),true)
+  assert.equal(canSitFrom({x:1035,y:500},westChair),false)
+  assert.equal(canSitFrom({x:965,y:500},westChair),true)
+  // near() omits couch from behind its backrest, includes it from the front.
+  assert.equal(near({x:500,y:460},[southCouch]),undefined)
+  assert.equal(near({x:500,y:540},[southCouch]),southCouch)
+  // sit() rejects backrest approach and records facing when seated from front.
+  const behind=driver(500,460,[southCouch])
+  behind.sit(southCouch)
+  assert.equal(behind.seat(),null)
+  const front=driver(500,540,[southCouch])
+  front.sit(southCouch)
+  assert.deepEqual(front.p.seat,{x:500,y:500,facing:'s'})
+  const north=driver(500,660,[northChair])
+  north.sit(northChair)
+  assert.deepEqual(north.p.seat,{x:500,y:700,facing:'n'})
+})
+
+test('oracle: seated avatars in art.mjs respect chair facing (n back view hides portrait, s/e/w differ)',t=>{
+  const face={localName:'g',hasAttribute:()=>true}
+  const originals={}
+  for(const [k,val] of Object.entries({
+    DOMParser:class{parseFromString(){return{documentElement:{querySelector(){return{previousElementSibling:face}},replaceChildren(){},setAttribute(){}}}}},
+    XMLSerializer:class{serializeToString(){return'<svg/>'}},
+    Image:class{complete=true;naturalWidth=96},
+  })){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{value:val,configurable:true})
+  }
+  t.after(()=>{
+    for(const [k,d] of Object.entries(originals)){
+      if(d)Object.defineProperty(globalThis,k,d)
+      else delete globalThis[k]
+    }
+  })
+  const northChair={kind:'chair',x:550,y:1612,w:46,h:38,label:'Sit',facing:'n'}
+  const southChair={kind:'chair',x:550,y:1468,w:46,h:38,label:'Sit',facing:'s'}
+  const eastChair={kind:'chair',x:650,y:1468,w:46,h:38,label:'Sit',facing:'e'}
+  const westChair={kind:'chair',x:450,y:1468,w:46,h:38,label:'Sit',facing:'w'}
+  const profiles={decodePortrait:()=>({}),portraitSVG:()=>'<svg/>'}
+  const {avatar}=art({player:{id:'p'},profiles,stage:()=>({still:true}),online:()=>true})
+  const capture=actor=>{
+    let sx=1
+    const stack=[],rects=[],images=[],scales=[]
+    const c={
+      save(){stack.push(sx)},restore(){sx=stack.pop()},
+      translate(){},scale(k){sx*=k;scales.push(sx)},
+      beginPath(){},ellipse(){},fill(){},rotate(){},
+      fillRect(x,y,w,h){rects.push([sx,x,y,w,h,this.fillStyle])},
+      drawImage(){images.push(sx)},
+    }
+    avatar(c,actor)
+    assert.equal(stack.length,0)
+    return {rects,images,scales}
+  }
+  const nActor=seatedActor({id:'u',color:'#2060aa',avatar:'p2:x',x:550,y:1575,emote:'sit',seat:{x:550,y:1612}},[northChair])
+  const sActor=seatedActor({id:'u',color:'#2060aa',avatar:'p2:x',x:550,y:1505,emote:'sit',seat:{x:550,y:1468}},[southChair])
+  const eActor=seatedActor({id:'u',color:'#2060aa',avatar:'p2:x',x:685,y:1468,emote:'sit',seat:{x:650,y:1468}},[eastChair])
+  const wActor=seatedActor({id:'u',color:'#2060aa',avatar:'p2:x',x:415,y:1468,emote:'sit',seat:{x:450,y:1468}},[westChair])
+  assert.equal(nActor.seat.facing,'n')
+  assert.equal(sActor.seat.facing,'s')
+  const nDraw=capture(nActor),sDraw=capture(sActor),eDraw=capture(eActor),wDraw=capture(wActor)
+  assert.equal(nDraw.images.length,0,'north-facing seated avatar must render back of head, not front portrait')
+  assert.equal(sDraw.images.length,1,'south-facing seated avatar renders front portrait')
+  assert.deepEqual(eDraw.images,[1],'east-facing seated avatar faces +1')
+  assert.deepEqual(wDraw.images,[-1],'west-facing seated avatar faces -1')
+  assert.notDeepEqual(nDraw.rects,sDraw.rects)
+  assert.notDeepEqual(eDraw.rects,sDraw.rects)
+})
+
+test('backroom SW corner has no stray chairs, chess/CRT facing-n seats restore chair.facing, and L-counter shelves do not overlap',()=>{
+  const stray=objects.filter(o=>o.kind==='chair'&&(o.x===346||o.x===278)&&o.y===1662)
+  assert.equal(stray.length,0,'SW corner chairs from prior layout must be removed')
+  const seats=objects.filter(o=>o.kind==='chair'&&((o.x===550&&o.y===1612)||(o.x===730&&o.y===936)))
+  assert.equal(seats.length,2)
+  for(const chair of seats){
+    assert.equal(chair.facing,'n',`chair (${chair.x},${chair.y}) must retain facing 'n'`)
+    const actor=seatedActor({id:'u',color:'#2060aa',avatar:'p2:x',x:chair.x,y:chair.y-37,emote:'sit',seat:{x:chair.x,y:chair.y}},objects)
+    assert.equal(actor.seat.facing,chair.facing)
+  }
+  const horiz=objects.find(o=>o.kind==='shelf'&&o.x===726&&o.y===1796)
+  const vert=objects.find(o=>o.kind==='shelf'&&o.x===792&&o.y===1697)
+  assert.ok(horiz&&vert,'expected both backroom L-counter shelves')
+  assert.ok(vert.y+vert.h/2<=horiz.y-horiz.h/2,'L-counter shelves must not overlap in Y')
+})
+

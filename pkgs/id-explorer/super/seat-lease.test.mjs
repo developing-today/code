@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {SuperWorld} from './world.mjs'
 import {movement} from './play.mjs'
 import {connect} from './sync.mjs'
@@ -164,3 +165,78 @@ test('the browser only stands on denial of its current attempt, including a same
   assert.equal(player.seat,undefined)
   assert.deepEqual(messages,['Seat taken · try the next one'])
 })
+
+test('N1 & N2 oracle • receive guards malformed/cross-actor/chat packets and resets claimedSeat on seat-denied and deferred hi seatRequest',async t=>{
+  const originals={}
+  let socket,sync
+  class Socket {
+    constructor(){socket=this;this.readyState=1;this.sent=[]}
+    send(s){this.sent.push(JSON.parse(s))}
+    receive(m){this.onmessage({data:JSON.stringify(m)})}
+    close(){this.readyState=3}
+  }
+  for(const [k,value] of Object.entries({window:new EventTarget(),navigator:{onLine:true},WebSocket:Socket,
+    location:{href:'https://hotel.example/try/super/'}})){
+    originals[k]=Object.getOwnPropertyDescriptor(globalThis,k)
+    Object.defineProperty(globalThis,k,{value,configurable:true})
+  }
+  t.after(()=>{
+    sync?.stop()
+    for(const [k,d] of Object.entries(originals)){
+      if(d)Object.defineProperty(globalThis,k,d)
+      else delete globalThis[k]
+    }
+  })
+  const player={...origin},motion=movement(player,{}),messages=[],chats=[]
+  const chair={kind:'chair',w:46,h:38,...cushion}
+  // N2 case 1: pending offline walk at ws.onopen drops seatRequest from hi and must allocate a fresh seatRequest on post-verification pose().
+  const store=new Map()
+  const save=(k,v)=>store.set(k,JSON.stringify(v))
+  const local=(k,d)=>k==='visitor.v1'?hi.key:(store.has(k)?JSON.parse(store.get(k)):d)
+  const actor='g-'+createHash('sha256').update('guest:'+hi.key).digest('hex').slice(0,32)
+  // Seed room.v1 with 1 pending sample so ws.onopen triggers the deferred seatRequest deletion branch.
+  store.set('room.v1',JSON.stringify({anchor:{...origin,n:0},motion:{actor,points:[{x:origin.x+2,y:origin.y,n:1,ms:150}],hold:false}}))
+  motion.sit(chair)
+  const sharedSeatObj=player.seat
+  sync=connect({player,stand:motion.stand,local,save,say:s=>messages.push(s),message:(...a)=>chats.push(a)})
+  for(let i=0;i<20&&!socket;i++)await new Promise(r=>setTimeout(r,5))
+  assert.ok(socket,'expected socket after restoring room.v1')
+  await socket.onopen()
+  assert.equal(socket.sent[0].seatRequest,undefined,'hi with pending walk must strip seatRequest')
+  socket.receive({type:'welcome',player:{...origin,id:socket.sent[0].expected},people:[],state:{},n:0})
+  // Complete verification ack for pending sample, then pose while seated.
+  socket.receive({type:'ack',x:origin.x+2,y:origin.y,n:1})
+  sync.pose()
+  const firstPoseReq=socket.sent.filter(m=>m.type==='pose').at(-1)?.seatRequest
+  // profile() during ws.onopen consumed seatRequest=1 before hi stripped it; resetting claimedSeat=undefined must bump it to >1 (kills M8).
+  const preVerifyReq=1
+  assert.ok(Number.isInteger(firstPoseReq)&&firstPoseReq>preVerifyReq,'post-verification pose must allocate a fresh seatRequest > preVerifyReq')
+
+  // N2 case 2: same-object retry after seat-denied must allocate a NEW seatRequest.
+  socket.receive({type:'seat-denied',request:firstPoseReq,reason:'occupied'})
+  assert.equal(player.emote,'')
+  player.emote='sit'
+  player.seat=sharedSeatObj
+  sync.pose()
+  const retryReq=socket.sent.filter(m=>m.type==='pose').at(-1)?.seatRequest
+  assert.notEqual(retryReq,firstPoseReq,'same-object seat retry after seat-denied must bump seatRequest')
+
+  // N1 & R4: non-object payloads, malformed JSON, empty/missing chat.player.id, and mismatched optional m.actor are safely ignored.
+  assert.doesNotThrow(()=>{
+    socket.onmessage({data:'{not-valid-json'})
+    socket.receive(null)
+    socket.receive('str')
+    socket.receive(42)
+    socket.receive({type:'chat',text:'ghost'})
+    socket.receive({type:'chat',player:null,text:'ghost2'})
+    socket.receive({type:'chat',player:{},text:'ghost3'})
+    socket.receive({type:'chat',player:{id:''},text:'ghost4'})
+    socket.receive({type:'shop',actor:'u-'+'f'.repeat(32),request:1,ok:true})
+    socket.receive({type:'friends',actor:'u-'+'f'.repeat(32),request:1,ok:true})
+    socket.receive({type:'postcard',actor:'u-'+'f'.repeat(32),request:1,ok:true})
+    socket.receive({type:'place',actor:'u-'+'f'.repeat(32),request:1,ok:true})
+    socket.receive({type:'safety',actor:'u-'+'f'.repeat(32),request:1,blocks:[]})
+  })
+  assert.equal(chats.length,0)
+})
+

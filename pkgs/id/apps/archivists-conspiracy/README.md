@@ -1,0 +1,80 @@
+# Archivist's Conspiracy
+
+A pure-Roc 3-case forensic deduction mystery (_Obra Dinn_ / _Golden Idol_-inspired) built on `pkgs/id/packages/id-archivists-conspiracy/` across all 8 ID platforms.
+
+## Cases
+
+| #   | Slug    | Title                | Engine Modules         | Grid                                                                      |
+| --- | ------- | -------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| 1   | `folio` | The Missing Folio    | `Case`, `Notebook`     | 3 people (Mara, Orin, Rhea) x 3 rooms x 3 objects, 4 clues                |
+| 2   | `bell`  | The Bell at Midnight | `Bell`, `BellNotebook` | 4 people (Edda, Faris, Lio, Uma) x 4 ordered watches x 4 objects, 6 clues |
+| 3   | `seal`  | The Misplaced Seal   | `Seal`, `SealNotebook` | 4 people (Ivo, Nera, Sol, Tavi) x 4 rooms x 4 objects, 6 clues            |
+
+## Multi-Host BBS Fit
+
+Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design supporting:
+
+`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+
+- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
+- `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
+
+## Manifest & Capabilities
+
+`app.toml` declares app ID `archivists-conspiracy` (`name = "Archivist's Conspiracy"`, `version = "0.1.0"`, `primary_genre = "deduction"`, `genres = ["deduction", "mystery", "puzzle"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/archivists-conspiracy` (`mode = "adapter"`, `wasm_bundle = "web/archivists-conspiracy-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+
+## Controls
+
+| Command                                         | Effect                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `case 1\|2\|3` (`folio`, `bell`, `seal`)        | Switch active case (all 3 notebooks persist in memory)                              |
+| `cases` / `progress`                            | Spoiler-free archive overview (`open` / `review` / `solved`)                        |
+| `clues` / `evidence`                            | Witness dossier for the active case (seed-rotated order)                            |
+| `read <id>` / `clue <id>`                       | Read a specific witness entry and mark it inspected                                 |
+| `inspect <target>` / `witness <p>` / `room <r>` | Inspect clue, witness, or room/watch and cite related clues                         |
+| `rooms` / `watches`                             | Room/watch occupancy board                                                          |
+| `timeline` / `chronology`                       | Case 2 watch-order chronology via `Bell.chronology`                                 |
+| `options` / `cast` / `roster`                   | Valid people, rooms/watches, and objects for the active case                        |
+| `set <person> <room\|watch> <object>`           | Record or revise a unique hypothesis row                                            |
+| `clear <person>`                                | Remove a person's hypothesis row                                                    |
+| `undo`                                          | Revert last edit (`set`, `clear`, `restart`, or `load`) in active case              |
+| `hint`                                          | Non-spoiling contradiction hint (flags conflicting placed rows or next unread clue) |
+| `submit` / `check` / `accuse`                   | Verify complete grid; names the first contradicting clue ID                         |
+| `save` / `load <AC1:case:...:flag>`             | Pure per-case engine AC1 notebook checkpoint                                        |
+| `graph` / `records`                             | Toggle `id.archivists-conspiracy/v1:...` triples or raw JSON export                 |
+| `seed <0..999999>`                              | Re-open archive with a deterministic dossier seed                                   |
+| `restart` / `reset`                             | Clear active case notebook (undoable) / reset entire archive                        |
+| `help` / `?` / `board` / `status`               | Toggle help or return to active deduction desk                                      |
+
+Short object aliases accepted: `clapper` (`BellClapper`), `stamp` (`SealStamp`).
+
+## Export & Save Schemas
+
+### `records` JSON
+
+Single-line JSON object containing:
+
+- `app_id`: `"archivists-conspiracy"`
+- `seed`, `dossier`, `active_case`, `cases_solved`, `total_cases` (`3`), `attempts`, `hints_used`, `inspected_count`, `outcome` (`"playing"` / `"won"`), `score`
+- `case_tokens`: `{ "folio": "AC1:folio:...", "bell": "AC1:bell:...", "seal": "AC1:seal:..." }`
+- `graph_records`: `{ "subject", "predicate", "object" }` triples under `id.archivists-conspiracy/v1:` for archive status, case tokens/solves, inspected evidence, and recorded deductions
+- `app_result`: standard completion block (`app_id`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
+
+### Canonical Snapshot / Restore
+
+`snapshot` emits `AC1:<seed>:<count>:<semicolon_separated_commands>`.
+`restore` validates the `AC1` header (splitting only the first 3 colons so `load AC1:case:...` commands round-trip losslessly), canonical decimal `seed < 1000000` and `count <= 2000`, replays every command from `init(seed)`, and checks `snapshot(replayed) == raw`. Any malformed or tampered input (including raw single-case `AC1:folio:...` tokens) falls back cleanly to `init(0)`.
+
+## Verification
+
+```bash
+export PATH="/home/antigravity/.local/bin:$PATH"
+roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
+roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
+roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
+roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
+```

@@ -188,6 +188,74 @@ class SigningTests(unittest.TestCase):
             self.assertEqual(plan(200, {}), (False, ""))
 
 
+class LatestPointerRepairTests(unittest.TestCase):
+    """#30577: a missing latest.json is repaired, never silently skipped."""
+
+    def channel(self, value, *, latest=False):
+        raw = json.dumps(value).encode()
+        assets = [dict(name="previous.json", size=len(raw), id=1,
+                       digest="sha256:" + hashlib.sha256(raw).hexdigest())]
+        if latest:
+            assets.append(dict(name="latest.json", size=len(raw), id=2,
+                               digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        return dict(draft=False, prerelease=False, assets=assets), raw
+
+    def test_missing_pointer_restored_from_verified_previous(self):
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                     versionName="0.8.0", commit=SHA)
+        info, raw = self.channel(value)
+        self.assertTrue(pub.latest_pointer_missing(info))
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            with patch.object(pub.subprocess, "check_output", return_value=raw), \
+                    patch.object(pub, "release") as release, \
+                    patch.object(pub, "api", return_value=info):
+                pub.repair_latest_pointer(info, value, work)
+            release.assert_called_once_with(
+                "upload", pub.CHANNEL, str(work / "latest.json"), "--clobber")
+            self.assertEqual(json.loads((work / "latest.json").read_text()), value)
+
+    def test_healthy_channel_is_not_repaired(self):
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                     versionName="0.8.0", commit=SHA)
+        info, _ = self.channel(value, latest=True)
+        self.assertFalse(pub.latest_pointer_missing(info))
+        self.assertFalse(pub.latest_pointer_missing(None))
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(pub, "release") as release:
+            with self.assertRaises(ValueError):
+                pub.repair_latest_pointer(info, value, Path(temp))
+            release.assert_not_called()
+
+    def test_publish_same_version_repairs_only_on_commit_match(self):
+        # Oracle: same version + missing pointer + same commit repairs;
+        # a different commit (rebuilt/reused version) never overwrites.
+        with tempfile.TemporaryDirectory() as temp:
+            names = ["ID-Launchpad-0.8.0.apk", "web.tar.gz", "SHA256SUMS", "latest.json"]
+            files = [Path(temp) / n for n in names]
+            for f in files:
+                f.write_text(f.name)
+            meta_value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                              versionName="0.8.0", commit=SHA)
+            files[-1].write_text(json.dumps(meta_value))
+            for commit, repairs in [(SHA, 1), ("b" * 40, 0)]:
+                files[-1].write_text(json.dumps(meta_value))
+                versioned = dict(draft=False, prerelease=False, assets=[
+                    dict(name=f.name, size=f.stat().st_size,
+                         digest="sha256:" + pub.digest(f)) for f in files])
+                current = dict(meta_value, commit=commit)
+                channel, raw = self.channel(current)
+                with patch.object(pub, "api",
+                                  side_effect=[versioned, versioned, channel, channel]), \
+                        patch.object(pub, "check_tag"), \
+                        patch.object(pub.subprocess, "check_output", return_value=raw), \
+                        patch.object(pub, "release") as release:
+                    pub.publish(files, "0.8.0", SHA, 123)
+                uploads = [c for c in release.call_args_list
+                           if c.args[:2] == ("upload", pub.CHANNEL)]
+                self.assertEqual(len(uploads), repairs, commit)
+
+
 class OfflineBundleTests(unittest.TestCase):
     """Oracle: the full manifest plus a digest of each exact Worker binary."""
 
@@ -208,8 +276,8 @@ class OfflineBundleTests(unittest.TestCase):
             apk.writestr("assets/packaged.json", json.dumps(self.roster))
             catalog = entries if apk_catalog is None else apk_catalog
             apk.writestr("assets/try/player/catalog.json", json.dumps(catalog))
-            apk.writestr("assets/try/player/apps/demo-web.wasm",
-                         self.module if apk_module is None else apk_module)
+            if apk_module is not None:
+                apk.writestr("assets/try/player/apps/demo-web.wasm", apk_module)
 
     def test_exact_digest_augmented_catalog_excludes_services(self):
         self.stage([self.entry])
@@ -234,6 +302,96 @@ class OfflineBundleTests(unittest.TestCase):
         self.stage([self.entry], apk_catalog=[])
         with self.assertRaisesRegex(ValueError, "Worker catalog"):
             verify_offline.verify(self.apk, self.player)
-        self.stage([self.entry], apk_module=self.module + b"!")
-        with self.assertRaisesRegex(ValueError, "different offline module"):
-            verify_offline.verify(self.apk, self.player)
+        for module in (self.module, self.module + b"!"):
+            with self.subTest(module=module):
+                self.stage([self.entry], apk_module=module)
+                with self.assertRaisesRegex(ValueError, "must not bundle offline modules"):
+                    verify_offline.verify(self.apk, self.player)
+
+class InputValidationTests(unittest.TestCase):
+    def test_version_at_validates_strict_properties_and_bounds(self):
+        import base64
+
+        def b64(text: bytes) -> dict:
+            return {"content": base64.b64encode(text).decode("ascii")}
+
+        with patch.object(pub, "api", return_value=b64(b"versionCode=42\nversionName=1.2.3\n")):
+            self.assertEqual(pub.version_at(SHA), (42, "1.2.3"))
+
+        for bad in (
+            b"versionCode=0\nversionName=1.0.0\n",
+            b"versionCode=2100000001\nversionName=1.0.0\n",
+            b"versionCode=42\nversionName=01.2.3\n",
+            b"versionCode=42\n",
+            b"\xff\xfe",
+        ):
+            with patch.object(pub, "api", return_value=b64(bad)):
+                with self.assertRaisesRegex(ValueError, "Invalid release.properties"):
+                    pub.version_at(SHA)
+
+        with patch.object(pub, "api", return_value={}):
+            with self.assertRaisesRegex(ValueError, "Invalid release.properties"):
+                pub.version_at(SHA)
+
+    def test_read_channel_rejects_malformed_json_shapes_and_non_stable(self):
+        for bad_raw in (b"{}", b"[]", b"not-json", b'{"schema":1,"package":"today.developing.id.launchpad","versionCode":1,"versionName":123,"commit":"' + SHA.encode() + b'"}'):
+            info = dict(
+                draft=False,
+                prerelease=False,
+                assets=[dict(name="latest.json", size=len(bad_raw), id=9,
+                             digest="sha256:" + hashlib.sha256(bad_raw).hexdigest())],
+            )
+            with patch.object(pub.subprocess, "check_output", return_value=bad_raw):
+                with self.assertRaisesRegex(ValueError, "Invalid channel"):
+                    pub.read_channel(info)
+
+        with self.assertRaisesRegex(ValueError, "Unexpected channel type"):
+            pub.read_channel(dict(draft=True, prerelease=False, assets=[]))
+        with self.assertRaisesRegex(ValueError, "Unexpected channel type"):
+            pub.read_channel(dict(draft=False, prerelease=True, assets=[]))
+
+    def test_missing_assets_rejects_extra_apk_and_non_stable_releases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            files = [Path(temp) / "ID-Launchpad-1.0.0.apk", Path(temp) / "latest.json"]
+            for f in files:
+                f.write_text(f.name)
+            with self.assertRaisesRegex(ValueError, "Extra APK"):
+                pub.missing_assets(
+                    dict(draft=False, prerelease=False, assets=[dict(name="ID-Launchpad-0.9.0.apk", size=1, digest="sha256:" + "0" * 64)]),
+                    files,
+                )
+            with self.assertRaisesRegex(ValueError, "Only stable releases"):
+                pub.missing_assets(dict(draft=True, prerelease=False, assets=[]), files)
+
+    def test_api_success_rejects_malformed_json_with_diagnostic(self):
+        result = subprocess.CompletedProcess([], 0, b"{not-json", b"")
+        with patch.object(pub.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "returned invalid JSON"):
+                pub.api("releases/tags/tag")
+
+    def test_trusted_returns_false_for_deleted_fork_or_malformed_records(self):
+        repo = {"full_name": pub.REPO}
+        base_run = dict(path=pub.WORKFLOW, status="completed", conclusion="success",
+                        repository=repo, head_repository=repo, id=123, head_sha=SHA,
+                        event="push", head_branch="main")
+        base_item = dict(name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                         workflow_run=dict(id=123, head_sha=SHA))
+        self.assertFalse(pub.trusted(dict(base_run, head_repository=None), base_item))
+        self.assertFalse(pub.trusted(dict(base_run, repository=None), base_item))
+        self.assertFalse(pub.trusted(dict(base_run, head_sha=None), base_item))
+        self.assertFalse(pub.trusted(base_run, dict(base_item, workflow_run=None)))
+        self.assertFalse(pub.trusted(base_run, dict(base_item, size_in_bytes=True)))
+        self.assertFalse(pub.trusted(None, base_item))
+
+    def test_unpack_rejects_non_string_digest_and_oversize_member(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            z = work / "bundle"
+            with zipfile.ZipFile(z, "w") as f:
+                f.writestr("REVISION", SHA + "\n" + "x")
+                f.writestr("release-unsigned.apk", "apk")
+                f.writestr("id-launchpad-web.tar.gz", "web")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                pub.unpack(z, work, None, SHA)
+            with self.assertRaisesRegex(ValueError, "Bad input size"):
+                pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)

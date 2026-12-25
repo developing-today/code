@@ -20,6 +20,8 @@ export interface RegistryBinding {
   bindingId: string;
   bindingStatus: string;
   accountState: string;
+  /** The binding's authoritative Ed25519/Iroh key id from TENANCY_DB. */
+  irohId?: string;
   /** The central tenant row's active jurisdiction, when one has been
    * published. The front door uses this as its routing authority. */
   tenantJurisdiction?: string | null;
@@ -224,6 +226,7 @@ function checkRebindRecordShape(record: SignedRebindRecord): string {
 
 type RegistryRow = Record<string, unknown> & {
   binding_id: string;
+  iroh_id?: string | null;
   binding_status: string;
   account_state: string;
   tenant_state?: string | null;
@@ -250,6 +253,7 @@ type BindingDetailsRow = Record<string, unknown> & {
 
 const LOOKUP_BINDING = `
   SELECT b.binding_id AS binding_id,
+         b.iroh_id AS iroh_id,
          b.status AS binding_status,
          a.state AS account_state,
          t.state AS tenant_state,
@@ -361,12 +365,14 @@ function parseTenantWorkerActivation(raw: unknown, databaseId: string | null): T
 }
 
 function sameTenantWorkerActivation(a: TenantWorkerActivation, b: TenantWorkerActivation): boolean {
-  return a.databaseId === b.databaseId &&
+  return (
+    a.databaseId === b.databaseId &&
     a.scriptName === b.scriptName &&
     a.moduleDigest === b.moduleDigest &&
     a.stateDigest === b.stateDigest &&
     a.migrationId === b.migrationId &&
-    a.activatedAt === b.activatedAt;
+    a.activatedAt === b.activatedAt
+  );
 }
 
 const INSERT_ACCOUNT = `
@@ -448,31 +454,72 @@ export class TenancyRegistry {
     if (!sub || sub.includes("@")) throw new FailClosed(400, "invalid_account_subject", "provider subject is invalid");
     const database = this.requireDatabase();
     let row: AccountRow | null;
-    try { row = await database.prepare(LOOKUP_ACCOUNT).bind(sub).first<AccountRow>(); }
-    catch { throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed"); }
+    try {
+      row = await database.prepare(LOOKUP_ACCOUNT).bind(sub).first<AccountRow>();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
+    }
     if (row === null) return null;
-    if (typeof row.account_id !== "string" || !row.account_id || row.sub !== sub ||
-        typeof row.state !== "string" || typeof row.tier !== "string") {
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid account record; failing closed");
+    if (
+      typeof row.account_id !== "string" ||
+      !row.account_id ||
+      row.sub !== sub ||
+      typeof row.state !== "string" ||
+      typeof row.tier !== "string"
+    ) {
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid account record; failing closed",
+      );
     }
     return { accountId: row.account_id, sub: row.sub, state: row.state, tier: row.tier };
   }
 
   /** Read binding details by immutable binding id. */
-  async bindingDetails(bindingId: string | null): Promise<(RegistryBinding & { accountId: string; irohId: string }) | null> {
+  async bindingDetails(
+    bindingId: string | null,
+  ): Promise<(RegistryBinding & { accountId: string; irohId: string }) | null> {
     if (bindingId === null) return null;
     const validated = parseBindingId(bindingId);
     const database = this.requireDatabase();
     let row: BindingDetailsRow | null;
-    try { row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(validated).first<BindingDetailsRow>(); }
-    catch { throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed"); }
-    if (row === null) return null;
-    if (row.binding_id !== validated || typeof row.account_id !== "string" || !row.account_id ||
-        typeof row.iroh_id !== "string" || !/^[0-9a-f]{64}$/.test(row.iroh_id) ||
-        typeof row.binding_status !== "string" || typeof row.account_state !== "string") {
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid binding record; failing closed");
+    try {
+      row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(validated).first<BindingDetailsRow>();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
     }
-    return { bindingId: row.binding_id, bindingStatus: row.binding_status, accountState: row.account_state, accountId: row.account_id, irohId: row.iroh_id };
+    if (row === null) return null;
+    if (
+      row.binding_id !== validated ||
+      typeof row.account_id !== "string" ||
+      !row.account_id ||
+      typeof row.iroh_id !== "string" ||
+      !/^[0-9a-f]{64}$/.test(row.iroh_id) ||
+      typeof row.binding_status !== "string" ||
+      typeof row.account_state !== "string"
+    ) {
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid binding record; failing closed",
+      );
+    }
+    return {
+      bindingId: row.binding_id,
+      bindingStatus: row.binding_status,
+      accountState: row.account_state,
+      accountId: row.account_id,
+      irohId: row.iroh_id,
+    };
   }
 
   /** Create the central account on first verified sign-in, or return the
@@ -643,9 +690,7 @@ export class TenancyRegistry {
       throw new FailClosed(403, "rebind_record_unverified", "rebind record signatures do not verify; nothing changed");
     }
     const database = this.requireDatabase();
-    const update = database
-      .prepare(APPLY_REBIND)
-      .bind(record.newIrohId, bindingId, record.oldIrohId, record.newIrohId);
+    const update = database.prepare(APPLY_REBIND).bind(record.newIrohId, bindingId, record.oldIrohId, record.newIrohId);
     if (!update.run) {
       throw new FailClosed(
         503,
@@ -779,8 +824,10 @@ export class TenancyRegistry {
         );
       }
     }
+    const irohId = typeof row.iroh_id === "string" && /^[0-9a-f]{64}$/.test(row.iroh_id) ? row.iroh_id : undefined;
     return {
       bindingId: row.binding_id,
+      ...(irohId !== undefined ? { irohId } : {}),
       bindingStatus: row.binding_status,
       accountState: row.account_state,
       tenantJurisdiction,
@@ -798,9 +845,7 @@ export class TenancyRegistry {
     const id = parseBindingId(tenantId);
     const checked = validateTenantWorkerActivation(activation);
     const database = this.requireDatabase();
-    const update = database
-      .prepare(SET_TENANT_WORKER_ACTIVATION)
-      .bind(JSON.stringify(checked), id, checked.databaseId);
+    const update = database.prepare(SET_TENANT_WORKER_ACTIVATION).bind(JSON.stringify(checked), id, checked.databaseId);
     if (!update.run) {
       throw new FailClosed(
         503,

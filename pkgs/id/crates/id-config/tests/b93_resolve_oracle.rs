@@ -69,7 +69,10 @@ fn resolve_rejects_ceiling_widening_and_resource_exceeded() {
             ..CeilingOverride::default()
         },
     });
-    assert!(matches!(resolve(&widen), Err(ResolveError::CeilingWidened { .. })));
+    assert!(matches!(
+        resolve(&widen),
+        Err(ResolveError::CeilingWidened { .. })
+    ));
 
     let mut exceed = base_input();
     exceed.peer = Some(LayerOverride {
@@ -80,7 +83,10 @@ fn resolve_rejects_ceiling_widening_and_resource_exceeded() {
         },
         ceilings: CeilingOverride::default(),
     });
-    assert!(matches!(resolve(&exceed), Err(ResolveError::ResourceExceeded { .. })));
+    assert!(matches!(
+        resolve(&exceed),
+        Err(ResolveError::ResourceExceeded { .. })
+    ));
 }
 
 #[test]
@@ -92,7 +98,10 @@ fn resolve_enforces_authority_sync_scopes_and_rejects_empty_authority() {
     let mut restricted = base_input();
     restricted.authority_sync_scopes = vec![SyncScope::Metadata];
     // Mode default constrains to Metadata when no explicit override demands Full.
-    assert_eq!(resolve(&restricted).unwrap().behavior.sync_scope, SyncScope::Metadata);
+    assert_eq!(
+        resolve(&restricted).unwrap().behavior.sync_scope,
+        SyncScope::Metadata
+    );
 
     // Explicit scope override requesting Full outside authority rejects.
     restricted.tenant = Some(LayerOverride {
@@ -103,5 +112,8 @@ fn resolve_enforces_authority_sync_scopes_and_rejects_empty_authority() {
         },
         ceilings: CeilingOverride::default(),
     });
-    assert!(matches!(resolve(&restricted), Err(ResolveError::AuthorityExceeded { .. })));
+    assert!(matches!(
+        resolve(&restricted),
+        Err(ResolveError::AuthorityExceeded { .. })
+    ));
 }

@@ -101,6 +101,96 @@ export function shoot(from,angle,power) {
   return frames
 }
 
+export function raycastAim(balls,angle,maxLen=800) {
+  const origin=balls?.[0]
+  if (!origin || !Number.isFinite(angle)) return null
+  const len=Number.isFinite(maxLen) && maxLen>=0 ? maxLen : 800
+  const [ox,oy]=origin
+  const dx=Math.cos(angle), dy=Math.sin(angle)
+  let bestT=len, hit=null, target=-1
+  if (dx<-1e-9) { const t=(54-ox)/dx; if (t>=0 && t<bestT) { bestT=t; hit='cushion'; target=-1 } }
+  if (dx>1e-9) { const t=(626-ox)/dx; if (t>=0 && t<bestT) { bestT=t; hit='cushion'; target=-1 } }
+  if (dy<-1e-9) { const t=(54-oy)/dy; if (t>=0 && t<bestT) { bestT=t; hit='cushion'; target=-1 } }
+  if (dy>1e-9) { const t=(326-oy)/dy; if (t>=0 && t<bestT) { bestT=t; hit='cushion'; target=-1 } }
+  const reach=radius*2
+  const rSq=reach*reach
+  for (let i=1; i<balls.length; i++) {
+    const b=balls[i]
+    if (!b) continue
+    const fx=ox-b[0], fy=oy-b[1]
+    const proj=-(fx*dx+fy*dy)
+    const distSq=fx*fx+fy*fy
+    if (proj<0 && distSq>rSq) continue
+    const perpSq=distSq-proj*proj
+    if (perpSq>=rSq) continue
+    const t=Math.max(0,proj-Math.sqrt(rSq-perpSq))
+    if (t<bestT) { bestT=t; hit='ball'; target=i }
+  }
+  return {x:ox+dx*bestT,y:oy+dy*bestT,distance:bestT,hit,target}
+}
+
+export function createPoolAnimator({
+  onFrame,
+  onDone,
+  raf=cb=>requestAnimationFrame(cb),
+  caf=id=>cancelAnimationFrame(id),
+  fps=60,
+  reducedMotion=()=>false
+}={}) {
+  let frames=[], meta=null, start=null, job=0, running=false, lastIndex=-1
+  const rate=fps/1000
+  function stop(drawRest=false) {
+    if (job) caf(job)
+    job=0
+    running=false
+    start=null
+    lastIndex=-1
+    if (drawRest) onDone?.(meta)
+  }
+  function step(t) {
+    if (!running) return false
+    const now=Number.isFinite(t) ? t : null
+    if (start===null) start=now ?? 0
+    const elapsed=Math.max(0,(now ?? start)-start)
+    const idx=Math.floor(elapsed*rate)
+    const frame=frames[idx]
+    if (frame) {
+      lastIndex=idx
+      onFrame?.(frame,idx,meta)
+      job=raf(step)
+      return true
+    }
+    job=0
+    running=false
+    start=null
+    lastIndex=frames.length-1
+    onDone?.(meta)
+    return false
+  }
+  function play(nextFrames,nextMeta=null) {
+    stop(false)
+    frames=Array.isArray(nextFrames) ? nextFrames : []
+    meta=nextMeta
+    if (frames.length<=1 || reducedMotion()) {
+      onDone?.(meta)
+      return false
+    }
+    running=true
+    start=null
+    lastIndex=0
+    onFrame?.(frames[0],0,meta)
+    job=raf(step)
+    return true
+  }
+  return {
+    play,
+    stop,
+    step,
+    isRunning:()=>running,
+    frameIndex:()=>lastIndex
+  }
+}
+
 function drawPool(ctx,balls,angle,power,edit,selected,rolling,racking) {
   const c=ctx
   function box(x,y,w,h,r,color) {
@@ -152,18 +242,38 @@ function drawPool(ctx,balls,angle,power,edit,selected,rolling,racking) {
     c.restore()
   }
   if (balls[0] && !rolling && !edit) {
+    const aim=raycastAim(balls,angle,800)
+    const aimEnd=aim ? Math.max(radius+2,aim.distance) : 48+power*120
+    const tipEnd=-16-28*power
     c.save()
     c.translate(...balls[0])
     c.rotate(angle)
     c.strokeStyle='#fffffd9a'
     c.setLineDash([5,6])
     c.beginPath()
-    c.moveTo(16,0)
-    c.lineTo(48+power*120,0)
+    c.moveTo(radius+2,0)
+    c.lineTo(aimEnd,0)
     c.stroke()
-    box(-165-28*power,-3,148,6,3,'#edbd81')
-    box(-165-28*power,-3,60,6,3,'#38212c')
-    box(-21-28*power,-3,5,6,1,'#76cfe0')
+    if (aim?.hit) {
+      c.setLineDash([])
+      c.strokeStyle='#fffffd80'
+      c.lineWidth=1.5
+      c.beginPath()
+      c.arc(aim.distance,0,radius,0,Math.PI*2)
+      c.stroke()
+    }
+    box(tipEnd-168,-2,168,6,3,'#06241c55')
+    c.fillStyle='#edbd81'
+    c.beginPath()
+    c.moveTo(tipEnd,-2)
+    c.lineTo(tipEnd-168,-4.5)
+    c.lineTo(tipEnd-168,4.5)
+    c.lineTo(tipEnd,2)
+    c.closePath()
+    c.fill()
+    box(tipEnd-168,-4.5,62,9,3,'#38212c')
+    box(tipEnd-9,-2.2,5,4.4,1,'#f5ecd4')
+    box(tipEnd-4,-2.1,4,4.2,1,'#76cfe0')
     c.restore()
   }
   balls.forEach((b,i)=>{
@@ -218,10 +328,20 @@ function pool(root,api) {
   const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, rolling=false, drag=null, activePointer=null, picked=-1, job=0, last=null
+  let angle=0, edit=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
   let balls=rack().balls
   const hostWindow=globalThis.window
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
+  const animator=createPoolAnimator({
+    raf:cb=>requestAnimationFrame(cb),
+    caf:id=>cancelAnimationFrame(id),
+    reducedMotion:()=>matchMedia('(prefers-reduced-motion: reduce)').matches,
+    onFrame:(frame,_idx,meta)=>draw(frame,!!meta?.racked),
+    onDone:()=>{
+      hit.disabled=rackButton.disabled=editButton.disabled=rolling=false
+      draw()
+    }
+  })
   const finishDrag=()=>{
     drag=null
     activePointer=null
@@ -256,7 +376,7 @@ function pool(root,api) {
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
     finishDrag()
-    cancelAnimationFrame(job)
+    animator.stop(false)
     let frames=localFrames || []
     if (!localFrames && validBalls(s.shot?.from)) frames=shoot(s.shot.from,s.shot.angle,s.shot.power)
     if (s.racked) {
@@ -266,22 +386,16 @@ function pool(root,api) {
         return (b || tray(i)).map((v,j)=>to[j]+(v-to[j])*Math.max(0,1-(k+1)/34)**3)
       }))
     }
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) frames=[]
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
     balls=s.balls
-    rolling=frames.length>1
+    rolling=frames.length>1 && !reduced
     hit.disabled=rackButton.disabled=editButton.disabled=rolling
-    const start=performance.now()
-    const play=t=>{
-      const frame=frames[Math.floor((t-start)*.06)]
-      if (frame) { draw(frame,!!s.racked); job=requestAnimationFrame(play) }
-      else { hit.disabled=rackButton.disabled=editButton.disabled=rolling=false; draw() }
-    }
-    play(start)
+    animator.play(frames,{racked:!!s.racked})
   }
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
-  api.onClose(()=>{finishDrag();cancelAnimationFrame(job)})
+  api.onClose(()=>{finishDrag();animator.stop(false)})
   function save(s,frames) {
     s.id=crypto.randomUUID()
     accept(s,frames)
@@ -390,11 +504,178 @@ export function chessStart() {
   return {board:'rnbqkbnrpppppppp' + '.'.repeat(32) + 'PPPPPPPPRNBQKBNR',turn:'w',rights:'KQkq',ep:-1,flipped:false}
 }
 
-function validGame(s) {
+export function validGame(s) {
   return typeof s?.board==='string' && /^[.KQRBNPkqrbnp]{64}$/.test(s.board) &&
     s.board.split('K').length===2 && s.board.split('k').length===2 &&
     (s.turn==='w'||s.turn==='b') && typeof s.rights==='string' && /^K?Q?k?q?$/.test(s.rights) &&
     Number.isInteger(s.ep) && s.ep>=-1 && s.ep<64
+}
+
+const checkerColor=p=>p==='.' ? null : p.toLowerCase()
+const checkerKing=p=>p==='W' || p==='B'
+const darkSquare=i=>(((i>>3)+(i&7))&1)===1
+
+export function checkersStart() {
+  const b=Array(64).fill('.')
+  for (let i=0;i<64;i++) {
+    if (!darkSquare(i)) continue
+    const r=i>>3
+    if (r<3) b[i]='b'
+    else if (r>4) b[i]='w'
+  }
+  return {board:b.join(''),turn:'w',chain:-1}
+}
+
+export function validCheckers(s) {
+  if (typeof s?.board!=='string' || !/^[.wbWB]{64}$/.test(s.board)) return false
+  if (s.turn!=='w' && s.turn!=='b') return false
+  const chain=s.chain ?? -1
+  if (!Number.isInteger(chain) || chain<-1 || chain>=64) return false
+  if (s.last!==undefined && (!Array.isArray(s.last) || s.last.length!==2 ||
+      !s.last.every(n=>Number.isInteger(n) && n>=0 && n<64))) return false
+  let wc=0, bc=0
+  for (let i=0;i<64;i++) {
+    const p=s.board[i]
+    if (p==='.') continue
+    if (!darkSquare(i)) return false
+    if (checkerColor(p)==='w') wc++
+    else bc++
+  }
+  if (wc>12 || bc>12) return false
+  if (chain>=0 && checkerColor(s.board[chain])!==s.turn) return false
+  return true
+}
+
+function checkerJumpsFrom(board,from,turn) {
+  const p=board[from]
+  if (checkerColor(p)!==turn) return []
+  const r=from>>3, c=from&7
+  const dirs=checkerKing(p) ? [-1,1] : [turn==='w' ? -1 : 1]
+  const jumps=[]
+  for (const dr of dirs) {
+    for (const dc of [-1,1]) {
+      const mr=r+dr, mc=c+dc
+      const lr=r+dr*2, lc=c+dc*2
+      if (lr<0 || lr>7 || lc<0 || lc>7) continue
+      const mid=(mr<<3)+mc, to=(lr<<3)+lc
+      if (checkerColor(board[mid])===opposite(turn) && board[to]==='.') {
+        jumps.push({from,to,capture:mid})
+      }
+    }
+  }
+  return jumps
+}
+
+export function checkersLegal(s) {
+  const {board,turn}=s
+  const chain=s.chain ?? -1
+  if (chain>=0) return checkerJumpsFrom(board,chain,turn)
+  const jumps=[], steps=[]
+  for (let from=0;from<64;from++) {
+    const p=board[from]
+    if (checkerColor(p)!==turn) continue
+    jumps.push(...checkerJumpsFrom(board,from,turn))
+    if (jumps.length) continue
+    const r=from>>3, c=from&7
+    const dirs=checkerKing(p) ? [-1,1] : [turn==='w' ? -1 : 1]
+    for (const dr of dirs) {
+      for (const dc of [-1,1]) {
+        const nr=r+dr, nc=c+dc
+        if (nr<0 || nr>7 || nc<0 || nc>7) continue
+        const to=(nr<<3)+nc
+        if (board[to]==='.') steps.push({from,to})
+      }
+    }
+  }
+  return jumps.length ? jumps : steps
+}
+
+export function checkersMove(s,m) {
+  const b=s.board.split('')
+  let p=b[m.from]
+  const isJump=Math.abs((m.to>>3)-(m.from>>3))===2
+  let promoted=false
+  b[m.from]='.'
+  if (isJump) {
+    const mid=m.capture ?? ((m.from+m.to)>>1)
+    b[mid]='.'
+  }
+  const toRow=m.to>>3
+  if (p==='w' && toRow===0) { p='W'; promoted=true }
+  else if (p==='b' && toRow===7) { p='B'; promoted=true }
+  b[m.to]=p
+  const board=b.join('')
+  const canContinue=isJump && !promoted && checkerJumpsFrom(board,m.to,s.turn).length>0
+  return {
+    board,
+    turn:canContinue ? s.turn : opposite(s.turn),
+    chain:canContinue ? m.to : -1,
+    last:[m.from,m.to]
+  }
+}
+
+export function checkersWinner(s) {
+  return checkersLegal(s).length ? null : opposite(s.turn)
+}
+
+export const TABLE_HISTORY_MAX = 200
+
+export function tableStart() {
+  return {mode:'chess',chess:chessStart(),checkers:checkersStart(),history:[]}
+}
+
+function validHistoryEntry(e) {
+  if (!e || typeof e!=='object' || Array.isArray(e)) return false
+  if (e.kind!=='move' && e.kind!=='reset' && e.kind!=='flip') return false
+  if (e.mode!=='chess' && e.mode!=='checkers') return false
+  if (typeof e.actor!=='string' || e.actor.length>64) return false
+  if (!Number.isFinite(e.at) || e.at<0) return false
+  if (e.move===undefined || e.move===null) return true
+  if (Array.isArray(e.move) && e.move.length===2 && e.move.every(n=>Number.isInteger(n) && n>=0 && n<64)) return true
+  return typeof e.move==='string' && e.move.length<=32
+}
+
+export function isDualTable(s) {
+  return !!s && typeof s==='object' && !Array.isArray(s) &&
+    (s.mode==='chess' || s.mode==='checkers') &&
+    validGame(s.chess) && validCheckers(s.checkers) &&
+    (s.history===undefined || (Array.isArray(s.history) && s.history.length<=TABLE_HISTORY_MAX && s.history.every(validHistoryEntry)))
+}
+
+export function normalizeTable(raw) {
+  if (!raw) return tableStart()
+  if (isDualTable(raw)) {
+    return {
+      mode:raw.mode,
+      chess:raw.chess,
+      checkers:raw.checkers,
+      history:Array.isArray(raw.history) ? raw.history.slice(-TABLE_HISTORY_MAX) : []
+    }
+  }
+  if (validGame(raw)) {
+    return {mode:'chess',chess:raw,checkers:checkersStart(),history:[]}
+  }
+  return tableStart()
+}
+
+export function seatViewsBlack(api) {
+  const facing=api?.seatFacing?.()
+  if (facing==='south' || facing==='s' || facing==='black' || facing==='b') return true
+  if (facing==='north' || facing==='n' || facing==='white' || facing==='w') return false
+  const seat=api?.seat?.()
+  if (seat && Number.isFinite(seat.y)) return seat.y<1540
+  return false
+}
+
+function appendHistory(history,entry) {
+  const next=[...(Array.isArray(history) ? history : []),entry]
+  return next.length>TABLE_HISTORY_MAX ? next.slice(-TABLE_HISTORY_MAX) : next
+}
+
+function actorName(api) {
+  const player=typeof api?.player==='function' ? api.player() : api?.player
+  const id=api?.actor?.() ?? api?.me?.()?.id ?? player?.id ?? api?.user ?? 'local'
+  return String(id || 'local').slice(0,64)
 }
 
 function attacks(board,from,to) {
@@ -485,8 +766,9 @@ function chess(root,api) {
   root.innerHTML=`<div class="br-board" role="group" aria-label="Chess board. Navigate with arrow keys, select with Enter."></div><div class="br-tools"><output aria-live="polite"></output>
     <button data-flip>Flip table</button><button data-reset>New game</button></div>`
   const board=root.querySelector('.br-board'), output=root.querySelector('output')
-  const reset=root.querySelector('[data-reset]')
-  let state=chessStart(), options=[], selected=-1, promotion=[]
+  const flipBtn=root.querySelector('[data-flip]'), reset=root.querySelector('[data-reset]')
+  let state=tableStart(), options=[], selected=-1, promotion=[]
+  let viewFlipped=seatViewsBlack(api)
   const squares=Array.from({length:64},(_,idx)=>{
     const tile=document.createElement('button')
     tile.type='button'
@@ -502,83 +784,154 @@ function chess(root,api) {
       const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp')
       squares[8*clamp(y+dy,0,7)+clamp(x+dx,0,7)].focus()
     }
-    tile.onclick=()=>choose(state.flipped ? 63-idx : idx)
+    tile.onclick=()=>choose(viewFlipped ? 63-idx : idx)
     board.append(tile)
     return tile
   })
+  function activeGame(s=state) {
+    return s.mode==='checkers' ? s.checkers : s.chess
+  }
+  function makeEntry(kind,mode,mv=null) {
+    return {actor:actorName(api),at:Date.now(),kind,mode,move:mv}
+  }
+  function commit(nextState,entry) {
+    const withHistory={...nextState,history:appendHistory(state.history,entry)}
+    if (api.write('chess',withHistory)===false) {
+      accept(normalizeTable(api.read('chess',tableStart())))
+      return
+    }
+    if (state!==withHistory) accept(withHistory)
+    api.recordGraph?.({fixture:'chess',...entry})
+    api.sound('chess')
+  }
   function draw() {
-    const side=state.turn==='w' ? 'White' : 'Black'
-    const check=checked(state)
-    output.textContent=options.length ? side+(check ? ' in check' : ' to play') :
-      check ? 'Checkmate · '+(side==='White' ? 'Black' : 'White')+' wins' : 'Stalemate'
-    if (promotion.length) {
-      output.textContent='Promote '
-      for (const m of promotion) {
-        const btn=document.createElement('button')
-        btn.textContent=signs[glyph.indexOf(m.promote)]
-        btn.setAttribute('aria-label',names[glyph.indexOf(m.promote)])
-        btn.onclick=()=>save(move(state,m))
-        output.append(btn)
+    viewFlipped=seatViewsBlack(api)
+    const isCheckers=state.mode==='checkers'
+    const game=activeGame()
+    const side=game.turn==='w' ? 'White' : 'Black'
+    board.setAttribute('aria-label',(isCheckers ? 'Checkers' : 'Chess')+' board. Navigate with arrow keys, select with Enter.')
+    flipBtn.setAttribute('aria-label','Flip table to '+(isCheckers ? 'chess' : 'checkers'))
+    flipBtn.setAttribute('aria-pressed',String(isCheckers))
+    if (isCheckers) {
+      const winner=checkersWinner(game)
+      if (winner) output.textContent=(winner==='w' ? 'White' : 'Black')+' wins'
+      else if ((game.chain ?? -1)>=0) output.textContent=side+' jump continues'
+      else if (options.some(m=>m.capture!==undefined)) output.textContent=side+' to capture'
+      else output.textContent=side+' to play'
+    } else {
+      const check=checked(game)
+      output.textContent=options.length ? side+(check ? ' in check' : ' to play') :
+        check ? 'Checkmate · '+(side==='White' ? 'Black' : 'White')+' wins' : 'Stalemate'
+      if (promotion.length) {
+        output.textContent='Promote '
+        for (const m of promotion) {
+          const btn=document.createElement('button')
+          btn.textContent=signs[glyph.indexOf(m.promote)]
+          btn.setAttribute('aria-label',names[glyph.indexOf(m.promote)])
+          btn.onclick=()=>commit({...state,chess:move(game,m)},makeEntry('move','chess',[m.from,m.to]))
+          output.append(btn)
+        }
       }
     }
+    const check=isCheckers ? false : checked(game)
     squares.forEach((tile,index)=>{
-      const i=state.flipped ? 63-index : index
-      const piece=state.board[i], empty=piece==='.', light=color(piece)==='w'
-      const desc=empty ? 'empty' : (light ? 'White ' : 'Black ')+names[glyph.indexOf(piece)%6]
+      const i=viewFlipped ? 63-index : index
+      const piece=game.board[i], empty=piece==='.'
       const target=options.some(m=>m.from===selected && m.to===i)
-      tile.className=[
-        ((i>>3)+i)%2 ? 'dark' : '',
-        light ? 'white' : '',
-        Array.isArray(state.last) && state.last.includes(i) ? 'recent' : '',
-        selected===i ? 'chosen' : '',
-        check && piece===(state.turn==='w'?'K':'k') ? 'threatened' : '',
-        target ? 'dest' : ''
-      ].join(' ')
-      tile.textContent=empty ? '' : signs[6+glyph.indexOf(piece)%6]+'\uFE0E'
-      tile.setAttribute('aria-label',square(i)+' '+desc+(target ? ' move here' : ''))
+      if (isCheckers) {
+        const light=checkerColor(piece)==='w', king=checkerKing(piece)
+        const desc=empty ? 'empty' : (light ? 'White ' : 'Black ')+(king ? 'king' : 'man')
+        tile.className=[
+          darkSquare(i) ? 'dark' : '',
+          empty ? '' : 'ck',
+          light ? 'white' : '',
+          king ? 'king' : '',
+          Array.isArray(game.last) && game.last.includes(i) ? 'recent' : '',
+          selected===i ? 'chosen' : '',
+          target ? 'dest' : ''
+        ].join(' ')
+        tile.textContent=''
+        tile.setAttribute('aria-label',square(i)+' '+desc+(target ? ' move here' : ''))
+      } else {
+        const light=color(piece)==='w'
+        const desc=empty ? 'empty' : (light ? 'White ' : 'Black ')+names[glyph.indexOf(piece)%6]
+        tile.className=[
+          ((i>>3)+i)%2 ? 'dark' : '',
+          light ? 'white' : '',
+          Array.isArray(game.last) && game.last.includes(i) ? 'recent' : '',
+          selected===i ? 'chosen' : '',
+          check && piece===(game.turn==='w'?'K':'k') ? 'threatened' : '',
+          target ? 'dest' : ''
+        ].join(' ')
+        tile.textContent=empty ? '' : signs[6+glyph.indexOf(piece)%6]+'\uFE0E'
+        tile.setAttribute('aria-label',square(i)+' '+desc+(target ? ' move here' : ''))
+      }
       tile.setAttribute('aria-pressed',String(i===selected))
       tile.dataset.coord=square(i)
     })
   }
-  function accept(s) {
-    if (!validGame(s)) return
-    if (state.flipped!==!!s.flipped && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  function accept(raw) {
+    const next=normalizeTable(raw)
+    if (state.mode!==next.mode && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       board.animate?.([{transform:'perspective(750px) rotateX(-90deg)'},{transform:'perspective(750px) rotateX(0deg)'}],{duration:400,easing:'ease-out'})
     }
-    state=s
-    selected=-1
+    state=next
     promotion=[]
-    options=legal(s)
+    if (next.mode==='checkers') {
+      options=checkersLegal(next.checkers)
+      selected=(next.checkers.chain ?? -1)>=0 ? next.checkers.chain : -1
+    } else {
+      options=legal(next.chess)
+      selected=-1
+    }
     reset.textContent='New game'
     draw()
-  }
-  function save(s) {
-    if (api.write('chess',s)===false) {
-      accept(api.read('chess',chessStart()))
-      return
-    }
-    if (state!==s) accept(s)
-    api.sound('chess')
   }
   function choose(i) {
     reset.textContent='New game'
+    if (state.mode==='checkers') {
+      const game=state.checkers
+      const mv=options.find(m=>m.from===selected && m.to===i)
+      if (mv) {
+        const nextGame=checkersMove(game,mv)
+        return commit({...state,checkers:nextGame},makeEntry('move','checkers',[mv.from,mv.to]))
+      }
+      if ((game.chain ?? -1)>=0) selected=game.chain
+      else selected=checkerColor(game.board[i])===game.turn && selected!==i ? i : -1
+      draw()
+      return
+    }
+    const game=state.chess
     promotion=options.filter(m=>m.from===selected && m.to===i)
-    if (promotion.length===1) return save(move(state,promotion[0]))
-    if (!promotion.length) selected=color(state.board[i])===state.turn && selected!==i ? i : -1
+    if (promotion.length===1) {
+      const m=promotion[0]
+      return commit({...state,chess:move(game,m)},makeEntry('move','chess',[m.from,m.to]))
+    }
+    if (!promotion.length) selected=color(game.board[i])===game.turn && selected!==i ? i : -1
     draw()
   }
   reset.onclick=()=>{
-    if (reset.textContent==='Reset board?') save({...chessStart(),flipped:state.flipped})
-    else reset.textContent='Reset board?'
+    if (reset.textContent==='Reset board?') {
+      if (state.mode==='checkers') commit({...state,checkers:checkersStart()},makeEntry('reset','checkers',null))
+      else commit({...state,chess:chessStart()},makeEntry('reset','chess',null))
+    } else reset.textContent='Reset board?'
   }
-  root.querySelector('[data-flip]').onclick=()=>save({...state,flipped:!state.flipped})
+  flipBtn.onclick=()=>{
+    const nextMode=state.mode==='checkers' ? 'chess' : 'checkers'
+    commit({...state,mode:nextMode},makeEntry('flip',nextMode,null))
+  }
   const saved=api.read('chess',state)
-  accept(validGame(saved) ? saved : state)
+  accept(saved ?? state)
   api.watch('chess',s=>{
     // A duplicate server echo must not reset a second player's next selection.
-    if (!s) return accept(chessStart())
-    if (state.board!==s.board || state.turn!==s.turn || state.flipped!==s.flipped ||
-        state.rights!==s.rights || state.ep!==s.ep) accept(s)
+    if (!s) return accept(tableStart())
+    const next=normalizeTable(s)
+    const changed=next.mode!==state.mode ||
+      next.chess.board!==state.chess.board || next.chess.turn!==state.chess.turn ||
+      next.chess.rights!==state.chess.rights || next.chess.ep!==state.chess.ep ||
+      next.checkers.board!==state.checkers.board || next.checkers.turn!==state.checkers.turn ||
+      (next.checkers.chain ?? -1)!==(state.checkers.chain ?? -1)
+    if (changed) accept(next)
   })
 }
 
@@ -610,9 +963,9 @@ function fridge(root,api) {
 export const CRT_PROPS = Object.freeze([
   Object.freeze({id:'outlet',x:34,y:98,w:47,h:68,label:'Wall outlet',text:'Two grounded slots. Empty.'}),
   Object.freeze({id:'cord',x:34,y:168,w:88,h:54,label:'Power cord',text:'Unplugged. The prongs lie beside the outlet.'}),
-  Object.freeze({id:'trash',x:542,y:160,w:74,h:102,label:'Steel wastebasket',text:'Empty steel wastebasket.'}),
+  Object.freeze({id:'trash',x:4,y:236,w:50,h:100,label:'Steel wastebasket',text:'Empty steel wastebasket.'}),
   Object.freeze({id:'monitor',x:156,y:12,w:248,h:172,label:'CRT monitor',text:'Dark glass. No power.'}),
-  Object.freeze({id:'tower',x:124,y:194,w:313,h:74,label:'Desktop tower',text:'Cream tower. Still unplugged.'}),
+  Object.freeze({id:'tower',x:124,y:194,w:313,h:74,label:'Cream desktop',text:'Cream desktop. Still unplugged.'}),
   Object.freeze({id:'desk',x:442,y:208,w:94,h:68,label:'Folding poker table',text:'Folding poker table. Slightly wobbly.'}),
   Object.freeze({id:'pad',x:438,y:284,w:95,h:97,label:'Mousepad',text:'Frayed foam mousepad.'}),
   Object.freeze({id:'chair',x:544,y:336,w:72,h:62,label:'Folding chair',text:'Cold metal folding chair.'})
@@ -621,7 +974,7 @@ export const CRT_PROPS = Object.freeze([
 function computer(root,api) {
   const hits=CRT_PROPS.map(p=>`<g role="button" tabindex="0" data-prop="${p.id}" aria-label="${p.label}"><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="transparent" stroke="none"/></g>`).join('')
   root.innerHTML=`<div class="br-desk"><div class="br-monitor">
-    <svg viewBox="0 0 620 398" role="img" aria-label="Dark CRT on its cream desktop tower. A loose plug lies beside a wall socket and a steel wastebasket.">
+    <svg viewBox="0 0 620 398" role="img" aria-label="Dark CRT on its cream desktop. A loose plug lies beside a wall socket and a steel wastebasket.">
       <defs>
         <linearGradient id="br-phosphor" x2=".75" y2="1">
           <stop stop-color="#43504d"/><stop offset=".35" stop-color="#192827"/><stop offset="1" stop-color="#0d171a"/>
@@ -639,8 +992,8 @@ function computer(root,api) {
       <g fill="#d6cfb8" stroke="#151d22" stroke-width="3">
         <rect x="39" y="103" width="37" height="60" rx="6"/>
         <path d="M53 115v9m9-9v9m-9 12v9m9-9v9"/>
-        <path d="M546 172h67l-8 81q-26 14-49 0Z" fill="url(#br-steel)"/>
-        <ellipse cx="580" cy="172" rx="34" ry="10" fill="#20292e" stroke="#bab8b3"/>
+        <path d="M8 248h42l-5 81q-16 10-32 0Z" fill="url(#br-steel)"/>
+        <ellipse cx="29" cy="248" rx="21" ry="7" fill="#20292e" stroke="#bab8b3"/>
         <path fill="none" stroke-width="5" d="M199 182C120 142 141 227 74 183m290 31c112-62 94 61 122 86M130 261c-82-25-74 6-31 46"/>
         <path d="M77 173l-6 18-24-10 7-17Zm-26-5-12-5m8 14-12-5" fill="#333537"/>
         <rect x="124" y="194" width="313" height="74" rx="6" fill="#beb39d"/>
@@ -711,74 +1064,12 @@ function computer(root,api) {
   })
 }
 
-const style=`
-.br-fixture{width:100%;max-width:740px;margin:auto;container-type:inline-size;color:#ffefd5}
-.br-fixture [hidden]{display:none!important}
-.br-fixture canvas{display:block;position:static;width:100%;height:auto;max-height:60dvh;max-width:96dvh;aspect-ratio:680/424;touch-action:none;cursor:crosshair;margin:auto}
-.br-fixture canvas.br-tall{width:min(100%,calc((95dvh - 212px) * .623529));max-width:100%;max-height:none;aspect-ratio:424/680}
-.br-tools{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;padding:12px 0 4px}
-.br-tools button,.br-tools select{background:#273b44;color:#ffefd5;font:600 14px system-ui;border:1px solid #57717b;border-radius:10px;padding:8px 13px;min-height:42px}
-.br-tools button[aria-pressed=true],.br-tools [data-hit]{background:#94e4c7;color:#122c33}
-.br-tools button:disabled{opacity:.5}
-.br-tools label,.br-tools output{font:600 14px system-ui;color:inherit;display:flex;gap:5px;align-items:center;flex-wrap:wrap;justify-content:center}
-.br-tools output button{min-width:44px;font-size:19px;padding:6px}
-.br-tools input{width:clamp(108px,20cqw,150px);padding:0;height:44px;accent-color:#94e4c7;touch-action:none}
-.br-fixture button{cursor:pointer;touch-action:manipulation}
-.br-board{display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,60dvh);margin:auto;outline:4px solid #805143;box-shadow:0 6px 20px #140f1259}
-.br-board button{border:0;border-radius:0;color:#1d262b;position:relative;display:grid;place-items:center;text-shadow:0 1px #facb8a;aspect-ratio:1;width:100%;min-width:0;min-height:0;background:#f4d6a5;padding:0;line-height:1;font: min(9cqw,5.5dvh)/1 'DejaVu Sans','Segoe UI Symbol',serif;box-shadow:none}
-.br-board .dark{background:#9c6250}
-.br-board .white{color:#fff9de;text-shadow:1px 1px 2px #26191b,-1px -1px 1px #523c38}
-.br-board .recent{box-shadow:inset 0 0 0 3px #e9bc58}
-.br-board .chosen{background:#67bb98}
-.br-board .threatened{background:#dc5d4e;box-shadow:inset 0 0 0 3px #ffbea5}
-.br-board .dest:after{content:'';position:absolute;inset:12%;border-radius:50%;border:3px solid #137867;background:#53ceae3d}
-.br-board button:focus-visible,.br-board button:hover{z-index:1;outline:2px solid #92fbe5}
-.br-kitchen{display:grid;place-items:center;height:min(105cqw,51dvh);background:repeating-linear-gradient(0deg,#36464b 0 3px,#4d5b5b 3px 43px);overflow:hidden;border-radius:14px}
-.br-kitchen button.br-cold{position:relative;min-height:0;width:min(41cqw,21dvh);aspect-ratio:.53;border:7px solid #b4bdae;border-radius:12px;padding:0;perspective:600px;background:repeating-linear-gradient(#cdd7cf,#effff3 22%,#889c9b 22%,#8ca6a2 24%);box-shadow:inset 0 0 18px #667572,4px 8px 16px #121b1c99}
-.br-cold[aria-expanded=true]{box-shadow:inset 0 0 18px #e4fbdd,0 0 64px #e1fce379!important}
-.br-door{position:absolute;inset:-6px;background:linear-gradient(105deg,#f2ebe0,#b1b6a7);transform-origin:right;border-radius:10px;box-shadow:inset 0 0 0 2px #899489}
-.br-door:after{content:'';position:absolute;top:28%;left:10%;height:24%;width:6%;background:linear-gradient(90deg,#59626a,#eee,#525c62);border-radius:5px;box-shadow:2px 3px 3px #46535b69}
-.br-cold[aria-expanded=true] .br-door{transform:rotateY(110deg)}
-@media(prefers-reduced-motion:no-preference){.br-door{transition:transform .55s}}
-.br-desk,.br-monitor{position:relative;isolation:isolate}
-.br-desk svg{display:block;width:100%;border-radius:12px}
-.br-keys{position:absolute;top:71%;bottom:3%;left:9%;width:58%;padding:1%;background:#cfc3a8;border:2px solid #2c2524;display:grid;grid-template-rows:repeat(6,1fr);box-shadow:0 4px #392f29}
-.br-keys>div{display:flex;min-height:0}
-.br-keys.br-large{position:relative;inset:auto;width:auto;overflow:auto;margin-top:8px}
-.br-keys.br-large>div{width:max(620px,100%);height:42px}
-.br-keys.br-large button{font-size:12px;touch-action:auto}
-.br-keys button,.br-desk .br-mouse{padding:0;min-width:0;min-height:0;flex-basis:0;border-radius:2px;border:1px solid #887f6c;background:#e7daba;color:#2e2d27;font:bold 1.26cqw monospace;box-shadow:inset 0 -2px #b4a790}
-.br-keys button:first-child,.br-keys button:last-child{background:#b7af9a}
-.br-desk .br-mouse{position:absolute;top:76%;left:75%;width:7%;height:15%;border-radius:26%;background:linear-gradient(90deg,#ada291,#f1e8d5);border:2px solid #4e4942}
-.br-mouse:after{content:'';position:absolute;inset:0 48% 68% 0;border-right:1px solid #50433a;border-bottom:1px solid #50433a}
-.br-desk button:active{transform:translateY(2px);box-shadow:inset 0 2px #635b51}
-.br-desk [data-prop]{cursor:pointer;touch-action:manipulation;outline:none}
-.br-desk [data-prop]:focus-visible rect{stroke:#94e4c7;stroke-width:2;stroke-dasharray:5 3}
-.br-prop-note{flex-basis:100%;min-height:1.4em;color:#cfe7e0;font-weight:500}
-@container (max-width:440px){
-  .br-pool .br-tools label{width:100%;order:-1}
-  .br-pool .br-tools input{width:70%}
-  .br-pool .br-tools button{flex:1;min-height:44px}
-  .br-pool .br-tools select{flex:1;font-size:16px}
-  .br-chess .br-tools output{width:100%}
-}
-@media (orientation:landscape) and (max-height:520px){
-  .br-pool,.br-chess{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,24%);align-items:center;gap:12px}
-  .br-pool canvas{width:min(100%,calc((95dvh - 94px) * 1.6037));max-width:none;max-height:none}
-  .br-chess .br-board{width:min(100%,95dvh - 98px)}
-  .br-pool .br-tools,.br-chess .br-tools{padding:0;gap:6px}
-  .br-pool .br-tools label{width:100%}
-  .br-pool .br-tools button{flex:1;padding:7px 8px}
-}
-`
-
 export function backroom(kind,api) {
   const title=({pool:'Pool',chess:'Chess',fridge:'Fridge',crt:'Computer'})[kind]
   if (!title) return
   const panel=api.panel(title)
-  const css=document.createElement('style'), root=document.createElement('div')
-  css.textContent=style
+  const root=document.createElement('div')
   root.className='br-fixture br-'+kind
-  panel.append(css,root)
+  panel.append(root)
   ;({pool,chess,fridge,crt:computer})[kind](root,api)
 }

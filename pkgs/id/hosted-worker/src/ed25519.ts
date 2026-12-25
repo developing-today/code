@@ -12,16 +12,42 @@ import { base64UrlToBytes, bytesToHex, hexToBytes } from "../../../hosted-primit
 // helpers live in hosted-primitives; existing import sites keep working.
 export { bytesToHex, hexToBytes };
 
+/** Maximum cached Ed25519 verification keys per worker isolate. */
+export const MAX_VERIFY_KEY_CACHE_ENTRIES = 1024;
+
 const keyCache = new Map<string, Promise<CryptoKey>>();
+
+/** Current number of cached Ed25519 verification keys in this isolate. */
+export function verifyKeyCacheSize(): number {
+  return keyCache.size;
+}
+
+/** Clear cached Ed25519 verification keys (primarily for tests). */
+export function clearVerifyKeyCache(): void {
+  keyCache.clear();
+}
 
 function importVerifyKey(publicRaw: Uint8Array): Promise<CryptoKey> {
   const cacheKey = bytesToHex(publicRaw);
   let cached = keyCache.get(cacheKey);
-  if (!cached) {
-    cached = crypto.subtle.importKey("raw", publicRaw as BufferSource, "Ed25519", false, ["verify"]);
+  if (cached) {
+    // Refresh recency for LRU eviction.
+    keyCache.delete(cacheKey);
     keyCache.set(cacheKey, cached);
+    return cached;
   }
-  return cached;
+  if (keyCache.size >= MAX_VERIFY_KEY_CACHE_ENTRIES) {
+    const oldest = keyCache.keys().next().value;
+    if (oldest !== undefined) keyCache.delete(oldest);
+  }
+  const pending = crypto.subtle
+    .importKey("raw", publicRaw as BufferSource, "Ed25519", false, ["verify"])
+    .catch((err) => {
+      if (keyCache.get(cacheKey) === pending) keyCache.delete(cacheKey);
+      throw err;
+    });
+  keyCache.set(cacheKey, pending);
+  return pending;
 }
 
 /** True iff `signature` is `publicRaw`'s signature over `message`.

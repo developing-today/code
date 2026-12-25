@@ -122,10 +122,16 @@ test("user B cannot read user A's blob by hash; dedup grants B its own reference
   const putB = await doB.fetch(routed("/v1/blobs", B, { method: "PUT", body: bytes }));
   const putBBody = (await putB.json()) as { hash: string; deduped: boolean };
   assert.equal(putBBody.hash, hash);
-  assert.equal(putBBody.deduped, true, "identical bytes are stored once");
-  assert.equal(bucket.objects.size, 1);
+  assert.equal(putBBody.deduped, false, "deduped is tenant-local so B cannot probe A's plaintext blob existence");
+  assert.equal(bucket.objects.size, 1, "identical bytes are still stored once in R2");
   const getB = await doB.fetch(routed("/v1/blobs/" + hash, B));
   assert.equal(getB.status, 200, "B's own reference makes the blob readable for B");
+  const putB2 = await doB.fetch(routed("/v1/blobs", B, { method: "PUT", body: bytes }));
+  assert.equal(
+    ((await putB2.json()) as { deduped: boolean }).deduped,
+    true,
+    "B's own repeat upload reports deduped=true",
+  );
 });
 
 test("delete removes only the caller's reference; shared bytes survive", async () => {

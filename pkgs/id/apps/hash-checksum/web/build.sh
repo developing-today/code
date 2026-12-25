@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv hash-checksum-web.wasm.opt hash-checksum-web.wasm
 $WASM_TOOLS strip hash-checksum-web.wasm -o hash-checksum-web.wasm.stripped
 mv hash-checksum-web.wasm.stripped hash-checksum-web.wasm
 $WASM_TOOLS validate hash-checksum-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hash-checksum hash-checksum-web.wasm

@@ -37,3 +37,5 @@ When an SMTP client performs an `MX` lookup for a recipient domain and receives 
   2. Verify permanent failure status `5.1.10` is emitted immediately with zero retry deferral.
   3. Verify zone linter flags a domain publishing both `MX 0 .` and `MX 10 mail.example.com.` as an RFC 7505 violation.
   4. Verify wire encoding of the Null MX RDATA is exactly 3 octets: `0x00 0x00 0x00` (2-byte preference `0` + 1-byte root label `0x00`).
+- **Primary Source**: J. Levine and M. Delany, *A "Null MX" No Service Resource Record for Domains That Accept No Mail*, RFC 7505, June 2015 -- https://www.rfc-editor.org/rfc/rfc7505
+2. **Immediate Bounce Generation**: The MTA immediately returns a permanent non-delivery report (typically enhanced status code `5.1.10`, *Recipient address has null MX*, registered by RFC 7505 Section 4) rather than queueing for temporary retry (`4xx`).

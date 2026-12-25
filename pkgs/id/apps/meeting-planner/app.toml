@@ -3,13 +3,15 @@ id = "meeting-planner"
 name = "Meeting Planner"
 version = "0.1.0"
 description = "Compare local meeting times, find shared weekday work hours and export an event."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "local-service"
 source = "planner.py"
 
 [interfaces.cli]
-commands = ["plan", "calendar", "draft", "serve"]
+commands = ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]
 
 [interfaces.web]
 mode = "direct"

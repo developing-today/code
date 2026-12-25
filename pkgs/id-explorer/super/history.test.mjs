@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {sample, encodePage,decodePage, memoryPages, pageName, privatePage, uploadOne} from './history.mjs'
+import {sample, encodePage,decodePage, decodeReplay, history, recentScene, memoryPages, pageName, privatePage, uploadOne} from './history.mjs'
 
 const actor = 'u-'+'2'.repeat(64)
 const p = {x:-12,y:19,id:actor,name:'private'}
@@ -193,4 +193,151 @@ test('R3 sameOwner() post-render UI fence & whitespace retention oracle (S5.18)'
     assert.deepEqual(saved.get('room.v1'),{keep:true})
     assert.equal(saved.get('history-cloud-'+actor),true)
   }finally{await h.stop()}
+})
+
+const recorded={tapWalk:true,showPad:'off',leftHanded:true,controlSize:'large',cameraZoom:.8,runMode:'edge',fullScreen:false}
+const chair={x:-28,y:5}
+
+test('Replay model oracle • every page split preserves seat and controls during backward seeks',()=>{
+  const input=[
+    ['settings',{...recorded,kind:'private',mode:'private'}],
+    ['pose',{emote:'sit',seat:{...chair,name:'private'}}],
+    ['chat',{text:'private',seed:123,showPad:'on'}],
+    ['settings',{runMode:'toggle',showPad:'private'}],
+    ['pose',{emote:''}],
+    ['settings',{tapWalk:false,showPad:'on'}],
+  ]
+  const events=input.map(([kind,data],i)=>sample(kind,data,p,i+1,1000+i,true))
+  assert.doesNotMatch(JSON.stringify(events),/private|seed/)
+  const expected=input.map((_,i)=>({
+    controls:{...recorded,...(i>=3?{runMode:'toggle'}:{}),...(i>=5?{tapWalk:false,showPad:'on'}:{})},
+    seat:i>=1&&i<4?chair:null
+  }))
+  for(let start=0;start<events.length;start++){
+    const bytes=encodePage({run:'guest',events:events.slice(start),initial:expected[start-1]})
+    const restored=decodeReplay(bytes,pageName('guest',events.slice(start)))
+    for(let i=events.length-1;i>=start;i--){
+      const frame=restored.frames[i-start]
+      assert.deepEqual(frame,expected[i])
+      assert.equal(restored.events[i-start].x,p.x)
+      assert.equal(restored.events[i-start].y,p.y)
+    }
+  }
+})
+
+test('Untrusted restore oracle • no out-of-range cushion, unrelated text or invalid preference crosses a frame boundary',()=>{
+  const events=[sample('chat',{text:'secret'},p,1,123,true),{...sample('pose',{emote:'sit'},p,2,124,true),seatX:1e12,seatY:10}]
+  const bytes=encodePage({run:'bad',events,initial:{controls:{runMode:'secret',cameraZoom:9,extra:'secret'},seat:{x:null,y:0}}})
+  assert.deepEqual(decodeReplay(bytes,pageName('bad',events)).frames,[{controls:{},seat:null},{controls:{},seat:null}])
+  const scene=recentScene()
+  const me={...p,emote:'sit',seat:{...chair,token:'secret'}}
+  scene.capture(0,me,[{...me,x:4,text:'secret'}],true,{...recorded,owner:'secret'})
+  me.seat.x=99
+  const [frame]=scene.read(10)
+  assert.deepEqual(frame.controls,recorded)
+  assert.deepEqual(frame.actors.map(a=>[a.x,a.seat]),[[p.x,chair],[4,chair]])
+  assert.doesNotMatch(JSON.stringify(frame),/secret|private|u-2222/)
+  assert.deepEqual(scene.read(60001),[])
+})
+
+function journalUI(t,sessionOwner=actor){
+  const originals=['document','location','window','fetch','indexedDB'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  let h
+  t.after(async()=>{
+    try{await h?.stop()}finally{
+      for(const [k,d] of originals){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}
+    }
+  })
+  const calls=[],avatars=[],rects=[],opens=[]
+  const ctx={beginPath(){},fill(){},arc(){},clearRect(){},fillRect(){},moveTo(){},lineTo(){},stroke(){},
+    save(){},restore(){},ellipse(){},translate(){},fillText(){},strokeRect(...args){rects.push(args)}}
+  const element=tag=>({
+    tag,textContent:'',style:{},children:[],setAttribute(){},getContext:()=>ctx,
+    append(...nodes){this.children.push(...nodes)},replaceChildren(...nodes){this.children=nodes},
+    get childElementCount(){return this.children.length},
+  })
+  const panel=element('section')
+  const all=(root=panel)=>[root,...root.children.flatMap(c=>all(c))]
+  const find=text=>all().find(n=>n.tag==='button'&&n.textContent===text)
+  const labels=()=>all().map(el=>el.textContent).join(' ')
+  globalThis.location={search:''}
+  globalThis.window={}
+  globalThis.window.parent=globalThis.window
+  globalThis.document={hidden:false,createElement:element,addEventListener(){},removeEventListener(){}}
+  globalThis.indexedDB={open(name){opens.push(name);throw Error('memory fixture')}}
+  const events=[sample('settings',recorded,p,1,111,true),sample('pose',{emote:'sit',seat:chair},p,2,155,true)]
+  const bytes=encodePage({run:'saved',events})
+  const item={name:pageName('saved',events),size:bytes.length,updated:5000,rev:'r1'}
+  globalThis.fetch=async(path,opts)=>{
+    if(path==='/try/store/save-session')return Response.json({account:sessionOwner})
+    const cmd=JSON.parse(decodeURIComponent(opts.headers['x-id-save']))
+    calls.push(cmd)
+    if(cmd.op==='list')return Response.json({items:[item]})
+    if(cmd.op==='read')return new Response(bytes)
+    throw Error('Unexpected write')
+  }
+  let id=actor,onClose
+  h=history({
+    player:{...p},owner:()=>id,online:()=>true,local:(k,v)=>v,
+    say(){},panel:()=>{onClose?.();panel.replaceChildren();return panel},onClose:fn=>{onClose=fn},
+    avatar:(c,a)=>avatars.push(a),objects:[],room:()=>'Reception',
+  })
+  h.log('start',{})
+  async function show(){
+    await h.flush()
+    h.show()
+    for(let n=0;n<50&&!find('Clear local journal');n++)await new Promise(r=>setImmediate(r))
+    await new Promise(r=>setImmediate(r))
+  }
+  return {h,show,calls,avatars,rects,opens,find,labels,change:()=>{id='guest'}}
+}
+
+test('Private playback oracle • named revision reads restore controls and seating without writing or changing live state',async t=>{
+  const ui=journalUI(t)
+  await ui.show()
+  await ui.find('Cloud archive').onclick()
+  await ui.find(new Date(5000).toLocaleString()).onclick()
+  assert.match(ui.labels(),/Camera Wide/)
+  assert.equal(ui.rects.length,0)
+  await ui.find('Next event').onclick()
+  assert.equal(ui.rects.length,1)
+  assert.match(ui.labels(),/Seated/)
+  assert.deepEqual(ui.calls.map(c=>[c.op,c.owner,c.rev]),[['list',actor,undefined],['read',actor,'r1']])
+  ui.change()
+  await ui.find('Next event').onclick()
+  assert.doesNotMatch(ui.labels(),/Seated|Camera Wide/)
+  assert.match(ui.labels(),/Account changed/)
+})
+
+test('Page rollover oracle • standing anchor and preferences survive local flush, nearby poses replay at their cushions',async t=>{
+  const ui=journalUI(t)
+  ui.h.log('settings',recorded)
+  ui.h.log('pose',{emote:'sit',seat:chair})
+  await ui.h.flush()
+  ui.h.log('chat',{text:'secret'})
+  const me={...p,emote:'sit',seat:chair}
+  ui.h.capture(performance.now(),me,[{...me,seat:{x:4,y:10}}],true)
+  await ui.show()
+  assert.match(ui.labels(),/Camera Wide/)
+  assert.match(ui.labels(),/Seated/)
+  await ui.find('Around me').onclick()
+  assert.deepEqual(ui.avatars.map(a=>[a.id,a.x,a.y]),[['self',chair.x,chair.y],['neighbor',4,10]])
+  assert.match(ui.labels(),/Tap walking on/)
+  assert.doesNotMatch(ui.labels(),/secret|private|u-2222/)
+  assert.deepEqual(ui.calls,[])
+  ui.change()
+  ui.find('Next frame').onclick()
+  assert.match(ui.labels(),/Account changed/)
+  assert.equal(ui.avatars.length,2)
+})
+
+test('Session mismatch oracle • the second account never opens a database or exposes an archive',async t=>{
+  const ui=journalUI(t,'u-'+'7'.repeat(64))
+  ui.h.log('settings',recorded)
+  await ui.show()
+  assert.equal(ui.find('Cloud archive'),undefined)
+  assert.equal(ui.find('Auto-sync routes to Cloudflare'),undefined)
+  assert.match(ui.labels(),/Could not confirm this profile/)
+  assert.deepEqual(ui.opens,[])
+  assert.deepEqual(ui.calls,[])
 })

@@ -13,7 +13,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   PUBLISH_INDEX_SCHEMA_STATEMENTS,
-  listTenantPublishes,
   lookupPublish,
   publish,
   publishPreimage,
@@ -299,18 +298,23 @@ test("retracted content can be published again under a new envelope", async () =
   assert.equal(lookupPublish(s.sql, CONTENT_HASH)?.publishId, "env-2");
 });
 
-test("listTenantPublishes paginates live entries in reverse chronological order and excludes retractions", async () => {
+test("publish selects newest peer_policy version with LIMIT 1 and deterministic preimage", async () => {
   const s = await setup();
-  const h1 = "11".repeat(32);
-  const h2 = "22".repeat(32);
-  const h3 = "33".repeat(32);
-  await publish(s.sql, await signedInput(s, { contentHash: h1, artifact: { envelopeId: "env-1", digest: s.digest, artifactBytes: ARTIFACT_BYTES, signerKeyHex: s.key.publicHex } }), { now: () => new Date("2026-11-29T12:00:00.000Z") });
-  await publish(s.sql, await signedInput(s, { contentHash: h2, artifact: { envelopeId: "env-2", digest: s.digest, artifactBytes: ARTIFACT_BYTES, signerKeyHex: s.key.publicHex } }), { now: () => new Date("2026-11-29T12:01:00.000Z") });
-  await publish(s.sql, await signedInput(s, { contentHash: h3, artifact: { envelopeId: "env-3", digest: s.digest, artifactBytes: ARTIFACT_BYTES, signerKeyHex: s.key.publicHex } }), { now: () => new Date("2026-11-29T12:02:00.000Z") });
-  assert.equal(retract(s.sql, { publishId: "env-2", publisherBindingId: BINDING }, deps).ok, true);
-  const page1 = listTenantPublishes(s.sql, TENANT, { limit: 1 });
-  assert.equal(page1.length, 1);
-  assert.equal(page1[0].publishId, "env-3");
-  const page2 = listTenantPublishes(s.sql, TENANT, { limit: 10, beforePublishedAt: page1[0].publishedAt });
-  assert.deepEqual(page2.map((e) => e.publishId), ["env-1"]);
+  // Insert a newer policy_version (4) that supersedes setup's version 3.
+  s.db
+    .prepare(
+      `INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at)
+       VALUES (?, ?, 'fully_trusted', '["accept_data"]', 0, ?, 4, NULL, NULL)`,
+    )
+    .run(TENANT, TENANT, TENANT);
+  const input = await signedInput(s);
+  const p1 = publishPreimage(input);
+  const p2 = publishPreimage(input);
+  assert.deepEqual(p1, p2);
+  const res = await publish(s.sql, input, deps);
+  assert.equal(res.ok, true);
+  const row = s.db.prepare("SELECT policy_version FROM publish_record WHERE publish_id = 'env-1'").get() as {
+    policy_version: number;
+  };
+  assert.equal(row.policy_version, 4);
 });

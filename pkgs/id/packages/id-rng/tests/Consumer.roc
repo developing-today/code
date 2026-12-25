@@ -263,26 +263,41 @@ expect Rng.advance_park_miller_steps(18446744073709551615.U64, 0) == Ok(18446744
 expect Rng.advance_park_miller_steps(0, 4096) == Ok(0.U64)
 expect Rng.advance_park_miller_steps(42, 4097) == Err(TooManySteps)
 
-expect Rng.draw_bool(0) == { state: 8748534153485358512.U64, value: Bool.False }
-    and Rng.draw_bool(1) == { state: 1082269761.U64, value: Bool.True }
+park_miller_draws : U64, List(U64) -> { state : U64, indices : List(U64) }
+park_miller_draws = |seed, counts| List.fold(counts, { state: seed, indices: [] }, |acc, count| {
+    drawn = Rng.park_miller_draw(acc.state, count) ?? { state: 0, index: 999 }
+    { state: drawn.state, indices: List.append(acc.indices, drawn.index) }
+})
 
-expect Rng.draw_range(1, 10, 5) == Err(EmptyRange)
-    and Rng.draw_range(1, 7, 7) == Ok({ state: 1082269761.U64, value: 7 })
-    and Rng.draw_range(1, 10, 15) == Ok({ state: 1082269761.U64, value: 10 + 1082269761.U64 % 6 })
-    and Rng.draw_range(1, 0, 18446744073709551615.U64) == Ok({ state: 1082269761.U64, value: 1082269761.U64 })
+expect Rng.park_miller_draw(1, 6) == Ok({ state: 48271, index: 0 })
+# 2078669041 - 1 is past the last whole block of 10^9, so it is rejected.
+expect Rng.park_miller_draw(1914720637, 1000000000) == Ok({ state: 407355683, index: 407355682 })
+expect park_miller_draws(42, [6, 10, 3, 52]) == { state: 961371815, indices: [5, 6, 1, 26] }
+expect Rng.park_miller_draw(42, 0) == Err(EmptyRange)
+expect Rng.park_miller_draw(0, 6) == Err(ZeroState) and Rng.park_miller_draw(2147483647, 6) == Err(ZeroState)
+expect Rng.park_miller_draw(42, 2147483647) == Err(RejectionLimit)
+expect Rng.park_miller_draw(42, 2147483646) == Ok({ state: 2027382, index: 2027381 })
 
-expect Rng.draw_balanced_range(1, 10, 5) == Err(EmptyRange)
-    and Rng.draw_balanced_range(1, 7, 7) == Ok({ state: 1082269761.U64, value: 7 })
-    and Rng.draw_balanced_range(0, 1, 6) == Ok({ state: 8748534153485358512.U64, value: 2 })
-
-expect Rng.choose(1, []) == Err(EmptyList)
-    and Rng.choose(1, ["only"]) == Ok({ state: 1082269761.U64, item: "only" })
+expect Rng.balanced_deal_order(0, []) == Ok({ state: 0, cards: [] })
+expect Rng.balanced_deal_order(1, ["solo"]) == Ok({ state: 1082269761, cards: ["solo"] })
+expect Rng.balanced_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
 
 expect {
     symbols = ["a", "b", "c", "d", "e"]
     match (Rng.balanced_deal_order(42, symbols), Rng.balanced_deal_prefix(42, symbols, 5)) {
-        (Ok(full), Ok(pref)) => full.state == pref.state and full.cards == pref.cards
+        (Ok(full), Ok(pref)) =>
+            full.state == pref.state and
+            full.cards == pref.cards and
+            List.is_empty(pref.remaining)
         _ => Bool.False
     }
 }
-expect Rng.balanced_deal_order(1, List.repeat(0.U8, 257)) == Err(TooManyCards)
+
+## park_miller_sample matches park_miller_draw and keeps going on a refusal.
+expect {
+    drawn = Rng.park_miller_draw(7, 6) ?? { state: 0, index: 99 }
+    one = Rng.park_miller_sample(7, 6)
+    one.rng == drawn.state and one.index == drawn.index
+        and Rng.park_miller_sample(7, 0) == { rng: 7, index: 0 }
+        and Rng.park_miller_sample(0, 6) == { rng: 0, index: 0 }
+}

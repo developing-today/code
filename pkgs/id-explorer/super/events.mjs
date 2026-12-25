@@ -1,3 +1,6 @@
+import {appendJump,appendSave,appendUndo,canUndo,createThemeDag,listThemeHistory,resolveThemeNode} from './theme-dag.mjs'
+import {renderCardTable} from './cards.mjs'
+
 // Only the decoration changes. Seats, tables, collision and interactions come
 // from the permanent hotel plan. These integer slots are part of the wire format.
 const regular=[0,0,0,0],house=[0,0,0]
@@ -19,8 +22,22 @@ export function validDecor(k,v) {
   return v.length===options.length && Object.keys(v).length===options.length &&
     options.every((row,i)=>Number.isInteger(v[i]) && v[i]>=0 && v[i]<row.length-1)
 }
-const hall=k=>/^booth[6-8]$/.test(k)
+const hall=k=>typeof k==='string'&&/^booth[6-8]$/.test(k)
+export const isHallBooth=hall
+export function decorOptionCount(key) {
+  if(!isDecor(key))return 0
+  return key==='festival'?festivalOptions.length:tableOptions.length
+}
+export function defaultDecor(key) {
+  if(!isDecor(key))return null
+  return [...(key==='festival'?house:regular)]
+}
+export function normalizeDecor(key,value) {
+  if(!isDecor(key))return null
+  return validDecor(key,value)?[...value]:defaultDecor(key)
+}
 export function serves(o,key) {
+  if(!o||typeof o!=='object')return false
   return (o.kind==='cards'||o.kind==='table')&&isDecor(key)&&
     (key==='festival'?hall(o.booth):o.booth===key)
 }
@@ -31,13 +48,28 @@ const viewers=new WeakMap()
 function preferences(api) {
   if(!viewers.has(api)){
     const saved=api.local?.('events.v1',{})||{}
-    const local=new Map(),preview=new Map()
+    const local=new Map(),preview=new Map(),dags=new Map()
     for(const k of ['festival',...Array.from({length:9},(_,i)=>'booth'+i)])
       if(validDecor(k,saved[k]))local.set(k,saved[k])
-    viewers.set(api,{local,preview})
+    viewers.set(api,{local,preview,dags})
   }
   return viewers.get(api)
 }
+function getDag(view,api,key){
+  if(!view.dags.has(key)){
+    view.dags.set(key,createThemeDag({payload:[...design(api,key)],actor:'initial',at:0}))
+  }
+  return view.dags.get(key)
+}
+export function themeHistory(api,key){
+  const view=preferences(api)
+  return listThemeHistory(getDag(view,api,key))
+}
+export function barThemeDag(api,key){
+  const view=preferences(api)
+  return getDag(view,api,key)
+}
+export {renderCardTable}
 const fallback=k=>k==='festival'?house:regular
 function shared(api,k){
   const v=api.read(k,null)
@@ -73,12 +105,13 @@ function theme(api,key){
   return [ink,ink,center||[0,1,3,2][layout],ink]
 }
 export function boothTone(api,o,slot,fallbackTone) {
-  return o.booth?colors[theme(api,o.booth)[slot]]||fallbackTone:fallbackTone
+  if(!o||!o.booth)return fallbackTone
+  return colors[theme(api,o.booth)[slot]]||fallbackTone
 }
 
 // Paint only within the existing top of a table. The card deck is drawn last.
 export function setting(api,p,o,rect) {
-  if(!o.booth)return false
+  if(!o||!o.booth)return false
   const [,cloth,center]=theme(api,o.booth)
   if(!cloth&&!center)return false
   const color=p[colors[cloth]]||p.maple
@@ -258,12 +291,62 @@ export function decorate(api,table,hotel,festival=false) {
     view.preview.set(key,draft)
     preview()
   }
+  function recordSave(value,actor){
+    const cur=getDag(view,api,key)
+    const resolved=resolveThemeNode(cur)
+    if(resolved.ok&&same(resolved.payload,value))return cur
+    const next=appendSave(cur,{payload:[...value],actor,at:Date.now()})
+    view.dags.set(key,next)
+    return next
+  }
+  const historyBox=node(panel,'div')
+  historyBox.setAttribute('aria-label','Theme history timeline')
+  historyBox.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin:8px 0'
+  let undoBtn
+  function applyLook(value,message){
+    draft=[...value]
+    inputs.forEach((select,i)=>{select.value=String(value[i])})
+    view.preview.set(key,draft)
+    preview()
+    status.textContent=message
+    renderHistory()
+  }
+  function renderHistory(){
+    const dag=getDag(view,api,key)
+    if(undoBtn)undoBtn.disabled=submitting||!canUndo(dag)
+    historyBox.replaceChildren?.()
+    const entries=listThemeHistory(dag)
+    if(entries.length<2)return
+    for(const entry of entries.slice(0,8)){
+      const label=(entry.isHead?'● ':'')+entry.kind+' '+entry.id.slice(-5)+
+        (entry.payload?' ['+entry.payload.join(',')+']':'')
+      const jump=node(historyBox,'button',label)
+      jump.type='button'
+      jump.disabled=submitting||entry.isHead
+      jump.setAttribute('aria-pressed',String(entry.isHead))
+      jump.onclick=()=>{
+        const nextDag=appendJump(getDag(view,api,key),{targetId:entry.id,actor:'device',at:Date.now()})
+        view.dags.set(key,nextDag)
+        const res=resolveThemeNode(nextDag)
+        if(res.ok)applyLook(res.payload,'Jumped to '+entry.kind+' '+entry.id.slice(-5)+'. Save or share to apply.')
+      }
+    }
+  }
   btn('Preview house',()=>{reset(fallback(key));status.textContent='House preview. Save or share to apply.'})
+  undoBtn=btn('Undo',()=>{
+    const cur=getDag(view,api,key)
+    if(!canUndo(cur))return
+    const nextDag=appendUndo(cur,{actor:'device',at:Date.now()})
+    view.dags.set(key,nextDag)
+    const res=resolveThemeNode(nextDag)
+    if(res.ok)applyLook(res.payload,'Undid to '+res.nodeId.slice(-5)+'. Save or share to apply.')
+  })
   btn('Keep on device',()=>{
     if(!keep(api,key,draft)){
       status.textContent='Could not save on this device. Check browser storage.'
       return
     }
+    recordSave(draft,'device')
     api.close()
     api.say('Personal look saved')
   })
@@ -277,6 +360,7 @@ export function decorate(api,table,hotel,festival=false) {
     for(const input of group.querySelectorAll('select'))input.disabled=active
     for(const b of panel.querySelectorAll('button'))b.disabled=active
     publish.disabled=active||!api.writable(key)||!same(base,shared(api,key))
+    if(undoBtn)undoBtn.disabled=active||!canUndo(getDag(view,api,key))
   }
   const publish=btn('Share with room',()=>{
     if(!api.writable(key))return
@@ -298,9 +382,11 @@ export function decorate(api,table,hotel,festival=false) {
       },10000)
     }
   })
+  renderHistory()
   lock(false)
   if(!api.online())node(panel,'small','Offline · Keep on device remains available.')
   if(hall(table.booth))btn(festival?'Dress this table':'Festival hall',()=>decorate(api,table,hotel,!festival))
+  if(table.kind==='cards')btn('Bar cards',()=>renderCardTable(api,table))
   api.watch(key,value=>{
     const writable=api.writable(key),online=api.online()
     if(submitting) {
@@ -311,6 +397,7 @@ export function decorate(api,table,hotel,festival=false) {
         return
       }
       if(validDecor(key,value)&&same(value,draft)){
+        recordSave(value,'room')
         if(view.local.has(key)&&!keep(api,key,null)){
           status.textContent='Shared look updated. Could not remove the personal override.'
           return

@@ -2,9 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <title>Launchpad · ID Explorer</title>
+    <link rel="stylesheet" href="../community/appearance.css" />
     <link rel="stylesheet" href="./store.css" />
     <link rel="stylesheet" href="./publish.css" />
     <link rel="stylesheet" href="../community/id-open.css" />
@@ -29,6 +33,30 @@
       </div>
     </header>
     <main>
+      <div class="discover-controls">
+        <select id="catalog-sort" aria-label="Sort catalog">
+          <option value="recommended">Recommended</option>
+          <option value="active">Active now</option>
+          <option value="users">Most users</option>
+          <option value="downloads">Most downloads</option>
+          <option value="title">Name A–Z</option>
+        </select>
+        <button type="button" id="theme-prefs" aria-haspopup="dialog">
+          Themes &amp; fonts
+        </button>
+      </div>
+      <section
+        id="because-shelf"
+        class="because-shelf"
+        aria-label="For you"
+        hidden
+      ></section>
+      <section
+        id="racing-shelf"
+        class="because-shelf"
+        aria-label="Racing and sailing"
+        hidden
+      ></section>
       <div class="tools">
         <nav aria-label="Browse">
           <button aria-pressed="true" data-tab="all">Discover</button>
@@ -87,6 +115,7 @@
             >
               Games
             </button>
+            <button id="random-app" type="button" disabled>Surprise me</button>
             <span id="step-listing" hidden>
               <button id="prev" aria-label="Previous listing"></button>
               <button id="next" aria-label="Next listing"></button>
@@ -122,10 +151,14 @@
         <select id="directory-category" aria-label="Category">
           <option value="">All categories</option>
         </select>
+        <select id="directory-genre" aria-label="Filter by genre">
+          <option value="">All genres</option>
+        </select>
         <select id="directory-mode" aria-label="Session mode and trust">
           <option value="">All modes</option>
         </select>
         <small id="directory-count" role="status"></small>
+        <button id="directory-random" type="button">Random</button>
         <button id="directory-reset">Reset</button>
       </div>
       <a id="game-gallery" href="/try/player/?app=midway" hidden

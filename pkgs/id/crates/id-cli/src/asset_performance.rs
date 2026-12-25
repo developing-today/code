@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use crate::app_manifest::{AppManifest, ComplexityTier, PerformanceBudget};
 
 /// Independent host observations. A missing measurement is not zero.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MeasuredAssetCost {
     pub blob_bytes: Option<u64>,
     pub entity_count: Option<u32>,
@@ -16,7 +17,8 @@ pub struct MeasuredAssetCost {
 }
 
 /// Dimension named by a selection receipt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BudgetDimension {
     BlobBytes,
     EntityCount,
@@ -25,7 +27,8 @@ pub enum BudgetDimension {
 }
 
 /// A candidate's result against configured limits only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AssetFit {
     Fits,
     Unmeasured(BudgetDimension),
@@ -33,7 +36,8 @@ pub enum AssetFit {
 }
 
 /// Which candidate, if any, the shell may select under this budget.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "choice", rename_all = "snake_case")]
 pub enum AssetChoice {
     Primary,
     Fallback {
@@ -86,11 +90,10 @@ pub fn intersect_cutoffs<'a>(
     effective
 }
 
-/// Equal costs fit. Known excess takes precedence over a missing measurement;
-/// in each category the first dimension is reported in manifest field order.
-#[must_use]
-pub fn assess(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> AssetFit {
-    let dimensions = [
+type DimensionFact = (BudgetDimension, Option<u64>, Option<u64>);
+
+fn dimension_facts(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> [DimensionFact; 4] {
+    [
         (
             BudgetDimension::BlobBytes,
             budget.max_blob_bytes,
@@ -111,9 +114,38 @@ pub fn assess(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> AssetFit {
             budget.complexity_tier.map(complexity_rank),
             cost.complexity.map(complexity_rank),
         ),
-    ];
+    ]
+}
+
+/// All configured dimensions that keep a candidate from qualifying.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct AssetBudgetShortfalls {
+    pub exceeds: Vec<BudgetDimension>,
+    pub unmeasured: Vec<BudgetDimension>,
+}
+
+/// Report every shortfall for authoring or inspection, keeping manifest field
+/// order within each list. A known cost at its cutoff is not a shortfall.
+#[must_use]
+pub fn diagnose(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> AssetBudgetShortfalls {
+    let mut report = AssetBudgetShortfalls::default();
+    for (dimension, limit, measured) in dimension_facts(budget, cost) {
+        let Some(limit) = limit else { continue };
+        match measured {
+            Some(value) if value > limit => report.exceeds.push(dimension),
+            Some(_) => {}
+            None => report.unmeasured.push(dimension),
+        }
+    }
+    report
+}
+
+/// Equal costs fit. Known excess takes precedence over a missing measurement;
+/// in each category the first dimension is reported in manifest field order.
+#[must_use]
+pub fn assess(budget: &PerformanceBudget, cost: MeasuredAssetCost) -> AssetFit {
     let mut missing = None;
-    for (dimension, limit, measured) in dimensions {
+    for (dimension, limit, measured) in dimension_facts(budget, cost) {
         let Some(limit) = limit else { continue };
         match measured {
             Some(value) if value > limit => return AssetFit::Exceeds(dimension),
@@ -204,6 +236,36 @@ mod tests {
         audio_sources: Some(2),
         complexity: Some(ComplexityTier::Medium),
     };
+
+    #[test]
+    fn all_budget_shortfalls_keep_manifest_order_without_changing_selection() {
+        use BudgetDimension::{AudioSources, BlobBytes, Complexity, EntityCount};
+        let cost = MeasuredAssetCost {
+            blob_bytes: None,
+            entity_count: Some(11),
+            audio_sources: None,
+            complexity: Some(ComplexityTier::High),
+        };
+        assert_eq!(
+            diagnose(&CUTOFF, cost),
+            AssetBudgetShortfalls {
+                exceeds: vec![EntityCount, Complexity],
+                unmeasured: vec![BlobBytes, AudioSources],
+            }
+        );
+        assert_eq!(assess(&CUTOFF, cost), AssetFit::Exceeds(EntityCount));
+        assert_eq!(
+            choose(&CUTOFF, cost, Some(LIMIT)),
+            AssetChoice::Fallback {
+                primary_exceeds: EntityCount,
+            }
+        );
+        assert_eq!(diagnose(&CUTOFF, LIMIT), AssetBudgetShortfalls::default());
+        assert_eq!(
+            diagnose(&PerformanceBudget::default(), cost),
+            AssetBudgetShortfalls::default()
+        );
+    }
 
     #[test]
     fn test_declared_fallback_uses_its_own_budget_and_observation() -> anyhow::Result<()> {

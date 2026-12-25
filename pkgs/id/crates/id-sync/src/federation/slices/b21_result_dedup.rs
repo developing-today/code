@@ -117,6 +117,18 @@ impl ResultEntry {
         }
         out
     }
+
+    /// Number of distinct responder provenance proofs attesting this result.
+    #[must_use]
+    pub fn provenance_count(&self) -> usize {
+        self.provenance.len()
+    }
+
+    /// Whether `responder` has attested a provenance proof for this result.
+    #[must_use]
+    pub fn has_responder(&self, responder: &PeerKey) -> bool {
+        self.provenance.contains_key(responder)
+    }
 }
 
 /// A coherent result set: results deduplicated on stable ID, each
@@ -137,6 +149,15 @@ impl ResultSet {
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Total number of responder provenance proofs retained across all results.
+    #[must_use]
+    pub fn total_provenance_count(&self) -> usize {
+        self.entries
+            .values()
+            .map(ResultEntry::provenance_count)
+            .sum()
     }
 
     /// Whether the set holds no results.
@@ -287,6 +308,39 @@ impl RequestCoordinator {
         self.items.is_empty()
     }
 
+    /// Maximum number of retained work items before expired or evicted entries must be pruned.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Number of work items currently in flight.
+    #[must_use]
+    pub fn in_flight_count(&self) -> usize {
+        self.items
+            .values()
+            .filter(|item| matches!(item.state, WorkState::InFlight { .. }))
+            .count()
+    }
+
+    /// Number of work items currently retaining a cached result set.
+    #[must_use]
+    pub fn completed_count(&self) -> usize {
+        self.items
+            .values()
+            .filter(|item| matches!(item.state, WorkState::Completed { .. }))
+            .count()
+    }
+
+    /// Number of completed work items whose cached results were evicted.
+    #[must_use]
+    pub fn evicted_count(&self) -> usize {
+        self.items
+            .values()
+            .filter(|item| matches!(item.state, WorkState::Evicted))
+            .count()
+    }
+
     /// Present a request at `now`. `reservation` is the reservation
     /// the caller intended to use; on [`ShortCircuit::Attached`] and
     /// [`ShortCircuit::ResultEvicted`] the reservation that must be
@@ -426,5 +480,67 @@ impl ShortCircuit {
             }
             other => other,
         }
+    }
+
+    /// Whether the caller must execute fresh upstream work for this request.
+    #[must_use]
+    pub const fn requires_execution(&self) -> bool {
+        matches!(self, Self::NewWork { .. })
+    }
+
+    /// Whether the request was short-circuited onto an in-flight or cached work item.
+    #[must_use]
+    pub const fn is_short_circuited(&self) -> bool {
+        matches!(self, Self::Attached { .. } | Self::Cached { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn result_set_and_coordinator_observability_track_state_transitions() {
+        let mut results = ResultSet::new();
+        let r1 = [1u8; 32];
+        let body = [2u8; 32];
+        let p1 = [10u8; 32];
+        let p2 = [11u8; 32];
+        assert_eq!(
+            results.register(r1, body, p1, vec![1, 2]),
+            Registration::New
+        );
+        assert_eq!(
+            results.register(r1, body, p2, vec![3, 4]),
+            Registration::Merged
+        );
+        let entry = results.get(&r1).expect("entry present");
+        assert_eq!(entry.provenance_count(), 2);
+        assert!(entry.has_responder(&p1));
+        assert!(entry.has_responder(&p2));
+        assert_eq!(results.total_provenance_count(), 2);
+
+        let mut coord = RequestCoordinator::new(4);
+        assert_eq!(coord.capacity(), 4);
+        let req = [9u8; 32];
+        let resv = [8u8; 32];
+        let first = coord.observe(req, resv, 100, 10);
+        assert!(first.requires_execution());
+        assert!(!first.is_short_circuited());
+        assert_eq!(coord.in_flight_count(), 1);
+        assert_eq!(coord.completed_count(), 0);
+
+        let second = coord.observe(req, [7u8; 32], 100, 15);
+        assert!(!second.requires_execution());
+        assert!(second.is_short_circuited());
+
+        assert_eq!(coord.complete(req, resv, results), Ok(()));
+        assert_eq!(coord.in_flight_count(), 0);
+        assert_eq!(coord.completed_count(), 1);
+        assert_eq!(coord.evicted_count(), 0);
+
+        assert!(coord.evict_results(&req, 25));
+        assert_eq!(coord.completed_count(), 0);
+        assert_eq!(coord.evicted_count(), 1);
     }
 }

@@ -151,30 +151,37 @@ test("key bytes are author || seq_be64 || id", () => {
   assert.equal(bytesToHex(bytes.subarray(40)), "bb".repeat(32));
 });
 
-test("checkParams, keyBytes, and keyFromBytes reject NaN, floats, negative seqs, and bad lengths", () => {
-  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, k: Number.NaN }));
-  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, t: 1.5 }));
-  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, frameBudget: Number.POSITIVE_INFINITY }));
-  assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, sessionBudget: Number.NaN }));
-  assert.throws(() =>
-    keyBytes({ author: "aa".repeat(32), seq: -1, id: "bb".repeat(32) }),
-  );
-  assert.throws(() =>
-    keyBytes({ author: "aa".repeat(16), seq: 0, id: "bb".repeat(32) }),
-  );
-  assert.throws(() => keyFromBytes(new Uint8Array(71)));
-});
-
-test("frameFlight handles multi-hundred-kilobyte frames without argument-spread stack overflow", () => {
-  // 5,000 IDs * 32 bytes = 160 KB in a single frame, which would exceed V8's
-  // call-stack limit if assembled via Array.prototype.push(...body).
-  const ids = makeSet("large-frame", 5000).map((k) => k.id);
-  const frames = frameFlight([{ upper: null, mode: { t: "ids", ids, reply: false } }], DEFAULT_RANGE_PARAMS.frameBudget);
+test("large >128KiB frames round-trip without spread-argument stack overflow", () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 5000; i++) {
+    ids.push(i.toString(16).padStart(64, "0"));
+  }
+  const flight = [{ upper: null, mode: { t: "ids" as const, ids, reply: true } }];
+  const frames = frameFlight(flight, DEFAULT_RANGE_PARAMS.frameBudget);
   assert.equal(frames.length, 1);
+  assert.ok(frames[0].length > 160_000);
   const decoded = decodeFlight(frames);
   assert.equal(decoded.length, 1);
   assert.equal(decoded[0].mode.t, "ids");
   if (decoded[0].mode.t === "ids") {
     assert.equal(decoded[0].mode.ids.length, 5000);
+    assert.equal(decoded[0].mode.ids[0], ids[0]);
+    assert.equal(decoded[0].mode.ids[4999], ids[4999]);
   }
+});
+
+test("checkParams rejects NaN, Infinity, and non-integer parameters", () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2.5]) {
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, k: bad }));
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, t: bad }));
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, frameBudget: bad === 2.5 ? 512.5 : bad }));
+    assert.throws(() => checkParams({ ...DEFAULT_RANGE_PARAMS, sessionBudget: bad === 2.5 ? 512.5 : bad }));
+  }
+});
+
+test("keyFromBytes round-trips 72-byte keys and rejects invalid lengths", () => {
+  const key: SyncKey = { author: "11".repeat(32), seq: 42, id: "22".repeat(32) };
+  assert.deepEqual(keyFromBytes(keyBytes(key)), key);
+  assert.throws(() => keyFromBytes(new Uint8Array(71)), /72 bytes/);
+  assert.throws(() => keyFromBytes(new Uint8Array(73)), /72 bytes/);
 });

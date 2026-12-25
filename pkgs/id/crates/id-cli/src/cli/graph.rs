@@ -140,6 +140,8 @@ pub enum GraphCommand {
         #[arg(long)]
         also: Vec<PathBuf>,
     },
+    /// Execute a `GraphQueryIR` or `GraphJoinIR` JSON spec directly against a `GraphIndex`.
+    QueryIr(GraphQueryIrArgs),
     /// Run a signed query across local and explicitly trusted remote collections.
     Federate(FederateArgs),
     /// Serve a bounded number of signed graph queries or act as a forwarding peer.
@@ -373,4 +375,54 @@ pub struct QueryHostArgs {
     /// Allow N0 public relay and discovery.
     #[arg(long)]
     pub relay: bool,
+}
+
+/// Sort direction flag for `id graph query-ir --sort-dir`.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphSortDir {
+    /// Ascending order over canonical CBOR term bytes.
+    Asc,
+    /// Descending order over canonical CBOR term bytes.
+    Desc,
+}
+
+/// Execute a `GraphQueryIR` or `GraphJoinIR` JSON spec directly against a `GraphIndex`.
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct GraphQueryIrArgs {
+    /// Path to the persistent `redb` `GraphIndex` file.
+    #[arg(long)]
+    pub index: PathBuf,
+    /// Optional path to a JSON query spec file (reads stdin when omitted).
+    #[arg(long)]
+    pub query: Option<PathBuf>,
+    /// 64-hex-char readable logical graph ID (repeatable). Required unless `--allow-all-graphs`.
+    #[arg(long = "allow-graph")]
+    pub allow_graphs: Vec<String>,
+    /// Explicitly permit reading every logical graph in the index.
+    #[arg(long, conflicts_with = "allow_graphs")]
+    pub allow_all_graphs: bool,
+    /// Authority generation bound into continuation cursors.
+    #[arg(long, default_value_t = 0)]
+    pub policy_epoch: u64,
+    /// Optional page size override (`1..=1000`).
+    #[arg(long)]
+    pub limit: Option<u32>,
+    /// Optional base64-encoded continuation cursor from the previous page.
+    #[arg(long)]
+    pub cursor: Option<String>,
+    /// Optional bound variable name for deterministic sorting (`kind="join"` only).
+    #[arg(long)]
+    pub sort_by: Option<String>,
+    /// Sort direction when `--sort-by` is set (defaults to JSON direction or `asc`).
+    #[arg(long, value_enum, requires = "sort_by")]
+    pub sort_dir: Option<GraphSortDir>,
+    /// Optional bounded intermediate-row cap (`kind="join"` only).
+    #[arg(long)]
+    pub max_intermediate_rows: Option<usize>,
+    /// Maximum index steps one page evaluation may scan.
+    #[arg(long, default_value_t = id_core::graph::query::Profile::INITIAL.max_steps)]
+    pub max_steps: u64,
+    /// Treat unauthorized named graphs as empty instead of returning `unauthorized_graph`.
+    #[arg(long)]
+    pub low_disclosure: bool,
 }

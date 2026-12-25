@@ -133,6 +133,22 @@ pub struct ReplicationCursor {
     pub digest: [u8; 32],
 }
 
+impl ReplicationCursor {
+    /// Whether this cursor sits at the chain base (zero journal entries
+    /// absorbed so far).
+    #[must_use]
+    pub const fn is_base(&self) -> bool {
+        self.ordinal == 0
+    }
+
+    /// Number of journal entries by which `self` is ahead of `other`, or
+    /// `None` if `self` trails `other`.
+    #[must_use]
+    pub const fn entries_ahead_of(&self, other: &Self) -> Option<u64> {
+        self.ordinal.checked_sub(other.ordinal)
+    }
+}
+
 /// The chain base for one world's journal under one source and header
 /// version: ordinal 0 and a digest seeded with the replication domain,
 /// world ID, source node ID, and header version. Compaction or a header
@@ -267,6 +283,28 @@ pub enum ReplicationKind {
     /// reached. Carries no payload; a batch without its terminal frame is
     /// incomplete and must not replace replica state.
     Terminal,
+}
+
+impl ReplicationKind {
+    /// Whether frames of this kind carry journal entries that advance the
+    /// replication cursor (`Snapshot` or `Tail`).
+    #[must_use]
+    pub const fn carries_journal_entries(self) -> bool {
+        matches!(self, Self::Snapshot | Self::Tail)
+    }
+
+    /// Whether frames of this kind carry sidecar chunks bound to an
+    /// already-reached cursor (`Directory` or `Module`).
+    #[must_use]
+    pub const fn is_sidecar_chunk(self) -> bool {
+        matches!(self, Self::Directory | Self::Module)
+    }
+
+    /// Whether this frame is the batch commit marker (`Terminal`).
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Terminal)
+    }
 }
 
 /// The unsigned replication envelope. Every field is bound by the
@@ -1001,6 +1039,29 @@ impl ReplicationTracker {
             session_nonce,
             header_version,
             cursor: chain_base_cursor(world_id, &pinned_source, header_version),
+            last_frame_digest: [0; 32],
+        })
+    }
+
+    /// Resume a tail-only session from a cursor recomputed from a
+    /// committed journal under this exact world/source/header. Callers
+    /// must not accept a cursor supplied by an untrusted peer.
+    pub(crate) fn resume_from_verified_cursor(
+        world_id: &str,
+        pinned_source: [u8; 32],
+        header_version: u32,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+        cursor: ReplicationCursor,
+    ) -> Result<Self, ReplicationError> {
+        if !(JOURNAL_VERSION..=MAX_JOURNAL_VERSION).contains(&header_version) {
+            return Err(ReplicationError::UnsupportedJournalVersion(header_version));
+        }
+        Ok(Self {
+            world_id: world_id.to_string(),
+            pinned_source,
+            session_nonce,
+            header_version,
+            cursor,
             last_frame_digest: [0; 32],
         })
     }
@@ -2709,5 +2770,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn replication_cursor_and_kind_introspection_helpers() {
+        let key = signing_key(7);
+        let source = source_of(&key);
+        let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
+        assert!(base.is_base());
+        assert_eq!(base.entries_ahead_of(&base), Some(0));
+
+        let next = advance_cursor(base, b"{\"entry\":1}\n");
+        let after = advance_cursor(next, b"{\"entry\":2}\n");
+        assert!(!next.is_base());
+        assert_eq!(after.entries_ahead_of(&base), Some(2));
+        assert_eq!(after.entries_ahead_of(&next), Some(1));
+        assert_eq!(next.entries_ahead_of(&after), None);
+
+        assert!(ReplicationKind::Snapshot.carries_journal_entries());
+        assert!(ReplicationKind::Tail.carries_journal_entries());
+        assert!(!ReplicationKind::Directory.carries_journal_entries());
+        assert!(!ReplicationKind::Module.carries_journal_entries());
+        assert!(!ReplicationKind::Terminal.carries_journal_entries());
+
+        assert!(ReplicationKind::Directory.is_sidecar_chunk());
+        assert!(ReplicationKind::Module.is_sidecar_chunk());
+        assert!(!ReplicationKind::Snapshot.is_sidecar_chunk());
+        assert!(!ReplicationKind::Tail.is_sidecar_chunk());
+        assert!(!ReplicationKind::Terminal.is_sidecar_chunk());
+
+        assert!(ReplicationKind::Terminal.is_terminal());
+        assert!(!ReplicationKind::Tail.is_terminal());
     }
 }

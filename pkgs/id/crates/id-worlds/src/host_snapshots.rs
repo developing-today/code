@@ -129,6 +129,23 @@ pub struct SnapshotUsage {
     pub bytes: u64,
 }
 
+impl SnapshotUsage {
+    /// True when no snapshot sets are recorded on disk.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.sets == 0
+    }
+
+    /// Combine two usage counters, saturating on overflow.
+    #[must_use]
+    pub const fn saturating_add(self, other: Self) -> Self {
+        Self {
+            sets: self.sets.saturating_add(other.sets),
+            bytes: self.bytes.saturating_add(other.bytes),
+        }
+    }
+}
+
 /// The file name of a set taken at `at_secs` holding `entries` journal
 /// entries. Zero-padded, so names sort in time order.
 #[must_use]
@@ -140,7 +157,7 @@ pub fn set_file_name(at_secs: u64, entries: u64) -> String {
 /// other file (an export still being written, an operator's own file).
 #[must_use]
 pub fn parse_set_name(name: &str) -> Option<(u64, u64)> {
-    let stem = name.strip_suffix(&format!(".{SNAPSHOT_EXTENSION}"))?;
+    let stem = name.strip_suffix(SNAPSHOT_EXTENSION)?.strip_suffix('.')?;
     let (at, entries) = stem.split_once('-')?;
     if at.len() != 20 || entries.len() != 20 {
         return None;
@@ -161,6 +178,22 @@ pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> PathBuf {
     snapshot_root.join(world)
 }
 
+/// Refuse a world name that is not one plain directory name before it
+/// is joined under the snapshot root (#25201): an absolute name would
+/// replace the root outright and `..`/separators would escape it, and
+/// the sets listed from there feed `remove_sets` deletion.
+fn validate_snapshot_world(world: &str) -> Result<()> {
+    if world.is_empty()
+        || world == "."
+        || world == ".."
+        || world.contains('/')
+        || world.contains('\\')
+    {
+        bail!("world name {world:?} is not a plain directory name");
+    }
+    Ok(())
+}
+
 /// `world`'s sets under `snapshot_root`, oldest first. A missing
 /// directory is no sets, not an error; files that are not sets are
 /// ignored.
@@ -169,6 +202,7 @@ pub fn world_snapshot_dir(snapshot_root: &Path, world: &str) -> PathBuf {
 ///
 /// Fails when the directory exists but cannot be listed.
 pub fn list_sets(snapshot_root: &Path, world: &str) -> Result<Vec<SnapshotSet>> {
+    validate_snapshot_world(world)?;
     let dir = world_snapshot_dir(snapshot_root, world);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -268,14 +302,14 @@ pub fn prune_plan(
         return Vec::new();
     }
     let keep = usize::try_from(policy.keep.max(1)).unwrap_or(usize::MAX);
-    let newest = sets.len() - 1;
+    let newest = sets.len().saturating_sub(1);
     sets.iter()
         .enumerate()
         .filter(|(index, set)| {
             if *index == newest {
                 return false;
             }
-            let beyond_count = sets.len() - index > keep;
+            let beyond_count = sets.len().saturating_sub(*index) > keep;
             let too_old = policy
                 .max_age_secs
                 .is_some_and(|max| now_secs.saturating_sub(set.at_secs) > max);
@@ -323,6 +357,28 @@ impl SnapshotRun {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.taken.is_empty() && self.removed.is_empty() && self.failed.is_empty()
+    }
+
+    /// Whether any world failed during this snapshot pass.
+    #[must_use]
+    pub fn has_failures(&self) -> bool {
+        !self.failed.is_empty()
+    }
+
+    /// Total bytes written across all sets taken in this pass, saturating on overflow.
+    #[must_use]
+    pub fn bytes_taken(&self) -> u64 {
+        self.taken
+            .iter()
+            .fold(0u64, |total, set| total.saturating_add(set.bytes))
+    }
+
+    /// Total bytes reclaimed across all sets removed in this pass, saturating on overflow.
+    #[must_use]
+    pub fn bytes_removed(&self) -> u64 {
+        self.removed
+            .iter()
+            .fold(0u64, |total, set| total.saturating_add(set.bytes))
     }
 }
 
@@ -449,6 +505,12 @@ mod tests {
             SnapshotUsage { sets: 2, bytes: 5 }
         );
         assert!(list_sets(root.path(), "nobody").unwrap().is_empty());
+        // #25201: non-plain names never reach the snapshot-root join;
+        // usage counts them as none rather than reading outside.
+        for bad in ["../alpha", "/etc", "a/b", "..", ""] {
+            assert!(list_sets(root.path(), bad).is_err(), "{bad:?}");
+            assert_eq!(usage(root.path(), bad), SnapshotUsage::default());
+        }
         remove_sets(&sets[..1]).unwrap();
         remove_sets(&sets[..1]).unwrap();
         assert_eq!(usage(root.path(), "alpha").sets, 1);
@@ -477,6 +539,145 @@ mod tests {
         assert_eq!(parse_duration_secs("7d").unwrap(), 604_800);
         for bad in ["", "h", "6w", "-1", "1.5h"] {
             assert!(parse_duration_secs(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn snapshot_usage_and_run_byte_accounting() {
+        let empty = SnapshotUsage::default();
+        assert!(empty.is_empty());
+
+        let a = SnapshotUsage {
+            sets: 2,
+            bytes: 1024,
+        };
+        let b = SnapshotUsage {
+            sets: 1,
+            bytes: u64::MAX,
+        };
+        let sum = a.saturating_add(b);
+        assert!(!sum.is_empty());
+        assert_eq!(sum.sets, 3);
+        assert_eq!(sum.bytes, u64::MAX);
+
+        let name = set_file_name(1_700_000_000, 42);
+        assert_eq!(parse_set_name(&name), Some((1_700_000_000, 42)));
+        assert_eq!(
+            parse_set_name("00000000000000000001-00000000000000000002idexport"),
+            None
+        );
+
+        let run = SnapshotRun {
+            taken: vec![SnapshotSet {
+                world: "w1".to_owned(),
+                path: PathBuf::from("a.idexport"),
+                at_secs: 100,
+                entries: 5,
+                bytes: 512,
+            }],
+            removed: vec![SnapshotSet {
+                world: "w1".to_owned(),
+                path: PathBuf::from("old.idexport"),
+                at_secs: 50,
+                entries: 2,
+                bytes: 256,
+            }],
+            failed: vec![("w2".to_owned(), "disk full".to_owned())],
+        };
+        assert!(!run.is_empty());
+        assert!(run.has_failures());
+        assert_eq!(run.bytes_taken(), 512);
+        assert_eq!(run.bytes_removed(), 256);
+    }
+}
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn set_file_name_roundtrips_and_preserves_time_ordering(
+            a in any::<u64>(),
+            b in any::<u64>(),
+            e1 in any::<u64>(),
+            e2 in any::<u64>(),
+        ) {
+            let name_a = set_file_name(a, e1);
+            let name_b = set_file_name(b, e2);
+            prop_assert_eq!(parse_set_name(&name_a), Some((a, e1)));
+            prop_assert_eq!(parse_set_name(&name_b), Some((b, e2)));
+            if a < b {
+                prop_assert!(name_a < name_b);
+            }
+        }
+
+        #[test]
+        fn prune_plan_never_prunes_newest_and_respects_keep_and_off_policy(
+            mut timestamps in prop::collection::vec(0u64..10_000_000, 0..16),
+            keep in 0u32..10,
+            max_age in prop::option::of(1u64..100_000),
+            now_secs in 0u64..20_000_000,
+        ) {
+            timestamps.sort_unstable();
+            let sets: Vec<SnapshotSet> = timestamps
+                .iter()
+                .enumerate()
+                .map(|(i, &at_secs)| SnapshotSet {
+                    world: "w".to_owned(),
+                    path: PathBuf::from(set_file_name(at_secs, i as u64)),
+                    at_secs,
+                    entries: i as u64,
+                    bytes: 64,
+                })
+                .collect();
+
+            // Off policy prunes nothing.
+            prop_assert!(prune_plan(&sets, &SnapshotPolicy::OFF, now_secs).is_empty());
+
+            let policy = SnapshotPolicy {
+                every_secs: MIN_SNAPSHOT_INTERVAL_SECS,
+                keep,
+                max_age_secs: max_age,
+            };
+            let plan = prune_plan(&sets, &policy, now_secs);
+            if let Some(newest) = sets.last() {
+                prop_assert!(!plan.iter().any(|s| s.path == newest.path));
+            }
+            let effective_keep = usize::try_from(keep.max(1)).unwrap_or(usize::MAX);
+            if max_age.is_none() {
+                prop_assert_eq!(plan.len(), sets.len().saturating_sub(effective_keep));
+            } else {
+                prop_assert!(plan.len() <= sets.len().saturating_sub(1));
+            }
+        }
+
+        #[test]
+        fn is_due_respects_off_policy_and_elapsed_interval(
+            every_secs in 0u64..100_000,
+            taken_at in 0u64..10_000_000,
+            now_secs in 0u64..10_000_000,
+        ) {
+            let policy = SnapshotPolicy {
+                every_secs,
+                keep: 1,
+                max_age_secs: None,
+            };
+            let newest = SnapshotSet {
+                world: "w".to_owned(),
+                path: PathBuf::from(set_file_name(taken_at, 1)),
+                at_secs: taken_at,
+                entries: 1,
+                bytes: 32,
+            };
+            if every_secs == 0 {
+                prop_assert!(!is_due(&policy, None, now_secs));
+                prop_assert!(!is_due(&policy, Some(&newest), now_secs));
+            } else {
+                prop_assert!(is_due(&policy, None, now_secs));
+                let expected = now_secs.saturating_sub(taken_at) >= every_secs;
+                prop_assert_eq!(is_due(&policy, Some(&newest), now_secs), expected);
+            }
         }
     }
 }

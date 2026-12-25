@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/scripting"
+	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
 )
 
 func TestHandleDiagnose_Validation(t *testing.T) {
@@ -152,5 +153,81 @@ func TestHandleIntent_ProposeWithProvider(t *testing.T) {
 	s.handleIntent(w, emptyReq)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for empty prompt, got %d", w.Code)
+	}
+}
+
+func newIntentOpsTestServer(t *testing.T) *Server {
+	t.Helper()
+	schema, err := settings.New(settings.Registry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{set: settings.NewSet(schema)}
+}
+
+// Oracle: the status operation's declaration in api.Ops and the response's
+// absence of an execution result.
+func TestHandleIntentOpsReturnsPlanWithoutExecuting(t *testing.T) {
+	s := newIntentOpsTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/v1/intent", strings.NewReader(
+		`{"scope":"ops","prompt":"show status","autonomy":"run"}`))
+	w := httptest.NewRecorder()
+	s.handleIntent(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		OperationPlan *struct {
+			Operation string `json:"operation"`
+			Method    string `json:"method"`
+			Path      string `json:"path"`
+			Arguments []struct {
+				Name     string `json:"name"`
+				Type     string `json:"type"`
+				Required bool   `json:"required"`
+			} `json:"arguments"`
+			Effect string `json:"effect"`
+		} `json:"operationPlan"`
+		Result  json.RawMessage `json:"result"`
+		Message string          `json:"message"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OperationPlan == nil {
+		t.Fatalf("missing deterministic operation plan: %s", w.Body.String())
+	}
+	if got.OperationPlan.Operation != "status" || got.OperationPlan.Method != http.MethodGet ||
+		got.OperationPlan.Path != "/v1/status" || got.OperationPlan.Effect != "read" {
+		t.Errorf("plan = %+v, want declared read-only status operation", got.OperationPlan)
+	}
+	if got.OperationPlan.Arguments == nil || len(got.OperationPlan.Arguments) != 0 {
+		t.Errorf("status arguments = %+v, want typed empty argument list", got.OperationPlan.Arguments)
+	}
+	if len(got.Result) != 0 || !strings.Contains(got.Message, "no operation was executed") {
+		t.Errorf("result/message = %s / %q, want a plan-only response", got.Result, got.Message)
+	}
+}
+
+// Oracle: the existing deterministic scorer's floor and winner-margin rule;
+// a generic "server" request must not select one of several operations.
+func TestHandleIntentOpsRefusesAmbiguousOperation(t *testing.T) {
+	s := newIntentOpsTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/v1/intent", strings.NewReader(
+		`{"scope":"ops","prompt":"server"}`))
+	w := httptest.NewRecorder()
+	s.handleIntent(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["operationPlan"]; ok {
+		t.Fatalf("ambiguous request produced a plan: %s", w.Body.String())
+	}
+	if _, ok := got["operationCandidates"]; !ok {
+		t.Errorf("ambiguous response omitted ranked candidates: %s", w.Body.String())
 	}
 }

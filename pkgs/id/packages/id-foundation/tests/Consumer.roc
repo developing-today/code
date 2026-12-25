@@ -27,20 +27,6 @@ expect Decimal.parse("1.", 2) == Err(InvalidNumber)
 expect Decimal.parse(".1", 2) == Err(InvalidNumber)
 expect Decimal.parse("-5", 0) == Err(InvalidNumber)
 expect Decimal.format(1, 20) == Err(InvalidScale)
-expect Decimal.add(125, 375) == Ok(500)
-expect Decimal.add(largest, 1) == Err(Overflow)
-expect Decimal.sub(500, 125) == Ok(375)
-expect Decimal.sub(124, 125) == Err(Underflow)
-expect Decimal.rescale_up(42, 2, 4) == Ok(4200)
-expect Decimal.rescale_up(42, 2, 2) == Ok(42)
-expect Decimal.rescale_up(42, 3, 2) == Err(NarrowingScale)
-expect Decimal.rescale_up(42, 2, 20) == Err(InvalidScale)
-expect Decimal.rescale_up(largest, 0, 1) == Err(Overflow)
-expect Decimal.format_trimmed(1200, 2) == Ok("12")
-expect Decimal.format_trimmed(1250, 2) == Ok("12.5")
-expect Decimal.format_trimmed(7, 4) == Ok("0.0007")
-expect Decimal.format_trimmed(0, 3) == Ok("0")
-expect Decimal.format_trimmed(1, 20) == Err(InvalidScale)
 expect List.all(boundaries, |value| Duration.parse(Duration.format(value)) == Ok(value))
 expect Duration.format(90061) == "25:01:01"
 expect Duration.parse("1:2:03") == Err(InvalidDuration)
@@ -125,3 +111,20 @@ expect Duration.format_compact(60) == "1:00"
 expect Duration.format_compact(3599) == "59:59"
 expect Duration.format_compact(3600) == "1:00:00"
 expect Duration.format_compact(90061) == "25:01:01"
+
+expect {
+    sub_hour = List.map_with_index(List.repeat(Bool.True, 3600), |_, second_index| second_index)
+    List.all(sub_hour, |n| Duration.parse_compact(Duration.format_compact(n)) == Ok(n))
+        and Duration.parse_compact(Duration.format_compact(3600)) == Ok(3600)
+        and Duration.parse_compact(Duration.format_compact(18446744073709551615)) == Ok(18446744073709551615)
+}
+
+expect Duration.parse_compact("02:07") == Ok(127)
+    and Duration.parse_compact("2:7") == Err(InvalidDuration)
+    and Duration.parse_compact("60:00") == Err(InvalidDuration)
+    and Duration.parse_compact("2:60") == Err(InvalidDuration)
+    and Duration.parse_compact(":00") == Err(InvalidDuration)
+    and Duration.parse_compact("002:07") == Err(InvalidDuration)
+    and Duration.parse_compact("é:00") == Err(InvalidDuration)
+    and Duration.parse_compact("5124095576030431:00:16") == Err(Overflow)
+    and Duration.parse("2:07") == Err(InvalidDuration)

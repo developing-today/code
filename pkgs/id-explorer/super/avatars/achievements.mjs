@@ -1,4 +1,4 @@
-import { SCALE_FACTORS } from "./sprites-25d.mjs";
+import { SCALE_FACTORS, isPoolAchievementTainted, isPoolReference, snapshotPoolFields } from "./sprites-25d.mjs";
 
 const encoder = new TextEncoder();
 
@@ -143,11 +143,8 @@ export function timingSafeEqualHex(a, b) {
   return diff === 0;
 }
 
-const FORBIDDEN_POOL_RE = /pool/i;
-
-function isPoolReference(value) {
-  return typeof value === "string" && FORBIDDEN_POOL_RE.test(value);
-}
+// Backroom Pool Table has zero achievements and zero leaderboard entries.
+// Canonical app/reference matchers live in sprites-25d.mjs (aligned with src/league.mjs POOL_IDS).
 
 // Backroom Pool Table has ZERO achievements and ZERO leaderboard entries.
 export const ACHIEVEMENT_CATALOG = Object.freeze({
@@ -340,27 +337,24 @@ export function computeAchievementHmac(secretKey, digest, proofId) {
 }
 
 export function signAchievementProof(fields, secretKey = null) {
-  const achievementId = fields?.achievementId;
-  if (
-    isPoolReference(achievementId) ||
-    isPoolReference(fields?.appId) ||
-    isPoolReference(fields?.sourceApp) ||
-    isPoolReference(fields?.proofId) ||
-    isPoolReference(fields?.runId) ||
-    isPoolReference(fields?.worldProof)
-  ) {
+  const snap = snapshotPoolFields(fields);
+  if (isPoolAchievementTainted(snap)) {
     throw new Error("pool_has_no_score");
   }
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
+    throw new TypeError("achievement fields object required");
+  }
+  const achievementId = snap.achievementId;
   if (!Object.hasOwn(ACHIEVEMENT_CATALOG, achievementId)) {
     throw new RangeError(`Unknown achievement: ${achievementId}`);
   }
-  const playerId = String(fields?.playerId ?? "");
+  const playerId = String(fields.playerId ?? "");
   if (!playerId) throw new RangeError("playerId required");
-  const issuedAt = Number.isFinite(fields?.issuedAt) ? fields.issuedAt : Date.now();
-  const runId = typeof fields?.runId === "string" ? fields.runId : "";
-  const worldProof = typeof fields?.worldProof === "string" ? fields.worldProof : "";
-  const proofId = typeof fields?.proofId === "string" && fields.proofId
-    ? fields.proofId
+  const issuedAt = Number.isFinite(fields.issuedAt) ? fields.issuedAt : Date.now();
+  const runId = typeof snap.runId === "string" ? snap.runId : "";
+  const worldProof = typeof snap.worldProof === "string" ? snap.worldProof : "";
+  const proofId = typeof snap.proofId === "string" && snap.proofId
+    ? snap.proofId
     : runId || worldProof || `prf-${sha256Hex(`${achievementId}:${playerId}:${issuedAt}`).slice(0, 16)}`;
 
   const digest = computeAchievementDigest({ achievementId, playerId, runId, worldProof, issuedAt });
@@ -401,21 +395,71 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
 
   function addProof(record) {
     if (!record || typeof record !== "object") throw new TypeError("proof record required");
-    if (
-      isPoolReference(record.achievementId) ||
-      isPoolReference(record.appId) ||
-      isPoolReference(record.sourceApp) ||
-      isPoolReference(record.proofId) ||
-      isPoolReference(record.runId) ||
-      isPoolReference(record.worldProof) ||
-      (Array.isArray(record.achievements) && record.achievements.some(isPoolReference))
-    ) {
+    const snap = snapshotPoolFields(record);
+    if (isPoolAchievementTainted(snap)) {
       throw new Error("pool_has_no_score");
     }
-    const id = String(record.proofId || record.runId || record.worldProof || "");
+    if (Array.isArray(record)) throw new TypeError("proof record required");
+    const hasOwnAchievements = Object.hasOwn(record, "achievements");
+    const rawAchievements = record.achievements;
+    let storedAchievements = rawAchievements;
+    if (Array.isArray(rawAchievements)) {
+      storedAchievements = rawAchievements.map((a) => {
+        if (a && typeof a === "object") {
+          const aSnap = snapshotPoolFields(a);
+          if (isPoolAchievementTainted(aSnap)) throw new Error("pool_has_no_score");
+          if (Array.isArray(a)) throw new TypeError("invalid achievement entry");
+          const copy = {};
+          for (const k of Object.keys(a)) {
+            if (k === "__proto__") continue;
+            Object.defineProperty(copy, k, {
+              value: Object.hasOwn(aSnap, k) ? aSnap[k] : a[k],
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
+          }
+          return copy;
+        }
+        if (isPoolReference(a)) throw new Error("pool_has_no_score");
+        return a;
+      });
+    }
+    const id = String(snap.proofId || snap.runId || snap.worldProof || "");
     if (!id) throw new RangeError("proofId required");
-    records.set(id, { ...record, proofId: id });
-    return records.get(id);
+    const revoked = record.revoked;
+    const verified = record.verified;
+    const stored = {};
+    for (const k of Object.keys(record)) {
+      if (k === "__proto__") continue;
+      const value =
+        k === "achievements" && hasOwnAchievements
+          ? storedAchievements
+          : k === "revoked"
+            ? revoked
+            : k === "verified"
+              ? verified
+              : Object.hasOwn(snap, k)
+                ? snap[k]
+                : record[k];
+      Object.defineProperty(stored, k, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    // Fail closed on prototype-inherited revocation or unverified flags; never
+    // promote a prototype-inherited verified: true into an own property.
+    if (!Object.hasOwn(stored, "revoked") && revoked === true) {
+      stored.revoked = true;
+    }
+    if (!Object.hasOwn(stored, "verified") && verified === false) {
+      stored.verified = false;
+    }
+    stored.proofId = id;
+    records.set(id, stored);
+    return stored;
   }
 
   for (const r of Array.isArray(proofs) ? proofs : []) addProof(r);
@@ -456,10 +500,15 @@ function lookupProofRecord(proofStore, proofKey) {
 export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   const fail = reason => Object.freeze({ valid: false, reason, achievement: null, proofId: null, badge: null });
 
-  if (!claim || typeof claim !== "object" || Array.isArray(claim)) {
+  if (!claim || typeof claim !== "object") {
     return fail("invalid_claim_shape");
   }
-  const { achievementId, playerId, issuedAt, digest } = claim;
+  const claimSnap = snapshotPoolFields(claim);
+  if (Array.isArray(claim)) {
+    return fail(isPoolAchievementTainted(claimSnap) ? "pool_has_no_score" : "invalid_claim_shape");
+  }
+  const achievementId = claimSnap.achievementId;
+  const { playerId, issuedAt, digest } = claim;
   if (
     typeof achievementId !== "string" ||
     typeof playerId !== "string" ||
@@ -471,14 +520,7 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     return fail("invalid_claim_fields");
   }
 
-  if (
-    isPoolReference(achievementId) ||
-    isPoolReference(claim.appId) ||
-    isPoolReference(claim.sourceApp) ||
-    isPoolReference(claim.proofId) ||
-    isPoolReference(claim.runId) ||
-    isPoolReference(claim.worldProof)
-  ) {
+  if (isPoolAchievementTainted(claimSnap)) {
     return fail("pool_has_no_score");
   }
 
@@ -487,7 +529,7 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   }
   const entry = ACHIEVEMENT_CATALOG[achievementId];
 
-  const proofKey = claim.proofId || claim.runId || claim.worldProof;
+  const proofKey = claimSnap.proofId || claimSnap.runId || claimSnap.worldProof;
   if (typeof proofKey !== "string" || !proofKey) {
     return fail("proof_not_found");
   }
@@ -497,23 +539,36 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     return fail("proof_not_found");
   }
 
-  if (
-    isPoolReference(proof.achievementId) ||
-    isPoolReference(proof.appId) ||
-    isPoolReference(proof.sourceApp) ||
-    isPoolReference(proof.proofId) ||
-    isPoolReference(proof.runId) ||
-    isPoolReference(proof.worldProof) ||
-    (Array.isArray(proof.achievements) && proof.achievements.some(isPoolReference))
-  ) {
+  const proofSnap = snapshotPoolFields(proof);
+  if (isPoolAchievementTainted(proofSnap)) {
     return fail("pool_has_no_score");
+  }
+  if (Array.isArray(proof)) {
+    return fail("proof_not_found");
+  }
+  const proofAchievements = proof.achievements;
+  let cachedProofAchievements = null;
+  if (Array.isArray(proofAchievements)) {
+    cachedProofAchievements = [];
+    for (const a of proofAchievements) {
+      if (a && typeof a === "object") {
+        const aSnap = snapshotPoolFields(a);
+        if (isPoolAchievementTainted(aSnap)) return fail("pool_has_no_score");
+        if (Array.isArray(a)) return fail("invalid_proof_shape");
+        cachedProofAchievements.push(a);
+      } else if (isPoolReference(a)) {
+        return fail("pool_has_no_score");
+      } else {
+        cachedProofAchievements.push(a);
+      }
+    }
   }
   if (proof.playerId !== playerId) {
     return fail("player_mismatch");
   }
   const achievementMatches =
-    proof.achievementId === achievementId ||
-    (Array.isArray(proof.achievements) && proof.achievements.includes(achievementId));
+    proofSnap.achievementId === achievementId ||
+    (cachedProofAchievements !== null && cachedProofAchievements.includes(achievementId));
   if (!achievementMatches) {
     return fail("achievement_mismatch");
   }
@@ -531,27 +586,28 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   }
 
   const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
-  if (proof.expiresAt != null && (!Number.isFinite(proof.expiresAt) || nowMs >= proof.expiresAt)) {
+  const expiresAt = proof.expiresAt;
+  if (expiresAt != null && (!Number.isFinite(expiresAt) || nowMs >= expiresAt)) {
     return fail("proof_expired");
   }
 
-  if (proof.runId !== undefined && proof.runId !== null && typeof proof.runId !== "string") {
+  if (proofSnap.runId !== undefined && proofSnap.runId !== null && typeof proofSnap.runId !== "string") {
     return fail("run_mismatch");
   }
-  const proofRunId = typeof proof.runId === "string" ? proof.runId : "";
+  const proofRunId = typeof proofSnap.runId === "string" ? proofSnap.runId : "";
   if (proofRunId.length > 0) {
-    if (claim.runId !== proofRunId) return fail("run_mismatch");
-  } else if (claim.runId !== undefined && claim.runId !== null && claim.runId !== "") {
+    if (claimSnap.runId !== proofRunId) return fail("run_mismatch");
+  } else if (claimSnap.runId !== undefined && claimSnap.runId !== null && claimSnap.runId !== "") {
     return fail("run_mismatch");
   }
 
-  if (proof.worldProof !== undefined && proof.worldProof !== null && typeof proof.worldProof !== "string") {
+  if (proofSnap.worldProof !== undefined && proofSnap.worldProof !== null && typeof proofSnap.worldProof !== "string") {
     return fail("world_proof_mismatch");
   }
-  const proofWorldProof = typeof proof.worldProof === "string" ? proof.worldProof : "";
+  const proofWorldProof = typeof proofSnap.worldProof === "string" ? proofSnap.worldProof : "";
   if (proofWorldProof.length > 0) {
-    if (claim.worldProof !== proofWorldProof) return fail("world_proof_mismatch");
-  } else if (claim.worldProof !== undefined && claim.worldProof !== null && claim.worldProof !== "") {
+    if (claimSnap.worldProof !== proofWorldProof) return fail("world_proof_mismatch");
+  } else if (claimSnap.worldProof !== undefined && claimSnap.worldProof !== null && claimSnap.worldProof !== "") {
     return fail("world_proof_mismatch");
   }
 
@@ -567,16 +623,16 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
     return fail("digest_mismatch");
   }
 
+  const resolvedProofId = proofSnap.proofId || proofKey;
   const secretKey = opts.secretKey ?? proofStore?.secretKey ?? null;
   if (secretKey || claim.hmac !== undefined || proof.hmac !== undefined) {
     if (!secretKey) return fail("missing_hmac_secret");
-    const expectedHmac = computeAchievementHmac(secretKey, expectedDigest, proof.proofId || proofKey);
+    const expectedHmac = computeAchievementHmac(secretKey, expectedDigest, resolvedProofId);
     if (!timingSafeEqualHex(claim.hmac, expectedHmac) || !timingSafeEqualHex(proof.hmac, expectedHmac)) {
       return fail("hmac_mismatch");
     }
   }
 
-  const resolvedProofId = proof.proofId || proofKey;
   return Object.freeze({
     valid: true,
     reason: "ok",
@@ -606,16 +662,19 @@ function cleanBadgeText(value, fallback) {
 }
 
 export function drawAchievementBadge(ctx, avatarState, sx, sy, opts = {}) {
-  if (!ctx || !avatarState?.activeAchievement) return null;
-  const ach = avatarState.activeAchievement;
-  if (isPoolReference(ach.id) || isPoolReference(ach.proofId)) return null;
+  if (!ctx) return null;
+  const ach = avatarState?.activeAchievement;
+  if (!ach || typeof ach !== "object" || Array.isArray(ach)) return null;
+  const snap = snapshotPoolFields(ach);
+  if (isPoolAchievementTainted(snap)) return null;
+  const actorId = avatarState.id;
   const mutedIds = opts.mutedIds instanceof Set ? opts.mutedIds : new Set(opts.mutedIds || []);
   const blockedIds = opts.blockedIds instanceof Set ? opts.blockedIds : new Set(opts.blockedIds || []);
-  if (mutedIds.has(avatarState.id) || blockedIds.has(avatarState.id)) return null;
+  if (mutedIds.has(actorId) || blockedIds.has(actorId)) return null;
 
-  const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, ach.id) ? ACHIEVEMENT_CATALOG[ach.id] : null;
+  const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, snap.id) ? ACHIEVEMENT_CATALOG[snap.id] : null;
   const glyph = cleanBadgeText(ach.badgeGlyph, catalogEntry?.badgeGlyph || "🏆");
-  const title = cleanBadgeText(ach.title, catalogEntry?.title || cleanBadgeText(ach.id, "Achievement"));
+  const title = cleanBadgeText(snap.title, catalogEntry?.title || cleanBadgeText(snap.id, "Achievement"));
   const rawColor = typeof ach.badgeColor === "string" ? ach.badgeColor.trim() : "";
   const color = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(rawColor)
     ? rawColor

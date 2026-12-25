@@ -95,6 +95,8 @@ pub struct FirmwareDevice {
     failed_attempts: u32,
     backoff: JitteredBackoff,
     connected: bool,
+    /// Single-room `WireProfile::Thin` postcard client (`S3.16`).
+    pub thin: crate::thin_profile::ThinClient,
 }
 
 impl FirmwareDevice {
@@ -131,6 +133,7 @@ impl FirmwareDevice {
             failed_attempts: 0,
             backoff: JitteredBackoff::from_device_id(device_id),
             connected: false,
+            thin: crate::thin_profile::ThinClient::new(),
         }
     }
 
@@ -278,5 +281,22 @@ impl FirmwareDevice {
             "key": key,
             "args": {"delta": delta},
         })
+    }
+
+    /// Build a `WireProfile::Thin` `JournalHead` tick frame honoring [`crate::target::TICK_FLOOR_MS`].
+    pub fn thin_tick_frame(
+        &mut self,
+        sender: [u8; 32],
+        now_ms: u64,
+    ) -> std::result::Result<Vec<u8>, crate::thin_profile::ThinError> {
+        self.thin.build_tick_frame(sender, now_ms)
+    }
+
+    /// Apply an inbound `WireProfile::Thin` frame to the device's single-room client.
+    pub fn apply_thin_frame(
+        &mut self,
+        bytes: &[u8],
+    ) -> std::result::Result<crate::thin_profile::ThinFrame, crate::thin_profile::ThinError> {
+        self.thin.apply_frame(bytes)
     }
 }

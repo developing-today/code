@@ -270,8 +270,13 @@ async function populateMixedTier(file, rowCount, { withFts = false, compact = fa
       CASE WHEN room='maps' THEN 'quantum maps beacon '||seq ELSE 'quantum telemetry forum '||seq END
     FROM events WHERE seq%20=0 OR room='maps'`);
   if (withFts) {
-    sqlite.exec(`INSERT INTO objects_fts(oid,body,preview)
-      SELECT o.id, o.body, COALESCE(c.preview,'') FROM objects o LEFT JOIN post_context c ON c.seq=o.seq`);
+    sqlite.exec(`INSERT INTO objects_fts(rowid,oid,room_tok,body,preview)
+      SELECT o.seq, o.id,
+        COALESCE('r' || replace(replace(replace(e.room, 'z', 'zz'), '_', 'z0'), '-', 'z1'), ''),
+        o.body, COALESCE(c.preview,'')
+      FROM objects o
+      LEFT JOIN events e ON e.seq=o.seq
+      LEFT JOIN post_context c ON c.seq=o.seq`);
   }
   const indexMs = performance.now() - tIdxStart;
   const totalMs = loadMs + indexMs;
@@ -339,7 +344,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
     adjStats = pcts(adjTimes);
   }
 
-  let ftsStats = null, likeStats = null;
+  let ftsStats = null, ftsRecentStats = null, likeStats = null;
   if (withFts) {
     const ftsTimes = [];
     for (let i = 0; i < Math.min(samples, 20); i++) {
@@ -350,6 +355,17 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
       assert.ok(res.next != null && !String(res.next).startsWith("like:"),
         `Expected real FTS5 cursor (non-like:), got ${res.next}`);
     }
+    const ftsRecentTimes = [];
+    let recentCursor = null;
+    for (let i = 0; i < Math.min(samples, 20); i++) {
+      const t0 = performance.now();
+      const res = await searchGraph(db, "quantum", { room: "maps", limit: 20, sort: "recent", cursor: recentCursor });
+      ftsRecentTimes.push(performance.now() - t0);
+      assert.equal(res.items.length, 20);
+      assert.ok(res.next != null && String(res.next).startsWith("recent:"),
+        `Expected FTS5 recent: cursor, got ${res.next}`);
+      recentCursor = i % 4 === 3 ? null : res.next;
+    }
     const likeTimes = [];
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
@@ -359,6 +375,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
       assert.ok(res.next == null || String(res.next).startsWith("like:"));
     }
     ftsStats = pcts(ftsTimes);
+    ftsRecentStats = pcts(ftsRecentTimes);
     likeStats = pcts(likeTimes);
   }
 
@@ -368,6 +385,7 @@ async function measureQueries(sqlite, db, rowCount, hubNode, samples, { withFts 
     hub_1hop_ms: adjStats,
     hub_2hop_ms: twoHopStats,
     fts5_room_search_ms: ftsStats,
+    fts5_room_recent_ms: ftsRecentStats,
     like_fallback_ms: likeStats,
   };
 }
@@ -615,6 +633,10 @@ try {
     });
     const r2 = makeDiskR2(join(rootTemp, "saves-r2"));
     const state = { id: "private-saves-v1-" + id, storage };
+    // One object stands in for the owner's saves, as for owners placed before
+    // sharding (#27758), so record that placement before the first request.
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+    storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
     const store = {
       idFromName: (n) => n,
       get: () => ({ fetch: (u, init) => serveSaves(state, store, new Request(u, { ...init, duplex: "half" }), r2) }),
@@ -699,8 +721,16 @@ try {
       sql.exec("UPDATE save_usage SET names = names + 65536, bytes = bytes + ?", metaBytes);
       const seedMs = performance.now() - tSeed;
 
+      // Each alarm reclaims a bounded batch (#27758). Report the whole drain
+      // and the slowest single sweep, which is what one alarm must fit.
       const tCompact = performance.now();
-      await sweepSaves(state, r2, Date.now());
+      let sweeps = 0, maxSweepMs = 0;
+      while (sql.exec("SELECT count(*) AS n FROM save_heads WHERE deleted=1").toArray()[0].n > 0 && sweeps < 64) {
+        const tSweep = performance.now();
+        await sweepSaves(state, r2, Date.now());
+        maxSweepMs = Math.max(maxSweepMs, performance.now() - tSweep);
+        sweeps++;
+      }
       const compactMs = performance.now() - tCompact;
 
       const afterQuota = await (await sendSave({ op: "quota" })).json();
@@ -710,12 +740,14 @@ try {
         tombstonesSeeded: 65536,
         seedMs: Number(seedMs.toFixed(1)),
         compactMs: Number(compactMs.toFixed(1)),
+        sweeps,
+        maxSweepMs: Number(maxSweepMs.toFixed(1)),
         reclaimedNames: 65536,
         postCompactNames: afterQuota.quota.names,
         postCompactBytes: afterQuota.quota.bytes,
         postCompactChunkedBytes: afterQuota.quota.chunkedBytes,
       };
-      console.error(`[M2c-B5] 65,536 tombstones compacted in ${report.saveObjectsChurn65536.compactMs}ms`);
+      console.error(`[M2c-B5] 65,536 tombstones compacted in ${report.saveObjectsChurn65536.compactMs}ms over ${sweeps} sweeps, slowest ${report.saveObjectsChurn65536.maxSweepMs}ms`);
     }
     storage.close();
   }

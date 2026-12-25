@@ -198,8 +198,27 @@ impl Mux {
     }
 
     /// Number of open streams.
+    #[must_use]
     pub fn open_stream_count(&self) -> usize {
         self.streams.len()
+    }
+
+    /// Whether `stream_id` currently has an open credit window.
+    #[must_use]
+    pub fn is_stream_open(&self, stream_id: u32) -> bool {
+        self.streams.contains_key(&stream_id)
+    }
+
+    /// Configured per-stream credit ceiling.
+    #[must_use]
+    pub fn stream_ceiling(&self) -> u64 {
+        self.stream_ceiling
+    }
+
+    /// Configured aggregate connection credit ceiling.
+    #[must_use]
+    pub fn connection_ceiling(&self) -> u64 {
+        self.connection.ceiling()
     }
 }
 
@@ -274,10 +293,26 @@ impl StreamIdMap {
         Some(left_id)
     }
 
+    /// Look up the right-leg stream ID mapped to `left_id`, without moving a frame.
+    #[must_use]
+    pub fn right_for_left(&self, left_id: u32) -> Option<u32> {
+        self.left_to_right.get(&left_id).copied()
+    }
+
+    /// Look up the left-leg stream ID mapped to `right_id`, without moving a frame.
+    #[must_use]
+    pub fn left_for_right(&self, right_id: u32) -> Option<u32> {
+        self.right_to_left.get(&right_id).copied()
+    }
+
+    /// Number of currently paired streams.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.left_to_right.len()
     }
 
+    /// Whether no paired streams are currently registered.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.left_to_right.is_empty()
     }
@@ -612,5 +647,24 @@ mod tests {
             error.error_reason().unwrap(),
             Some(ErrorReason::ProtocolViolation)
         );
+    }
+
+    #[test]
+    fn mux_and_stream_id_map_observability_accessors_reflect_live_state() {
+        let mut mux = Mux::with_credit(4_096, 8_192, 16_384, 32_768);
+        assert_eq!(mux.stream_ceiling(), 8_192);
+        assert_eq!(mux.connection_ceiling(), 32_768);
+        assert!(!mux.is_stream_open(1));
+        assert!(mux.open_stream(1));
+        assert!(mux.is_stream_open(1));
+        assert!(mux.close_stream(1));
+        assert!(!mux.is_stream_open(1));
+
+        let mut ids = StreamIdMap::default();
+        assert!(ids.register(1, 4));
+        assert_eq!(ids.right_for_left(1), Some(4));
+        assert_eq!(ids.left_for_right(4), Some(1));
+        assert_eq!(ids.right_for_left(2), None);
+        assert_eq!(ids.left_for_right(2), None);
     }
 }

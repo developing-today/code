@@ -1,6 +1,9 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import util.Workspace
+import lib.RocText
+import util.WorkspaceView
 
 App := {}.{
     State : Model
@@ -47,27 +50,48 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use a 24-hour clock. Round stops to whole minutes and use 0 for a nonstop trip. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use a 24-hour clock. Round stops to whole minutes and use 0 for a nonstop trip. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match handle_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
-Model : { depart : U64, miles : U64, speed : U64, stops : U64, message : Str, ok : Bool }
+ViewMode : [Calc, Lines(List(Str))]
+
+Model : {
+    depart : U64,
+    miles : U64,
+    speed : U64,
+    stops : U64,
+    message : Str,
+    ok : Bool,
+    workspace : Workspace.State,
+    workspace_view : ViewMode,
+}
 
 title = "Drive Time"
 app_id = "drive-time"
+history_cap = 32
 help = "Enter departure, miles, average mph and stop minutes. Try drive 22:15 180 60 30"
+ws_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
-init = |_seed| { depart: 0, miles: 0, speed: 0, stops: 0, message: help, ok: Bool.True }
+init = |_seed| {
+    depart: 0,
+    miles: 0,
+    speed: 0,
+    stops: 0,
+    message: help,
+    ok: Bool.True,
+    workspace: Workspace.initial(history_cap),
+    workspace_view: Calc,
+}
+
+reset_fields : Model -> Model
+reset_fields = |model| { ..model, depart: 0, miles: 0, speed: 0, stops: 0 }
 
 example : Model -> Model
 example = |model| apply(model, ["drive", "22:15", "180", "60", "30"])
@@ -75,8 +99,8 @@ example = |model| apply(model, ["drive", "22:15", "180", "60", "30"])
 clock : Str -> U64
 clock = |text| {
     parts = Str.split_on(text, ":")
-    hh = arg(parts, 0)
-    mm = arg(parts, 1)
+    hh = Commands.arg(parts, 0)
+    mm = Commands.arg(parts, 1)
     hour = Portions.amount(hh, 0)
     minute = Portions.amount(mm, 0)
     if List.len(parts) != 2 or Str.count_utf8_bytes(hh) != 2 or Str.count_utf8_bytes(mm) != 2 or hour > 23 or minute > 59 {
@@ -86,13 +110,13 @@ clock = |text| {
     }
 }
 
-apply : Model, List(Str) -> Model
-apply = |model, words| {
-    depart = clock(arg(words, 1))
-    miles = Portions.amount(arg(words, 2), 2)
-    speed = Portions.amount(arg(words, 3), 2)
-    stops = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "drive" or List.len(words) != 5 {
+parse_calc : Model, List(Str) -> Model
+parse_calc = |model, words| {
+    depart = clock(Commands.arg(words, 1))
+    miles = Portions.amount(Commands.arg(words, 2), 2)
+    speed = Portions.amount(Commands.arg(words, 3), 2)
+    stops = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "drive" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if depart == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter a departure time from 00:00 to 23:59." }
@@ -103,21 +127,62 @@ apply = |model, words| {
     } else if stops > 1440 {
         { ..model, ok: Bool.False, message: "Use whole stop minutes from 0 to 1440." }
     } else {
-        { depart, miles, speed, stops, ok: Bool.True, message: "Rounds up to the next minute. Uses the departure time zone without clock changes." }
+        { ..model, depart, miles, speed, stops, ok: Bool.True, message: "Rounds up to the next minute. Uses the departure time zone without clock changes." }
     }
 }
 
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+apply : Model, List(Str) -> Model
+apply = |model, words| {
+    next = parse_calc(model, words)
+    if !next.ok {
+        next
+    } else {
+        cmd = snapshot(next)
+        summary = summary_line(next)
+        committed = Workspace.commit(model.workspace, { input: cmd, summary })
+        next_ws = Workspace.record_entry(committed, cmd, cmd, summary)
+        { ..next, workspace: next_ws, workspace_view: Calc }
+    }
+}
+
+handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
+handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
+
+summary_line : Model -> Str
+summary_line = |model| Commands.arg(calc_lines(model), 0)
+
+apply_snapshot : Model, Workspace.State, Str, Str -> Model
+apply_snapshot = |model, next_ws, input, msg| {
+    base = { ..reset_fields(model), workspace: next_ws, workspace_view: Calc }
+    if input == "" {
+        { ..base, ok: Bool.True, message: msg }
+    } else {
+        loaded = parse_calc(base, Str.split_on(input, " "))
+        if loaded.ok {
+            { ..loaded, workspace: next_ws, workspace_view: Calc, ok: Bool.True, message: msg }
+        } else {
+            { ..loaded, workspace: next_ws, workspace_view: Calc }
+        }
+    }
+}
+
+current_entry : Model, Str -> Workspace.Entry
+current_entry = |model, cmd| {
+    summary = summary_line(model)
+    match List.first(Workspace.recent_entries(model.workspace)) {
+        Ok(latest) if latest.input == cmd => latest
+        _ => { seq: 0, label: cmd, input: cmd, summary }
+    }
+}
 
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 time_text : U64 -> Str
-time_text = |n| "${pair(n / 60)}:${pair(n % 60)}"
+time_text = |n| "${RocText.zero_pad(n / 60, 2)}:${RocText.zero_pad(n % 60, 2)}"
 
 duration : U64 -> Str
 duration = |n| "${(n / 60).to_str()} h ${(n % 60).to_str()} min"
@@ -130,8 +195,8 @@ day_text = |n|
 
 ## The distance and speed have the same scale. Count full days before
 ## taking the clock remainder so trips longer than 24 hours stay clear.
-lines : Model -> List(Str)
-lines = |m| {
+calc_lines : Model -> List(Str)
+calc_lines = |m| {
     if m.speed == 0 or !m.ok {
         []
     } else {
@@ -144,6 +209,18 @@ lines = |m| {
             "Stops: ${m.stops.to_str()} min",
             "Total: ${duration(total)}",
         ]
+    }
+}
+
+lines : Model -> List(Str)
+lines = |model| {
+    if !model.ok {
+        []
+    } else {
+        match model.workspace_view {
+            Lines(extra) => extra
+            Calc => calc_lines(model)
+        }
     }
 }
 
@@ -179,3 +256,87 @@ expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Drive Time")
 expect Str.contains(records(example(init(0))), "01:45")
 expect Str.contains(stdio_view(example(init(0))), "next day")
+
+## Workspace: presets save/load/list/delete and error paths.
+expect {
+    m1 = update(init(0), 1, "drive 22:15 180 60 30")
+    m2 = update(m1, 1, "preset save night run")
+    m3 = update(m2, 1, "drive 08:00 120 60 0")
+    listed = update(m3, 1, "presets")
+    loaded = update(listed, 1, "preset load night run")
+    deleted = update(loaded, 1, "preset del night run")
+    empty_list = update(deleted, 1, "presets")
+    missing = update(empty_list, 1, "preset load night run")
+    m2.ok
+    and Commands.arg(lines(listed), 0) == "night run: drive 22:15 180.00 60.00 30 (Arrival: 01:45 next day)"
+    and loaded.ok
+    and Commands.arg(lines(loaded), 0) == "Arrival: 01:45 next day"
+    and deleted.ok
+    and lines(empty_list) == []
+    and !missing.ok
+}
+
+## Workspace: history ring buffer ordering and clear.
+expect {
+    m1 = update(init(0), 1, "example")
+    m2 = update(m1, 1, "drive 08:00 120 60 0")
+    hist = update(m2, 1, "history")
+    cleared = update(hist, 1, "history clear")
+    after_clear = update(cleared, 1, "history")
+    List.len(lines(hist)) == 2
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 drive 08:00 120.00 60.00 0")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 drive 22:15 180.00 60.00 30")
+    and cleared.ok
+    and lines(after_clear) == []
+}
+
+## Workspace: A/B comparison slots and compare view.
+expect {
+    m1 = update(init(0), 1, "drive 22:15 180 60 30")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "drive 08:00 120 60 0")
+    m4 = update(m3, 1, "pin b")
+    cmp = update(m4, 1, "compare")
+    m2.ok and m4.ok and cmp.ok
+    and Workspace.has_comparison(m4.workspace)
+    and Commands.arg(lines(cmp), 0) == "Slot A: drive 22:15 180.00 60.00 30 -> Arrival: 01:45 next day"
+    and Commands.arg(lines(cmp), 1) == "Slot B: drive 08:00 120.00 60.00 0 -> Arrival: 10:00 same day"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
+}
+
+## Workspace: undo and redo including empty state boundary.
+expect {
+    m1 = update(init(0), 1, "drive 22:15 180 60 30")
+    m2 = update(m1, 1, "drive 08:00 120 60 0")
+    u1 = update(m2, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    u3 = update(u2, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    r3 = update(r2, 1, "redo")
+    lines(u1) == lines(m1)
+    and lines(u2) == []
+    and snapshot(u2) == ""
+    and !u3.ok
+    and lines(r1) == lines(m1)
+    and lines(r2) == lines(m2)
+    and !r3.ok
+}
+
+## Workspace: CSV, Markdown, JSON, and ID-graph exports plus legacy restore.
+expect {
+    m1 = update(init(0), 1, "drive 22:15 180 60 30")
+    m2 = update(m1, 1, "preset save base")
+    m3 = update(m2, 1, "pin a")
+    csv = update(m3, 1, "export csv")
+    md = update(m3, 1, "export md")
+    json = update(m3, 1, "export json")
+    graph = update(m3, 1, "export graph")
+    legacy = restore("drive 22:15 180 60 30")
+    Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
+    and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:drive-time:preset:base")
+    and Commands.arg(lines(legacy), 0) == "Arrival: 01:45 next day"
+    and snapshot(legacy) == "drive 22:15 180.00 60.00 30"
+}

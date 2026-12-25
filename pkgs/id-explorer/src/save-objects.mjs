@@ -4,7 +4,28 @@
 // before the head moves, supporting HTTP 206 Range reads and safe tombstone GC.
 export const savePath = "/try/store/saves";
 export const saveInternal = "/internal/private-saves";
-const tenant = (store, owner) => store.idFromName("private-saves-v1-" + owner);
+// One owner's saves live in one Durable Object ("legacy") or, for owners
+// whose first save came after #27758, across SAVE_SHARDS objects chosen by
+// hashing kind and name ("sharded"). Shard 0 is the original object, which
+// also records the placement. Nothing is moved: an owner with any data in the
+// original object stays legacy, so existing saves are never relocated.
+export const SAVE_SHARDS = 16;
+const shardHeader = "x-private-shard";
+const placementHeader = "x-private-placement";
+const tenant = (store, owner, shard = 0) =>
+  store.idFromName("private-saves-v1-" + owner + (shard ? ":" + shard : ""));
+// FNV-1a over the UTF-8 bytes of kind, a newline and name.
+export function saveShard(kind, name) {
+  let h = 0x811c9dc5;
+  for (const b of utf8.encode(kind + "\n" + name)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h % SAVE_SHARDS;
+}
+// A sharded object mints upload IDs that start with its shard number, so later
+// upload calls, which carry no name, reach the object holding the staging rows.
+const uploadShard = id => Number.parseInt(id.slice(0, 2), 16) % SAVE_SHARDS;
+const mintUpload = shard => shard.toString(16).padStart(2, "0") + crypto.randomUUID().slice(2);
+const placements = new Map();
+const maxCachedPlacements = 4096;
 const objectKey = (state, rev) => "launchpad-private/v1/" + state.id.toString() + "/" + rev;
 const chunkObjectKey = (state, chunkId) => "launchpad-private/v1/" + state.id.toString() + "/chunks/" + chunkId;
 const MiB = 1024 * 1024;
@@ -12,6 +33,7 @@ const GiB = 1024 * MiB;
 const maxObject = 32 * MiB, maxTotal = 512 * MiB, maxNames = 65536, page = 200;
 export const maxChunkBytes = 8 * MiB;
 export const defaultChunkBytes = 4 * MiB;
+export const VERIFY_LEAF_BYTES = 64 * 1024;
 export const maxChunkedObject = 2 * GiB;
 export const maxChunkedTotal = 5 * GiB;
 const maxStagingBytes = 2 * GiB;
@@ -21,6 +43,10 @@ const uploadTtlMs = 30 * 60_000;
 export const MIN_REPLAY_GRACE_MS = 300_000;
 export const DEFAULT_TOMBSTONE_GRACE_MS = 7 * 86400_000;
 const TOMBSTONE_ALARM_THRESHOLD = 16;
+// One alarm reclaims at most this many tombstones. A single sweep of 65,536
+// took 19.5 to 25.6 s, close to the 30 s alarm budget; 4,096 is about 1.2 s.
+// The alarm re-arms a minute later while more remain (#27758).
+export const TOMBSTONE_SWEEP_STEP = 4096;
 
 const noDataHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
@@ -33,6 +59,33 @@ const quota = () => fail(413, "Save space for this ID is full.");
 const utf8 = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 const sha = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
+const toUint8 = v => (v instanceof Uint8Array ? v : v instanceof ArrayBuffer ? new Uint8Array(v) : ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : null);
+function bytesEqualAt(haystack, offset, needle) {
+  if (offset + needle.length > haystack.length) return false;
+  let diff = 0;
+  for (let i = 0; i < needle.length; i++) diff |= haystack[offset + i] ^ needle[i];
+  return diff === 0;
+}
+async function computeSha256Leaves(bytes, leafBytes = VERIFY_LEAF_BYTES) {
+  if (bytes.byteLength <= leafBytes) return null;
+  const count = Math.ceil(bytes.byteLength / leafBytes);
+  const out = new Uint8Array(count * 32);
+  const batchSize = 8;
+  for (let i = 0; i < count; i += batchSize) {
+    const endIdx = Math.min(count, i + batchSize);
+    const jobs = [];
+    for (let j = i; j < endIdx; j++) {
+      const off = j * leafBytes;
+      const slice = bytes.subarray(off, Math.min(bytes.byteLength, off + leafBytes));
+      jobs.push(crypto.subtle.digest("SHA-256", slice));
+    }
+    const digests = await Promise.all(jobs);
+    for (let j = 0; j < digests.length; j++) {
+      out.set(new Uint8Array(digests[j]), (i + j) * 32);
+    }
+  }
+  return out;
+}
 const validOwner = id => typeof id === "string" && /^u-[a-f0-9]{64}$/.test(id) && id !== "u-" + "0".repeat(64);
 const validName = name => typeof name === "string" && name.length > 0 && name.length <= 512 &&
   !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(name);
@@ -101,6 +154,7 @@ function command(header) {
     if (!Number.isSafeInteger(c.totalSize) || c.totalSize < 0 || c.totalSize > maxChunkedObject) return;
     const cb = c.chunkBytes ?? defaultChunkBytes;
     if (!Number.isSafeInteger(cb) || cb < 1024 || cb > maxChunkBytes) return;
+    if (Math.ceil(c.totalSize / cb) > 2048) return;
     if (!validSha256(c.hash) && !validBlake3(c.hash)) return;
     if (c.format !== undefined && !["raw", "id.blob/v1", "id.file-tree/v1"].includes(c.format)) return;
     return { ...c, chunkBytes: cb };
@@ -156,11 +210,113 @@ export async function routeSaves(request, store, actor) {
   if (range) fwdHeaders.range = range;
   const ifRange = request.headers.get("if-range");
   if (ifRange) fwdHeaders["if-range"] = ifRange;
-  return store.get(tenant(store, actor.id)).fetch("https://saves.internal" + saveInternal, {
-    method: request.method,
-    body: size ? request.body : null,
-    headers: fwdHeaders,
-  });
+  const mode = await ownerPlacement(store, actor.id);
+  if (!mode) return unavailable();
+  const send = (shard, withBody = false) =>
+    store.get(tenant(store, actor.id, shard)).fetch("https://saves.internal" + saveInternal, {
+      method: request.method,
+      body: withBody && size ? request.body : null,
+      headers: { ...fwdHeaders, [shardHeader]: String(shard) },
+    });
+  if (mode === "legacy") return send(0, true);
+  if (c.op === "list" || c.op === "quota" || c.op === "compact") {
+    const all = Array.from({ length: SAVE_SHARDS }, (_, i) => i);
+    const responses = await Promise.all(all.map(i => send(i)));
+    const bad = responses.find(r => !r.ok);
+    if (bad) return bad;
+    const bodies = await Promise.all(responses.map(r => r.json()));
+    if (c.op === "list") return mergeLists(bodies);
+    const quota = sumQuotas(bodies.map(b => b.quota));
+    if (c.op === "quota") return json({ quota });
+    return json({
+      reclaimedNames: bodies.reduce((n, b) => n + b.reclaimedNames, 0),
+      reclaimedBytes: bodies.reduce((n, b) => n + b.reclaimedBytes, 0),
+      quota,
+    });
+  }
+  const byUpload = c.op.startsWith("upload_") && c.op !== "upload_init";
+  return send(byUpload ? uploadShard(c.uploadId) : saveShard(c.kind, c.name), true);
+}
+
+// The placement never changes once recorded, so each isolate asks once.
+async function ownerPlacement(store, owner) {
+  const known = placements.get(owner);
+  if (known) return known;
+  let mode;
+  try {
+    const response = await store.get(tenant(store, owner)).fetch("https://saves.internal" + saveInternal, {
+      method: "GET",
+      headers: { "x-private-owner": owner, [placementHeader]: "probe" },
+    });
+    if (response.ok) mode = (await response.json()).placement;
+  } catch {
+    return null;
+  }
+  if (mode !== "legacy" && mode !== "sharded") return null;
+  if (placements.size >= maxCachedPlacements) placements.delete(placements.keys().next().value);
+  placements.set(owner, mode);
+  return mode;
+}
+
+// SQLite orders names by UTF-8 bytes, which matches code point order.
+function compareNames(a, b) {
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    const x = a.codePointAt(i), y = b.codePointAt(j);
+    if (x !== y) return x - y;
+    i += x > 0xffff ? 2 : 1;
+    j += y > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
+// Every shard returns its first page after the cursor, so the first `page`
+// names of the union are the first `page` names overall.
+function mergeLists(bodies) {
+  const items = bodies.flatMap(b => b.items).sort((a, b) => compareNames(a.name, b.name));
+  const more = items.length > page || bodies.some(b => b.cursor != null);
+  const result = { items: items.slice(0, page), cursor: more ? items[page - 1].name : null };
+  const times = bodies.map(b => b.serverTime).filter(t => t !== undefined);
+  if (times.length) result.serverTime = Math.min(...times);
+  return json(result);
+}
+
+function sumQuotas(quotas) {
+  const sum = key => quotas.reduce((n, q) => n + q[key], 0);
+  return {
+    names: sum("names"),
+    maxNames: maxNames * SAVE_SHARDS,
+    bytes: sum("bytes"),
+    maxTotal: maxTotal * SAVE_SHARDS,
+    chunkedBytes: sum("chunkedBytes"),
+    maxChunkedTotal: maxChunkedTotal * SAVE_SHARDS,
+    maxObject,
+    maxChunkedObject,
+    tombstones: sum("tombstones"),
+    shards: SAVE_SHARDS,
+  };
+}
+
+// The original object records the owner's placement on first use. A probe
+// from a current worker places a fresh owner across shards. A request without
+// a shard number comes from a worker that predates sharding, so it keeps the
+// owner in one object.
+function placement(sql, freshMayShard) {
+  sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+  const known = sql.exec("SELECT mode FROM save_placement WHERE slot=1").toArray()[0];
+  if (known) return known.mode;
+  const used = sql.exec(
+    "SELECT EXISTS(SELECT 1 FROM save_heads) OR EXISTS(SELECT 1 FROM save_uploads) OR " +
+    "(SELECT names + bytes FROM save_usage WHERE slot=1) > 0 AS used",
+  ).toArray()[0].used;
+  const mode = freshMayShard && !used ? "sharded" : "legacy";
+  sql.exec("INSERT INTO save_placement VALUES(1,?)", mode);
+  return mode;
+}
+
+function belongs(c, shard) {
+  if (c.op === "list" || c.op === "quota" || c.op === "compact") return true;
+  if (c.op.startsWith("upload_") && c.op !== "upload_init") return uploadShard(c.uploadId) === shard;
+  return saveShard(c.kind, c.name) === shard;
 }
 
 function createTables(sql) {
@@ -191,6 +347,7 @@ function createTables(sql) {
     "total_size INTEGER NOT NULL, chunk_bytes INTEGER NOT NULL, hash TEXT NOT NULL, format TEXT, " +
     "created INTEGER NOT NULL, expires INTEGER NOT NULL)");
   sql.exec("CREATE TABLE IF NOT EXISTS save_retired_chunks (chunk_key TEXT PRIMARY KEY, size INTEGER, expires INTEGER)");
+  sql.exec("CREATE TABLE IF NOT EXISTS save_chunk_leaves (chunk_key TEXT PRIMARY KEY, leaf_bytes INTEGER NOT NULL, hashes BLOB NOT NULL)");
 }
 
 function admit(sql, size, isChunkedR2 = false) {
@@ -237,7 +394,11 @@ function list(sql, c) {
   const rows = sql.exec("SELECT * FROM save_heads WHERE kind=? AND name>? ORDER BY name LIMIT ?",
     c.kind, c.cursor ?? "", page + 1).toArray();
   const cursor = rows.length > page ? rows[page - 1].name : null;
-  return json({ items: rows.slice(0, page).map(item), cursor });
+  // Lease age must use the same clock that stamped save_heads.updated.
+  // Ordinary list responses keep their original shape.
+  const result = { items: rows.slice(0, page).map(item), cursor };
+  if (c.includeServerTime === true) result.serverTime = Date.now();
+  return json(result);
 }
 
 function compactTombstones(sql, now, { graceMs = DEFAULT_TOMBSTONE_GRACE_MS, limit = 256, minGraceMs = MIN_REPLAY_GRACE_MS } = {}) {
@@ -297,7 +458,7 @@ async function read(state, bucket, row, c, request) {
   if (rangeSpec != null) {
     const res = parseRangeHeader(rangeSpec, row.size);
     if (res.error === 416) {
-      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}`, "accept-ranges": "bytes" });
     }
     if (res.error) return fail(400, "Invalid Range header.");
     parsedRange = res.range;
@@ -305,7 +466,7 @@ async function read(state, bucket, row, c, request) {
     const off = c.offset ?? 0;
     const len = c.length ?? (row.size - off);
     if (row.size === 0 || off >= row.size || len === 0) {
-      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}`, "accept-ranges": "bytes" });
     }
     parsedRange = { start: off, end: Math.min(off + len - 1, row.size - 1) };
   }
@@ -343,6 +504,40 @@ async function read(state, bucket, row, c, request) {
     if (parts.at(-1).offset + parts.at(-1).size <= end) return unavailable();
 
     const readPartSlice = async (p) => {
+      const localStart = Math.max(0, start - p.offset);
+      const localEnd = Math.min(p.size, end + 1 - p.offset);
+      const sliceLen = localEnd - localStart;
+      if (sliceLen < p.size) {
+        const leafRow = sql.exec("SELECT leaf_bytes, hashes FROM save_chunk_leaves WHERE chunk_key=?", p.chunk_key).toArray()[0];
+        const hashes = leafRow ? toUint8(leafRow.hashes) : null;
+        const leafBytes = leafRow?.leaf_bytes ?? 0;
+        const expectedLeaves = leafBytes > 0 ? Math.ceil(p.size / leafBytes) : 0;
+        if (hashes && expectedLeaves > 0 && hashes.byteLength === expectedLeaves * 32) {
+          const firstLeaf = Math.floor(localStart / leafBytes);
+          const lastLeaf = Math.floor((localEnd - 1) / leafBytes);
+          const alignedStart = firstLeaf * leafBytes;
+          const alignedEnd = Math.min(p.size, (lastLeaf + 1) * leafBytes);
+          const alignedLen = alignedEnd - alignedStart;
+          if (alignedLen < p.size) {
+            const obj = await bucket.get(p.chunk_key, { range: { offset: alignedStart, length: alignedLen } });
+            if (!obj) return null;
+            const rawBuf = obj.body ? await new Response(obj.body).arrayBuffer() : await obj.arrayBuffer?.();
+            if (!rawBuf) return null;
+            let aligned = new Uint8Array(rawBuf);
+            if (aligned.length === p.size && alignedLen < p.size) {
+              aligned = aligned.subarray(alignedStart, alignedEnd);
+            }
+            if (aligned.length !== alignedLen) return null;
+            for (let li = firstLeaf; li <= lastLeaf; li++) {
+              const leafOff = (li - firstLeaf) * leafBytes;
+              const leafLen = Math.min(leafBytes, alignedLen - leafOff);
+              const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", aligned.subarray(leafOff, leafOff + leafLen)));
+              if (!bytesEqualAt(hashes, li * 32, digest)) return null;
+            }
+            return aligned.subarray(localStart - alignedStart, localEnd - alignedStart);
+          }
+        }
+      }
       const obj = await bucket.get(p.chunk_key);
       if (!obj) return null;
       const buf = obj.body ? await new Response(obj.body).arrayBuffer() : await obj.arrayBuffer?.();
@@ -350,8 +545,6 @@ async function read(state, bucket, row, c, request) {
       const actualSha = await sha(buf);
       if (actualSha !== p.sha256) return null;
       const bytes = new Uint8Array(buf);
-      const localStart = Math.max(0, start - p.offset);
-      const localEnd = Math.min(p.size, end + 1 - p.offset);
       return bytes.subarray(localStart, localEnd);
     };
 
@@ -439,6 +632,7 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
         const chunk = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
         if (chunk && chunk.refcount <= 0) {
           sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+          sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
           sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, chunk.size);
         }
       }
@@ -448,6 +642,7 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
     "SELECT chunk_key, size FROM save_chunks WHERE refcount<=0 AND expires IS NOT NULL AND expires<=? LIMIT 64", now,
   ).toArray()) {
     sql.exec("DELETE FROM save_chunks WHERE chunk_key=? AND refcount<=0", chunk_key);
+    sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
     sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, size);
   }
   for (const { chunk_key } of sql.exec("SELECT chunk_key FROM save_retired_chunks WHERE expires<=? LIMIT 64", now).toArray()) {
@@ -460,7 +655,7 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
   }
 
   const graceMs = Math.max(MIN_REPLAY_GRACE_MS, options.graceMs ?? DEFAULT_TOMBSTONE_GRACE_MS);
-  const maxCompact = options.maxCompact ?? 65536;
+  const maxCompact = options.maxCompact ?? TOMBSTONE_SWEEP_STEP;
   let compactedTotal = 0;
   while (compactedTotal < maxCompact) {
     const step = storage.transactionSync(() =>
@@ -477,7 +672,10 @@ export async function sweepSaves(state, bucket, now = Date.now(), options = {}) 
   const alarmThreshold = options.alarmThreshold ?? TOMBSTONE_ALARM_THRESHOLD;
   const nextGc = (tombInfo?.n ?? 0) >= alarmThreshold && tombInfo?.oldest != null ? tombInfo.oldest + graceMs : null;
 
-  const candidates = [nextRetired, nextRetiredChunk, nextUploadExp, nextGc].filter(v => v != null);
+  // A sweep that used its whole budget may have left eligible tombstones,
+  // even below the alarm threshold, so come back for them.
+  const budgetSpent = compactedTotal >= maxCompact ? now + 60000 : null;
+  const candidates = [nextRetired, nextRetiredChunk, nextUploadExp, nextGc, budgetSpent].filter(v => v != null);
   if (candidates.length) {
     await storage.setAlarm(Math.max(now + 60000, Math.min(...candidates)));
   } else {
@@ -519,6 +717,7 @@ function retirePreviousRevision(sql, old) {
       const ch = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
       if (ch && ch.refcount <= 0) {
         sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+        sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
         sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, ch.size);
       }
     }
@@ -558,7 +757,7 @@ function activate(sql, c, rev, size, hash, data) {
   return json({ item: item(head(sql, c)) });
 }
 
-async function handleChunkedOp(state, bucket, request, c, size) {
+async function handleChunkedOp(state, bucket, request, c, size, shard = null) {
   const { storage } = state;
   const { sql } = storage;
   const now = Date.now();
@@ -595,6 +794,7 @@ async function handleChunkedOp(state, bucket, request, c, size) {
         const ch = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", chunk_key).toArray()[0];
         if (ch && ch.refcount <= 0) {
           sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", chunk_key);
+          sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", chunk_key);
           sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", chunk_key, ch.size);
         }
       }
@@ -612,7 +812,7 @@ async function handleChunkedOp(state, bucket, request, c, size) {
     if (pending.n >= maxPendingUploads || pending.bytes + c.totalSize > maxStagingBytes) {
       return fail(429, "Too many staged uploads. Retry shortly.");
     }
-    const uploadId = crypto.randomUUID();
+    const uploadId = shard === null ? crypto.randomUUID() : mintUpload(shard);
     const expires = now + uploadTtlMs;
     sql.exec("INSERT INTO save_uploads VALUES(?,?,?,?,?,?,?,?,?,?)",
       uploadId, c.kind, c.name, c.base, c.totalSize, c.chunkBytes, c.hash, c.format ?? "raw", now, expires);
@@ -643,6 +843,15 @@ async function handleChunkedOp(state, bucket, request, c, size) {
       return json({ uploadId: c.uploadId, idx: c.idx, offset, size, sha256: partSha });
     }
 
+    const retired = sql.exec("SELECT count(*) n, coalesce(sum(size),0) bytes FROM save_retired_chunks").toArray()[0];
+    if (retired.n >= 256 || retired.bytes + size > 256 * MiB) {
+      return fail(429, "Finishing previous chunk deletions. Retry shortly.");
+    }
+    if (!partBytes && size > VERIFY_LEAF_BYTES) {
+      const buf = await request.arrayBuffer();
+      if (buf.byteLength !== size) return invalid();
+      partBytes = new Uint8Array(buf);
+    }
     const chunkKey = chunkObjectKey(state, crypto.randomUUID());
     const sha256Buf = Uint8Array.from(partSha.match(/../g), b => parseInt(b, 16)).buffer;
     const putBody = partBytes ?? (size ? request.body : new Uint8Array(0));
@@ -651,7 +860,10 @@ async function handleChunkedOp(state, bucket, request, c, size) {
     await schedule(storage);
     let committedPart = false;
     try {
-      const obj = await bucket.put(chunkKey, putBody, { sha256: sha256Buf });
+      const [obj, leafHashes] = await Promise.all([
+        bucket.put(chunkKey, putBody, { sha256: sha256Buf }),
+        partBytes && size > VERIFY_LEAF_BYTES ? computeSha256Leaves(partBytes) : Promise.resolve(null),
+      ]);
       if (!obj || obj.size !== size || hex(obj.checksums?.sha256) !== partSha) return unavailable();
 
       return storage.transactionSync(() => {
@@ -665,11 +877,15 @@ async function handleChunkedOp(state, bucket, request, c, size) {
           const oldChunk = sql.exec("SELECT size, refcount FROM save_chunks WHERE chunk_key=?", curPart.chunk_key).toArray()[0];
           if (oldChunk && oldChunk.refcount <= 0) {
             sql.exec("DELETE FROM save_chunks WHERE chunk_key=?", curPart.chunk_key);
+            sql.exec("DELETE FROM save_chunk_leaves WHERE chunk_key=?", curPart.chunk_key);
             sql.exec("INSERT OR IGNORE INTO save_retired_chunks VALUES(?,?,0)", curPart.chunk_key, oldChunk.size);
           }
         }
         sql.exec("DELETE FROM save_retired_chunks WHERE chunk_key=?", chunkKey);
         sql.exec("INSERT INTO save_chunks VALUES(?,?,?,?,0,?)", chunkKey, partSha, c.blake3 ?? null, size, liveUp.expires);
+        if (leafHashes) {
+          sql.exec("INSERT OR REPLACE INTO save_chunk_leaves VALUES(?,?,?)", chunkKey, VERIFY_LEAF_BYTES, leafHashes);
+        }
         sql.exec("INSERT OR REPLACE INTO save_parts VALUES(?,?,?,?,?,?,?)",
           c.uploadId, c.idx, offset, size, partSha, c.blake3 ?? null, chunkKey);
         committedPart = true;
@@ -752,8 +968,21 @@ async function mutate(state, bucket, request, c, size, old) {
 
 export async function serveSaves(state, store, request, bucket) {
   const owner = request.headers.get("x-private-owner");
-  if (!validOwner(owner) || state.id.toString() !== tenant(store, owner).toString())
+  const shardText = request.headers.get(shardHeader);
+  const shard = shardText === null ? null : /^(?:0|[1-9]\d?)$/.test(shardText) ? Number(shardText) : -1;
+  if (!validOwner(owner) || shard === -1 || shard >= SAVE_SHARDS ||
+      state.id.toString() !== tenant(store, owner, shard ?? 0).toString())
     return fail(404, "Unknown save ID.");
+  if (request.headers.has(placementHeader)) {
+    if (request.headers.get(placementHeader) !== "probe" || shard !== null) return invalid();
+    try {
+      const { sql } = state.storage;
+      createTables(sql);
+      return json({ placement: placement(sql, true) });
+    } catch {
+      return unavailable();
+    }
+  }
   const c = command(request.headers.get("x-id-save"));
   const size = Number(request.headers.get("x-private-length"));
   const maxBody = c?.op === "upload_part" ? maxChunkBytes : maxObject;
@@ -761,10 +990,18 @@ export async function serveSaves(state, store, request, bucket) {
   try {
     const { sql } = state.storage;
     createTables(sql);
+    let sharded = shard !== null && shard > 0;
+    if (!sharded) {
+      sharded = placement(sql, shard !== null) === "sharded";
+      // A sharded owner's original object holds only shard 0. Turn away a
+      // worker that predates sharding until it is replaced.
+      if (sharded && shard === null) return unavailable();
+    }
+    if (sharded && !belongs(c, shard)) return invalid();
     if (!admit(sql, size, c.op === "upload_part")) return fail(429, "Retry saves in a minute.");
     if (c.op === "list") return list(sql, c);
     if (["quota", "compact", "upload_init", "upload_part", "upload_commit", "upload_abort", "upload_status"].includes(c.op)) {
-      return await handleChunkedOp(state, bucket, request, c, size);
+      return await handleChunkedOp(state, bucket, request, c, size, sharded ? shard : null);
     }
     const old = head(sql, c);
     if (c.op === "read") return await read(state, bucket, old, c, request);

@@ -6,12 +6,33 @@ The incoming current alternates among east, south, west and north. Brackets show
 
 Use V before the first move or surge to switch difficulty.
 
-| Level | Target ranks | Slides | Surges |
-| --- | --- | --- | --- |
-| Easy | 3, 4, 5 | 36 | 3 |
-| Normal | 3, 4, 5 | 24 | 2 |
-| Hard | 4, 5, 6 | 15 | 1 |
+| Level  | Target ranks | Slides | Surges |
+| ------ | ------------ | ------ | ------ |
+| Easy   | 3, 4, 5      | 36     | 3      |
+| Normal | 3, 4, 5      | 24     | 2      |
+| Hard   | 4, 5, 6      | 15     | 1      |
 
 Each merge earns the square of its new rank. The three beacons pay 100, 200 and 300 points. Finish all three for five more points per unused slide. Lighting the last beacon on the last slide counts as a win. A locked board ends the voyage.
 
-The seed changes the orientation of the charts, initial current and arriving shells. The Roc world offers the same rules in web, program and stdio. Saves contain only the seed, difficulty and accepted actions. They replay into a fresh world before restoring. Enter `reset` to retry the current seed at normal difficulty.
+The seed changes the orientation of the charts, initial current and arriving shells. The Roc world offers the same rules in web, program and stdio. Saves use the `T1` encoding in `game/Game.roc` (6 to 45 UTF-8 bytes: 2-digit seed `00`–`95`, 2-digit difficulty `01`–`03`, and accepted actions; malformed or non-canonical snapshots fall back to `init(0)`). Enter `reset` to retry the current seed at normal difficulty.
+
+## Platforms and capabilities
+
+Declared in `app.toml`:
+
+- Route: `/tide-merge` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/tide-merge-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+
+## Tests and builds
+
+Run in the pinned ID build environment from `pkgs/id/apps/tide-merge/` (each build script delegates to `scripts/build-midway.sh`):
+
+```sh
+roc test game/main.roc        # 11 expect checks in game/Game.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

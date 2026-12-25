@@ -165,7 +165,7 @@ test('Exchange Oracle (1-10) • happy swap, idempotency, revoke, mismatch, expi
   setPos(a,{x:0,y:0})
   assert.match((await callShop(b,'confirm',{offerId,termsDigest})).error,/Both traders/)
   setPos(a,SHOP_POS)
-  setTrip(a,[h.clock,0,0,1088,0,0])
+  setTrip(a,[h.clock,0,0,2176,0,0])
   assert.match((await callShop(b,'confirm',{offerId,termsDigest})).error,/Both traders/)
   setTrip(a,null)
 
@@ -375,3 +375,249 @@ test('Shop PBT + MBT oracle • conservation of items, no zero/negative rows, an
   assert.equal(craftRead.valid,false)
   assert.equal(craftRead.receipt.summary,null)
 })
+
+function totalWithEscrow(h){
+  const map=h.totalByItem()
+  const add=items=>{
+    if(!items)return
+    for(const {itemId,qty} of JSON.parse(items)){
+      map.set(itemId,(map.get(itemId)??0)+qty)
+    }
+  }
+  for(const row of h.sql.exec("SELECT seller_items,highest_bid_items FROM shop_auctions WHERE status='open'")){
+    add(row.seller_items)
+    add(row.highest_bid_items)
+  }
+  return map
+}
+
+test('oracle: shop auction-house escrow conservation, immediate outbid refund, double-spend prevention, cancel refusal, pool rejection, receipts & zero balance leakage',async t=>{
+  const h=await createShopHarness(t,{withWorld:true})
+  if(!h)return
+  const {sql,callShop,joinSocket,bal}=h
+  const a=joinSocket(alice),b=joinSocket(bob),c=joinSocket(carol),guest=joinSocket(null)
+
+  h.shop.creditItem(alice,'gem.ruby',2,h.clock)
+  h.shop.creditItem(alice,'thread.brass',10,h.clock)
+  h.shop.creditItem(bob,'token.festival',6,h.clock)
+  h.shop.creditItem(carol,'token.festival',8,h.clock)
+  const initialTotals=totalWithEscrow(h)
+
+  // Pool-excluded items rejected on both sellerItems and reserveItems
+  assert.ok((await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'pool.cue',qty:1}],reserveItems:[{itemId:'token.festival',qty:1}],idempotencyKey:'auc-pool-1',
+  })).error)
+  assert.ok((await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'gem.ruby',qty:1}],reserveItems:[{itemId:'super.pool',qty:1}],idempotencyKey:'auc-pool-2',
+  })).error)
+
+  // List auction escrowing alice's gem.ruby x2 atomically; TTL clamped to bounds
+  const listed=await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'gem.ruby',qty:2}],
+    reserveItems:[{itemId:'token.festival',qty:3}],
+    idempotencyKey:'auc-1',
+    ttlMs:100, // clamped to MIN_TTL_MS (10000)
+  })
+  assert.equal(listed.status,'open')
+  const aucId=listed.auction.auctionId
+  assert.equal(listed.auction.expiresAt-listed.auction.createdAt,10000)
+  assert.equal(bal(alice,'gem.ruby'),0)
+  assert.equal(sql.exec("SELECT count(*) AS n FROM shop_inventory WHERE owner=? AND item_id='gem.ruby'",alice)[0].n,0)
+  assert.deepEqual(Object.fromEntries(totalWithEscrow(h)),Object.fromEntries(initialTotals))
+
+  // Idempotent retry returns exact same auction without double-debiting
+  const listedRetry=await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'gem.ruby',qty:2}],
+    reserveItems:[{itemId:'token.festival',qty:3}],
+    idempotencyKey:'auc-1',
+  })
+  assert.equal(listedRetry.auction.auctionId,aucId)
+
+  // Seller double-spend prevention: cannot list or trade escrowed gem.ruby again
+  assert.match((await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'gem.ruby',qty:1}],
+    reserveItems:[{itemId:'token.festival',qty:1}],
+    idempotencyKey:'auc-double',
+  })).error,/Insufficient items/)
+
+  // Public auctions view accessible to guests; never leaks private balances, idempotency keys, or bidder IDs
+  const pubBefore=await callShop(guest,'auctions')
+  assert.equal(pubBefore.auctions.length,1)
+  assert.equal(pubBefore.auctions[0].auctionId,aucId)
+  assert.equal(pubBefore.auctions[0].hasBid,false)
+  const pubBeforeJson=JSON.stringify(pubBefore)
+  assert.ok(!pubBeforeJson.includes('idempotencyKey'))
+  assert.ok(!pubBeforeJson.includes('highestBidder'))
+  assert.ok(!pubBeforeJson.includes('thread.brass'))
+  assert.ok(!pubBeforeJson.includes(bob))
+  assert.ok(!pubBeforeJson.includes(carol))
+
+  // Self-bid, pool-item bid, wrong unit, and below-reserve bids rejected
+  assert.match((await callShop(a,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:3}],idempotencyKey:'self-bid'})).error,/own auction/)
+  assert.ok((await callShop(b,'place_bid',{auctionId:aucId,bidItems:[{itemId:'pool.token',qty:4}],idempotencyKey:'pool-bid'})).error)
+  assert.match((await callShop(b,'place_bid',{auctionId:aucId,bidItems:[{itemId:'thread.brass',qty:5}],idempotencyKey:'wrong-unit'})).error,/reserve units/)
+  assert.match((await callShop(b,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:2}],idempotencyKey:'low-bid'})).error,/meet reserve/)
+
+  // Bob places winning bid of 3 token.festival -> escrowed atomically
+  const bid1=await callShop(b,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:3}],idempotencyKey:'bid-b-1'})
+  assert.equal(bid1.status,'open')
+  assert.equal(bid1.auction.bidCount,1)
+  assert.equal(bal(bob,'token.festival'),3)
+  assert.deepEqual(Object.fromEntries(totalWithEscrow(h)),Object.fromEntries(initialTotals))
+
+  // Idempotent retry on Bob's bid does not re-escrow or reject
+  const bid1Retry=await callShop(b,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:3}],idempotencyKey:'bid-b-1'})
+  assert.equal(bid1Retry.bidId,bid1.bidId)
+  assert.equal(bid1Retry.idempotent,true)
+  assert.equal(bal(bob,'token.festival'),3)
+
+  // Public auctions still never leak Bob's identity or balances
+  const pubWithBid=await callShop(guest,'auctions')
+  assert.equal(pubWithBid.auctions[0].hasBid,true)
+  assert.deepEqual(pubWithBid.auctions[0].highestBidItems,[{itemId:'token.festival',qty:3}])
+  const pubWithBidJson=JSON.stringify(pubWithBid)
+  assert.ok(!pubWithBidJson.includes(bob))
+  assert.ok(!pubWithBidJson.includes('highestBidder'))
+  assert.ok(!pubWithBidJson.includes('idempotencyKey'))
+  assert.ok(!pubWithBidJson.includes('highestBidIdem'))
+
+  // Equal bid rejected (must strictly exceed current highest)
+  assert.match((await callShop(c,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:3}],idempotencyKey:'bid-c-tie'})).error,/exceed/)
+
+  // Cancel refused once a bid exists
+  assert.match((await callShop(a,'cancel_auction',{auctionId:aucId,idempotencyKey:'cancel-1'})).error,/with bids/)
+  assert.equal((await callShop(b,'cancel_auction',{auctionId:aucId,idempotencyKey:'cancel-non-seller'})).error,'Auction not found.')
+
+  // Bidder double-spend prevention: Bob cannot bid more than unescrowed remaining balance when outbidding self fails
+  assert.match((await callShop(b,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:7}],idempotencyKey:'bid-b-over'})).error,/Insufficient items/)
+  assert.equal(bal(bob,'token.festival'),3)
+
+  // Carol outbids Bob with 5 -> Carol escrowed 5, Bob IMMEDIATELY refunded 3 (back to 6!)
+  const bid2=await callShop(c,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:5}],idempotencyKey:'bid-c-1'})
+  assert.equal(bid2.auction.bidCount,2)
+  assert.equal(bal(bob,'token.festival'),6)
+  assert.equal(bal(carol,'token.festival'),3)
+  assert.deepEqual(Object.fromEntries(totalWithEscrow(h)),Object.fromEntries(initialTotals))
+
+  // Carol raises own bid to 6 -> net delta only -1 (from 3 to 2)
+  const bid3=await callShop(c,'place_bid',{auctionId:aucId,bidItems:[{itemId:'token.festival',qty:6}],idempotencyKey:'bid-c-2'})
+  assert.equal(bid3.auction.bidCount,3)
+  assert.equal(bal(carol,'token.festival'),2)
+  assert.deepEqual(Object.fromEntries(totalWithEscrow(h)),Object.fromEntries(initialTotals))
+
+  // Non-seller cannot settle before expiry
+  assert.match((await callShop(c,'settle_auction',{auctionId:aucId,idempotencyKey:'settle-early-c'})).error,/not expired/)
+
+  // Fault rollback on settle_auction leaves escrow & balances completely intact
+  h.clock+=12000
+  const origExec=sql.exec
+  sql.exec=(q,...args)=>{
+    if(q.includes('INSERT INTO shop_receipts'))throw Error('boom')
+    return origExec(q,...args)
+  }
+  const faulted=await callShop(c,'settle_auction',{auctionId:aucId,idempotencyKey:'settle-fault'})
+  sql.exec=origExec
+  assert.equal(faulted.error,'Shop unavailable.')
+  assert.equal(bal(alice,'token.festival'),0)
+  assert.equal(bal(carol,'gem.ruby'),0)
+  assert.equal(sql.exec('SELECT status FROM shop_auctions WHERE auction_id=?',aucId)[0].status,'open')
+
+  // Winner settles atomically after expiry -> seller gets 6 token.festival, winner gets 2 gem.ruby, receipt issued
+  const settled=await callShop(c,'settle_auction',{auctionId:aucId,idempotencyKey:'settle-ok'})
+  assert.equal(settled.status,'settled')
+  assert.match(settled.receipt.receiptId,/^rcp-/)
+  assert.equal(bal(alice,'token.festival'),6)
+  assert.equal(bal(carol,'gem.ruby'),2)
+  assert.equal(bal(carol,'token.festival'),2)
+  assert.equal(bal(bob,'token.festival'),6)
+  assert.deepEqual(Object.fromEntries(h.totalByItem()),Object.fromEntries(initialTotals))
+  assert.equal(sql.exec('SELECT count(*) AS n FROM shop_inventory WHERE qty<=0')[0].n,0)
+
+  // Private receipt verification: valid for seller & winner, indistinguishable error for losing bidder
+  assert.equal((await callShop(a,'verify_receipt',{receiptId:settled.receipt.receiptId})).valid,true)
+  assert.equal((await callShop(c,'verify_receipt',{receiptId:settled.receipt.receiptId})).valid,true)
+  assert.equal((await callShop(b,'verify_receipt',{receiptId:settled.receipt.receiptId})).error,'Receipt not found.')
+
+  // Idempotent retry on settle returns same receipt and never double-credits
+  const settleRetry=await callShop(a,'settle_auction',{auctionId:aucId,idempotencyKey:'settle-retry'})
+  assert.equal(settleRetry.receipt.receiptId,settled.receipt.receiptId)
+  assert.equal(bal(alice,'token.festival'),6)
+  assert.equal(bal(carol,'gem.ruby'),2)
+
+  // Tampering shop_auctions invalidates readReceipt
+  const origAuc=sql.exec('SELECT seller_items FROM shop_auctions WHERE auction_id=?',aucId)[0].seller_items
+  sql.exec('UPDATE shop_auctions SET seller_items=? WHERE auction_id=?',JSON.stringify([{itemId:'gem.ruby',qty:99}]),aucId)
+  assert.equal(h.shop.readReceipt(alice,settled.receipt.receiptId).valid,false)
+  sql.exec('UPDATE shop_auctions SET seller_items=? WHERE auction_id=?',origAuc,aucId)
+  assert.equal(h.shop.readReceipt(alice,settled.receipt.receiptId).valid,true)
+
+  // Zero-bid cancel refunds seller exactly once
+  const zeroAuc=(await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'thread.brass',qty:3}],
+    reserveItems:[{itemId:'token.festival',qty:2}],
+    idempotencyKey:'auc-zero-cancel',
+  })).auction
+  assert.equal(bal(alice,'thread.brass'),7)
+  const cancelled=await callShop(a,'cancel_auction',{auctionId:zeroAuc.auctionId,idempotencyKey:'c-1'})
+  assert.equal(cancelled.status,'cancelled')
+  assert.equal(bal(alice,'thread.brass'),10)
+  const cancelRetry=await callShop(a,'cancel_auction',{auctionId:zeroAuc.auctionId,idempotencyKey:'c-2'})
+  assert.equal(cancelRetry.status,'cancelled')
+  assert.equal(bal(alice,'thread.brass'),10)
+
+  // Seller early-accept before expiry succeeds when a bid exists
+  const earlyAuc=(await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'thread.brass',qty:2}],
+    reserveItems:[{itemId:'token.festival',qty:1}],
+    idempotencyKey:'auc-early',
+  })).auction
+  await callShop(b,'place_bid',{auctionId:earlyAuc.auctionId,bidItems:[{itemId:'token.festival',qty:1}],idempotencyKey:'bid-early'})
+  const earlySettled=await callShop(a,'settle_auction',{auctionId:earlyAuc.auctionId,idempotencyKey:'settle-early-a'})
+  assert.equal(earlySettled.status,'settled')
+  assert.equal(bal(bob,'thread.brass'),2)
+  assert.equal(bal(alice,'token.festival'),7)
+
+  // MAX_OPEN_PER_MAKER cap enforced (8 open max)
+  for(let i=0;i<8;i++){
+    const r=await callShop(a,'list_auction',{
+      sellerItems:[{itemId:'thread.brass',qty:1}],
+      reserveItems:[{itemId:'token.festival',qty:1}],
+      idempotencyKey:'cap-'+i,
+    })
+    assert.equal(r.status,'open',`cap-${i} should open`)
+  }
+  assert.match((await callShop(a,'list_auction',{
+    sellerItems:[{itemId:'thread.brass',qty:1}],
+    reserveItems:[{itemId:'token.festival',qty:1}],
+    idempotencyKey:'cap-overflow',
+  })).error,/Too many open auctions/)
+
+  // Conservation holds across every open escrow + inventory balance
+  assert.deepEqual(Object.fromEntries(totalWithEscrow(h)),Object.fromEntries(initialTotals))
+})
+
+test('oracle: shop_receipts migration upgrades legacy CHECK constraint without losing existing rows',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite){t.skip('Requires Node with built-in node:sqlite');return}
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(`CREATE TABLE shop_receipts(
+    receipt_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('trade','pattern_claim','craft')),
+    offer_id TEXT UNIQUE,
+    actor_a TEXT NOT NULL,
+    actor_b TEXT,
+    terms_digest TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    issued_at INTEGER NOT NULL
+  )`)
+  db.prepare('INSERT INTO shop_receipts VALUES(?,?,?,?,?,?,?,?)').run(
+    'rcp-11111111-1111-1111-1111-111111111111','craft','craft:legacy',alice,null,'0'.repeat(64),'{}',1
+  )
+  const ctx={storage:{sql:{exec:(q,...a)=>db.prepare(q).all(...a)},transactionSync:fn=>fn()},getWebSockets:()=>[]}
+  openShop(ctx)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM shop_receipts').get().n,1)
+  const ddl=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='shop_receipts'").get().sql
+  assert.ok(ddl.includes("'auction'"))
+})
+

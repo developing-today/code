@@ -43,6 +43,18 @@ impl CapabilityId {
     pub const SCAN: Self = Self("store.scan");
     /// Responses carry a signed receipt bound to the request.
     pub const SIGNED_RECEIPTS: Self = Self("transport.signed-receipts");
+
+    /// Borrow the capability identifier string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+
+    /// Port family prefix before the first `.` (or the full ID if none).
+    #[must_use]
+    pub fn family(self) -> &'static str {
+        self.0.split('.').next().unwrap_or(self.0)
+    }
 }
 
 impl fmt::Display for CapabilityId {
@@ -69,6 +81,22 @@ pub enum PortKind {
     MessageStream,
     /// Request/response transport.
     RequestTransport,
+}
+
+impl PortKind {
+    /// Stable machine-readable port kind identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RecordStore => "record_store",
+            Self::BlobStore => "blob_store",
+            Self::EventLog => "event_log",
+            Self::WorldStore => "world_store",
+            Self::ObjectBucket => "object_bucket",
+            Self::MessageStream => "message_stream",
+            Self::RequestTransport => "request_transport",
+        }
+    }
 }
 
 /// Semantic guarantees an adapter advertises. Anything not declared
@@ -131,6 +159,18 @@ impl PortDescriptor {
         self.required_capabilities.contains(&capability)
             || self.optional_capabilities.contains(&capability)
     }
+
+    /// Whether this descriptor matches [`PORT_CONTRACT_VERSION`].
+    #[must_use]
+    pub const fn is_current_contract(&self) -> bool {
+        self.contract_version == PORT_CONTRACT_VERSION
+    }
+
+    /// Total number of required and optional capabilities advertised.
+    #[must_use]
+    pub const fn capability_count(&self) -> usize {
+        self.required_capabilities.len() + self.optional_capabilities.len()
+    }
 }
 
 /// Data classification carried on the operation envelope. Secrets
@@ -144,6 +184,24 @@ pub enum DataClassification {
     Internal,
     /// Restricted; handling follows the scope's policy.
     Confidential,
+}
+
+impl DataClassification {
+    /// Stable machine-readable classification label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Internal => "internal",
+            Self::Confidential => "confidential",
+        }
+    }
+
+    /// Whether this classification requires restricted handling (`Confidential`).
+    #[must_use]
+    pub const fn is_restricted(self) -> bool {
+        matches!(self, Self::Confidential)
+    }
 }
 
 /// The common envelope every operation declares before side
@@ -195,6 +253,18 @@ impl NegotiatedProfile {
     /// Whether `capability` was granted by this negotiation.
     pub fn grants(&self, capability: CapabilityId) -> bool {
         self.granted.contains(&capability)
+    }
+
+    /// Number of capabilities granted for this negotiated profile.
+    #[must_use]
+    pub const fn granted_count(&self) -> usize {
+        self.granted.len()
+    }
+
+    /// Whether zero capabilities were requested and granted.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.granted.is_empty()
     }
 }
 
@@ -295,6 +365,20 @@ impl fmt::Display for PortError {
     }
 }
 
+impl PortError {
+    /// Stable machine-readable error code for structured diagnostics and metrics.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnsupportedCapability { .. } => "unsupported_capability",
+            Self::Conditional { .. } => "conditional",
+            Self::LimitExceeded { .. } => "limit_exceeded",
+            Self::UnenforceableWritePolicy { .. } => "unenforceable_write_policy",
+            Self::VersionMismatch { .. } => "version_mismatch",
+        }
+    }
+}
+
 impl std::error::Error for PortError {}
 
 /// Negotiate an operation against a port descriptor. Succeeds only
@@ -358,6 +442,23 @@ pub trait RequestTransportPort: Port {}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StreamOffset(pub u64);
 
+impl StreamOffset {
+    /// Numeric offset value.
+    #[must_use]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    /// The next sequential stream offset, or `None` on overflow.
+    #[must_use]
+    pub const fn next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(next) => Some(Self(next)),
+            None => None,
+        }
+    }
+}
+
 /// One record read from a stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamRecord {
@@ -391,4 +492,135 @@ pub trait MessageStreamPort: Port {
     /// Acknowledge records up to and including `offset` for
     /// `consumer`; acknowledged records are not redelivered.
     fn ack(&mut self, consumer: &str, offset: StreamOffset) -> Result<(), PortError>;
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn sample_descriptor() -> PortDescriptor {
+        PortDescriptor {
+            kind: PortKind::MessageStream,
+            contract_version: PORT_CONTRACT_VERSION,
+            resource_id: "stream-main".to_owned(),
+            scope: "tenant-1".to_owned(),
+            required_capabilities: vec![CapabilityId::ORDERED_STREAM],
+            optional_capabilities: vec![CapabilityId::IDEMPOTENT_APPEND],
+            guarantees: SemanticGuarantees {
+                ordered: true,
+                durable: true,
+                ..SemanticGuarantees::default()
+            },
+            limits: PortLimits {
+                max_record_bytes: Some(65_536),
+                max_batch_records: Some(128),
+                max_message_bytes: Some(65_536),
+            },
+        }
+    }
+
+    #[test]
+    fn capability_kind_classification_and_offset_helpers() {
+        assert_eq!(CapabilityId::ORDERED_STREAM.as_str(), "stream.ordered");
+        assert_eq!(CapabilityId::ORDERED_STREAM.family(), "stream");
+        assert_eq!(CapabilityId::RANGE_READ.family(), "blob");
+        assert_eq!(CapabilityId::SIGNED_RECEIPTS.family(), "transport");
+
+        assert_eq!(PortKind::RecordStore.as_str(), "record_store");
+        assert_eq!(PortKind::BlobStore.as_str(), "blob_store");
+        assert_eq!(PortKind::EventLog.as_str(), "event_log");
+        assert_eq!(PortKind::WorldStore.as_str(), "world_store");
+        assert_eq!(PortKind::ObjectBucket.as_str(), "object_bucket");
+        assert_eq!(PortKind::MessageStream.as_str(), "message_stream");
+        assert_eq!(PortKind::RequestTransport.as_str(), "request_transport");
+
+        assert_eq!(DataClassification::Public.as_str(), "public");
+        assert!(!DataClassification::Public.is_restricted());
+        assert_eq!(DataClassification::Internal.as_str(), "internal");
+        assert!(!DataClassification::Internal.is_restricted());
+        assert_eq!(DataClassification::Confidential.as_str(), "confidential");
+        assert!(DataClassification::Confidential.is_restricted());
+
+        let offset = StreamOffset(41);
+        assert_eq!(offset.as_u64(), 41);
+        assert_eq!(offset.next(), Some(StreamOffset(42)));
+        assert_eq!(StreamOffset(u64::MAX).next(), None);
+    }
+
+    #[test]
+    fn descriptor_negotiation_and_error_codes() {
+        let desc = sample_descriptor();
+        assert!(desc.is_current_contract());
+        assert_eq!(desc.capability_count(), 2);
+
+        let profile = negotiate(
+            &desc,
+            &OperationRequest {
+                required_capabilities: vec![CapabilityId::ORDERED_STREAM],
+                protocol_version: PORT_CONTRACT_VERSION,
+            },
+        )
+        .expect("negotiation succeeds");
+        assert_eq!(profile.granted_count(), 1);
+        assert!(!profile.is_empty());
+        assert!(profile.grants(CapabilityId::ORDERED_STREAM));
+
+        let empty_profile = negotiate(
+            &desc,
+            &OperationRequest {
+                required_capabilities: Vec::new(),
+                protocol_version: PORT_CONTRACT_VERSION,
+            },
+        )
+        .expect("empty negotiation succeeds");
+        assert!(empty_profile.is_empty());
+        assert_eq!(empty_profile.granted_count(), 0);
+
+        let unsupported = negotiate(
+            &desc,
+            &OperationRequest {
+                required_capabilities: vec![CapabilityId::SCAN],
+                protocol_version: PORT_CONTRACT_VERSION,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(unsupported.code(), "unsupported_capability");
+
+        let mismatch = negotiate(
+            &desc,
+            &OperationRequest {
+                required_capabilities: Vec::new(),
+                protocol_version: PORT_CONTRACT_VERSION + 1,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(mismatch.code(), "version_mismatch");
+
+        assert_eq!(
+            PortError::Conditional {
+                capability: CapabilityId::RANGE_READ,
+                condition: "aligned".to_owned(),
+            }
+            .code(),
+            "conditional"
+        );
+        assert_eq!(
+            PortError::LimitExceeded {
+                limit: "max_record_bytes",
+                declared: 1024,
+                requested: 2048,
+            }
+            .code(),
+            "limit_exceeded"
+        );
+        assert_eq!(
+            PortError::UnenforceableWritePolicy {
+                policy: "quorum".to_owned(),
+                port: PortKind::WorldStore,
+            }
+            .code(),
+            "unenforceable_write_policy"
+        );
+    }
 }

@@ -3,7 +3,7 @@
 
 //! Headless evidence for initial AccessKit tree shape, not a platform test.
 
-use accesskit::{NodeId, Role, TreeId};
+use accesskit::{Live, NodeId, Role, TreeId};
 use id_render::accesskit_preview::initial_tree;
 use id_render::tooling::{Artefact, TargetOutcome, TargetPlan, preview};
 
@@ -15,7 +15,10 @@ fn accesskit_preview_keeps_order_and_named_controls_without_live_focus() {
     </page></document>"#;
     let result = preview(fixture, &[TargetPlan::new("mac")]).unwrap();
     let artifact = match result.outcome("mac").unwrap() {
-        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        TargetOutcome::Rendered {
+            artefact: Artefact::Native(artifact),
+            ..
+        } => artifact,
         other => unreachable!("unexpected result: {other:?}"),
     };
     let update = initial_tree(artifact);
@@ -39,7 +42,10 @@ fn accesskit_preview_preserves_list_structure_and_item_order() {
     </page></document>"#;
     let result = preview(fixture, &[TargetPlan::new("mac")]).unwrap();
     let artifact = match result.outcome("mac").unwrap() {
-        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        TargetOutcome::Rendered {
+            artefact: Artefact::Native(artifact),
+            ..
+        } => artifact,
         other => unreachable!("unexpected result: {other:?}"),
     };
     let update = initial_tree(artifact);
@@ -65,11 +71,17 @@ fn accesskit_preview_preserves_table_and_header_roles() {
     </page></document>"#;
     let result = preview(fixture, &[TargetPlan::new("mac"), TargetPlan::new("web")]).unwrap();
     let native = match result.outcome("mac").unwrap() {
-        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        TargetOutcome::Rendered {
+            artefact: Artefact::Native(artifact),
+            ..
+        } => artifact,
         other => unreachable!("unexpected result: {other:?}"),
     };
     let web = match result.outcome("web").unwrap() {
-        TargetOutcome::Rendered { artefact: Artefact::Web(artifact), .. } => artifact,
+        TargetOutcome::Rendered {
+            artefact: Artefact::Web(artifact),
+            ..
+        } => artifact,
         other => unreachable!("unexpected result: {other:?}"),
     };
     assert!(compare_web_native_roles(web, native).is_empty());
@@ -95,28 +107,109 @@ fn accesskit_preview_preserves_preference_roles_and_labels() {
     </settings></page></document>"#;
     let result = preview(fixture, &[TargetPlan::new("mac"), TargetPlan::new("web")]).unwrap();
     let native = match result.outcome("mac").unwrap() {
-        TargetOutcome::Rendered { artefact: Artefact::Native(artifact), .. } => artifact,
+        TargetOutcome::Rendered {
+            artefact: Artefact::Native(artifact),
+            ..
+        } => artifact,
         other => unreachable!("unexpected result: {other:?}"),
     };
     let web = match result.outcome("web").unwrap() {
-        TargetOutcome::Rendered { artefact: Artefact::Web(artifact), .. } => artifact,
+        TargetOutcome::Rendered {
+            artefact: Artefact::Web(artifact),
+            ..
+        } => artifact,
         other => unreachable!("unexpected result: {other:?}"),
     };
     assert!(id_render::tooling::compare_web_native_roles(web, native).is_empty());
 
     let update = initial_tree(native);
-    let controls = update.nodes.iter().filter_map(|(_, node)| {
-        match node.role() {
+    let controls = update
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| match node.role() {
             Role::CheckBox | Role::ComboBox | Role::TextInput | Role::SpinButton => {
                 Some((node.role(), node.label()))
             }
             _ => None,
-        }
-    }).collect::<Vec<_>>();
-    assert_eq!(controls, [
-        (Role::CheckBox, Some("Grid")),
-        (Role::ComboBox, Some("Theme")),
-        (Role::TextInput, Some("Name")),
-        (Role::SpinButton, Some("Width")),
-    ]);
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        controls,
+        [
+            (Role::CheckBox, Some("Grid")),
+            (Role::ComboBox, Some("Theme")),
+            (Role::TextInput, Some("Name")),
+            (Role::SpinButton, Some("Width")),
+        ]
+    );
+}
+
+#[test]
+fn accesskit_preview_preserves_authored_heading_hierarchy() {
+    let fixture = r#"<document version="1"><page title="Outline">
+        <heading level="1">Title</heading>
+        <heading level="3">Detail</heading>
+        <heading level="6">Deep detail</heading>
+        <form action="save"><button action="save">Save</button></form>
+    </page></document>"#;
+    let result = preview(fixture, &[TargetPlan::new("mac")]).unwrap();
+    let artifact = match result.outcome("mac").unwrap() {
+        TargetOutcome::Rendered {
+            artefact: Artefact::Native(artifact),
+            ..
+        } => artifact,
+        other => unreachable!("unexpected result: {other:?}"),
+    };
+    let update = initial_tree(artifact);
+    let headings = update
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| {
+            (node.role() == Role::Heading).then(|| (node.label(), node.level()))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        headings,
+        [
+            (Some("Title"), Some(1)),
+            (Some("Detail"), Some(3)),
+            (Some("Deep detail"), Some(6)),
+        ]
+    );
+    assert!(
+        update
+            .nodes
+            .iter()
+            .all(|(_, node)| node.role() == Role::Heading || node.level().is_none())
+    );
+}
+
+#[test]
+fn accesskit_preview_preserves_semantic_status_metadata() {
+    let fixture = r#"<document version="1"><page title="Transfer">
+        <status-bar title="Upload status">Waiting for connection</status-bar>
+    </page></document>"#;
+    for target in ["mac", "windows", "gnome"] {
+        let result = preview(fixture, &[TargetPlan::new(target)]).unwrap();
+        let artifact = match result.outcome(target).unwrap() {
+            TargetOutcome::Rendered {
+                artefact: Artefact::Native(artifact),
+                ..
+            } => artifact,
+            other => unreachable!("unexpected result: {other:?}"),
+        };
+        let update = initial_tree(artifact);
+        let statuses = update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Status)
+            .map(|(_, node)| (node.label(), node.live(), node.is_live_atomic()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            [(Some("Upload status"), Some(Live::Polite), true)],
+            "{target}"
+        );
+        assert_eq!(update.focus, NodeId(0), "{target}");
+    }
 }

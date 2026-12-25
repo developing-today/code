@@ -111,8 +111,18 @@ const DAY_MS = 86_400_000;
 
 function ageDaysFrom(iso: string | null | undefined, nowMs: number): number | null {
   if (!iso) return null;
+  // Accept canonical ISO timestamps only; Date.parse normalizes impossible dates
+  // such as February 30 into a later month instead of rejecting them.
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(iso)) return null;
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return null;
+  const date = new Date(at);
+  const datePart = iso.slice(0, 10);
+  if (
+    `${date.getUTCFullYear().toString().padStart(4, "0")}-${(date.getUTCMonth() + 1).toString().padStart(2, "0")}-${date.getUTCDate().toString().padStart(2, "0")}` !==
+    datePart
+  )
+    return null;
   return Math.max(0, Math.floor((nowMs - at) / DAY_MS));
 }
 

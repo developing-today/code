@@ -1,3 +1,20 @@
+## Standalone browser WebAssembly platform (`roc-web-wasm` ABI v1).
+##
+## Links `targets/wasm32/host.wasm` (built from `host/src/host.zig`) into an
+## import-free `wasm32` shared module instantiable with
+## `WebAssembly.instantiate(bytes, {})` (no WASI, no JS host imports).
+##
+## Exports linear `memory` plus all 14 `web_*` symbols documented in `ABI.md`:
+## `web_abi_version` (`() -> u32`, returns `1`), `web_alloc`, `web_free`,
+## `web_init`, `web_update`, `web_view`, `web_layout`, `web_records`,
+## `web_wants`, `web_snapshot`, `web_restore`, `web_out_len`, `web_error_ptr`,
+## and `web_error_len`.
+##
+## Bridges the 8 pure `program` callbacks (`init`, `update`, `view`, `layout`,
+## `records`, `wants`, `snapshot`, `restore`) via `roc_*` symbols over boxed
+## `Model` handles and a single host-owned `last_out` `RocStr` slot (retained
+## across read-only projections with `increfBox`; crashes copy up to 4096 bytes
+## into `last_crash` before `@trap()`).
 platform ""
     requires {
         [Model : model] for program : {

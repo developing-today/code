@@ -26,7 +26,11 @@ func (c *Client) Request(ctx context.Context, method string, params json.RawMess
 		params = json.RawMessage(`{}`)
 	}
 	var raw json.RawMessage
-	if err := c.call(ctx, method, params, &raw); err != nil {
+	// Request has no typed tools/call name lookup against the current
+	// tools/list annotations. Keep the generic escape hatch from re-issuing
+	// a call whose side effects are unknown after a broken response stream.
+	allowReissue := method != "tools/call"
+	if err := c.callReissue(ctx, method, params, &raw, allowReissue); err != nil {
 		return nil, err
 	}
 	return raw, nil

@@ -39,6 +39,7 @@ mod codec;
 mod secondary;
 mod types;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Bound;
@@ -49,7 +50,7 @@ use id_core::signed_envelope::LogicalGraphId;
 use id_core::tuple::{TupleEncoder, TupleValue, decode as decode_tuple};
 use redb::{
     Database, Durability, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable,
-    ReadableTableMetadata, TableDefinition, TableError, WriteTransaction,
+    ReadableTableMetadata, TableDefinition, TableError, TableHandle, WriteTransaction,
 };
 
 pub use codec::{
@@ -123,19 +124,29 @@ pub struct GraphReadSession<'a> {
 
 impl fmt::Debug for GraphReadSession<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GraphReadSession").field("epoch", &self.epoch).finish_non_exhaustive()
+        f.debug_struct("GraphReadSession")
+            .field("epoch", &self.epoch)
+            .finish_non_exhaustive()
     }
 }
 
 impl GraphReadSession<'_> {
     /// Full index state at this read snapshot.
     #[must_use]
-    pub const fn state(&self) -> &FullIndexState { &self.state }
+    pub const fn state(&self) -> &FullIndexState {
+        &self.state
+    }
     /// Monotonic commit epoch at this read snapshot.
     #[must_use]
-    pub const fn epoch(&self) -> u64 { self.epoch }
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
     const fn order_table(&self, order: Order) -> &ReadOnlyTable<&'static [u8], ()> {
-        match order { Order::Spo => &self.spo, Order::Pos => &self.pos, Order::Osp => &self.osp }
+        match order {
+            Order::Spo => &self.spo,
+            Order::Pos => &self.pos,
+            Order::Osp => &self.osp,
+        }
     }
 
     /// Enumerates non-empty live graphs readable under `policy` in ascending graph-ID order.
@@ -143,12 +154,17 @@ impl GraphReadSession<'_> {
     /// # Errors
     ///
     /// [`IndexError::Corrupt`] or [`IndexError::Storage`].
-    pub fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, IndexError> {
+    pub fn readable_graphs(
+        &self,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<Vec<[u8; 32]>, IndexError> {
         let mut out = Vec::new();
         for entry in self.frontiers.iter().map_err(storage)? {
             let (k, v) = entry.map_err(storage)?;
-            let graph = <[u8; 32]>::try_from(k.value()).map_err(|_| corrupt("graph_frontiers", "bad graph key"))?;
-            if decode_frontier(v.value())?.count > 0 && policy.may_read(&LogicalGraphId::new(graph)) {
+            let graph = <[u8; 32]>::try_from(k.value())
+                .map_err(|_| corrupt("graph_frontiers", "bad graph key"))?;
+            if decode_frontier(v.value())?.count > 0 && policy.may_read(&LogicalGraphId::new(graph))
+            {
                 out.push(graph);
             }
         }
@@ -160,8 +176,15 @@ impl GraphReadSession<'_> {
     /// # Errors
     ///
     /// [`IndexError::Corrupt`] or [`IndexError::Storage`].
-    pub fn per_graph_frontier(&self, graph: &[u8; 32]) -> Result<Option<GraphFrontier>, IndexError> {
-        self.frontiers.get(graph.as_slice()).map_err(storage)?.map(|v| decode_frontier(v.value())).transpose()
+    pub fn per_graph_frontier(
+        &self,
+        graph: &[u8; 32],
+    ) -> Result<Option<GraphFrontier>, IndexError> {
+        self.frontiers
+            .get(graph.as_slice())
+            .map_err(storage)?
+            .map(|v| decode_frontier(v.value()))
+            .transpose()
     }
 
     /// Checks whether `(graph, key)` is retracted (per-assertion or whole-record).
@@ -170,7 +193,9 @@ impl GraphReadSession<'_> {
     ///
     /// [`IndexError::Storage`].
     pub fn is_retracted(&self, graph: &[u8; 32], key: AssertionKey) -> Result<bool, IndexError> {
-        if self.retractions.is_empty().map_err(storage)? { return Ok(false); }
+        if self.retractions.is_empty().map_err(storage)? {
+            return Ok(false);
+        }
         GraphIndex::is_assertion_retracted_in_txn(&self.retractions, *graph, key)
     }
 
@@ -180,8 +205,14 @@ impl GraphReadSession<'_> {
     /// # Errors
     ///
     /// [`IndexError::Corrupt`] or [`IndexError::Storage`].
-    pub fn lookup_assertions(&self, graph: &[u8; 32], key: AssertionKey) -> Result<Vec<IndexedTriple>, IndexError> {
-        if self.is_retracted(graph, key)? { return Ok(Vec::new()); }
+    pub fn lookup_assertions(
+        &self,
+        graph: &[u8; 32],
+        key: AssertionKey,
+    ) -> Result<Vec<IndexedTriple>, IndexError> {
+        if self.is_retracted(graph, key)? {
+            return Ok(Vec::new());
+        }
         let pfx = assertion_id_key(graph, key);
         let upper_owned = prefix_upper_bound(&pfx);
         let upper = bound_as_ref(&upper_owned);
@@ -189,15 +220,27 @@ impl GraphReadSession<'_> {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        for entry in self.assertions.range((Bound::Included(pfx.as_slice()), upper)).map_err(storage)? {
+        for entry in self
+            .assertions
+            .range((Bound::Included(pfx.as_slice()), upper))
+            .map_err(storage)?
+        {
             let (k, v) = entry.map_err(storage)?;
-            if !k.value().starts_with(&pfx) { break; }
+            if !k.value().starts_with(&pfx) {
+                break;
+            }
             let (kg, kk, key_digest) = decode_assertion_id_key(k.value())?;
             if kg != *graph || kk != key {
                 return Err(corrupt("graph_assertions", "row key does not match prefix"));
             }
             let (subject, predicate, object) = decode_assertion_terms(v.value())?;
-            let t = IndexedTriple { key, graph: *graph, subject, predicate, object };
+            let t = IndexedTriple {
+                key,
+                graph: *graph,
+                subject,
+                predicate,
+                object,
+            };
             if row_digest(&t) != key_digest {
                 return Err(corrupt("graph_assertions", "key digest differs from row"));
             }
@@ -211,7 +254,11 @@ impl GraphReadSession<'_> {
     /// # Errors
     ///
     /// [`IndexError::Corrupt`] or [`IndexError::Storage`].
-    pub fn lookup_assertion(&self, graph: &[u8; 32], key: AssertionKey) -> Result<Option<IndexedTriple>, IndexError> {
+    pub fn lookup_assertion(
+        &self,
+        graph: &[u8; 32],
+        key: AssertionKey,
+    ) -> Result<Option<IndexedTriple>, IndexError> {
         Ok(self.lookup_assertions(graph, key)?.into_iter().next())
     }
 
@@ -228,7 +275,14 @@ impl GraphReadSession<'_> {
         options: ScanOptions,
     ) -> Result<ScanPage, IndexError> {
         let (order, _) = plan(pattern);
-        scan_primary_tables(self.order_table(order), &self.retractions, pattern, after, limit, options)
+        scan_primary_tables(
+            self.order_table(order),
+            &self.retractions,
+            pattern,
+            after,
+            limit,
+            options,
+        )
     }
 
     /// Reads one `graph_type_time` page inside this read session's single snapshot transaction.
@@ -279,25 +333,65 @@ impl GraphReadSession<'_> {
     ///
     /// [`IndexError::LimitOutOfRange`], [`IndexError::Corrupt`], or [`IndexError::Storage`].
     pub fn seek_after(
-        &self, order: Order, prefix: &[u8], lower_bound: Bound<&[u8]>, limit: usize,
+        &self,
+        order: Order,
+        prefix: &[u8],
+        lower_bound: Bound<&[u8]>,
+        limit: usize,
     ) -> Result<(Vec<(Vec<u8>, IndexedTriple)>, bool, ScanCost), IndexError> {
         check_limit(limit)?;
-        let check_ret = !self.retractions.is_empty().map_err(storage)?;
+        let scoped_graph = leading_graph_from_prefix(prefix);
+        let check_ret = match scoped_graph {
+            Some(ref g) => GraphIndex::graph_has_retractions_in_txn(&self.retractions, g)?,
+            None => !self.retractions.is_empty().map_err(storage)?,
+        };
         let upper_owned = prefix_upper_bound(prefix);
         let upper = bound_as_ref(&upper_owned);
         let (mut rows, mut cost, mut more) = (Vec::new(), ScanCost::default(), false);
+        let mut last_ret_graph: Option<([u8; 32], bool)> = None;
         if !bounds_are_empty(lower_bound, upper) {
-            for entry in self.order_table(order).range((lower_bound, upper)).map_err(storage)? {
+            for entry in self
+                .order_table(order)
+                .range((lower_bound, upper))
+                .map_err(storage)?
+            {
                 let (k, _) = entry.map_err(storage)?;
                 let kb = k.value();
-                if !kb.starts_with(prefix) { break; }
+                if !kb.starts_with(prefix) {
+                    break;
+                }
                 cost.scanned_rows += 1;
                 cost.scanned_bytes += kb.len() as u64;
                 let row = decode_row(kb, order)?;
-                if check_ret && GraphIndex::is_assertion_retracted_in_txn(&self.retractions, row.graph, row.key)? {
-                    continue;
+                if check_ret {
+                    let graph_has_ret = if scoped_graph.is_some() {
+                        true
+                    } else if let Some((lg, has)) = last_ret_graph
+                        && lg == row.graph
+                    {
+                        has
+                    } else {
+                        let has = GraphIndex::graph_has_retractions_in_txn(
+                            &self.retractions,
+                            &row.graph,
+                        )?;
+                        last_ret_graph = Some((row.graph, has));
+                        has
+                    };
+                    if graph_has_ret
+                        && GraphIndex::is_assertion_retracted_in_txn(
+                            &self.retractions,
+                            row.graph,
+                            row.key,
+                        )?
+                    {
+                        continue;
+                    }
                 }
-                if rows.len() == limit { more = true; break; }
+                if rows.len() == limit {
+                    more = true;
+                    break;
+                }
                 rows.push((kb.to_vec(), row));
             }
         }
@@ -309,21 +403,56 @@ impl GraphReadSession<'_> {
     /// # Errors
     ///
     /// [`IndexError::Corrupt`] or [`IndexError::Storage`].
-    pub fn prefix_exists(&self, order: Order, prefix: &[u8]) -> Result<(bool, ScanCost), IndexError> {
-        let check_ret = !self.retractions.is_empty().map_err(storage)?;
+    pub fn prefix_exists(
+        &self,
+        order: Order,
+        prefix: &[u8],
+    ) -> Result<(bool, ScanCost), IndexError> {
+        let scoped_graph = leading_graph_from_prefix(prefix);
+        let check_ret = match scoped_graph {
+            Some(ref g) => GraphIndex::graph_has_retractions_in_txn(&self.retractions, g)?,
+            None => !self.retractions.is_empty().map_err(storage)?,
+        };
         let upper_owned = prefix_upper_bound(prefix);
         let upper = bound_as_ref(&upper_owned);
         let mut cost = ScanCost::default();
+        let mut last_ret_graph: Option<([u8; 32], bool)> = None;
         if !bounds_are_empty(Bound::Included(prefix), upper) {
-            for entry in self.order_table(order).range((Bound::Included(prefix), upper)).map_err(storage)? {
+            for entry in self
+                .order_table(order)
+                .range((Bound::Included(prefix), upper))
+                .map_err(storage)?
+            {
                 let (k, _) = entry.map_err(storage)?;
                 let kb = k.value();
-                if !kb.starts_with(prefix) { break; }
+                if !kb.starts_with(prefix) {
+                    break;
+                }
                 cost.scanned_rows += 1;
                 cost.scanned_bytes += kb.len() as u64;
                 if check_ret {
                     let row = decode_row(kb, order)?;
-                    if GraphIndex::is_assertion_retracted_in_txn(&self.retractions, row.graph, row.key)? {
+                    let graph_has_ret = if scoped_graph.is_some() {
+                        true
+                    } else if let Some((lg, has)) = last_ret_graph
+                        && lg == row.graph
+                    {
+                        has
+                    } else {
+                        let has = GraphIndex::graph_has_retractions_in_txn(
+                            &self.retractions,
+                            &row.graph,
+                        )?;
+                        last_ret_graph = Some((row.graph, has));
+                        has
+                    };
+                    if graph_has_ret
+                        && GraphIndex::is_assertion_retracted_in_txn(
+                            &self.retractions,
+                            row.graph,
+                            row.key,
+                        )?
+                    {
                         continue;
                     }
                 }
@@ -378,7 +507,10 @@ impl GraphIndex {
     /// # Errors
     ///
     /// [`IndexError::Unavailable`], [`IndexError::UnsupportedSchema`], [`IndexError::Corrupt`], or [`IndexError::Storage`].
-    pub fn per_graph_frontier(&self, graph: &[u8; 32]) -> Result<Option<GraphFrontier>, IndexError> {
+    pub fn per_graph_frontier(
+        &self,
+        graph: &[u8; 32],
+    ) -> Result<Option<GraphFrontier>, IndexError> {
         self.open_read_session()?.per_graph_frontier(graph)
     }
 
@@ -403,7 +535,21 @@ impl GraphIndex {
         let assertions = Self::open_read_bytes(&txn, GRAPH_ASSERTIONS, "graph_assertions")?;
         let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
         let frontiers = Self::open_read_bytes(&txn, GRAPH_FRONTIERS, "graph_frontiers")?;
-        Ok(GraphReadSession { state, epoch, spo, pos, osp, type_time, author_seq, willow_3d, assertions, retractions, frontiers, _txn: txn, _marker: PhantomData })
+        Ok(GraphReadSession {
+            state,
+            epoch,
+            spo,
+            pos,
+            osp,
+            type_time,
+            author_seq,
+            willow_3d,
+            assertions,
+            retractions,
+            frontiers,
+            _txn: txn,
+            _marker: PhantomData,
+        })
     }
 
     /// Forces all prior [`IndexDurability::Eventual`] commits to durable disk storage.
@@ -438,12 +584,8 @@ impl GraphIndex {
         &self,
         assertions: impl IntoIterator<Item = IndexedTriple>,
     ) -> Result<IndexState, IndexError> {
-        self.precheck_available()?;
         let txn = self.db.begin_write().map_err(storage)?;
-        let (mut state, epoch) = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            (Self::full_state_from(&meta)?, Self::epoch_from(&meta)?)
-        };
+        let (mut state, epoch) = Self::full_meta_write(&txn)?;
         let applied = Self::write_primary_rows(&txn, assertions, &mut state.triples)?;
         Self::write_primary_meta(&txn, &state.triples)?;
         if !applied.is_empty() {
@@ -487,13 +629,74 @@ impl GraphIndex {
         self.verify_all().map(|full| full.triples)
     }
 
-    fn precheck_available(&self) -> Result<(), IndexError> {
-        let read = self.db.begin_read().map_err(storage)?;
-        Self::full_meta(&read)?;
-        Ok(())
+    /// Validates all required table names and metadata rows inside an already
+    /// open write transaction, avoiding a redundant read transaction while
+    /// preserving exact `Unavailable` / `UnsupportedSchema` diagnostics without
+    /// creating missing tables.
+    pub(super) fn full_meta_write(
+        txn: &WriteTransaction,
+    ) -> Result<(FullIndexState, u64), IndexError> {
+        let (mut has_meta, mut has_spo, mut has_pos, mut has_osp) = (false, false, false, false);
+        let (mut has_tt, mut has_as, mut has_w3, mut has_ret) = (false, false, false, false);
+        for handle in txn.list_tables().map_err(storage)? {
+            match handle.name() {
+                "graph_index_meta" => has_meta = true,
+                "graph_spo" => has_spo = true,
+                "graph_pos" => has_pos = true,
+                "graph_osp" => has_osp = true,
+                "graph_type_time" => has_tt = true,
+                "graph_author_seq" => has_as = true,
+                "graph_willow_3d" => has_w3 = true,
+                "graph_retractions" => has_ret = true,
+                _ => {}
+            }
+        }
+        if !has_meta {
+            return Err(IndexError::Unavailable("meta"));
+        }
+        let meta = txn.open_table(META).map_err(storage)?;
+        let triples = Self::primary_state_from(&meta)?;
+        if !has_spo {
+            return Err(IndexError::Unavailable(Order::Spo.name()));
+        }
+        if !has_pos {
+            return Err(IndexError::Unavailable(Order::Pos.name()));
+        }
+        if !has_osp {
+            return Err(IndexError::Unavailable(Order::Osp.name()));
+        }
+        let type_time = Self::read_state_pair(&meta, META_TYPE_TIME_COUNT, META_TYPE_TIME_DIGEST)?;
+        let author_seq =
+            Self::read_state_pair(&meta, META_AUTHOR_SEQ_COUNT, META_AUTHOR_SEQ_DIGEST)?;
+        let willow_3d = Self::read_state_pair(&meta, META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST)?;
+        let retractions =
+            Self::read_state_pair(&meta, META_RETRACTIONS_COUNT, META_RETRACTIONS_DIGEST)?;
+        if !has_tt {
+            return Err(IndexError::Unavailable("type_time"));
+        }
+        if !has_as {
+            return Err(IndexError::Unavailable("author_seq"));
+        }
+        if !has_w3 {
+            return Err(IndexError::Unavailable("willow_3d"));
+        }
+        if !has_ret {
+            return Err(IndexError::Unavailable("retractions"));
+        }
+        let epoch = Self::epoch_from(&meta)?;
+        Ok((
+            FullIndexState {
+                triples,
+                type_time,
+                author_seq,
+                willow_3d,
+                retractions,
+            },
+            epoch,
+        ))
     }
 
-    fn write_primary_rows(
+    pub(super) fn write_primary_rows(
         txn: &WriteTransaction,
         assertions: impl IntoIterator<Item = IndexedTriple>,
         state: &mut IndexState,
@@ -504,59 +707,209 @@ impl GraphIndex {
         let mut aids = txn.open_table(GRAPH_ASSERTIONS).map_err(storage)?;
         let mut frontiers = txn.open_table(GRAPH_FRONTIERS).map_err(storage)?;
         let retractions = txn.open_table(RETRACTIONS).map_err(storage)?;
+        let ret_nonempty = !retractions.is_empty().map_err(storage)?;
+        let mut graph_has_ret: BTreeMap<[u8; 32], bool> = BTreeMap::new();
+        let mut deltas: BTreeMap<[u8; 32], FrontierDelta> = BTreeMap::new();
         let mut applied = Vec::new();
         for t in assertions {
-            let fresh = spo.insert(row_key(&t, Order::Spo).as_slice(), ()).map_err(storage)?.is_none();
-            if !fresh { continue; }
-            pos.insert(row_key(&t, Order::Pos).as_slice(), ()).map_err(storage)?;
-            osp.insert(row_key(&t, Order::Osp).as_slice(), ()).map_err(storage)?;
+            let fresh = spo
+                .insert(row_key(&t, Order::Spo).as_slice(), ())
+                .map_err(storage)?
+                .is_none();
+            if !fresh {
+                continue;
+            }
+            pos.insert(row_key(&t, Order::Pos).as_slice(), ())
+                .map_err(storage)?;
+            osp.insert(row_key(&t, Order::Osp).as_slice(), ())
+                .map_err(storage)?;
             let d = row_digest(&t);
-            aids.insert(assertion_row_key(&t.graph, t.key, &d).as_slice(), encode_assertion_terms(&t).as_slice()).map_err(storage)?;
+            aids.insert(
+                assertion_row_key(&t.graph, t.key, &d).as_slice(),
+                encode_assertion_terms(&t).as_slice(),
+            )
+            .map_err(storage)?;
             state.count += 1;
             xor_into(&mut state.digest, &d);
-            if !Self::is_assertion_retracted_write(&retractions, t.graph, t.key)? {
-                Self::bump_frontier(&mut frontiers, &t.graph, true, &d)?;
+            let retracted = if ret_nonempty {
+                let has = match graph_has_ret.get(&t.graph) {
+                    Some(&cached) => cached,
+                    None => {
+                        let probed = Self::graph_has_retractions_in_txn(&retractions, &t.graph)?;
+                        graph_has_ret.insert(t.graph, probed);
+                        probed
+                    }
+                };
+                has && Self::is_assertion_retracted_write(&retractions, t.graph, t.key)?
+            } else {
+                false
+            };
+            if !retracted {
+                let delta = deltas.entry(t.graph).or_default();
+                delta.count += 1;
+                delta.ops += 1;
+                xor_into(&mut delta.digest, &d);
                 applied.push(t);
             }
         }
+        Self::apply_frontier_deltas(&mut frontiers, &deltas, true)?;
         Ok(applied)
+    }
+
+    /// Pre-sorts and deduplicates primary rows in memory before writing into
+    /// freshly deleted `redb` tables in `rebuild_all`, maximizing sequential
+    /// B-tree leaf locality while batching `GRAPH_FRONTIERS` once per graph.
+    pub(super) fn write_primary_rows_sorted(
+        txn: &WriteTransaction,
+        assertions: Vec<IndexedTriple>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut spo_rows: Vec<(Vec<u8>, IndexedTriple)> = Vec::with_capacity(assertions.len());
+        for t in assertions {
+            let k = row_key(&t, Order::Spo);
+            spo_rows.push((k, t));
+        }
+        spo_rows.sort_by(|(a, _), (b, _)| a.cmp(b));
+        spo_rows.dedup_by(|(a, _), (b, _)| a == b);
+
+        let mut pos_keys: Vec<Vec<u8>> = Vec::with_capacity(spo_rows.len());
+        let mut osp_keys: Vec<Vec<u8>> = Vec::with_capacity(spo_rows.len());
+        let mut aid_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(spo_rows.len());
+        let mut deltas: BTreeMap<[u8; 32], FrontierDelta> = BTreeMap::new();
+
+        {
+            let mut spo = txn.open_table(SPO).map_err(storage)?;
+            for (spo_key, t) in &spo_rows {
+                spo.insert(spo_key.as_slice(), ()).map_err(storage)?;
+                let d = blake3::derive_key(codec::ROW_DIGEST_CONTEXT, spo_key);
+                state.count += 1;
+                xor_into(&mut state.digest, &d);
+                let delta = deltas.entry(t.graph).or_default();
+                delta.count += 1;
+                delta.ops += 1;
+                xor_into(&mut delta.digest, &d);
+                pos_keys.push(row_key(t, Order::Pos));
+                osp_keys.push(row_key(t, Order::Osp));
+                aid_rows.push((
+                    assertion_row_key(&t.graph, t.key, &d),
+                    encode_assertion_terms(t),
+                ));
+            }
+        }
+        drop(spo_rows);
+
+        pos_keys.sort();
+        {
+            let mut pos = txn.open_table(POS).map_err(storage)?;
+            for k in &pos_keys {
+                pos.insert(k.as_slice(), ()).map_err(storage)?;
+            }
+        }
+        drop(pos_keys);
+
+        osp_keys.sort();
+        {
+            let mut osp = txn.open_table(OSP).map_err(storage)?;
+            for k in &osp_keys {
+                osp.insert(k.as_slice(), ()).map_err(storage)?;
+            }
+        }
+        drop(osp_keys);
+
+        aid_rows.sort_by(|(a, _), (b, _)| a.cmp(b));
+        {
+            let mut aids = txn.open_table(GRAPH_ASSERTIONS).map_err(storage)?;
+            for (k, v) in &aid_rows {
+                aids.insert(k.as_slice(), v.as_slice()).map_err(storage)?;
+            }
+        }
+        drop(aid_rows);
+
+        let mut frontiers = txn.open_table(GRAPH_FRONTIERS).map_err(storage)?;
+        Self::apply_frontier_deltas(&mut frontiers, &deltas, true)?;
+        Ok(())
+    }
+
+    pub(super) fn apply_frontier_deltas(
+        frontiers: &mut redb::Table<'_, &'static [u8], &'static [u8]>,
+        deltas: &BTreeMap<[u8; 32], FrontierDelta>,
+        add: bool,
+    ) -> Result<(), IndexError> {
+        for (graph, delta) in deltas {
+            if delta.ops == 0 {
+                continue;
+            }
+            let mut gf = frontiers
+                .get(graph.as_slice())
+                .map_err(storage)?
+                .map(|v| decode_frontier(v.value()))
+                .transpose()?
+                .unwrap_or_default();
+            gf.count = if add {
+                gf.count + delta.count
+            } else {
+                gf.count.saturating_sub(delta.count)
+            };
+            xor_into(&mut gf.digest, &delta.digest);
+            gf.graph_epoch += delta.ops;
+            frontiers
+                .insert(graph.as_slice(), encode_frontier(&gf).as_slice())
+                .map_err(storage)?;
+        }
+        Ok(())
     }
 
     fn write_epoch(txn: &WriteTransaction, epoch: u64) -> Result<(), IndexError> {
         let mut meta = txn.open_table(META).map_err(storage)?;
-        meta.insert(META_EPOCH, epoch.to_be_bytes().as_slice()).map_err(storage)?;
+        meta.insert(META_EPOCH, epoch.to_be_bytes().as_slice())
+            .map_err(storage)?;
         Ok(())
     }
 
-    fn epoch_from<T: ReadableTable<&'static str, &'static [u8]>>(meta: &T) -> Result<u64, IndexError> {
-        let raw = meta.get(META_EPOCH).map_err(storage)?.map(|v| v.value().to_vec()).ok_or(IndexError::Unavailable(META_EPOCH))?;
+    fn epoch_from<T: ReadableTable<&'static str, &'static [u8]>>(
+        meta: &T,
+    ) -> Result<u64, IndexError> {
+        let raw = meta
+            .get(META_EPOCH)
+            .map_err(storage)?
+            .map(|v| v.value().to_vec())
+            .ok_or(IndexError::Unavailable(META_EPOCH))?;
         let arr = <[u8; 8]>::try_from(raw).map_err(|_| corrupt("meta", "epoch is not 8 bytes"))?;
         Ok(u64::from_be_bytes(arr))
     }
 
-    fn bump_frontier(
-        frontiers: &mut redb::Table<'_, &'static [u8], &'static [u8]>,
-        graph: &[u8; 32],
-        add: bool,
-        digest: &[u8; 32],
-    ) -> Result<(), IndexError> {
-        let mut gf = frontiers.get(graph.as_slice()).map_err(storage)?.map(|v| decode_frontier(v.value())).transpose()?.unwrap_or_default();
-        gf.count = if add { gf.count + 1 } else { gf.count.saturating_sub(1) };
-        xor_into(&mut gf.digest, digest);
-        gf.graph_epoch += 1;
-        frontiers.insert(graph.as_slice(), encode_frontier(&gf).as_slice()).map_err(storage)?;
-        Ok(())
-    }
-
     fn is_assertion_retracted_write<T: ReadableTable<&'static [u8], ()>>(
-        retractions: &T, graph: [u8; 32], key: AssertionKey,
+        retractions: &T,
+        graph: [u8; 32],
+        key: AssertionKey,
     ) -> Result<bool, IndexError> {
-        let whole = TupleEncoder::new().bytes(&graph).bytes(&key.record).null().build();
-        if retractions.range((Bound::Included(whole.as_slice()), Bound::Unbounded)).map_err(storage)?.next().transpose().map_err(storage)?.is_some_and(|(k, _)| k.value().starts_with(&whole)) {
+        let whole = TupleEncoder::new()
+            .bytes(&graph)
+            .bytes(&key.record)
+            .null()
+            .build();
+        if retractions
+            .range((Bound::Included(whole.as_slice()), Bound::Unbounded))
+            .map_err(storage)?
+            .next()
+            .transpose()
+            .map_err(storage)?
+            .is_some_and(|(k, _)| k.value().starts_with(&whole))
+        {
             return Ok(true);
         }
-        let one = TupleEncoder::new().bytes(&graph).bytes(&key.record).int(i64::from(key.index)).build();
-        Ok(retractions.range((Bound::Included(one.as_slice()), Bound::Unbounded)).map_err(storage)?.next().transpose().map_err(storage)?.is_some_and(|(k, _)| k.value().starts_with(&one)))
+        let one = TupleEncoder::new()
+            .bytes(&graph)
+            .bytes(&key.record)
+            .int(i64::from(key.index))
+            .build();
+        Ok(retractions
+            .range((Bound::Included(one.as_slice()), Bound::Unbounded))
+            .map_err(storage)?
+            .next()
+            .transpose()
+            .map_err(storage)?
+            .is_some_and(|(k, _)| k.value().starts_with(&one)))
     }
 
     fn write_primary_meta(txn: &WriteTransaction, state: &IndexState) -> Result<(), IndexError> {
@@ -745,8 +1098,8 @@ impl GraphIndex {
         })
     }
 
-    fn has_prefix(
-        table: &ReadOnlyTable<&'static [u8], ()>,
+    fn has_prefix<T: ReadableTable<&'static [u8], ()>>(
+        table: &T,
         prefix: &[u8],
     ) -> Result<bool, IndexError> {
         let mut iter = table
@@ -759,6 +1112,16 @@ impl GraphIndex {
             }
             None => Ok(false),
         }
+    }
+
+    /// Probes whether `graph` has any tombstone (whole-record or per-assertion)
+    /// in `graph_retractions`. Both encodings begin with `TupleEncoder::bytes(graph)`.
+    pub(super) fn graph_has_retractions_in_txn<T: ReadableTable<&'static [u8], ()>>(
+        retractions: &T,
+        graph: &[u8; 32],
+    ) -> Result<bool, IndexError> {
+        let prefix = TupleEncoder::new().bytes(graph).build();
+        Self::has_prefix(retractions, &prefix)
     }
 
     fn is_record_retracted_in_txn(
@@ -792,11 +1155,20 @@ impl GraphIndex {
 }
 
 fn assertion_id_key(graph: &[u8; 32], key: AssertionKey) -> Vec<u8> {
-    TupleEncoder::new().bytes(graph).bytes(&key.record).int(i64::from(key.index)).build()
+    TupleEncoder::new()
+        .bytes(graph)
+        .bytes(&key.record)
+        .int(i64::from(key.index))
+        .build()
 }
 
 fn assertion_row_key(graph: &[u8; 32], key: AssertionKey, digest: &[u8; 32]) -> Vec<u8> {
-    TupleEncoder::new().bytes(graph).bytes(&key.record).int(i64::from(key.index)).bytes(digest).build()
+    TupleEncoder::new()
+        .bytes(graph)
+        .bytes(&key.record)
+        .int(i64::from(key.index))
+        .bytes(digest)
+        .build()
 }
 
 fn assertion_record_prefix(graph: &[u8; 32], record: &[u8; 32]) -> Vec<u8> {
@@ -816,8 +1188,8 @@ fn scan_primary_tables(
     let last = after
         .map(|c| resume_primary(c, order, pattern, &prefix, options))
         .transpose()?;
-    let check_retractions =
-        !options.include_retracted && !retractions.is_empty().map_err(storage)?;
+    let check_retractions = !options.include_retracted
+        && GraphIndex::graph_has_retractions_in_txn(retractions, &pattern.graph)?;
 
     let lower = last
         .as_deref()
@@ -872,13 +1244,20 @@ fn scan_primary_tables(
 /// Decodes a 4-tuple `graph_assertions` key `(graph, record, index, row_digest)`.
 fn decode_assertion_id_key(bytes: &[u8]) -> Result<([u8; 32], AssertionKey, [u8; 32]), IndexError> {
     let vals = decode_tuple(bytes).map_err(|_| corrupt("graph_assertions", "key decode"))?;
-    let [TupleValue::Bytes(g), TupleValue::Bytes(r), TupleValue::Int(i), TupleValue::Bytes(d)] =
-        <[TupleValue; 4]>::try_from(vals).map_err(|_| corrupt("graph_assertions", "key arity"))?
-    else { return Err(corrupt("graph_assertions", "key types")); };
+    let [
+        TupleValue::Bytes(g),
+        TupleValue::Bytes(r),
+        TupleValue::Int(i),
+        TupleValue::Bytes(d),
+    ] = <[TupleValue; 4]>::try_from(vals).map_err(|_| corrupt("graph_assertions", "key arity"))?
+    else {
+        return Err(corrupt("graph_assertions", "key types"));
+    };
     Ok((
         <[u8; 32]>::try_from(g).map_err(|_| corrupt("graph_assertions", "bad graph"))?,
         AssertionKey {
-            record: <[u8; 32]>::try_from(r).map_err(|_| corrupt("graph_assertions", "bad record"))?,
+            record: <[u8; 32]>::try_from(r)
+                .map_err(|_| corrupt("graph_assertions", "bad record"))?,
             index: u32::try_from(i).map_err(|_| corrupt("graph_assertions", "bad index"))?,
         },
         <[u8; 32]>::try_from(d).map_err(|_| corrupt("graph_assertions", "bad digest"))?,
@@ -886,14 +1265,24 @@ fn decode_assertion_id_key(bytes: &[u8]) -> Result<([u8; 32], AssertionKey, [u8;
 }
 
 fn encode_assertion_terms(t: &IndexedTriple) -> Vec<u8> {
-    TupleEncoder::new().bytes(&t.subject).bytes(&t.predicate).bytes(&t.object).build()
+    TupleEncoder::new()
+        .bytes(&t.subject)
+        .bytes(&t.predicate)
+        .bytes(&t.object)
+        .build()
 }
 
 fn decode_assertion_terms(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), IndexError> {
     let vals = decode_tuple(bytes).map_err(|_| corrupt("graph_assertions", "terms decode"))?;
-    let [TupleValue::Bytes(s), TupleValue::Bytes(p), TupleValue::Bytes(o)] =
-        <[TupleValue; 3]>::try_from(vals).map_err(|_| corrupt("graph_assertions", "terms arity"))?
-    else { return Err(corrupt("graph_assertions", "terms types")); };
+    let [
+        TupleValue::Bytes(s),
+        TupleValue::Bytes(p),
+        TupleValue::Bytes(o),
+    ] = <[TupleValue; 3]>::try_from(vals)
+        .map_err(|_| corrupt("graph_assertions", "terms arity"))?
+    else {
+        return Err(corrupt("graph_assertions", "terms types"));
+    };
     Ok((s, p, o))
 }
 
@@ -905,13 +1294,64 @@ fn encode_frontier(f: &GraphFrontier) -> [u8; FRONTIER_BYTES] {
     out
 }
 
+#[derive(Default)]
+pub(super) struct FrontierDelta {
+    pub(super) count: u64,
+    pub(super) digest: [u8; 32],
+    pub(super) ops: u64,
+}
+
+/// Extracts a leading complete tuple-encoded 32-byte graph ID from `prefix`, if present.
+/// Used to scope retraction probes to a single graph without false negatives.
+fn leading_graph_from_prefix(prefix: &[u8]) -> Option<[u8; 32]> {
+    if prefix.first().copied() != Some(0x01) {
+        return None;
+    }
+    let mut out = [0_u8; 32];
+    let mut idx = 1usize;
+    let mut written = 0usize;
+    while idx < prefix.len() {
+        let b = prefix[idx];
+        if b == 0x00 {
+            let next = *prefix.get(idx + 1)?;
+            if next == 0x00 {
+                return (written == 32).then_some(out);
+            }
+            if next != 0xFF || written >= 32 {
+                return None;
+            }
+            out[written] = 0x00;
+            written += 1;
+            idx += 2;
+        } else {
+            if written >= 32 {
+                return None;
+            }
+            out[written] = b;
+            written += 1;
+            idx += 1;
+        }
+    }
+    None
+}
+
 pub(super) fn decode_frontier(bytes: &[u8]) -> Result<GraphFrontier, IndexError> {
-    if bytes.len() != FRONTIER_BYTES { return Err(corrupt("graph_frontiers", "not 48 bytes")); }
+    if bytes.len() != FRONTIER_BYTES {
+        return Err(corrupt("graph_frontiers", "not 48 bytes"));
+    }
     let mut digest = [0_u8; 32];
     digest.copy_from_slice(&bytes[8..40]);
     Ok(GraphFrontier {
-        count: u64::from_be_bytes(bytes[..8].try_into().map_err(|_| corrupt("graph_frontiers", "count"))?),
+        count: u64::from_be_bytes(
+            bytes[..8]
+                .try_into()
+                .map_err(|_| corrupt("graph_frontiers", "count"))?,
+        ),
         digest,
-        graph_epoch: u64::from_be_bytes(bytes[40..48].try_into().map_err(|_| corrupt("graph_frontiers", "epoch"))?),
+        graph_epoch: u64::from_be_bytes(
+            bytes[40..48]
+                .try_into()
+                .map_err(|_| corrupt("graph_frontiers", "epoch"))?,
+        ),
     })
 }

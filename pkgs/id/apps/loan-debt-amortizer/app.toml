@@ -3,6 +3,8 @@ id = "loan-debt-amortizer"
 name = "Loan & Debt Snowball-vs-Avalanche Amortizer"
 version = "0.1.0"
 description = "Work out a loan's monthly payment and amortisation schedule in exact cents, and compare paying several debts off by snowball (smallest balance first) or avalanche (highest APR first), with total interest and debt-free dates for each."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/loan-debt-amortizer"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/loan-debt-amortizer-web.wasm"

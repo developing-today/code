@@ -58,6 +58,7 @@ REGISTRY=(
   "map-build.yml|map build|nightly"
   "mcpx-nixbuild.yml|mcpx nix build|nightly"
   "pmo-contract-conformance.yml|pmo-contract-conformance|nightly"
+  "fleet-delivery.yml|fleet-delivery|main,nightly,manual"
 )
 
 # Sanctioned push exceptions: workflows whose non-main push trigger is
@@ -869,15 +870,14 @@ if [ ! -f "$POLICY" ]; then
   exit 1
 fi
 
-# treefmt can change YAML quote style. Match only a complete path entry
-# in the roster guard, never a substring of a comment or a broader glob.
-has_roster_path() {
+# treefmt can change YAML quote style. Match only a complete path entry,
+# never a substring of a comment or a broader glob.
+has_path_entry() {
   grep -Fxq -e "      - '$2'" -e "      - \"$2\"" "$1"
 }
 
-# Automatic CI remains main-only except for the named id-docs roster guard:
-# its pull_request trigger is restricted by workflow path filters and enforced
-# again by scripts/docs-check/tests/test_workflows.py.
+# Automatic CI remains main-only except for the named id-docs roster guard
+# and deploy-list signal. Both pull_request triggers have exact path allowlists.
 for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   [ -f "$wf" ] || continue
   if grep -Eq "^[\"']?on[\"']?:.*[{&*]" "$wf"; then
@@ -886,8 +886,15 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   fi
   triggers="$(triggers_of "$wf")"
   if printf '%s\n' "$triggers" | grep -Eq '^(pull_request.*|merge_group)$'; then
-    if [ "$(basename "$wf")" != "id-docs.yml" ] || ! printf '%s\n' "$triggers" | grep -qx pull_request || printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' || ! has_roster_path "$wf" "pkgs/id/apps/**/app.toml" || ! has_roster_path "$wf" "pkgs/id/book/reference/app-roster.md"; then
-      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs roster guard: %q\n' "$wf"
+    allowed=0
+    if [ "$(basename "$wf")" = "id-docs.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/id/apps/**/app.toml" && has_path_entry "$wf" "pkgs/id/book/reference/app-roster.md"; then
+      allowed=1
+    fi
+    if [ "$(basename "$wf")" = "deploy-flake-checks.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/deploy/**" && has_path_entry "$wf" "lib/default.nix" && has_path_entry "$wf" "pkgs/pm-aggregator/package.nix" && has_path_entry "$wf" "pkgs/pm-projector/package.nix" && has_path_entry "$wf" ".github/workflows/deploy-flake-checks.yml"; then
+      allowed=1
+    fi
+    if [ "$allowed" -ne 1 ]; then
+      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs and deploy-flake-checks exceptions: %q\n' "$wf"
       fail=1
     fi
   fi

@@ -1,6 +1,9 @@
 import kit.Commands
 import kit.Panel
 import qr.Qr
+import graph.Graph
+import lib.Line
+import lib.RocJson
 import Blake3
 
 App := {}.{
@@ -45,12 +48,33 @@ Drop : {
     revoked : Bool,
 }
 
+Preset : { name : Str, command : Str }
+
+BackupEntry : {
+    name : Str,
+    media_type : Str,
+    length : U64,
+    blake3 : Str,
+    kind : Str,
+}
+
 ## `clock` counts seconds since the session started; `wait` moves it on.
-Model : { drops : List(Drop), clock : U64, lines : List(Str), message : Str, ok : Bool }
+Model : {
+    drops : List(Drop),
+    clock : U64,
+    lines : List(Str),
+    message : Str,
+    ok : Bool,
+    bundle : List(Str),
+    presets : List(Preset),
+    pinned : Bool,
+    ws_rev : U64,
+    ws_history : List(Str),
+}
 
 title = "File Drop"
 app_id = "file-drop-share"
-help = "Enter drop and a file name, its size and optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3, or text and a name and the words to share. Then use get with the ticket, wait to move the clock on, revoke, list or qr."
+help = "Enter drop and a file name, its size and optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3, or text and a name and the words to share. Then use get with the ticket, wait, revoke, list, qr, bundle-add, bundle-list, bundle-clear, save, load, presets, unsave, history, pin or unpin."
 
 max_size : U64
 max_size = 1048576
@@ -60,6 +84,18 @@ max_drops = 50
 
 max_clock : U64
 max_clock = 31536000
+
+max_command_bytes : U64
+max_command_bytes = 4096
+
+max_presets : U64
+max_presets = 16
+
+max_history : U64
+max_history = 16
+
+max_bundle : U64
+max_bundle = 32
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -76,65 +112,101 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-records : Model -> Str
-records = |model| Panel.records(panel(model))
-
 lines : Model -> List(Str)
 lines = |model| model.lines
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
-init = |_seed| { drops: [], clock: 0, lines: [], message: help, ok: Bool.True }
+init = |_seed| {
+    drops: [],
+    clock: 0,
+    lines: [],
+    message: help,
+    ok: Bool.True,
+    bundle: [],
+    presets: [],
+    pinned: Bool.False,
+    ws_rev: 0,
+    ws_history: [],
+}
+
+has_workspace_state : Model -> Bool
+has_workspace_state = |model| !List.is_empty(model.bundle) or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history)
+
+push_history : List(Str), Str -> List(Str)
+push_history = |hist, entry| {
+    if entry == "" {
+        hist
+    } else {
+        appended = List.append(hist, entry)
+        len = List.len(appended)
+        if len > max_history { List.drop_first(appended, len - max_history) } else { appended }
+    }
+}
+
+bump_ws : Model, Str -> Model
+bump_ws = |model, cmd| {
+    ..model,
+    ws_rev: if model.ws_rev < 18446744073709551615 { model.ws_rev + 1 } else { model.ws_rev },
+    ws_history: push_history(model.ws_history, cmd),
+}
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => fail(model, "Use at most 160 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
+update = |model, _pid, raw| run_raw(model, raw, 0)
+
+run_raw : Model, Str, U64 -> Model
+run_raw = |model, raw, depth| match Commands.read(raw, max_command_bytes) {
+    TooLong => Commands.fail(model, "Use at most 4096 UTF-8 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, Commands.multiline_message)
     Help => { ..model, ok: Bool.True, message: "Each drop gets a ticket, a BLAKE3 digest of its bytes, a lifetime from 1 minute to 7 days (1h by default) and a download limit from 1 to 100 (3 by default). Every download hashes the bytes again and must match the ticket. Transfers are modelled on this device; nothing is sent. ${help}" }
     Reset => init(0)
     Example => example(model)
-    Submit(words) => apply(model, words)
+    Submit(words) => apply_cmd(model, words, depth)
 }
 
 example : Model -> Model
-example = |model| apply(model, ["drop", "report.bin", "1MB", "1h", "3"])
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
+example = |model| apply_cmd(model, ["drop", "report.bin", "1MB", "1h", "3"], 0)
 
 show : Model, List(Str), Str -> Model
 show = |model, result, message| { ..model, lines: result, ok: Bool.True, message }
 
-apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply_cmd : Model, List(Str), U64 -> Model
+apply_cmd = |model, words, depth| match Commands.arg(words, 0) {
     "drop" => drop_fixture(model, words)
     "text" => drop_text(model, words)
     "get" => get(model, words)
     "wait" => wait(model, words)
     "revoke" => revoke(model, words)
-    "list" => if List.len(words) == 1 { show(model, list_lines(model), list_message(model)) } else { fail(model, "Enter list on its own.") }
+    "list" => if List.len(words) == 1 { show(model, list_lines(model), list_message(model)) } else { Commands.fail(model, "Enter list on its own.") }
     "qr" => show_qr(model, words)
-    _ => fail(model, help)
+    "bundle-add" => bundle_add(model, words)
+    "bundle-list" => bundle_list(model, words)
+    "bundle-clear" => bundle_clear(model, words)
+    "save" => save_preset(model, words)
+    "load" => load_preset(model, words, depth)
+    "presets" => list_presets(model, words)
+    "unsave" => unsave_preset(model, words)
+    "history" => show_history(model, words)
+    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
+    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
+    _ => Commands.fail(model, help)
 }
 
 drop_fixture : Model, List(Str) -> Model
 drop_fixture = |model, words| {
     count = List.len(words)
-    size = parse_size(arg(words, 2))
-    ttl = if count >= 4 { parse_duration(arg(words, 3)) } else { Ok(3600) }
-    limit = if count == 5 { parse_count(arg(words, 4)) } else { Ok(3) }
+    size = parse_size(Commands.arg(words, 2))
+    ttl = if count >= 4 { parse_duration(Commands.arg(words, 3)) } else { Ok(3600) }
+    limit = if count == 5 { parse_count(Commands.arg(words, 4)) } else { Ok(3) }
     if count < 3 or count > 5 {
-        fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
+        Commands.fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
     } else {
         match size {
-            Err(_) => fail(model, "Give the size in bytes from 0 to 1 MiB, like 2048, 64KB, 1MB or 1MiB.")
+            Err(_) => Commands.fail(model, "Give the size in bytes from 0 to 1 MiB, like 2048, 64KB, 1MB or 1MiB.")
             Ok(bytes) => match ttl {
-                Err(_) => fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
+                Err(_) => Commands.fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
                 Ok(seconds) => match limit {
-                    Err(_) => fail(model, "Give a download limit from 1 to 100.")
-                    Ok(most) => add_drop(model, arg(words, 1), bytes, "", seconds, most)
+                    Err(_) => Commands.fail(model, "Give a download limit from 1 to 100.")
+                    Ok(most) => add_drop(model, Commands.arg(words, 1), bytes, "", seconds, most)
                 }
             }
         }
@@ -144,19 +216,38 @@ drop_fixture = |model, words| {
 drop_text : Model, List(Str) -> Model
 drop_text = |model, words| {
     if List.len(words) < 3 {
-        fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
+        Commands.fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
     } else {
-        add_drop(model, arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
+        add_drop(model, Commands.arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
     }
+}
+
+is_name_byte : U8 -> Bool
+is_name_byte = |b| (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 45 or b == 95 or b == 46
+
+has_dotdot : List(U8), U64, Bool -> Bool
+has_dotdot = |bs, i, prev_dot| match List.get(bs, i) {
+    Err(_) => Bool.False
+    Ok(46) => if prev_dot { Bool.True } else { has_dotdot(bs, i + 1, Bool.True) }
+    Ok(_) => has_dotdot(bs, i + 1, Bool.False)
+}
+
+is_safe_drop_name : Str -> Bool
+is_safe_drop_name = |name| {
+    bytes = Str.to_utf8(name)
+    len = List.len(bytes)
+    len >= 1 and len <= 64 and bytes != [46] and !has_dotdot(bytes, 0, Bool.False) and !List.any(bytes, |b| b == 47 or b == 92)
 }
 
 add_drop : Model, Str, U64, Str, U64, U64 -> Model
 add_drop = |model, name, size, text, ttl, limit| {
     name_bytes = Str.count_utf8_bytes(name)
     if name_bytes == 0 or name_bytes > 64 {
-        fail(model, "Use a file name of 1 to 64 bytes.")
+        Commands.fail(model, "Use a file name of 1 to 64 bytes.")
+    } else if !is_safe_drop_name(name) {
+        Commands.fail(model, "File name must not be '.', '..' or contain '..', '/' or '\\'.")
     } else if List.len(model.drops) >= max_drops {
-        fail(model, "This session holds at most 50 drops. Enter reset to start again.")
+        Commands.fail(model, "This session holds at most 50 drops. Enter reset to start again.")
     } else {
         fixture = text == ""
         bytes = if fixture { size } else { Str.count_utf8_bytes(text) }
@@ -175,7 +266,7 @@ add_drop = |model, name, size, text, ttl, limit| {
         index = List.len(model.drops) + 1
         ticket = ticket_of(index, item)
         dropped = { ..model, drops: List.append(model.drops, item) }
-        show(
+        shown = show(
             dropped,
             [
                 "Ticket ${ticket} for ${name}, ${bytes_text(bytes)}",
@@ -184,8 +275,181 @@ add_drop = |model, name, size, text, ttl, limit| {
             ],
             "Share the ticket, or enter qr ${ticket} for a QR code. Transfers are modelled on this device; nothing is sent.",
         )
+        if has_workspace_state(model) { bump_ws(shown, drop_command(item)) } else { shown }
     }
 }
+
+drop_command : Drop -> Str
+drop_command = |item| {
+    if item.fixture {
+        "drop ${item.name} ${item.size.to_str()} ${duration_compact(item.ttl)} ${item.limit.to_str()}"
+    } else {
+        "text ${item.name} ${item.text}"
+    }
+}
+
+duration_compact : U64 -> Str
+duration_compact = |s| {
+    if s % 86400 == 0 {
+        "${(s / 86400).to_str()}d"
+    } else if s % 3600 == 0 {
+        "${(s / 3600).to_str()}h"
+    } else if s % 60 == 0 {
+        "${(s / 60).to_str()}m"
+    } else {
+        "${s.to_str()}s"
+    }
+}
+
+## ---- Multi-File Bundle Collection & Workspace Commands ----------------------
+
+bundle_add : Model, List(Str) -> Model
+bundle_add = |model, words| {
+    ticket = Commands.arg(words, 1)
+    if List.len(words) != 2 {
+        Commands.fail(model, "Use bundle-add <ticket> to add a drop to the backup bundle.")
+    } else {
+        match find(model, ticket) {
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Ok(_) => {
+                if List.any(model.bundle, |t| t == ticket) {
+                    bump_ws(show(model, bundle_lines(model), "Ticket ${ticket} is already in the bundle."), "bundle-add ${ticket}")
+                } else if List.len(model.bundle) >= max_bundle {
+                    Commands.fail(model, "Bundle holds at most 32 drops. Use bundle-clear first.")
+                } else {
+                    next = { ..model, bundle: List.append(model.bundle, ticket) }
+                    bump_ws(show(next, bundle_lines(next), "Added ${ticket} to bundle (${List.len(next.bundle).to_str()} drop(s))."), "bundle-add ${ticket}")
+                }
+            }
+        }
+    }
+}
+
+bundle_list : Model, List(Str) -> Model
+bundle_list = |model, words| {
+    if List.len(words) != 1 {
+        Commands.fail(model, "Enter bundle-list on its own.")
+    } else if List.is_empty(model.bundle) {
+        show(model, ["Bundle is empty."], "Use bundle-add <ticket> to collect drops into an IDBUNDLE/2 manifest.")
+    } else {
+        show(model, bundle_lines(model), "Bundle contains ${List.len(model.bundle).to_str()} drop(s).")
+    }
+}
+
+bundle_clear : Model, List(Str) -> Model
+bundle_clear = |model, words| {
+    if List.len(words) != 1 {
+        Commands.fail(model, "Enter bundle-clear on its own.")
+    } else {
+        next = { ..model, bundle: [] }
+        bump_ws(show(next, ["Bundle cleared."], "Cleared bundle collection; drops remain in session."), "bundle-clear")
+    }
+}
+
+bundle_lines : Model -> List(Str)
+bundle_lines = |model| {
+    rows = List.fold(model.bundle, [], |acc, ticket| match find(model, ticket) {
+        Ok(found) => List.append(acc, "${ticket} ${found.item.name} (${bytes_text(found.item.size)}) BLAKE3 ${found.item.digest}")
+        Err(_) => acc
+    })
+    total = List.fold(model.bundle, 0, |acc, ticket| match find(model, ticket) {
+        Ok(found) => acc + found.item.size
+        Err(_) => acc
+    })
+    List.prepend(rows, "Bundle: ${List.len(rows).to_str()} drop(s), ${bytes_text(total)}")
+}
+
+is_valid_name : Str -> Bool
+is_valid_name = |name| {
+    bytes = Str.to_utf8(name)
+    len = List.len(bytes)
+    len >= 1 and len <= 40 and bytes != [46] and !has_dotdot(bytes, 0, Bool.False) and List.all(bytes, is_name_byte)
+}
+
+save_preset : Model, List(Str) -> Model
+save_preset = |model, words| {
+    pname = Commands.arg(words, 1)
+    if List.len(words) != 2 or !is_valid_name(pname) {
+        Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
+    } else {
+        match List.last(model.drops) {
+            Err(_) => Commands.fail(model, "Create a drop before saving a preset.")
+            Ok(last_drop) => {
+                cmd = drop_command(last_drop)
+                if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
+                    Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
+                } else {
+                    presets = if List.any(model.presets, |p| p.name == pname) {
+                        List.map(model.presets, |p| if p.name == pname { { name: pname, command: cmd } } else { p })
+                    } else {
+                        List.append(model.presets, { name: pname, command: cmd })
+                    }
+                    bump_ws({ ..model, presets, ok: Bool.True, message: "Saved preset '${pname}'." }, "save ${pname}")
+                }
+            }
+        }
+    }
+}
+
+load_preset : Model, List(Str), U64 -> Model
+load_preset = |model, words, depth| {
+    pname = Commands.arg(words, 1)
+    if List.len(words) != 2 {
+        Commands.fail(model, "Use load <name> to replay a saved drop preset.")
+    } else if depth > 0 {
+        Commands.fail(model, "Nested load is not allowed.")
+    } else {
+        match List.find_first(model.presets, |p| p.name == pname) {
+            Err(_) => Commands.fail(model, "No saved preset named '${pname}'.")
+            Ok(found) => {
+                replayed = run_raw(model, found.command, depth + 1)
+                if replayed.ok { { ..replayed, message: "Loaded preset '${pname}': ${replayed.message}" } } else { replayed }
+            }
+        }
+    }
+}
+
+list_presets : Model, List(Str) -> Model
+list_presets = |model, words| {
+    if List.len(words) != 1 {
+        Commands.fail(model, "Enter presets on its own.")
+    } else if List.is_empty(model.presets) {
+        show(model, ["No saved presets."], "No saved presets yet. Use save <name>.")
+    } else {
+        rows = List.map(model.presets, |p| "${p.name}: ${p.command}")
+        show(model, rows, "Listing ${List.len(model.presets).to_str()} saved preset(s).")
+    }
+}
+
+unsave_preset : Model, List(Str) -> Model
+unsave_preset = |model, words| {
+    pname = Commands.arg(words, 1)
+    if List.len(words) != 2 {
+        Commands.fail(model, "Use unsave <name> to remove a preset.")
+    } else if !List.any(model.presets, |p| p.name == pname) {
+        Commands.fail(model, "No saved preset named '${pname}'.")
+    } else {
+        next_presets = List.keep_if(model.presets, |p| p.name != pname)
+        bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}")
+    }
+}
+
+show_history : Model, List(Str) -> Model
+show_history = |model, words| {
+    if List.len(words) != 1 {
+        Commands.fail(model, "Enter history on its own.")
+    } else {
+        hist = effective_history(model)
+        if List.is_empty(hist) {
+            show(model, ["No command history yet."], "No commands recorded yet.")
+        } else {
+            rows = List.map_with_index(hist, |entry, i| "${(i + 1).to_str()}. ${entry}")
+            show(model, rows, "Showing ${List.len(hist).to_str()} history entries.")
+        }
+    }
+}
+
+## ---- Core Drop Operations ---------------------------------------------------
 
 ## The BLAKE3 digest of the drop's bytes, hashed from the content itself.
 content_digest : Bool, U64, Str -> Str
@@ -238,22 +502,22 @@ refusal = |model, ticket, item| {
 
 get : Model, List(Str) -> Model
 get = |model, words| {
-    ticket = arg(words, 1)
-    expected = arg(words, 2)
+    ticket = Commands.arg(words, 1)
+    expected = Commands.arg(words, 2)
     if List.len(words) < 2 or List.len(words) > 3 {
-        fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
+        Commands.fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => match refusal(model, ticket, found.item) {
-                Ok(reason) => fail(model, reason)
+                Ok(reason) => Commands.fail(model, reason)
                 Err(Open) => {
                     item = found.item
                     received = content_digest(item.fixture, item.size, item.text)
                     if received != item.digest {
-                        fail(model, "The received bytes do not match the ticket's BLAKE3 digest, so the download is refused.")
+                        Commands.fail(model, "The received bytes do not match the ticket's BLAKE3 digest, so the download is refused.")
                     } else if expected != "" and expected != received {
-                        fail(model, "The bytes hash to ${received}, not the digest you gave, so the download is refused.")
+                        Commands.fail(model, "The bytes hash to ${received}, not the digest you gave, so the download is refused.")
                     } else {
                         used = item.downloads + 1
                         drops = List.set(model.drops, found.index, { ..item, downloads: used }) ?? model.drops
@@ -278,31 +542,31 @@ get = |model, words| {
 wait : Model, List(Str) -> Model
 wait = |model, words| {
     if List.len(words) != 2 {
-        fail(model, "Enter wait and a time, like wait 30m.")
+        Commands.fail(model, "Enter wait and a time, like wait 30m.")
     } else {
-        match parse_span(arg(words, 1)) {
+        match parse_span(Commands.arg(words, 1)) {
             Ok(seconds) if model.clock + seconds <= max_clock => {
                 moved = { ..model, clock: model.clock + seconds }
                 show(moved, list_lines(moved), "Session time is now ${duration_or_zero(moved.clock)}.")
             }
-            Ok(_) => fail(model, "A session can run for at most 365 days.")
-            Err(_) => fail(model, "Give a time from 1s to 365d, like 45s, 30m, 1h or 2d.")
+            Ok(_) => Commands.fail(model, "A session can run for at most 365 days.")
+            Err(_) => Commands.fail(model, "Give a time from 1s to 365d, like 45s, 30m, 1h or 2d.")
         }
     }
 }
 
 revoke : Model, List(Str) -> Model
 revoke = |model, words| {
-    ticket = arg(words, 1)
+    ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
+        Commands.fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => {
                 item = found.item
                 if item.revoked {
-                    fail(model, "Ticket ${ticket} is already revoked.")
+                    Commands.fail(model, "Ticket ${ticket} is already revoked.")
                 } else {
                     revoked = { ..model, drops: List.set(model.drops, found.index, { ..item, revoked: Bool.True }) ?? model.drops }
                     show(revoked, list_lines(revoked), "Ticket ${ticket} is revoked; later downloads are refused.")
@@ -314,18 +578,18 @@ revoke = |model, words| {
 
 show_qr : Model, List(Str) -> Model
 show_qr = |model, words| {
-    ticket = arg(words, 1)
+    ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
-        fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
+        Commands.fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => {
                 item = found.item
                 uri = "id://drop/${ticket}?blake3=${item.digest}"
                 match Qr.encode(uri, M) {
                     Ok(matrix) => show(model, List.append(Str.split_on(Qr.to_halfblock(matrix), "\n"), uri), "Scan the code to receive ${item.name}.")
-                    Err(_) => fail(model, "The ticket could not be drawn as a QR code.")
+                    Err(_) => Commands.fail(model, "The ticket could not be drawn as a QR code.")
                 }
             }
         }
@@ -465,11 +729,171 @@ join_units = |big, big_unit, minor, small_unit| {
     if minor == 0 { "${big.to_str()}${big_unit}" } else { "${big.to_str()}${big_unit} ${minor.to_str()}${small_unit}" }
 }
 
-## The state as lines: the session clock, one line per drop and the view.
-## Restore hashes every drop again and refuses a snapshot whose bytes no
-## longer match their digest.
-snapshot : Model -> Str
-snapshot = |model| {
+## ---- Records, Graph Plan & Exact id.backup/v2 NodeBackupManifest ------------
+
+effective_rev : Model -> U64
+effective_rev = |model| if model.ws_rev > 0 { model.ws_rev } else { List.len(model.drops) }
+
+effective_history : Model -> List(Str)
+effective_history = |model| {
+    if !List.is_empty(model.ws_history) {
+        model.ws_history
+    } else {
+        List.map(model.drops, drop_command)
+    }
+}
+
+persistence_hint : Model -> Str
+persistence_hint = |model| {
+    if model.pinned {
+        "pinned_permanent"
+    } else if List.is_empty(model.drops) and List.is_empty(model.presets) and List.is_empty(model.bundle) and List.is_empty(model.ws_history) {
+        "ephemeral"
+    } else {
+        "auto_saved"
+    }
+}
+
+json_bool_str : Bool -> Str
+json_bool_str = |b| if b { "true" } else { "false" }
+
+json_str_list : List(Str) -> Str
+json_str_list = |items| "[${Str.join_with(List.map(items, Line.json_quote), ",")}]"
+
+json_presets : List(Preset) -> Str
+json_presets = |presets| "[${Str.join_with(List.map(presets, |p| "{\"name\":${Line.json_quote(p.name)},\"command\":${Line.json_quote(p.command)}}"), ",")}]"
+
+workspace_export_str : Model -> Str
+workspace_export_str = |model| {
+    hist = effective_history(model)
+    "{\"schema\":\"id.workspace/v1\",\"app_id\":${Line.json_quote(app_id)},\"rev\":${effective_rev(model).to_str()},\"pinned\":${json_bool_str(model.pinned)},\"preset_count\":${List.len(model.presets).to_str()},\"history_count\":${List.len(hist).to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(hist)}}"
+}
+
+graph_proposal_str : Model -> Str
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
+
+u64_le : U64 -> List(U8)
+u64_le = |n| [
+    (n % 256).to_u8_wrap(),
+    ((n / 256) % 256).to_u8_wrap(),
+    ((n / 65536) % 256).to_u8_wrap(),
+    ((n / 16777216) % 256).to_u8_wrap(),
+    ((n / 4294967296) % 256).to_u8_wrap(),
+    ((n / 1099511627776) % 256).to_u8_wrap(),
+    ((n / 281474976710656) % 256).to_u8_wrap(),
+    ((n / 72057594037927936) % 256).to_u8_wrap(),
+]
+
+len_prefixed_str : Str -> List(U8)
+len_prefixed_str = |s| {
+    bytes = Str.to_utf8(s)
+    List.concat(u64_le(List.len(bytes)), bytes)
+}
+
+str_slice_bytes : List(Str) -> List(U8)
+str_slice_bytes = |items| List.fold(items, u64_le(List.len(items)), |acc, item| List.concat(acc, len_prefixed_str(item)))
+
+bytes_lt : List(U8), List(U8), U64 -> Bool
+bytes_lt = |a, b, i| match (List.get(a, i), List.get(b, i)) {
+    (Ok(x), Ok(y)) => if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, i + 1) }
+    (Err(_), Ok(_)) => Bool.True
+    _ => Bool.False
+}
+
+str_lt : Str, Str -> Bool
+str_lt = |a, b| bytes_lt(Str.to_utf8(a), Str.to_utf8(b), 0)
+
+sanitize_segment : Str -> Str
+sanitize_segment = |raw| {
+    cleaned = List.map(Str.to_utf8(raw), |b| if is_name_byte(b) { b } else { 95.U8 })
+    if List.is_empty(cleaned) or cleaned == [46] or has_dotdot(cleaned, 0, Bool.False) { "drop.bin" } else { Str.from_utf8_lossy(cleaned) }
+}
+
+insert_backup_entry : List(BackupEntry), BackupEntry -> List(BackupEntry)
+insert_backup_entry = |sorted, item| {
+    if List.any(sorted, |e| e.name == item.name) {
+        sorted
+    } else {
+        split = List.fold(sorted, { before: [], after: [], placed: Bool.False }, |acc, cur| {
+            if !acc.placed and str_lt(item.name, cur.name) {
+                { before: List.append(acc.before, item), after: List.append(acc.after, cur), placed: Bool.True }
+            } else if acc.placed {
+                { ..acc, after: List.append(acc.after, cur) }
+            } else {
+                { ..acc, before: List.append(acc.before, cur) }
+            }
+        })
+        if split.placed { List.concat(split.before, split.after) } else { List.append(split.before, item) }
+    }
+}
+
+concat_all : List(List(U8)) -> List(U8)
+concat_all = |chunks| List.fold(chunks, [], |acc, c| List.concat(acc, c))
+
+backup_manifest_str : Model -> Str
+backup_manifest_str = |model| {
+    schema = "id.backup/v2"
+    node_id = "local-node"
+    backup_id = "${app_id}-rev-${effective_rev(model).to_str()}"
+    ws_bytes = Str.to_utf8(workspace_export_str(model))
+    ws_entry : BackupEntry
+    ws_entry = {
+        name: "instances/${app_id}/workspace.json",
+        media_type: "application/json",
+        length: List.len(ws_bytes),
+        blake3: Blake3.hash_bytes(ws_bytes),
+        kind: "instance_artifact",
+    }
+    drop_entries = List.map_with_index(model.drops, |item, i| {
+        safe = sanitize_segment(item.name)
+        {
+            name: "instances/${app_id}/drops/d${(i + 1).to_str()}-${safe}",
+            media_type: if item.fixture { "application/octet-stream" } else { "text/plain" },
+            length: item.size,
+            blake3: item.digest,
+            kind: "instance_artifact",
+        }
+    })
+    entries = List.fold(List.prepend(drop_entries, ws_entry), [], insert_backup_entry)
+    domain = List.append(Str.to_utf8("developing-today/id/node-backup-manifest/v2"), 0.U8)
+    head = concat_all([
+        domain,
+        len_prefixed_str(schema),
+        len_prefixed_str(node_id),
+        len_prefixed_str(backup_id),
+        u64_le(0),
+        str_slice_bytes([]),
+        str_slice_bytes([]),
+        str_slice_bytes([app_id]),
+        u64_le(List.len(entries)),
+    ])
+    full_buf = List.fold(entries, head, |acc, e| {
+        List.concat(
+            acc,
+            concat_all([
+                len_prefixed_str(e.name),
+                len_prefixed_str(e.media_type),
+                u64_le(e.length),
+                len_prefixed_str(e.blake3),
+                len_prefixed_str(e.kind),
+            ]),
+        )
+    })
+    manifest_digest = Blake3.hash_bytes(full_buf)
+    entries_json = "[${Str.join_with(List.map(entries, |e| "{\"name\":${Line.json_quote(e.name)},\"media_type\":${Line.json_quote(e.media_type)},\"length\":${e.length.to_str()},\"blake3\":${Line.json_quote(e.blake3)},\"kind\":${Line.json_quote(e.kind)}}"), ",")}]"
+    "{\"schema\":${Line.json_quote(schema)},\"node_id\":${Line.json_quote(node_id)},\"backup_id\":${Line.json_quote(backup_id)},\"created_at_ms\":0,\"stores\":[],\"worlds\":[],\"instances\":[${Line.json_quote(app_id)}],\"entries\":${entries_json},\"manifest_digest\":${Line.json_quote(manifest_digest)}}"
+}
+
+records : Model -> Str
+records = |model| {
+    "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(model.lines)},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))},\"backup_manifest\":${backup_manifest_str(model)}}"
+}
+
+## ---- Dual-Mode Snapshot / Restore -------------------------------------------
+
+legacy_snapshot : Model -> Str
+legacy_snapshot = |model| {
     drops = List.map(model.drops, |item| {
         common = "${item.created.to_str()} ${item.ttl.to_str()} ${item.limit.to_str()} ${item.downloads.to_str()} ${flag(item.revoked)} ${item.digest}"
         if item.fixture { "drop ${item.name} ${item.size.to_str()} ${common}" } else { "text ${item.name} ${common} ${item.text}" }
@@ -480,22 +904,114 @@ snapshot = |model| {
     Str.join_with(List.concat(List.concat(head, drops), tail), "\n")
 }
 
+snapshot : Model -> Str
+snapshot = |model| {
+    if !has_workspace_state(model) {
+        legacy_snapshot(model)
+    } else {
+        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"legacy\":${Line.json_quote(legacy_snapshot(model))},\"bundle\":${json_str_list(model.bundle)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)}}"
+    }
+}
+
 flag : Bool -> Str
 flag = |b| if b { "1" } else { "0" }
 
-restore : Str -> Model
-restore = |text| {
+json_str : RocJson, Str -> Str
+json_str = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_string(v) { Ok(s) => s, Err(_) => "" }
+    Err(_) => ""
+}
+
+json_bool : RocJson, Str -> Bool
+json_bool = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_bool(v) { Ok(b) => b, Err(_) => Bool.False }
+    Err(_) => Bool.False
+}
+
+json_u64 : RocJson, Str -> U64
+json_u64 = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => match U64.from_str(s) {
+            Ok(n) if n <= 999999999999999999 => n
+            _ => 0
+        }
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
+
+json_array : RocJson, Str -> List(RocJson)
+json_array = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_array(v) { Ok(items) => items, Err(_) => [] }
+    Err(_) => []
+}
+
+restore_legacy : Str -> Try(Model, [BadSnapshot])
+restore_legacy = |text| {
     rows = Str.split_on(text, "\n")
     if Str.count_utf8_bytes(text) > 65536 or List.first(rows) != Ok("file-drop-share 1") {
-        init(0)
+        Err(BadSnapshot)
     } else {
         parsed = List.fold(List.drop_first(rows, 1), Ok({ ..init(0), lines: [] }), |acc, row| match acc {
             Ok(model) => restore_row(model, row)
             Err(e) => Err(e)
         })
         match parsed {
-            Ok(model) if snapshot(model) == text => model
-            _ => init(0)
+            Ok(model) if legacy_snapshot(model) == text => Ok(model)
+            _ => Err(BadSnapshot)
+        }
+    }
+}
+
+restore_json : Str -> Model
+restore_json = |text| match RocJson.decode_bounded(text, 65536) {
+    Err(_) => init(0)
+    Ok(doc) => {
+        if json_str(doc, "schema") != "id.workspace/v1" or json_str(doc, "app_id") != app_id {
+            init(0)
+        } else {
+            match restore_legacy(json_str(doc, "legacy")) {
+                Err(_) => init(0)
+                Ok(base) => {
+                    pinned = json_bool(doc, "pinned")
+                    ws_rev = json_u64(doc, "ws_rev")
+                    bundle = List.fold(List.take_first(json_array(doc, "bundle"), max_bundle), [], |acc, item| match RocJson.as_string(item) {
+                        Ok(ticket) => match find(base, ticket) {
+                            Ok(_) if !List.any(acc, |t| t == ticket) => List.append(acc, ticket)
+                            _ => acc
+                        }
+                        Err(_) => acc
+                    })
+                    presets = List.fold(List.take_first(json_array(doc, "presets"), max_presets), [], |acc, item| {
+                        pname = json_str(item, "name")
+                        pcmd = json_str(item, "command")
+                        if is_valid_name(pname) and pcmd != "" and Str.count_utf8_bytes(pcmd) <= max_command_bytes and !List.any(acc, |p| p.name == pname) {
+                            List.append(acc, { name: pname, command: pcmd })
+                        } else {
+                            acc
+                        }
+                    })
+                    ws_history = List.fold(List.take_first(json_array(doc, "history"), max_history), [], |acc, item| match RocJson.as_string(item) {
+                        Ok(s) if s != "" and Str.count_utf8_bytes(s) <= max_command_bytes => List.append(acc, s)
+                        _ => acc
+                    })
+                    { ..base, bundle, presets, pinned, ws_rev, ws_history }
+                }
+            }
+        }
+    }
+}
+
+restore : Str -> Model
+restore = |text| {
+    if text == "" or Str.count_utf8_bytes(text) > 65536 {
+        init(0)
+    } else if Str.starts_with(text, "{") {
+        restore_json(text)
+    } else {
+        match restore_legacy(text) {
+            Ok(model) => model
+            Err(_) => init(0)
         }
     }
 }
@@ -504,13 +1020,13 @@ restore_row : Model, Str -> Try(Model, [BadSnapshot])
 restore_row = |model, row| {
     words = Str.split_on(row, " ")
     rest = Str.join_with(List.drop_first(words, 1), " ")
-    match arg(words, 0) {
+    match Commands.arg(words, 0) {
         "clock" => match U64.from_str(rest) {
             Ok(n) if n <= max_clock => Ok({ ..model, clock: n })
             _ => Err(BadSnapshot)
         }
-        "drop" => restore_drop(model, arg(words, 1), arg(words, 2), List.drop_first(words, 3), "")
-        "text" => restore_drop(model, arg(words, 1), "0", List.take_first(List.drop_first(words, 2), 6), Str.join_with(List.drop_first(words, 8), " "))
+        "drop" => restore_drop(model, Commands.arg(words, 1), Commands.arg(words, 2), List.drop_first(words, 3), "")
+        "text" => restore_drop(model, Commands.arg(words, 1), "0", List.take_first(List.drop_first(words, 2), 6), Str.join_with(List.drop_first(words, 8), " "))
         "ok" => Ok({ ..model, ok: rest == "1" })
         "message" => Ok({ ..model, message: rest })
         "line" => Ok({ ..model, lines: List.append(model.lines, rest) })
@@ -527,20 +1043,18 @@ restore_drop = |model, name, size_text, fields, text| {
     limit = List.get(values, 2) ?? 0
     downloads = List.get(values, 3) ?? max_clock
     size = if fixture { U64.from_str(size_text) ?? (max_size + 1) } else { Str.count_utf8_bytes(text) }
-    digest = arg(fields, 5)
+    digest = Commands.arg(fields, 5)
     sane = List.len(fields) == 6 and created <= model.clock and ttl >= 60 and ttl <= 604800 and limit >= 1 and limit <= 100 and downloads <= limit and size <= max_size
-    name_ok = Str.count_utf8_bytes(name) >= 1 and Str.count_utf8_bytes(name) <= 64
-    if !sane or !name_ok or List.len(model.drops) >= max_drops or content_digest(fixture, size, text) != digest {
+    if !sane or !is_safe_drop_name(name) or List.len(model.drops) >= max_drops or content_digest(fixture, size, text) != digest {
         Err(BadSnapshot)
     } else {
-        item = { name, size, fixture, text, digest, created, ttl, limit, downloads, revoked: arg(fields, 4) == "1" }
+        item = { name, size, fixture, text, digest, created, ttl, limit, downloads, revoked: Commands.arg(fields, 4) == "1" }
         Ok({ ..model, drops: List.append(model.drops, item) })
     }
 }
 
-## The golden fixture: 1,000,000 bytes in the test vector pattern hash to
-## 5e82c663..., the value an independent BLAKE3 implementation checked
-## against the published vectors computes (see test-web.mjs).
+## ---- Existing Oracles (All Preserved 100%) ----------------------------------
+
 golden = "5e82c663d164c54e4fcdfcd70e3ca464662228bdbad45cce2e0c2bff999064ef"
 
 expect {
@@ -562,8 +1076,6 @@ expect {
     and lines(fourth) == lines(third)
 }
 
-## Smaller drops keep the other checks quick: 4 KiB in the same pattern is
-## a published test vector.
 small : Model
 small = update(init(0), 1, "drop report.bin 4KiB")
 
@@ -571,7 +1083,6 @@ vector_4096 = "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969"
 
 expect lines(small) == ["Ticket d1-01509401 for report.bin, 4,096 bytes", "BLAKE3 ${vector_4096}", "Open for 1h, 3 downloads allowed"]
 
-# The lease runs out exactly at its lifetime.
 expect {
     dropped = small
     almost = update(dropped, 1, "wait 59m")
@@ -580,7 +1091,6 @@ expect {
     and late.message == "Ticket d1-01509401 expired 1h after it was dropped, so it is refused."
 }
 
-# An empty file has the published empty-input digest.
 expect {
     empty = update(init(0), 1, "drop empty.txt 0 10m 1")
     lines(empty) == ["Ticket d1-af1349b9 for empty.txt, 0 bytes", "BLAKE3 af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262", "Open for 10m, 1 download allowed"]
@@ -588,7 +1098,6 @@ expect {
 
 expect lines(update(init(0), 1, "text note.txt abc")) == ["Ticket d1-6437b3ac for note.txt, 3 bytes", "BLAKE3 6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85", "Open for 1h, 3 downloads allowed"]
 
-# Errors keep the previous result and change nothing.
 expect {
     dropped = small
     bad = [
@@ -627,9 +1136,59 @@ expect {
     List.last(lines(shown)) == Ok("id://drop/d1-01509401?blake3=${vector_4096}") and List.len(lines(shown)) > 20
 }
 
-# A snapshot whose bytes no longer match the digest does not restore.
 expect {
     saved = snapshot(update(init(0), 1, "text note.txt abc"))
     restore(Str.join_with(Str.split_on(saved, " abc\n"), " abd\n")) == init(0)
     and restore(saved) == update(init(0), 1, "text note.txt abc")
+}
+
+## ---- Hardened M4 Oracles ----------------------------------------------------
+
+expect {
+    m1 = update(small, 1, "text note.txt hello backup bundle")
+    m2 = update(m1, 1, "bundle-add d1-01509401")
+    m3 = update(m2, 1, "save latest")
+    m4 = update(m3, 1, "pin")
+    rec = records(m4)
+    snap = snapshot(m4)
+    restored = restore(snap)
+    m2.ok
+    and List.len(m4.bundle) == 1
+    and Str.starts_with(snap, "{")
+    and restored == m4
+    and Str.contains(rec, "\"schema\":\"id.backup/v2\"")
+    and Str.contains(rec, "\"manifest_digest\":\"")
+    and Str.contains(rec, "\"persistence_hint\":\"pinned_permanent\"")
+    and Str.contains(rec, "\"graph_proposal\":")
+    and Str.contains(records(init(0)), "\"persistence_hint\":\"ephemeral\"")
+    and Str.contains(records(small), "\"persistence_hint\":\"auto_saved\"")
+    and restore("{broken") == init(0)
+}
+
+# Regression (Challenge 3): path-traversal filenames and preset names are rejected upfront.
+expect {
+    bad_cmds = ["drop . 100", "drop .. 100", "drop ../etc/passwd 100", "drop a/b 100", "drop a\\b 100", "text .. secret", "text a/b secret", "save .", "save .."]
+    List.all(bad_cmds, |cmd| !update(small, 1, cmd).ok)
+}
+
+# Regression (Challenge 3 / M5): restore rejects traversal drop names in both legacy and id.workspace/v1 snapshots.
+expect {
+    bad_names = ["../etc/passwd", ".", "..", "a/b", "a\\b", "a..b"]
+    List.all(bad_names, |bad| {
+        legacy = "file-drop-share 1\nclock 0\ndrop ${bad} 0 0 3600 3 0 0 af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262\nok 1\nmessage ok"
+        wrapped = "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"file-drop-share\",\"legacy\":${Line.json_quote(legacy)},\"bundle\":[],\"pinned\":false,\"ws_rev\":1,\"presets\":[],\"history\":[]}"
+        restore(legacy) == init(0) and restore(wrapped) == init(0)
+    })
+}
+
+# Regression (F5): U64::MAX ws_rev snapshot restores cleanly and pin does not overflow.
+expect {
+    snap = "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"file-drop-share\",\"legacy\":${Line.json_quote(legacy_snapshot(init(0)))},\"bundle\":[],\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}"
+    m = restore(snap)
+    after = update(m, 1, "pin")
+    m.ws_rev == 0
+    and after.ok
+    and after.pinned
+    and after.ws_rev == 1
+    and bump_ws({ ..m, ws_rev: 18446744073709551615 }, "pin").ws_rev == 18446744073709551615
 }

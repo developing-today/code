@@ -426,8 +426,16 @@ document.body.classList.toggle("campaign",tactical);
 document.body.classList.toggle("surfing",live);
 addEventListener("hashchange",()=>location.reload());
 try {
-  game=guest ? await WebWasmApp.instantiate(Uint8Array.from(atob(guest),c=>c.charCodeAt(0))) :
-    await WebWasmApp.load("../player/apps/aurora-reach-web.wasm");
+  // Retain the installed bytes for isolated Wake Rush playback. Replays
+  // cannot provide a URL or cause a second network request.
+  let bytes=guest ? Uint8Array.from(atob(guest),c=>c.charCodeAt(0)) : null;
+  const url="../player/apps/aurora-reach-web.wasm";
+  if(live && !bytes) {
+    const response=await fetch(url);
+    if(!response.ok)throw Error("Unable to load Wake Rush.");
+    bytes=await response.arrayBuffer();
+  }
+  game=bytes ? await WebWasmApp.instantiate(bytes) : await WebWasmApp.load(url);
   if(ocean) {
     document.title="Free sail · Aurora Reach";
     restore();
@@ -439,7 +447,7 @@ try {
   } else if(tactical) {
     document.title="Last Rescue · Aurora Reach";
     mountRescue(game);
-  } else mountSurf(game);
+  } else mountSurf(game,()=>WebWasmApp.instantiate(bytes));
 } catch (error) {
   text("surfMessage","Couldn’t load Wake Rush. Reload the game to try again.");
   text("dispatch","Unable to load the rescue boat. Reload to try again.");

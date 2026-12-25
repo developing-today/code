@@ -8,8 +8,11 @@
 //! module at its historical `id::` path, so no call site outside the
 //! moved modules changed.
 //!
-//! This crate depends on `id-core` for [`id_core::json_unique`] only;
-//! the dependency points one way — `id-core` never names this crate.
+//! This crate depends on `id-core` for shared leaf primitives
+//! (`abuse`, `canonical_cbor`, `freshness`, `graph`, `id_shape`,
+//! `jini_lease`, [`id_core::json_unique`], `presentation_policy`, and
+//! `signed_envelope`); the dependency points one way — `id-core` never
+//! names this crate.
 
 pub mod abuse_terms;
 pub mod account_quota;
@@ -31,9 +34,11 @@ pub mod ceiling_audit;
 pub mod composition_purity;
 pub mod conformance_kit;
 pub mod constitution;
+pub mod constitution_workflow;
 pub mod creation_cap;
 pub mod declaration;
 pub mod embed_coupling;
+pub mod factory_discreetness;
 pub mod fuel_budget;
 pub mod governance;
 pub mod http_fetch_url;
@@ -43,17 +48,19 @@ pub mod library_attach;
 pub mod library_gate;
 pub mod library_manifest;
 pub mod library_resolution;
-pub mod membrane;
+pub mod lock_diff;
 pub mod mcp_attach;
 pub mod mcp_bridge;
 pub mod mcp_gateway;
 pub mod mcp_policy;
+pub mod membrane;
 pub mod owner_review;
 pub mod parcel;
 pub mod performance_rank;
 pub mod platform_declaration;
 pub mod platform_performance;
 pub mod platform_performance_fixture;
+pub mod population_budget;
 pub mod portal;
 pub mod preflight;
 pub mod preflight_text;

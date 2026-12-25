@@ -1,0 +1,1708 @@
+import daily.Daily
+import replay.Overlay
+import json.JsonText
+import lib.RocText
+
+## Daily Lexicon — daily seeded five-letter word & trivia sprint.
+## Wraps id-daily-lexicon (duplicate-aware G/Y/. grading, daily state, replay
+## verification) and id-replay-overlay (simultaneous multi-attempt ghost
+## timeline, failure markers, playback controls, and canonical JSON export).
+
+PuzzleMode : [DailyMode, SprintMode]
+
+RoundStatus : [Playing, Won, Lost]
+
+WordEntry : {
+    word : Str,
+    category : Str,
+    difficulty : Str,
+    clue : Str,
+    fact : Str,
+}
+
+GradedRow : {
+    guess : Str,
+    marks : List(Daily.Mark),
+    marks_str : Str,
+    exact_count : U64,
+    present_count : U64,
+}
+
+Model : {
+    seed : U64,
+    day : U64,
+    mode : PuzzleMode,
+    sprint_index : U64,
+    round : U64,
+    answer : Str,
+    daily_state : Daily.State,
+    rows : List(GradedRow),
+    status : RoundStatus,
+    hard_mode : Bool,
+    clue_revealed : Bool,
+    clues_used : U64,
+    games_played : U64,
+    games_won : U64,
+    games_lost : U64,
+    current_streak : U64,
+    max_streak : U64,
+    dist : List(U64),
+    round_score : U64,
+    total_score : U64,
+    archived : Bool,
+    timeline : Overlay.Timeline,
+    replay_ctrl : Overlay.Control,
+    replay_filter : Overlay.Filter,
+    command_log : List(Str),
+    notice : Str,
+    inspect : Str,
+}
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
+}
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+max_seed : U64
+max_seed = 1000000
+
+max_guesses : U64
+max_guesses = 6
+
+max_command_log : U64
+max_command_log = 240
+
+max_overlay_attempts : U64
+max_overlay_attempts = 32
+
+max_line_width : U64
+max_line_width = 78
+
+# ---------------------------------------------------------------------------
+# Curated Word Pool (96 entries: 0..31 match Daily.solution(0..31) exactly)
+# ---------------------------------------------------------------------------
+
+word_bank : List(WordEntry)
+word_bank = [
+    # 0..31: Exact Daily.roc bank with trivia clues and short facts
+    { word: "amber", category: "Nature", difficulty: "easy", clue: "Fossilized tree resin prized for warm golden jewelry.", fact: "Amber can preserve insects and pollen for tens of millions of years." },
+    { word: "apart", category: "Usage", difficulty: "easy", clue: "Separated in space or time; also means into pieces.", fact: "Notice the repeated A: a classic test of duplicate-letter scoring." },
+    { word: "basil", category: "Culinary", difficulty: "easy", clue: "Fragrant green herb at the heart of Genovese pesto.", fact: "Sweet basil belongs to the mint family, Lamiaceae." },
+    { word: "birch", category: "Nature", difficulty: "easy", clue: "Deciduous tree famous for pale, peeling papery bark.", fact: "Birch bark is waterproof and was historically used for canoes." },
+    { word: "brisk", category: "Weather", difficulty: "easy", clue: "Energetically quick, or describing crisp cool air.", fact: "Originally tied to quick motion in 16th-century English." },
+    { word: "charm", category: "Culture", difficulty: "easy", clue: "A small trinket on a bracelet, or a quark flavor.", fact: "The charm quark was predicted in 1970 and discovered in 1974." },
+    { word: "coral", category: "Marine", difficulty: "easy", clue: "Reef-building marine colony sharing a name with pink-red.", fact: "Stony corals secrete calcium carbonate skeletons over centuries." },
+    { word: "crane", category: "Avian", difficulty: "easy", clue: "Tall wading bird and a towering construction machine.", fact: "Popularized as a strong opening word in five-letter word games." },
+    { word: "daisy", category: "Botany", difficulty: "easy", clue: "White-rayed meadow flower with a bright yellow disk.", fact: "Its name comes from Old English daeges eage, meaning day's eye." },
+    { word: "drape", category: "Craft", difficulty: "easy", clue: "To hang cloth loosely in folds, as by a window.", fact: "Tailors also speak of a fabric's drape to describe how it falls." },
+    { word: "ember", category: "Element", difficulty: "easy", clue: "A glowing coal lingering after a campfire dies down.", fact: "Watch the twin E's; embers stay hot long after flames vanish." },
+    { word: "fable", category: "Literary", difficulty: "easy", clue: "Short moral tale often starring clever talking animals.", fact: "Aesop's fables have been retold for over 2,500 years." },
+    { word: "fiber", category: "Science", difficulty: "easy", clue: "Threadlike strand in textiles, diets, or glass optics.", fact: "Optical fibers guide light pulses via total internal reflection." },
+    { word: "flint", category: "Geology", difficulty: "easy", clue: "Hard silica rock struck with steel to throw sparks.", fact: "Prehistoric toolmakers knapped flint to form razor-sharp blades." },
+    { word: "gleam", category: "Light", difficulty: "easy", clue: "A soft, brief flash of reflected brightness or shine.", fact: "Shares a Germanic root with glimmer and glow." },
+    { word: "grain", category: "Agrarian", difficulty: "easy", clue: "Harvested cereal seed, or the directional pattern in wood.", fact: "A troy grain was historically based on one barleycorn's weight." },
+    { word: "hatch", category: "Design", difficulty: "easy", clue: "Deck opening on a ship, or emerging from an egg.", fact: "Cross-hatching uses intersecting lines to shade ink drawings." },
+    { word: "ivory", category: "History", difficulty: "easy", clue: "Cream-white shade named for traditional piano keys.", fact: "Modern concert keys use durable polymers instead of tusk." },
+    { word: "lemon", category: "Culinary", difficulty: "easy", clue: "Bright yellow citrus rich in tart citric acid.", fact: "Eighteenth-century sailors used citrus juice to prevent scurvy." },
+    { word: "lilac", category: "Botany", difficulty: "easy", clue: "Scented spring shrub with clusters of pale violet blooms.", fact: "Contains two L's; its name traces back to Persian nilak." },
+    { word: "maple", category: "Nature", difficulty: "easy", clue: "Autumn tree celebrated for winged seeds and sweet sap.", fact: "It takes about 40 gallons of sap to boil down 1 gallon of syrup." },
+    { word: "oasis", category: "Geography", difficulty: "easy", clue: "Fertile green spring sheltering life inside a desert.", fact: "Features twin S's and traces to an ancient Egyptian word." },
+    { word: "ocean", category: "Marine", difficulty: "easy", clue: "Vast continuous salt-water basin covering Earth's crust.", fact: "Earth's oceans hold roughly 97 percent of all planetary water." },
+    { word: "pearl", category: "Marine", difficulty: "easy", clue: "Iridescent gem formed from concentric layers of nacre.", fact: "Unlike mined gems, pearls are produced by living mollusks." },
+    { word: "piano", category: "Music", difficulty: "easy", clue: "Hammer-struck keyboard instrument with 88 standard keys.", fact: "Short for pianoforte, Italian for soft-loud." },
+    { word: "plume", category: "Avian", difficulty: "easy", clue: "An ornamental feather, or a rising column of smoke.", fact: "Volcanic ash plumes can climb higher than cruising airliners." },
+    { word: "quilt", category: "Craft", difficulty: "easy", clue: "Layered, stitched bedcover often sewn in geometric blocks.", fact: "Quilting binds top cloth, warm batting, and backing together." },
+    { word: "river", category: "Geography", difficulty: "easy", clue: "Flowing freshwater channel winding toward lake or sea.", fact: "Twin R letters prompt players to watch left-to-right grading." },
+    { word: "slate", category: "Geology", difficulty: "easy", clue: "Fine-grained metamorphic rock split for roofs and boards.", fact: "Also a classic favorite word-game starter alongside crane." },
+    { word: "stone", category: "Geology", difficulty: "easy", clue: "Solid mineral mass, or a British unit of 14 pounds.", fact: "Ancient builders shaped stone arches without needing mortar." },
+    { word: "tulip", category: "Botany", difficulty: "easy", clue: "Cup-shaped spring bulb once driving a Dutch craze.", fact: "Tulip mania peaked in the Dutch Republic around 1637." },
+    { word: "woven", category: "Craft", difficulty: "easy", clue: "Interlaced from warp and weft threads on a loom.", fact: "Looms were early programmable machines via Jacquard punch cards." },
+    # 32..95: Extended curated pool (64 words with trivia & duplicate-letter drills)
+    { word: "abbey", category: "History", difficulty: "med", clue: "Monastic complex of buildings headed by an abbot.", fact: "Westminster Abbey has hosted English coronations since 1066." },
+    { word: "acorn", category: "Nature", difficulty: "easy", clue: "Nut with a textured cupule produced by oak trees.", fact: "A single mature oak can drop thousands of acorns in a mast year." },
+    { word: "agate", category: "Geology", difficulty: "med", clue: "Banded chalcedony quartz found inside volcanic cavities.", fact: "Every agate slice reveals a unique concentric mineral history." },
+    { word: "alley", category: "Urban", difficulty: "med", clue: "Narrow rear lane, or the polished track for bowling.", fact: "Skittle alleys evolved into ten-pin lanes in the 19th century." },
+    { word: "alloy", category: "Science", difficulty: "med", clue: "Metallic blend such as bronze or stainless steel.", fact: "Bronze mixes copper with tin to gain strength and lower melting." },
+    { word: "anvil", category: "Craft", difficulty: "easy", clue: "Heavy iron block where blacksmiths hammer hot steel.", fact: "The ear's middle bone, incus, is Latin for anvil." },
+    { word: "apple", category: "Culinary", difficulty: "easy", clue: "Crisp orchard fruit whose seeds contain a mild toxin.", fact: "Over 7,500 apple cultivars are grown worldwide." },
+    { word: "array", category: "Computing", difficulty: "med", clue: "Contiguous indexed sequence of elements in memory.", fact: "O(1) random access makes arrays a cornerstone data structure." },
+    { word: "arrow", category: "History", difficulty: "easy", clue: "Fletched projectile launched from a bow or road sign.", fact: "Balanced feathers spin an arrow in flight for stability." },
+    { word: "aspen", category: "Nature", difficulty: "easy", clue: "Highland tree whose leaves tremble in light breezes.", fact: "One clonal quaking aspen colony can share a single root system." },
+    { word: "atlas", category: "Geography", difficulty: "easy", clue: "Bound collection of maps, named for a mythic Titan.", fact: "Gerardus Mercator popularized the title in 1595." },
+    { word: "attic", category: "Home", difficulty: "med", clue: "Topmost room tucked directly beneath a pitched roof.", fact: "Originally referenced classical architecture of Attica, Greece." },
+    { word: "azure", category: "Color", difficulty: "med", clue: "Clear sky-blue hue associated with lapis lazuli.", fact: "Travels through Old French and Arabic from Persian lazhward." },
+    { word: "badge", category: "Culture", difficulty: "easy", clue: "Emblem worn to signal rank, club, or achievement.", fact: "Scouting merit badges inspired modern software achievements." },
+    { word: "berry", category: "Botany", difficulty: "med", clue: "Small fleshy fruit; botanically includes bananas.", fact: "Strawberries are not true berries, whereas grapes and kiwis are." },
+    { word: "bison", category: "Wildlife", difficulty: "easy", clue: "Shaggy largest land mammal in North America.", fact: "Bison can sprint past 30 miles per hour despite huge bulk." },
+    { word: "bloom", category: "Botany", difficulty: "med", clue: "An opened flower, or a powdery wax on ripe plums.", fact: "Algal blooms can turn coastal waters vivid green or crimson." },
+    { word: "briar", category: "Botany", difficulty: "med", clue: "Prickly woody shrub often forming dense thickets.", fact: "Briar root from Mediterranean heath is carved into pipes." },
+    { word: "brook", category: "Geography", difficulty: "med", clue: "A small clear stream rippling over pebbles.", fact: "In Old English, broc meant a marshy stream or watercourse." },
+    { word: "broom", category: "Home", difficulty: "med", clue: "Long-handled brush, or a yellow-flowering shrub.", fact: "Named after the brushy broom plant traditionally bound into heads." },
+    { word: "cacao", category: "Culinary", difficulty: "hard", clue: "Tropical tree pod fermented to make chocolate.", fact: "Double C and double A make this a notorious duplicate puzzle." },
+    { word: "canoe", category: "Travel", difficulty: "easy", clue: "Narrow open boat propelled with single-blade paddles.", fact: "The word entered Europe from Caribbean Taíno canoa." },
+    { word: "cedar", category: "Nature", difficulty: "easy", clue: "Aromatic evergreen whose oils naturally deter moths.", fact: "Ancient Phoenicians prized Lebanon cedar for sturdy ships." },
+    { word: "chalk", category: "Geology", difficulty: "easy", clue: "Soft white limestone formed by microscopic plankton.", fact: "The White Cliffs of Dover grew from Cretaceous coccoliths." },
+    { word: "chess", category: "Games", difficulty: "med", clue: "64-square strategy game decided by checkmate.", fact: "The first four half-moves alone have over 318 billion positions." },
+    { word: "chill", category: "Weather", difficulty: "med", clue: "Moderate bracing cold, or to cool before serving.", fact: "Wind chill describes faster heat loss, not a lower thermometer." },
+    { word: "civic", category: "Wordplay", difficulty: "hard", clue: "Palindrome relating to a city or its citizens.", fact: "Reads identically forward and backward with twin C's and I's." },
+    { word: "cliff", category: "Geography", difficulty: "med", clue: "Steep vertical rock face shaped by sea or ice.", fact: "Double F ends a compact consonant cluster common in English." },
+    { word: "cocoa", category: "Culinary", difficulty: "hard", clue: "Powdered roasted seed base of hot chocolate drinks.", fact: "Swaps vowel order relative to cacao while keeping twin C and O." },
+    { word: "comet", category: "Space", difficulty: "easy", clue: "Icy wanderer growing a glowing tail near the Sun.", fact: "Solar wind always pushes a comet's ion tail away from the Sun." },
+    { word: "crown", category: "History", difficulty: "easy", clue: "Ceremonial circlet, or the visible top of a tooth.", fact: "A tree's crown is the full spread of its upper branches." },
+    { word: "crypt", category: "History", difficulty: "med", clue: "Stone vault beneath a church, or a hidden chamber.", fact: "Rooted in Greek kryptos, meaning hidden, just like crypto." },
+    { word: "delta", category: "Geography", difficulty: "easy", clue: "Fan-shaped river mouth named for a Greek letter.", fact: "Herodotus named the Nile delta for its triangular shape." },
+    { word: "drift", category: "Weather", difficulty: "easy", clue: "Piled snowbank, or slow movement with a current.", fact: "Continental drift was later unified under plate tectonics." },
+    { word: "eager", category: "Usage", difficulty: "med", clue: "Keen and impatiently enthusiastic to begin.", fact: "In computing, eager evaluation computes values immediately." },
+    { word: "eerie", category: "Wordplay", difficulty: "hard", clue: "Strangely unsettling; four of five letters are vowels.", fact: "Triple E makes it one of the sharpest duplicate-letter tests." },
+    { word: "epoch", category: "Computing", difficulty: "med", clue: "Reference instant from which timestamps are counted.", fact: "Unix time counts seconds since January 1, 1970 UTC." },
+    { word: "ferry", category: "Travel", difficulty: "med", clue: "Flat-ended vessel carrying commuters across water.", fact: "Shares its root with the verb to fare, meaning to travel." },
+    { word: "fjord", category: "Geography", difficulty: "hard", clue: "Deep narrow sea inlet carved by ancient glaciers.", fact: "Norway's Sognefjord plunges over 1,300 meters deep." },
+    { word: "flora", category: "Botany", difficulty: "easy", clue: "Collective plant life of a region or geological era.", fact: "Paired with fauna to catalog an ecosystem's living kingdoms." },
+    { word: "fluff", category: "Wordplay", difficulty: "hard", clue: "Soft downy tufts; packs three F's into five letters.", fact: "Great stress test for multiset duplicate-letter feedback." },
+    { word: "forge", category: "Craft", difficulty: "easy", clue: "Hot hearth where metal is heated and shaped.", fact: "Also means creating a counterfeit signature or document." },
+    { word: "frost", category: "Weather", difficulty: "easy", clue: "Delicate ice crystals deposited on chilled surfaces.", fact: "Forms directly from water vapor without turning liquid first." },
+    { word: "geese", category: "Avian", difficulty: "med", clue: "Plural of a migratory honking waterfowl.", fact: "They fly in V-formations to surf each leader's updraft." },
+    { word: "glass", category: "Science", difficulty: "med", clue: "Amorphous solid melted mainly from silica sand.", fact: "Its atoms lack the rigid lattice found in crystalline quartz." },
+    { word: "glyph", category: "Computing", difficulty: "hard", clue: "Carved symbol or rendered shape of a character.", fact: "One of the longest common English words without A, E, I, O, U." },
+    { word: "goose", category: "Avian", difficulty: "med", clue: "Singular waterfowl with a loud honking call.", fact: "Its plural, geese, is a classic Germanic vowel-mutation pair." },
+    { word: "grove", category: "Nature", difficulty: "easy", clue: "Small cultivated stand of trees without thick brush.", fact: "Citrus groves thrive in sunny, frost-free coastal valleys." },
+    { word: "hazel", category: "Botany", difficulty: "easy", clue: "Shrub yielding round nuts, or a greenish-brown eye.", fact: "Hazelnuts are a key ingredient in gianduja and praline." },
+    { word: "heron", category: "Avian", difficulty: "easy", clue: "Long-legged wading bird that flies with neck tucked.", fact: "Unlike cranes, herons fold their necks into an S in flight." },
+    { word: "igloo", category: "Culture", difficulty: "med", clue: "Domed shelter cut from compacted windblown snow.", fact: "Trapped air inside snow bricks acts as strong insulation." },
+    { word: "kayak", category: "Wordplay", difficulty: "hard", clue: "Double-bladed paddled craft spelled the same reversed.", fact: "Twin K's and twin A's create a famous symmetric palindrome." },
+    { word: "koala", category: "Wildlife", difficulty: "easy", clue: "Arboreal Australian marsupial feeding on eucalyptus.", fact: "Koalas sleep up to 18-20 hours daily to conserve energy." },
+    { word: "level", category: "Wordplay", difficulty: "med", clue: "Carpenter's bubble tool, and a neat palindrome.", fact: "Both L and E appear twice symmetrically around V." },
+    { word: "linen", category: "Craft", difficulty: "med", clue: "Cool breathable textile woven from flax fibers.", fact: "Ancient Egyptian linen wrappings survived thousands of years." },
+    { word: "llama", category: "Wildlife", difficulty: "hard", clue: "Andean camelid pack animal starting with double L.", fact: "Hums softly to communicate and is closely tied to alpacas." },
+    { word: "lotus", category: "Botany", difficulty: "easy", clue: "Aquatic bloom whose waxy leaves repel muddy water.", fact: "The self-cleaning lotus effect inspired water-repellent glass." },
+    { word: "lunar", category: "Space", difficulty: "easy", clue: "Pertaining to Earth's natural cratered satellite.", fact: "A lunar month (new moon to new moon) averages 29.53 days." },
+    { word: "mimic", category: "Wordplay", difficulty: "hard", clue: "To imitate closely, packing two M's and two I's.", fact: "Some octopuses mimic flatfish and lionfish to evade predators." },
+    { word: "moose", category: "Wildlife", difficulty: "med", clue: "Largest member of the deer family, with palmate antlers.", fact: "Its name comes from Algonquian for twig-eater." },
+    { word: "otter", category: "Wildlife", difficulty: "med", clue: "Playful aquatic mammal famed for cracking shells.", fact: "Sea otters have the densest fur coat of any mammal." },
+    { word: "radar", category: "Wordplay", difficulty: "med", clue: "Echo-ranging acronym spelled the same both ways.", fact: "Radio Detection And Ranging helped transform aviation safety." },
+    { word: "rotor", category: "Wordplay", difficulty: "med", clue: "Spinning hub of blades; palindrome with twin R and O.", fact: "Helicopters tilt their main rotor disk to steer in flight." },
+    { word: "waltz", category: "Music", difficulty: "easy", clue: "Graceful ballroom dance counted in 3/4 time.", fact: "Uses Z and W, making it handy for testing rare consonants." },
+]
+
+fallback_entry : WordEntry
+fallback_entry = {
+    word: "amber",
+    category: "Nature",
+    difficulty: "easy",
+    clue: "Fossilized tree resin prized for warm golden jewelry.",
+    fact: "Amber can preserve insects and pollen for tens of millions of years.",
+}
+
+lookup_entry_by_word : Str -> WordEntry
+lookup_entry_by_word = |word| {
+    List.fold_until(word_bank, fallback_entry, |_acc, e| {
+        if e.word == word { Break(e) } else { Continue(fallback_entry) }
+    })
+}
+
+entry_at : U64 -> WordEntry
+entry_at = |idx| {
+    safe = idx % List.len(word_bank)
+    List.get(word_bank, safe) ?? fallback_entry
+}
+
+# ---------------------------------------------------------------------------
+# Initialization
+# ---------------------------------------------------------------------------
+
+init : U64 -> Model
+init = |seed| {
+    clean_seed = seed % max_seed
+    day = clean_seed % 32
+    answer = Daily.solution(day)
+    {
+        seed: clean_seed,
+        day,
+        mode: DailyMode,
+        sprint_index: day,
+        round: 1,
+        answer,
+        daily_state: Daily.start(day),
+        rows: [],
+        status: Playing,
+        hard_mode: Bool.False,
+        clue_revealed: Bool.False,
+        clues_used: 0,
+        games_played: 0,
+        games_won: 0,
+        games_lost: 0,
+        current_streak: 0,
+        max_streak: 0,
+        dist: [0, 0, 0, 0, 0, 0],
+        round_score: 0,
+        total_score: 0,
+        archived: Bool.False,
+        timeline: Overlay.empty_with_cap(max_overlay_attempts),
+        replay_ctrl: Overlay.control_init,
+        replay_filter: All,
+        command_log: [],
+        notice: "Daily #${day.to_str()} ready! Guess a 5-letter word, or type 'clue' / 'help'.",
+        inspect: "",
+    }
+}
+
+stdio_init : U64 -> Model
+stdio_init = |seed| init(seed)
+
+# ---------------------------------------------------------------------------
+# String & Helper Utilities
+# ---------------------------------------------------------------------------
+
+ascii_upper : Str -> Str
+ascii_upper = |s| {
+    bytes = List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
+    match Str.from_utf8(bytes) {
+        Ok(out) => out
+        Err(_) => s
+    }
+}
+
+sanitize_cmd : Str -> Str
+sanitize_cmd = |raw| {
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    match Str.from_utf8(bytes) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+record_cmd : Model, Str -> Model
+record_cmd = |m, raw_cmd| {
+    clean = sanitize_cmd(raw_cmd)
+    if clean == "" or List.len(m.command_log) >= max_command_log {
+        m
+    } else {
+        { ..m, command_log: List.append(m.command_log, clean) }
+    }
+}
+
+parse_i64_token : Str -> Try(I64, [Invalid])
+parse_i64_token = |raw| {
+    if raw == "" {
+        Err(Invalid)
+    } else if Str.starts_with(raw, "-") {
+        rest = match Str.from_utf8(List.drop_first(Str.to_utf8(raw), 1)) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        match RocText.canonical_u64(rest) {
+            Ok(mag) => Ok(0.I64 - U64.to_i64_wrap(mag))
+            Err(_) => Err(Invalid)
+        }
+    } else {
+        match RocText.canonical_u64(raw) {
+            Ok(mag) => Ok(U64.to_i64_wrap(mag))
+            Err(_) => Err(Invalid)
+        }
+    }
+}
+
+is_five_lower_ascii : Str -> Bool
+is_five_lower_ascii = |word| {
+    bytes = Str.to_utf8(word)
+    List.len(bytes) == 5 and List.all(bytes, |b| b >= 97 and b <= 122)
+}
+
+is_mark_exact : Daily.Mark -> Bool
+is_mark_exact = |mark| match mark {
+    Daily.Mark.Exact => Bool.True
+    _ => Bool.False
+}
+
+is_mark_present : Daily.Mark -> Bool
+is_mark_present = |mark| match mark {
+    Daily.Mark.Present => Bool.True
+    _ => Bool.False
+}
+
+is_mark_absent : Daily.Mark -> Bool
+is_mark_absent = |mark| match mark {
+    Daily.Mark.Absent => Bool.True
+    _ => Bool.False
+}
+
+daily_status_eq : Daily.Status, Daily.Status -> Bool
+daily_status_eq = |a, b| match (a, b) {
+    (Daily.Status.Playing, Daily.Status.Playing) => Bool.True
+    (Daily.Status.Won, Daily.Status.Won) => Bool.True
+    (Daily.Status.Lost, Daily.Status.Lost) => Bool.True
+    _ => Bool.False
+}
+
+mark_char : Daily.Mark -> Str
+mark_char = |mark| match mark {
+    Daily.Mark.Exact => "G"
+    Daily.Mark.Present => "Y"
+    Daily.Mark.Absent => "."
+}
+
+marks_to_str : List(Daily.Mark) -> Str
+marks_to_str = |marks| Str.join_with(List.map(marks, mark_char), "")
+
+count_exact : List(Daily.Mark) -> U64
+count_exact = |marks|
+    List.fold(marks, 0.U64, |n, mk| if is_mark_exact(mk) { n + 1 } else { n })
+
+count_present : List(Daily.Mark) -> U64
+count_present = |marks|
+    List.fold(marks, 0.U64, |n, mk| if is_mark_present(mk) { n + 1 } else { n })
+
+mode_slug : PuzzleMode -> Str
+mode_slug = |pm| match pm {
+    DailyMode => "daily"
+    SprintMode => "sprint"
+}
+
+status_slug : RoundStatus -> Str
+status_slug = |st| match st {
+    Playing => "playing"
+    Won => "won"
+    Lost => "lost"
+}
+
+filter_slug : Overlay.Filter -> Str
+filter_slug = |f| match f {
+    All => "all"
+    LastN(n) => "last ${n.to_str()}"
+    WinnersOnly => "wins"
+    FailuresOnly => "fails"
+    ByPlayer(p) => "player:${p}"
+}
+
+current_entry : Model -> WordEntry
+current_entry = |m| lookup_entry_by_word(m.answer)
+
+count_letter : List(U8), U8 -> U64
+count_letter = |bytes, target|
+    List.fold(bytes, 0.U64, |n, b| if b == target { n + 1 } else { n })
+
+count_matched_in_row : GradedRow, U8 -> U64
+count_matched_in_row = |row, target| {
+    bytes = Str.to_utf8(row.guess)
+    List.fold(
+        List.map_with_index(bytes, |b, i| { b, mk: List.get(row.marks, i) ?? Daily.Mark.Absent }),
+        0.U64,
+        |n, item| if item.b == target and !is_mark_absent(item.mk) { n + 1 } else { n },
+    )
+}
+
+check_hard_mode : List(GradedRow), Str -> Try({}, Str)
+check_hard_mode = |rows, guess| {
+    g_bytes = Str.to_utf8(guess)
+    List.fold_until(rows, Ok({}), |_acc, row| {
+        r_bytes = Str.to_utf8(row.guess)
+        # 1. Every Exact (G) position must stay fixed.
+        exact_err = List.fold_until(
+            List.map_with_index(row.marks, |mk, i| { mk, i }),
+            Ok({}),
+            |_eacc, item| {
+                if is_mark_exact(item.mk) {
+                    req = List.get(r_bytes, item.i) ?? 0
+                    got = List.get(g_bytes, item.i) ?? 0
+                    if got != req {
+                        ch = Str.from_utf8([req - 32]) ?? "?"
+                        pos = (item.i + 1).to_str()
+                        Break(Err("Hard mode: pos ${pos} must be '${ch}'."))
+                    } else {
+                        Continue(Ok({}))
+                    }
+                } else {
+                    Continue(Ok({}))
+                }
+            },
+        )
+        match exact_err {
+            Err(msg) => Break(Err(msg))
+            Ok({}) => {
+                # 2. Every letter with Exact+Present marks >= k in this row must appear >= k times.
+                present_err = List.fold_until(r_bytes, Ok({}), |_pacc, ch| {
+                    needed = count_matched_in_row(row, ch)
+                    have = count_letter(g_bytes, ch)
+                    if needed > 0 and have < needed {
+                        label = Str.from_utf8([ch - 32]) ?? "?"
+                        Break(Err("Hard mode: must use '${label}' at least ${needed.to_str()}x."))
+                    } else {
+                        Continue(Ok({}))
+                    }
+                })
+                match present_err {
+                    Err(msg) => Break(Err(msg))
+                    Ok({}) => Continue(Ok({}))
+                }
+            }
+        }
+    })
+}
+
+# ---------------------------------------------------------------------------
+# Replay Overlay Integration (id-replay-overlay)
+# ---------------------------------------------------------------------------
+
+row_progress_x : GradedRow -> I64
+row_progress_x = |row| {
+    pts = row.exact_count * 20 + row.present_count * 10
+    capped = if pts > 100 { 100 } else { pts }
+    U64.to_i64_wrap(capped)
+}
+
+build_overlay_attempt : Model, Bool -> Overlay.Attempt
+build_overlay_attempt = |m, abandoned| {
+    start_frame : Overlay.Frame
+    start_frame = { tick: 0, x: 0.I64, y: 0.I64, state: "start" }
+    guess_frames = List.map_with_index(m.rows, |row, idx| {
+        tick: idx + 1,
+        x: row_progress_x(row),
+        y: U64.to_i64_wrap(row.exact_count),
+        state: "${row.guess}:${row.marks_str}",
+    })
+    frames = List.concat([start_frame], guess_frames)
+    n = List.len(m.rows)
+    last_row = List.last(m.rows)
+    last_x = match last_row {
+        Ok(r) => row_progress_x(r)
+        Err(_) => 0.I64
+    }
+    last_y = match last_row {
+        Ok(r) => U64.to_i64_wrap(r.exact_count)
+        Err(_) => 0.I64
+    }
+    outcome : Overlay.Outcome
+    outcome = if abandoned {
+        Failed({ tick: n, x: last_x, y: last_y, cause: "abandoned:${m.answer}" })
+    } else {
+        match m.status {
+            Won => Cleared
+            Lost => Failed({ tick: n, x: last_x, y: last_y, cause: "out_of_guesses:${m.answer}" })
+            Playing => Failed({ tick: n, x: last_x, y: last_y, cause: "incomplete:${m.answer}" })
+        }
+    }
+    prefix = match m.mode {
+        DailyMode => "D${m.day.to_str()}"
+        SprintMode => "S${m.sprint_index.to_str()}"
+    }
+    tag = if abandoned {
+        "X${n.to_str()}"
+    } else {
+        match m.status {
+            Won => "W${n.to_str()}"
+            Lost => "L${n.to_str()}"
+            Playing => "P${n.to_str()}"
+        }
+    }
+    {
+        attempt_id: "r${m.round.to_str()}",
+        player_id: "p1",
+        label: "${prefix} ${m.answer} ${tag}",
+        seed: m.seed,
+        frames,
+        outcome,
+    }
+}
+
+archive_current_if_needed : Model, Bool -> Model
+archive_current_if_needed = |m, abandoned| {
+    if m.archived or List.len(m.rows) == 0 {
+        m
+    } else {
+        attempt = build_overlay_attempt(m, abandoned)
+        next_tl = Overlay.add_attempt(m.timeline, attempt)
+        dur = Overlay.duration_ticks(next_tl)
+        next_ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, dur)
+        { ..m, archived: Bool.True, timeline: next_tl, replay_ctrl: next_ctrl }
+    }
+}
+
+inc_dist_bucket : List(U64), U64 -> List(U64)
+inc_dist_bucket = |dist, guess_count| {
+    idx = if guess_count == 0 { 0 } else { guess_count - 1 }
+    List.map_with_index(dist, |v, i| if i == idx { v + 1 } else { v })
+}
+
+calc_round_win_score : U64, Bool, Bool, U64 -> U64
+calc_round_win_score = |guesses, hard_mode, clue_revealed, streak| {
+    base = if guesses <= max_guesses { (7 - guesses) * 100 } else { 100 }
+    hard_bonus = if hard_mode { 150 } else { 0 }
+    clue_bonus = if clue_revealed { 0 } else { 100 }
+    streak_steps = if streak > 1 {
+        s = streak - 1
+        if s > 5 { 5 } else { s }
+    } else {
+        0
+    }
+    base + hard_bonus + clue_bonus + streak_steps * 25
+}
+
+daily_replay_ok : Model -> Bool
+daily_replay_ok = |m| match m.mode {
+    DailyMode => {
+        words = List.map(m.rows, |r| r.guess)
+        match Daily.replay(m.day, words) {
+            Ok(rebuilt) =>
+                rebuilt.day == m.daily_state.day and
+                    List.len(rebuilt.attempts) == List.len(m.daily_state.attempts) and
+                    daily_status_eq(rebuilt.status, m.daily_state.status)
+            Err(_) => Bool.False
+        }
+    }
+    SprintMode => Bool.True
+}
+
+# ---------------------------------------------------------------------------
+# Command Execution
+# ---------------------------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |m, _pid, raw| {
+    cmd = RocText.lowercase(Str.trim(raw))
+    if cmd == "" or cmd == "tick" {
+        m
+    } else if cmd == "reset" {
+        fresh = init(m.seed)
+        { ..fresh, notice: "Session reset (seed ${m.seed.to_str()}, day ${fresh.day.to_str()})." }
+    } else if Str.starts_with(cmd, "seed ") {
+        parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+        arg = List.get(parts, 1) ?? ""
+        if List.len(parts) != 2 {
+            { ..m, notice: "Usage: seed <nonnegative integer>" }
+        } else {
+            match RocText.canonical_u64(arg) {
+                Ok(n) => {
+                    fresh = init(n)
+                    { ..fresh, notice: "Loaded seed ${fresh.seed.to_str()} (daily #${fresh.day.to_str()})." }
+                }
+                Err(_) => { ..m, notice: "Usage: seed <nonnegative integer> (no leading zeros)." }
+            }
+        }
+    } else {
+        next = dispatch(m, cmd)
+        record_cmd(next, cmd)
+    }
+}
+
+stdio_update : Model, Str -> Model
+stdio_update = |m, line| {
+    cmd = RocText.lowercase(Str.trim(line))
+    if cmd == "records" {
+        { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+    } else {
+        update(m, 1, line)
+    }
+}
+
+dispatch : Model, Str -> Model
+dispatch = |m, cmd| {
+    parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+    verb = List.first(parts) ?? ""
+    arg1 = List.get(parts, 1) ?? ""
+    arg2 = List.get(parts, 2) ?? ""
+    match verb {
+        "help" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
+        "?" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
+        "legend" => { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
+        "stats" => { ..m, inspect: if m.inspect == "stats" { "" } else { "stats" } }
+        "dist" => { ..m, inspect: if m.inspect == "stats" { "" } else { "stats" } }
+        "records" => { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+        "clue" => cmd_clue({ ..m, inspect: "" })
+        "hint" => cmd_clue({ ..m, inspect: "" })
+        "hard" => cmd_hard({ ..m, inspect: "" }, arg1)
+        "day" => cmd_day({ ..m, inspect: "" }, arg1, List.len(parts))
+        "sprint" => cmd_sprint({ ..m, inspect: "" }, arg1, List.len(parts))
+        "next" => cmd_sprint({ ..m, inspect: "" }, "", 1)
+        "replay" => cmd_replay(m, arg1, arg2, List.len(parts))
+        "overlay" => cmd_replay(m, arg1, arg2, List.len(parts))
+        "ghosts" => cmd_replay(m, arg1, arg2, List.len(parts))
+        "guess" => cmd_guess({ ..m, inspect: "" }, arg1)
+        "seed" => { ..m, notice: "Usage: seed <nonnegative integer>" }
+        _ => {
+            if List.len(parts) == 1 {
+                cmd_guess({ ..m, inspect: "" }, verb)
+            } else {
+                { ..m, inspect: "", notice: "Unknown command '${cmd}'. Type 'help' for commands." }
+            }
+        }
+    }
+}
+
+cmd_clue : Model -> Model
+cmd_clue = |m| {
+    entry = current_entry(m)
+    if m.clue_revealed {
+        { ..m, notice: "Clue [${entry.category}/${entry.difficulty}]: ${entry.clue}" }
+    } else {
+        {
+            ..m,
+            clue_revealed: Bool.True,
+            clues_used: m.clues_used + 1,
+            notice: "Clue [${entry.category}/${entry.difficulty}]: ${entry.clue}",
+        }
+    }
+}
+
+cmd_hard : Model, Str -> Model
+cmd_hard = |m, arg| {
+    target = match arg {
+        "" => Ok(!m.hard_mode)
+        "on" => Ok(Bool.True)
+        "off" => Ok(Bool.False)
+        _ => Err(Invalid)
+    }
+    match target {
+        Err(_) => { ..m, notice: "Usage: hard [on|off]" }
+        Ok(on) => {
+            state_txt = if on { "ON" } else { "OFF" }
+            bonus_txt = if on { " (+150 win bonus; must reuse G/Y clues)." } else { " (standard rules)." }
+            { ..m, hard_mode: on, notice: "Hard mode is now ${state_txt}${bonus_txt}" }
+        }
+    }
+}
+
+start_new_round : Model, PuzzleMode, U64, U64, Str, Str -> Model
+start_new_round = |m, next_mode, next_day, next_sprint_idx, next_answer, notice| {
+    base = archive_current_if_needed(m, m.status == Playing)
+    {
+        ..base,
+        mode: next_mode,
+        day: next_day,
+        sprint_index: next_sprint_idx,
+        round: base.round + 1,
+        answer: next_answer,
+        daily_state: Daily.start(next_day),
+        rows: [],
+        status: Playing,
+        clue_revealed: Bool.False,
+        round_score: 0,
+        archived: Bool.False,
+        notice,
+    }
+}
+
+cmd_day : Model, Str, U64 -> Model
+cmd_day = |m, arg, argc| {
+    if argc != 2 {
+        { ..m, notice: "Usage: day <nonnegative integer>" }
+    } else {
+        match RocText.canonical_u64(arg) {
+            Err(_) => { ..m, notice: "Usage: day <nonnegative integer> (e.g. 'day 7')." }
+            Ok(day) => {
+                ans = Daily.solution(day)
+                start_new_round(
+                    m,
+                    DailyMode,
+                    day,
+                    day % 32,
+                    ans,
+                    "Switched to Daily #${day.to_str()}. Guess a 5-letter word or type 'clue'.",
+                )
+            }
+        }
+    }
+}
+
+cmd_sprint : Model, Str, U64 -> Model
+cmd_sprint = |m, arg, argc| {
+    n = List.len(word_bank)
+    picked_res = if argc <= 1 or arg == "" {
+        Ok((m.seed + m.round * 37 + m.games_played * 13) % n)
+    } else if argc == 2 {
+        match RocText.canonical_u64(arg) {
+            Ok(v) => Ok(v % n)
+            Err(_) => Err(Invalid)
+        }
+    } else {
+        Err(Invalid)
+    }
+    match picked_res {
+        Err(_) => { ..m, notice: "Usage: sprint [index]" }
+        Ok(idx) => {
+            entry = entry_at(idx)
+            start_new_round(
+                m,
+                SprintMode,
+                idx % 32,
+                idx,
+                entry.word,
+                "Sprint #${idx.to_str()} (${entry.category}/${entry.difficulty}). Guess or 'clue'!",
+            )
+        }
+    }
+}
+
+cmd_guess : Model, Str -> Model
+cmd_guess = |m, raw_word| {
+    word = RocText.lowercase(Str.trim(raw_word))
+    if m.status != Playing {
+        { ..m, notice: "Round finished! Type 'next', 'day <n>', 'sprint', or 'replay'." }
+    } else if !is_five_lower_ascii(word) {
+        { ..m, notice: "Invalid guess '${word}': enter exactly 5 letters (a-z). No turn used." }
+    } else {
+        hard_res = if m.hard_mode { check_hard_mode(m.rows, word) } else { Ok({}) }
+        match hard_res {
+            Err(reason) => { ..m, notice: "${reason} No turn used." }
+            Ok({}) => apply_valid_guess(m, word)
+        }
+    }
+}
+
+apply_valid_guess : Model, Str -> Model
+apply_valid_guess = |m, word| {
+    grade_res = match m.mode {
+        DailyMode =>
+            match Daily.guess(m.daily_state, word) {
+                Ok(turn) => Ok({ next_daily: turn.state, marks: turn.marks })
+                Err(reason) => Err(reason)
+            }
+        SprintMode =>
+            match Daily.grade(m.answer, word) {
+                Ok(marks) => Ok({ next_daily: m.daily_state, marks })
+                Err(reason) => Err(reason)
+            }
+    }
+    match grade_res {
+        Err(Daily.Failure.Finished) => { ..m, notice: "Round finished! Type 'next', 'day <n>', or 'replay'." }
+        Err(Daily.Failure.BadGuess) => { ..m, notice: "Invalid guess '${word}': 5 letters a-z only. No turn used." }
+        Err(Daily.Failure.BadAnswer) => { ..m, notice: "Internal error: invalid target word." }
+        Ok(res) => {
+            row : GradedRow
+            row = {
+                guess: word,
+                marks: res.marks,
+                marks_str: marks_to_str(res.marks),
+                exact_count: count_exact(res.marks),
+                present_count: count_present(res.marks),
+            }
+            next_rows = List.append(m.rows, row)
+            n = List.len(next_rows)
+            next_status : RoundStatus
+            next_status = if word == m.answer {
+                Won
+            } else if n >= max_guesses {
+                Lost
+            } else {
+                Playing
+            }
+            entry = current_entry(m)
+            base = {
+                ..m,
+                daily_state: res.next_daily,
+                rows: next_rows,
+                status: next_status,
+            }
+            match next_status {
+                Playing => {
+                    left = max_guesses - n
+                    {
+                        ..base,
+                        notice: "${ascii_upper(word)} => ${row.marks_str} (${row.exact_count.to_str()}G ${row.present_count.to_str()}Y). ${left.to_str()} left.",
+                    }
+                }
+                Won => {
+                    streak = m.current_streak + 1
+                    best = if streak > m.max_streak { streak } else { m.max_streak }
+                    pts = calc_round_win_score(n, m.hard_mode, m.clue_revealed, streak)
+                    finished = {
+                        ..base,
+                        games_played: m.games_played + 1,
+                        games_won: m.games_won + 1,
+                        current_streak: streak,
+                        max_streak: best,
+                        dist: inc_dist_bucket(m.dist, n),
+                        round_score: pts,
+                        total_score: m.total_score + pts,
+                        notice: "SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+${pts.to_str()} pts, streak ${streak.to_str()})! Fact: ${entry.fact}",
+                    }
+                    archive_current_if_needed(finished, Bool.False)
+                }
+                Lost => {
+                    finished = {
+                        ..base,
+                        games_played: m.games_played + 1,
+                        games_lost: m.games_lost + 1,
+                        current_streak: 0,
+                        round_score: 0,
+                        notice: "OUT OF GUESSES! Word was '${ascii_upper(m.answer)}'. Fact: ${entry.fact}",
+                    }
+                    archive_current_if_needed(finished, Bool.False)
+                }
+            }
+        }
+    }
+}
+
+cmd_replay : Model, Str, Str, U64 -> Model
+cmd_replay = |m, arg1, arg2, argc| {
+    filtered = Overlay.filter_attempts(m.timeline, m.replay_filter)
+    dur = Overlay.duration_ticks(filtered)
+    if argc <= 1 or arg1 == "" {
+        { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
+    } else {
+        match arg1 {
+            "play" => {
+                ctrl = Overlay.play(m.replay_ctrl)
+                { ..m, inspect: "replay", replay_ctrl: Overlay.advance(ctrl, dur, 100), notice: "Replay playing (tick ${Overlay.playhead_tick(Overlay.advance(ctrl, dur, 100)).to_str()}/${dur.to_str()})." }
+            }
+            "pause" => {
+                { ..m, inspect: "replay", replay_ctrl: Overlay.pause(m.replay_ctrl), notice: "Replay paused." }
+            }
+            "toggle" => {
+                ctrl = Overlay.toggle_play(m.replay_ctrl)
+                st = if ctrl.playing { "playing" } else { "paused" }
+                { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Replay ${st}." }
+            }
+            "next" => {
+                ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, Overlay.playhead_tick(m.replay_ctrl) + 1)
+                { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Playhead at tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
+            }
+            "prev" => {
+                t = Overlay.playhead_tick(m.replay_ctrl)
+                prev_t = if t == 0 { 0 } else { t - 1 }
+                ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, prev_t)
+                { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Playhead at tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
+            }
+            "step" => {
+                match parse_i64_token(arg2) {
+                    Ok(delta) => {
+                        stepped = Overlay.step_ticks(m.replay_ctrl, delta)
+                        clamped = Overlay.seek_clamped(stepped, dur, Overlay.playhead_tick(stepped))
+                        { ..m, inspect: "replay", replay_ctrl: clamped, notice: "Stepped playhead to tick ${Overlay.playhead_tick(clamped).to_str()}/${dur.to_str()}." }
+                    }
+                    Err(_) => { ..m, inspect: "replay", notice: "Usage: replay step <integer>" }
+                }
+            }
+            "seek" => {
+                match RocText.canonical_u64(arg2) {
+                    Ok(tick) => {
+                        ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tick)
+                        { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Seeked to tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
+                    }
+                    Err(_) => { ..m, inspect: "replay", notice: "Usage: replay seek <tick>" }
+                }
+            }
+            "speed" => {
+                match RocText.canonical_u64(arg2) {
+                    Ok(spd) => {
+                        ctrl = Overlay.set_speed_x100(m.replay_ctrl, spd)
+                        { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}% (x100)." }
+                    }
+                    Err(_) => { ..m, inspect: "replay", notice: "Usage: replay speed <25..1600>" }
+                }
+            }
+            "loop" => {
+                if arg2 == "on" {
+                    { ..m, inspect: "replay", replay_ctrl: Overlay.set_loop(m.replay_ctrl, Bool.True), notice: "Replay loop ON." }
+                } else if arg2 == "off" {
+                    { ..m, inspect: "replay", replay_ctrl: Overlay.set_loop(m.replay_ctrl, Bool.False), notice: "Replay loop OFF." }
+                } else {
+                    { ..m, inspect: "replay", notice: "Usage: replay loop on|off" }
+                }
+            }
+            "filter" => {
+                match arg2 {
+                    "all" => { ..m, inspect: "replay", replay_filter: All, notice: "Replay filter: all attempts." }
+                    "wins" => { ..m, inspect: "replay", replay_filter: WinnersOnly, notice: "Replay filter: wins only." }
+                    "fails" => { ..m, inspect: "replay", replay_filter: FailuresOnly, notice: "Replay filter: failures only." }
+                    _ =>
+                        if Str.starts_with(arg2, "last") {
+                            num_s = match Str.from_utf8(List.drop_first(Str.to_utf8(arg2), 4)) {
+                                Ok(s) => s
+                                Err(_) => ""
+                            }
+                            match RocText.canonical_u64(num_s) {
+                                Ok(n) => { ..m, inspect: "replay", replay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()} attempts." }
+                                Err(_) => { ..m, inspect: "replay", notice: "Usage: replay filter all|wins|fails|last<n>" }
+                            }
+                        } else {
+                            { ..m, inspect: "replay", notice: "Usage: replay filter all|wins|fails|last<n>" }
+                        }
+                }
+            }
+            _ => { ..m, inspect: "replay", notice: "Replay cmds: play|pause|next|prev|seek <t>|step <d>|speed <n>|loop on|off|filter <f>" }
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Letter Status Aggregation & Escape-Free <=78-Col Views
+# ---------------------------------------------------------------------------
+
+LetterRank : [Unknown, Absent, Present, Exact]
+
+rank_value : LetterRank -> U64
+rank_value = |r| match r {
+    Unknown => 0
+    Absent => 1
+    Present => 2
+    Exact => 3
+}
+
+best_rank_for : List(GradedRow), U8 -> LetterRank
+best_rank_for = |rows, letter| {
+    List.fold(rows, Unknown, |best, row| {
+        g_bytes = Str.to_utf8(row.guess)
+        List.fold(
+            List.map_with_index(g_bytes, |b, i| { b, mk: List.get(row.marks, i) ?? Daily.Mark.Absent }),
+            best,
+            |cur, item| {
+                if item.b != letter {
+                    cur
+                } else {
+                    cand = match item.mk {
+                        Daily.Mark.Exact => Exact
+                        Daily.Mark.Present => Present
+                        Daily.Mark.Absent => Absent
+                    }
+                    if rank_value(cand) > rank_value(cur) { cand } else { cur }
+                }
+            },
+        )
+    })
+}
+
+letters_with_rank : List(GradedRow), LetterRank -> Str
+letters_with_rank = |rows, wanted| {
+    alpha = Str.to_utf8("abcdefghijklmnopqrstuvwxyz")
+    found = List.fold(alpha, [], |acc, ch| {
+        if best_rank_for(rows, ch) == wanted {
+            s = Str.from_utf8([ch - 32]) ?? ""
+            List.append(acc, s)
+        } else {
+            acc
+        }
+    })
+    if List.len(found) == 0 { "-" } else { Str.join_with(found, " ") }
+}
+
+wrap_text : Str, Str, U64 -> List(Str)
+wrap_text = |prefix, text, width| {
+    words = List.keep_if(Str.split_on(text, " "), |w| w != "")
+    if List.len(words) == 0 {
+        [prefix]
+    } else {
+        prefix_len = List.len(Str.to_utf8(prefix))
+        pad = match Str.from_utf8(List.repeat(32.U8, prefix_len)) {
+            Ok(s) => s
+            Err(_) => "  "
+        }
+        state = List.fold(words, { lines: [], cur: prefix }, |acc, word| {
+            cur_len = List.len(Str.to_utf8(acc.cur))
+            w_len = List.len(Str.to_utf8(word))
+            if cur_len == prefix_len and List.len(acc.lines) == 0 {
+                { lines: acc.lines, cur: "${acc.cur}${word}" }
+            } else if cur_len == prefix_len {
+                { lines: acc.lines, cur: "${acc.cur}${word}" }
+            } else if cur_len + 1 + w_len <= width {
+                { lines: acc.lines, cur: "${acc.cur} ${word}" }
+            } else {
+                { lines: List.append(acc.lines, acc.cur), cur: "${pad}${word}" }
+            }
+        })
+        List.append(state.lines, state.cur)
+    }
+}
+
+clip_ascii : Str, U64 -> Str
+clip_ascii = |s, limit| {
+    bytes = Str.to_utf8(s)
+    if List.len(bytes) <= limit {
+        s
+    } else if limit <= 3 {
+        Str.from_utf8(List.take_first(bytes, limit)) ?? ""
+    } else {
+        head = Str.from_utf8(List.take_first(bytes, limit - 3)) ?? ""
+        "${head}..."
+    }
+}
+
+progress_bar : I64, U64 -> Str
+progress_bar = |pct_x, slots| {
+    clamped = if pct_x < 0 { 0.U64 } else if pct_x > 100 { 100.U64 } else { I64.to_u64_wrap(pct_x) }
+    filled = (clamped * slots) / 100
+    f_bytes = List.repeat(35.U8, filled) # '#'
+    e_bytes = List.repeat(46.U8, slots - filled) # '.'
+    inner = Str.from_utf8(List.concat(f_bytes, e_bytes)) ?? ""
+    "[${inner}]"
+}
+
+status_header : Model -> Str
+status_header = |m| {
+    mode_tag = match m.mode {
+        DailyMode => "DAY ${m.day.to_str()}"
+        SprintMode => "SPRINT ${m.sprint_index.to_str()}"
+    }
+    hard_tag = if m.hard_mode { "HARD" } else { "STD" }
+    win_pct = if m.games_played == 0 { 0 } else { (m.games_won * 100) / m.games_played }
+    l1 = "=== DAILY LEXICON ===  ${mode_tag} | ${hard_tag} | Seed ${m.seed.to_str()} | R${m.round.to_str()}"
+    l2 = "Score ${m.total_score.to_str()} | Streak ${m.current_streak.to_str()} (Max ${m.max_streak.to_str()}) | W ${m.games_won.to_str()}/${m.games_played.to_str()} (${win_pct.to_str()}%) | Runs ${List.len(m.timeline.attempts).to_str()}"
+    "${clip_ascii(l1, max_line_width)}\n${clip_ascii(l2, max_line_width)}"
+}
+
+format_board_row : U64, List(GradedRow) -> Str
+format_board_row = |idx, rows| {
+    num = (idx + 1).to_str()
+    match List.get(rows, idx) {
+        Ok(r) => {
+            up = ascii_upper(r.guess)
+            "  ${num}.  ${up}   [${r.marks_str}]   (${r.exact_count.to_str()}G ${r.present_count.to_str()}Y)"
+        }
+        Err(_) => "  ${num}.  -----   [     ]"
+    }
+}
+
+view_main : Model -> Str
+view_main = |m| {
+    entry = current_entry(m)
+    board_lines = [
+        format_board_row(0, m.rows),
+        format_board_row(1, m.rows),
+        format_board_row(2, m.rows),
+        format_board_row(3, m.rows),
+        format_board_row(4, m.rows),
+        format_board_row(5, m.rows),
+    ]
+    clue_lines = if m.clue_revealed {
+        wrap_text("Clue [${entry.category}/${entry.difficulty}]: ", entry.clue, max_line_width)
+    } else {
+        ["Clue: hidden [${entry.category}/${entry.difficulty}] (type 'clue', -100 no-clue bonus)"]
+    }
+    keys_lines = [
+        clip_ascii("G: ${letters_with_rank(m.rows, Exact)}", max_line_width),
+        clip_ascii("Y: ${letters_with_rank(m.rows, Present)}", max_line_width),
+        clip_ascii(".: ${letters_with_rank(m.rows, Absent)}", max_line_width),
+    ]
+    notice_lines = wrap_text("> ", m.notice, max_line_width)
+    hint = "Cmd: <word> | clue | hard | day <n> | seed <n> | sprint | replay | stats | ?"
+    sections = List.concat(
+        List.concat(
+            [status_header(m), "--- GUESS BOARD (${List.len(m.rows).to_str()}/6) ---"],
+            board_lines,
+        ),
+        List.concat(
+            clue_lines,
+            List.concat(
+                List.concat(["--- LETTERS (G=exact Y=present .=absent) ---"], keys_lines),
+                List.concat(notice_lines, [clip_ascii(hint, max_line_width)]),
+            ),
+        ),
+    )
+    Str.join_with(sections, "\n")
+}
+
+view_stats : Model -> Str
+view_stats = |m| {
+    win_pct = if m.games_played == 0 { 0 } else { (m.games_won * 100) / m.games_played }
+    peak = List.fold(m.dist, 1.U64, |best, v| if v > best { v } else { best })
+    bars = List.map_with_index(m.dist, |count, idx| {
+        filled = (count * 24) / peak
+        bar = Str.from_utf8(List.repeat(35.U8, filled)) ?? ""
+        "  ${(idx + 1).to_str()}: ${count.to_str()} | ${bar}"
+    })
+    summary = "Played ${m.games_played.to_str()} | Won ${m.games_won.to_str()} | Lost ${m.games_lost.to_str()} | Win ${win_pct.to_str()}% | Clues ${m.clues_used.to_str()}"
+    streak_l = "Current streak: ${m.current_streak.to_str()} | Best streak: ${m.max_streak.to_str()} | Score: ${m.total_score.to_str()}"
+    lines = List.concat(
+        [
+            status_header(m),
+            "--- STREAK & DISTRIBUTION ---",
+            clip_ascii(summary, max_line_width),
+            clip_ascii(streak_l, max_line_width),
+            "Guess Distribution:",
+        ],
+        bars,
+    )
+    Str.join_with(List.append(lines, "Type 'stats' to close."), "\n")
+}
+
+view_replay : Model -> Str
+view_replay = |m| {
+    filtered = Overlay.filter_attempts(m.timeline, m.replay_filter)
+    dur = Overlay.duration_ticks(filtered)
+    tick = Overlay.playhead_tick(m.replay_ctrl)
+    play_st = if m.replay_ctrl.playing { "PLAY" } else { "PAUSE" }
+    loop_st = if m.replay_ctrl.loop { "LOOP" } else { "ONCE" }
+    ctrl_line = "Overlay: ${play_st} ${loop_st} | Tick ${tick.to_str()}/${dur.to_str()} | Spd ${m.replay_ctrl.speed_x100.to_str()}% | Filter ${filter_slug(m.replay_filter)}"
+    samples = Overlay.sample_at(filtered, tick)
+    ghost_lines = if List.len(samples) == 0 {
+        ["  (No completed runs yet. Finish a round or switch via day/sprint.)"]
+    } else {
+        List.map(samples, |g| {
+            st = Overlay.status_label(g.status)
+            bar = progress_bar(g.x, 12)
+            row = "  ${g.attempt_id} ${clip_ascii(g.label, 16)} ${bar} ${g.x.to_str()}% ${st} ${g.state}"
+            clip_ascii(row, max_line_width)
+        })
+    }
+    markers = Overlay.failure_markers(filtered, tick)
+    marker_lines = if List.len(markers) == 0 {
+        ["Failures <= tick ${tick.to_str()}: none"]
+    } else {
+        head = ["Failures <= tick ${tick.to_str()}:"]
+        items = List.map(markers, |mk| {
+            clip_ascii("  ! ${mk.attempt_id} @t${mk.tick.to_str()} (${mk.x.to_str()}%, ${mk.y.to_str()}G) ${mk.cause}", max_line_width)
+        })
+        List.concat(head, items)
+    }
+    ctrl_hint = "Cmd: replay play|pause|next|prev|seek <t>|speed <n>|loop on|off|filter <f>"
+    lines = List.concat(
+        [status_header(m), "--- REPLAY OVERLAY (id-replay-overlay) ---", clip_ascii(ctrl_line, max_line_width)],
+        List.concat(ghost_lines, List.concat(marker_lines, [clip_ascii(ctrl_hint, max_line_width)])),
+    )
+    Str.join_with(lines, "\n")
+}
+
+view_legend : Model -> Str
+view_legend = |m| {
+    Str.join_with([
+        status_header(m),
+        "--- FEEDBACK & SCORING LEGEND ---",
+        "  G (Exact)   : right letter in the right column (+20% overlay progress).",
+        "  Y (Present) : right letter, wrong column, respecting answer duplicates.",
+        "  . (Absent)  : no unused occurrence of this letter remains in answer.",
+        "Scoring on Win:",
+        "  Base        : (7 - guesses) * 100  (600 for 1/6, 100 for 6/6)",
+        "  Hard mode   : +150 bonus (must keep G positions and Y letter counts)",
+        "  No clue     : +100 bonus",
+        "  Streak      : +25 per streak step beyond 1 (max +125)",
+        "Duplicate Example: answer 'AMBER', guess 'ABBEY' => G.GG.",
+        "  (First B is absent because position 3 already claimed the only B.)",
+        "Type 'legend' to close.",
+    ], "\n")
+}
+
+view_help : Model -> Str
+view_help = |m| {
+    Str.join_with([
+        status_header(m),
+        "--- DAILY LEXICON COMMANDS ---",
+        "  <word> / guess <word>   Submit a 5-letter lowercase/uppercase guess",
+        "  clue / hint             Reveal curated trivia clue for current word",
+        "  hard [on|off]           Toggle hard mode (+150 win bonus)",
+        "  day <n>                 Play UTC daily puzzle #n (Daily.solution(n))",
+        "  seed <n>                Re-initialize session deterministically",
+        "  sprint [n] / next       Play next puzzle from 96-word curated pool",
+        "  replay / overlay        Toggle multi-attempt ghost replay overlay",
+        "  replay play|pause|next|prev|seek <t>|step <d>|speed <n>",
+        "  replay loop on|off|filter all|wins|fails|last<n>",
+        "  stats / dist            Toggle streak & guess distribution histogram",
+        "  legend | help | ?       Toggle scoring legend or this help screen",
+        "  records | reset         Export JSON records or reset current seed",
+    ], "\n")
+}
+
+view : Model -> Str
+view = |m| {
+    if m.inspect == "records" {
+        records(m)
+    } else if m.inspect == "help" {
+        view_help(m)
+    } else if m.inspect == "legend" {
+        view_legend(m)
+    } else if m.inspect == "stats" {
+        view_stats(m)
+    } else if m.inspect == "replay" {
+        view_replay(m)
+    } else {
+        view_main(m)
+    }
+}
+
+stdio_view : Model -> Str
+stdio_view = |m| if m.inspect == "records" { records(m) } else { view(m) }
+
+layout : Model, U64, U64 -> Str
+layout = |m, _w, _h| view(m)
+
+wants : Model -> Str
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+
+# ---------------------------------------------------------------------------
+# JSON Export (records)
+# ---------------------------------------------------------------------------
+
+records : Model -> Str
+records = |m| {
+    guess_count = List.len(m.rows)
+    won_bool = m.status == Won
+    verified = daily_replay_ok(m)
+    guesses_json = Str.join_with(List.map(m.rows, |r| JsonText.quote(r.guess)), ",")
+    dist_json = Str.join_with(List.map(m.dist, |v| v.to_str()), ",")
+    overlay_json = Overlay.encode_json(m.timeline)
+    answer_json = if m.status == Playing { "null" } else { JsonText.quote(m.answer) }
+    outcome_str = status_slug(m.status)
+    summary = "Daily Lexicon ${mode_slug(m.mode)} #${m.day.to_str()} ${outcome_str}, attempts ${guess_count.to_str()}/6, streak ${m.current_streak.to_str()}, score ${m.total_score.to_str()}"
+    app_result = Str.join_with([
+        "{\"app_id\":\"daily-lexicon\"",
+        "\"result_kind\":\"completion\"",
+        "\"players\":[\"p1\"]",
+        "\"score\":${m.total_score.to_str()}",
+        "\"outcome\":${JsonText.quote(outcome_str)}",
+        "\"summary\":${JsonText.quote(summary)}}",
+    ], ",")
+    Str.join_with([
+        "{\"app_id\":\"daily-lexicon\"",
+        "\"seed\":${m.seed.to_str()}",
+        "\"day\":${m.day.to_str()}",
+        "\"mode\":${JsonText.quote(mode_slug(m.mode))}",
+        "\"round\":${m.round.to_str()}",
+        "\"hard_mode\":${if m.hard_mode { "true" } else { "false" }}",
+        "\"clue_revealed\":${if m.clue_revealed { "true" } else { "false" }}",
+        "\"attempts\":${guess_count.to_str()}",
+        "\"won\":${if won_bool { "true" } else { "false" }}",
+        "\"status\":${JsonText.quote(outcome_str)}",
+        "\"answer\":${answer_json}",
+        "\"streak\":${m.current_streak.to_str()}",
+        "\"max_streak\":${m.max_streak.to_str()}",
+        "\"games_played\":${m.games_played.to_str()}",
+        "\"games_won\":${m.games_won.to_str()}",
+        "\"games_lost\":${m.games_lost.to_str()}",
+        "\"clues_used\":${m.clues_used.to_str()}",
+        "\"round_score\":${m.round_score.to_str()}",
+        "\"score\":${m.total_score.to_str()}",
+        "\"daily_verified\":${if verified { "true" } else { "false" }}",
+        "\"guesses\":[${guesses_json}]",
+        "\"distribution\":[${dist_json}]",
+        "\"overlay_attempts\":${List.len(m.timeline.attempts).to_str()}",
+        "\"replay_overlay\":${overlay_json}",
+        "\"app_result\":${app_result}}",
+    ], ",")
+}
+
+# ---------------------------------------------------------------------------
+# Canonical Versioned Snapshot / Restore (DL1:<seed>:<count>:<tape>)
+# ---------------------------------------------------------------------------
+
+snapshot : Model -> Str
+snapshot = |m| {
+    count = List.len(m.command_log)
+    tape = Str.join_with(m.command_log, ";")
+    "DL1:${m.seed.to_str()}:${count.to_str()}:${tape}"
+}
+
+restore : Str -> Model
+restore = |raw| {
+    match Str.split_on(raw, ":") {
+        ["DL1", seed_str, count_str, tape] => {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
+                (Ok(seed), Ok(count)) => {
+                    if seed >= max_seed or count > max_command_log {
+                        init(0)
+                    } else if count == 0 {
+                        if tape == "" { init(seed) } else { init(0) }
+                    } else {
+                        cmds = Str.split_on(tape, ";")
+                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
+                            init(0)
+                        } else {
+                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
+                            if snapshot(replayed) == raw { replayed } else { init(0) }
+                        }
+                    }
+                }
+                _ => init(0)
+            }
+        }
+        _ => init(0)
+    }
+}
+
+play : Model, List(Str) -> Model
+play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
+
+same_model : Model, Model -> Bool
+same_model = |a, b| {
+    snapshot(a) == snapshot(b) and
+        records(a) == records(b) and
+        view(a) == view(b) and
+        a.seed == b.seed and
+        a.day == b.day and
+        a.mode == b.mode and
+        a.answer == b.answer and
+        a.status == b.status and
+        a.hard_mode == b.hard_mode and
+        a.clue_revealed == b.clue_revealed and
+        a.current_streak == b.current_streak and
+        a.max_streak == b.max_streak and
+        a.total_score == b.total_score and
+        a.notice == b.notice
+}
+
+all_lines_within : Str, U64 -> Bool
+all_lines_within = |text, max_cols|
+    List.all(Str.split_on(text, "\n"), |line| List.len(Str.to_utf8(line)) <= max_cols)
+
+no_escape_bytes : Str -> Bool
+no_escape_bytes = |text| !List.any(Str.to_utf8(text), |b| b == 27)
+
+# ---------------------------------------------------------------------------
+# Authored Expect Tests (36 tests)
+# ---------------------------------------------------------------------------
+
+# 1. Init defaults: seed 0 -> day 0 ("amber"), DailyMode, playing, 0 guesses.
+expect {
+    s = init(0)
+    s.seed == 0 and s.day == 0 and s.mode == DailyMode and s.answer == "amber" and
+        s.status == Playing and List.len(s.rows) == 0 and !s.hard_mode and !s.clue_revealed
+}
+
+# 2. Seed normalization wraps mod 1_000_000 and stays strictly deterministic.
+expect {
+    init(1000007).seed == 7 and
+        init(1000007).answer == Daily.solution(7) and
+        same_model(init(42), init(42)) and
+        init(0).answer != init(1).answer
+}
+
+# 3. `seed <n>` command switches session seed and resets command tape cleanly.
+expect {
+    s = play(init(0), ["crane", "seed 10", "clue"])
+    s.seed == 10 and s.day == 10 and s.answer == "ember" and
+        List.len(s.rows) == 0 and s.clue_revealed and
+        snapshot(s) == "DL1:10:1:clue"
+}
+
+# 4. Invalid `seed` arguments are rejected without corrupting current state.
+expect {
+    s0 = update(init(5), 1, "crane")
+    s1 = update(s0, 1, "seed abc")
+    s2 = update(s0, 1, "seed 01")
+    s3 = update(s0, 1, "seed")
+    s1.seed == 5 and List.len(s1.rows) == 1 and
+        s2.seed == 5 and List.len(s2.rows) == 1 and
+        s3.seed == 5 and List.len(s3.rows) == 1
+}
+
+# 5. Curated word_bank has 96 unique valid 5-letter lowercase ASCII entries.
+expect {
+    n = List.len(word_bank)
+    all_valid = List.all(word_bank, |e| is_five_lower_ascii(e.word) and e.clue != "" and e.category != "")
+    unique_count = List.len(List.fold(word_bank, [], |acc, e| if List.any(acc, |w| w == e.word) { acc } else { List.append(acc, e.word) }))
+    n == 96 and all_valid and unique_count == 96
+}
+
+# 6. First 32 entries of word_bank match Daily.solution(0..31) verbatim.
+expect {
+    indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+    List.all(indices, |i| entry_at(i).word == Daily.solution(i))
+}
+
+# 7. Exact feedback on matching word produces GGGGG and wins round.
+expect {
+    s = update(init(0), 1, "amber")
+    row = List.first(s.rows)
+    s.status == Won and
+        match row {
+            Ok(r) => r.marks_str == "GGGGG" and r.exact_count == 5 and r.present_count == 0
+            Err(_) => Bool.False
+        }
+}
+
+# 8. Duplicate-letter feedback: answer "amber", guess "abbey" => exact B claims the only B.
+expect {
+    s = update(init(0), 1, "abbey")
+    match List.first(s.rows) {
+        Ok(r) => r.marks_str == "G.GG."
+        Err(_) => Bool.False
+    }
+}
+
+# 9. Duplicate-letter feedback: answer "apart" (day 1), guess "aaaaa" => only 2 A's awarded.
+expect {
+    s = update(init(1), 1, "aaaaa")
+    match List.first(s.rows) {
+        Ok(r) => r.marks_str == "G.G.."
+        Err(_) => Bool.False
+    }
+}
+
+# 10. Duplicate-letter feedback: answer "ember" (day 10), guess "eerie" => left-to-right residual.
+expect {
+    s = update(init(10), 1, "eerie")
+    match List.first(s.rows) {
+        Ok(r) => r.marks_str == "GYY.."
+        Err(_) => Bool.False
+    }
+}
+
+# 11. Duplicate-letter feedback: sprint word "cocoa" (60) vs guess "coach".
+expect {
+    s0 = update(init(0), 1, "sprint 60") # cocoa
+    s1 = update(s0, 1, "coach")
+    s0.answer == "cocoa" and
+        match List.first(s1.rows) {
+            Ok(r) => r.marks_str == "GGYY."
+            Err(_) => Bool.False
+        }
+}
+
+# 12. Duplicate-letter feedback: sprint word "cocoa" vs guess "cacao" and "fluff" (72) vs "faffs".
+expect {
+    s_cocoa = play(init(0), ["sprint 60", "cacao"])
+    s_fluff = play(init(0), ["sprint 72", "faffs"])
+    s_fluff.answer == "fluff" and
+        match (List.first(s_cocoa.rows), List.first(s_fluff.rows)) {
+            (Ok(r1), Ok(r2)) => r1.marks_str == "GYG.Y" and r2.marks_str == "G.YG."
+            _ => Bool.False
+        }
+}
+
+# 13. Uppercase guesses are normalized cleanly; `guess <word>` works for reserved verbs.
+expect {
+    s1 = update(init(0), 1, "AMBER")
+    s2 = update(init(0), 1, "guess stats")
+    s1.status == Won and List.len(s2.rows) == 1
+}
+
+# 14. Invalid guesses (short, long, digits, punctuation) are rejected without consuming a turn.
+expect {
+    s = play(init(0), ["cat", "abcdef", "12345", "ab!de", "guess 99"])
+    List.len(s.rows) == 0 and s.status == Playing and Str.contains(s.notice, "No turn used")
+}
+
+# 15. Loss detection after 6 incorrect guesses reveals answer and sets streak to 0.
+expect {
+    s = play(init(0), ["slate", "crane", "flint", "quilt", "woven", "tulip"])
+    s.status == Lost and List.len(s.rows) == 6 and
+        s.games_played == 1 and s.games_lost == 1 and s.current_streak == 0 and
+        Str.contains(s.notice, "AMBER")
+}
+
+# 16. Extra guesses after win or loss are ignored without altering row count or stats.
+expect {
+    won = play(init(0), ["amber", "crane", "slate"])
+    lost = play(init(0), ["slate", "crane", "flint", "quilt", "woven", "tulip", "amber"])
+    List.len(won.rows) == 1 and won.games_won == 1 and
+        List.len(lost.rows) == 6 and lost.games_lost == 1
+}
+
+# 17. Streak tracking increments across consecutive wins, preserves max_streak after a loss.
+expect {
+    s1 = play(init(0), ["amber", "day 1", "apart", "day 2", "basil"])
+    s2 = play(s1, ["day 3", "slate", "crane", "flint", "quilt", "woven", "tulip"])
+    s1.games_won == 3 and s1.current_streak == 3 and s1.max_streak == 3 and
+        s2.games_played == 4 and s2.games_lost == 1 and s2.current_streak == 0 and s2.max_streak == 3
+}
+
+# 18. Guess distribution buckets count wins in rows 1..6 accurately.
+expect {
+    s = play(init(0), [
+        "amber", # win in 1
+        "day 1", "crane", "apart", # win in 2
+        "day 2", "crane", "slate", "basil", # win in 3
+    ])
+    s.dist == [1, 1, 1, 0, 0, 0]
+}
+
+# 19. Trivia clue reveals category, difficulty, clue text, and forfeits no-clue bonus.
+expect {
+    s_no_clue = update(init(0), 1, "amber")
+    s_clue = play(init(0), ["clue", "amber"])
+    s_double = play(init(0), ["clue", "clue"])
+    s_clue.clue_revealed and s_clue.clues_used == 1 and s_double.clues_used == 1 and
+        Str.contains(view(s_clue), "Fossilized tree resin") and
+        s_no_clue.total_score == s_clue.total_score + 100
+}
+
+# 20. Hard mode enforces Exact (G) position lock without consuming a turn on violation.
+expect {
+    s0 = play(init(0), ["hard on", "apple"]) # A=G(0), E=Y
+    bad = update(s0, 1, "crate") # missing A at pos 1
+    good = update(s0, 1, "amber")
+    bad.hard_mode and List.len(bad.rows) == 1 and Str.contains(bad.notice, "pos 1 must be 'A'") and
+        good.status == Won
+}
+
+# 21. Hard mode enforces Present (Y) letter reuse and awards +150 bonus on win.
+expect {
+    s0 = play(init(0), ["hard on", "ramen"]) # A=Y, M=Y, E=Y, R=Y
+    bad = update(s0, 1, "solid") # misses R/A/M/E
+    std_win = update(init(0), 1, "amber")
+    hard_win = play(init(0), ["hard", "amber"])
+    List.len(bad.rows) == 1 and Str.contains(bad.notice, "Hard mode:") and
+        hard_win.round_score == std_win.round_score + 150
+}
+
+# 22. Hard mode duplicate count check: day 1 "apart" requires 2 A's after "alarm".
+expect {
+    s0 = play(init(1), ["hard", "alarm"]) # A(0)=G, A(2)=G -> 2 A's required
+    bad = update(s0, 1, "apply") # only 1 A
+    List.len(bad.rows) == 1 and Str.contains(bad.notice, "No turn used")
+}
+
+# 23. `day <n>` switches daily puzzle using Daily.solution(n) and archives partial run.
+expect {
+    s = play(init(0), ["crane", "day 5"])
+    s.mode == DailyMode and s.day == 5 and s.answer == Daily.solution(5) and
+        List.len(s.rows) == 0 and List.len(s.timeline.attempts) == 1
+}
+
+# 24. `sprint` and `next` advance through curated 96-word pool deterministically.
+expect {
+    s1 = update(init(0), 1, "sprint 32") # abbey
+    s2 = update(s1, 1, "next")
+    s1.mode == SprintMode and s1.answer == "abbey" and
+        s2.mode == SprintMode and s2.round == 3 and is_five_lower_ascii(s2.answer)
+}
+
+# 25. Daily.replay verification holds true across completed and active DailyMode rounds.
+expect {
+    s1 = play(init(0), ["crane", "slate"])
+    s2 = update(s1, 1, "amber")
+    daily_replay_ok(s1) and daily_replay_ok(s2) and
+        Str.contains(records(s2), "\"daily_verified\":true")
+}
+
+# 26. Replay overlay records won and failed runs with id.replay-overlay/v1 schema.
+expect {
+    s = play(init(0), [
+        "crane", "amber", # r1: cleared in 2
+        "day 1", "slate", "crane", "flint", "quilt", "woven", "tulip", # r2: failed in 6
+    ])
+    ov_json = Overlay.encode_json(s.timeline)
+    List.len(s.timeline.attempts) == 2 and
+        Str.contains(ov_json, "\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(ov_json, "\"kind\":\"cleared\"") and
+        Str.contains(ov_json, "\"kind\":\"failed\"") and
+        Str.contains(ov_json, "out_of_guesses:apart")
+}
+
+# 27. Replay overlay filtering compares WinnersOnly vs FailuresOnly vs LastN.
+expect {
+    s = play(init(0), [
+        "amber", # win
+        "day 1", "slate", "crane", "flint", "quilt", "woven", "tulip", # fail
+        "day 2", "basil", # win
+    ])
+    wins = Overlay.filter_attempts(s.timeline, WinnersOnly)
+    fails = Overlay.filter_attempts(s.timeline, FailuresOnly)
+    last1 = Overlay.filter_attempts(s.timeline, LastN(1))
+    List.len(wins.attempts) == 2 and List.len(fails.attempts) == 1 and List.len(last1.attempts) == 1
+}
+
+# 28. Replay overlay playback commands (seek, step, speed, loop, filter) update view & state.
+expect {
+    s0 = play(init(0), ["crane", "amber", "replay", "replay seek 1", "replay speed 200", "replay loop on", "replay filter wins"])
+    v = view(s0)
+    Overlay.playhead_tick(s0.replay_ctrl) == 1 and
+        s0.replay_ctrl.speed_x100 == 200 and
+        s0.replay_ctrl.loop and
+        s0.replay_filter == WinnersOnly and
+        Str.contains(v, "REPLAY OVERLAY") and
+        Str.contains(v, "LOOP") and
+        Str.contains(v, "Spd 200%")
+}
+
+# 29. Replay overlay failure markers surface at exact failure tick.
+expect {
+    s = play(init(0), ["slate", "crane", "flint", "quilt", "woven", "tulip", "replay seek 3"])
+    early = Overlay.failure_markers(s.timeline, 3)
+    late = Overlay.failure_markers(s.timeline, 6)
+    List.len(early) == 0 and List.len(late) == 1
+}
+
+# 30. `records` JSON includes app_result, completion, attempts, won, streak, replay_overlay.
+expect {
+    s = play(init(0), ["crane", "amber"])
+    rec = records(s)
+    Str.contains(rec, "\"app_id\":\"daily-lexicon\"") and
+        Str.contains(rec, "\"app_result\"") and
+        Str.contains(rec, "\"result_kind\":\"completion\"") and
+        Str.contains(rec, "\"attempts\":2") and
+        Str.contains(rec, "\"won\":true") and
+        Str.contains(rec, "\"streak\":1") and
+        Str.contains(rec, "\"replay_overlay\":{\"schema\":\"id.replay-overlay/v1\"")
+}
+
+# 31. `records` masks target word as null while Playing, reveals on Won/Lost.
+expect {
+    playing = update(init(0), 1, "crane")
+    won = update(playing, 1, "amber")
+    Str.contains(records(playing), "\"answer\":null") and
+        Str.contains(records(won), "\"answer\":\"amber\"")
+}
+
+# 32. Canonical DL1: snapshot/restore round-trips initial and complex multi-round states.
+expect {
+    s0 = init(0)
+    s1 = play(init(17), ["clue", "crane", "hard on", "day 0", "amber", "sprint 32", "abbey", "stats"])
+    Str.starts_with(snapshot(s0), "DL1:0:0:") and
+        Str.starts_with(snapshot(s1), "DL1:17:") and
+        same_model(restore(snapshot(s0)), s0) and
+        same_model(restore(snapshot(s1)), s1)
+}
+
+# 33. Malformed DL1 snapshots fall back cleanly to init(0).
+expect {
+    same_model(restore(""), init(0)) and
+        same_model(restore("garbage"), init(0)) and
+        same_model(restore("DL2:0:0:"), init(0)) and
+        same_model(restore("DL1:01:0:"), init(0)) and
+        same_model(restore("DL1:0:2:clue"), init(0)) and
+        same_model(restore("DL1:0:0:extra"), init(0)) and
+        same_model(restore("DL1:1000000:0:"), init(0)) and
+        same_model(restore("DL1:0:1:"), init(0))
+}
+
+# 34. `stdio_program` toggles raw JSON records output on "records" and back to view.
+expect {
+    m0 = stdio_init(0)
+    m1 = stdio_update(m0, "records")
+    m2 = stdio_update(m1, "records")
+    m3 = stdio_update(m1, "help")
+    Str.contains(stdio_view(m1), "\"app_result\"") and
+        Str.contains(stdio_view(m2), "DAILY LEXICON") and
+        Str.contains(stdio_view(m3), "DAILY LEXICON COMMANDS")
+}
+
+# 35. Escape-free ASCII (no 0x1B) and <= 78 columns across ALL views and states.
+expect {
+    s0 = init(0)
+    s_play = play(s0, ["clue", "crane", "abbey"])
+    s_won = update(s_play, 1, "amber")
+    s_lost = play(init(2), ["slate", "crane", "flint", "quilt", "woven", "tulip"])
+    views = [
+        view(s0),
+        view(s_play),
+        view(s_won),
+        view(s_lost),
+        view(update(s_lost, 1, "stats")),
+        view(update(s_lost, 1, "replay")),
+        view(update(s_lost, 1, "legend")),
+        view(update(s_lost, 1, "help")),
+    ]
+    List.all(views, |v| no_escape_bytes(v) and all_lines_within(v, 78))
+}
+
+# 36. Layout matches view, wants declares v1 schema, and `reset` restores seed state.
+expect {
+    s = play(init(9), ["clue", "crane"])
+    reset_s = update(s, 1, "reset")
+    layout(s, 80, 24) == view(s) and
+        Str.contains(wants(s), "\"v\":1") and
+        reset_s.seed == 9 and
+        List.len(reset_s.rows) == 0 and
+        !reset_s.clue_revealed
+}

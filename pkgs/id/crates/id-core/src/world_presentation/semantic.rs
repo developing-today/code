@@ -442,12 +442,12 @@ fn validate_v2_element(el: &SemanticElement, parent: Option<&str>) -> Result<()>
                 );
             }
         }
-        "speech-utterance" => {}
         "music-score" => {
             if let Some(format) = el.attrs.get("format") {
                 ensure!(
                     format.as_str().is_some_and(|f| {
-                        SEMANTIC_MUSIC_SCORE_FORMATS.contains(&f.trim().to_ascii_lowercase().as_str())
+                        SEMANTIC_MUSIC_SCORE_FORMATS
+                            .contains(&f.trim().to_ascii_lowercase().as_str())
                     }),
                     "music-score format must be one of {:?}",
                     SEMANTIC_MUSIC_SCORE_FORMATS
@@ -509,7 +509,12 @@ fn collect_inline_text(node: &SemanticNode, out: &mut String) {
     }
 }
 
-fn projected_audio_label(el: &SemanticElement, preferred: &str, alternate: &str, default: &str) -> String {
+fn projected_audio_label(
+    el: &SemanticElement,
+    preferred: &str,
+    alternate: &str,
+    default: &str,
+) -> String {
     let readable = |key| {
         attr_str(el, key)
             .map(strip_controls)
@@ -967,7 +972,10 @@ mod tests {
             r#"{"kind":"spatial-source","attrs":{"x":10001}}"#,
             r#"{"kind":"spatial-source","attrs":{"z":-10001}}"#,
         ] {
-            assert!(parse_surface(&v2_surface(2, bad_root)).is_err(), "{bad_root}");
+            assert!(
+                parse_surface(&v2_surface(2, bad_root)).is_err(),
+                "{bad_root}"
+            );
         }
 
         let root = r#"{"kind":"page","children":[

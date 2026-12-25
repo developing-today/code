@@ -1,7 +1,9 @@
 ## Platform-agnostic Connect Four game package.
 ##
-## Depends only on the pure shared library package (`roc-world/package.roc`),
-## never on any specific platform. `../program/main.roc` (for `id` /
-## `roc-world`) compiles against this implementation, and other platform
-## entrypoints can share it the way tic-tac-toe's do.
-package [Game] { lib: "../../../examples/roc-world/package.roc" }
+## Depends only on pure shared packages (`roc-world`, `id-graph`, `id-sim-sdk`),
+## never on any specific platform.
+package [Game] {
+    lib: "../../../examples/roc-world/package.roc",
+    graph: "../../../packages/id-graph/package.roc",
+    sim: "../../../packages/id-sim-sdk/package.roc",
+}

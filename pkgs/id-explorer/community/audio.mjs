@@ -1033,40 +1033,13 @@ class SharedAudioEngine {
       dialog = document.createElement("dialog");
       dialog.id = "id-audio-dialog";
       dialog.setAttribute("aria-labelledby", "id-audio-title");
-      const style = document.createElement("style");
-      style.textContent = `
-        #id-audio-dialog {
-          background: var(--id-panel, var(--surface, #151e2c));
-          color: var(--id-text, var(--text, #edf4ff));
-          border: 1px solid var(--id-border, var(--border, #314054));
-          border-radius: 14px;
-          padding: 18px 20px;
-          max-width: 420px;
-          width: min(92vw, 420px);
-          font: 15px/1.45 system-ui, sans-serif;
-        }
-        #id-audio-dialog::backdrop { background: rgba(4, 8, 16, 0.7); }
-        #id-audio-dialog h2 { margin: 0 0 12px; font-size: 1.1rem; }
-        #id-audio-dialog .ia-audio-row {
-          display: flex; align-items: center; justify-content: space-between;
-          gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--id-border, #233043);
-        }
-        #id-audio-dialog .ia-audio-row:last-of-type { border-bottom: none; }
-        #id-audio-dialog label { display: flex; align-items: center; gap: 8px; flex: 1; }
-        #id-audio-dialog input[type="range"] { width: 128px; accent-color: var(--id-accent, var(--accent, #80f1c6)); }
-        #id-audio-dialog .ia-audio-actions {
-          display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 14px;
-        }
-        #id-audio-dialog button {
-          min-height: 44px; padding: 8px 14px; border-radius: 8px;
-          border: 1px solid var(--id-border, #314054);
-          background: var(--surface-2, #1b293c); color: inherit; font: inherit; font-weight: 600; cursor: pointer;
-        }
-        #id-audio-dialog button.primary {
-          background: var(--id-accent, var(--accent, #80f1c6)); color: var(--id-on-accent, #09271e);
-        }
-      `;
-      dialog.append(style);
+      if (!document.getElementById("id-audio-settings-css")) {
+        const link = document.createElement("link");
+        link.id = "id-audio-settings-css";
+        link.rel = "stylesheet";
+        link.href = "/try/community/audio.css";
+        (document.head ?? dialog).append(link);
+      }
 
       const title = document.createElement("h2");
       title.id = "id-audio-title";

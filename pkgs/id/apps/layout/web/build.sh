@@ -18,3 +18,5 @@ mv layout-web.wasm.opt layout-web.wasm
 mv layout-web.wasm.s layout-web.wasm
 "$WASM_TOOLS" validate layout-web.wasm
 echo "Built layout-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget layout layout-web.wasm

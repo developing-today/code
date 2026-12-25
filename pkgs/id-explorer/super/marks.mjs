@@ -4,6 +4,7 @@
 // artwork, title, score, proof or claimed rank.
 import {STICKER_CATALOG,drawStickerEffect} from './avatars/bubbles.mjs'
 import {ACHIEVEMENT_CATALOG,drawAchievementBadge,listVisibleAchievements,verifyAchievementClaim} from './avatars/achievements.mjs'
+import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {THEME_PRESETS,PRESET_IDS,THEME_REQUIRED_FIELDS} from './themes/presets.mjs'
 import {
   validateThemeManifest,createThemeRegistry,registerTheme,setActiveTheme,
@@ -36,11 +37,16 @@ export function chrome(skin){
   return THEME_PRESETS[key].uiChrome
 }
 
+export function isValidBadge(badge){
+  return Boolean(
+    badge&&typeof badge.id==='string'&&Object.hasOwn(ACHIEVEMENT_CATALOG,badge.id)&&
+    typeof badge.proofId==='string'&&badge.proofId.trim().length>0&&!isPoolReference(badge.proofId)
+  )
+}
+
 export function drawMark(c,p,box,now,reducedMotion){
   const sticker=byGlyph.get(p.emote)
-  const verifiedBadge=p.badge&&typeof p.badge.id==='string'&&Object.hasOwn(ACHIEVEMENT_CATALOG,p.badge.id)&&
-    typeof p.badge.proofId==='string'&&p.badge.proofId.trim().length>0&&!/pool/i.test(p.badge.proofId)
-    ? ACHIEVEMENT_CATALOG[p.badge.id] : null
+  const verifiedBadge=isValidBadge(p.badge)?ACHIEVEMENT_CATALOG[p.badge.id]:null
   if(!sticker&&p.emote!=='trophy'&&!verifiedBadge)return
   c.save()
   try{

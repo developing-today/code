@@ -531,12 +531,17 @@ impl InviteBody {
     }
 
     /// The terms for a re-invite minted by this invite's redeemer (§2): the depth
-    /// must strictly decrease, and the terms name this invite as their parent.
+    /// must strictly decrease, the target must match, the role and expiry must not
+    /// exceed this invite's, any parent use cap must be preserved or narrowed, and
+    /// the terms name this invite as their parent.
     ///
     /// # Errors
     ///
-    /// Fails if `depth_remaining` is not less than this invite's own depth — an
-    /// inviter can never grant more depth than they hold.
+    /// Fails if `depth_remaining` is not less than this invite's own depth,
+    /// `target` differs from this invite's target, `role` exceeds this invite's
+    /// role, `expires_ms` exceeds this invite's expiry, or `uses_cap` drops or
+    /// widens a parent `uses_cap` — an inviter can never grant more authority
+    /// than they hold.
     pub fn child_terms(
         &self,
         target: InviteTarget,
@@ -552,6 +557,29 @@ impl InviteBody {
             "a re-invite's depth ({depth_remaining}) must be less than the depth it was minted from ({})",
             self.depth_remaining
         );
+        ensure!(
+            target == self.target,
+            "a re-invite's target must match the parent invite's target"
+        );
+        ensure!(
+            role_code(role) <= role_code(self.role),
+            "a re-invite's role ({role:?}) cannot exceed the parent invite's role ({:?})",
+            self.role
+        );
+        ensure!(
+            expires_ms <= self.expires_ms,
+            "a re-invite's expiry ({expires_ms}) cannot exceed the parent invite's expiry ({})",
+            self.expires_ms
+        );
+        if let Some(parent_cap) = self.uses_cap {
+            match uses_cap {
+                Some(child_cap) if child_cap <= parent_cap => {}
+                Some(child_cap) => bail!(
+                    "a re-invite's use cap ({child_cap}) cannot exceed the parent invite's use cap ({parent_cap})"
+                ),
+                None => bail!("a re-invite cannot drop the parent invite's use cap ({parent_cap})"),
+            }
+        }
         Ok(InviteTerms {
             target,
             role,
@@ -1064,6 +1092,67 @@ mod tests {
         assert_eq!(
             body.pin_redemption(&lookup, &names(&["chat.read"])),
             PinRedemption::NoPin
+        );
+    }
+
+    #[test]
+    fn child_terms_enforces_target_role_expiry_and_uses_cap_attenuation() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let parent = InviteBody {
+            role: Role::Write,
+            depth_remaining: 2,
+            uses_cap: Some(5),
+            ..body_for(&key)
+        };
+        let target = parent.target;
+        let expiry = parent.expires_ms;
+
+        // Valid attenuation succeeds.
+        let child = parent
+            .child_terms(target, Role::Read, expiry - 1, 1, Some(3), None, None)
+            .unwrap();
+        assert_eq!(child.role, Role::Read);
+        assert_eq!(child.uses_cap, Some(3));
+
+        // Switching target fails closed.
+        assert!(
+            parent
+                .child_terms(
+                    InviteTarget::Group([99; 32]),
+                    Role::Read,
+                    expiry,
+                    1,
+                    Some(5),
+                    None,
+                    None
+                )
+                .is_err()
+        );
+
+        // Escalating role fails closed.
+        assert!(
+            parent
+                .child_terms(target, Role::Admin, expiry, 1, Some(5), None, None)
+                .is_err()
+        );
+
+        // Extending expiry past parent fails closed.
+        assert!(
+            parent
+                .child_terms(target, Role::Write, expiry + 1, 1, Some(5), None, None)
+                .is_err()
+        );
+
+        // Dropping or widening parent uses_cap fails closed.
+        assert!(
+            parent
+                .child_terms(target, Role::Write, expiry, 1, None, None, None)
+                .is_err()
+        );
+        assert!(
+            parent
+                .child_terms(target, Role::Write, expiry, 1, Some(6), None, None)
+                .is_err()
         );
     }
 }

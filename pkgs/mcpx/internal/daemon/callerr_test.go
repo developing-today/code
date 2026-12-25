@@ -229,6 +229,40 @@ func TestAFailureTheCatalogCannotExplainIsLeftAlone(t *testing.T) {
 // /v1's error body carries the server's JSON-RPC error whole, so a relay can
 // answer with it: a pass-through's -32021 reaches its client as -32021 with
 // the server's requiredCapabilities, not as a sentence.
+type localInvalidParamsError struct{}
+
+func (localInvalidParamsError) Error() string { return "invalid tool arguments" }
+func (localInvalidParamsError) RPCCode() int  { return diagnose.InvalidParams }
+
+func TestCallErrorBodyPreservesLocalInvalidParamsCode(t *testing.T) {
+	body := callErrorBody(fmt.Errorf("demo.create_issue: %w", localInvalidParamsError{}))
+	if body.ClientFaultCode != diagnose.InvalidParams {
+		t.Fatalf("ClientFaultCode = %d, want %d", body.ClientFaultCode, diagnose.InvalidParams)
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got CallErrorBody
+	if err := json.Unmarshal(encoded, &got); err != nil || got.ClientFaultCode != diagnose.InvalidParams {
+		t.Fatalf("round trip = %+v, %v", got, err)
+	}
+	if got.Upstream != nil {
+		t.Fatalf("locally detected client fault must not be marked upstream: %+v", got.Upstream)
+	}
+}
+
+func TestCallErrorBodyDoesNotMisclassifyUpstreamInvalidParams(t *testing.T) {
+	upstream := &mcpclient.CodedError{Code: diagnose.InvalidParams, Message: "upstream rejected the call"}
+	body := callErrorBody(fmt.Errorf("demo.create_issue: %w", upstream))
+	if body.ClientFaultCode != 0 {
+		t.Fatalf("upstream -32602 was mislabeled as local: %+v", body)
+	}
+	if body.Upstream == nil || body.Upstream.Code != diagnose.InvalidParams || body.Upstream.Message != upstream.Message {
+		t.Fatalf("upstream fault was not preserved: %+v", body.Upstream)
+	}
+}
+
 func TestAFailedCallsBodyCarriesTheServersError(t *testing.T) {
 	s := newScripted(-32021, "MissingRequiredClientCapabilityError")
 	s.data = json.RawMessage(`{"requiredCapabilities":{"sampling":{}}}`)

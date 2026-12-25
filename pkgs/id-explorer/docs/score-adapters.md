@@ -1,0 +1,56 @@
+# Using the ID replay services
+
+[Contract and acceptance criteria](portable-verification.md) · [Delivery ledger](https://github.com/developing-today/code/issues/28052)
+
+### Separate the game from the host
+
+A game owns its seed, pure transitions, state and terminal outcome. The wrapper owns sign-in, HTTP, selected public controls, chat and peer discovery. The replay consumer never gets a live service dispatcher. See `../player/club/app-services.mjs` for the shared score adapter and `../src/score-verifier.mjs` for the server boundary.
+
+```js
+import { createScoreAdapter } from "./club/app-services.mjs";
+
+const points = createScoreAdapter(
+  (app, record, settings) => {
+    if (app !== "rescue" || record.phase !== "finished") return null;
+    if (record.rescued > settings.crew) return null;
+    return 100 * record.rescued;
+  },
+  { max: 900 },
+);
+
+// The host constructs the guest using its pinned release. Never deserialize
+// a "verified" object supplied by a player and pass it to this function.
+const replay = await verifyRunTranscript(bundle, {
+  createGuest,
+  expectedBuildSha256,
+  requireEffects: true,
+  maxSteps: 4096,
+  yieldAsync: false,
+});
+const result = points(bundle.header, replay);
+```
+
+Bound a host verifier by `maxSteps` only. Do not pass `maxCpuMs`: workerd freezes `performance.now()` during synchronous work, so the budget never trips there, and under Node it trips only when the machine is busy, which would make the same run verify on one try and not the next.
+
+Zero is a valid score. Null means no eligible score. A host must also check legal inputs and settings, allowed version, canonical terminal state and disclosure policy. Import the same rule in both the comparison worker and the publisher.
+
+### Register a public game
+
+1. Stage the guest and check its digest against `player/catalog.json`. Register the static module in `src/realms-release.ts`. Never dynamically execute submitted JavaScript or use graph uploads as official validators.
+2. Define legal actions, fixed participant projection, settings and events in `player/club/score-proof.mjs`. Reject extra fields recursively. Keep real identities, private drafts and raw service logs out of the public projection.
+3. Add the terminal rule to `player/club/app-services.mjs` with upper bounds, roles and completion invariants. Test an incomplete, restarted, assisted and terminal guest, a valid zero and a forged score.
+4. Mount the shared scorebook with local storage and optional host transport. The live mode uses rotating challenges for contiguous batches. Missing a witness interval disqualifies live status. An offline run can still receive a signed simulation result. Server timing proves continuous participation by a session, never human play.
+5. Verify with `test/score-adapter.test.mjs`, `test/score-verifier.test.mjs` and the replay browser tests. Set `ID_BRICKS_WASM` to the released guest path for the reference integration test. Replay a run after replacing the installed binary.
+
+### External inputs and privacy
+
+Use `RunSession.issueEffects(allow)` in the live wrapper. Resolve, reject or cancel each approved handle once at delivery. Replay matches pending requests before delivering recorded events in tick order and can advance without wall-clock waits. Effects that bypass these hooks are outside the guarantee. Current public solo rules exclude effect-bearing sessions. Authenticate outcome-changing inputs before admitting such a game to competitive standings.
+
+Private archive permission does not authorize a public post. Confirm the reviewed projection or opt in to live sharing. Permanent replication is a separate decision. Peers may retain copies after a provider removes its listing. Use a dedicated public store, never a workspace or private save directory.
+
+### Resolve an old score
+
+- Retrieve `/.well-known/id-run-keys.json` on the chosen HTTPS host. Pin its expected public key independently. A key ID is SHA-256 of the raw Ed25519 public key. A valid signature alone does not establish official status.
+- Verify the receipt and compare the run ID, evidence digest, build, settings, seed, final state and points. The app digest identifies the guest. The revision names the host release. Retrieve `/try/validators/v1/release/<revision>.json` and `/try/validators/v1/sha256/<digest>.wasm`. The first-party replay worker route checks the release's worker digest and forbids outbound connections.
+- Open `/try/player/replays/?id=<object-id>` to inspect a copied envelope. A receipt can link to its run even if the original page disappears. Treat alternative validators as comparisons and keep untrusted objects quarantined.
+- Query `/try/league/api?scope=bricks&cohort=all&trust=verified_tier`. Use `trust=audited` for live and `trust=verified` for replay. Optional filters include `build`, `revision`, `since` and `until` (inclusive signed receipt timestamps in Unix milliseconds). Select settings with `cohort`.

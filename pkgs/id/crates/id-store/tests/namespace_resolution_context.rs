@@ -208,3 +208,43 @@ fn rebinding_one_workspace_does_not_retarget_the_others_context() {
         other
     );
 }
+
+#[test]
+fn revoking_a_name_does_not_resolve_it_through_another_workspace() {
+    let mut first = RegistryState::new(RegistryId::handle("workspace-a").unwrap());
+    let mut second = RegistryState::new(RegistryId::handle("workspace-b").unwrap());
+    add(&mut first, 0, definition("docs", "files", 1));
+    add(&mut second, 0, definition("docs", "notes", 1));
+    let name = NamespaceId::new("docs").unwrap();
+    let old = first
+        .resolve_context(authority("example.test"), &name)
+        .unwrap();
+    let other = second
+        .resolve_context(authority("example.test"), &name)
+        .unwrap();
+
+    first
+        .revoke(
+            &AdminScopeAuthorizer::new("registry-admin"),
+            &MutationContext::new("operator", "tenant-a", "registry-admin").unwrap(),
+            1,
+            &name,
+        )
+        .unwrap();
+
+    assert_eq!(first.generation(), 2);
+    assert!(
+        first
+            .resolve_context(authority("example.test"), &name)
+            .is_err()
+    );
+    assert_eq!(old.registry_generation(), 1);
+    assert_eq!(old.handler().as_str(), "files");
+    assert_eq!(second.generation(), 1);
+    assert_eq!(
+        second
+            .resolve_context(authority("example.test"), &name)
+            .unwrap(),
+        other
+    );
+}

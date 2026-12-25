@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson Screen Key Term RocCap Viewer; do
+for module in RocJson RocList RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -64,6 +64,8 @@ roc test packages/id-qr/tests/package.roc
 echo "=== Colony and Orbit: public game conservation and tick-order witnesses (#23193) ==="
 roc test scripts/roc-fixtures/colony-ledger/package.roc
 roc test scripts/roc-fixtures/orbit-tick/package.roc
+echo "=== Burrow: blocked dig replay witness (#23124) ==="
+roc test scripts/roc-fixtures/burrow-blocked-dig/package.roc
 
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
@@ -73,6 +75,8 @@ echo "=== Starter witness: cross-package consumer behaviors (#26133) ==="
 roc test packages/id-starter-witness/package.roc
 echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
 roc test packages/id-journal/tests/package.roc
+echo "=== id-ui: typed embed-slot kinds and layout modes (#21988) ==="
+roc test packages/id-ui/tests/package.roc
 echo "=== RSS/Atom feed reader: portable parser consumer (#26127) ==="
 roc test packages/id-feed-reader/tests/package.roc
 echo "=== SemVer: portable precedence consumer (#26055) ==="
@@ -81,6 +85,10 @@ echo "=== SemVer Range Calculator app (#26055) ==="
 roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Midway kit: key tapes and completion records (#29525) ==="
+roc test packages/id-midway-kit/tests/package.roc
+echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
+roc test packages/id-cards/tests/package.roc
 
 echo "=== Hidden view: concealed-hand non-interference (#26103) ==="
 roc test packages/id-hidden-view/tests/package.roc
@@ -93,48 +101,107 @@ roc test packages/id-hash/tests/package.roc
 echo "=== JSON text: format, members and string escapes (#26061) ==="
 roc test packages/id-json/package.roc
 roc test packages/id-json/tests/package.roc
+echo "=== Shared pure kits: codec, color, text, ratios, circuits, finance and spatial ==="
+roc test packages/id-codec/tests/package.roc
+roc test packages/id-color/tests/package.roc
+roc test packages/id-text-tools/tests/package.roc
+roc test packages/id-ratio-recipe/tests/package.roc
+roc test packages/id-circuits/tests/package.roc
+roc test packages/id-finance/tests/package.roc
+roc test packages/id-odds/tests/package.roc
+roc test packages/id-schedule/tests/package.roc
+roc test packages/id-audio-mml/tests/package.roc
+roc test packages/id-archivists-conspiracy/tests/package.roc
+roc test packages/id-spatial/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
-python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk
+python3 scripts/test_roc_shared_helper_guard.py
+python3 scripts/roc_shared_helper_guard.py
+python3 scripts/test_roc_app_host_shape.py
+python3 scripts/roc_app_host_shape.py
+python3 scripts/test_roc_changed_scope.py
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== App packaging parity: declared platforms match entry points (#23089) ==="
+python3 scripts/test_roc_app_packaging_parity.py
+python3 scripts/roc_app_packaging_parity.py
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
+echo "=== Shared WASM size budget (#26091) ==="
+python3 scripts/test_wasm_size_budget.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
-    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
-    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan power-cost print-fit \
-    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
-    trip-cost unit-price ups-runtime wireguard-planner; do
+  cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+  http-request-craft jwt-inspect loan-debt-amortizer log-trace-slicer lumber-boardfoot markdown-table-pivot \
+  mortgage-refinance paint-plan password-entropy pastebin power-cost print-fit reading-pace recipe-scaler regex-glob-test \
+  sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours stitch-row-counter trip-cost unit-price \
+  ups-runtime url-codec wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
 echo "=== Epoch & Duration Converter (#26067) ==="
 roc test apps/epoch-time-convert/core/main.roc
+echo "=== Subnet, CIDR & IPv6 Calculator (#26032) ==="
+roc test apps/subnet-cidr/core/main.roc
+echo "=== LoRa Link-Budget Calculator (#26020) ==="
+roc test apps/lora-link-budget/core/main.roc
 echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
 echo "=== Twin-Stick Arena (#26060) ==="
 roc test apps/twinstick-arena/game/main.roc
+echo "=== Rogue FOV Dungeon (#26009) ==="
+roc test apps/rogue-fov-dungeon/game/main.roc
+echo "=== Sonar Hunt (#26106) ==="
+roc test apps/sonar-hunt/game/main.roc
+echo "=== Defender Scroll (#26047) ==="
+roc test apps/defender-scroll/game/main.roc
+echo "=== Tempest Tunnel (#26025) ==="
+roc test apps/tempest-tunnel/game/main.roc
+echo "=== Lunar Lander (#25997) ==="
+roc test apps/lunar-lander/game/main.roc
+echo "=== Snake Arena (#26001) ==="
+roc test apps/snake-arena/game/main.roc
 echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="
 roc test apps/ant-colony-sim/game/main.roc
+echo "=== Dice Notation & Probability Lab (#26180) ==="
+roc test apps/dice-notation-lab/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
+echo "=== Moving Load Estimator (#26194) ==="
+roc test apps/moving-load-estimator/core/main.roc
 echo "=== PWM, Duty Cycle & Frequency Calculator (#26082) ==="
 roc test apps/pwm-frequency/core/main.roc
 echo "=== Serial Baud & UART Timing (#26086) ==="
 roc test apps/serial-baud-timing/core/main.roc
 echo "=== HTTP Status & Header Reference (#26079) ==="
 roc test apps/http-status-ref/core/main.roc
+echo "=== Diff & Patch Hunk Viewer (#26070) ==="
+roc test apps/diff-patch-view/core/main.roc
 echo "=== word-search seeded state and adapter contract (#26190) ==="
 roc test apps/word-search/program/main.roc
+echo "=== Mirror Lasers deterministic optics core and replay (#26000) ==="
+roc test apps/mirror-lasers/program/main.roc
 echo "=== nonogram-picross deals, unique-solution check and moves (#26126) ==="
 roc test apps/nonogram-picross/game/main.roc
+echo "=== sudoku deals, unique-solution carving and moves (#26159) ==="
+roc test apps/sudoku/game/main.roc
+echo "=== hitori deals, shading rules and moves (#26231) ==="
+roc test apps/hitori/game/main.roc
+echo "=== lights-out deals, par, presses and moves (#26148) ==="
+roc test apps/lights-out/game/main.roc
+echo "=== mahjong-solitaire turtle layout, deals and moves (#26152) ==="
+roc test apps/mahjong-solitaire/game/main.roc
+echo "=== killer-sudoku cages, deals and moves (#26165) ==="
+roc test apps/killer-sudoku/game/main.roc
+echo "=== hex-minesweeper boards, safe first reveal, flood fill and moves (#26135) ==="
+roc test apps/hex-minesweeper/game/main.roc
 echo "=== slitherlink deals, unique-solution check and moves (#26150) ==="
 roc test apps/slitherlink/game/main.roc
 echo "=== sokoban episodes, pushes, undo and best scores (#26138) ==="
@@ -145,6 +212,8 @@ echo "=== pair-paths deals, path rules, cuts and the win (#26238) ==="
 roc test apps/pair-paths/game/main.roc
 echo "=== oh-hell ladder, exact bids, trump, hidden hands and restore (#26262) ==="
 roc test apps/oh-hell/core/main.roc
+echo "=== koi-koi month matching, yaku, koi-koi calls, hidden hands and restore (#26277) ==="
+roc test apps/koi-koi/core/main.roc
 echo "=== skat auction, skat exchange, contracts, scoring, hidden hands and restore (#26265) ==="
 roc test apps/skat/core/main.roc
 echo "=== pinochle auction, meld, tricks, counters, scoring and restore (#26247) ==="
@@ -161,6 +230,14 @@ echo "=== fillomino deals, region check and moves (#26234) ==="
 roc test apps/fillomino/game/main.roc
 echo "=== traffic-jam lots, par solutions, slides and undo (#26206) ==="
 roc test apps/traffic-jam/game/main.roc
+echo "=== joust-flap physics, jousts, eggs, lava troll and a full win (#26051) ==="
+roc test apps/joust-flap/game/main.roc
+echo "=== horde-survival spawns, weapons, gems, level ups and a full run (#26111) ==="
+roc test apps/horde-survival/game/main.roc
+echo "=== gauntlet-crawl floors, heroes, shots, generators and a full run (#26063) ==="
+roc test apps/gauntlet-crawl/game/main.roc
+echo "=== missile-command waves, MIRV splits, chain bursts and a full run (#26022) ==="
+roc test apps/missile-command/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
@@ -186,8 +263,48 @@ echo "=== cribbage deal, pegging, the show, hidden hands and restore (#26240) ==
 roc test apps/cribbage/core/main.roc
 echo "=== cube-drills bank, scoring and moves (#26258) ==="
 roc test apps/cube-drills/game/main.roc
+echo "=== Cryptogram deals, derangement key, hints and snapshots (#26199) ==="
+roc test apps/cryptogram/game/main.roc
+echo "=== Anagram Arena racks, word list, scoring and snapshots (#26187) ==="
+roc test apps/anagram-arena/game/main.roc
+echo "=== Wireworld Lab rules, presets, replay and snapshots (#26019) ==="
+roc test apps/wireworld-lab/game/main.roc
+echo "=== Boids Flock steering, predator, replay and snapshots (#26031) ==="
+roc test apps/boids-flock/game/main.roc
+echo "=== JSON, KDL & TOML formatter parsing, conversion and snapshots (#26043) ==="
+roc test apps/data-schema-format/core/main.roc
+echo "=== Stunt Bike Trials physics, runs, ghost and snapshots (#26115) ==="
+roc test apps/stunt-bike-trials/game/main.roc
+echo "=== KenKen generation, cages, moves and snapshots (#26184) ==="
+roc test apps/kenken/game/main.roc
+echo "=== Nurikabe generation, marks, win check and snapshots (#26168) ==="
+roc test apps/nurikabe/game/main.roc
+echo "=== Akari Light Up generation, unique answers, lighting and snapshots (#26224) ==="
+roc test apps/akari-lightup/game/main.roc
+echo "=== Letter Lattice dice, word search, scoring, clock and snapshots (#26193) ==="
+roc test apps/letter-lattice/game/main.roc
+echo "=== Canasta deal, pile, melds, going out, scoring and snapshots (#26253) ==="
+roc test apps/canasta/game/main.roc
+echo "=== Tangram exact geometry, silhouettes, moves, hints and snapshots (#26209) ==="
+roc test apps/tangram/game/main.roc
+echo "=== Guitar Chord & Scale Finder: chord and scale spelling with fingerings (#26177) ==="
+roc test apps/chord-scale-finder/core/main.roc
+echo "=== Pastebin & Snippet Share: SHA-256 content addresses, leases and diffs (#26200) ==="
+roc test apps/pastebin-snippet/core/main.roc
+echo "=== Paycheck & Withholding Estimator (#26104) ==="
+roc test apps/paycheck-estimator/core/main.roc
+echo "=== Skyscrapers (#26221) ==="
+roc test apps/skyscrapers-puzzle/game/main.roc
+echo "=== Kuromasu (#26173) ==="
+roc test apps/kuromasu/game/main.roc
+echo "=== Hashi Bridges (#26149) ==="
+roc test apps/hashi-bridges/game/main.roc
 echo "=== shogi rules, drops and checkmate (#26282) ==="
 roc test apps/shogi/game/main.roc
+echo "=== hnefatafl moves, custodial captures, king capture and escape (#26285) ==="
+roc test apps/hnefatafl/game/main.roc
+echo "=== quiet-march sealed plans, bridge bids and a full march ==="
+roc test apps/quiet-march/game/main.roc
 echo "=== falling sand elements, burning and replay (#26090) ==="
 roc test apps/falling-sand-lab/game/main.roc
 echo "=== traffic flow signals, cars and scoring (#26078) ==="
@@ -204,6 +321,16 @@ echo "=== metronome tap tempo, beat times and accents (#26174) ==="
 roc test apps/metronome-tap-tempo/core/main.roc
 echo "=== room BTU heating load and equipment size (#26128) ==="
 roc test apps/btu-sizing/core/main.roc
+echo "=== hex tactics rules, shrine hold victory, bot and HistorySave (#26279) ==="
+roc test apps/hex-tactics/game/main.roc
+echo "=== cart runner replay, pickups, speed, tamper guard and id.backup/v2 (#26003) ==="
+roc test apps/cart-runner/game/main.roc
+echo "=== morris mill 7-turn win, algebraic moves, bot, undo and saves ==="
+roc test apps/morris-mill/game/main.roc
+echo "=== chmod-bitmask octal, symbolic, umask, special bits, delta and workspace ==="
+roc test apps/chmod-bitmask/core/main.roc
+echo "=== grade-gpa-calc needed, gpa, plus/minus, cumul, target and workspace ==="
+roc test apps/grade-gpa-calc/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
@@ -212,4 +339,4 @@ if command -v cargo >/dev/null 2>&1; then
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
-echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"
+echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote, id-journal, id-ui package consumers)"

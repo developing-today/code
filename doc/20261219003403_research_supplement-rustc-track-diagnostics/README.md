@@ -38,3 +38,11 @@
 1. **Use `-Z track-diagnostics` before grepping `rustc` error strings**: diagnostic text is increasingly localized via Fluent translation files, making string grep unreliable, whereas `#[track_caller]` pinpoints the exact constructor call site immediately.
 2. **Pair `-Z track-diagnostics` with `-Z deduplicate-diagnostics=no`** when fixing UI tests that emit duplicate errors from multiple type-checking passes.
 3. **Adopt `#[track_caller]` + deduplication flags in custom compilers/linters**: recording emission-site metadata behind an opt-in debug flag dramatically cuts triage time without affecting production diagnostic output.
+  - Rust Compiler Development Guide, *Errors and lints*, https://rustc-dev-guide.rust-lang.org/diagnostics.html
+  - Rust Compiler Development Guide, *Debugging the compiler*, https://rustc-dev-guide.rust-lang.org/compiler-debugging.html
+| Flag | `DiagCtxt` Field / Behavior | Debugging Use Case |
+| --- | --- | --- |
+| `-Z track-diagnostics` | Attaches `#[track_caller]` creation location to every emitted diagnostic. | Quickly jump to the exact `rustc_*` crate and line constructing a confusing error or lint. |
+| `-Z deduplicate-diagnostics=no` | Controls `deduplicate_diagnostics: bool` (default `true`). | Reveals suppressed duplicate diagnostics with a note (`duplicate diagnostic emitted due to -Z deduplicate-diagnostics=no`) when hunting redundant emission sites. |
+| `-Z treat-err-as-bug[=N]` | Calls `panic_if_treat_err_as_bug()` after the `N`-th error. | Forces an intentional ICE with a full Rust backtrace at the exact error emission site. |
+| `-Z macro-backtrace` | Controls `macro_backtrace: bool`. | Expands full macro invocation chains alongside the tracked compiler emission site. |

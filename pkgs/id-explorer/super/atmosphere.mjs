@@ -1,5 +1,6 @@
 // Super • Hotel time, environmental audio and free play
 import { pitches } from './floor.mjs'
+import { WAREHOUSE_HALF_W } from './tube.mjs'
 
 export const MAX_BALL_SPEED = 800
 export const MAX_SUBSTEPS = 256
@@ -18,6 +19,118 @@ export function reducedMotionIndicator(drunkDegree=0, prefersReducedMotion=false
   const tellLevel = d >= 0.7 ? 3 : d >= 0.35 ? 2 : d >= 0.08 ? 1 : 0
   const label = d >= 0.65 ? 'heavy_intoxication' : d >= 0.25 ? 'tipsy' : 'mild'
   return { level: Number(d.toFixed(2)), label, tellLevel }
+}
+
+export const AUTO_CLOSE_MS = 1000
+export const AUTO_CLOSE_GATES = Object.freeze(['gate1w','gate1s','gate1e','gate2w','gate2s','gate2e'])
+const ROOM_RECTS = Object.freeze({
+  arcade: Object.freeze({ name:'Arcade', x:-1460, y:220, w:1388, h:1620 }),
+  den: Object.freeze({ name:'Den', x:840, y:220, w:2232, h:1080 }),
+})
+
+export const CHAT_CHANNELS = Object.freeze({
+  global:  Object.freeze({ id:'global',  prefix:'/g', label:'Global',  radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
+  room:    Object.freeze({ id:'room',    prefix:'/r', label:'Room',    radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
+  say:     Object.freeze({ id:'say',     prefix:'/s', label:'Say',     radius:420,      coneHalfRad:Math.PI*0.65, closeRadius:96,       bubble:true }),
+  yell:    Object.freeze({ id:'yell',    prefix:'/y', label:'Yell',    radius:960,      coneHalfRad:Math.PI*0.78, closeRadius:140,      bubble:true }),
+  whisper: Object.freeze({ id:'whisper', prefix:'/w', label:'Whisper', radius:140,      coneHalfRad:Math.PI*0.55, closeRadius:48,       bubble:false }),
+  cabinet: Object.freeze({ id:'cabinet', prefix:'/c', label:'Cabinet', radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
+})
+const CHANNEL_ALIASES = new Map([
+  ['g','global'],['global','global'],
+  ['r','room'],['room','room'],
+  ['s','say'],['say','say'],
+  ['y','yell'],['yell','yell'],
+  ['w','whisper'],['whisper','whisper'],
+  ['c','cabinet'],['cabinet','cabinet'],
+])
+const CHAT_PREFIX_RE = /^\/(global|room|say|yell|whisper|cabinet|g|r|s|y|w|c)(?:\s+([\s\S]*))?$/i
+
+export function parseChatChannel(rawText, explicitChannel='') {
+  const input = typeof rawText === 'string' ? rawText : ''
+  const trimmed = input.trim()
+  const match = CHAT_PREFIX_RE.exec(trimmed)
+  if (match) {
+    const channel = CHANNEL_ALIASES.get(match[1].toLowerCase()) ?? 'say'
+    const text = (match[2] ?? '').trim()
+    return { channel, text, explicit:true, prefixed:true }
+  }
+  const normalized = typeof explicitChannel === 'string' ? CHANNEL_ALIASES.get(explicitChannel.toLowerCase()) : undefined
+  if (normalized) return { channel:normalized, text:trimmed, explicit:true, prefixed:false }
+  return { channel:'say', text:trimmed, explicit:false, prefixed:false }
+}
+
+function facingVector(actor) {
+  const dir = actor?.facing ?? actor?.seat?.facing
+  if (dir === 'n' || dir === 'north') return [0, -1]
+  if (dir === 's' || dir === 'south') return [0, 1]
+  if (dir === 'w' || dir === 'west') return [-1, 0]
+  if (dir === 'e' || dir === 'east') return [1, 0]
+  return [actor?.face === -1 ? -1 : 1, 0]
+}
+
+export function canHearMessage(speaker, listener, channel='say', opts={}) {
+  if (!speaker || !listener) return false
+  if (speaker === listener || (speaker.id && listener.id && speaker.id === listener.id)) return true
+  const ch = CHANNEL_ALIASES.get(String(channel ?? 'say').toLowerCase()) ?? 'say'
+  const spec = CHAT_CHANNELS[ch]
+  if (ch === 'global') return true
+  if (ch === 'cabinet') return typeof speaker.game === 'string' && speaker.game !== '' && speaker.game === listener.game
+  if (ch === 'room') {
+    const roomFn = typeof opts?.room === 'function' ? opts.room : null
+    if (roomFn && Number.isFinite(speaker.x) && Number.isFinite(speaker.y) && Number.isFinite(listener.x) && Number.isFinite(listener.y)) {
+      return roomFn(speaker.x, speaker.y) === roomFn(listener.x, listener.y)
+    }
+    if (typeof speaker.room === 'string' && typeof listener.room === 'string') return speaker.room === listener.room
+    return true
+  }
+  if (!Number.isFinite(speaker.x) || !Number.isFinite(speaker.y) || !Number.isFinite(listener.x) || !Number.isFinite(listener.y)) {
+    return false
+  }
+  const dx = listener.x - speaker.x
+  const dy = listener.y - speaker.y
+  const d = Math.hypot(dx, dy)
+  if (!Number.isFinite(d) || d > spec.radius) return false
+  if (d <= spec.closeRadius) return true
+  const [fx, fy] = facingVector(speaker)
+  const dot = (dx * fx + dy * fy) / d
+  return dot >= Math.cos(spec.coneHalfRad) - 1e-9
+}
+
+export function alcoholStage(drunkDegree=0, prefersReducedMotion=false) {
+  const d = Number.isFinite(drunkDegree) ? clamp(drunkDegree, 0, 1) : 0
+  if (d < 0.15) {
+    return { level:d, tier:'sober', saturate:1, brightness:1, blurPx:0, swayX:0, swayY:0, badge:'' }
+  }
+  if (prefersReducedMotion) {
+    return {
+      level:d,
+      tier:d >= 0.65 ? 'heavy' : 'moderate',
+      saturate:1, brightness:1, blurPx:0, swayX:0, swayY:0,
+      badge:d >= 0.65 ? 'Steady view · heavy buzz' : 'Steady view · warm buzz',
+    }
+  }
+  if (d < 0.65) {
+    const k = (d - 0.15) / 0.5
+    return {
+      level:d,
+      tier:'moderate',
+      saturate:Number((1.18 + k * 0.22).toFixed(3)),
+      brightness:Number((1.04 + k * 0.08).toFixed(3)),
+      blurPx:0, swayX:0, swayY:0, badge:'',
+    }
+  }
+  const k = clamp((d - 0.65) / 0.35, 0, 1)
+  return {
+    level:d,
+    tier:'heavy',
+    saturate:Number((1.4 + k * 0.15).toFixed(3)),
+    brightness:Number((1.12 + k * 0.05).toFixed(3)),
+    blurPx:Number((0.6 + k * 1.6).toFixed(2)),
+    swayX:Number((3 + k * 6).toFixed(2)),
+    swayY:Number((2 + k * 4).toFixed(2)),
+    badge:'',
+  }
 }
 
 export function sky(ms) {
@@ -56,7 +169,7 @@ function collide(b, o) {
 
 // Keep collision work independent of distant furniture. Include rear and sides
 // of the nets, never an invisible barrier on an unrailed touchline.
-const dynamicKeys=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e']
+const dynamicKeys=['arcade','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e','breakroom']
 function solidAtKick(o,mask) {
   if(!Number.isInteger(mask)||!dynamicKeys.includes(o.key)||o.kind==='button') return o.solid
   const closed=k=>(mask&(1<<dynamicKeys.indexOf(k)))!==0
@@ -90,7 +203,7 @@ function nearby(start, objects) {
   if(!Array.isArray(objects)) return solids
   for(const o of objects) {
     if(!o || !Number.isFinite(o.x) || !Number.isFinite(o.y) || !Number.isFinite(o.w) || !Number.isFinite(o.h)) continue
-    if(!inside(start,o,1050)) continue
+    if(!inside(start,o,1750)) continue
     if(o.kind==='net') {
       const field=pitches.find(p=>inside(o,p,55))
       if(!field) continue
@@ -115,6 +228,7 @@ export function trajectory(start, objects) {
     const substeps=Number.isFinite(stepDist)?Math.min(MAX_SUBSTEPS,Math.max(1,Math.ceil(stepDist/7.5))):1
     const subDt=tick/substeps
     for(let s=0;s<substeps;s++) {
+      const prevX=b.x
       b.x+=b.vx*subDt
       b.y+=b.vy*subDt
       b.z+=b.vz*subDt
@@ -124,6 +238,12 @@ export function trajectory(start, objects) {
         b.vz=b.vz< -45 ? -b.vz*.48 : 0
       }
       for (const o of obstacles) collide(b,o)
+      // Match server Warehouse western boundary (world.mjs bounds: x >= -WAREHOUSE_HALF_W for y < 220, #27723).
+      // Only clamp when entering from the Warehouse side so airborne Arcade balls don't teleport east.
+      if(prevX>=-WAREHOUSE_HALF_W&&b.y<220&&b.x<-WAREHOUSE_HALF_W&&b.z<=100){
+        b.x=-WAREHOUSE_HALF_W
+        if(b.vx<0)b.vx*=-.78
+      }
     }
     const drag=b.z>0?.996:.989
     b.vx*=drag
@@ -155,7 +275,7 @@ const defaults = [
   {name:'Garden tape', notes:'1.3.5.8.6.5.3.2.', bass:'1.......5.......', beat:106},
 ]
 const scale=[0,0,2,3,5,7,8,10,12,14]
-const defaultCues={kick:[85,34],goal:[523,659,784],gate:[196,247],tube:[392,784],pool:[330,180],chess:[311,294],fridge:[135,85],glass:[1175,1568]}
+const defaultCues={kick:[85,34],goal:[523,659,784],gate:[196,247],tube:[392,784],pool:[330,180],chess:[311,294],fridge:[135,85],glass:[1175,1568],click:[520,660],key:[740]}
 const validTune=t=>typeof t==='string' && /^[.1-9]{16}$/.test(t)
 function songbook(skin) {
   return defaults.map((record,i)=>{
@@ -455,8 +575,12 @@ function audio(api) {
   const prefs=mixSettings(api.local('sound-light',null))
   const motion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const gentle=()=>prefs.gentle||!!motion?.matches
-  const records=songbook(api.skin)
-  const cues={...defaultCues,...api.skin?.cues}
+  let records=songbook(api.skin)
+  let cues={...defaultCues,...api.skin?.cues}
+  function setSkin(nextSkin){
+    records=songbook(nextSkin)
+    cues={...defaultCues,...nextSkin?.cues}
+  }
   let context, gain, muted=!!api.local('muted',false),failed=false
   const levels={}
   function change(key,value) {
@@ -602,7 +726,7 @@ function audio(api) {
     voice(67,2,v,'triangle',.35,.42,'ambience',pan)
     voice(104,1.2,v*.5,'sine',.62,.46,'ambience',-pan)
   }
-  return {play,sound,voice,records,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
     unlock()
@@ -883,7 +1007,7 @@ export function atmosphere(api) {
     if(Number.isFinite(offsetMs)) clockOffsetMs=offsetMs
     return clockOffsetMs
   }
-  let ms=serverNow(), weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
+  let ms=serverNow(), lastStepMs=ms, weather=sky(ms), expiry=api.local('buzz',0), lastThunder=0
   const clock=()=>denTime(ms,a.records[weather.night?3:2].beat,weather.night,a.gentle())
   let stage=clock()
   const drunk=()=>strength(expiry,serverNow())
@@ -891,11 +1015,198 @@ export function atmosphere(api) {
   const glass=api.objects.filter(o=>o.kind==='window')
   const lamps=api.objects.filter(o=>['lamp','fire','jukebox','music','pool','desk','bar'].includes(o.kind))
   const cabinets=api.objects.filter(o=>o.kind==='cabinet')
-  function step() {
+  const autoCloseObjects=api.objects.filter(o=>
+    (o.kind==='shutter'&&o.key==='breakroom')||
+    (o.kind==='gate'&&AUTO_CLOSE_GATES.includes(o.key))
+  )
+  const openSince=new Map()
+  const nextCloseAttemptAt=new Map()
+  const pendingGateSounds=new Map()
+  const AUTO_CLOSE_RETRY_MS=2500
+  const roomAlarms={
+    arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+    den:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
+  }
+  const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
+  const objGap=(p,o)=>Math.hypot(Math.max(0,Math.abs((p?.x??0)-(o?.x??0))-(o?.w??0)/2),Math.max(0,Math.abs((p?.y??0)-(o?.y??0))-(o?.h??0)/2))
+  const canAutoWrite=o=>api.online?.()!==true||objGap(api.player,o)<=150
+  const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
+  const isObjClosed=(o,key,reader)=>key==='breakroom'
+    ?reader(key,false)===true
+    :(!reader(o.gateKey,true)||reader(key,true)===true)
+  const roomKeyOf=name=>name==='Arcade'||name==='arcade'?'arcade':name==='Den'||name==='den'?'den':null
+  function roomLightLevel(name){
+    const key=roomKeyOf(name)
+    return key?roomAlarms[key].lightLevel:1
+  }
+  function alarmState(){
+    const active=roomAlarms.arcade.active||roomAlarms.den.active
+    const intensity=Math.max(roomAlarms.arcade.intensity,roomAlarms.den.intensity)
+    const banner=roomAlarms.arcade.active&&roomAlarms.den.active
+      ?'Gate warning · Arcade & Den closing'
+      :roomAlarms.arcade.active?'Gate warning · Arcade closing'
+      :roomAlarms.den.active?'Gate warning · Den closing':''
+    return {
+      active,
+      intensity:Number(intensity.toFixed(3)),
+      arcade:{active:roomAlarms.arcade.active,intensity:Number(roomAlarms.arcade.intensity.toFixed(3)),lightLevel:Number(roomAlarms.arcade.lightLevel.toFixed(3))},
+      den:{active:roomAlarms.den.active,intensity:Number(roomAlarms.den.intensity.toFixed(3)),lightLevel:Number(roomAlarms.den.lightLevel.toFixed(3))},
+      banner,
+    }
+  }
+  function triggerAlarm(key){
+    const rk=roomKeyOf(key)
+    if(!rk)return false
+    const st=roomAlarms[rk]
+    st.active=true
+    st.closingPending=true
+    st.dimming=false
+    st.reloaded=false
+    st.elapsed=0
+    st.intensity=0.25
+    st.nextToneAt=0
+    st.nextWriteAt=0
+    return true
+  }
+  function stepAlarms(safeDt){
+    const people=actorList()
+    for(const [rk,st] of Object.entries(roomAlarms)){
+      const target=ROOM_RECTS[rk].name
+      const isClosed=readConfirmed(rk,false)===true
+      if(st.active){
+        st.elapsed+=safeDt
+        st.intensity=clamp(0.25+st.elapsed/6*0.75,0.25,1)
+        const occupied=typeof api.room==='function'&&people.some(p=>api.room(p.x,p.y)===target)
+        const doorwayBlocked=api.objects.some(o=>o.kind==='shutter'&&o.key===rk&&people.some(p=>inside(p,o,12)))
+        if(!occupied&&!doorwayBlocked){
+          if(isClosed){
+            st.active=false
+            st.closingPending=false
+            st.intensity=0
+            st.dimming=true
+            pendingGateSounds.delete(rk)
+            a.sound('gate')
+          }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
+            st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
+            api.write?.(rk,true)
+            if(readConfirmed(rk,false)===true){
+              st.active=false
+              st.closingPending=false
+              st.intensity=0
+              st.dimming=true
+              pendingGateSounds.delete(rk)
+              a.sound('gate')
+            }
+          }
+        }else if(st.elapsed>=st.nextToneAt){
+          const cadence=Math.max(0.32,1.1-st.intensity*0.72)
+          st.nextToneAt=st.elapsed+cadence
+          if(!a.gentle()){
+            const freq=420+st.intensity*440
+            a.voice(freq,0.18,0.06+st.intensity*0.07,'sawtooth',0,1.08,'actions')
+          }
+        }
+      }else if(st.dimming){
+        if(!isClosed){
+          st.dimming=false
+          continue
+        }
+        st.lightLevel=Math.max(0,st.lightLevel-safeDt*1.25)
+        if(st.lightLevel===0&&!st.reloaded){
+          st.reloaded=true
+          st.dimming=false
+          api.onRoomEmptyReload?.(target)
+        }
+      }else if(!isClosed&&st.lightLevel<1){
+        st.lightLevel=Math.min(1,st.lightLevel+safeDt*2.5)
+        if(st.lightLevel===1)st.reloaded=false
+      }
+    }
+  }
+  function stepPendingGateSounds(){
+    for(const [key,pending] of pendingGateSounds){
+      const fallback=!['arcade','den','breakroom'].includes(key)
+      const confirmedVal=readConfirmed(key,fallback)
+      if(confirmedVal===pending.target){
+        pendingGateSounds.delete(key)
+        a.sound('gate')
+      }else if(pending.obj&&pending.target===true&&isObjClosed(pending.obj,key,readConfirmed)){
+        pendingGateSounds.delete(key)
+        a.sound('gate')
+      }else if(api.read(key,fallback)!==pending.target||ms>=pending.expiresAt){
+        pendingGateSounds.delete(key)
+      }
+    }
+  }
+  // A joystick push into the opening is as deliberate as the action key.
+  // Keep the regular fixture edit path (including alarm and server checks).
+  const serviceDoor=autoCloseObjects.find(o=>o.key==='breakroom')
+  let retryDoorAt=0
+  function approachDoor(input){
+    const o=serviceDoor,p=api.player
+    if(!o?.solid||!p||ms<retryDoorAt||Math.abs(p.y-o.y)>o.h/2-14)return
+    const dx=o.x-p.x
+    if(Math.abs(dx)>62||!(Math.sign(dx)*input?.x>=.2))return
+    retryDoorAt=ms+800
+    act(o)
+  }
+  function stepAutoClose(){
+    if(!autoCloseObjects.length)return
+    const people=actorList()
+    for(const o of autoCloseObjects){
+      const key=o.key
+      const isConfirmedClosed=isObjClosed(o,key,readConfirmed)
+      const isClosed=isObjClosed(o,key,api.read)
+      if(isConfirmedClosed){
+        openSince.delete(key)
+        nextCloseAttemptAt.delete(key)
+        if(pendingGateSounds.get(key)?.target===true){
+          pendingGateSounds.delete(key)
+          a.sound('gate')
+        }
+        continue
+      }
+      if(isClosed)continue
+      const someoneInThreshold=people.some(p=>inside(p,o,12)||
+        (key==='breakroom'&&Math.abs(p.y-o.y)<o.h/2&&Math.abs(p.x-o.x)<62))
+      if(someoneInThreshold){
+        openSince.delete(key)
+        nextCloseAttemptAt.delete(key)
+        continue
+      }
+      if((nextCloseAttemptAt.get(key)??0)>ms)continue
+      if(!canAutoWrite(o)){
+        openSince.delete(key)
+        continue
+      }
+      if(!openSince.has(key)){
+        openSince.set(key,ms)
+        continue
+      }
+      if(ms-openSince.get(key)>=AUTO_CLOSE_MS){
+        openSince.delete(key)
+        nextCloseAttemptAt.set(key,ms+AUTO_CLOSE_RETRY_MS)
+        if(api.write?.(key,true)!==false){
+          if(isObjClosed(o,key,readConfirmed)){
+            pendingGateSounds.delete(key)
+            a.sound('gate')
+          }else{
+            pendingGateSounds.set(key,{target:true,obj:o,expiresAt:ms+AUTO_CLOSE_RETRY_MS})
+          }
+        }
+      }
+    }
+  }
+  function step(dt) {
     ms=serverNow()
+    const safeDt=Number.isFinite(dt)&&dt>=0?Math.min(1,dt):Math.max(0,Math.min(1,(ms-lastStepMs)/1000))
+    lastStepMs=ms
     weather=sky(ms)
     stage=clock()
     a.play(ms,weather,stage)
+    stepAlarms(safeDt)
+    stepAutoClose()
+    stepPendingGateSounds()
     if(weather.storm && ms%38000<1400 && ms-lastThunder>30000 && api.player.y>=220) {
       lastThunder=ms
       a.thunder()
@@ -905,18 +1216,38 @@ export function atmosphere(api) {
       if(!start || !Number.isFinite(start.t)) {
         // The authoritative room may have no prior kick after an offline visit.
         ball.b=ball.home
-        ball.path=ball.sig=null
+        ball.path=ball.sig=ball.prediction=null
+        ball.correction=null
         ball.goalTime=-1
         continue
       }
       const sig=[start.x,start.y,start.vx,start.vy,start.vz,start.z,start.t,start.mask].join(',')
       if(sig!==ball.sig) {
+        // The room replaces the kick timestamp with receipt time and may
+        // canonicalize the contact point (world.kick). Keep the local playhead
+        // only for the matching impulse. A tackle or rejection wins immediately.
+        const shot=ball.prediction
+        const echo=shot && start!==shot && ball.source===shot &&
+          shot.vx===start.vx && shot.vy===start.vy && shot.vz===start.vz &&
+          distance(shot,start)<=2 && Math.abs(shot.z-start.z)<=2
+        ball.correction=echo?{at:ms,delta:start.t-shot.t}:null
+        if(start!==shot) ball.prediction=null
+        ball.source=start
         ball.sig=sig
         ball.path=trajectory(start,api.objects)
-        ball.goalTime=-1
+        if(!echo) ball.goalTime=-1
       }
       const {frames,goal}=ball.path
-      const i=Math.floor((ms-start.t)/(tick*1000))
+      // Recover at 0.75–1.25x along the authoritative trajectory. Slewing
+      // time rather than coordinates preserves bounces and goal crossings.
+      let age=ms-start.t
+      if(ball.correction) {
+        const {at,delta}=ball.correction
+        const remaining=Math.max(0,Math.abs(delta)-Math.max(0,ms-at)*.25)
+        age+=Math.sign(delta)*remaining
+        if(!remaining)ball.correction=null
+      }
+      const i=Math.floor(age/(tick*1000))
       ball.b=frames[clamp(i,0,frames.length-1)]
       if(goal>=0) {
         const elapsed=(i-goal)*tick
@@ -934,8 +1265,10 @@ export function atmosphere(api) {
     const {x,y,z}=ball.b
     const angle=Math.atan2(y-api.player.y,x-api.player.x), speed=lob?480:620
     let mask=0
-    dynamicKeys.forEach((k,i)=>{if(api.read(k,i>=2)) mask|=1<<i})
-    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask})
+    dynamicKeys.forEach((k,i)=>{if(api.read(k,k!=='breakroom'&&i>=2)) mask|=1<<i})
+    const shot={x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask}
+    if(api.write(ball.key,shot)===false)return true // consume the interaction, no new prediction
+    ball.prediction=shot
     a.sound('kick')
     return true
   }
@@ -966,13 +1299,48 @@ export function atmosphere(api) {
       case 'shutter':
       case 'button': {
         if(o.gateKey && !api.read(o.gateKey,true)) {api.say('Rails lowered');break}
-        const closing=!api.read(o.key,!['arcade','den'].includes(o.key))
-        if(closing && blocked(o,api.objects,[api.player,...api.people()],api.room)) {
+        const closing=!api.read(o.key,!['arcade','den','breakroom'].includes(o.key))
+        const anyAlarm=roomAlarms.arcade.active||roomAlarms.den.active
+        if(o.key==='breakroom'&&!closing&&anyAlarm){
+          const here=typeof api.room==='function'?api.room(api.player.x,api.player.y):''
+          // Allow exiting from inside Arcade; block opening from Backroom/Warehouse side while alarm is active.
+          if(here!=='Arcade'){
+            a.voice(196,0.25,0.08,'triangle',0,0.72,'actions')
+            api.say?.('Lockdown active · Breakroom door locked')
+            break
+          }
+        }
+        const people=actorList()
+        if(closing && (o.key==='arcade'||o.key==='den') && blocked(o,api.objects,people,api.room)) {
+          triggerAlarm(o.key)
+          a.voice(420,0.2,0.08,'sawtooth',0,1.08,'actions')
+          api.say?.((ROOM_RECTS[o.key].name)+' closing · exit room')
+          break
+        }
+        if(closing && blocked(o,api.objects,people,api.room)) {
           api.say('Space occupied')
           break
         }
+        const fallback=!['arcade','den','breakroom'].includes(o.key)
         if(api.write(o.key,closing)!==false){
-          a.sound('gate')
+          if(!closing&&(o.key==='arcade'||o.key==='den')){
+            const st=roomAlarms[o.key]
+            st.active=false;st.closingPending=false;st.dimming=false;st.intensity=0;st.reloaded=false
+          }else if(closing&&(o.key==='arcade'||o.key==='den')){
+            roomAlarms[o.key].dimming=true
+            roomAlarms[o.key].reloaded=false
+          }else if(!closing){
+            openSince.set(o.key,ms)
+            nextCloseAttemptAt.delete(o.key)
+          }
+          const autoObj=closing?autoCloseObjects.find(x=>x.key===o.key):null
+          const confirmedNow=autoObj?isObjClosed(autoObj,o.key,readConfirmed):readConfirmed(o.key,fallback)===closing
+          if(confirmedNow){
+            pendingGateSounds.delete(o.key)
+            a.sound('gate')
+          }else{
+            pendingGateSounds.set(o.key,{target:closing,obj:autoObj,expiresAt:ms+AUTO_CLOSE_RETRY_MS})
+          }
           api.say?.((o.label||'Gate')+(closing?' closed':' open'))
         }
         break
@@ -1129,9 +1497,27 @@ export function atmosphere(api) {
       for(const [u,v] of skylights)glow(u,v,520,'rgba(150,190,255,'+intensity*.14+')')
       for(const o of glass)glow(o.x,o.y,300,'rgba(150,190,255,'+intensity*.09+')')
     }
+    c.globalCompositeOperation='source-over'
+    for(const [rk,st] of Object.entries(roomAlarms)){
+      const rect=ROOM_RECTS[rk]
+      if(st.lightLevel<1){
+        c.fillStyle='rgba(0,0,0,'+clamp(1-st.lightLevel)+')'
+        c.fillRect(rect.x,rect.y,rect.w,rect.h)
+      }
+      if(st.active&&!reduced&&st.intensity>0){
+        const pulse=0.72+0.28*Math.sin(t*(3+7*st.intensity))
+        c.fillStyle='rgba(215,34,48,'+(st.intensity*0.34*pulse)+')'
+        c.fillRect(rect.x,rect.y,rect.w,rect.h)
+      }
+    }
     const buzz=drunk()
     if(buzz>0 && !reduced) {
-      c.globalCompositeOperation='source-over'
+      if(buzz>=0.15){
+        // Warm glow boost for low/moderate buzz (0.15..0.65) and heavier warmth above 0.65.
+        const warmth=buzz<0.65?0.06+((buzz-0.15)/0.5)*0.08:0.14+((buzz-0.65)/0.35)*0.06
+        c.fillStyle='rgba(255,196,120,'+warmth.toFixed(3)+')'
+        c.fillRect(x-w/2,y-h/2,w,h)
+      }
       const vignette=c.createRadialGradient(x,y,0,x,y,Math.hypot(w,h)*.5)
       vignette.addColorStop(.48,'transparent')
       vignette.addColorStop(1,'rgba(242,107,90,'+buzz*(.3+.06*Math.cos(t*2))+')')
@@ -1176,9 +1562,10 @@ export function atmosphere(api) {
     }
   }
   return {
-    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,step,draw,effects,act,kick,canKick,drunk,
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,approachDoor,kick,canKick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
+    roomLightLevel,alarmState,triggerAlarm,
     setClockOffset,clockOffset:()=>clockOffsetMs,
     barrierCache:a.barrierCache,prefs:a.prefs,dispose:a.dispose,
   }

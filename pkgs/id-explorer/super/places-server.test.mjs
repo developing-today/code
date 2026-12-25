@@ -2463,8 +2463,10 @@ test('R10 alarm socket-throw resilience, fail-closed peer eviction, strict isJso
   assert.equal(ownerDo.alarms.length,1)
   assert.equal(ownerDo.alarms[0],clock.now+2000)
   assert.equal(ownerDo.sql.exec('SELECT attempts FROM pending_transfer_commit')[0].attempts,2)
-  assert.equal(nullSock.readyState,1)
-  assert.equal(throwDeserSock.readyState,1)
+  assert.equal(nullSock.readyState,3)
+  assert.equal(nullSock.code,1011)
+  assert.equal(throwDeserSock.readyState,3)
+  assert.equal(throwDeserSock.code,1011)
   assert.equal(throwExpiredClose.readyState,1)
   assert.equal(throwIdleClose.readyState,1)
   // Tick 2: commit recovers -> pending cleared, Bob reaches 101 & welcome
@@ -2952,4 +2954,147 @@ test('R11 transfer rollback on flushPoses/loadPlace throw and alarm try/finally 
   ownerDo.alarms.length=0
   await ownerDo.world.alarm()
   assert.equal(ownerDo.alarms.length,0)
+})
+
+test('#27688 policy oracle • admission and continued access require identical authoritative evidence',async()=>{
+  const {evaluateAccess,permits}=await import('./places-server.mjs')
+  const place={owner,public:true,allow:[],block:[],hash:null,minCoins:5,
+    requiredAchievements:['reception_greeter'],requiredTitles:['Patron']}
+  const full={coinBalance:()=>5,hasAchievement:()=>true,hasTitle:()=>true}
+  for(const [context,allowed] of [
+    [full,true],[{},false],[{...full,roleDenied:true},false],
+    ...Object.keys(full).map(key=>[{...full,[key]:undefined},false]),
+    ...[4,5.5,'5',Infinity,NaN].map(balance=>[{...full,coinBalance:()=>balance},false])
+  ]){
+    assert.equal(evaluateAccess(place,friend,{},context).allowed,allowed)
+    assert.equal(permits(place,friend,0,context),allowed)
+  }
+  assert.equal(permits(place,owner,0,{}),true)
+})
+
+test('#27792 pagination oracle • 640 and 6,400 friends and petnames page by key with bounded reads, and paged export imports back',async t=>{
+  const {openFriends,PETNAME_PAGE}=await import('./places-server.mjs')
+  for(const count of [640,6400]){
+    const storage=await dbFor(t)
+    if(!storage)return
+    const f=openFriends(storage.sql)
+    const peers=Array.from({length:count},(_,i)=>'u-'+((i+1)*2654435761%4294967296).toString(16).padStart(8,'0')+'f'.repeat(24))
+    storage.transactionSync(()=>{
+      for(const [i,peer] of peers.entries()){
+        f.request(owner,peer,1000+i)
+        f.accept(peer,owner,1000+i)
+        f.setPetname(owner,peer,'Friend '+i,1000+i)
+      }
+    })
+    const sorted=[...peers].sort()
+    // Each page is one primary-key range read, never a scan or a temporary sort.
+    for(const query of ['SELECT peer,state,updated_at FROM friend_edges WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      'SELECT peer,pet,updated_at FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      'SELECT peer,pet FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?']){
+      const plan=storage.sql.exec('EXPLAIN QUERY PLAN '+query,owner,'',101).map(r=>r.detail).join(' | ')
+      assert.match(plan,/SEARCH .*USING (INDEX|PRIMARY KEY)/,plan)
+      assert.doesNotMatch(plan,/TEMP B-TREE|SCAN /,plan)
+    }
+    const walk=(read,limit)=>{
+      const seen=[],times=[]
+      let cursor='',pages=0
+      do{
+        const start=performance.now()
+        const page=read({cursor,limit})
+        times.push(performance.now()-start)
+        assert.ok(page.items.length<=limit)
+        seen.push(...page.items.map(i=>i.peer))
+        cursor=page.nextCursor
+        pages++
+      }while(cursor)
+      times.sort((a,b)=>a-b)
+      return {seen,pages,p95:times[Math.ceil(times.length*.95)-1]}
+    }
+    const friends=walk(o=>f.list(owner,o),100)
+    assert.deepEqual(friends.seen,sorted)
+    assert.equal(friends.pages,Math.ceil(count/100))
+    const pets=walk(o=>f.listPetnames(owner,o),100)
+    assert.deepEqual(pets.seen,sorted)
+    console.log(`#27792 N=${count} list p95=${friends.p95.toFixed(3)}ms petnames p95=${pets.p95.toFixed(3)}ms over ${friends.pages} pages`)
+    // A paged export never exceeds the import limit, and every page imports back as it is.
+    const target=await dbFor(t)
+    const g=openFriends(target.sql)
+    let cursor='',pages=0,total=0
+    do{
+      const page=f.exportPetnamesJsonl(owner,{cursor,limit:10000})
+      assert.ok(page.count<=PETNAME_PAGE)
+      assert.equal(page.jsonl.split('\n').filter(Boolean).length,page.count)
+      assert.deepEqual(target.transactionSync(()=>g.importPetnamesJsonl(owner,page.jsonl,5)),{imported:page.count})
+      total+=page.count
+      cursor=page.nextCursor
+      pages++
+    }while(cursor)
+    assert.equal(total,count)
+    assert.equal(pages,Math.ceil(count/PETNAME_PAGE))
+    assert.deepEqual(walk(o=>g.listPetnames(owner,o),100).seen,sorted)
+    assert.equal(g.listPetnames(owner,{cursor:sorted[9],limit:1}).items[0].pet,'Friend '+peers.indexOf(sorted[10]))
+  }
+})
+
+test('#27793 capacity oracle • 20,000 owners allocate in constant time, counts match the table through every lifecycle step, prefix shards stay even',async t=>{
+  const {prefixShard}=await import('./places-server.mjs')
+  const storage=await dbFor(t)
+  if(!storage)return
+  const owners=Array.from({length:20000},(_,i)=>'u-'+createHash('sha256').update('owner:'+i).digest('hex').slice(0,32))
+  const call=(path,actor,place=actor,extra={},opts={})=>directory(storage.sql,new Request('https://super.internal'+path,{
+    method:'POST',headers:{'X-Super-Place':place,'X-Super-Actor':actor,...extra}}),{quota:1000000,...opts})
+  const times=[]
+  for(const o of owners){
+    const start=performance.now()
+    assert.equal(call('/registered',o).status,204)
+    times.push(performance.now()-start)
+  }
+  const median=xs=>[...xs].sort((a,b)=>a-b)[Math.floor(xs.length/2)]
+  const early=median(times.slice(0,2000)),late=median(times.slice(-2000))
+  console.log(`#27793 allocation p50: first 2,000 ${early.toFixed(4)} ms, last 2,000 ${late.toFixed(4)} ms`)
+  // Counting the directory on every allocation made the last owners several times slower than the first.
+  assert.ok(late<early*3+0.05,`allocation slowed from ${early} to ${late} ms`)
+  const bytes=storage.sql.exec('PRAGMA page_count')[0].page_count*storage.sql.exec('PRAGMA page_size')[0].page_size
+  console.log(`#27793 directory size: ${(bytes/owners.length).toFixed(1)} bytes per owner, about ${(bytes/owners.length*1e7/2**30).toFixed(2)} GiB at 10M owners`)
+  // Every lifecycle step keeps the trigger counts equal to counting the table.
+  const quota=async()=>{const q=await (await call('/quota',owners[0])).json();return [q.count,q.active,q.deleted,q.transferred]}
+  const counted=()=>{
+    const by=Object.fromEntries(storage.sql.exec('SELECT status,count(*) AS n FROM places GROUP BY status').map(r=>[r.status,r.n]))
+    const all=Object.values(by).reduce((a,b)=>a+b,0)
+    return [all-(by.transferred??0),by.active??0,by.deleted??0,by.transferred??0]
+  }
+  assert.deepEqual(await quota(),[20000,20000,0,0])
+  for(let i=0;i<300;i++){
+    const o=owners[i]
+    if(i%5===0)assert.equal(call('/delete',o).status,200)
+    else if(i%5===1)assert.equal(call('/deactivate',o).status,200)
+    else if(i%5===2){assert.equal(call('/deactivate',o).status,200);assert.equal(call('/restore',o).status,200)}
+    else {
+      const target='u-'+createHash('sha256').update('target:'+i).digest('hex').slice(0,32)
+      const token=crypto.randomUUID()
+      assert.equal(call('/transfer',o,o,{'X-Super-Target':target,'X-Super-Transfer-Token':token}).status,200)
+      const step=i%5===3?'/transfer/commit':'/transfer/rollback'
+      assert.equal(call(step,o,o,{'X-Super-Target':target,'X-Super-Transfer-Token':token}).status,200)
+    }
+    if(i%50===0)assert.deepEqual(await quota(),counted())
+  }
+  assert.deepEqual(await quota(),counted())
+  assert.deepEqual(await quota(),[20000,19880,60,60])
+  // The quota still refuses the next owner once it is reached.
+  assert.equal(call('/registered','u-'+'a'.repeat(32),undefined,{},{quota:20000}).status,507)
+  // A store written before the counts existed is counted once when they are added.
+  const legacy=await dbFor(t)
+  legacy.sql.exec("CREATE TABLE places(owner TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'active')")
+  for(const o of owners.slice(0,40))legacy.sql.exec('INSERT INTO places(owner,status) VALUES(?,?)',o,owners.indexOf(o)%4?'active':'deleted')
+  const legacyQuota=await (await directory(legacy.sql,new Request('https://super.internal/quota',{method:'POST'}))).json()
+  assert.deepEqual([legacyQuota.count,legacyQuota.active,legacyQuota.deleted],[40,30,10])
+  // Static prefix shards: the first four hex digits spread hashed owners evenly.
+  for(const buckets of [16,256,4096]){
+    const load=new Array(buckets).fill(0)
+    for(const o of owners)load[prefixShard(o,buckets)]++
+    const mean=owners.length/buckets,max=Math.max(...load)
+    console.log(`#27793 prefixShard ${buckets} buckets: max ${max} vs mean ${mean.toFixed(1)}`)
+    // Within five standard deviations of a uniform spread.
+    assert.ok(max<mean+5*Math.sqrt(mean),`${buckets} buckets max ${max} mean ${mean}`)
+  }
 })

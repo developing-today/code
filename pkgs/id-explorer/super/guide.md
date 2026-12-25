@@ -14,7 +14,9 @@ Press Enter or Chat to send a public message. The hotel records messages and mov
 
 At the reception desk, signed-in visitors can open Postcards. Pick a contact and allow mail. When both people have allowed each other, either can leave a postcard, including while the recipient is away. Open the desk to collect or delete mail. Mail expires after 30 days. A contact block applies to postcards. Mute room chat separately from the hotel menu.
 
-Try the Rally machine in the first bank. Practice is local. The shared match has six alternating turns. Another visitor can watch the active player from the menu. Pausing a practice run allows one-tick steps. The personal record book separates these from ordinary play. Shared turns are scored by the server. Signed-in players can opt into the court top ten and remove their listing. Cloud replay backup requires a signed-in account and explicit opt-in.
+Try the Rally machine in the first bank. The shared match has six alternating turns. Another visitor can watch the active player from the menu. Pausing a practice run allows one-tick steps. The record book separates assisted turns from standard play. Signed-in runs and replays sync automatically to Cloudflare and enter the rankings without a manual publish step; local storage acts as cache and offline queue.
+
+At a Launchpad cabinet like **Comet Rally**, walk up until its **X** prompt names the game, then press **X** or tap the cabinet. Comet Rally opens the shared Launchpad player; start with **Throttle** (W) and steer with **Left** or **Right** (A or D). This is a separate game from the hotel's shared Rally match. Choose **Close game and return to hotel** (×) to resume walking in the arcade without reloading the hotel. On touch screens, see [Super on a phone](../../../doc/super/phone.md) for tap-to-walk and full-screen controls.
 
 Across the center aisle, play Lanterns with F and J or tap the two pads. Drift is slower than Rush. You can retry the same chart, watch a replay or step through the actions. The record is personal.
 

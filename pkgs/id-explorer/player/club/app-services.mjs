@@ -1,5 +1,6 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
+import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -21,12 +22,27 @@ const solo = new Map([
   ["space-invaders", { player:"player", phase:"lost", outcome:"game_over" }],
   ["trio-drop",      { player:"player", phase:"over", outcome:"finished", max:999999 }],
 ]);
+// Super native JS-reducer games (`super/lanterns.mjs`, `super/rally.mjs`).
+// Kept distinct from `solo` so `scoreGame()` in `src/score-verifier.mjs`
+// continues routing them through `super/sdk.mjs` / `JS_REDUCERS` instead of
+// the WASM `roc-web-wasm` verifier. Pool is explicitly excluded.
+const superBoards = new Map([
+  ["lanterns", { max: 5575, step: 5, metric: "points", order: "desc" }],
+  ["rally",    { max: 9999, step: 1, metric: "points", order: "desc" }],
+]);
 export const hasSoloBoard = id => solo.has(id);
-export const maxPoints = id => solo.get(id)?.max ?? 1e9;
+export const hasSuperBoard = id => superBoards.has(id);
+export const superBoardRule = id => superBoards.get(id) ?? null;
+export const maxPoints = id => solo.get(id)?.max ?? superBoards.get(id)?.max ?? 1e9;
 
 export function validPoints(id, score) {
-  return Number.isSafeInteger(score) && score >= 0 && score <= maxPoints(id) &&
-    (id !== "bricks" || score % 10 === 0);
+  if (typeof score !== "number" || !Number.isSafeInteger(score) || score < 0 || score > maxPoints(id)) {
+    return false;
+  }
+  if (id === "bricks") return score % 10 === 0;
+  const superRule = superBoards.get(id);
+  if (superRule) return score % superRule.step === 0;
+  return true;
 }
 
 export function soloFinished(id, record) {
@@ -58,6 +74,35 @@ export function soloPoints(id, record) {
   return score;
 }
 
+// Only the trusted application supplies a score function. Pass the result
+// of local simulation, never a verification object decoded from an upload.
+export function createScoreAdapter(points, { max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (typeof points !== "function" || !Number.isSafeInteger(max) || max < 0)
+    throw TypeError("A terminal score function and nonnegative maximum are required.");
+  return function score(header, replay) {
+    if (!header || !replay?.ok || !replay.verified || !replay.ended || replay.status !== "verified" ||
+        !Number.isSafeInteger(replay.updates) || replay.updates < 1 || replay.nextTickAssisted ||
+        replay.settingsChanged || replay.restarted || replay.rounds !== 1 ||
+        typeof replay.finalStateHash !== "string" || !/^[a-f0-9]{64}$/.test(replay.finalStateHash)) return null;
+    const value = points(header.appId, replay.records, header.settings);
+    return Number.isSafeInteger(value) && value >= 0 && value <= max ? value : null;
+  };
+}
+
+export function terminalPoints(id, record, settings = {}) {
+  if (id !== "pacifism") return soloPoints(id, record);
+  const result = record?.app_result;
+  return result?.app_id === id && result.outcome === "game_over" && record.phase === "lost" &&
+    result.result_kind === "score" && result.players?.length === 1 && result.players[0] === "pilot" &&
+    record.score === result.score &&
+    ["pacifism", "shepard"].includes(record.mode) && ["classic", "safe"].includes(record.initial?.walls) &&
+    record.initial.walls === settings.walls && record.initial.curve === settings.curve &&
+    (settings.curve === undefined || settings.curve === "ramp-v1") && validPoints(id, result.score)
+    ? result.score : null;
+}
+
+export const scoreSimulation = createScoreAdapter(terminalPoints);
+
 export function eligibleRun(session, restored) {
   return Boolean(session && !restored && session.offline === false && session.nextTickAssisted === false &&
     session.settingsChanged === false && session.truncated === false);
@@ -76,13 +121,61 @@ function wireAction(message) {
   }
 }
 
+function verificationError(status) {
+  switch (status) {
+    case "divergent": return "Replay diverged. No verified result.";
+    case "ineligible_practice": return "Practice run. No verified result.";
+    case "build_mismatch": return "Original build unavailable.";
+    case "missing_evidence": return "Missing replay evidence.";
+    case "partial_budget": return "The replay exceeded the verification limit.";
+    case "issuer_unavailable": return "Receipt signing unavailable.";
+    case "unsupported": return "The host cannot verify this game.";
+  }
+}
+
 // Inject a transport only in the online host. Discussion links open a
 // dedicated composer. Viewing a game never writes a score or chat message.
 export function createAppServices({ id, hosted = false, params = new URLSearchParams(),
-  request, active = () => true }) {
+  request, canonicalRunJson, active = () => true }) {
   const online = hosted === true && typeof request === "function" &&
     /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) && !hasOverride(params);
   const available = () => online && active();
+  async function send(url,body,viewer) {
+    if (!available()) throw Error("Online scorebook unavailable.");
+    const response=await request(url,{
+      cache:"no-store", mode:"same-origin", credentials:"same-origin", redirect:"error", referrerPolicy:"no-referrer",
+      ...(body ? {method:"POST",headers:{"Content-Type":"application/json","x-id-viewer":viewer},
+        body:JSON.stringify(body)} : {}),
+    });
+    if (!available()) throw Error("Reopen the game to view standings.");
+    if (!response.ok) {
+      const data=await response.json().catch(()=>({}));
+      throw Error(verificationError(data.status) || "Scorebook request failed ("+response.status+").");
+    }
+    return response.json();
+  }
+  async function matches(receipt,runId,viewer,keys) {
+    return !!receipt && receipt.appId===id && receipt.playerId===viewer && typeof viewer==="string" &&
+      typeof runId==="string" && /^[a-zA-Z0-9_-]{8,128}$/.test(runId) && runId===receipt.runId &&
+      receipt.metric==="points" && ["replay","live"].includes(receipt.mode) && validPoints(id,receipt.score) &&
+      ![receipt.buildSha256,receipt.validatorSha256].some(x=>typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x)) &&
+      Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt>0 && receipt.receivedAt<=8640000000000000 &&
+      Number.isSafeInteger(receipt.elapsedMs) && receipt.elapsedMs>=0 &&
+      await verifyScoreReceipt(receipt,keys,canonicalRunJson);
+  }
+  async function authenticate(result,{header,frames},viewer,canBeLive=false) {
+    const receipt=result.receipt ?? result.run?.receipt;
+    if (!receipt) {
+      const status=result.status ?? result.verification?.status ?? result.run?.status;
+      throw Error(verificationError(status) ||
+        "No verified result. The run is unsupported, incomplete or ineligible.");
+    }
+    const keys=await readRunKeys(send);
+    if (!await matches(receipt,header.runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
+        (!canBeLive && receipt.mode!=="replay") || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
+      throw Error("Could not authenticate the replay receipt.");
+    return receipt;
+  }
   return {
     get online() { return available(); },
     discussions() {
@@ -90,6 +183,155 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       return [["irc","Live chat"],["phpbb","Forum"]].map(([app,label]) => ({
         label, href:"/try/player/?" + new URLSearchParams({ app, room:id }),
       }));
+    },
+    async verifiedStandings(friends=false,filters={}) {
+      const {build,revision,since,until,trust="all",aroundViewer=false,limit,offset=0}=filters;
+      if (!["all","verified_tier","verified","audited"].includes(trust) ||
+          build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
+          [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
+          since>until) throw Error("Invalid release or date filter.");
+      const safeOffset=Number.isSafeInteger(offset) && offset>=0 ? offset : 0;
+      const safeLimit=Number.isSafeInteger(limit) && limit>0 ? Math.min(250,limit) : undefined;
+      const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
+      if (aroundViewer) query.set("aroundViewer","1");
+      if (safeLimit!==undefined) query.set("limit",String(safeLimit));
+      if (safeOffset>0) query.set("offset",String(safeOffset));
+      if (trust==="all") query.set("includeOffline","1");
+      if (build) query.set("build",build);
+      if (revision) query.set("revision",revision);
+      if (since!==undefined) query.set("since",String(since));
+      if (until!==undefined) query.set("until",String(until));
+      const board=await send("/try/league/api?"+query);
+      if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
+        throw Error("Verified standings unavailable on this host.");
+      const keys=await readRunKeys(send).catch(()=>null);
+      const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
+        Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
+      const claimedVerified=board.rows.filter(r=>r?.trust==="verified" || r?.trust==="audited");
+      const rawCount=board.rows.length;
+      const rows=[];
+      if (supported) {
+        const checked=await Promise.all(claimedVerified.map(async row=>
+          row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
+          (trust==="all" || trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
+          (!revision || row.receipt?.revision===revision) && !(row.receipt?.receivedAt<since || row.receipt?.receivedAt>until) &&
+          row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
+        checked.forEach((ok,i)=>{ if (ok) rows.push(claimedVerified[i]); });
+      }
+      const selfReportedRows=Array.isArray(board.selfReportedRows) ? board.selfReportedRows : [];
+      const stepAssistedRows=Array.isArray(board.stepAssistedRows) ? board.stepAssistedRows : [];
+      const offlineRows=Array.isArray(board.offlineRows) ? board.offlineRows : [];
+      const totalPlayers=Number.isSafeInteger(board.totalPlayers) && board.totalPlayers>0 ? board.totalPlayers : null;
+      const viewerRank=board.viewerRank && Number.isSafeInteger(board.viewerRank.rank) ? board.viewerRank : null;
+      const viewerWindow=Array.isArray(board.viewerWindow) ? board.viewerWindow : [];
+      const hasMore=Boolean(board.hasMore);
+      const nextCursor=board.nextCursor ?? null;
+      return {
+        rows,
+        selfReportedRows,
+        stepAssistedRows,
+        offlineRows,
+        totalPlayers,
+        offset:Number.isSafeInteger(board.offset) ? board.offset : safeOffset,
+        rawCount,
+        hasMore,
+        nextCursor,
+        viewerRank,
+        viewerWindow,
+        viewer:board.viewer,
+        supported,
+        hidden:claimedVerified.length-rows.length,
+      };
+    },
+    witness(session,viewer,report) {
+      if (!available() || typeof session?.watch!=="function") throw Error("Live witnessing unavailable.");
+      const header=publicLiveHeader(id,session.header,viewer);
+      const initial=session.frames;
+      if (initial.length!==1 || initial[0].kind!=="start") throw Error("Start a fresh run.");
+      const frames=[publicLiveFrame(header,initial[0],0)];
+      const path="/try/runs/"+header.runId;
+      let stopped=false, ended=false, sent=0, busy=false, token, timer;
+      let size=JSON.stringify({header,frames}).length;
+      function stop(message,receipt) {
+        if (stopped) return;
+        stopped=true;
+        clearTimeout(timer);
+        unsubscribe();
+        report(message,receipt,true);
+      }
+      function failed() {
+        stop("Live sharing stopped. Earlier frames may be public. Review the saved replay to retry.");
+      }
+      // Only one batch can own the current challenge. A missing challenge
+      // permanently removes live eligibility, but leaves replay available.
+      async function flush() {
+        if (stopped || busy || sent===frames.length) return;
+        busy=true;
+        try {
+          if (!sent) {
+            const start=await send("/try/runs/start",{header,liveWitness:true},viewer);
+            if (stopped) return;
+            token=start.witnessToken;
+          }
+          const batch=frames.slice(sent,sent+64);
+          const reply=await send(path+"/frames",{frames:batch,...(token?{witnessToken:token}:{})},viewer);
+          if (stopped) return;
+          sent+=batch.length;
+          const witnessed=!!token;
+          token=token && reply.witnessToken;
+          if (ended && sent===frames.length) {
+            const result=await send(path+"/verify",{},viewer);
+            if (stopped) return;
+            if (frames.some(f=>f.offline)) header.offline=true;
+            const receipt=await authenticate(result,{header,frames},viewer,witnessed && !header.offline);
+            stop(receipt.mode==="live"?"Live witnessed":"Replay checked",receipt);
+          } else {
+            report(token?"Sharing live":"Sharing for replay check only");
+          }
+        } catch {
+          failed();
+        } finally {
+          busy=false;
+          if (!stopped && ended && sent<frames.length) void flush();
+        }
+      }
+      const unsubscribe=session.watch(raw=>{
+        if (stopped || ended) return;
+        try {
+          const frame=publicLiveFrame(header,raw,frames.length);
+          size+=JSON.stringify(frame).length+1;
+          if (size>2*1024*1024 || frames.length>=4096) return failed();
+          frames.push(frame);
+          ended=frame.kind==="end";
+          if (ended || frames.length-sent>=64) {
+            clearTimeout(timer);
+            timer=null;
+            void flush();
+          } else if (!timer) {
+            timer=setTimeout(()=>{ timer=null; void flush(); },550);
+          }
+        } catch {
+          failed();
+        }
+      });
+      report("Starting live sharing…");
+      void flush();
+      return ()=>stop("Sharing stopped. Earlier frames may remain public.");
+    },
+    async review(bundle,viewer,replicate=false) {
+      if (!available()) throw Error("Online publication unavailable.");
+      const proof=await previewScoreRun(id,bundle,viewer,replicate,canonicalRunJson);
+      // Send the immutable JSON the player saw, never re-read the guest,
+      // local history or mutable profile after the confirmation gesture.
+      const json=JSON.stringify(proof);
+      return {json,async publish() {
+        const {header,frames}=JSON.parse(json), {runId}=header;
+        const path="/try/runs/"+encodeURIComponent(runId);
+        await send("/try/runs/start",header,viewer);
+        for (let i=0;i<frames.length;i+=64) await send(path+"/frames",{frames:frames.slice(i,i+64)},viewer);
+        const result=await send(path+"/verify",{},viewer);
+        return authenticate(result,{header,frames},viewer);
+      }};
     },
     async standings(level, friends = false, action) {
       if (!available()) throw Error("Public standings are unavailable in this session.");

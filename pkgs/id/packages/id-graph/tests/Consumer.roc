@@ -1,5 +1,6 @@
 import graph.Graph
 import graph.RunGraph
+import graph.Backup
 
 Consumer := {}.{}
 
@@ -587,3 +588,63 @@ run_graph_pbt_loop = |rng, remaining| {
 expect run_graph_pbt_loop(987654321, 100)
 expect RunGraph.plan_run_frames("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     List.repeat({ seq: 1, kind: "tick", mode: "play", dt_ms: 40, seat: 1, state_hash: "0123456789abcdef" }, 257)) == Err(TooManyOperations)
+
+# Keep the bounded catch-up example in README.md executable.
+expect {
+    pages = [{ prior: 10, through: 14, frames: [] }]
+    limits = { pages: 1, frames: 0, payload_bytes: 0 }
+    match (
+        Graph.decode_to_expected_cursor(query, 10, 14, pages, limits),
+        Graph.decode_to_expected_cursor(query, 10, 15, pages, limits),
+    ) {
+        (Ok(PageDeltas(result)), Err(UnexpectedFinalCursor)) => result.next == 14 and List.is_empty(result.deltas)
+        _ => Bool.False
+    }
+}
+
+# Oracle: pure budget and reset inspection helpers match decode_batch_with_limits accounting.
+expect {
+    frames = [RowAdded([1, 2, 3]), RowRemoved("é"), Reset]
+    Graph.frame_payload_bytes(RowAdded([1, 2, 3])) == 3 and
+        Graph.frame_payload_bytes(RowRemoved("é")) == 2 and
+        Graph.frame_payload_bytes(Reset) == 0 and
+        Graph.batch_payload_bytes(frames) == 5 and
+        Graph.batch_has_reset(frames) and
+        !Graph.batch_has_reset([RowAdded([1]), RowRemoved("ok")])
+}
+
+expect {
+    pages = [
+        { prior: 0, through: 2, frames: [RowAdded([1]), RowRemoved("a")] },
+        { prior: 2, through: 3, frames: [] },
+        { prior: 3, through: 5, frames: [Reset] },
+    ]
+    Graph.pages_frame_count(pages) == 3 and Graph.pages_frame_count([]) == 0
+}
+
+expect {
+    text = Graph.workspace_proposal({ app_id: "demo", snapshot: "demo 1", persistence_hint: "auto_saved", rev: 3, pinned: Bool.False, presets: [{ name: "a", command: "run a" }] })
+    Str.contains(text, "id.workspace/v1:demo:active")
+        and Str.contains(text, "id.workspace/v1:demo:preset:a")
+        and Str.contains(text, "has_preset")
+        and Str.contains(text, "auto_saved")
+}
+
+expect {
+    many = List.map(List.repeat("p", 40), |name| { name, command: "x" })
+    Graph.workspace_proposal({ app_id: "demo", snapshot: "", persistence_hint: "ephemeral", rev: 0, pinned: Bool.False, presets: many }) == "{\"operations\":[]}"
+}
+
+## Backup entries measure UTF-8 bytes, and the manifest carries its digest,
+## which changes with the backup id and with each entry.
+expect {
+    a = Backup.artifact("instances/demo/workspace.json", "application/json", "{\"é\":1}")
+    one = Backup.manifest_json("demo", "demo-rev-1", [a])
+    two = Backup.manifest_json("demo", "demo-rev-2", [a])
+    d1 = Backup.digest("demo-rev-1", ["demo"], [a])
+    d2 = Backup.digest("demo-rev-1", ["demo"], [{ ..a, length: 9 }])
+    a.length == 8 and a.kind == "instance_artifact" and Str.count_utf8_bytes(a.blake3) == 64
+        and Str.starts_with(one, "{\"schema\":\"id.backup/v2\",\"node_id\":\"local-node\",\"backup_id\":\"demo-rev-1\",\"created_at_ms\":0,\"stores\":[],\"worlds\":[],\"instances\":[\"demo\"],\"entries\":[{\"name\":\"instances/demo/workspace.json\"")
+        and Str.ends_with(one, "\"manifest_digest\":\"${d1}\"}")
+        and one != two and d1 != d2
+}

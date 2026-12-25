@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {boothTone,decorate,design,keep,serves,validDecor} from './events.mjs'
+import {barThemeDag,boothTone,decorate,design,keep,serves,themeHistory,validDecor} from './events.mjs'
+import {createCardTable,dealCards,drawCard,flipTopPile,passTurn,playCard,publicCardView,resetCardTable,returnHandToDeck,shuffleDeck} from './cards.mjs'
+import {appendJump,appendSave,appendUndo,canUndo,createThemeDag,currentTheme,listThemeHistory,resolveThemeNode,validThemeDag} from './theme-dag.mjs'
 import {floor,spawn} from './floor.mjs'
 import {near} from './play.mjs'
 import {trajectory} from './atmosphere.mjs'
@@ -459,4 +461,172 @@ test('ORA-EVENTS-SYNC-OPTIMISTIC • real sync.mjs connect() keeps Share locked 
     if(scenario.expectClosed===0)assert.equal(sSel.disabled,false,scenario.name+' must remain unlocked')
     sApi.close()
   }
+})
+
+test('oracle: cards.mjs • shared 52-card conservation, deal/draw/play/flip/pass/return/reset, and strict per-actor hand privacy',()=>{
+  let seed=0x12345678
+  const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+  const countAllCards=s=>{
+    const all=[...s.deck,...s.pile.map(p=>p.card),...Object.values(s.hands).flat()]
+    assert.equal(all.length,52,'deck + pile + hands must always equal 52')
+    assert.equal(new Set(all).size,52,'all 52 cards must remain unique')
+  }
+  let s=createCardTable({players:['alice','bob'],rng})
+  countAllCards(s)
+  assert.equal(s.turn,'alice')
+
+  const dealt=dealCards(s,5,'alice')
+  countAllCards(dealt)
+  assert.equal(dealt.hands.alice.length,5)
+  assert.equal(dealt.hands.bob.length,5)
+  assert.equal(dealt.deck.length,42)
+  assert.equal(s.deck.length,52,'dealCards must not mutate input state')
+
+  // Privacy: Alice sees her own hand and only Bob's card count.
+  const aliceView=publicCardView(dealt,'alice')
+  const bobView=publicCardView(dealt,'bob')
+  assert.deepEqual(aliceView.hands.alice,dealt.hands.alice)
+  assert.equal(aliceView.hands.bob,undefined)
+  assert.equal(aliceView.handCounts.bob,5)
+  for(const bCard of dealt.hands.bob){
+    assert.equal(aliceView.hands.alice.includes(bCard),false)
+  }
+  assert.deepEqual(bobView.hands.bob,dealt.hands.bob)
+  assert.equal(bobView.hands.alice,undefined)
+  assert.equal(bobView.handCounts.alice,5)
+
+  // Draw, play face-down (masked), flip face-up (revealed), pass turn, return hand, reset.
+  s=drawCard(dealt,'alice')
+  countAllCards(s)
+  assert.equal(s.hands.alice.length,6)
+  const hiddenCard=s.hands.alice[0]
+  s=playCard(s,'alice',0,{faceUp:false})
+  countAllCards(s)
+  assert.equal(s.pile.length,1)
+  assert.equal(s.turn,'bob')
+  assert.equal(publicCardView(s,'bob').topCard.card,null,'face-down pile card must be masked')
+  assert.equal(publicCardView(s,'bob').topCard.label,'🂠')
+  assert.equal(JSON.stringify(publicCardView(s,'bob')).includes('"card":'+hiddenCard),false)
+
+  s=flipTopPile(s,'bob')
+  assert.equal(publicCardView(s,'bob').topCard.faceUp,true)
+  assert.equal(publicCardView(s,'bob').topCard.card,hiddenCard)
+
+  s=passTurn(s,'bob')
+  assert.equal(s.turn,'alice')
+
+  s=returnHandToDeck(s,'alice',{rng})
+  countAllCards(s)
+  assert.equal(s.hands.alice.length,0)
+
+  s=shuffleDeck(s,'alice',rng)
+  countAllCards(s)
+
+  const reset=resetCardTable(s,null,rng)
+  countAllCards(reset)
+  assert.equal(reset.deck.length,52)
+  assert.equal(reset.pile.length,0)
+  assert.equal(reset.hands.alice.length,0)
+  assert.equal(reset.hands.bob.length,0)
+})
+
+test('oracle: theme-dag.mjs • immutable pointer-DAG undo without payload duplication, double undo, undo->save->undo, cycle guard, direct jump, and events.mjs UI integration',t=>{
+  let dag=createThemeDag({payload:[0,0,0,0],actor:'house',at:1})
+  const s0=dag.head
+  dag=appendSave(dag,{payload:[1,1,1,1],actor:'alice',at:2})
+  const s1=dag.head
+  dag=appendSave(dag,{payload:[2,2,2,2],actor:'alice',at:3})
+  const s2=dag.head
+  dag=appendSave(dag,{payload:[3,3,3,3],actor:'bob',at:4})
+  const s3=dag.head
+  assert.ok(validThemeDag(dag))
+  assert.deepEqual(currentTheme(dag),[3,3,3,3])
+  assert.equal(Object.isFrozen(dag.nodes[s3]),true)
+
+  // Invariant 1: Undo twice in a row steps back 2 versions with NO payload duplication.
+  dag=appendUndo(dag,{actor:'alice',at:5})
+  const u1=dag.head
+  assert.equal(dag.nodes[u1].kind,'undo')
+  assert.equal(Object.hasOwn(dag.nodes[u1],'payload'),false,'undo node must not duplicate payload')
+  assert.equal(dag.nodes[u1].revertTo,s2)
+  assert.deepEqual(currentTheme(dag),[2,2,2,2])
+
+  dag=appendUndo(dag,{actor:'alice',at:6})
+  const u2=dag.head
+  assert.equal(dag.nodes[u2].kind,'undo')
+  assert.equal(Object.hasOwn(dag.nodes[u2],'payload'),false)
+  assert.equal(dag.nodes[u2].revertTo,s1)
+  assert.deepEqual(currentTheme(dag),[1,1,1,1])
+
+  // Invariant 2: Undo -> Save -> Undo undoes the undo (restores the pre-undo state/node!).
+  let uDag=createThemeDag({payload:[0,0,0,0],actor:'house',at:1})
+  uDag=appendSave(uDag,{payload:[1,0,0,0],actor:'alice',at:2})
+  const preUndo=uDag.head
+  uDag=appendUndo(uDag,{actor:'alice',at:3})
+  assert.deepEqual(currentTheme(uDag),[0,0,0,0])
+  uDag=appendSave(uDag,{payload:[4,4,4,4],actor:'bob',at:4})
+  assert.deepEqual(currentTheme(uDag),[4,4,4,4])
+  uDag=appendUndo(uDag,{actor:'alice',at:5})
+  const afterUndoUndo=resolveThemeNode(uDag)
+  assert.equal(afterUndoUndo.ok,true)
+  assert.equal(afterUndoUndo.nodeId,preUndo,'undo -> save -> undo must restore the pre-undo node')
+  assert.deepEqual(afterUndoUndo.payload,[1,0,0,0])
+
+  // Invariant 3: Direct jump selects ANY historical version without stepping through Undo.
+  const jumped=appendJump(dag,{targetId:s0,actor:'carol',at:7})
+  const jId=jumped.head
+  assert.equal(jumped.nodes[jId].kind,'jump')
+  assert.equal(Object.hasOwn(jumped.nodes[jId],'payload'),false,'jump node must not duplicate payload')
+  assert.equal(jumped.nodes[jId].revertTo,s0)
+  assert.deepEqual(currentTheme(jumped),[0,0,0,0])
+  const history=listThemeHistory(jumped)
+  assert.ok(history.some(h=>h.id===s3&&h.hasPayload))
+  assert.ok(history.some(h=>h.id===jId&&!h.hasPayload&&h.isHead))
+  assert.ok(canUndo(jumped))
+
+  // Invariant 4: Cycle guard stops cleanly instead of looping.
+  const cyclic={
+    head:'c1',
+    nodes:{
+      c1:Object.freeze({id:'c1',prev:null,actor:'x',at:1,kind:'undo',revertTo:'c2'}),
+      c2:Object.freeze({id:'c2',prev:'c1',actor:'x',at:2,kind:'jump',revertTo:'c1'}),
+    },
+  }
+  const cycRes=resolveThemeNode(cyclic,'c1')
+  assert.equal(cycRes.ok,false)
+  assert.equal(cycRes.error,'cycle')
+
+  // Integration check: events.mjs decorate() exposes Undo button and records DAG history on Keep on device.
+  const nodes=[]
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'document')
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'document',previous);else delete globalThis.document})
+  function element(tag){
+    const node={tag,style:{},disabled:false,append(){},setAttribute(){},querySelectorAll:type=>nodes.filter(n=>n.tag===type),getContext:()=>null}
+    nodes.push(node)
+    return node
+  }
+  Object.defineProperty(globalThis,'document',{value:{createElement:element},configurable:true})
+  const store={},closes=[]
+  const api={
+    panel:()=>{nodes.length=0;return element('panel')},
+    onClose:fn=>closes.push(fn),say(){},close:()=>{for(const fn of closes.splice(0))fn()},
+    online:()=>false,writable:()=>false,
+    local:(k,f)=>store[k]??f,save:(k,v)=>{store[k]=structuredClone(v)},
+    read:read({}),watch(){},write:()=>false
+  }
+  const table=decorated.find(o=>o.booth==='booth0')
+  decorate(api,table,make(),false)
+  const sel=nodes.find(n=>n.tag==='select')
+  sel.value='2';sel.onchange()
+  nodes.find(n=>n.tag==='button'&&n.textContent==='Keep on device').onclick()
+  assert.equal(themeHistory(api,'booth0').length,2)
+  assert.equal(canUndo(barThemeDag(api,'booth0')),true)
+  decorate(api,table,make(),false)
+  const undoBtn=nodes.find(n=>n.tag==='button'&&n.textContent==='Undo')
+  assert.ok(undoBtn,'decorate() must render an Undo button')
+  assert.equal(undoBtn.disabled,false)
+  undoBtn.onclick()
+  assert.equal(barThemeDag(api,'booth0').nodes[barThemeDag(api,'booth0').head].kind,'undo')
+  assert.deepEqual(design(api,'booth0'),[0,0,0,0])
+  api.close()
 })

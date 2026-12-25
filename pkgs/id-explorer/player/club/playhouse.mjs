@@ -911,8 +911,8 @@ function orbit(scene,lines) {
 function vaultDice(scene,lines) {
   const {c,t}=scene;
   const dice=/^Dice +([1-6-](?: [1-6-]){4})$/.exec(lines[2]);
-  const locks=/^Locks +([.H](?: [.H]){4})$/.exec(lines[3]);
-  const status=/^Die +([1-5]) +Rolls +(\d+)$/.exec(lines[4]);
+  const locks=/^(?:Locks|Holds) +([.H](?: [.H]){4})$/.exec(lines[3]);
+  const status=/^Die +([1-5]) +Rolls +(\d+(?:\/\d+)?)$/.exec(lines[4]);
   if (!dice || !locks || !status) return null;
   felt(scene);
   seatStrip(scene,lines);
@@ -920,6 +920,7 @@ function vaultDice(scene,lines) {
   for (let i=0;i<5;i++) {
     const x=66+87*i;
     const held=locks[1][2*i]==="H", face=dice[1][2*i], selected=i+1===Number(status[1]);
+    figure(c,"die",face,x,145,74,130,selected);
     if (selected) {
       box(c,x-41,81,82,138,10,gold);
       shape(c,gold,x-9,219,x+9,219,x,229);
@@ -984,6 +985,270 @@ function darts(scene,lines) {
   return [2,3];
 }
 
+function mirrorMarket(scene, lines) {
+  if (!Array.isArray(lines) || lines.length < 6) return null;
+  const parseRow = (line, prefix) => {
+    const raw = String(line ?? "");
+    if (!raw.startsWith(prefix)) return null;
+    const body = raw.slice(prefix.length);
+    const items = [];
+    for (let i = 0; i < body.length; i += 4) {
+      const seg = body.slice(i, i + 4);
+      const m = /^  ([<>])([A-Z])$/.exec(seg);
+      if (!m) return null;
+      items.push({ dir: m[1], letter: m[2] });
+    }
+    return items.length >= 2 ? items : null;
+  };
+  const north = parseRow(lines[1], "North   ");
+  const mirror = parseRow(lines[2], "Mirror  ");
+  const yours = parseRow(lines[3], "Yours   ");
+  if (!north || !mirror || !yours || north.length !== mirror.length || north.length !== yours.length) return null;
+  const n = yours.length;
+  const markerRaw = String(lines[4] ?? "");
+  const matchRaw = String(lines[5] ?? "");
+  if (!markerRaw.startsWith("        ") || !matchRaw.startsWith("Match   ")) return null;
+  const marks = [];
+  const matches = [];
+  for (let i = 0; i < n; i++) {
+    marks.push(markerRaw.slice(8 + i * 4, 12 + i * 4).trim());
+    matches.push(matchRaw.slice(8 + i * 4, 12 + i * 4).trim());
+  }
+
+  const { c, t } = scene;
+  sky(scene);
+  deck(scene, 14, 14, 452, 260);
+  const gap = 8;
+  const cardW = Math.min(64, Math.floor((356 - gap * (n - 1)) / n));
+  const rowW = n * cardW + (n - 1) * gap;
+  const startX = Math.round(240 + 30 - rowW / 2);
+
+  const rowSpecs = [
+    { name: "NORTH", items: north, y: 58, h: 48, interactive: false },
+    { name: "MIRROR", items: mirror, y: 120, h: 48, interactive: false },
+    { name: "YOURS", items: yours, y: 186, h: 58, interactive: true },
+  ];
+
+  for (const spec of rowSpecs) {
+    label(c, spec.name, 52, spec.y + spec.h / 2, 11, t.light, 64);
+    for (let i = 0; i < n; i++) {
+      const x = startX + i * (cardW + gap);
+      const item = spec.items[i];
+      const mark = spec.interactive ? marks[i] : "";
+      const isCursor = mark === "^^";
+      const isPicked = mark === "**";
+      const inSpan = mark === "--";
+      const isOk = matches[i] === "ok";
+      if (spec.interactive) {
+        figure(c, "stall", String(i), x + cardW / 2, spec.y + spec.h / 2, cardW, spec.h, isCursor);
+      }
+      if (spec.interactive && (isCursor || isPicked || inSpan)) {
+        box(c, x - 3, spec.y - 3, cardW + 6, spec.h + 6, 10, isCursor ? gold : isPicked ? "#ff8372" : "#68dffa");
+      }
+      const bg = spec.interactive
+        ? (isOk ? "#1d5c58" : "#22345c")
+        : (spec.name === "MIRROR" ? "#26365e" : "#1a2847");
+      box(c, x, spec.y, cardW, spec.h, 8, bg);
+      const arrowColor = item.dir === ">" ? "#68dffa" : "#ffcf56";
+      label(c, item.dir + item.letter, x + cardW / 2, spec.y + spec.h / 2, Math.min(20, Math.round(cardW * 0.36)), arrowColor, cardW - 6);
+      if (spec.interactive) {
+        const badgeColor = isOk ? "#62ffce" : "#9eb5d9";
+        label(c, isOk ? "ok" : "··", x + cardW / 2, spec.y + spec.h + 15, 11, badgeColor);
+      }
+    }
+  }
+  return [1, 5];
+}
+
+function defaultBoard(scene, id, lines) {
+  if (!Array.isArray(lines) || lines.length < 4) return null;
+
+  const isBinairoRow = raw => /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(raw);
+  const isMinesweeperRow = raw => raw.length >= 6 && raw.length % 2 === 0 && /^(?:[ >][#F?.1-8*@x])+$/.test(raw);
+  const stripWaiting = raw => raw.replace(/\s+\d+\s+waiting$/, "");
+  const isRow = raw => {
+    const cleaned = stripWaiting(String(raw || "").trimEnd());
+    if (cleaned.length < 4 || cleaned.length > 64) return false;
+    if (/^[A-Za-z][A-Za-z0-9 _-]{1,24}:\s/.test(cleaned)) return false;
+    if (/[a-z]{3,}/i.test(cleaned)) return false;
+    return /^[0-9A-Za-z.*#@$%+!~?=<>^v\-_|[\]/\\(){} ]+$/.test(cleaned);
+  };
+
+  let bestStart = -1, bestLen = 0, mode = "generic";
+  let curStart = -1, curLen = 0, curWidth = 0, curMode = "generic";
+
+  // Check artillery-wind / sky+terrain block first (all-space sky rows must stay intact).
+  for (let i = 1; i < lines.length; i++) {
+    const raw = String(lines[i] ?? "");
+    const okSky = raw.length >= 10 && raw.length <= 64 && /^[ #.PC]+$/.test(raw);
+    if (okSky && (curLen === 0 || (curMode === "terrain" && raw.length === curWidth))) {
+      if (curLen === 0) { curStart = i; curWidth = raw.length; curMode = "terrain"; }
+      curLen++;
+    } else {
+      if (curMode === "terrain" && curLen >= 4) {
+        const block = lines.slice(curStart, curStart + curLen).join("");
+        if (block.includes("#") && (block.includes("P") || block.includes("C")) && curLen > bestLen) {
+          bestStart = curStart; bestLen = curLen; mode = "terrain";
+        }
+      }
+      curStart = okSky ? i : -1;
+      curLen = okSky ? 1 : 0;
+      curWidth = okSky ? raw.length : 0;
+      curMode = okSky ? "terrain" : "generic";
+    }
+  }
+  if (curMode === "terrain" && curLen >= 4) {
+    const block = lines.slice(curStart, curStart + curLen).join("");
+    if (block.includes("#") && (block.includes("P") || block.includes("C")) && curLen > bestLen) {
+      bestStart = curStart; bestLen = curLen; mode = "terrain";
+    }
+  }
+
+  // Generic / binairo / minesweeper / elevator-dispatch contiguous block scan.
+  curStart = -1; curLen = 0; curWidth = 0; curMode = "generic";
+  if (mode !== "terrain") {
+    for (let i = 1; i < lines.length; i++) {
+      const untrimmed = String(lines[i] ?? "").replace(/\r$/, "");
+      const raw = untrimmed.trimEnd();
+      const cleaned = stripWaiting(raw);
+      let rowMode = null;
+      if (isBinairoRow(untrimmed)) rowMode = "binairo";
+      else if (isMinesweeperRow(raw)) rowMode = "minesweeper";
+      else if (isRow(raw)) rowMode = "generic";
+      const ok = rowMode !== null;
+      const comparableLen = rowMode === "binairo" ? untrimmed.replace(/ !$/, "").length : cleaned.length;
+      if (ok && (curLen === 0 || (curMode === rowMode && Math.abs(comparableLen - curWidth) <= 1))) {
+        if (curLen === 0) { curStart = i; curWidth = comparableLen; curMode = rowMode; }
+        curLen++;
+      } else {
+        if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; mode = curMode; }
+        curStart = ok ? i : -1;
+        curLen = ok ? 1 : 0;
+        curWidth = ok ? comparableLen : 0;
+        curMode = ok ? rowMode : "generic";
+      }
+    }
+    if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; mode = curMode; }
+  }
+  if (bestStart < 1 || bestLen < 3) return null;
+
+  const rawSlice = lines.slice(bestStart, bestStart + bestLen);
+  const waitNotes = [];
+  const slice = rawSlice.filter(l => !/^\s*[+-]{4,}\s*$/.test(l));
+  if (slice.length < 3) return null;
+
+  const rows = slice.map((raw, rIdx) => {
+    const str = String(raw ?? "");
+    if (mode === "terrain") {
+      return [...str].map(ch => ({ token: ch, selected: false, fixed: false }));
+    }
+    if (mode === "binairo") {
+      const body = str.replace(/ !$/, "");
+      const cells = [];
+      for (let i = 0; i < body.length; i += 3) {
+        const seg = body.slice(i, i + 3);
+        cells.push({ token: seg[1] ?? " ", selected: seg[0] === "[", fixed: seg[0] === "(" });
+      }
+      if (str.endsWith(" !")) waitNotes[rIdx] = "!";
+      return cells;
+    }
+    if (mode === "minesweeper") {
+      const cells = [];
+      for (let i = 0; i < str.length; i += 2) {
+        cells.push({ token: str[i + 1] ?? " ", selected: str[i] === ">", fixed: false });
+      }
+      return cells;
+    }
+    const waitMatch = /\s+(\d+)\s+waiting$/.exec(str.trimEnd());
+    if (waitMatch) waitNotes[rIdx] = waitMatch[1];
+    const stripped = stripWaiting(str.trimEnd()).replace(/^\s*\|/, "").replace(/\|\s*$/, "");
+    if (stripped.includes("|")) {
+      return stripped.split("|").map(cell => ({ token: cell.trim() || " ", selected: false, fixed: false }));
+    }
+    const spaced = stripped.trim().split(/\s+/);
+    if (spaced.length >= 4 && spaced.every(tok => tok.length <= 3)) {
+      return spaced.map(tok => ({ token: tok, selected: false, fixed: false }));
+    }
+    return [...stripped].map(ch => ({ token: ch, selected: false, fixed: false }));
+  });
+
+  const rowCount = rows.length;
+  const colCount = Math.max(...rows.map(r => r.length));
+  if (colCount < 3) return null;
+  const distinct = new Set(rows.flat().map(cell => String(cell.token).trim()).filter(Boolean));
+  if (distinct.size < 1) return null;
+
+  const {c, t} = scene;
+  sky(scene);
+  const rightPad = waitNotes.some(Boolean) ? 26 : 0;
+  const maxW = 440 - rightPad, maxH = 236;
+  const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
+  const boardW = cell * colCount, boardH = cell * rowCount;
+  const left = Math.round((480 - boardW - rightPad) / 2);
+  const top = Math.round((288 - boardH) / 2) + 8;
+  deck(scene, left - 8, top - 24, boardW + 16 + rightPad, boardH + 32);
+  label(c, String(id || "").replaceAll("-", " ").toUpperCase(), left + boardW / 2, top - 12, 11, t.light, boardW);
+
+  for (let r = 0; r < rowCount; r++) {
+    for (let col = 0; col < rows[r].length; col++) {
+      const cellObj = rows[r][col];
+      const token = String(cellObj.token ?? "").trim();
+      const x = left + col * cell + cell / 2;
+      const y = top + r * cell + cell / 2;
+      const gap = mode === "binairo" ? Math.min(4, Math.max(2, cell * 0.12)) : 2;
+      const w = Math.max(4, cell - gap);
+      const h = Math.max(4, cell - gap);
+      const corner = Math.min(t.corner, Math.max(2, Math.floor(cell * 0.2)));
+      figure(c, "cell", `${col},${r}`, x, y, w, h, !!cellObj.selected);
+      if (cellObj.selected) {
+        box(c, x - cell / 2 + 0.5, y - cell / 2 + 0.5, cell - 1, cell - 1, corner, gold);
+      }
+      if (!token || token === ".") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, (r + col) % 2 ? t.floor : t.sky);
+        if (token === ".") oval(c, x, y, Math.max(1.2, cell * 0.08), Math.max(1.2, cell * 0.08), t.rim + "88");
+      } else if (token === "#" || token === "█") {
+        tintTile(scene, x, y, w, h);
+      } else if (token === "~") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, "#185789");
+        line(c, x - w * 0.3, y, x + w * 0.3, y, Math.max(1.5, cell * 0.1), "#77def7");
+      } else if (token === "@" || token === "H" || token === "P") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+        medallion(scene, 0, x, y, Math.max(5, cell * 0.42));
+      } else if (token === "C") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, "#7c2d3e");
+        label(c, "C", x, y + 0.5, Math.max(8, Math.round(cell * 0.5)), "#ff9b85");
+      } else if (token === "*" || token === "$" || token === "+" || token === "G") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, t.floor);
+        if (token === "*") star(c, x, y, Math.max(4, cell * 0.38), gold);
+        else {
+          box(c, x - w * 0.36, y - h * 0.36, w * 0.72, h * 0.72, corner, token === "+" ? "#68ffcd" : gold);
+          label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), ink);
+        }
+      } else if (token === "!" || token === "X" || token === "F") {
+        box(c, x - w / 2, y - h / 2, w, h, corner, token === "F" ? "#ff9d42" : "#ff4864");
+        label(c, token, x, y + 0.5, Math.max(8, Math.round(cell * 0.48)), white);
+      } else {
+        const num = /^\d+$/.test(token) ? Number(token) : -1;
+        const fill = num === 0
+          ? (cellObj.fixed ? "#284472" : "#1f3258")
+          : num === 1
+            ? (cellObj.fixed ? "#49c9ea" : "#68dffa")
+            : num > 1 ? t.haze : t.rim + "44";
+        const fg = num === 1 ? ink : white;
+        if (cellObj.fixed && !cellObj.selected) {
+          box(c, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, corner, t.light + "66");
+        }
+        box(c, x - w / 2, y - h / 2, w, h, corner, fill);
+        label(c, token.slice(0, 2), x, y + 0.5, Math.max(8, Math.round(cell * 0.45)), fg, w - 2);
+      }
+    }
+    if (waitNotes[r]) {
+      label(c, waitNotes[r], left + boardW + 14, top + r * cell + cell / 2, 11, waitNotes[r] === "!" ? "#ff6878" : gold);
+    }
+  }
+  return [bestStart, bestStart + bestLen - 1];
+}
+
 export function draw(c,id,lines,style) {
   const t=Object.hasOwn(themes,style?.tiles)?themes[style.tiles]:themes.dusk;
   const avatars=animals.map((fallback,i)=>{
@@ -994,7 +1259,8 @@ export function draw(c,id,lines,style) {
   switch (id) {
     case "ribbon-rush": return ribbon(scene,lines);
     case "orbit-sweep": return orbit(scene,lines);
-    case "vault-dice": return vaultDice(scene,lines);
+    case "vault-dice":
+    case "poker-dice": return vaultDice(scene,lines);
     case "brass-darts": return darts(scene,lines);
     case "tide-merge": return shells(scene,lines);
     case "rune-caverns": return cavern(scene,lines);
@@ -1011,6 +1277,7 @@ export function draw(c,id,lines,style) {
     case "coral-casino": return coral(scene,lines);
     case "summit-bluff": return bluff(scene,lines);
     case "harbor-auction": return harbor(scene,lines);
-    default: return null;
+    case "mirror-market": return mirrorMarket(scene,lines);
+    default: return defaultBoard(scene,id,lines);
   }
 }

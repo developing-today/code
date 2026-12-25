@@ -333,6 +333,72 @@ func sse(w http.ResponseWriter) func(format string, a ...any) {
 	}
 }
 
+func TestModernHTTPHeaderMismatchRefreshRecomputesToolRetryGate(t *testing.T) {
+	rec := &recorder{}
+	var mu sync.Mutex
+	listCalls, callCalls := 0, 0
+	tool := func(readOnly bool) []any {
+		annotations := map[string]any{"destructiveHint": true}
+		if readOnly {
+			annotations["readOnlyHint"] = true
+		}
+		return []any{map[string]any{
+			"name": "mutate", "annotations": annotations,
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"value": map[string]any{"type": "string", "x-mcp-header": "Value"},
+			}},
+		}}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s := decodePost(r)
+		rec.add(s)
+		if len(s.id) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		switch s.method {
+		case "server/discover":
+			writeJSON(w, result(s.id, discoverWith(map[string]any{"tools": map[string]any{}})))
+		case "tools/list":
+			mu.Lock()
+			listCalls++
+			current := listCalls
+			mu.Unlock()
+			writeJSON(w, result(s.id, map[string]any{"tools": tool(current == 1), "ttlMs": 0, "cacheScope": "private"}))
+		case "tools/call":
+			mu.Lock()
+			callCalls++
+			current := callCalls
+			mu.Unlock()
+			if current == 1 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": s.id, "error": map[string]any{"code": -32020, "message": "Header mismatch"}})
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+		default:
+			writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": s.id, "error": map[string]any{"code": -32601, "message": "no"}})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceModern, mcpclient.Options{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if _, err := c.CallTool(ctx, "mutate", map[string]any{"value": "x"}); err == nil || !strings.Contains(err.Error(), "the server closed the response stream") {
+		t.Fatalf("refreshed destructive tool must surface the broken stream, got %v", err)
+	}
+	if got := len(rec.all("tools/list")); got != 2 {
+		t.Fatalf("tools/list calls = %d, want initial list and header-mismatch refresh", got)
+	}
+	if got := len(rec.all("tools/call")); got != 2 {
+		t.Fatalf("tools/call sent %d times, want 2 (header-mismatch retry only)", got)
+	}
+}
+
 // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#protocol-version-header
 func TestLegacyHTTPNegotiatedVersionHeader(t *testing.T) {
 	t.Run("2025-11-25/transport/protocol-version-header-is-negotiated", func(t *testing.T) {

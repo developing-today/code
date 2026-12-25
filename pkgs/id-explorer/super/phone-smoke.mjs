@@ -64,8 +64,11 @@ async function verify(browser,url){
     await page.getByRole('button',{name:'Done',exact:true}).tap()
     await page.locator('#panel').waitFor({state:'hidden'})
   }
-  async function layout(left=false,pad=true){
-    const names=['talk','settings','menu','run','jump','act']
+  async function layout(left=false,pad=true,mode='edge'){
+    assert.equal(await page.locator('#controls').getAttribute('data-mode'),mode)
+    const names=['talk','settings','menu','jump','act']
+    if(mode==='edge')assert.equal(await page.locator('#run').isVisible(),false)
+    else names.push('run')
     if(pad)names.push('stick')
     const result=await page.evaluate(ids=>ids.map(id=>{
       const el=document.getElementById(id)
@@ -87,27 +90,29 @@ async function verify(browser,url){
     return byId
   }
   const center=(r,id)=>({x:r.x+r.w/2,y:r.y+r.h/2,id})
-  const running=state=>page.locator('#run[aria-pressed="'+String(state)+'"]').waitFor()
+  const running=state=>page.locator('#run[aria-pressed="'+String(state)+'"]').waitFor({state:"attached"})
   const ready=()=>page.locator('#world[data-motion]').waitFor()
   try{
     await page.goto(url)
     await ready()
-    const first=await layout()
+    await layout()
     assert.equal(await page.locator('#act span').innerText(),'Desk')
     await capture('320x568')
     await tap('act')
     await page.getByRole('heading',{name:'Reception',exact:true}).waitFor()
     await tap('exit')
+    await page.setViewportSize({width:390,height:844})
+    const first=await layout()
     await tap('settings')
     await select('leftHanded','true')
-    await select('controlSize','large')
+    await select('controlSize','compact')
     await select('runMode','toggle')
     await done()
     await page.setViewportSize({width:390,height:844})
     await page.reload()
     await ready()
-    const mirrored=await layout(true)
-    assert.ok(mirrored.jump.w>first.jump.w)
+    const mirrored=await layout(true,true,'toggle')
+    assert.ok(mirrored.jump.w<first.jump.w)
     await tap('run')
     await running(true)
     await tap('run')
@@ -115,20 +120,35 @@ async function verify(browser,url){
     await capture('390x844')
     await tap('settings')
     assert.equal(await value('leftHanded'),'true')
-    assert.equal(await value('controlSize'),'large')
+    assert.equal(await value('controlSize'),'compact')
     assert.equal(await value('runMode'),'toggle')
     await select('showPad','off')
     assert.equal(await value('tapWalk'),'true')
     await done()
-    await layout(true,false)
+    await layout(true,false,'toggle')
     await tap('settings')
     await select('tapWalk','false')
     assert.equal(await value('showPad'),'auto')
     await page.getByRole('button',{name:'Reset controls',exact:true}).tap()
-    assert.equal(await value('runMode'),'hold')
+    assert.equal(await value('runMode'),'edge')
+    assert.equal(await value('controlSize'),'normal')
+    await done()
+    // Measure all three presets at 390px before changing orientation.
+    const reset=await layout()
+    assert.equal(reset.jump.w,first.jump.w)
+    await tap('settings')
+    await select('controlSize','large')
+    await done()
+    const large=await layout()
+    assert.ok(large.jump.w>reset.jump.w)
+    await tap('settings')
+    assert.equal(await value('controlSize'),'large')
+    await page.getByRole('button',{name:'Reset controls',exact:true}).tap()
+    assert.equal(await value('controlSize'),'normal')
+    await select('runMode','hold')
     await done()
     await page.setViewportSize({width:740,height:320})
-    const wide=await layout()
+    const wide=await layout(false,true,'hold')
     await capture('740x320')
     const drag=center(wide.stick,1)
     drag.x+=wide.stick.w*.38
@@ -147,8 +167,9 @@ async function verify(browser,url){
     await tap('settings')
     await select('runMode','edge')
     await done()
-    const edge=center(wide.stick,1)
-    edge.y+=wide.stick.h*.47
+    const rim=await layout()
+    const edge=center(rim.stick,1)
+    edge.y+=rim.stick.h*.47
     await send('touchStart',edge)
     try{await running(true)}
     finally{await send('touchEnd')}
@@ -172,13 +193,76 @@ async function verify(browser,url){
   }finally{await context.close()}
 }
 
+// Keep a real finger down through the end of the two-line startup notice.
+// The stationary camera and the original world point are independent oracles.
+async function noticeWalk(browser,url){
+  const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'})
+  try{
+    const page=await context.newPage()
+    const cdp=await context.newCDPSession(page)
+    page.setDefaultTimeout(9000)
+    await page.addInitScript(()=>{
+      Object.defineProperty(navigator,'onLine',{value:false})
+      localStorage.setItem('super.guest.controls',JSON.stringify({tapWalk:true,cameraZoom:.8,runMode:'toggle'}))
+    })
+    await page.goto(url)
+    await page.locator('#world[data-motion="idle"]').waitFor()
+    const point=()=>page.locator('#world').evaluate(c=>{
+      const m=c.getContext('2d').getTransform()
+      const x=(m.a*-725+m.e)*c.clientWidth/c.width,y=(m.d*3050+m.f)*c.clientHeight/c.height
+      return {x,y,hit:document.elementFromPoint(x,y)===c,h:document.querySelector('#hint').offsetHeight}
+    })
+    const before=await point()
+    assert.ok(before.hit)
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:before.x,y:before.y,id:1}]})
+    await page.waitForFunction(h=>document.querySelector('#hint').offsetHeight<h,before.h)
+    await page.waitForTimeout(600)
+    const after=await point()
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await page.waitForFunction(()=>{
+      const d=document.querySelector('#world').dataset
+      return d.motion==='idle'&&+d.x< -690
+    })
+    const feet=await page.locator('#world').evaluate(c=>[+c.dataset.x,+c.dataset.y])
+    console.log('NOTICE',JSON.stringify({before,after,feet}))
+    assert.ok(Math.hypot(feet[0]+725,feet[1]-3050)<4,'tap missed the pressed tile')
+    assert.ok(Math.hypot(before.x-after.x,before.y-after.y)<=1,'the notice moved the camera')
+    console.log('PASS • steady reception through hint expiry and held floor tap')
+    await page.locator('#menu').tap()
+    await page.getByRole('button',{name:'Walk to…',exact:true}).tap()
+    const directory=page.locator('#content')
+    assert.equal(await directory.locator('button').count(),29)
+    await directory.getByRole('button',{name:'Shop',exact:true}).tap()
+    await page.locator('#world[data-motion="walking"]').waitFor()
+    await page.keyboard.down('ArrowRight')
+    try{await page.locator('#world[data-motion="moving"]').waitFor()}
+    finally{await page.keyboard.up('ArrowRight')}
+    await page.locator('#world[data-motion="idle"]').waitFor()
+    console.log('PASS • 29 public walk destinations and manual takeover')
+    await page.locator('#talk').tap()
+    const field=page.locator('#compose input')
+    await field.fill('Unsent guest draft')
+    await page.locator('#compose').getByRole('button',{name:'Send',exact:true}).tap()
+    const error=page.locator('#compose [role=alert]')
+    await error.filter({hasText:'Offline · message not sent'}).waitFor()
+    assert.equal(await field.inputValue(),'Unsent guest draft')
+    assert.equal(await page.locator('#compose small').first().isVisible(),true)
+    await field.fill('Revised')
+    assert.equal(await error.isVisible(),false)
+    await page.locator('#cancel').tap()
+    console.log('PASS • visible offline warning, preserved draft and editable phone chat')
+  }finally{await context.close()}
+}
+
 await mkdir(out,{recursive:true})
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
 let browser
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
-  await verify(browser,'http://127.0.0.1:'+server.address().port+'/try/super/')
+  const url='http://127.0.0.1:'+server.address().port+'/try/super/'
+  await noticeWalk(browser,url)
+  await verify(browser,url)
 }finally{
   await browser?.close()
   server.close()

@@ -375,8 +375,8 @@ pub const REGISTRY: &[ElementSpec] = &[
         purpose: "Panes laid side by side (h) or stacked (v)",
         role: "group",
         required: &[],
-        optional: &["dir", "weights"],
-        enums: &[("dir", &["h", "v"])],
+        optional: &["dir", "direction", "weights"],
+        enums: &[("dir", &["h", "v"]), ("direction", &["h", "v"])],
     },
     ElementSpec {
         name: "status-bar",

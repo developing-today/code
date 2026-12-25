@@ -7,6 +7,9 @@ import caplib.Greeter
 # platform (platform-no-caps.roc), which does not provide the RocCap
 # capability module the Greeter library depends on. This file must
 # FAIL to compile; roc-cap-demo-test.sh pins the failure to the missing RocCap.
+# ABI reference: `../roc-world/ABI.md` (`## Capability protocol`) and
+# `../roc-world/platform-no-caps.roc` (omits `RocCap` so `./roc-cap-demo-test.sh`
+# verifies compile-time refusal when `./lib-no-caps/Greeter.roc` imports it).
 # A demo app for the Greeter library (lib/): on init it asks the
 # platform for the participant-name records through the library, and
 # its view greets every participant by name once the records.read

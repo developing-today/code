@@ -2515,6 +2515,32 @@ mod tests {
 
     use super::*;
 
+    /// Run one ignored test in a fresh process with an explicit
+    /// environment. Tests must not mutate this parallel test process:
+    /// other threads may read the environment while the harness runs.
+    fn run_isolated_test(test_name: &str, env: &[(&str, Option<&str>)]) {
+        let executable = std::env::current_exe().expect("resolve current test executable");
+        let mut command = Command::new(executable);
+        command.args(["--exact", test_name, "--ignored"]);
+        for (key, value) in env {
+            match value {
+                Some(value) => {
+                    command.env(key, value);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
+        let output = command.output().expect("run isolated test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains(&format!("test {test_name} ... ok")),
+            "isolated test {test_name} did not run successfully; stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+
     // oracle: GitHub's refusal strings as observed in fleet logs
     // (code#1408's "Resource not accessible by personal access
     // token", code#6129's rate-limit ladder, gh's INSUFFICIENT_SCOPES
@@ -2953,27 +2979,44 @@ mod tests {
 
     // oracle: code#10311 ask (a) — the persistent `[gh] order` /
     // `[gh.owners]` settings drive the rotation, and the
-    // `FLEET_GH_*` env variables stay per-process overrides.
-    // This is the only gh test that touches those env variables;
-    // no other test in this binary reads them, so the
-    // set/restore here cannot race a concurrent reader.
+    // `FLEET_GH_*` env variables stay per-process overrides. Each
+    // environment case runs in a child configured before startup, so
+    // the parallel test process never mutates its shared environment.
     #[test]
     fn rotation_reads_persistent_config_with_env_override() {
-        // SAFETY: this is the only test in the binary that reads
-        // these variables (all other rotation tests drive
-        // `rotation_with` with explicit inputs), so no concurrent
-        // reader can observe the transient values.
-        unsafe fn scrub(k: &str) {
-            unsafe { std::env::remove_var(k) };
-        }
-        for k in [
-            "FLEET_GH_ORDER",
-            "FLEET_GH_APP_OWNERS",
-            "FLEET_GH_DEVTODAY_OWNERS",
-            "FLEET_GH_BACKUP_OWNERS",
-        ] {
-            unsafe { scrub(k) };
-        }
+        const ENV_KEYS: [(&str, Option<&str>); 4] = [
+            ("FLEET_GH_ORDER", None),
+            ("FLEET_GH_APP_OWNERS", None),
+            ("FLEET_GH_DEVTODAY_OWNERS", None),
+            ("FLEET_GH_BACKUP_OWNERS", None),
+        ];
+        run_isolated_test(
+            "gh::tests::rotation_uses_persistent_config_without_env_overrides",
+            &ENV_KEYS,
+        );
+        run_isolated_test(
+            "gh::tests::rotation_honors_order_env_override",
+            &[
+                ENV_KEYS[1],
+                ENV_KEYS[2],
+                ENV_KEYS[3],
+                ("FLEET_GH_ORDER", Some("personal")),
+            ],
+        );
+        run_isolated_test(
+            "gh::tests::rotation_honors_backup_owner_env_override",
+            &[
+                ENV_KEYS[0],
+                ENV_KEYS[1],
+                ENV_KEYS[2],
+                ("FLEET_GH_BACKUP_OWNERS", Some("dezren39")),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_uses_persistent_config_without_env_overrides() {
         let mut config = Config::default();
         config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
         config
@@ -2988,23 +3031,25 @@ mod tests {
                 TokenSource::Personal,
             ]
         );
-        unsafe { std::env::set_var("FLEET_GH_ORDER", "personal") };
-        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
-        unsafe { std::env::remove_var("FLEET_GH_ORDER") };
         let owners = Owners::from_config(&config);
         assert_eq!(owners.backup, Some(vec!["layercloud".to_string()]));
         assert_eq!(owners.fleet, None);
-        unsafe { std::env::set_var("FLEET_GH_BACKUP_OWNERS", "dezren39") };
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_honors_order_env_override() {
+        let mut config = Config::default();
+        config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
+        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
+    }
+
+    #[test]
+    #[ignore = "invoked in a process with environment configured before startup"]
+    fn rotation_honors_backup_owner_env_override() {
+        let config = Config::default();
         let owners = Owners::from_config(&config);
         assert_eq!(owners.backup, Some(vec!["dezren39".to_string()]));
-        for k in [
-            "FLEET_GH_ORDER",
-            "FLEET_GH_APP_OWNERS",
-            "FLEET_GH_DEVTODAY_OWNERS",
-            "FLEET_GH_BACKUP_OWNERS",
-        ] {
-            unsafe { scrub(k) };
-        }
     }
 
     #[test]
@@ -3686,11 +3731,15 @@ mod tests {
     // (or a second line at all) means the guard was not set.
     #[test]
     fn run_gh_once_does_not_reenter_fleet_through_the_shim() {
-        // The guard must start absent from the ambient environment,
-        // or the child would inherit it and the test could not tell
-        // whether run_gh_once set it. Nothing else in this crate
-        // reads the variable, so clearing it cannot race a reader.
-        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
+        run_isolated_test(
+            "gh::tests::run_gh_once_does_not_reenter_fleet_through_the_shim_isolated",
+            &[(SHIM_GUARD_ENV, None)],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked with the shim guard removed before process startup"]
+    fn run_gh_once_does_not_reenter_fleet_through_the_shim_isolated() {
         let (dir, shim) = shim_world("once");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
@@ -3718,7 +3767,15 @@ mod tests {
     // captured output) is the evidence.
     #[test]
     fn run_raw_does_not_reenter_fleet_through_the_shim() {
-        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
+        run_isolated_test(
+            "gh::tests::run_raw_does_not_reenter_fleet_through_the_shim_isolated",
+            &[(SHIM_GUARD_ENV, None)],
+        );
+    }
+
+    #[test]
+    #[ignore = "invoked with the shim guard removed before process startup"]
+    fn run_raw_does_not_reenter_fleet_through_the_shim_isolated() {
         let (dir, shim) = shim_world("raw");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();

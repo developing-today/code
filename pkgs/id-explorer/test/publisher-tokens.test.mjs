@@ -11,10 +11,11 @@ import { worker, signIn, ok, origin } from "./launchpad-fixture.mjs";
 
 const actor = (n) => ({ id: "u-" + String(n).padStart(64, "0"), admin: false });
 const baseListing = (ns, name = "Tool") => ({
-  namespace: ns, name, title: name, description: "Test app", kind: "app",
+  namespace: ns, name, title: name, description: "Test app", kind: "app", primaryGenre: "utility",
   platforms: ["Web"], required: [], optional: [], degraded: "", audience: "",
   topology: "local", shards: 1, capacity: null, tickRate: null, serverFps: null,
   minFps: null, recommendedFps: null, image: "", video: "", launch: "", pages: [],
+  primaryGenre: "utility",
 });
 
 test("Catalog retains up to 10 history entries, supports rollback, and enforces scoped tokens", () => {
@@ -126,13 +127,33 @@ test("publisher API tokens authenticate Bearer requests, enforce scopes, and sup
   })).then((r) => r.text());
   assert.equal(dl, "payload-v1");
 
-  // Revoke token immediately blocks subsequent requests
+  // Non-canonical whitespace / scheme casing with a REAL active token must be rejected 401 with nosniff.
+  for (const [label, auth] of [
+    ["double space real token", "Bearer  " + rbToken.token],
+    ["tab real token", "Bearer\t" + rbToken.token],
+    ["lowercase bearer real token", "bearer " + rbToken.token],
+  ]) {
+    const res = await mf.dispatchFetch(storeApi, {
+      method: "POST",
+      headers: { Authorization: auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "releases", id: pubRes.id }),
+    });
+    assert.equal(res.status, 401, label);
+    assert.equal(res.headers.get("cache-control"), "private, no-store", label);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", label);
+    assert.equal((await res.json()).error, "Invalid publisher token.", label);
+  }
+
+  // Revoke token immediately blocks subsequent requests with nosniff
   await withCookie({ op: "token_revoke", prefix: pubToken.prefix });
-  assert.equal((await mf.dispatchFetch(storeApi, {
+  const revokedRes = await mf.dispatchFetch(storeApi, {
     method: "POST",
     headers: { Authorization: "Bearer " + pubToken.token, "Content-Type": "application/json" },
     body: JSON.stringify({ op: "releases", id: pubRes.id }),
-  })).status, 401);
+  });
+  assert.equal(revokedRes.status, 401);
+  assert.equal(revokedRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(revokedRes.headers.get("x-content-type-options"), "nosniff");
 });
 
 test("wasm-preview validates minimal WASM module header and exports cleanly", async () => {
@@ -199,5 +220,125 @@ test("launchpad-publish CLI enforces #3352 strict argument grammar and dry-run",
     assert.equal(posted[0].init.headers.Authorization, "Bearer idp_" + "b".repeat(64));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Worker ingress enforces 401 on malformed/blank/oversized Authorization (#28232) and 204 on favicon GET/HEAD (#28231)", async (t) => {
+  // Oracle: guest GET without Authorization returns 200; any present Authorization header that is blank,
+  // oversized (>512), wrong-scheme, malformed, or unknown returns 401 instead of silently downgrading to guest;
+  // GET/HEAD favicon paths return 204 with cache/security headers and POST does not match 204.
+  const mf = await worker(t);
+  const storeApi = origin + "/try/store/api";
+
+  // Guest request with NO Authorization header stays 200.
+  const guestRes = await mf.dispatchFetch(storeApi, { method: "GET" });
+  assert.equal(guestRes.status, 200);
+
+  // Unknown well-formed Bearer token -> DO 401 with nosniff.
+  const unknownRes = await mf.dispatchFetch(storeApi, {
+    method: "GET",
+    headers: { Authorization: "Bearer idp_" + "f".repeat(64) },
+  });
+  assert.equal(unknownRes.status, 401);
+  assert.equal(unknownRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(unknownRes.headers.get("x-content-type-options"), "nosniff");
+
+  // Malformed, wrong-scheme, non-canonical Bearer whitespace/case, and oversized Authorization headers -> 401 via Miniflare.
+  const validShape = "idp_" + "f".repeat(64);
+  for (const [label, auth] of [
+    ["malformed bearer", "Bearer not-a-valid-token"],
+    ["double space bearer", "Bearer  " + validShape],
+    ["tab bearer", "Bearer\t" + validShape],
+    ["lowercase bearer", "bearer " + validShape],
+    ["basic scheme", "Basic Zm9vOmJhcg=="],
+    ["oversized", "Bearer " + "a".repeat(520)],
+  ]) {
+    const res = await mf.dispatchFetch(storeApi, {
+      method: "GET",
+      headers: { Authorization: auth },
+    });
+    assert.equal(res.status, 401, label);
+    assert.equal(res.headers.get("cache-control"), "private, no-store", label);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", label);
+    const body = await res.json();
+    assert.equal(body.error, "Invalid publisher token.", label);
+  }
+
+  // Blank/whitespace/NBSP Authorization headers (omitted or rejected by undici/dispatchFetch before transport)
+  // are rejected with 401 directly at public.ts ingress when present on the incoming Request.
+  const { build } = await import("esbuild");
+  const bundled = await build({
+    entryPoints: [new URL("../src/public.ts", import.meta.url).pathname],
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    write: false,
+    plugins: [{
+      name: "cf-stub",
+      setup(p) {
+        p.onResolve({ filter: /^cloudflare:/ }, (args) => ({ path: args.path, namespace: "cf-stub" }));
+        p.onLoad({ filter: /.*/, namespace: "cf-stub" }, () => ({ contents: "export class DurableObject {} export const env = {};", loader: "js" }));
+      },
+    }],
+  });
+  const pubMod = await import("data:text/javascript;base64," + Buffer.from(bundled.outputFiles[0].text).toString("base64"));
+  const stubEnv = {
+    STARTER: { fetch: () => new Response("ok") },
+    STORE: { idFromName: (x) => x, get: () => ({ fetch: () => Response.json({ guest: true }) }) },
+  };
+  for (const [label, auth] of [
+    ["blank", ""],
+    ["whitespace", "   "],
+    ["double space", "Bearer  " + validShape],
+    ["tab", "Bearer\t" + validShape],
+    ["nbsp", "Bearer\u00a0" + validShape],
+    ["lowercase bearer", "bearer " + validShape],
+  ]) {
+    const req = new Request(storeApi);
+    if (auth === "Bearer\u00a0" + validShape) {
+      Object.defineProperty(req, "headers", {
+        value: {
+          has: (k) => k.toLowerCase() === "authorization",
+          get: (k) => (k.toLowerCase() === "authorization" ? auth : null),
+        },
+      });
+    } else {
+      req.headers.set("Authorization", auth);
+    }
+    const res = await pubMod.default.fetch(req, stubEnv);
+    assert.equal(res.status, 401, label);
+    assert.equal(res.headers.get("cache-control"), "private, no-store", label);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", label);
+    assert.equal((await res.json()).error, "Invalid publisher token.", label);
+  }
+  const directGuest = await pubMod.default.fetch(new Request(storeApi), stubEnv);
+  assert.equal(directGuest.status, 200);
+
+  // Malformed Authorization must also reject even when a valid session cookie is attached.
+  const alice = await signIn(mf);
+  const cookiePlusBadAuth = await mf.dispatchFetch(storeApi, {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      Cookie: alice.cookie,
+      Authorization: "Bearer not-a-valid-token",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ op: "token_list" }),
+  });
+  assert.equal(cookiePlusBadAuth.status, 401);
+  assert.equal(cookiePlusBadAuth.headers.get("x-content-type-options"), "nosniff");
+
+  // Favicon GET/HEAD -> 204, POST -> never 204.
+  for (const path of ["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"]) {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await mf.dispatchFetch(origin + path, { method });
+      assert.equal(res.status, 204, method + " " + path);
+      assert.equal(res.headers.get("cache-control"), "public, max-age=86400");
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+    }
+    const postRes = await mf.dispatchFetch(origin + path, { method: "POST" });
+    assert.notEqual(postRes.status, 204, "POST " + path + " must not match favicon 204 route");
   }
 });

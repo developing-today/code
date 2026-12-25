@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.RocText
+import lib.RocList
+import rng.Rng
 
 # Twin-Stick Arena: move and fire independently in a closed room.
 #
@@ -108,6 +111,23 @@ waves = [
 wave_count : U64
 wave_count = List.len(waves)
 
+## Past the five campaign waves the arena keeps dealing generated waves:
+## more chasers and spinners, a third spawner, same hostage stakes.
+plan_for_wave : U64 -> { chasers : U64, spinners : U64, spawners : U64, hostages : U64 }
+plan_for_wave = |wave|
+    match List.get(waves, wave - 1) {
+        Ok(plan) => plan
+        Err(_) => {
+            extra = wave - wave_count
+            {
+                chasers: 12 + 2 * extra,
+                spinners: 4 + extra,
+                spawners: 2 + extra / 2,
+                hostages: 3,
+            }
+        }
+    }
+
 ## The interior cells next to the middle of each wall: north, east, south, west.
 doors : List(Cell)
 doors = [{ x: 9, y: 1 }, { x: 18, y: 5 }, { x: 9, y: 10 }, { x: 1, y: 5 }]
@@ -150,22 +170,14 @@ sign = |a| if a > 0 { 1 } else if a < 0 { -1 } else { 0 }
 iabs : I64 -> I64
 iabs = |a| if a < 0 { 0 - a } else { a }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 finished : Model -> Bool
 finished = |model| model.phase == "won" or model.phase == "over"
 
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## A seeded interior cell at least four cells from the player, off the
@@ -190,17 +202,17 @@ place = |rng, px, py, taken| {
 ## third place while both kinds remain.
 setup : Model -> Model
 setup = |model| {
-    plan = List.get(waves, model.wave - 1) ?? { chasers: 0, spinners: 0, spawners: 0, hostages: 0 }
-    with_hostages = List.fold(indices(plan.hostages), { rng: model.rng, taken: [] }, |acc, _i| {
+    plan = plan_for_wave(model.wave)
+    with_hostages = List.fold(RocList.indices(plan.hostages), { rng: model.rng, taken: [] }, |acc, _i| {
         placed = place(acc.rng, model.px, model.py, acc.taken)
         { rng: placed.rng, taken: List.append(acc.taken, placed.cell) }
     })
-    with_spawners = List.fold(indices(plan.spawners), with_hostages, |acc, _i| {
+    with_spawners = List.fold(RocList.indices(plan.spawners), with_hostages, |acc, _i| {
         placed = place(acc.rng, model.px, model.py, acc.taken)
         { rng: placed.rng, taken: List.append(acc.taken, placed.cell) }
     })
     spawners = List.map(List.drop_first(with_spawners.taken, plan.hostages), |c| { kind: 2, x: c.x, y: c.y, dx: 0, dy: 0, hp: 3 })
-    queue = List.fold(indices(plan.chasers + plan.spinners), { kinds: [], chasers: plan.chasers, spinners: plan.spinners }, |acc, i| {
+    queue = List.fold(RocList.indices(plan.chasers + plan.spinners), { kinds: [], chasers: plan.chasers, spinners: plan.spinners }, |acc, i| {
         if acc.spinners > 0 and (i % 3 == 2 or acc.chasers == 0) {
             { ..acc, kinds: List.append(acc.kinds, 1), spinners: acc.spinners - 1 }
         } else {
@@ -249,7 +261,7 @@ init = |seed| setup({
 strike : Model, U64 -> Model
 strike = |model, i| {
     bullet = List.get(model.bullets, i) ?? { on: Bool.False, x: 0, y: 0, dx: 0, dy: 0 }
-    target = List.fold(indices(List.len(model.enemies)), Err(NotFound), |found, j| {
+    target = List.fold(RocList.indices(List.len(model.enemies)), Err(NotFound), |found, j| {
         when_found = match found {
             Ok(_) => found
             Err(_) => {
@@ -302,7 +314,7 @@ fire_step = |model| {
     } else if model.fire == "stop" {
         model
     } else {
-        free = List.fold(indices(pool_size), Err(NoSlot), |found, i| match found {
+        free = List.fold(RocList.indices(pool_size), Err(NoSlot), |found, i| match found {
             Ok(_) => found
             Err(_) => if (List.get(model.bullets, i) ?? { on: Bool.True, x: 0, y: 0, dx: 0, dy: 0 }).on { found } else { Ok(i) }
         })
@@ -398,12 +410,12 @@ tick = |start| {
         px = if inside(resumed.px + d.dx, resumed.py) { resumed.px + d.dx } else { resumed.px }
         py = if inside(px, resumed.py + d.dy) { resumed.py + d.dy } else { resumed.py }
         found = List.len(List.keep_if(resumed.hostages, |h| h.x == px and h.y == py))
-        rescued = List.fold(indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..m, score: m.score + 500 * m.mult, mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
+        rescued = List.fold(RocList.indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..m, score: m.score + 500 * m.mult, mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
         shielded = { ..rescued, invuln: if rescued.invuln > 0 { rescued.invuln - 1 } else { 0 } }
         fired = fire_step(shielded)
-        flown = List.fold(indices(pool_size), fired, |m, i| fly(fly(m, i), i))
+        flown = List.fold(RocList.indices(pool_size), fired, |m, i| fly(fly(m, i), i))
         arrived = if flown.phase == "playing" { release(move_enemies(flown)) } else { flown }
-        struck = List.fold(indices(pool_size), arrived, |m, i| strike(m, i))
+        struck = List.fold(RocList.indices(pool_size), arrived, |m, i| strike(m, i))
         taken = List.keep_if(struck.hostages, |h| List.any(struck.enemies, |e| e.hp > 0 and e.kind != 2 and e.x == h.x and e.y == h.y))
         guarded = { ..struck, hostages: List.keep_if(struck.hostages, |h| !List.any(taken, |t| t.x == h.x and t.y == h.y)), lost: struck.lost + List.len(taken) }
         touched = guarded.invuln == 0 and List.any(guarded.enemies, |e| e.hp > 0 and e.x == guarded.px and e.y == guarded.py)
@@ -423,7 +435,7 @@ tick = |start| {
 }
 
 advance : Model, U64 -> Model
-advance = |model, count| List.fold(indices(count), model, |m, _i| tick(m))
+advance = |model, count| List.fold(RocList.indices(count), model, |m, _i| tick(m))
 
 ## Set the move ("m") or fire ("f") direction, logging each change for
 ## the snapshot.
@@ -438,14 +450,30 @@ steer = |model, kind, dir| {
     }
 }
 
-## Single keys: w a s d move, x stops; i j k l fire, o holds fire.
+## Single keys: q w e / a s d / z x c move in all eight directions
+## (s or x stops); 7 8 9 / 4 5 6 / 1 2 3 fire the same way (5 or o
+## holds fire), with i j k l as the cardinal fire cluster. A twin-stick
+## game must be playable diagonally from the keyboard alone.
 shortcut : Str -> { kind : Str, dir : Str }
 shortcut = |key| match key {
+    "q" => { kind: "m", dir: "nw" }
     "w" => { kind: "m", dir: "n" }
+    "e" => { kind: "m", dir: "ne" }
     "a" => { kind: "m", dir: "w" }
-    "s" => { kind: "m", dir: "s" }
+    "s" => { kind: "m", dir: "stop" }
     "d" => { kind: "m", dir: "e" }
+    "z" => { kind: "m", dir: "sw" }
     "x" => { kind: "m", dir: "stop" }
+    "c" => { kind: "m", dir: "se" }
+    "7" => { kind: "f", dir: "nw" }
+    "8" => { kind: "f", dir: "n" }
+    "9" => { kind: "f", dir: "ne" }
+    "4" => { kind: "f", dir: "w" }
+    "5" => { kind: "f", dir: "stop" }
+    "6" => { kind: "f", dir: "e" }
+    "1" => { kind: "f", dir: "sw" }
+    "2" => { kind: "f", dir: "s" }
+    "3" => { kind: "f", dir: "se" }
     "i" => { kind: "f", dir: "n" }
     "j" => { kind: "f", dir: "w" }
     "k" => { kind: "f", dir: "s" }
@@ -474,11 +502,33 @@ after_word = |text| List.get(Str.split_on(text, " "), 1) ?? ""
 ended : Model -> Str
 ended = |model| if model.phase == "won" { "won" } else if model.phase == "over" { "game_over" } else { "ticked" }
 
+## Winning is not the end of the quarter: continue banks an extra life
+## (max nine) and deals generated wave 6, escalating from there. The
+## continue is logged like a steer so snapshots replay it.
+continue_run : Model -> Model
+continue_run = |model| {
+    logged = List.append(model.log, "${model.ticks.to_str()}:c:go")
+    setup({
+        ..model,
+        wave: wave_count + 1,
+        lives: if model.lives < 9 { model.lives + 1 } else { model.lives },
+        enemies: [],
+        queue: [],
+        hostages: [],
+        bullets: List.map(model.bullets, |b| { ..b, on: Bool.False }),
+        invuln: shield_ticks,
+        log: logged,
+        outcome: "continued",
+    })
+}
+
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    text = trim_ascii(ev)
+    text = RocText.trim(ev)
     steering = parse_steer(text)
-    if text == "reset" {
+    if model.phase == "won" and (text == "continue" or text == "c") {
+        continue_run(model)
+    } else if text == "reset" {
         { ..init(model.seed), outcome: "reset" }
     } else if steering.kind != "" {
         if finished(model) {
@@ -539,16 +589,17 @@ glyph = |model, x, y| {
 
 status : Model -> Str
 status = |model| match model.phase {
-    "won" => "All ${wave_count.to_str()} waves cleared. Final score ${model.score.to_str()}."
+    "won" => "All ${wave_count.to_str()} waves cleared. Score ${model.score.to_str()}. C continues into endless waves."
     "over" => "Game over on wave ${model.wave.to_str()}. Final score ${model.score.to_str()}."
     "intermission" => "Wave ${model.wave.to_str()} cleared. Next wave in ${model.pause.to_str()} ticks."
-    _ => "Enemies ${List.len(model.enemies).to_str()}, queued ${List.len(model.queue).to_str()}, hostages ${List.len(model.hostages).to_str()}. Move w a s d, fire i j k l, x and o stop."
+    _ => "Enemies ${List.len(model.enemies).to_str()}, queued ${List.len(model.queue).to_str()}, hostages ${List.len(model.hostages).to_str()}. Move qwe/asd/zxc, fire 789/456/123 or i j k l."
 }
 
 view : Model -> Str
 view = |model| {
-    header = "Twin-Stick Arena  wave ${model.wave.to_str()}/${wave_count.to_str()}  score ${model.score.to_str()}  x${model.mult.to_str()}  lives ${model.lives.to_str()}"
-    rows = List.map(indices(12), |y| Str.join_with(List.map(indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
+    wave_label = if model.wave > wave_count { "wave ${model.wave.to_str()} endless" } else { "wave ${model.wave.to_str()}/${wave_count.to_str()}" }
+    header = "Twin-Stick Arena  ${wave_label}  score ${model.score.to_str()}  x${model.mult.to_str()}  lives ${model.lives.to_str()}"
+    rows = List.map(RocList.indices(12), |y| Str.join_with(List.map(RocList.indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
     Str.join_with(List.concat(List.concat([header], rows), [status(model)]), "\n")
 }
 
@@ -616,7 +667,7 @@ snapshot = |model| {
 ## restores a new game on seed 0.
 restore : Str -> Model
 restore = |text| {
-    words = Str.split_on(trim_ascii(text), " ")
+    words = Str.split_on(RocText.trim(text), " ")
     seed = digits(Str.to_utf8(List.get(words, 2) ?? ""), 19)
     ticks = digits(Str.to_utf8(List.get(words, 3) ?? ""), 9)
     log_text = List.get(words, 4) ?? ""
@@ -630,13 +681,18 @@ restore = |text| {
             at = digits(Str.to_utf8(List.get(parts, 0) ?? ""), 9)
             kind = List.get(parts, 1) ?? ""
             dir = List.get(parts, 2) ?? ""
-            usable = acc.ok and List.len(parts) == 3 and at.ok and (kind == "m" or kind == "f") and dir_of(dir).ok and at.value >= acc.model.ticks and at.value <= ticks.value
+            usable = acc.ok and List.len(parts) == 3 and at.ok and ((kind == "m" or kind == "f") and dir_of(dir).ok or (kind == "c" and dir == "go")) and at.value >= acc.model.ticks and at.value <= ticks.value
             if !usable {
                 { ..acc, ok: Bool.False }
             } else {
                 caught_up = advance(acc.model, at.value - acc.model.ticks)
-                steered = steer(caught_up, kind, dir)
-                { model: steered, ok: caught_up.ticks == at.value and !finished(caught_up) and List.len(steered.log) > List.len(caught_up.log) }
+                if kind == "c" {
+                    continued = continue_run(caught_up)
+                    { model: continued, ok: caught_up.ticks == at.value and caught_up.phase == "won" and List.len(continued.log) > List.len(caught_up.log) }
+                } else {
+                    steered = steer(caught_up, kind, dir)
+                    { model: steered, ok: caught_up.ticks == at.value and !finished(caught_up) and List.len(steered.log) > List.len(caught_up.log) }
+                }
             }
         })
         finished_model = advance(replayed.model, if replayed.ok and ticks.value >= replayed.model.ticks { ticks.value - replayed.model.ticks } else { 0 })
@@ -682,28 +738,6 @@ string_field = |value, key|
 
         Err(_) => ""
     }
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 # Golden values come from an independent JavaScript model of the same rules
@@ -753,7 +787,7 @@ pilot_step = |model| {
 }
 
 pilot : Model, U64 -> Model
-pilot = |model, n| List.fold(indices(n), model, |m, _i| if finished(m) { m } else { pilot_step(m) })
+pilot = |model, n| List.fold(RocList.indices(n), model, |m, _i| if finished(m) { m } else { pilot_step(m) })
 
 flown : Model
 flown = pilot(seed0, 100)
@@ -810,3 +844,25 @@ expect {
 expect Str.contains(view(seed0), "Twin-Stick Arena  wave 1/5  score 0  x1  lives 5")
 expect Str.contains(view(seed0), "#########+##########") and Str.contains(view(seed0), "+........@.........+")
 expect Str.contains(records(flown), "\"player\":{\"x\":18,\"y\":1}") and Str.contains(records(seed0), "\"waves\":5")
+
+## Diagonal keyboard play: move and fire diagonals in one key each.
+expect update(seed0, 1, "q").move == "nw" and update(seed0, 1, "c").move == "se"
+    and update(seed0, 1, "9").fire == "ne" and update(seed0, 1, "1").fire == "sw"
+    and update(seed0, 1, "s").move == "stop" and update(seed0, 1, "5").fire == "stop"
+
+## Endless continue: win wave 5, continue into generated wave 6 with an
+## extra life, clear it into wave 7, and the snapshot replays the lot.
+expect {
+    won = tick({ ..seed0, wave: 5, queue: [], enemies: [], hostages: [] })
+    cont = update(won, 1, "continue")
+    cleared = tick({ ..cont, queue: [], enemies: [], hostages: [] })
+    next = advance(cleared, 10)
+    won.phase == "won"
+    and cont.wave == 6 and cont.phase == "playing" and cont.lives == 6
+    and List.len(cont.queue) == 19 and List.len(cont.hostages) == 3
+    and cleared.phase == "intermission" and cleared.score == cont.score + 6000
+    and next.wave == 7 and next.phase == "playing"
+    and Str.contains(snapshot(cont), ":c:go")
+    and restore("twinstick-arena v1 0 1 1:c:go") == init(0)
+    and plan_for_wave(8).chasers == 18 and plan_for_wave(8).spawners == 3
+}

@@ -67,6 +67,12 @@ final class AudioPreferences {
         return Math.max(0, Math.min(100, value));
     }
 
+    private static boolean parseBool(JSONObject obj, String key, boolean fallback) {
+        if (!obj.has(key)) return fallback;
+        Object raw = obj.opt(key);
+        return raw instanceof Boolean b ? b : fallback;
+    }
+
     private static int parseVolume(JSONObject obj, String pctKey, String floatKey, int fallback) {
         if (obj.has(pctKey)) {
             Object raw = obj.opt(pctKey);
@@ -89,17 +95,15 @@ final class AudioPreferences {
         if (trimmed.isEmpty() || trimmed.length() > LIMIT || "null".equals(trimmed)) return null;
         try {
             JSONObject obj = new JSONObject(trimmed);
-            boolean sfx = obj.has("sfx") ? obj.optBoolean("sfx", DEFAULT.sfx) : DEFAULT.sfx;
-            boolean music = obj.has("music") ? obj.optBoolean("music", DEFAULT.music) : DEFAULT.music;
-            boolean explicitMuted = obj.has("muted") && obj.optBoolean("muted", false);
-            boolean muted = obj.has("muted") ? explicitMuted : (!sfx && !music);
+            boolean sfx = parseBool(obj, "sfx", DEFAULT.sfx);
+            boolean music = parseBool(obj, "music", DEFAULT.music);
+            Object rawMuted = obj.has("muted") ? obj.opt("muted") : null;
+            boolean muted = rawMuted instanceof Boolean b ? b : (!sfx && !music);
             int sfxPct = parseVolume(obj, "sfxPercent", "sfxVolume", DEFAULT.sfxPercent);
             int musicPct = parseVolume(obj, "musicPercent", "musicVolume", DEFAULT.musicPercent);
-            boolean haptics = obj.has("haptics") ? obj.optBoolean("haptics", DEFAULT.haptics) : DEFAULT.haptics;
-            boolean captions = obj.has("captions") ? obj.optBoolean("captions", DEFAULT.captions) : DEFAULT.captions;
-            boolean reduced = obj.has("reducedMotion")
-                    ? obj.optBoolean("reducedMotion", DEFAULT.reducedMotion)
-                    : DEFAULT.reducedMotion;
+            boolean haptics = parseBool(obj, "haptics", DEFAULT.haptics);
+            boolean captions = parseBool(obj, "captions", DEFAULT.captions);
+            boolean reduced = parseBool(obj, "reducedMotion", DEFAULT.reducedMotion);
             return new AudioPreferences(muted, sfx, music, sfxPct, musicPct, haptics, captions, reduced);
         } catch (JSONException invalid) {
             return null;
@@ -144,6 +148,24 @@ final class AudioPreferences {
     float effectiveMusicGain() {
         if (muted || !music || reducedMotion || musicPercent <= 0) return 0f;
         return musicPercent / 100f;
+    }
+
+    boolean isAudible() {
+        return effectiveSfxGain() > 0f || effectiveMusicGain() > 0f;
+    }
+
+    boolean isSilent() {
+        return !isAudible();
+    }
+
+    AudioPreferences withSfx(boolean enabled) {
+        return new AudioPreferences(muted && !enabled, enabled, music,
+                sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
+    AudioPreferences withMusic(boolean enabled) {
+        return new AudioPreferences(muted && !enabled, sfx, enabled,
+                sfxPercent, musicPercent, haptics, captions, reducedMotion);
     }
 
     AudioPreferences withMuted(boolean value) {
@@ -210,5 +232,24 @@ final class AudioPreferences {
         SharedPreferences sp = (app != null ? app : context)
                 .getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE);
         sp.edit().putString(KEY_JSON, prefs.encode()).apply();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AudioPreferences that)) return false;
+        return muted == that.muted
+                && sfx == that.sfx
+                && music == that.music
+                && sfxPercent == that.sfxPercent
+                && musicPercent == that.musicPercent
+                && haptics == that.haptics
+                && captions == that.captions
+                && reducedMotion == that.reducedMotion;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, reducedMotion);
     }
 }

@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <title>Drift Haven · Sky Courier</title>
     <link rel="stylesheet" href="./style.css" />
@@ -11,12 +14,7 @@
   <body>
     <header>
       <div class="top">
-        <a
-          class="wordmark"
-          href="/try/store/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
+        <a class="wordmark" href="/try/store/">
           <svg viewBox="0 0 40 40" aria-hidden="true">
             <circle cx="20" cy="20" r="13" fill="#ffbd7e" />
             <path d="M3 27Q20 30 37 10Q42 25 3 27" fill="#b6f8dd" />
@@ -100,8 +98,9 @@
             flights, adding cargo slots. Choose a new companion at any time.
           </p>
           <p id="save-help">
-            Play stays on this device and is visible to anyone using this
-            browser profile. Your solo game and dock supplies are separate.
+            Progress is cached locally for fast offline access and syncs to
+            Cloudflare when signed in on Launchpad. Your solo game and dock
+            supplies are separate.
           </p>
           <div class="actions">
             <button id="download">Save to file</button
@@ -159,9 +158,7 @@
         >
       </section>
       <footer>
-        <a href="/try/store/" target="_blank" rel="noopener noreferrer"
-          >Open Launchpad ↗</a
-        >
+        <a href="/try/store/">Open Launchpad</a>
         <span>Drift Haven · ID</span>
       </footer>
     </main>

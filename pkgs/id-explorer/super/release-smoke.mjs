@@ -47,7 +47,7 @@ async function preflight(){
   stage='checking public shell'
   const shell=await get(app,/^text\/html\b/i)
   const html=await shell.text()
-  requireCheck(html.includes('id="world"')&&html.includes('src="./main.mjs"')&&html.includes('href="./hotel.css"'),'Unexpected HTML')
+  requireCheck(html.includes('id="world"')&&html.includes('src="./main.mjs"')&&html.includes('href="./hotel.css"')&&html.includes('href="./fixtures.css"'),'Unexpected HTML')
   const policy=shell.headers()['content-security-policy']||''
   requireCheck(/(?:^|;)\s*(?:default-src|script-src)\s/i.test(policy),'No enforcing script policy')
   const sources=new Map()
@@ -60,7 +60,7 @@ async function preflight(){
   requireCheck(scripts.has("'self'")&&!scripts.has('*'),'Missing or unrestricted script policy')
   requireCheck(rules('frame-src','child-src').has("'self'"),'No same-origin cabinet frames')
   requireCheck(rules('worker-src','child-src','script-src').has("'self'"),'No same-origin workers')
-  requireCheck(rules('style-src').has("'unsafe-inline'"),'Inline UI styles blocked')
+  requireCheck(rules('style-src').has("'self'")&&!rules('style-src').has("'unsafe-inline'"),'Unexpected inline style policy')
   requireCheck(connect.has("'self'")&&(connect.has('wss:')||connect.has('wss://'+new URL(origin).host)||connect.has(origin.replace(/^http/,'ws')+world)),'Missing WebSocket policy')
   stage='checking modules and stylesheet'
   const main=await get(app+'main.mjs',js)
@@ -68,6 +68,7 @@ async function preflight(){
   const worker=await get(app+'sw.mjs',js)
   requireCheck((await worker.text()).includes('caches.open'),'Shell worker missing')
   await get(app+'hotel.css',/^text\/css\b/i)
+  await get(app+'fixtures.css',/^text\/css\b/i)
   stage='checking catalog'
   const catalog=await (await get('/try/store/api',/^application\/json\b/i)).json()
   requireCheck(catalog.actor?.guest===true,'Not a guest session')
@@ -97,6 +98,9 @@ async function join(mobile) {
     })
   })
   await context.route('**/*',route=>{
+    // Chromium may keep the service worker online after setOffline(true).
+    // Cut the entire context before switching the page and its socket.
+    if(probe.goingOffline)return route.abort('internetdisconnected')
     const request=route.request(), url=new URL(request.url())
     const readonly=request.method()==='GET'||request.method()==='HEAD'||
       (request.method()==='POST'&&url.pathname==='/try/store/save-session'&&request.postData()==='{"op":"status"}')
@@ -187,6 +191,9 @@ try{
   stage='verifying offline departure'
   second.goingOffline=true
   await second.context.setOffline(true)
+  second.context.on('response',response=>{
+    if(!response.fromServiceWorker())faults.add('Network response during offline probe')
+  })
   await checkSoon(()=>first.left.has(second.id)&&!first.peers.has(second.id),'Missing leave notification')
   requireCheck(await first.page.locator('#status').innerText().then(t=>t.includes('Online')),'Remaining visitor disconnected')
   // The initial offline reload and a warm one share the same fresh guest.
@@ -227,15 +234,35 @@ try{
     const point=await phone.locator('#world').evaluate((c,[x,y])=>{
       const m=c.getContext('2d').getTransform()
       const X=(m.a*x+m.e)*c.clientWidth/c.width,Y=(m.d*y+m.f)*c.clientHeight/c.height
-      return document.elementFromPoint(X,Y)===c?[X,Y]:null
+      if(document.elementFromPoint(X,Y)!==c)return null
+      // Observe the next tap without waiting for a particular camera frame.
+      // Keep only counts and error ranges, never a position or page content.
+      const trace=window.__walkTrace={down:0,up:0,cancel:0,loss:0,started:false}
+      const range=n=>n<2?'near':n<4?'within':'outside'
+      const abort=new AbortController()
+      for(const [name,key] of [['pointerdown','down'],['pointerup','up'],['pointercancel','cancel'],['lostpointercapture','loss']]){
+        c.addEventListener(name,e=>{
+          trace[key]++
+          if(key==='down'||key==='up'){
+            const t=c.getContext('2d').getTransform()
+            const dx=(e.clientX*c.width/c.clientWidth-t.e)/t.a-x
+            const dy=(e.clientY*c.height/c.clientHeight-t.f)/t.d-y
+            trace[key+'Error']=range(Math.hypot(dx,dy))
+          }
+        },{capture:true,signal:abort.signal})
+      }
+      window.__endWalkObservation=()=>abort.abort()
+      return [X,Y]
     },[x,y])
     requireCheck(point,'Target behind phone controls')
     stage='offline approach '+x
     await phone.touchscreen.tap(...point)
     await phone.waitForFunction(([x,y,seated])=>{
       const state=document.querySelector('#world').dataset
+      if(state.motion==='walking'||state.motion==='moving')window.__walkTrace.started=true
       return seated?state.motion==='seated':state.motion==='idle'&&Math.hypot(+state.x-x,+state.y-y)<4
     },[x,y,seated],{timeout:9000})
+    await phone.evaluate(()=>window.__endWalkObservation())
   }
   stage='standing from reception seat'
   await phone.locator('#act').tap()
@@ -251,6 +278,10 @@ try{
       const run=document.getElementById('run'), events=window.__controlEvents
       const box=run?.getBoundingClientRect()
       return {
+        floor:['down','up','cancel','loss','downError','upError','started'].map(k=>{
+          const v=window.__walkTrace?.[k]
+          return Number.isSafeInteger(v)||[true,false,'near','within','outside'].includes(v)?v:null
+        }),
         visible:!!(box?.width&&box.height),
         hit:!!box&&!!run.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
         pressed:run?.getAttribute('aria-pressed')==='true',

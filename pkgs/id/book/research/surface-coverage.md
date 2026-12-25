@@ -6,18 +6,18 @@ The [World capability catalogue](research-catalogue.md) adds version, signature 
 
 The source ledger identifies **302 distinct named surfaces** in commit `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. Each CSV row has a path and line, a commit-pinned source URL, its extraction method, one proposed owning chapter, and a deeper question that remains. This is a static inventory. These counts describe the source tree at the given revision and do not establish test or deployment results. [Surface ledger](evidence/surface-coverage.csv) · [Root source](https://github.com/developing-today/code/tree/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id)
 
-| Source scope          | Rows | What was counted                                                                                                                                                                                                                                                                                                         |
-| --------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CLI                   |  176 | Every canonical variant of all 20 command enums in id-cli's cli directory (19 Clap Subcommand enums plus the NavOp value enum; recounted 2026-12-03). The count includes 39 top-level variants and nested command groups. Aliases are properties of the canonical command.                                               |
-| Cargo workspace       |   17 | 16 member manifests under crates/ and the root id package. Standalone examples and vendored crates are excluded.                                                                                                                                                                                                         |
-| Capability registry   |   36 | 34 host catalogue entries and two declared client providers. The test probe is outside production. The catalogue includes six pure source modules.                                                                                                                                                                       |
-| Shell frames          |   78 | **43** client and **35** server names in id-shell v1 revision 15. A name allowed in both directions has two contracts.                                                                                                                                                                                                   |
-| Local Worker dispatch |   15 | Ten literal method/path branches and five method/parameterized-path branches in UserDO.                                                                                                                                                                                                                                  |
-| Currency gateway      |    6 | Six method/path alternatives in the separate single-process gateway PoC. No route in this group is advertised as a live Worker endpoint.                                                                                                                                                                                 |
+| Source scope          | Rows | What was counted                                                                                                                                                                                                                                                                                                          |
+| --------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CLI                   |  176 | Every canonical variant of all 20 command enums in id-cli's cli directory (19 Clap Subcommand enums plus the NavOp value enum; recounted 2026-12-03). The count includes 39 top-level variants and nested command groups. Aliases are properties of the canonical command.                                                |
+| Cargo workspace       |   17 | 16 member manifests under crates/ and the root id package. Standalone examples and vendored crates are excluded.                                                                                                                                                                                                          |
+| Capability registry   |   36 | 34 host catalogue entries and two declared client providers. The test probe is outside production. The catalogue includes six pure source modules.                                                                                                                                                                        |
+| Shell frames          |   78 | **43** client and **35** server names in id-shell v1 revision 15. A name allowed in both directions has two contracts.                                                                                                                                                                                                    |
+| Local Worker dispatch |   15 | Ten literal method/path branches and five method/parameterized-path branches in UserDO.                                                                                                                                                                                                                                   |
+| Currency gateway      |    6 | Six method/path alternatives in the separate single-process gateway PoC. No route in this group is advertised as a live Worker endpoint.                                                                                                                                                                                  |
 | Roc app sources       |   12 | Two source apps under apps/ plus ten example sources under examples/ with an app [program] header. Two of those ten are deliberately failing compile fixtures. This answers how many _Roc program sources_ exist under those paths; it is a different measurement from counting example directories or shipped artifacts. |
-| Roc guest entrypoints |    8 | Required source-facing fields, extracted from the ID Roc platform's requires block.                                                                                                                                                                                                                                      |
-| Role entrypoints      |    2 | Default REPL dispatch and the public Rust facade, with explicit entrypoint evidence.                                                                                                                                                                                                                                     |
-| Shell transports      |    3 | Iroh, WebSocket and SSH exec as contracts, at the same revision as the frames.                                                                                                                                                                                                                                           |
+| Roc guest entrypoints |    8 | Required source-facing fields, extracted from the ID Roc platform's requires block.                                                                                                                                                                                                                                       |
+| Role entrypoints      |    2 | Default REPL dispatch and the public Rust facade, with explicit entrypoint evidence.                                                                                                                                                                                                                                      |
+| Shell transports      |    3 | Iroh, WebSocket and SSH exec as contracts, at the same revision as the frames.                                                                                                                                                                                                                                            |
 
 ## Locate the appropriate interface
 
@@ -63,6 +63,32 @@ The checked-in Wrangler configuration identifies itself as a local scaffold. A G
 | Store          |                   21 | Show failure semantics for retention, durable state, export/import, deduplication and quota. Cover the reserved IndexedDB fixture decision.           |
 
 An app/feature count from issue labels, a complete inventory of Rust public types, all argument flags and environmental combinations, non-Clap REPL-only commands, web UI routes outside hosted-worker, dynamic mounts, runtime availability and a physical-device test matrix are outside this ledger's extraction domain. Record each one as its own inventory before claiming platform-wide completeness.
+
+### Ordered-range failure semantics
+
+The [shared ordered-range fixture](../../crates/id-store/tests/ordered_range_port.rs)
+uses actual redb and SQLite WAL databases in separate scratch directories.
+It exercises these storage boundaries, not the public shell or a production
+storage port:
+
+| Boundary                                          | Observed result                                                                                                            |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Half-open binary range                            | Keys appear in byte order; the upper endpoint is excluded even when it exists.                                             |
+| Reader open before commit                         | The held snapshot keeps its original rows. A fresh reader sees the complete committed change.                              |
+| Explicit abort then clean reopen                  | Neither the aborted update nor the aborted insertion survives.                                                             |
+| Abrupt writer stop before or after commit returns | Before commit, the earlier rows survive unchanged. After commit returns, all changed rows survive reopen on both backends. |
+
+The [abort and snapshot run](https://github.com/developing-today/fleet/actions/runs/50465695487/job/155715272554)
+and [writer interruption run](https://github.com/developing-today/fleet/actions/runs/50468307134/job/155723387465)
+pin each receipt to its tested commit. The
+[mixed-delete follow-up](https://github.com/developing-today/fleet/actions/runs/50531254091/job/155918164149)
+adds a deletion of binary key `a\0` to the same transaction as an update
+and an insert. If the fixture stops its writer before commit, the old
+rows still include that key. After commit returns, reopen shows the
+deletion, update and insertion together on both backends. The fixture
+stops only its own scratch writer process. These receipts do not prove
+power-loss durability, torn-write behavior, hosted backup recovery, or
+parity with other backends or deployed stores.
 
 ## Reproducing the ledger
 

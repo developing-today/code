@@ -11,6 +11,8 @@ binary = [0, 0, 255, 16, 128]
 
 expect Sha256.hash_bytes(binary) == "eb45ce349943598fb16d83842468f7f0fca66a6493e6b7f6964f24f24c3f245b"
 expect Crc32.of_bytes(binary) == 3753923201.U32
+expect Crc32.hex_upper(binary) == "DFC05281"
+expect Crc32.of_str("123456789") == 3421780262.U32
 
 # Published BLAKE3 test input: byte i modulo 251.
 pattern : U64 -> U8

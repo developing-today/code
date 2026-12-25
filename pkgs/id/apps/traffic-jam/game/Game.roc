@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
 
 ## Traffic Jam: slide the red car X out of a gridlocked 6x6 lot.
 ##
@@ -126,7 +129,7 @@ init = |seed| {
 board : Model, U64 -> Model
 board = |model, ep| {
     cells = lot_bytes(level_of(ep))
-    cars = List.fold(range(0, size * size), [], |acc, i| {
+    cars = List.fold(RocList.range(0, size * size), [], |acc, i| {
         b = List.get(cells, i) ?? 46
         if b == 46 or List.any(acc, |c| c.id == b) {
             acc
@@ -177,7 +180,7 @@ path_of : Car, Str, U64 -> Try({ cells : List(U64), pos : U64 }, [Illegal])
 path_of = |car, dir, n| {
     row = car.pos / size
     col = car.pos % size
-    steps = range(0, n)
+    steps = RocList.range(0, n)
     if n == 0 {
         Err(Illegal)
     } else if car.horiz and dir == "r" and col + car.len + n <= size {
@@ -198,7 +201,7 @@ path_of = |car, dir, n| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "" {
         model
     } else if Str.contains(raw, "{") {
@@ -220,7 +223,7 @@ update = |model, _player, raw| {
 ## `select <ID>`, or a slide such as `Bl2` (vehicle, direction, cells).
 canonical : List(Str) -> Try(Str, [Unknown])
 canonical = |args| {
-    first = lower(List.get(args, 0) ?? "")
+    first = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
     if count == 1 and (first == "undo" or first == "restart") {
         Ok(first)
@@ -239,7 +242,7 @@ canonical = |args| {
         }
     } else if count == 2 or count == 3 {
         id = vehicle_id(List.get(args, 0) ?? "")
-        dir = direction(lower(List.get(args, 1) ?? ""))
+        dir = direction(RocText.lowercase(List.get(args, 1) ?? ""))
         n = if count == 3 { U64.from_str(List.get(args, 2) ?? "") } else { Ok(1) }
         match (id, dir, n) {
             (Ok(i), Ok(d), Ok(k)) => Ok(slide_text({ id: i, dir: d, n: k }))
@@ -289,7 +292,7 @@ parse_slide = |text| {
         Err(Bad)
     } else {
         id = vehicle_id(byte_str(List.get(bytes, 0) ?? 0))
-        dir = direction(lower(byte_str(List.get(bytes, 1) ?? 0)))
+        dir = direction(RocText.lowercase(byte_str(List.get(bytes, 1) ?? 0)))
         rest = List.drop_first(bytes, 2)
         n =
             if List.is_empty(rest) {
@@ -414,9 +417,10 @@ slide = |model, s| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= size or y >= size {
             model
         } else {
@@ -457,7 +461,7 @@ toward = |car, x, y| {
 ## ---- views -------------------------------------------------------------------
 
 grid_rows : Model -> List(Str)
-grid_rows = |model| List.map(range(0, size), |y| Str.join_with(List.map(range(0, size), |x| cell_char(model, y * size + x)), ""))
+grid_rows = |model| List.map(RocList.range(0, size), |y| Str.join_with(List.map(RocList.range(0, size), |x| cell_char(model, y * size + x)), ""))
 
 cell_char : Model, U64 -> Str
 cell_char = |model, cell| match occupant(model, cell) {
@@ -513,7 +517,7 @@ records : Model -> Str
 records = |model| {
     level = level_of(model.episode)
     chosen = if model.selected == 0 { "" } else { byte_str(model.selected) }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("traffic-jam") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -523,7 +527,7 @@ records = |model| {
             { key: "grade", value: RocJson.String(grade(level.par)) },
             { key: "par", value: RocJson.Number(level.par.to_str()) },
             { key: "exit_row", value: RocJson.Number(exit_row.to_str()) },
-            { key: "rows", value: json_strings(grid_rows(model)) },
+            { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
             { key: "cars", value: RocJson.Array(List.map(model.cars, car_json)) },
             { key: "selected", value: RocJson.String(chosen) },
             { key: "moves", value: RocJson.Number(model.moves.to_str()) },
@@ -540,6 +544,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -549,16 +554,17 @@ records = |model| {
 ## replays every slide, selection, undo, restart and episode change. The
 ## rest is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
-        { key: "rows", value: json_strings(grid_rows(model)) },
+        { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Replay from the seed; any command that does not apply, or a field that
@@ -566,15 +572,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "history"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, command| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, command| {
                 next = apply(acc.model, command)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 and List.last(next.history) == Ok(command) }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "episode") == m.episode + 1 and strings_field(doc, "rows") == grid_rows(m) and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -583,17 +589,8 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 byte_str : U8 -> Str
 byte_str = |b| match Str.from_utf8([b]) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
     Ok(t) => t
     Err(_) => ""
 }
@@ -603,21 +600,6 @@ set_u64 = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -649,7 +631,7 @@ click = |x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary
 ## Every episode lays out a lot whose vehicles are two or three cells long,
 ## never overlap, include exactly one horizontal X on the exit row, and are
 ## cleared by their solution in exactly par moves.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     level = level_of(ep)
     filled = List.count_if(lot_bytes(level), |b| b != 46)
@@ -662,7 +644,7 @@ expect List.all(range(0, episode_count), |ep| {
 
 ## No episode starts cleared, the bank is graded by par, and dropping the
 ## last move of a solution leaves X in the lot.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     !(g.won) and !(play(g, List.drop_last(moves_of(ep), 1)).won)
 })

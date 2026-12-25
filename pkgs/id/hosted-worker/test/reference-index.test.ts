@@ -291,7 +291,7 @@ test("an event that claims another partition is refused, not indexed", () => {
   assert.equal(index.cursor("tenant-a"), 0);
 });
 
-test("consume writes cursor once per batch and reconcile repair caches per-db cursor reads", () => {
+test("consume persists cursor once per batch and reconcile caches cursor reads during repair", () => {
   const { store: a } = makeStore("tenant-a");
   const { index, sql } = makeIndex();
   a.createReference({ contentId: C1, refClass: "standard", createdBy: WRITER, now: T0 });
@@ -300,25 +300,26 @@ test("consume writes cursor once per batch and reconcile repair caches per-db cu
 
   let cursorWrites = 0;
   let cursorReads = 0;
-  const rawExec = sql.exec.bind(sql);
+  const origExec = sql.exec.bind(sql);
   const countingSql = {
     exec(query: string, ...params: unknown[]) {
       if (query.includes("INSERT INTO reference_index_cursor")) cursorWrites++;
       if (query.includes("SELECT last_seq FROM reference_index_cursor")) cursorReads++;
-      return rawExec(query, ...params);
+      return origExec(query, ...params);
     },
   };
-  const metered = new ReferenceIndex(countingSql, { partition: index.partition });
-  const res = metered.consume(a, { batch: 10, now: T0 });
-  assert.equal(res.read, 3);
+  const metered = new ReferenceIndex(countingSql, { partition: US_PRIVATE });
+  const res = metered.consume(a, { batch: 500, now: T1 });
   assert.equal(res.applied, 3);
-  assert.equal(cursorWrites, 1, "cursor should advance once per batch, not once per event");
+  assert.equal(res.cursor, 3);
+  assert.equal(cursorWrites, 1);
 
-  // Drop all 3 entries to trigger a multi-row repair and verify cursor is queried once for tenant-a.
-  rawExec("DELETE FROM reference_index_entry WHERE db_id = ?", "tenant-a");
+  // Drop all indexed entries to force a 3-entry repair and verify cursor is read once per dbId.
+  sql.exec("DELETE FROM reference_index_entry WHERE db_id = ?", "tenant-a");
   cursorReads = 0;
-  const report = metered.reconcile([a], { repair: true, now: T1 });
+  const report = metered.reconcile([a], { repair: true, now: T2 });
   assert.equal(report.missing.length, 3);
   assert.equal(report.driftRatio, 1);
-  assert.equal(cursorReads, 1, "reconcile repair should cache cursor per dbId");
+  assert.equal(cursorReads, 1);
+  assert.deepEqual(index.lookup(C1).referencingDbs, ["tenant-a"]);
 });

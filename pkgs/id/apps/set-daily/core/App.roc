@@ -1,6 +1,8 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocList
+import lib.RocText
 
 ## set-daily: a daily-style Set puzzle of twelve cards with six sets to find.
 ##
@@ -129,22 +131,22 @@ feature : U64, U64 -> U64
 feature = |card, k| (card / pow3(k)) % 3
 
 pow3 : U64 -> U64
-pow3 = |n| List.fold(seq(n), 1, |acc, _| acc * 3)
+pow3 = |n| List.fold(RocList.indices(n), 1, |acc, _| acc * 3)
 
 ## A card with each feature's forms put in the order that `key` picks.
 relabel : U64, U64 -> U64
-relabel = |card, key| List.sum(List.map(seq(4), |k| {
+relabel = |card, key| List.sum(List.map(RocList.indices(4), |k| {
     order = List.get(orders, (key / pow6(k)) % 6) ?? [0, 1, 2]
     at(order, feature(card, k)) * pow3(k)
 }))
 
 pow6 : U64 -> U64
-pow6 = |n| List.fold(seq(n), 1, |acc, _| acc * 6)
+pow6 = |n| List.fold(RocList.indices(n), 1, |acc, _| acc * 6)
 
 ## The cards in an order drawn from a linear congruential generator.
 shuffled : List(U64), U64 -> List(U64)
 shuffled = |cards, seed| {
-    drawn = List.fold(seq(List.len(cards)), { state: seed, left: cards, out: [] }, |acc, _| {
+    drawn = List.fold(RocList.indices(List.len(cards)), { state: seed, left: cards, out: [] }, |acc, _| {
         state = (acc.state * 1103515245 + 12345) % 2147483648
         pick = (state / 65536) % List.len(acc.left)
         card = at(acc.left, pick)
@@ -154,13 +156,13 @@ shuffled = |cards, seed| {
 }
 
 is_set : U64, U64, U64 -> Bool
-is_set = |a, b, c| List.all(seq(4), |k| (feature(a, k) + feature(b, k) + feature(c, k)) % 3 == 0)
+is_set = |a, b, c| List.all(RocList.indices(4), |k| (feature(a, k) + feature(b, k) + feature(c, k)) % 3 == 0)
 
 ## Every set among the cards, as card positions in order.
 sets_in : List(U64) -> List(List(U64))
 sets_in = |cards| {
     n = List.len(cards)
-    List.join(List.map(seq(n), |i| List.join(List.map(seq(n), |j| List.keep_if(List.map(seq(n), |k| [i, j, k]), |t| {
+    List.join(List.map(RocList.indices(n), |i| List.join(List.map(RocList.indices(n), |j| List.keep_if(List.map(RocList.indices(n), |k| [i, j, k]), |t| {
         a = at(t, 0)
         b = at(t, 1)
         c = at(t, 2)
@@ -198,7 +200,7 @@ help_text = "COMMANDS: set <three cards> | hint | new [seed] | restart | quit. C
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { parse_u64_or(arg(args, 0), 0) }
+    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
     if seed == 0 or seed > max_seed {
         { ..model, last_msg: "ERROR: invalid_seed 1 to 1000000" }
     } else {
@@ -239,7 +241,7 @@ triple_text = |t| Str.join_with(List.map(t, |i| List.get(labels, i) ?? "?"), " "
 not_set_reason : Model, List(U64) -> Str
 not_set_reason = |model, t| {
     names = ["counts", "colours", "shadings", "shapes"]
-    bad = List.keep_if(seq(4), |k| (feature(at(model.cards, at(t, 0)), k) + feature(at(model.cards, at(t, 1)), k) + feature(at(model.cards, at(t, 2)), k)) % 3 != 0)
+    bad = List.keep_if(RocList.indices(4), |k| (feature(at(model.cards, at(t, 0)), k) + feature(at(model.cards, at(t, 1)), k) + feature(at(model.cards, at(t, 2)), k)) % 3 != 0)
     name = List.get(names, at(bad, 0)) ?? "features"
     "the ${name} are neither all the same nor all different"
 }
@@ -354,15 +356,15 @@ stdio_view = |model| {
 ## Records show the cards and the sets found so far, never the sets still to
 ## find.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("set-daily") },
     { key: "puzzle", value: num(model.seed) },
-    { key: "cards", value: RocJson.Array(List.map(card_lines(model), |l| RocJson.String(l))) },
+    { key: "cards", value: RocJson.from_strings(card_lines(model)) },
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
     { key: "sets_total", value: num(set_count) },
     { key: "hints", value: num(model.hints) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -375,21 +377,21 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.found))} of 6 sets found with ${U64.to_str(model.hints)} hints") },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("SETDAILY1") },
     { key: "seed", value: num(model.seed) },
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
     { key: "hints", value: num(model.hints) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore deals the seed again and refuses found sets that are not sets
 ## of that deal, or that repeat, and deals puzzle 1 instead.
@@ -397,27 +399,27 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "SETDAILY1" {
+        if RocJson.get_string_or(obj, "v", "") != "SETDAILY1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            found = List.map(json_array(obj, "found"), |v| positions(json_as_str(v)))
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            found = List.map(RocJson.get_array_or(obj, "found", []), |v| positions(RocJson.as_string_or(v, "")))
             if seed < 1 or seed > max_seed {
                 init(0)
             } else {
                 base = deal(seed)
                 real = List.all(found, |t| List.any(base.sets, |s| s == t))
-                distinct = List.all(seq(List.len(found)), |i| List.len(List.keep_if(found, |u| u == (List.get(found, i) ?? []))) == 1)
+                distinct = List.all(RocList.indices(List.len(found)), |i| List.len(List.keep_if(found, |u| u == (List.get(found, i) ?? []))) == 1)
                 if !real or !distinct {
                     init(0)
                 } else {
                     {
                         ..base,
                         found: found,
-                        hints: json_u64_or(obj, "hints", 0),
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
-                        last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY set-daily")),
+                        hints: RocJson.get_u64_or(obj, "hints", 0),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(RocJson.as_string_or(v, ""))), max_journal),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY set-daily")),
                     }
                 }
             }
@@ -426,8 +428,6 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -435,88 +435,13 @@ at = |list, idx| List.get(list, idx) ?? 0
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
-
-json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 
@@ -544,7 +469,7 @@ expect {
 }
 
 # Every deal is twelve different cards holding exactly six sets.
-expect List.all(List.map(seq(300), |s| init(s + 1)), |m| {
+expect List.all(List.map(RocList.indices(300), |s| init(s + 1)), |m| {
     distinct = List.all(m.cards, |c| List.len(List.keep_if(m.cards, |d| d == c)) == 1)
     List.len(m.cards) == 12 and distinct and List.len(m.sets) == 6 and List.all(m.cards, |c| c < 81)
 })
@@ -595,7 +520,7 @@ expect {
     and play(done, ["set B D E"]).last_msg == "ERROR: solved"
     and play(done, ["hint"]).last_msg == "ERROR: solved"
     and Str.contains(records(done), "\"outcome\":\"solved\"")
-    and List.all(List.map(seq(20), |s| init(s + 1)), |d| solved(play(d, solving(d))))
+    and List.all(List.map(RocList.indices(20), |s| init(s + 1)), |d| solved(play(d, solving(d))))
 }
 
 # A hint names a card of a set not yet found.
@@ -623,7 +548,7 @@ expect {
     start = init(17)
     script = List.concat(["set A C D", "hint", "set A B C", "help", "set E F G"], solving(start))
     finish = play(start, script)
-    List.all(seq(List.len(script) + 1), |k| {
+    List.all(RocList.indices(List.len(script) + 1), |k| {
         s = play(start, List.take_first(script, k))
         restore(snapshot(s)) == s
     })

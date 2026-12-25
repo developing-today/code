@@ -1,0 +1,122 @@
+html {
+  color-scheme: dark;
+  font:
+    100% / 1.5 system-ui,
+    sans-serif;
+  color: #ebf4fb;
+  background: #0d1823;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 46rem;
+  margin: auto;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: clamp(1.6rem, 5vw, 2.25rem);
+  letter-spacing: -0.03em;
+  margin: 0.5em 0 0.25em;
+}
+p {
+  margin: 0.6rem 0;
+}
+a,
+summary {
+  color: #83edd4;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.replay-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.replay-nav a {
+  padding-inline: 0.6rem;
+  border: 1px solid #354b5f;
+  border-radius: 0.55rem;
+  text-decoration: none;
+  font-weight: 600;
+}
+button,
+summary,
+label,
+input[type="checkbox"] {
+  cursor: pointer;
+}
+button,
+input {
+  color: inherit;
+  max-width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+button,
+input:not([type="checkbox"]) {
+  background: #1e3549;
+  border: 1px solid #516c82;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.55rem;
+}
+button {
+  min-height: 44px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #ffc762;
+  outline-offset: 3px;
+}
+.replay-tools,
+.replay-library li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.replay-warning:not([hidden]):not(:empty) {
+  color: #ffedba;
+  background: #522807;
+  padding: 0.8rem;
+  border-left: 0.3rem solid #ffbc59;
+}
+.replay-list {
+  padding: 0;
+}
+.replay-library li {
+  border-top: 1px solid #354b5f;
+  padding: 0.8rem 0;
+}
+.replay-library li > * {
+  min-width: 0;
+}
+.replay-library code,
+pre {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.replay-library pre {
+  max-height: 35vh;
+  overflow: auto;
+}
+.replay-library label {
+  padding-block: 0.5rem;
+}
+.replay-deposit {
+  min-width: 0;
+  border: 1px solid #516c82;
+  border-radius: 0.7rem;
+}
+#notice,
+.replay-status {
+  color: #b9ccd9;
+}

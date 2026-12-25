@@ -3,7 +3,14 @@ const name = "id-player-midway-v1";
 const source = "/try/midway.download";
 
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
-self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", event => event.waitUntil((async () => {
+  const current = Number(name.split("-v").at(-1));
+  for (const key of await caches.keys()) {
+    const owned = /^id-player-midway-v([0-9]+)$/.exec(key);
+    if (owned && key !== name && Number(owned[1]) < current) await caches.delete(key);
+  }
+  await self.clients.claim();
+})()));
 
 async function saveCollection() {
   const response = await fetch(source, {

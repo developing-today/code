@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::ops::Bound;
 
 use id_core::tuple::TupleEncoder;
-use redb::{ReadOnlyTable, ReadableDatabase, ReadableTable, ReadableTableMetadata, WriteTransaction};
+use redb::{
+    ReadOnlyTable, ReadableDatabase, ReadableTable, ReadableTableMetadata, WriteTransaction,
+};
 
 use super::codec::{
     AUTHOR_SEQ_DIGEST_CONTEXT, RETRACTION_DIGEST_CONTEXT, TAG_AUTHOR_SEQ, TAG_RETRACTIONS,
@@ -25,11 +27,11 @@ use super::types::{
     validate_type_time, validate_willow,
 };
 use super::{
-    AUTHOR_SEQ, GRAPH_ASSERTIONS, GRAPH_FRONTIERS, GraphIndex, META, META_AUTHOR_SEQ_COUNT,
-    META_AUTHOR_SEQ_DIGEST, META_RETRACTIONS_COUNT, META_RETRACTIONS_DIGEST, META_TYPE_TIME_COUNT,
-    META_TYPE_TIME_DIGEST, META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST, RETRACTIONS, TYPE_TIME,
-    WILLOW_3D, assertion_id_key, assertion_record_prefix, decode_assertion_id_key,
-    decode_assertion_terms,
+    AUTHOR_SEQ, FrontierDelta, GRAPH_ASSERTIONS, GRAPH_FRONTIERS, GraphIndex, META,
+    META_AUTHOR_SEQ_COUNT, META_AUTHOR_SEQ_DIGEST, META_RETRACTIONS_COUNT, META_RETRACTIONS_DIGEST,
+    META_TYPE_TIME_COUNT, META_TYPE_TIME_DIGEST, META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST,
+    RETRACTIONS, TYPE_TIME, WILLOW_3D, assertion_id_key, assertion_record_prefix,
+    decode_assertion_id_key, decode_assertion_terms,
 };
 
 enum ExistingValue {
@@ -62,10 +64,10 @@ impl GraphIndex {
         let _ = txn.open_table(GRAPH_FRONTIERS).map_err(storage)?;
 
         let mut state = FullIndexState::default();
-        Self::write_primary_rows(&txn, batch.triples, &mut state.triples)?;
-        Self::write_type_time_rows(&txn, batch.type_time, &mut state.type_time)?;
-        Self::write_author_seq_rows(&txn, batch.author_seq, &mut state.author_seq)?;
-        Self::write_willow_3d_rows(&txn, batch.willow_3d, &mut state.willow_3d)?;
+        Self::write_primary_rows_sorted(&txn, batch.triples, &mut state.triples)?;
+        Self::write_type_time_rows_sorted(&txn, batch.type_time, &mut state.type_time)?;
+        Self::write_author_seq_rows_sorted(&txn, batch.author_seq, &mut state.author_seq)?;
+        Self::write_willow_3d_rows_sorted(&txn, batch.willow_3d, &mut state.willow_3d)?;
         Self::write_retraction_rows(&txn, batch.retractions, &mut state.retractions)?;
         Self::write_all_meta(&txn, &state)?;
         Self::write_epoch(&txn, 1)?;
@@ -75,7 +77,8 @@ impl GraphIndex {
 
     /// Atomically appends a multi-table batch to an available index.
     pub fn append_batch(&self, batch: IndexBatch) -> Result<FullIndexState, IndexError> {
-        self.commit_batch(batch, IndexDurability::Immediate).map(|r| r.state)
+        self.commit_batch(batch, IndexDurability::Immediate)
+            .map(|r| r.state)
     }
 
     /// Atomically commits retractions (applied first so retracted assertions are never
@@ -84,17 +87,22 @@ impl GraphIndex {
     /// # Errors
     ///
     /// [`IndexError`] on validation, value conflict, unavailable/corrupt index, or storage error.
-    pub fn commit_batch(&self, batch: IndexBatch, durability: IndexDurability) -> Result<IndexCommitResult, IndexError> {
-        for entry in &batch.type_time { validate_type_time(entry)?; }
-        for entry in &batch.willow_3d { validate_willow(entry)?; }
-        self.precheck_available()?;
+    pub fn commit_batch(
+        &self,
+        batch: IndexBatch,
+        durability: IndexDurability,
+    ) -> Result<IndexCommitResult, IndexError> {
+        for entry in &batch.type_time {
+            validate_type_time(entry)?;
+        }
+        for entry in &batch.willow_3d {
+            validate_willow(entry)?;
+        }
         let mut txn = self.db.begin_write().map_err(storage)?;
         txn.set_durability(durability.as_redb()).map_err(storage)?;
-        let (mut state, prev_epoch) = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            (Self::full_state_from(&meta)?, Self::epoch_from(&meta)?)
-        };
-        let retracted = Self::write_retraction_rows(&txn, batch.retractions, &mut state.retractions)?;
+        let (mut state, prev_epoch) = Self::full_meta_write(&txn)?;
+        let retracted =
+            Self::write_retraction_rows(&txn, batch.retractions, &mut state.retractions)?;
         let applied = Self::write_primary_rows(&txn, batch.triples, &mut state.triples)?;
         Self::write_type_time_rows(&txn, batch.type_time, &mut state.type_time)?;
         Self::write_author_seq_rows(&txn, batch.author_seq, &mut state.author_seq)?;
@@ -103,7 +111,13 @@ impl GraphIndex {
         let new_epoch = prev_epoch + 1;
         Self::write_epoch(&txn, new_epoch)?;
         txn.commit().map_err(storage)?;
-        Ok(IndexCommitResult { prev_epoch, new_epoch, state, applied, retracted })
+        Ok(IndexCommitResult {
+            prev_epoch,
+            new_epoch,
+            state,
+            applied,
+            retracted,
+        })
     }
 
     /// Atomically appends entries to `graph_type_time`.
@@ -115,12 +129,9 @@ impl GraphIndex {
         for entry in &entries {
             validate_type_time(entry)?;
         }
-        self.precheck_available()?;
         let txn = self.db.begin_write().map_err(storage)?;
-        let (mut state, epoch) = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            (Self::full_state_from(&meta)?.type_time, Self::epoch_from(&meta)?)
-        };
+        let (full, epoch) = Self::full_meta_write(&txn)?;
+        let mut state = full.type_time;
         Self::write_type_time_rows(&txn, entries, &mut state)?;
         Self::write_meta_pair(&txn, META_TYPE_TIME_COUNT, META_TYPE_TIME_DIGEST, &state)?;
         Self::write_epoch(&txn, epoch + 1)?;
@@ -133,12 +144,9 @@ impl GraphIndex {
         &self,
         entries: impl IntoIterator<Item = AuthorSeqEntry>,
     ) -> Result<IndexState, IndexError> {
-        self.precheck_available()?;
         let txn = self.db.begin_write().map_err(storage)?;
-        let (mut state, epoch) = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            (Self::full_state_from(&meta)?.author_seq, Self::epoch_from(&meta)?)
-        };
+        let (full, epoch) = Self::full_meta_write(&txn)?;
+        let mut state = full.author_seq;
         Self::write_author_seq_rows(&txn, entries, &mut state)?;
         Self::write_meta_pair(&txn, META_AUTHOR_SEQ_COUNT, META_AUTHOR_SEQ_DIGEST, &state)?;
         Self::write_epoch(&txn, epoch + 1)?;
@@ -155,12 +163,9 @@ impl GraphIndex {
         for entry in &entries {
             validate_willow(entry)?;
         }
-        self.precheck_available()?;
         let txn = self.db.begin_write().map_err(storage)?;
-        let (mut state, epoch) = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            (Self::full_state_from(&meta)?.willow_3d, Self::epoch_from(&meta)?)
-        };
+        let (full, epoch) = Self::full_meta_write(&txn)?;
+        let mut state = full.willow_3d;
         Self::write_willow_3d_rows(&txn, entries, &mut state)?;
         Self::write_meta_pair(&txn, META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST, &state)?;
         Self::write_epoch(&txn, epoch + 1)?;
@@ -178,12 +183,9 @@ impl GraphIndex {
         &self,
         entries: impl IntoIterator<Item = RetractionEntry>,
     ) -> Result<IndexState, IndexError> {
-        self.precheck_available()?;
         let txn = self.db.begin_write().map_err(storage)?;
-        let (mut state, epoch) = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            (Self::full_state_from(&meta)?.retractions, Self::epoch_from(&meta)?)
-        };
+        let (full, epoch) = Self::full_meta_write(&txn)?;
+        let mut state = full.retractions;
         let prev_count = state.count;
         let retracted = Self::write_retraction_rows(&txn, entries, &mut state)?;
         Self::write_meta_pair(
@@ -211,7 +213,8 @@ impl GraphIndex {
         exact_path: bool,
         before_timestamp: u64,
     ) -> Result<u64, IndexError> {
-        self.precheck_available()?;
+        let txn = self.db.begin_write().map_err(storage)?;
+        let (full, _) = Self::full_meta_write(&txn)?;
         if before_timestamp == 0 {
             return Ok(0);
         }
@@ -231,12 +234,7 @@ impl GraphIndex {
         } else {
             prefix_upper_bound(&seek_prefix)
         };
-
-        let txn = self.db.begin_write().map_err(storage)?;
-        let mut state = {
-            let meta = txn.open_table(META).map_err(storage)?;
-            Self::full_state_from(&meta)?.willow_3d
-        };
+        let mut state = full.willow_3d;
 
         let mut to_remove: Vec<(Vec<u8>, [u8; 32])> = Vec::new();
         {
@@ -398,6 +396,100 @@ impl GraphIndex {
         Ok(())
     }
 
+    fn write_type_time_rows_sorted(
+        txn: &WriteTransaction,
+        entries: Vec<TypeTimeEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut keyed: Vec<(Vec<u8>, Vec<u8>)> = entries
+            .into_iter()
+            .map(|e| (type_time_key(&e), e.summary_bytes))
+            .collect();
+        keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut table = txn.open_table(TYPE_TIME).map_err(storage)?;
+        let mut prev: Option<(Vec<u8>, Vec<u8>)> = None;
+        for (key, val) in keyed {
+            if let Some((pk, pv)) = &prev
+                && *pk == key
+            {
+                if *pv == val {
+                    continue;
+                }
+                return Err(IndexError::Conflict {
+                    table: "type_time",
+                    problem: "conflicting summary bytes for existing key",
+                });
+            }
+            table
+                .insert(key.as_slice(), val.as_slice())
+                .map_err(storage)?;
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &kv_digest(TYPE_TIME_DIGEST_CONTEXT, &key, &val),
+            );
+            prev = Some((key, val));
+        }
+        Ok(())
+    }
+
+    fn write_author_seq_rows_sorted(
+        txn: &WriteTransaction,
+        entries: Vec<AuthorSeqEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut keys: Vec<Vec<u8>> = entries.iter().map(author_seq_key).collect();
+        keys.sort();
+        keys.dedup();
+        let mut table = txn.open_table(AUTHOR_SEQ).map_err(storage)?;
+        for key in &keys {
+            table.insert(key.as_slice(), ()).map_err(storage)?;
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &blake3::derive_key(AUTHOR_SEQ_DIGEST_CONTEXT, key),
+            );
+        }
+        Ok(())
+    }
+
+    fn write_willow_3d_rows_sorted(
+        txn: &WriteTransaction,
+        entries: Vec<WillowEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut keyed: Vec<(Vec<u8>, [u8; 72])> = entries
+            .iter()
+            .map(|e| (willow_3d_key(e), willow_3d_value(e)))
+            .collect();
+        keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut table = txn.open_table(WILLOW_3D).map_err(storage)?;
+        let mut prev: Option<(Vec<u8>, [u8; 72])> = None;
+        for (key, val) in keyed {
+            if let Some((pk, pv)) = &prev
+                && *pk == key
+            {
+                if *pv == val {
+                    continue;
+                }
+                return Err(IndexError::Conflict {
+                    table: "willow_3d",
+                    problem: "conflicting payload metadata for existing key",
+                });
+            }
+            table
+                .insert(key.as_slice(), val.as_slice())
+                .map_err(storage)?;
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &kv_digest(WILLOW_3D_DIGEST_CONTEXT, &key, &val),
+            );
+            prev = Some((key, val));
+        }
+        Ok(())
+    }
+
     fn write_retraction_rows(
         txn: &WriteTransaction,
         entries: impl IntoIterator<Item = RetractionEntry>,
@@ -406,45 +498,81 @@ impl GraphIndex {
         let mut table = txn.open_table(RETRACTIONS).map_err(storage)?;
         let aids = txn.open_table(GRAPH_ASSERTIONS).map_err(storage)?;
         let mut frontiers = txn.open_table(GRAPH_FRONTIERS).map_err(storage)?;
+        let mut deltas: BTreeMap<[u8; 32], FrontierDelta> = BTreeMap::new();
         let mut retracted = Vec::new();
         for entry in entries {
             let mut newly_hidden = Vec::new();
             match entry.target_index {
                 Some(idx) => {
-                    let ak = AssertionKey { record: entry.target_record, index: idx };
+                    let ak = AssertionKey {
+                        record: entry.target_record,
+                        index: idx,
+                    };
                     if !Self::is_assertion_retracted_write(&table, entry.graph, ak)? {
                         let pfx = assertion_id_key(&entry.graph, ak);
-                        for item in aids.range((Bound::Included(pfx.as_slice()), Bound::Unbounded)).map_err(storage)? {
+                        for item in aids
+                            .range((Bound::Included(pfx.as_slice()), Bound::Unbounded))
+                            .map_err(storage)?
+                        {
                             let (k, v) = item.map_err(storage)?;
-                            if !k.value().starts_with(&pfx) { break; }
+                            if !k.value().starts_with(&pfx) {
+                                break;
+                            }
                             let (s, p, o) = decode_assertion_terms(v.value())?;
-                            newly_hidden.push(IndexedTriple { key: ak, graph: entry.graph, subject: s, predicate: p, object: o });
+                            newly_hidden.push(IndexedTriple {
+                                key: ak,
+                                graph: entry.graph,
+                                subject: s,
+                                predicate: p,
+                                object: o,
+                            });
                         }
                     }
                 }
                 None => {
                     let pfx = assertion_record_prefix(&entry.graph, &entry.target_record);
-                    for item in aids.range((Bound::Included(pfx.as_slice()), Bound::Unbounded)).map_err(storage)? {
+                    for item in aids
+                        .range((Bound::Included(pfx.as_slice()), Bound::Unbounded))
+                        .map_err(storage)?
+                    {
                         let (k, v) = item.map_err(storage)?;
-                        if !k.value().starts_with(&pfx) { break; }
+                        if !k.value().starts_with(&pfx) {
+                            break;
+                        }
                         let (g, ak, _) = decode_assertion_id_key(k.value())?;
                         if !Self::is_assertion_retracted_write(&table, g, ak)? {
                             let (s, p, o) = decode_assertion_terms(v.value())?;
-                            newly_hidden.push(IndexedTriple { key: ak, graph: g, subject: s, predicate: p, object: o });
+                            newly_hidden.push(IndexedTriple {
+                                key: ak,
+                                graph: g,
+                                subject: s,
+                                predicate: p,
+                                object: o,
+                            });
                         }
                     }
                 }
             }
             let key = retraction_key(&entry);
             let fresh = table.insert(key.as_slice(), ()).map_err(storage)?.is_none();
-            if !fresh { continue; }
+            if !fresh {
+                continue;
+            }
             state.count += 1;
-            xor_into(&mut state.digest, &blake3::derive_key(RETRACTION_DIGEST_CONTEXT, &key));
+            xor_into(
+                &mut state.digest,
+                &blake3::derive_key(RETRACTION_DIGEST_CONTEXT, &key),
+            );
             for triple in newly_hidden {
-                Self::bump_frontier(&mut frontiers, &triple.graph, false, &row_digest(&triple))?;
+                let d = row_digest(&triple);
+                let delta = deltas.entry(triple.graph).or_default();
+                delta.count += 1;
+                delta.ops += 1;
+                xor_into(&mut delta.digest, &d);
                 retracted.push(triple);
             }
         }
+        Self::apply_frontier_deltas(&mut frontiers, &deltas, false)?;
         Ok(retracted)
     }
 
@@ -679,18 +807,33 @@ impl GraphIndex {
             let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
             let mut total_a = IndexState::default();
             let mut expected_frontiers: BTreeMap<[u8; 32], IndexState> = BTreeMap::new();
+            let mut graph_has_ret: BTreeMap<[u8; 32], bool> = BTreeMap::new();
             for entry in assertions.iter().map_err(storage)? {
                 let (k, v) = entry.map_err(storage)?;
                 let (graph, key, key_digest) = decode_assertion_id_key(k.value())?;
                 let (subject, predicate, object) = decode_assertion_terms(v.value())?;
-                let t = IndexedTriple { key, graph, subject, predicate, object };
+                let t = IndexedTriple {
+                    key,
+                    graph,
+                    subject,
+                    predicate,
+                    object,
+                };
                 let d = row_digest(&t);
                 if d != key_digest {
                     return Err(corrupt("graph_assertions", "key digest differs from row"));
                 }
                 total_a.count += 1;
                 xor_into(&mut total_a.digest, &d);
-                if !Self::is_assertion_retracted_in_txn(&retractions, graph, key)? {
+                let has_ret = match graph_has_ret.get(&graph) {
+                    Some(&cached) => cached,
+                    None => {
+                        let probed = Self::graph_has_retractions_in_txn(&retractions, &graph)?;
+                        graph_has_ret.insert(graph, probed);
+                        probed
+                    }
+                };
+                if !(has_ret && Self::is_assertion_retracted_in_txn(&retractions, graph, key)?) {
                     let gf = expected_frontiers.entry(graph).or_default();
                     gf.count += 1;
                     xor_into(&mut gf.digest, &d);
@@ -704,11 +847,17 @@ impl GraphIndex {
                 let gf = super::decode_frontier(v.value())?;
                 let expected = expected_frontiers.remove(&graph).unwrap_or_default();
                 if gf.count != expected.count || gf.digest != expected.digest {
-                    return Err(corrupt("graph_frontiers", "live frontier differs from active assertions"));
+                    return Err(corrupt(
+                        "graph_frontiers",
+                        "live frontier differs from active assertions",
+                    ));
                 }
             }
             if !expected_frontiers.is_empty() {
-                return Err(corrupt("graph_frontiers", "missing live frontier for active assertions"));
+                return Err(corrupt(
+                    "graph_frontiers",
+                    "missing live frontier for active assertions",
+                ));
             }
         }
 
@@ -820,8 +969,8 @@ pub(super) fn scan_type_time_tables(
     let last = after
         .map(|c| resume_type_time(c, query, &prefix))
         .transpose()?;
-    let check_retractions =
-        !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+    let check_retractions = !query.include_retracted
+        && GraphIndex::graph_has_retractions_in_txn(retractions, &query.graph)?;
 
     let range_lower = match query.time_start {
         Some(start) => Bound::Included(
@@ -925,8 +1074,8 @@ pub(super) fn scan_author_seq_tables(
     let last = after
         .map(|c| resume_author_seq(c, query, &prefix))
         .transpose()?;
-    let check_retractions =
-        !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+    let check_retractions = !query.include_retracted
+        && GraphIndex::graph_has_retractions_in_txn(retractions, &query.graph)?;
 
     let range_lower = match query.seq_start {
         Some(start) => Bound::Included(
@@ -1039,8 +1188,8 @@ pub(super) fn scan_willow_3d_tables(
             cost: ScanCost::default(),
         });
     }
-    let check_retractions =
-        !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+    let check_retractions = !query.include_retracted
+        && GraphIndex::graph_has_retractions_in_txn(retractions, &query.namespace_id)?;
 
     let mut current_lower = if let Some(last_key_bytes) = last {
         Bound::Excluded(last_key_bytes)
@@ -1115,7 +1264,11 @@ pub(super) fn scan_willow_3d_tables(
             }
 
             if check_retractions
-                && GraphIndex::is_record_retracted_in_txn(retractions, row.namespace_id, row.record)?
+                && GraphIndex::is_record_retracted_in_txn(
+                    retractions,
+                    row.namespace_id,
+                    row.record,
+                )?
             {
                 continue;
             }
@@ -1148,7 +1301,10 @@ mod tests {
     use redb::{Database, ReadableTable};
 
     use super::super::codec::xor_into;
-    use super::super::{AssertionKey, GRAPH_FRONTIERS, GraphFrontier, GraphIndex, IndexError, IndexedTriple, decode_frontier, encode_frontier};
+    use super::super::{
+        AssertionKey, GRAPH_FRONTIERS, GraphFrontier, GraphIndex, IndexError, IndexedTriple,
+        decode_frontier, encode_frontier,
+    };
 
     static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
 
@@ -1165,8 +1321,26 @@ mod tests {
         let index = GraphIndex::open(&path).unwrap();
         index
             .rebuild([
-                IndexedTriple { key: AssertionKey { record: [1; 32], index: 0 }, graph: g1, subject: b"a".to_vec(), predicate: b"p".to_vec(), object: b"1".to_vec() },
-                IndexedTriple { key: AssertionKey { record: [2; 32], index: 0 }, graph: g2, subject: b"b".to_vec(), predicate: b"p".to_vec(), object: b"2".to_vec() },
+                IndexedTriple {
+                    key: AssertionKey {
+                        record: [1; 32],
+                        index: 0,
+                    },
+                    graph: g1,
+                    subject: b"a".to_vec(),
+                    predicate: b"p".to_vec(),
+                    object: b"1".to_vec(),
+                },
+                IndexedTriple {
+                    key: AssertionKey {
+                        record: [2; 32],
+                        index: 0,
+                    },
+                    graph: g2,
+                    subject: b"b".to_vec(),
+                    predicate: b"p".to_vec(),
+                    object: b"2".to_vec(),
+                },
             ])
             .unwrap();
         assert!(index.verify_all().is_ok());
@@ -1180,8 +1354,13 @@ mod tests {
             let f2 = decode_frontier(ft.get(g2.as_slice()).unwrap().unwrap().value()).unwrap();
             let mut combined = f1.digest;
             xor_into(&mut combined, &f2.digest);
-            let merged = GraphFrontier { count: f1.count + f2.count, digest: combined, graph_epoch: f1.graph_epoch };
-            ft.insert(g1.as_slice(), encode_frontier(&merged).as_slice()).unwrap();
+            let merged = GraphFrontier {
+                count: f1.count + f2.count,
+                digest: combined,
+                graph_epoch: f1.graph_epoch,
+            };
+            ft.insert(g1.as_slice(), encode_frontier(&merged).as_slice())
+                .unwrap();
             ft.remove(g2.as_slice()).unwrap();
         }
         wtxn.commit().unwrap();
@@ -1190,7 +1369,10 @@ mod tests {
         let index = GraphIndex::open(&path).unwrap();
         assert!(matches!(
             index.verify_all(),
-            Err(IndexError::Corrupt { table: "graph_frontiers", .. })
+            Err(IndexError::Corrupt {
+                table: "graph_frontiers",
+                ..
+            })
         ));
         drop(index);
         let _ = std::fs::remove_file(path);

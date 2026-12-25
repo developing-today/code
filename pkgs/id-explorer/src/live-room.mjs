@@ -136,9 +136,18 @@ export class LiveRoom {
   }
 }
 
-export function serveLive(owner, request, module) {
-  const key = roomKey(new URL(request.url));
-  if (request.method !== "GET" || !upgraded(request) || !key) return reject(400, "Invalid room upgrade");
+export function serveLive(owner, request, module, state = null, store = null, appId = "driftline") {
+  const url = new URL(request.url);
+  const key = roomKey(url);
+  if (request.method !== "GET" || !upgraded(request) || !key) {
+    return reject(400, "Invalid room upgrade");
+  }
+  if (state && store) {
+    if (url.origin !== "https://live.internal") return reject(404, "Unknown origin");
+    if (state.id?.toString() !== store.idFromName("live:" + appId + ":v1:" + key).toString()) {
+      return reject(404, "Wrong room shard");
+    }
+  }
   if (owner.liveRoom?.key && owner.liveRoom.key !== key) return reject(409, "Wrong room");
   if (owner.liveRoom?.members.size >= 2) return reject(409, "Room full");
   if (!owner.liveRoom) {

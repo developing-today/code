@@ -4,6 +4,7 @@
 import { Step } from "prosemirror-transform";
 import { emptyDoc, schema, validateDoc } from "../pages/schema.mjs";
 import { personID } from "../player/club/identity.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
 export const pagesPath = "/try/pages/api";
 const maxRequest = 512 * 1024, maxDoc = 900 * 1024;
@@ -167,6 +168,12 @@ function neighbors(db, p, viewer, data) {
     const {client, cursor} = data;
     const key = viewer + ":" + client;
     room.delete(key);
+    // Cap concurrent presence entries per actor so one viewer cannot evict other editors.
+    const ownedKeys = [];
+    for (const k of room.keys()) {
+      if (k.startsWith(viewer + ":")) ownedKeys.push(k);
+    }
+    while (ownedKeys.length >= 4) room.delete(ownedKeys.shift());
     if (room.size >= 64) room.delete(room.keys().next().value);
     const valid = integer(cursor?.anchor) && integer(cursor?.head) && (cursor.version ?? data.version) === p.version;
     room.set(key, {seen:now, peer:{id:viewer, client, version:p.version,
@@ -255,7 +262,11 @@ function sync(db, viewer, p, data) {
     "Page history changed. Reopen this page to continue.", 409, true);
   // An old version is a pull, including retries with a lost acknowledgment.
   // The client rebases unconfirmed operations before resubmitting them.
-  if (steps.length && version === p.version) commit(db, viewer, p, data);
+  let committed = false;
+  if (steps.length && version === p.version) {
+    commit(db, viewer, p, data);
+    committed = true;
+  }
   const changes = [], clients = [];
   let size = 0;
   if (version < p.version) for (const row of sql(`SELECT author,client,step FROM page_history
@@ -266,7 +277,7 @@ function sync(db, viewer, p, data) {
     clients.push(row.author === viewer ? row.client : row.author + ":" + row.client);
   }
   return {page:describe(sql, viewer, p), version:p.version, steps:changes, clients,
-    more:version + changes.length < p.version, peers:neighbors(db, p, viewer, data)};
+    more:version + changes.length < p.version, peers:neighbors(db, p, viewer, data), _committed:committed};
 }
 function command(db, data, viewer, admit) {
   const {sql} = db;
@@ -304,10 +315,13 @@ export async function pagesResponse(request, storage, accounts, admit, notify = 
     check(request.method === "POST", "Use POST.", 405);
     check(request.headers.get("origin") === new URL(request.url).origin &&
       request.headers.get("content-type")?.split(";")[0] === "application/json", "Open Pages in Launchpad.", 403);
-    const n = Number(request.headers.get("content-length"));
-    check(n > 0 && n <= maxRequest, "Request exceeds 512 KiB.", 413);
     let data;
-    try { data = await request.json(); } catch { throw new PageError("Invalid JSON.", 400); }
+    try {
+      data = await readBoundedJson(request, maxRequest);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) throw new PageError("Request exceeds 512 KiB.", 413);
+      throw new PageError("Invalid JSON.", 400);
+    }
     check(data && typeof data === "object" && !Array.isArray(data));
     const actor = await accounts.actor(request);
     if (!actor.guest && personID(actor.id)) viewer = actor.id;
@@ -319,16 +333,29 @@ export async function pagesResponse(request, storage, accounts, admit, notify = 
         ? db.sql("SELECT actor FROM page_grants WHERE page=?", data.id).map(r => r.actor)
         : [];
       const res = command(db, data, viewer, admit);
-      if (notify && ((data.op === "sync" && Array.isArray(data.steps) && data.steps.length > 0) || data.op === "access")) {
+      const committed = res?._committed === true;
+      if (res && "_committed" in res) delete res._committed;
+      if (notify && ((data.op === "sync" && committed) || data.op === "access")) {
         const meta = find(db.sql, viewer, data.id);
-        const recipients = new Set(priorGrants);
-        if (meta?.owner) recipients.add(meta.owner);
-        for (const row of db.sql("SELECT actor FROM page_grants WHERE page=?", data.id)) recipients.add(row.actor);
-        if (meta?.circle) {
-          for (const row of db.sql("SELECT actor FROM circle_members WHERE circle=?", meta.circle)) recipients.add(row.actor);
+        const recipients = new Set();
+        if (meta?.scope === "group" && meta.circle) {
+          // Only active circle members may receive live edit/access events for group pages.
+          for (const row of db.sql("SELECT actor FROM circle_members WHERE circle=?", meta.circle)) {
+            recipients.add(row.actor);
+          }
+          if (data.op === "access") {
+            for (const actorId of priorGrants) recipients.add(actorId);
+          }
+        } else {
+          for (const actorId of priorGrants) recipients.add(actorId);
+          if (meta?.owner) recipients.add(meta.owner);
+          for (const row of db.sql("SELECT actor FROM page_grants WHERE page=?", data.id)) recipients.add(row.actor);
+          if (meta?.circle) {
+            for (const row of db.sql("SELECT actor FROM circle_members WHERE circle=?", meta.circle)) recipients.add(row.actor);
+          }
+          const room = db.rooms.get(data.id);
+          if (room) for (const entry of room.values()) recipients.add(entry.peer.id);
         }
-        const room = db.rooms.get(data.id);
-        if (room) for (const entry of room.values()) recipients.add(entry.peer.id);
         pageNotice = { actors: [...recipients], event: { type: "page", page: data.id, op: data.op, actor: viewer } };
       }
       return res;

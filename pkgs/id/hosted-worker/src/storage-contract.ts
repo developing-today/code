@@ -272,9 +272,11 @@ export interface StoreHead {
 /** Parse a requested watermark: a non-negative safe integer, as a
  * string (a header value). null = none requested; undefined-shaped
  * garbage is reported as malformed rather than ignored. */
+const WATERMARK_RE = /^[0-9]{1,16}$/;
+
 export function parseWatermark(raw: string | null | undefined): Checked<number | null> {
   if (raw === null || raw === undefined || raw === "") return { ok: true, value: null };
-  if (!/^[0-9]{1,16}$/.test(raw)) {
+  if (!WATERMARK_RE.test(raw)) {
     return {
       ok: false,
       refusal: verificationRefusal("malformed", "requested watermark is not a non-negative integer"),
@@ -293,6 +295,15 @@ export function parseWatermark(raw: string | null | undefined): Checked<number |
  * the contract allows; it never serves silently stale data. Returns
  * the watermark the read is served at. */
 export function checkReadAtWatermark(requested: number | null, head: StoreHead): Checked<number> {
+  if (!Number.isSafeInteger(head.watermark) || head.watermark < 0) {
+    return { ok: false, refusal: verificationRefusal("malformed", "store watermark is not a non-negative integer") };
+  }
+  if (requested !== null && (!Number.isSafeInteger(requested) || requested < 0)) {
+    return {
+      ok: false,
+      refusal: verificationRefusal("malformed", "requested watermark is not a non-negative integer"),
+    };
+  }
   if (requested !== null && requested > head.watermark) {
     return {
       ok: false,
@@ -329,7 +340,7 @@ export function checkSnapshotDelta(
 ): Checked<number> {
   const version = checkContractVersion(snapshot.contract_version);
   if (version !== null) return { ok: false, refusal: version };
-  if (!Number.isInteger(snapshot.at_seq) || snapshot.at_seq < 0 || !Number.isInteger(target) || target < 0) {
+  if (!Number.isSafeInteger(snapshot.at_seq) || snapshot.at_seq < 0 || !Number.isSafeInteger(target) || target < 0) {
     return {
       ok: false,
       refusal: verificationRefusal("malformed", "snapshot and target sequences must be non-negative integers"),
@@ -374,6 +385,15 @@ export function checkSnapshotDelta(
 
 export const LADDER_STEPS = ["normal", "warning", "degraded", "refused"] as const;
 export type LadderStep = (typeof LADDER_STEPS)[number];
+
+const LADDER_RANK: Readonly<Record<LadderStep, number>> = {
+  normal: 0,
+  warning: 1,
+  degraded: 2,
+  refused: 3,
+};
+
+const LADDER_CHECK_ORDER: readonly ("refused" | "degraded" | "warning")[] = ["refused", "degraded", "warning"];
 
 export function isLadderStep(value: unknown): value is LadderStep {
   return typeof value === "string" && (LADDER_STEPS as readonly string[]).includes(value);
@@ -485,12 +505,13 @@ export function ladderStep(
   thresholds: LadderThresholds = DEFAULT_LADDER_THRESHOLDS,
 ): LadderStep {
   if (ceiling === null) return "normal";
-  if (!Number.isFinite(used) || !Number.isFinite(ceiling) || ceiling <= 0) return "refused";
-  const fraction = Math.max(0, used) / ceiling;
-  const prevRank = LADDER_STEPS.indexOf(previous);
-  for (const step of ["refused", "degraded", "warning"] as const) {
+  if (!Number.isFinite(ceiling) || ceiling <= 0 || !Number.isFinite(used)) return "refused";
+  const safeUsed = used < 0 ? 0 : used;
+  const fraction = safeUsed / ceiling;
+  const prevRank = LADDER_RANK[previous] ?? 0;
+  for (const step of LADDER_CHECK_ORDER) {
     const entry = thresholds[step];
-    const hold = prevRank >= LADDER_STEPS.indexOf(step) ? entry - thresholds.hysteresis : entry;
+    const hold = prevRank >= LADDER_RANK[step] ? entry - thresholds.hysteresis : entry;
     // Compare in whole parts-per-million so 0.9 * 10 lands on 9.
     if (Math.round(fraction * 1e6) >= Math.round(hold * 1e6)) return step;
   }
@@ -501,31 +522,11 @@ export function ladderStep(
  * a world's state is the worst state among its shards). */
 export function worstStep(steps: readonly LadderStep[]): LadderStep {
   let worst = 0;
-  for (const s of steps) worst = Math.max(worst, LADDER_STEPS.indexOf(s));
-  return LADDER_STEPS[worst];
-}
-
-export interface BudgetHeadroom {
-  remainingBytes: number | null;
-  ratio: number | null;
-  journalReserveBytes: number | null;
-}
-
-/** Compute remaining hard-limit headroom, utilization ratio, and journal-append reserve. */
-export function budgetHeadroom(
-  used: number,
-  ceiling: number | null,
-  thresholds: LadderThresholds = DEFAULT_LADDER_THRESHOLDS,
-): BudgetHeadroom {
-  if (ceiling === null) return { remainingBytes: null, ratio: null, journalReserveBytes: null };
-  if (!Number.isFinite(used) || !Number.isFinite(ceiling) || ceiling <= 0) {
-    return { remainingBytes: 0, ratio: 1, journalReserveBytes: 0 };
+  for (const s of steps) {
+    const rank = LADDER_RANK[s] ?? 0;
+    if (rank > worst) worst = rank;
   }
-  const safeUsed = Math.max(0, used);
-  const remainingBytes = Math.max(0, ceiling - safeUsed);
-  const ratio = safeUsed / ceiling;
-  const journalReserveBytes = Math.max(0, ceiling - Math.floor(ceiling * thresholds.refused));
-  return { remainingBytes, ratio, journalReserveBytes };
+  return LADDER_STEPS[worst];
 }
 
 /** The operator action named by a hard-limit refusal. */
@@ -606,12 +607,7 @@ export function admit(input: AdmissionInput): Checked<Admission> {
     store: input.store,
     backend: input.backend,
   };
-  if (
-    !Number.isFinite(input.used) ||
-    !Number.isFinite(input.ceiling) ||
-    !Number.isFinite(input.delta) ||
-    (input.delta > 0 && input.used + input.delta > input.ceiling)
-  ) {
+  if (input.delta > 0 && input.used + input.delta > input.ceiling) {
     return { ok: false, refusal: { ...base, threshold: 1, action: HARD_LIMIT_ACTION } };
   }
   if (!opAllowed(step, input.op)) {
@@ -669,7 +665,8 @@ export function twoPlaneStep(
     const u = planes[plane];
     steps[plane] = ladderStep(u.used, u.ceiling, u.previous ?? "normal", thresholds);
   }
-  return { step: worstStep(PLANES.map((p) => steps[p])), planes: steps };
+  const worst = LADDER_RANK[steps.do] >= LADDER_RANK[steps.d1] ? steps.do : steps.d1;
+  return { step: worst, planes: steps };
 }
 
 export interface TwoPlaneAdmissionInput {
@@ -714,7 +711,7 @@ export function admitTwoPlane(input: TwoPlaneAdmissionInput): Checked<TwoPlaneSt
   const own = one(input.target, input.delta);
   if (!own.ok) return own;
   const other: Plane = input.target === "do" ? "d1" : "do";
-  if (LADDER_STEPS.indexOf(steps.planes[other]) > LADDER_STEPS.indexOf(steps.planes[input.target])) {
+  if (LADDER_RANK[steps.planes[other]] > LADDER_RANK[steps.planes[input.target]]) {
     const shed = one(other, 0);
     if (!shed.ok) return shed;
   }

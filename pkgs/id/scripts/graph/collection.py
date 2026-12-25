@@ -27,7 +27,9 @@ def pack_magic(objects):
 
 
 MAX_HEADER = 8 << 20
-MAX_PAYLOAD = 1 << 30
+# The largest integer every implementation reads exactly (JavaScript's
+# Number.MAX_SAFE_INTEGER). A full pack still carries at most MAX_PACK.
+MAX_PAYLOAD = (1 << 53) - 1
 MAX_PACK = 4 << 30
 MAX_INLINE = 1 << 20
 CHUNK = 1 << 16

@@ -198,8 +198,8 @@ export function toolbar(root, view, insertImage) {
     tool(label, text, (state, dispatch) => (block(state, type) ? unwrap : wrap)(state, dispatch),
       state => block(state, type));
   }
-  tool("Undo", "↶", undo);
-  tool("Redo", "↷", redo);
+  tool("Undo", "Undo", undo);
+  tool("Redo", "Redo", redo);
   // Touch screens have no persistent indication that a toolbar can scroll.
   // Keep images in the first row and make the remaining commands discoverable.
   const extras = document.createElement("div");

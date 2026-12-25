@@ -1,6 +1,9 @@
 ## Compute zero-based page windows for bounded and virtualized lists.
 Page := {}.{
-    Window := { page : U64, pages : U64, start : U64, end : U64 }.{}
+    Window := { page : U64, pages : U64, start : U64, end : U64 }.{
+        is_eq : Window, Window -> Bool
+        is_eq = |a, b| a.page == b.page and a.pages == b.pages and a.start == b.start and a.end == b.end
+    }
 
     ## Clamp stale page requests after deletion. The end offset is exclusive.
     window : U64, U64, U64 -> Try(Window, [ZeroSize])
@@ -34,43 +37,149 @@ Page := {}.{
         reveal(total, size, row_to_keep)
     }
 
-    ## Whether the window has no pages (total == 0).
-    is_empty : Window -> Bool
-    is_empty = |view| view.pages == 0
-
-    ## Number of visible rows in this window.
+    ## Number of rows currently visible in the window.
     count : Window -> U64
-    count = |view| if view.end > view.start { view.end - view.start } else { 0 }
+    count = |w| if w.end >= w.start { w.end - w.start } else { 0 }
 
-    ## Whether an earlier page exists before this window.
-    has_previous : Window -> Bool
-    has_previous = |view| view.pages > 0 and view.page > 0
+    ## Whether a preceding page exists before this window.
+    has_prev : Window -> Bool
+    has_prev = |w| w.page > 0
 
-    ## Whether a later page exists after this window.
+    ## Whether another page exists after this window.
     has_next : Window -> Bool
-    has_next = |view| view.pages > 0 and view.page + 1 < view.pages
+    has_next = |w| w.pages > 0 and w.page + 1 < w.pages
 
     ## Whether a zero-based row index falls inside this window.
     contains : Window, U64 -> Bool
-    contains = |view, row| row >= view.start and row < view.end
+    contains = |w, row| row >= w.start and row < w.end
 
-    ## Step from a current window toward First, Previous, Next, or Last page,
-    ## saturating cleanly at both bounds without U64 underflow or overflow.
-    step : U64, U64, Window, [First, Previous, Next, Last] -> Try(Window, [ZeroSize])
-    step = |total, size, current, direction| {
+    ## Step backward by one page, clamping at the first page and current total.
+    prev : U64, U64, Window -> Try(Window, [ZeroSize])
+    prev = |total, size, current| {
+        target = if current.page == 0 { 0 } else { current.page - 1 }
+        Page.window(total, size, target)
+    }
+
+    ## Step forward by one page, clamping at the final page and current total.
+    next : U64, U64, Window -> Try(Window, [ZeroSize])
+    next = |total, size, current| {
+        target = if current.page == 18446744073709551615 { current.page } else { current.page + 1 }
+        Page.window(total, size, target)
+    }
+
+    ## Convert a zero-based global row index to its offset within this window.
+    local_index : Window, U64 -> Try(U64, [OutOfWindow])
+    local_index = |w, row| {
+        if Page.contains(w, row) { Ok(row - w.start) } else { Err(OutOfWindow) }
+    }
+
+    ## Convert a zero-based offset within this window back to its global row index.
+    global_index : Window, U64 -> Try(U64, [OutOfWindow])
+    global_index = |w, offset| {
+        if offset < Page.count(w) { Ok(w.start + offset) } else { Err(OutOfWindow) }
+    }
+
+    ## True when the window contains zero visible rows.
+    is_empty : Window -> Bool
+    is_empty = |w| w.end <= w.start
+
+    ## Jump directly to the first page (page 0).
+    first : U64, U64 -> Try(Window, [ZeroSize])
+    first = |total, size| Page.window(total, size, 0)
+
+    ## Jump directly to the final page for `total` rows.
+    last : U64, U64 -> Try(Window, [ZeroSize])
+    last = |total, size| Page.window(total, size, 18446744073709551615)
+
+    ## Return the zero-based page index containing `row`, or `Err(OutOfRange)` when `row >= total`.
+    page_of : U64, U64, U64 -> Try(U64, [ZeroSize, OutOfRange])
+    page_of = |total, size, row| {
         if size == 0 {
             Err(ZeroSize)
-        } else if total == 0 {
-            Ok({ page: 0, pages: 0, start: 0, end: 0 })
+        } else if row >= total {
+            Err(OutOfRange)
         } else {
-            last = (total - 1) / size
-            target = match direction {
-                First => 0
-                Previous => if current.page > 0 { current.page - 1 } else { 0 }
-                Next => if current.page < last { current.page + 1 } else { last }
-                Last => last
-            }
-            Page.window(total, size, target)
+            Ok(row / size)
         }
     }
+
+    ## Step forward by `delta` pages, saturating at the final page without U64 overflow.
+    advance_by : U64, U64, Window, U64 -> Try(Window, [ZeroSize])
+    advance_by = |total, size, current, delta| {
+        target = if current.page > 18446744073709551615 - delta { 18446744073709551615 } else { current.page + delta }
+        Page.window(total, size, target)
+    }
+
+    ## Step backward by `delta` pages, saturating at page 0 without U64 underflow.
+    retreat_by : U64, U64, Window, U64 -> Try(Window, [ZeroSize])
+    retreat_by = |total, size, current, delta| {
+        target = if current.page > delta { current.page - delta } else { 0 }
+        Page.window(total, size, target)
+    }
+}
+
+expect match Page.window(0, 10, 0) {
+    Ok(w) => Page.count(w) == 0 and !Page.has_prev(w) and !Page.has_next(w) and !Page.contains(w, 0)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 1) {
+    Ok(w) => Page.count(w) == 10 and Page.has_prev(w) and Page.has_next(w) and Page.contains(w, 10) and !Page.contains(w, 20)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 99) {
+    Ok(w) => w.page == 2 and Page.count(w) == 5 and Page.has_prev(w) and !Page.has_next(w)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 1) {
+    Ok(mid) => match (Page.prev(25, 10, mid), Page.next(25, 10, mid)) {
+        (Ok(first), Ok(last)) =>
+            first.page == 0 and first.start == 0 and first.end == 10 and
+            last.page == 2 and last.start == 20 and last.end == 25 and
+            (match Page.prev(25, 10, first) { Ok(got__) => got__.page == first.page and got__.start == first.start and got__.end == first.end, _ => Bool.False }) and
+            (match Page.next(25, 10, last) { Ok(got__) => got__.page == last.page and got__.start == last.start and got__.end == last.end, _ => Bool.False }) and
+            (match Page.local_index(mid, 10) { Ok(got__) => got__ == 0, _ => Bool.False }) and
+            (match Page.local_index(mid, 19) { Ok(got__) => got__ == 9, _ => Bool.False }) and
+            (match Page.local_index(mid, 20) { Err(OutOfWindow) => Bool.True, _ => Bool.False }) and
+            (match Page.global_index(mid, 0) { Ok(got__) => got__ == 10, _ => Bool.False }) and
+            (match Page.global_index(mid, 9) { Ok(got__) => got__ == 19, _ => Bool.False }) and
+            (match Page.global_index(mid, 10) { Err(OutOfWindow) => Bool.True, _ => Bool.False })
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Page.window(0, 10, 0) {
+    Ok(empty) =>
+        (match Page.local_index(empty, 0) { Err(OutOfWindow) => Bool.True, _ => Bool.False }) and
+        (match Page.global_index(empty, 0) { Err(OutOfWindow) => Bool.True, _ => Bool.False }) and
+        (match Page.prev(0, 0, empty) { Err(ZeroSize) => Bool.True, _ => Bool.False }) and
+        (match Page.next(0, 0, empty) { Err(ZeroSize) => Bool.True, _ => Bool.False })
+    Err(_) => Bool.False
+}
+
+expect match (Page.first(25, 10), Page.last(25, 10), Page.first(0, 10)) {
+    (Ok(f), Ok(l), Ok(e)) =>
+        !Page.is_empty(f)
+            and f.page == 0 and f.start == 0 and f.end == 10
+            and !Page.is_empty(l)
+            and l.page == 2 and l.start == 20 and l.end == 25
+            and Page.is_empty(e)
+    _ => Bool.False
+}
+
+expect match (Page.page_of(25, 10, 0), Page.page_of(25, 10, 19), Page.page_of(25, 10, 25), Page.page_of(25, 0, 0)) {
+    (Ok(0), Ok(1), Err(OutOfRange), Err(ZeroSize)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Page.window(55, 10, 2) {
+    Ok(mid) => match (Page.advance_by(55, 10, mid, 2), Page.advance_by(55, 10, mid, 18446744073709551615), Page.retreat_by(55, 10, mid, 1), Page.retreat_by(55, 10, mid, 99)) {
+        (Ok(a1), Ok(a2), Ok(r1), Ok(r2)) =>
+            a1.page == 4 and a2.page == 5 and r1.page == 1 and r2.page == 0
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
 }

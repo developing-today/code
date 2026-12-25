@@ -14,3 +14,22 @@ Enter `refi 300000 7 6 6000`: the balance, the current yearly rate, the new year
 Balances run from $1 to $10,000,000, closing costs from $0 to $1,000,000, rates from 0% to 25% with up to 3 decimals, and terms from 1 to 50 whole years. Both loans are fixed-rate with monthly payments; property taxes, insurance and mortgage insurance are left out, and the new loan's balance does not include costs rolled into it. A longer new term can lower the payment and still cost more in total, which the last line shows.
 
 Payments use the standard formula balance × r / (1 − (1 + r)^−n) with r the yearly rate over 12. The factor is built month by month in Roc `Dec` (18 decimal places) and the payment is rounded half up to the cent once. The totals multiply that rounded payment by the number of months, so they can differ by a few cents from a lender's schedule, which adjusts the final payment. It makes no network requests.
+
+## Platforms and build
+
+Declared in `app.toml` (`id = "mortgage-refinance"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/mortgage-refinance"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mortgage-refinance-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
+- **Tests:** 32 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

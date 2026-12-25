@@ -23,6 +23,35 @@ Rng := {}.{
         ((state % modulus) * 48271) % modulus
     }
 
+    ## A balanced index draw on the Park–Miller stream, as the seeded
+    ## Midway puzzles deal: step once, take raw = state - 1, and accept it
+    ## only below the largest multiple of count under 2147483646, so every
+    ## index is equally likely. Return the accepted state for the next draw.
+    ## A zero state never moves, so it is refused. Stop after 64 rejected
+    ## steps. This is deterministic replay support, not secret randomness.
+    park_miller_draw : U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])
+    park_miller_draw = |state, count| {
+        if count == 0 { Err(EmptyRange) }
+        else { park_miller_balanced(state, count, 2147483646 - 2147483646 % count, 64) }
+    }
+
+    ## `park_miller_draw` for games that keep going on a refused draw: the
+    ## next state as `rng` and the index, or the same state and index 0.
+    park_miller_sample : U64, U64 -> { rng : U64, index : U64 }
+    park_miller_sample = |state, count| {
+        drawn = park_miller_draw(state, count) ?? { state, index: 0 }
+        { rng: drawn.state, index: drawn.index }
+    }
+
+    park_miller_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])
+    park_miller_balanced = |state, count, accept_limit, remaining| {
+        next = park_miller_step(state)
+        if next == 0 { Err(ZeroState) }
+        else if next - 1 < accept_limit { Ok({ state: next, index: (next - 1) % count }) }
+        else if remaining <= 1 { Err(RejectionLimit) }
+        else { park_miller_balanced(next, count, accept_limit, remaining - 1) }
+    }
+
     ## Skip raw state transitions without building a draw history.
     ## This does not skip balanced draws, which consume a variable
     ## number of transitions. Zero transitions preserve the raw state.
@@ -213,6 +242,111 @@ Rng := {}.{
         }
     }
 
+    ## Deal every card in the deck without replacement using balanced
+    ## rejection sampling. Matches `balanced_deal_prefix(state, deck, List.len(deck))`
+    ## without returning an always-empty survivor list. An empty deck preserves
+    ## even a raw zero state.
+    balanced_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards, RejectionLimitAt(U64)])
+    balanced_deal_order = |state, deck| {
+        match balanced_deal_prefix(state, deck, List.len(deck)) {
+            Ok(result) => Ok({ state: result.state, cards: result.cards })
+            Err(TooManyCards) => Err(TooManyCards)
+            Err(TooManyDraws) => Err(TooManyCards)
+            Err(RejectionLimitAt(index)) => Err(RejectionLimitAt(index))
+        }
+    }
+
+    ## Advance once and return a deterministic coin flip from the legacy stream.
+    flip_coin : U64 -> { state : U64, heads : Bool }
+    flip_coin = |state| {
+        next = step(state)
+        { state: next, heads: next % 2 == 0 }
+    }
+
+    ## Draw one value in the inclusive `[low, high]` interval using the legacy
+    ## modulo stream. Refuses inverted bounds without mutating state.
+    draw_inclusive : U64, U64, U64 -> Try({ state : U64, value : U64 }, [InvalidRange])
+    draw_inclusive = |state, low, high| {
+        if low > high {
+            Err(InvalidRange)
+        } else if low == 0 and high == 18446744073709551615 {
+            next = step(state)
+            Ok({ state: next, value: next })
+        } else {
+            next = step(state)
+            span = high - low + 1
+            Ok({ state: next, value: low + next % span })
+        }
+    }
+
+    ## Draw one value in the inclusive `[low, high]` interval using balanced
+    ## rejection sampling. Refuses inverted bounds without mutating state.
+    draw_balanced_inclusive : U64, U64, U64 -> Try({ state : U64, value : U64 }, [InvalidRange, RejectionLimit])
+    draw_balanced_inclusive = |state, low, high| {
+        if low > high {
+            Err(InvalidRange)
+        } else if low == 0 and high == 18446744073709551615 {
+            next = step(state)
+            Ok({ state: next, value: next })
+        } else {
+            match draw_balanced_index(state, high - low + 1) {
+                Err(EmptyRange) => Err(InvalidRange)
+                Err(RejectionLimit) => Err(RejectionLimit)
+                Ok(draw) => Ok({ state: draw.state, value: low + draw.index })
+            }
+        }
+    }
+
+    ## Pick one element from a non-empty list using `draw_index`.
+    choose : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList])
+    choose = |state, items| match List.get(items, 0) {
+        Err(_) => Err(EmptyList)
+        Ok(fallback) => match draw_index(state, List.len(items)) {
+            Err(EmptyRange) => Err(EmptyList)
+            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
+        }
+    }
+
+    ## Pick one element from a non-empty list using `draw_balanced_index`.
+    choose_balanced : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList, RejectionLimit])
+    choose_balanced = |state, items| match List.get(items, 0) {
+        Err(_) => Err(EmptyList)
+        Ok(fallback) => match draw_balanced_index(state, List.len(items)) {
+            Err(EmptyRange) => Err(EmptyList)
+            Err(RejectionLimit) => Err(RejectionLimit)
+            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
+        }
+    }
+
+    ## Flip up to 64 coins using the existing replay stream and return results in draw order.
+    ## Zero flips preserve even a raw zero state.
+    flip_coins : U64, U64 -> Try({ state : U64, flips : List(Bool) }, [TooManyFlips])
+    flip_coins = |state, count| {
+        if count > 64 {
+            Err(TooManyFlips)
+        } else {
+            Ok(List.fold(List.repeat(0.U8, count), { state, flips: [] }, |acc, _| {
+                flipped = flip_coin(acc.state)
+                { state: flipped.state, flips: List.append(acc.flips, flipped.heads) }
+            }))
+        }
+    }
+
+    ## Roll an N-sided die (`1..=sides`) using the legacy modulo stream.
+    roll_die : U64, U64 -> Try({ state : U64, face : U64 }, [InvalidSides])
+    roll_die = |state, sides| match draw_index(state, sides) {
+        Err(EmptyRange) => Err(InvalidSides)
+        Ok(draw) => Ok({ state: draw.state, face: draw.index + 1 })
+    }
+
+    ## Roll an N-sided die (`1..=sides`) using balanced rejection sampling.
+    roll_balanced_die : U64, U64 -> Try({ state : U64, face : U64 }, [InvalidSides, RejectionLimit])
+    roll_balanced_die = |state, sides| match draw_balanced_index(state, sides) {
+        Err(EmptyRange) => Err(InvalidSides)
+        Err(RejectionLimit) => Err(RejectionLimit)
+        Ok(draw) => Ok({ state: draw.state, face: draw.index + 1 })
+    }
+
     draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
     draw_legacy_prefix = |state, deck, count| {
         List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
@@ -291,4 +425,59 @@ Rng := {}.{
         Err(RejectionLimitAt(index)) => Err(RejectionLimitAt(index))
         Err(TooManyDraws) => Err(TooManyCards)
     }
+}
+
+expect {
+    s0 = Rng.initialize(42)
+    c1 = Rng.flip_coin(s0)
+    c2 = Rng.flip_coin(s0)
+    c1.state == c2.state and c1.heads == c2.heads and c1.state != s0
+}
+expect match Rng.draw_inclusive(Rng.initialize(7), 10, 5) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.draw_inclusive(Rng.initialize(7), 5, 5) {
+    Ok(res) => res.value == 5
+    Err(_) => Bool.False
+}
+expect match Rng.draw_balanced_inclusive(Rng.initialize(9), 10, 20) {
+    Ok(res) => res.value >= 10 and res.value <= 20
+    Err(_) => Bool.False
+}
+expect match Rng.choose(Rng.initialize(11), []) {
+    Err(EmptyList) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.choose(Rng.initialize(11), ["north", "east", "south", "west"]) {
+    Ok(res) => res.item == "north" or res.item == "east" or res.item == "south" or res.item == "west"
+    Err(_) => Bool.False
+}
+expect match Rng.choose_balanced(Rng.initialize(13), []) {
+    Err(EmptyList) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.choose_balanced(Rng.initialize(13), ["a", "b", "c"]) {
+    Ok(res) => res.item == "a" or res.item == "b" or res.item == "c"
+    Err(_) => Bool.False
+}
+expect match Rng.flip_coins(0, 0) {
+    Ok(res) => res.state == 0 and List.is_empty(res.flips)
+    Err(_) => Bool.False
+}
+expect match Rng.flip_coins(Rng.initialize(5), 65) {
+    Err(TooManyFlips) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.roll_die(Rng.initialize(17), 0) {
+    Err(InvalidSides) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.roll_die(Rng.initialize(17), 20) {
+    Ok(res) => res.face >= 1 and res.face <= 20
+    Err(_) => Bool.False
+}
+expect match Rng.roll_balanced_die(Rng.initialize(19), 12) {
+    Ok(res) => res.face >= 1 and res.face <= 12
+    Err(_) => Bool.False
 }

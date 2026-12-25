@@ -1,6 +1,7 @@
 package placement
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -174,6 +175,45 @@ func TestClaimedImplementationUses8187Exception(t *testing.T) {
 	}
 	if rec.Machine != "amd-6" || rec.MachineView != "healthy, tier 1" {
 		t.Fatalf("claimed implementation must carry its selected machine placement: %+v", rec)
+	}
+}
+
+func TestRecordCarriesSelectedMachineAndHealthTier(t *testing.T) {
+	// Oracle: the serialized placement record preserves the selected registry
+	// machine and the health view supplied by the queue-claim path.
+	p := testPolicy(t)
+	now := time.Date(2026, 12, 5, 13, 20, 0, 0, time.UTC)
+	fresh := now.Add(-time.Minute)
+	answers := Answers{
+		Task:            "claimed queue task 27551 by agent-next-23-local",
+		ExceptionID:     "E1-2026-12-05-8187",
+		ExceptionOption: "aster-codex",
+		PoolReadAt:      &fresh,
+	}
+	if err := json.Unmarshal(
+		[]byte(`{"machine":"amd-6","machine_view":"degraded, tier 2"}`),
+		&answers,
+	); err != nil {
+		t.Fatalf("decode placement answers: %v", err)
+	}
+
+	record, err := Evaluate(p, answers, now)
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatalf("marshal record: %v", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatalf("decode record: %v", err)
+	}
+	if fields["machine"] != "amd-6" {
+		t.Fatalf("machine = %v, want amd-6", fields["machine"])
+	}
+	if fields["machine_view"] != "degraded, tier 2" {
+		t.Fatalf("machine_view = %v, want degraded, tier 2", fields["machine_view"])
 	}
 }
 

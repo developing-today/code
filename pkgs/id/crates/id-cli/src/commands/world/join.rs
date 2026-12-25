@@ -9,7 +9,7 @@
 //! exact minimal granted capability set against
 //! [`cli_terminal_platform_declaration`], prints the deterministic Track D
 //! §2.5 Parity Card to `stderr`, refuses fail-closed with actionable
-//! [`remediate_shortfall`] hints on any shortfall or widening consent gate,
+//! bounded shortfall hints on any shortfall or widening consent gate,
 //! and echoes `expected_agreement_digest` and `preflight_surface` on `join`.
 //! `--module-hash` preserves explicit manual release binding.
 
@@ -17,9 +17,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result, bail};
-use id_caps::cap_agreement::{
-    SessionCapabilityAgreement, SilentNarrowingPolicy, remediate_shortfall,
-};
+use id_caps::cap_agreement::{SessionCapabilityAgreement, SilentNarrowingPolicy};
+use id_caps::preflight_text::render_refusal;
 use id_caps::session_synth::{
     ApprovalDecisionWire, BuiltinSurface, SessionSynthOutcome, SessionSynthRequest, SynthVerdict,
     WorldPreflightManifest, cli_terminal_platform_declaration, ct_eq_32, default_surface_identity,
@@ -166,7 +165,7 @@ pub(super) async fn bound_module(
 /// Evaluate a verified [`WorldPreflightManifest`] against the CLI terminal
 /// surface declaration (`IDEA-0536`), enforcing silent-narrowing auto-approval
 /// vs widening consent gating (`IDEA-0651`) and failing closed with actionable
-/// [`remediate_shortfall`] hints on refusal.
+/// bounded shortfall hints on refusal.
 pub(crate) fn evaluate_cli_preflight_manifest(
     manifest: &WorldPreflightManifest,
     previous_agreement: Option<&SessionCapabilityAgreement>,
@@ -221,29 +220,8 @@ pub(crate) fn evaluate_cli_preflight_manifest(
                 manifest.world_id
             );
             if let Some(refusal) = &outcome.refusal {
-                let hints = if refusal.remediations.is_empty() {
-                    refusal
-                        .shortfall
-                        .as_ref()
-                        .map(remediate_shortfall)
-                        .unwrap_or_default()
-                } else {
-                    refusal.remediations.clone()
-                };
-                for hint in &hints {
-                    let _ = write!(
-                        msg,
-                        "\n  remediation [{:?}/{:?}]: {} — {}",
-                        hint.actor, hint.action, hint.cap, hint.hint
-                    );
-                }
-                for spec_refusal in &refusal.unsupported_specializations {
-                    let _ = write!(
-                        msg,
-                        "\n  specialization blocked: {} ({})",
-                        spec_refusal.id, spec_refusal.reason
-                    );
-                }
+                msg.push('\n');
+                msg.push_str(render_refusal(refusal).trim_end());
             }
             bail!("{msg}");
         }
@@ -482,9 +460,11 @@ mod tests {
             evaluate_cli_preflight_manifest(&manifest_refuse, None, &BTreeSet::new()).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("preflight refused"), "{msg}");
+        assert!(msg.contains(r#"Capability "clipboard.read""#), "{msg}");
+        assert!(msg.contains("not offered by client platform"), "{msg}");
         assert!(
-            msg.contains("remediation"),
-            "expected remediation hint: {msg}"
+            msg.contains("Choose a client platform that offers it."),
+            "{msg}"
         );
 
         // 2. Satisfied baseline (`Ui`) -> Start; widening to (`Ui`, `chat.say`) -> RequiresConsent;

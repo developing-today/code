@@ -18,7 +18,13 @@
 //! in-memory generation contract later generator slices consume. It is
 //! gated on its own `generate` feature, in the full variant only, and
 //! has no CLI verb yet.
+//!
+//! The `version_core` module (#25900) is the version algebra of the
+//! landed spec (doc/2026-12-15T12-07-22Z_design_version-algebra):
+//! pure std-only computation over tag records, so it is exposed
+//! ungated — it compiles into every variant's library unchanged.
 
+pub mod deploy_host;
 #[cfg(feature = "generate")]
 pub mod generate;
 #[cfg(feature = "id")]
@@ -31,3 +37,4 @@ pub mod id_proxy;
 pub mod id_serve;
 #[cfg(feature = "id")]
 pub mod iroh_identity;
+pub mod version_core;

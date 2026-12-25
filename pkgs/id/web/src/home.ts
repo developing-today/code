@@ -1,3 +1,5 @@
+import { fetchWorldRequest, WorldRequestTimeoutError } from "./world-http";
+
 type FeedDocument = {
   name: string;
   hash: string;
@@ -146,6 +148,109 @@ export function renderTagList(list: HTMLOListElement, tags: FeedTag[]): void {
   }
 }
 
+const RECENTLY_OPENED_KEY = "id_recently_opened_v1:anonymous";
+const RECENTLY_OPENED_LIMIT = 10;
+
+type RecentlyOpenedEntry = {
+  name: string;
+  openedAt: number;
+};
+
+function readRecentlyOpened(): RecentlyOpenedEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENTLY_OPENED_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const byName = new Map<string, number>();
+    for (const item of parsed) {
+      if (isRecord(item) && typeof item.name === "string" && item.name.length > 0 && isFiniteNumber(item.openedAt)) {
+        const prev = byName.get(item.name);
+        if (prev === undefined || item.openedAt > prev) {
+          byName.set(item.name, item.openedAt);
+        }
+      }
+    }
+    return Array.from(byName.entries(), ([name, openedAt]) => ({ name, openedAt })).sort(
+      (a, b) => b.openedAt - a.openedAt || a.name.localeCompare(b.name),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Record a document open for the home recents list (#26264). The reader
+ * above shipped without a writer, so the list could never populate.
+ * Newest first, de-duplicated by name, capped well above the render
+ * limit so deleted entries do not crowd out older existing ones.
+ * Storage failures are ignored: recents are a convenience, never a
+ * reason to fail opening a document.
+ */
+export function recordRecentlyOpened(name: string, openedAt: number = Date.now()): void {
+  if (!name || !Number.isFinite(openedAt)) return;
+  try {
+    const entries = readRecentlyOpened().filter((entry) => entry.name !== name);
+    entries.unshift({ name, openedAt });
+    entries.sort((a, b) => b.openedAt - a.openedAt || a.name.localeCompare(b.name));
+    localStorage.setItem(RECENTLY_OPENED_KEY, JSON.stringify(entries.slice(0, 50)));
+  } catch {
+    // localStorage unavailable/full: recents simply do not update.
+  }
+}
+
+async function fileExistsForHome(name: string): Promise<boolean> {
+  try {
+    const response = await fetchWorldRequest(fetch, `/api/files?search=${encodeURIComponent(name)}`);
+    if (!response.ok) return false;
+    const html = await response.text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return Array.from(doc.querySelectorAll<HTMLElement>(".file-item[data-name]")).some(
+      (item) => item.dataset.name === name,
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function renderRecentlyOpened(root: HTMLElement): Promise<void> {
+  const entries = readRecentlyOpened();
+  if (entries.length === 0) return;
+  const existing: RecentlyOpenedEntry[] = [];
+  for (const entry of entries) {
+    if (existing.length >= RECENTLY_OPENED_LIMIT) break;
+    if (await fileExistsForHome(entry.name)) {
+      existing.push(entry);
+    }
+  }
+  if (!root.isConnected || existing.length === 0) return;
+  let container = root.querySelector<HTMLElement>("[data-home-opened]");
+  if (!container) {
+    container = document.createElement("section");
+    container.dataset.homeOpened = "";
+    const heading = document.createElement("h2");
+    heading.textContent = "Recently opened";
+    const ol = document.createElement("ol");
+    container.append(heading, ol);
+    root.prepend(container);
+  }
+  let list = container.querySelector<HTMLOListElement>("ol");
+  if (!list) {
+    list = document.createElement("ol");
+    container.append(list);
+  }
+  list.replaceChildren();
+  for (const entry of existing) {
+    const row = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = `/edit/${encodeURIComponent(entry.name)}`;
+    link.dataset.nav = "";
+    link.textContent = entry.name;
+    row.append(link);
+    list.append(row);
+  }
+}
+
 export function initHome(): void {
   if (homeRefreshTimer !== undefined) window.clearTimeout(homeRefreshTimer);
   homeRefreshTimer = undefined;
@@ -164,7 +269,9 @@ export function initHome(): void {
     if (pending || document.visibilityState === "hidden") return;
     pending = true;
     try {
-      const response = await fetch("/api/home/feed", { headers: { accept: "application/json" } });
+      const response = await fetchWorldRequest(fetch, "/api/home/feed", {
+        headers: { accept: "application/json" },
+      });
       if (!response.ok) throw new Error(`feed request failed (${response.status})`);
       const feed = parseHomeFeed(await response.json());
       if (!root.isConnected) return;
@@ -180,9 +287,11 @@ export function initHome(): void {
     } catch (error) {
       if (root.isConnected) {
         updated.textContent =
-          error instanceof Error && error.message.startsWith("feed request failed (")
-            ? error.message
-            : FEED_UNAVAILABLE;
+          error instanceof WorldRequestTimeoutError
+            ? "Feed request timed out."
+            : error instanceof Error && error.message.startsWith("feed request failed (")
+              ? error.message
+              : FEED_UNAVAILABLE;
       }
     } finally {
       pending = false;
@@ -192,5 +301,6 @@ export function initHome(): void {
     await refresh();
     if (root.isConnected) homeRefreshTimer = window.setTimeout(() => void poll(), 15_000);
   };
+  void renderRecentlyOpened(root);
   void poll();
 }

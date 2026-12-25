@@ -133,6 +133,31 @@ impl FilingUndoProposal<'_> {
 
 const MAX_FILING_PREVIEW_ROWS: usize = 64;
 
+/// Exact selected metadata shown for review. This does not authorize access
+/// or publication and contains no source-file contents.
+pub struct FilingExportProposal {
+    scope: [u8; 16],
+    rows: Vec<(EntryKey, LabeledEntry)>,
+}
+
+impl FilingExportProposal {
+    pub fn rows(&self) -> impl Iterator<Item = FiledMetadata<'_>> {
+        self.rows.iter().map(|(key, entry)| FiledMetadata {
+            relative_path: &key.0,
+            blake3_digest: key.1,
+            label: &entry.label,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum FilingExportError {
+    TooManyRows,
+    WrongScope,
+    Changed { index: usize },
+    Write(serde_json::Error),
+}
+
 /// One row of a local filing batch preview, without source bytes.
 pub struct FilingBatchPreviewRow<'a> {
     entry: &'a ManifestEntry,
@@ -500,22 +525,59 @@ impl LocalFilingBook {
         selected: &[ManifestEntry],
         sink: impl Write,
     ) -> serde_json::Result<()> {
-        let entries: Vec<_> = self
+        write_filed_json(self.project_selected(selected), sink)
+    }
+
+    /// Take a bounded snapshot of the caller-selected current metadata.
+    /// Missing and duplicate selections are handled as in project_selected.
+    ///
+    /// # Errors
+    /// Refuses more than 64 selections before inspecting the book.
+    pub fn prepare_export(
+        &self,
+        selected: &[ManifestEntry],
+    ) -> Result<FilingExportProposal, FilingExportError> {
+        if selected.len() > MAX_FILING_PREVIEW_ROWS {
+            return Err(FilingExportError::TooManyRows);
+        }
+        let rows = self
             .project_selected(selected)
             .into_iter()
-            .map(|row| {
-                serde_json::json!({
-                    "path": row.relative_path,
-                    "blake3": crate::hex_digest(&row.blake3_digest),
-                    "title": row.label.title(),
-                    "tag": row.label.tag(),
-                })
+            .filter_map(|row| {
+                let key = (row.relative_path.to_owned(), row.blake3_digest);
+                self.labels.get(&key).cloned().map(|entry| (key, entry))
             })
             .collect();
-        serde_json::to_writer(
-            sink,
-            &serde_json::json!({"format": "id.paperwork-filed-metadata.v1", "entries": entries}),
-        )
+        Ok(FilingExportProposal {
+            scope: self.scope,
+            rows,
+        })
+    }
+
+    /// Write precisely the reviewed metadata if the selected revisions are
+    /// still current. The caller must recheck permission and choose the sink.
+    ///
+    /// # Errors
+    /// Scope or revision mismatches fail before writing. A failing sink may
+    /// still contain partial bytes; atomic publication remains the host's job.
+    pub fn write_reviewed_export(
+        &self,
+        proposal: &FilingExportProposal,
+        sink: impl Write,
+    ) -> Result<(), FilingExportError> {
+        if proposal.scope != self.scope {
+            return Err(FilingExportError::WrongScope);
+        }
+        for (index, (key, shown)) in proposal.rows.iter().enumerate() {
+            if self
+                .labels
+                .get(key)
+                .is_none_or(|row| row.revision != shown.revision)
+            {
+                return Err(FilingExportError::Changed { index });
+            }
+        }
+        write_filed_json(proposal.rows(), sink).map_err(FilingExportError::Write)
     }
 
     #[must_use]
@@ -524,6 +586,27 @@ impl LocalFilingBook {
             .get(&(entry.relative_path.clone(), entry.blake3_digest))
             .map(|row| &row.label)
     }
+}
+
+fn write_filed_json<'a>(
+    rows: impl IntoIterator<Item = FiledMetadata<'a>>,
+    sink: impl Write,
+) -> serde_json::Result<()> {
+    let entries: Vec<_> = rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "path": row.relative_path,
+                "blake3": crate::hex_digest(&row.blake3_digest),
+                "title": row.label.title(),
+                "tag": row.label.tag(),
+            })
+        })
+        .collect();
+    serde_json::to_writer(
+        sink,
+        &serde_json::json!({"format": "id.paperwork-filed-metadata.v1", "entries": entries}),
+    )
 }
 
 #[cfg(test)]
@@ -704,6 +787,50 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[test]
+    fn filing_export_review_rechecks_before_writing_any_metadata() {
+        let first = entry("a.txt", b"first");
+        let second = entry("b.txt", b"second");
+        let unrelated = entry("c.txt", b"other");
+        let label = FilingLabel::new("Paper", "inbox").unwrap();
+        let mut book = LocalFilingBook::new([9; 16]);
+        book.confirm(&first, label.clone()).unwrap();
+        book.confirm(&second, label.clone()).unwrap();
+        let selection = [second.clone(), first.clone(), second.clone()];
+        let shown = book.prepare_export(&selection).unwrap();
+        assert_eq!(
+            shown
+                .rows()
+                .map(|row| row.relative_path)
+                .collect::<Vec<_>>(),
+            ["a.txt", "b.txt"]
+        );
+
+        book.confirm(&unrelated, label.clone()).unwrap();
+        let mut direct = Vec::new();
+        let mut reviewed = Vec::new();
+        book.write_selected_json(&selection, &mut direct).unwrap();
+        book.write_reviewed_export(&shown, &mut reviewed).unwrap();
+        assert_eq!(reviewed, direct);
+
+        // Even reconfirming the same title spends a new filing revision.
+        book.confirm(&second, label).unwrap();
+        let mut denied = Vec::new();
+        assert!(matches!(
+            book.write_reviewed_export(&shown, &mut denied),
+            Err(FilingExportError::Changed { index: 1 })
+        ));
+        assert!(matches!(
+            LocalFilingBook::new([8; 16]).write_reviewed_export(&shown, &mut denied),
+            Err(FilingExportError::WrongScope)
+        ));
+        assert!(matches!(
+            book.prepare_export(&vec![first; 65]),
+            Err(FilingExportError::TooManyRows)
+        ));
+        assert!(denied.is_empty());
     }
 
     #[test]

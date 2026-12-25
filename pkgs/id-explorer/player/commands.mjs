@@ -11,6 +11,14 @@ const reset = ["reset","Reset"];
 
 export function commandPad(id) {
   switch (id) {
+    case "tunnel-digger": return {
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["pump","Pump"],["wait","Wait"],["restart","Restart"]],
+      hint:"Move to dig. Use Pump when facing a burrower. (Keyboard: WASD, arrows, Space or P, period to wait.)",
+    };
+    case "chomper-maze": return {
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["wait","Wait"],["retry","Retry"],["next","Next stage"],["trace","Trace"],["play","Board"]],
+      hint:"Gather every crystal and dodge the sentry. (Keyboard: WASD, arrows, Space waits, R retries, Enter advances.)",
+    };
     case "mind-map": return {
       keys:[],
       hint:"Try add trip R Plan a trip, then link trip Q. Rename and reparent use the node ID.",
@@ -26,28 +34,48 @@ export function commandPad(id) {
     case "basalt-borough": return boroughPad;
     case "cells": return {
       keys:[["step","Step"],["clear","Clear"],reset],
-      hint:"Space or Enter advances a generation. C clears the grid and R restores the glider.",
+      hint:"Tap Step to advance a generation, Clear to wipe the grid, or Reset to restore the glider. (Keyboard: Space/Enter, C, R.)",
     };
     case "cloud-cobbler": return {
       keys:[["stitch","Stitch"],["east","East →"],["shift","Switch lane"],["wait","Wait"],
         ["undo","Undo"],["reset","Retry"],["next","Next sky"]],
-      hint:"Reach the flag in 12 skies. Stitch gaps (S), walk east (→), or switch lanes (↑). Wait (W) for lightning to clear. Undo (U), retry (R), continue (N).",
+      hint:"Reach the flag in 12 skies. Tap Stitch, East, Switch lane, Wait for lightning, Undo, Retry, or Next sky. (Keyboard: S, →, ↑, W, U, R, N.)",
     };
     case "burrow": return {
       keys:[...moves("Dig"),...moves("Walk"),reset],
-      hint:"Clear three soil squares and reach the exit. Arrows or WASD dig into soil and walk on open ground.",
+      hint:"Clear three soil squares and reach the exit. Tap Dig or Walk buttons to move. (Keyboard: Arrows or WASD.)",
     };
     case "colony": return {
       keys:[...moves("Mine"),...moves("Walk"),["deposit","Deposit"],reset],
-      hint:"Arrows or WASD mine adjacent ore or walk. Carry one ore at a time to the stockpile on the left. Press Enter to deposit.",
+      hint:"Mine adjacent ore or walk, then carry one ore at a time to the stockpile on the left and tap Deposit. (Keyboard: Arrows/WASD, Enter.)",
     };
     case "orbit": return {
       keys:[["left","←"],["fire","Fire"],["right","→"],["left-fire","← + Fire"],
         ["right-fire","→ + Fire"],["tick","Wait"],["wave","New wave"],reset],
-      hint:"Each action takes one turn. A/D or ←/→ steer, Space fires and ↓ waits. Start a new wave after clearing a target.",
+      hint:"Each action takes one turn. Tap ←, Fire, →, Wait, or New wave after clearing a target. (Keyboard: A/D/←/→, Space, ↓, N.)",
+    };
+    case "sokoban": return {
+      keys:[["u","↑"],["l","←"],["d","↓"],["r","→"],["undo","Undo"],["restart","Restart"]],
+      hint:"Push every crate ($) onto a goal (.). * marks a crate on a goal; @ is you. Tap ↑ ← ↓ → to move, Undo to step back, or Restart to reset.",
     };
     default: return null;
   }
+}
+
+// Rewrites keyboard-only phrasing when touch buttons are visible so mobile
+// players are never shown desktop keybindings as their sole instruction.
+export function formatControlHint(hint, touch = false) {
+  if (!hint || typeof hint !== "string") return "";
+  if (!touch) return hint;
+  const cleaned = hint
+    .replace(/\s*\(Keyboard:[^)]*\)\.?/gi, "")
+    .replace(/\s*B auto is for practice in the terminal\.?/gi, "")
+    .replace(/\bX toggles the engine\b/gi, "Tap Engine to toggle thrust")
+    .replace(/\bX starts the engine and X again cuts it\b/gi, "Hold or tap Engine to climb; release or tap again to fall")
+    .replace(/\bPress Enter\b/gi, "Tap the button")
+    .replace(/\bA\/D steer,?\s*/gi, "Tap Left/Right to steer, ")
+    .trim();
+  return cleaned || "Tap the controls below to play.";
 }
 
 const event = (kind, fields) => JSON.stringify({kind,...fields});
@@ -141,6 +169,7 @@ const gamepadButtonOverrides = {
   ],
   "cloud-cobbler": [[3,"w"]],
   "orbit": [[3,"n"]],
+  "sokoban": [[4,"undo"],[9,"restart"]],
 };
 export const GAMEPAD_DEADZONE = 0.5;
 
@@ -229,6 +258,19 @@ export function commands(id, token, records) {
   if (token.trimStart().startsWith("{")) return [token];
   if (id === "mind-map" || id === "sketch") return editorCommands(id,token,records);
   const key = token === " " ? token : token.trim().toLowerCase();
+  if (id==="tunnel-digger" || id==="chomper-maze") {
+    const direction=directions.find(([letter,arrow])=>key===letter || key===arrow || key===arrow.slice(5));
+    if(direction)return [direction[0]];
+    if (id==="tunnel-digger") {
+      if(["p"," ","enter","pump"].includes(key))return ["pump"];
+      if(["r","reset","restart"].includes(key))return ["restart"];
+    } else {
+      if([" ",".","wait"].includes(key))return ["wait"];
+      if(["r","retry"].includes(key))return ["retry"];
+      if(["enter","next"].includes(key))return ["next"];
+    }
+    return key==="." ? ["wait"] : key ? [key] : [];
+  }
   if (id === "basalt-borough") return boroughCommands(token,records);
   if (id === "chip8") {
     // Clear, draw a square at (4,14), then advance one column per four instructions.
@@ -255,6 +297,16 @@ export function commands(id, token, records) {
     if (["step"," ","enter","s"].includes(key)) return ["step"];
     if (key === "clear" || key === "c") return ["clear"];
     if (key === "reset" || key === "r") return ["reset"];
+    return [];
+  }
+  if (id === "sokoban") {
+    if (["u","arrowup","up"].includes(key)) return ["u"];
+    if (["d","arrowdown","down"].includes(key)) return ["d"];
+    if (["l","arrowleft","left"].includes(key)) return ["l"];
+    if (["r","arrowright","right"].includes(key)) return ["r"];
+    if (["undo","z"].includes(key)) return ["undo"];
+    if (["restart","reset"].includes(key)) return ["restart"];
+    if (/^(?:[udlr]+|episode\s+\d+|new\s+\d+)$/.test(key)) return [key];
     return [];
   }
   if (!["burrow","colony","orbit"].includes(id)) return [token];

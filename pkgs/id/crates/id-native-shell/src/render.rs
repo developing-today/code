@@ -27,7 +27,7 @@
 
 use std::collections::BTreeMap;
 
-use accesskit::{Node as SemanticNode, Role};
+use accesskit::{Node as SemanticNode, NodeId, Role, Tree, TreeId, TreeUpdate};
 use bevy::a11y::AccessibilityNode;
 use bevy::asset::{Assets, Handle};
 use bevy::prelude::{
@@ -39,6 +39,38 @@ use id::world_presentation::WorldSurface;
 
 use crate::form::{FormPresenter, FormStatusOutcome, FormWidgets};
 use crate::session::SessionView;
+
+/// Export the retained screen rows as a complete, headless AccessKit snapshot.
+///
+/// Entity IDs are stable for surviving rows in this world only. This is not
+/// a platform adapter or an incremental update, and root focus means no
+/// observed focused control.
+pub fn screen_semantic_snapshot(world: &mut World) -> Option<TreeUpdate> {
+    let mut roots =
+        world.query_filtered::<(Entity, &AccessibilityNode, Option<&Children>), With<ScreenRoot>>();
+    let (entity, root, children) = roots.single(world).ok()?;
+    let root_id = NodeId(entity.to_bits());
+    let mut root = (**root).clone();
+    let rows = children
+        .into_iter()
+        .flat_map(|children| (&**children).iter().copied())
+        .filter(|entity| world.get::<ScreenRow>(*entity).is_some())
+        .map(|entity| {
+            let node = world.get::<AccessibilityNode>(entity)?;
+            Some((NodeId(entity.to_bits()), (**node).clone()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    root.set_children(rows.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    let mut nodes = Vec::with_capacity(rows.len() + 1);
+    nodes.push((root_id, root));
+    nodes.extend(rows);
+    Some(TreeUpdate {
+        nodes,
+        tree: Some(Tree::new(root_id)),
+        tree_id: TreeId::ROOT,
+        focus: root_id,
+    })
+}
 
 /// Font size of every rendered terminal row, in logical pixels.
 ///
@@ -211,6 +243,36 @@ impl ScreenGrid {
         }
         runs
     }
+
+    /// Return `true` when the grid contains no rows.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Number of rendered rows in this grid.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Total number of styled cells across all rows.
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.rows.iter().map(Vec::len).sum()
+    }
+
+    /// Borrow the styled cells for a single row by zero-based index.
+    #[must_use]
+    pub fn row(&self, index: usize) -> Option<&[RenderCell]> {
+        self.rows.get(index).map(Vec::as_slice)
+    }
+
+    /// Return `true` if any cell in the grid carries the bold attribute.
+    #[must_use]
+    pub fn has_bold_cells(&self) -> bool {
+        self.rows.iter().flatten().any(|cell| cell.bold)
+    }
 }
 
 /// Map an xterm-256 palette index to its sRGB color.
@@ -265,6 +327,20 @@ pub fn palette_color(index: u8) -> Color {
 #[derive(Resource, Clone, Debug, Default)]
 pub struct PresentedView(pub Option<SessionView>);
 
+impl PresentedView {
+    /// Return `true` when a host view is currently mounted.
+    #[must_use]
+    pub fn is_present(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Sequence number of the currently presented view, if any.
+    #[must_use]
+    pub fn sequence(&self) -> Option<u64> {
+        self.0.as_ref().map(|view| view.sequence)
+    }
+}
+
 /// The trusted form currently rendered (#8938), or `None`.
 ///
 /// The session loop feeds every new view through
@@ -288,6 +364,12 @@ impl PresentedForm {
             Some(FormStatusOutcome::RePresented(_)) => self.0.widgets(),
             _ => None,
         }
+    }
+
+    /// Return `true` when a trusted form is actively mounted.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.0.active().is_some()
     }
 }
 
@@ -768,6 +850,39 @@ mod tests {
     }
 
     #[test]
+    fn semantic_snapshot_keeps_surviving_rows_and_drops_removed_rows() {
+        let mut app = headless_app();
+        let mut present = |sequence, data: &str| {
+            present_in_world(
+                app.world_mut(),
+                SessionView {
+                    sequence,
+                    data: data.to_owned(),
+                    surface: None,
+                },
+            );
+            app.update();
+            screen_semantic_snapshot(app.world_mut()).unwrap()
+        };
+
+        let first = present(1, "first\nsecond");
+        assert_eq!(first.nodes.len(), 3);
+        let root = first.tree.as_ref().unwrap().root;
+        let first_row = first.nodes[1].0;
+        let removed_row = first.nodes[2].0;
+        assert_eq!(first.focus, root);
+        assert_eq!(first.nodes[0].1.children(), [first_row, removed_row]);
+        assert_eq!(first.nodes[1].1.value(), Some("first"));
+
+        let second = present(2, "revised");
+        assert_eq!(second.tree.as_ref().unwrap().root, root);
+        assert_eq!(second.nodes[0].1.children(), [first_row]);
+        assert_eq!(second.nodes[1].0, first_row);
+        assert_eq!(second.nodes[1].1.value(), Some("revised"));
+        assert!(second.nodes.iter().all(|(id, _)| *id != removed_row));
+    }
+
+    #[test]
     fn renderer_clears_rows_when_the_view_is_removed() {
         let mut app = headless_app();
         app.update();
@@ -859,5 +974,34 @@ mod tests {
                 "1. Send".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn screen_grid_and_presented_resource_query_helpers_reflect_state() {
+        let empty = ScreenGrid::from_text("");
+        assert!(empty.is_empty());
+        assert_eq!(empty.row_count(), 0);
+        assert_eq!(empty.cell_count(), 0);
+        assert!(empty.row(0).is_none());
+        assert!(!empty.has_bold_cells());
+
+        let view = screen_view();
+        let grid = ScreenGrid::from_view(&view);
+        assert!(!grid.is_empty());
+        assert_eq!(grid.row_count(), 1);
+        assert_eq!(grid.cell_count(), 2);
+        assert_eq!(grid.row(0).map(<[RenderCell]>::len), Some(2));
+        assert!(grid.row(1).is_none());
+        assert!(grid.has_bold_cells());
+
+        let mut presented = PresentedView::default();
+        assert!(!presented.is_present());
+        assert_eq!(presented.sequence(), None);
+        presented.0 = Some(view);
+        assert!(presented.is_present());
+        assert_eq!(presented.sequence(), Some(7));
+
+        let form = PresentedForm::default();
+        assert!(!form.is_active());
     }
 }

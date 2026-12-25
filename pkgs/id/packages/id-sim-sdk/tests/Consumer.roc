@@ -109,3 +109,82 @@ expect match BitBoard.shortest_goals(BitBoard.from_mask(0x80), BitBoard.from_mas
     Err(Unreachable) => Bool.True
     Ok(_) => Bool.False
 }
+
+expect {
+    slots = List.map_with_index(List.repeat(0.U64, 64), |_, i| i)
+    List.all(slots, |i| {
+        board = BitBoard.insert(BitBoard.empty, i) ?? crash "fixture slot present"
+        rotated = BitBoard.rotate_clockwise(board)
+        mirrored = BitBoard.mirror_columns(board)
+        BitBoard.count(rotated) == 1 and BitBoard.count(mirrored) == 1 and
+            BitBoard.contains(rotated, (i % 8) * 8 + 7 - i / 8) == Ok(Bool.True) and
+            BitBoard.contains(mirrored, i + 7 - 2 * (i % 8)) == Ok(Bool.True)
+    })
+}
+
+expect {
+    samples = [0.U64, 1, 0x0000000000000103, 0x8001020000020001, 0xffffffffffffffff]
+    List.all(samples, |mask| {
+        a = BitBoard.from_mask(mask)
+        b = BitBoard.rotate_clockwise(a)
+        c = BitBoard.rotate_clockwise(b)
+        d = BitBoard.rotate_clockwise(c)
+        m = BitBoard.mirror_columns(a)
+        BitBoard.to_mask(BitBoard.rotate_clockwise(d)) == mask and
+            BitBoard.to_mask(BitBoard.mirror_columns(m)) == mask and
+            BitBoard.count(b) == BitBoard.count(a) and BitBoard.count(m) == BitBoard.count(a)
+    })
+}
+
+expect {
+    corner = BitBoard.from_mask(0x0000000000000103)
+    BitBoard.to_mask(BitBoard.rotate_clockwise(corner)) == 0x80c0 and
+        BitBoard.to_mask(BitBoard.mirror_columns(corner)) == 0x80c0
+}
+
+symmetry_neighbors_hold : BitBoard.BitBoard -> Bool
+symmetry_neighbors_hold = |board| {
+    rotated = BitBoard.rotate_clockwise(board)
+    mirrored = BitBoard.mirror_columns(board)
+    BitBoard.to_mask(BitBoard.neighbors(rotated)) == BitBoard.to_mask(BitBoard.rotate_clockwise(BitBoard.neighbors(board))) and
+        BitBoard.to_mask(BitBoard.neighbors_eight(rotated)) == BitBoard.to_mask(BitBoard.rotate_clockwise(BitBoard.neighbors_eight(board))) and
+        BitBoard.to_mask(BitBoard.neighbors(mirrored)) == BitBoard.to_mask(BitBoard.mirror_columns(BitBoard.neighbors(board))) and
+        BitBoard.to_mask(BitBoard.neighbors_eight(mirrored)) == BitBoard.to_mask(BitBoard.mirror_columns(BitBoard.neighbors_eight(board))) and
+        BitBoard.to_mask(BitBoard.step(rotated, BitBoard.Direction.South)) == BitBoard.to_mask(BitBoard.rotate_clockwise(BitBoard.step(board, BitBoard.Direction.East))) and
+        BitBoard.to_mask(BitBoard.step(mirrored, BitBoard.Direction.West)) == BitBoard.to_mask(BitBoard.mirror_columns(BitBoard.step(board, BitBoard.Direction.East)))
+}
+
+expect {
+    singles = List.map_with_index(List.repeat(0.U64, 64), |_, i| U64.shl_wrap(1, U64.to_u8_wrap(i)))
+    patterns = [0.U64, 0x8001020000020001, 0x0000ff00ff000000, 0x55aa55aa55aa55aa, 0xffffffffffffffff]
+    List.all(List.concat(singles, patterns), |mask| symmetry_neighbors_hold(BitBoard.from_mask(mask)))
+}
+
+bounds_are : BitBoard.BitBoard, (U64, U64, U64, U64) -> Bool
+bounds_are = |board, expected| match BitBoard.occupied_bounds(board) {
+    Ok(box) => (box.left, box.top, box.right, box.bottom) == expected
+    Err(_) => Bool.False
+}
+
+expect match BitBoard.occupied_bounds(BitBoard.empty) {
+    Err(Empty) => bounds_are(BitBoard.from_mask(0xffffffffffffffff), (0, 0, 7, 7))
+    _ => Bool.False
+}
+
+expect {
+    slots = List.map_with_index(List.repeat(0.U64, 64), |_, i| i)
+    List.all(slots, |i| {
+        board = BitBoard.from_mask(U64.shl_wrap(1, U64.to_u8_wrap(i)))
+        x = i % 8
+        y = i / 8
+        bounds_are(board, (x, y, x, y))
+    })
+}
+
+expect {
+    # Occupied cells (2,1), (3,4), and (5,6).
+    board = BitBoard.from_mask(0x0020000800000400)
+    bounds_are(board, (2, 1, 5, 6)) and
+        bounds_are(BitBoard.rotate_clockwise(board), (1, 2, 6, 5)) and
+        bounds_are(BitBoard.mirror_columns(board), (2, 1, 5, 6))
+}

@@ -15,6 +15,8 @@
 //   - max sendBatch: 100 messages AND 256 KiB (262,144 bytes)
 //   - max retry delay: 43,200 s (12 hours)
 
+import { POOL_SQL_EXCLUDED_LIST, isPoolExcluded } from "./pool-id.mjs";
+
 export const QUEUE_ENVELOPE_VERSION = "id.queue/v1";
 export const QUEUE_DLQ_VERSION = "id.queue-dlq/v1";
 
@@ -44,12 +46,14 @@ export const QUEUE_KINDS = Object.freeze([
 const KIND_SET = new Set(QUEUE_KINDS);
 const ALLOWED_ENVELOPE_KEYS = new Set(["version", "kind", "dedupKey", "payload", "enqueuedAt", "traceId"]);
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const POOL_APP_IDS = new Set(["pool", "super-backroom-pool"]);
 const VALID_RUN_ID = /^[a-zA-Z0-9_-]{8,128}$/;
 const VALID_APP_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const VALID_OWNER_ID = /^u-[a-f0-9]{64}$/;
 const ZERO_OWNER_ID = "u-" + "0".repeat(64);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const LONE_SURROGATE_RE = /(?:[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff])/;
+const isWellFormedString = (value) =>
+  typeof value.isWellFormed === "function" ? value.isWellFormed() : !LONE_SURROGATE_RE.test(value);
 const CONTROL_CHAR_GLOBAL_RE = /[\u0000-\u001f\u007f]/g;
 const utf8 = new TextEncoder();
 
@@ -67,8 +71,7 @@ export class QueueJobError extends Error {
 }
 
 export function isPoolAppId(appId) {
-  if (typeof appId !== "string") return false;
-  return POOL_APP_IDS.has(appId.trim().toLowerCase());
+  return isPoolExcluded(appId);
 }
 
 function isPlainObject(value) {
@@ -184,9 +187,10 @@ function validateEnvelopeFields(envelope) {
     envelope.dedupKey.length === 0 ||
     envelope.dedupKey.trim() !== envelope.dedupKey ||
     envelope.dedupKey.length > QUEUE_LIMITS.maxDedupKeyLength ||
-    CONTROL_CHAR_RE.test(envelope.dedupKey)
+    CONTROL_CHAR_RE.test(envelope.dedupKey) ||
+    !isWellFormedString(envelope.dedupKey)
   ) {
-    throw new QueueJobError("dedupKey must be a non-empty bounded string without control characters or edge whitespace.", {
+    throw new QueueJobError("dedupKey must be a non-empty bounded well-formed string without control characters or edge whitespace.", {
       retryable: false,
       code: "invalid_dedup_key",
     });
@@ -350,7 +354,10 @@ function sanitizeError(err) {
 function isAcceptedNotifyResult(value) {
   if (!value || typeof value !== "object") return false;
   if (value.ok === true) {
-    return value.status === undefined || (typeof value.status === "number" && value.status >= 200 && value.status < 300);
+    return (
+      value.status === undefined ||
+      (typeof value.status === "number" && Number.isInteger(value.status) && value.status >= 200 && value.status < 300)
+    );
   }
   return value.ok === undefined && value.status === 204;
 }
@@ -817,16 +824,17 @@ async function ensureProjectionSchema(db) {
       )`,
     )
     .run();
+  // Existing D1 deployments require rebuilding leaderboard_snapshots to widen CHECK constraints.
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS leaderboard_snapshots (
         run_id TEXT PRIMARY KEY,
-        app_id TEXT NOT NULL CHECK(app_id NOT IN ('pool', 'super-backroom-pool')),
+        app_id TEXT NOT NULL CHECK(app_id NOT IN (${POOL_SQL_EXCLUDED_LIST})),
         board TEXT NOT NULL,
         owner TEXT NOT NULL,
         score REAL NOT NULL,
         metric TEXT,
-        trust TEXT NOT NULL CHECK(trust = 'verified'),
+        trust TEXT NOT NULL CHECK(trust IN ('verified', 'audited')),
         achieved_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`,
@@ -886,7 +894,7 @@ export function createDefaultQueueHandlers(env, deps = {}) {
       if (isPoolAppId(appId)) {
         return { materialized: false, skipped: true, reason: "pool_has_no_score", appId };
       }
-      if (payload.trust !== "verified") {
+      if (payload.trust !== "verified" && payload.trust !== "audited") {
         return {
           materialized: false,
           skipped: true,
@@ -916,8 +924,8 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "invalid_board",
         });
       }
-      if (typeof score !== "number" || !Number.isFinite(score)) {
-        throw new QueueJobError("leaderboard_materialization requires a finite numeric score.", {
+      if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 1e12) {
+        throw new QueueJobError("leaderboard_materialization requires a finite score between 0 and 1e12.", {
           retryable: false,
           code: "invalid_score",
         });
@@ -929,27 +937,63 @@ export function createDefaultQueueHandlers(env, deps = {}) {
         });
       }
       await ensureProjectionSchema(env.GRAPH);
+      let authoritativeTrust = "verified";
+      let pubRow = null;
+      let runsTableExists = true;
+      try {
+        pubRow = await env.GRAPH.prepare(
+          "SELECT owner, app_id, trust, score FROM runs_public WHERE run_id = ?",
+        )
+          .bind(runId)
+          .first();
+      } catch (err) {
+        if (/no such table:\s*runs_public/i.test(readSafeErrorText(err))) {
+          runsTableExists = false;
+        } else {
+          throw err;
+        }
+      }
+      if (pubRow) {
+        if (
+          pubRow.owner !== owner ||
+          pubRow.app_id !== appId ||
+          (pubRow.trust !== "verified" && pubRow.trust !== "audited") ||
+          typeof pubRow.score !== "number" ||
+          !Number.isFinite(pubRow.score) ||
+          pubRow.score !== score
+        ) {
+          return { materialized: false, skipped: true, reason: "authoritative_run_mismatch", runId };
+        }
+        authoritativeTrust = pubRow.trust;
+      } else if (runsTableExists && payload.requireAuthoritativeRun !== false) {
+        return { materialized: false, skipped: true, reason: "authoritative_run_missing", runId };
+      } else if (payload.requireAuthoritativeRun === true) {
+        return { materialized: false, skipped: true, reason: "runs_public_unavailable", runId };
+      }
       const metric = typeof payload.metric === "string" ? payload.metric.slice(0, 64) : null;
       const achievedAt =
         typeof payload.achievedAt === "number" && Number.isFinite(payload.achievedAt) && payload.achievedAt > 0
           ? Math.floor(payload.achievedAt)
           : ctx.nowMs;
-      await env.GRAPH.prepare(
+      const res = await env.GRAPH.prepare(
         `INSERT INTO leaderboard_snapshots(run_id, app_id, board, owner, score, metric, trust, achieved_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, 'verified', ?, ?)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET
-           app_id = excluded.app_id,
            board = excluded.board,
-           owner = excluded.owner,
            score = excluded.score,
            metric = excluded.metric,
-           trust = 'verified',
+           trust = excluded.trust,
            achieved_at = excluded.achieved_at,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE leaderboard_snapshots.owner = excluded.owner
+           AND leaderboard_snapshots.app_id = excluded.app_id`,
       )
-        .bind(runId, appId, board, owner, score, metric, achievedAt, ctx.nowMs)
+        .bind(runId, appId, board, owner, score, metric, authoritativeTrust, achievedAt, ctx.nowMs)
         .run();
-      return { materialized: true, runId, appId, board, score, trust: "verified" };
+      if ((res?.meta?.changes ?? 1) === 0) {
+        return { materialized: false, skipped: true, reason: "run_id_owner_conflict", runId };
+      }
+      return { materialized: true, runId, appId, board, score, trust: authoritativeTrust };
     },
 
     async replay_audit(payload, ctx) {
@@ -973,7 +1017,16 @@ export function createDefaultQueueHandlers(env, deps = {}) {
           code: "replay_audit_binding_absent",
         });
       }
-      let owner = typeof payload.owner === "string" && isValidOwnerId(payload.owner) ? payload.owner : null;
+      let owner = null;
+      if (payload.owner !== undefined && payload.owner !== null) {
+        if (!isValidOwnerId(payload.owner)) {
+          throw new QueueJobError("replay_audit payload.owner must be a valid non-zero owner ID.", {
+            retryable: false,
+            code: "invalid_owner",
+          });
+        }
+        owner = payload.owner;
+      }
       if (!owner) {
         if (typeof deps.ensureRunsPublic === "function") {
           await deps.ensureRunsPublic(env.GRAPH);

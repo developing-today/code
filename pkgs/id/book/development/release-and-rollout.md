@@ -1,6 +1,6 @@
 # Release and rollout
 
-Source: `pkgs/id/flake.nix` (the `packages` set), `.github/workflows/id-check.yml`, `pkgs/id/hosted-worker/wrangler.toml` and `pkgs/id/hosted-worker/README.md` in https://github.com/developing-today/code/blob/main/pkgs/id/flake.nix — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/flake.nix` (the `packages` set), `.github/workflows/id-check.yml`, `.github/workflows/id-hosted-worker-deploy.yml`, `pkgs/id/hosted-worker/wrangler.deploy.toml`, `pkgs/id/hosted-worker/wrangler.toml` and `pkgs/id/hosted-worker/README.md` in https://github.com/developing-today/code/blob/main/pkgs/id/flake.nix — provenance only; this chapter is complete without following it.
 
 The `id` server binary has no tag-and-publish release process of its own. Native shell snapshots do have a manual workflow: it gates, builds, and uploads one app/platform artifact without tagging or publishing. The ordinary Nix package set is built from `main` and verified by the checks that run after each merge. This chapter states what is packaged, how a build reaches a node, and what the hosted edition's rollout status is. The book's own deployment is a separate subject, covered in [Deploying this book](../operations/deploying-this-book.md); this chapter does not repeat it.
 
@@ -12,7 +12,7 @@ The server packages and native shell executables live in the `packages` set of `
 | ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
 | `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
 | `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                     |
-| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package.                                    |
+| `id-native-shell` | `id-native-shell` | Separate Linux and Apple Silicon macOS (`aarch64-darwin`) Bevy shell package; not part of the default `id` package. |
 | `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                |
 
 Build either package from `pkgs/id/`:
@@ -26,7 +26,7 @@ From the repository root, the same packages are reachable through the root flake
 
 ## Shell snapshots
 
-The manual `.github/workflows/id-shell-release.yml` workflow calls `.github/scripts/id-shell-release.sh` for one app/platform pair and uploads a snapshot artifact. Each pair runs its shell-specific gate and the shared shell conformance suite before building and packaging. The current pairs are `id-native-shell/linux-x86_64`, `id-tui-shell/linux-x86_64`, `id-web-shell/web` (the `id-web` package that serves the browser shell), and `id-android-shell/android`. The workflow does not create tags or publish GitHub releases; those stay disabled under `.github/ci-policy.md`.
+The manual `.github/workflows/id-shell-release.yml` workflow calls `.github/scripts/id-shell-release.sh` for one app/platform pair and uploads a snapshot artifact. Each pair runs its shell-specific gate and the shared shell conformance suite before building and packaging. The current pairs are `id-native-shell/linux-x86_64`, `id-native-shell/macos-aarch64`, `id-tui-shell/linux-x86_64`, `id-web-shell/web` (the `id-web` package that serves the browser shell), and `id-android-shell/android`. The workflow does not create tags or publish GitHub releases; those stay disabled under `.github/ci-policy.md`.
 
 Both packages run their test phase under the `ci-check` profile, with the `serve_tests` tests skipped — those tests bind and listen on sockets, which the Nix sandbox forbids — and with a CA bundle file supplied for the check phase through `SSL_CERT_FILE`.
 
@@ -35,7 +35,7 @@ Both packages run their test phase under the `ci-check` profile, with the `serve
 Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate. It runs on its nightly schedule and on manual dispatch; the repository's CI policy (`.github/ci-policy.md`) has no push or pull-request triggers.
 
 - A guard job checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name.
-- The full `nix flake check` for `pkgs/id` then runs: the complete check set in [Building and testing](building.md), in the Nix sandbox.
+- The workflow also runs the native arm64 snapshot determinism test (on scheduled runs), the no-world build, and the full `nix flake check` for `pkgs/id`: the complete check set in [Building and testing](building.md), in the Nix sandbox.
 - The Playwright browser tests and the NixOS VM tests run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
 
 A build that is red on `main` is not a release candidate. There is no second channel — no beta or stable branch — between `main` and a deployed node.
@@ -52,18 +52,16 @@ Three format facts bound what a rollout may assume:
 
 No automatic update mechanism exists in the binary: `id` does not check for, download or apply a newer build of itself. Every rollout is an operator action.
 
-## The hosted edition: scaffold status, not a live rollout
+## The hosted edition: deployment workflow and entitlement limits
 
-The hosted edition has no rollout to describe, because it is not deployed. Stating its status plainly, from its own files:
+`pkgs/id/hosted-worker/` separates its local test config from its declarative production deployment (#27686):
 
-- `pkgs/id/hosted-worker/` is a local-only scaffold. The header of its `wrangler.toml` states: this config is for `wrangler dev` and tests; no account-level deployment, production binding or billable resource is authorised by the package; deployment and the real-account jurisdiction canary are gated on issues #2285 and #3403.
-- Run locally, the hosted Worker's application fails closed by design: local workerd does not implement jurisdiction restrictions, so every fully-valid request receives `503` with the error `jurisdiction_unavailable`. That behaviour is the scaffold working as intended, not an outage.
-- `pkgs/id/worker-poc/` is a proof of concept for running one example world in a Worker isolate with journal equality against the native host. Its acceptance boxes are checked in its readme, and nothing in it is a production path. Its `d1-journal-poc/` subfolder is a second local-only probe with a placeholder database ID, run only with the local flag.
-- The hosted Worker's test suite does run in automation: `.github/workflows/id-hosted-worker-tests.yml` exists in the workflow set for the scaffold's tests. Test coverage of a scaffold is not a deployment.
+- **Production rollout (`.github/workflows/id-hosted-worker-deploy.yml` + `pkgs/id/hosted-worker/wrangler.deploy.toml`):** pushes to `main` touching `pkgs/id/hosted-worker/**` or the workflow (and manual `workflow_dispatch`) run `npm test`, deploy `id-hosted-worker` via `wrangler@4 deploy -c wrangler.deploy.toml` when Cloudflare credentials are configured, and smoke-check fail-closed endpoints at `https://id-hosted-worker.developing-today.workers.dev` (`/v1/objects/smoke` expecting `503 front_door_auth_unconfigured` or `401`, and `/v1/internal/migrations/status` expecting `503 migration_operator_disabled`).
+- **Entitlement-blocked omissions:** `wrangler.deploy.toml` binds the provisioned US/EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), D1 `TENANCY_DB` (`id-hosted-tenancy`), Durable Objects (`UserDO`, `TenantOpsDO`, `PublicPlaneDO`, and `BlobHolderDO` via `BLOB_HOLDERS` migration `v4`, #29557), `[vars]` `REGISTRY_CACHE_TTL_MS = "30000"` (#29625), and both Surface 7 cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep plus holder/meter steps, and `41 * * * *` for hourly `BlobHolderDO` backfill/dry sweeps and metering rollup #23109, #29562, #29651), while intentionally omitting `TENANT_WORKERS` (Workers for Platforms, HTTP 403 code 10121) and `BLOBS_FEDRAMP` / `WORLD_BLOBS_FEDRAMP` (R2 fedramp jurisdiction, HTTP 403 code 10003). `src/routing.ts` fails closed when those bindings are absent.
+- **Local dev and test scaffold (`pkgs/id/hosted-worker/wrangler.toml` + `.github/workflows/id-hosted-worker-tests.yml`):** `wrangler.toml` keeps all three jurisdiction R2 bindings (`us`/`eu`/`fedramp`) required by `test/routing.test.ts`. Run locally under `wrangler dev`, local workerd does not implement jurisdiction restrictions, so the application fails closed with `503` (`jurisdiction_unavailable`) by design.
+- **Non-production proofs:** `pkgs/id/worker-poc/` is a completed proof of concept for running one example world in a Worker isolate with journal equality against the native host, and its `d1-journal-poc/` subfolder is a local-only probe with placeholder database IDs; neither is deployed.
 
-When the gating issues close and a deployment is authorised, the rollout procedure belongs in this chapter, written in the same change that performs the first deployment, per [Keeping this book current](keeping-this-book-current.md). Until then, any text — in this book or elsewhere — that presents the hosted edition as a running service is wrong, and the concepts chapter keeps the same discipline: [The hosted edition](../concepts/hosted.md).
-
-Two neighbouring Worker workflows are not the hosted edition and do not change this status: `.github/workflows/id-mail-worker-publish.yml` and `.github/workflows/id-mail-worker-promote.yml` concern the separate mail worker. Their existence is not evidence that `id-hosted-worker` is published or promoted.
+Two neighbouring Worker workflows remain separate from the hosted edition: `.github/workflows/id-mail-worker-publish.yml` and `.github/workflows/id-mail-worker-promote.yml` manage the `mail` Worker in `nixos/services/id-mail/worker/`, not `id-hosted-worker`. See [The hosted edition](../concepts/hosted.md) and [Running a node: serve, worlds and the hosted edition](../operations/services.md).
 
 ## Pre-release Launchpad Explorer and Android CI
 

@@ -102,7 +102,7 @@ function persist() {
     saves.save(app,mine,mode);
     dirty = unsaved = false;
     message("warning","");
-    $("durable").textContent = "Town " + (slot+1) + " · Saved on this device";
+    $("durable").textContent = "Town " + (slot+1) + " · Cached locally · syncs on Launchpad";
     return true;
   } catch (e) {
     unsaved = true;
@@ -141,7 +141,7 @@ function adopt(state) {
   t = app.records();
   dirty = unsaved = false;
   message("warning","");
-  $("durable").textContent = "Town " + (slot+1) + " · Saves on this device";
+  $("durable").textContent = "Town " + (slot+1) + " · Cached locally · syncs on Launchpad";
   switchView();
   if (mine) pause();
 }

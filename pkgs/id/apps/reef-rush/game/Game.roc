@@ -4,6 +4,11 @@
 # The playable layer below wraps the simulation: a lure steers a school of 48
 # around the shrinking reef into four kelp beds, one after another. Each X
 # swims ten simulation ticks, so play advances only on input.
+import rng.Rng
+import kit.Record
+import lib.RocList
+import kit.Tape
+
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
 Reef : { x : I64, y : I64, radius : I64 }
@@ -261,38 +266,17 @@ seed_count = 90
 beds : List(Bed)
 beds = [{ x: 175, y: 150 }, { x: 825, y: 150 }, { x: 825, y: 850 }, { x: 175, y: 850 }]
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 budget : U64 -> U64
 budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } else { 44 }
 
 level_name : Model -> Str
 level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 ## A seeded order for the four beds.
 bed_order : U64 -> List(U64)
 bed_order = |s| {
     dealt = List.fold([4, 3, 2, 1], { rng: s + 1, left: [0, 1, 2, 3], picked: [] }, |acc, span| {
-        pick = sample(acc.rng, span)
+        pick = Rng.park_miller_sample(acc.rng, span)
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |b| b != chosen), picked: List.append(acc.picked, chosen) }
     })
@@ -341,7 +325,7 @@ swim_tick = |sim, target_x, target_y| {
 
 swim : Model -> Model
 swim = |m| {
-    sim = List.fold(indices(ticks_per_swim), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m)))
+    sim = List.fold(RocList.indices(ticks_per_swim), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m)))
     moves = m.moves + 1
     fed = if in_bed(sim, current_bed(m)) * 2 >= school_size { m.fed + 1 } else { m.fed }
     phase = if fed == 4 { "won" } else if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
@@ -362,7 +346,7 @@ steer = |m, key| {
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -414,7 +398,7 @@ square = |m, col, row| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(grid_rows), |row| Str.join_with(List.map(indices(grid_columns), |col| square(m, col, row)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(grid_rows), |row| Str.join_with(List.map(RocList.indices(grid_columns), |col| square(m, col, row)), "")), "\n")
 
 notice : Model -> Str
 notice = |m|
@@ -437,38 +421,26 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    total = points(m).to_str()
-    result = "{\"app_id\":\"reef-rush\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${total},\"outcome\":\"${m.phase}\",\"summary\":\"Reef Rush ${m.phase} on ${level_name(m)}, ${total} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${total},\"p1\":${total},\"beds\":${m.fed.to_str()},\"swims\":${m.moves.to_str()},\"ticks\":${m.sim.tick.to_str()},\"hash\":${state_hash(m.sim).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "reef-rush", title: "Reef Rush", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "beds", value: m.fed }, { name: "swims", value: m.moves }, { name: "ticks", value: m.sim.tick }, { name: "hash", value: state_hash(m.sim) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, step_key)
+
+step_key : Model, Str -> Model
+step_key = |m, key| update(m, 1, key)
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore re-swims the school from the seed.
 snapshot : Model -> Str
-snapshot = |m| "RR1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("RR1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("RR1") {
-        new_game(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            new_game(0)
-        } else {
-            replayed_game = play(begin(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replayed_game) == text { replayed_game } else { new_game(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "RR1", { seeds: seed_count, levels: 3, budget: max_path }, begin, step_key, snapshot) ?? new_game(0)
 
 ## ---- playable-layer tests ------------------------------------------------------
 
@@ -495,7 +467,7 @@ expect Str.contains(records(play(new_game(0), route_zero)), "\"outcome\":\"won\"
 
 expect {
     initial = begin(5, 3)
-    lost = List.fold(indices(44), initial, |m, _i| update(m, 1, "x"))
+    lost = List.fold(RocList.indices(44), initial, |m, _i| update(m, 1, "x"))
     retry = update(lost, 1, "r")
     lost.phase == "lost" and lost.moves == 44 and
         Str.contains(view(lost), "R retry same level") and

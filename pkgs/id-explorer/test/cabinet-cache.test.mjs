@@ -81,7 +81,7 @@ test("Only a network failure serves the isolated collection, removal disables fa
 test("Private, redirected, override, utility, and non-navigation requests remain untouched",async()=>{
   const {download,calls,visit}=fixture();
   await download();
-  for(const path of ["profile","progress","?app=checklist","?app=bricks&peer=1","?app=bricks&iroh=",
+  for(const path of ["profile","progress","run-keys.json","?app=checklist","?app=bricks&peer=1","?app=bricks&iroh=",
     "?app=bricks&seed=42","?app=bricks&app=bricks","?app=../bricks","club/pair.mjs",""])assert.equal(visit(path),undefined);
   for(const fields of [{method:"POST"},{mode:"cors"},{url:"https://other.invalid/try/player/?app=bricks"}])
     assert.equal(visit(undefined,fields),undefined);
@@ -92,8 +92,30 @@ test("Store leaves the personalized player shell and its profile to the network"
   const listeners={};
   const self={location:new URL(origin+"/try/store/sw.js"),addEventListener:(name,fn)=>listeners[name]=fn};
   runInNewContext(readFileSync(new URL("../store/sw.js",import.meta.url),"utf8"),{self,URL});
-  for(const path of ["/try/player","/try/player/?app=bricks","/try/player/profile","/try/player/progress"]) {
+  for(const path of ["/try/player","/try/player/?app=bricks","/try/player/profile","/try/player/progress","/try/player/run-keys.json"]) {
     const request={method:"GET",mode:"navigate",url:origin+path,headers:new Headers()};
     listeners.fetch({request,respondWith:()=>assert.fail("personalized HTML intercepted")});
+  }
+});
+
+test("oracle (#27706, #27740): cabinet-sw.js activate deletes only older numeric id-player-midway-v<N> caches",async()=>{
+  const baseScript=readFileSync(new URL("../player/cabinet-sw.js",import.meta.url),"utf8");
+  for(const [script,current,deleted] of [
+    [baseScript,"id-player-midway-v1",["id-player-midway-v0"]],
+    [baseScript.replace('const name = "id-player-midway-v1";','const name = "id-player-midway-v2";'),"id-player-midway-v2",["id-player-midway-v0","id-player-midway-v1"]],
+  ]){
+    const keep=[current,"id-player-midway-v9","id-player-midway-v1-preview","id-super-shell-15","id-launchpad-shell-v2","id-launchpad-assets-v1"];
+    const store=new Set([...keep,...deleted]);
+    let activate,done,claimed=0;
+    const self={
+      location:new URL(origin+"/try/player/cabinet-sw.js"),
+      addEventListener:(event,fn)=>{if(event==="activate")activate=fn;},
+      clients:{claim(){claimed++;}},
+    };
+    runInNewContext(script,{self,URL,Number,caches:{keys:async()=>[...store],delete:async k=>store.delete(k)}});
+    activate({waitUntil:p=>done=p});
+    await done;
+    assert.deepEqual([...store],keep);
+    assert.equal(claimed,1);
   }
 });

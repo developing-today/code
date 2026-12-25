@@ -51,3 +51,4 @@ mod implementation {
 - Prefer `pub(crate)` or `pub(super)` for internal cross-module helpers rather than `pub` inside private modules when the item is never meant to be re-exported.
 - Verify `pub(in ...)` paths reference ancestor modules directly without `use` aliases.
 - Audit `pub use` re-exports at crate boundaries to ensure internal implementation modules remain private without leaking unnameable types in public signatures.
+  - The Rust Reference, *Visibility and privacy*: https://doc.rust-lang.org/reference/visibility-and-privacy.html

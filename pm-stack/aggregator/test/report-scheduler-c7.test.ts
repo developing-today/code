@@ -99,15 +99,16 @@ describe("C7 daily report scheduler", () => {
     await appendReportRecord(file, sourceEvidenceRecord("ev-2", "2026-12-04T14:40:00.000Z", "Second update."));
     const refreshed = await ensureCurrentDailyReport(file, "2026-12-04T14:45:00.000Z");
     expect(refreshed.action).toBe("refreshed");
-    expect(refreshed.record?.id).not.toBe(created.record?.id);
-    expect(refreshed.record?.blocks.some((block) => block.text === "Second update.")).toBe(true);
+    if (!refreshed.record) throw new Error("Expected the refreshed report");
+    expect(refreshed.record.id).not.toBe(created.record?.id);
+    expect(refreshed.record.blocks.some((block) => block.text === "Second update.")).toBe(true);
 
     const repeated = await ensureCurrentDailyReport(file, "2026-12-04T14:50:00.000Z");
     expect(repeated.action).toBe("unchanged");
     const current = (await readCurrentReportRecords(file)).filter(
       (record) => record.period.id === "daily:2026-12-04:America/Chicago" && record.templateVersion === "c7-rollup-v1",
     );
-    expect(current.map((record) => record.id)).toEqual([refreshed.record?.id]);
+    expect(current.map((record) => record.id)).toEqual([refreshed.record.id]);
   });
 
   test("after soft close the scheduler does not rewrite the report", async () => {

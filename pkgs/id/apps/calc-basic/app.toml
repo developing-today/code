@@ -3,6 +3,8 @@ id = "calc-basic"
 name = "Calculator"
 version = "0.1.0"
 description = "Exact base-10 calculator: + - * / with precedence, parentheses, percent, ans and memory (MC/MR/M+/M-) on Roc Dec, so 0.1 + 0.2 = 0.3."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

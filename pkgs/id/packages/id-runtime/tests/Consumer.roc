@@ -56,20 +56,15 @@ expect match Debounce.remaining(Debounce.arm(10, 40), 35) {
     In(15) => Bool.True
     _ => Bool.False
 }
+expect Debounce.deadline(Debounce.arm(10, 40)) == Ok(50)
+expect Debounce.deadline(Debounce.idle) == Err(Idle)
 expect {
-    armed = Debounce.arm(10, 40)
-    disarmed = Debounce.cancel(armed)
-    !Debounce.is_armed(Debounce.idle) and
-        Debounce.is_armed(armed) and
-        !Debounce.is_armed(disarmed) and
-        !Debounce.is_due(armed, 9) and
-        !Debounce.is_due(armed, 49) and
-        Debounce.is_due(armed, 50) and
-        !Debounce.is_due(disarmed, 100)
+    flushed = Debounce.flush(Debounce.arm(10, 40))
+    flushed.fire and !Debounce.is_armed(flushed.state)
 }
-expect match (Debounce.deadline(Debounce.idle), Debounce.deadline(Debounce.arm(10, 40)), Debounce.deadline(Debounce.arm(18446744073709551610, 20))) {
-    (Idle, At(50), At(18446744073709551615)) => Bool.True
-    _ => Bool.False
+expect {
+    kept = Debounce.arm_unless_armed(Debounce.arm(10, 40), 25, 40)
+    Debounce.deadline(kept) == Ok(50)
 }
 
 # Oracle: stable partition by deadline after replacement and cancellation.
@@ -117,16 +112,20 @@ bounded = |state, depth| {
 }
 expect List.all([0, 1, 2, 3], |capacity| bounded(History.start("", capacity), 4))
 
-# Oracle: remaining, exhausted, and O(log ceiling) saturating total_wait match Backoff.next.
+# Oracle: Backoff remaining budget and saturating total_wait sum.
 expect Backoff.remaining(policy, 0) == 4
 expect Backoff.remaining(policy, 3) == 1
 expect Backoff.remaining(policy, 4) == 0
 expect Backoff.remaining(policy, 99) == 0
-expect !Backoff.exhausted(policy, 3)
-expect Backoff.exhausted(policy, 4)
 expect Backoff.total_wait(policy) == 53
-expect Backoff.total_wait({ initial: 25, ceiling: 19, retries: 3 }) == 57
-expect Backoff.total_wait({ initial: 0, ceiling: 100, retries: 10 }) == 0
-expect Backoff.total_wait({ initial: 10, ceiling: 0, retries: 10 }) == 0
-expect Backoff.total_wait({ initial: 10, ceiling: 100, retries: 0 }) == 0
-expect Backoff.total_wait({ initial: 1, ceiling: 18446744073709551615, retries: 18446744073709551615 }) == 18446744073709551615
+expect Backoff.total_wait({ initial: 5, ceiling: 19, retries: 0 }) == 0
+expect Backoff.total_wait({ initial: 18446744073709551615, ceiling: 18446744073709551615, retries: 4 }) == 18446744073709551615
+
+# Oracle: History can_undo, can_redo, and clear preserve current snapshot and capacity.
+expect !History.can_undo(History.start("a", 2))
+expect !History.can_redo(History.start("a", 2))
+expect History.can_undo(rewound) and History.can_redo(rewound)
+cleared : History.State
+cleared = History.clear(rewound)
+expect cleared.current == rewound.current and cleared.capacity == rewound.capacity
+expect !History.can_undo(cleared) and !History.can_redo(cleared)

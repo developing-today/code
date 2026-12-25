@@ -213,27 +213,6 @@ expect {
     empty = Page.reflow(0, 3, prior, NoFocus) ?? crash "valid empty list"
     truncated.start == 6 and truncated.end == 7 and empty.pages == 0
 }
-expect {
-    first = Page.window(10, 4, 0) ?? crash "first page"
-    mid = Page.step(10, 4, first, Next) ?? crash "second page"
-    last = Page.step(10, 4, mid, Last) ?? crash "last page"
-    clamped_next = Page.step(10, 4, last, Next) ?? crash "clamped next"
-    back = Page.step(10, 4, last, Previous) ?? crash "previous page"
-    home = Page.step(10, 4, last, First) ?? crash "first again"
-    clamped_prev = Page.step(10, 4, first, Previous) ?? crash "clamped prev"
-    empty = Page.window(0, 4, 0) ?? crash "empty page"
-    !Page.is_empty(first) and Page.is_empty(empty) and
-        Page.count(first) == 4 and Page.count(last) == 2 and Page.count(empty) == 0 and
-        !Page.has_previous(first) and Page.has_next(first) and
-        Page.has_previous(mid) and Page.has_next(mid) and
-        Page.has_previous(last) and !Page.has_next(last) and
-        Page.contains(mid, 4) and Page.contains(mid, 7) and !Page.contains(mid, 8) and
-        clamped_next.page == 2 and back.page == 1 and home.page == 0 and clamped_prev.page == 0
-}
-expect match Page.step(10, 0, { page: 0, pages: 0, start: 0, end: 0 }, Next) {
-    Err(ZeroSize) => Bool.True
-    _ => Bool.False
-}
 
 expect {
     reversed = Selected({ anchor: 7, cursor: 2 })
@@ -249,21 +228,57 @@ expect {
         and is_selection(Selection.after_insert_range(8, Selected({ anchor: 12, cursor: 1 }), 9, 1), 7, 1)
 }
 
-# Oracle: count, contains, select_all, clear, and is_empty agree with normalized bounds.
+# Oracle: select_all, count, contains, and collapse normalize stale bounds and preserve Empty.
+expect match Selection.select_all(0) {
+    Empty => Bool.True
+    Selected(_) => Bool.False
+}
+expect is_selection(Selection.select_all(1), 0, 0)
+expect is_selection(Selection.select_all(8), 0, 7)
 expect {
-    reversed = Selected({ anchor: 5, cursor: 2 })
-    all5 = Selection.select_all(5)
-    Selection.count(8, reversed) == 4 and
+    reversed = Selected({ anchor: 6, cursor: 2 })
+    Selection.count(8, reversed) == 5 and
+        Selection.count(5, reversed) == 3 and
+        Selection.count(0, reversed) == 0 and
+        Selection.count(8, Empty) == 0 and
         Selection.contains(8, reversed, 2) and
-        Selection.contains(8, reversed, 5) and
-        !Selection.contains(8, reversed, 1) and
-        !Selection.contains(8, reversed, 6) and
-        Selection.count(4, reversed) == 2 and
-        !Selection.contains(4, reversed, 4) and
-        Selection.count(5, all5) == 5 and
-        Selection.contains(5, all5, 0) and
-        Selection.contains(5, all5, 4) and
-        Selection.is_empty(0, all5) and
-        Selection.is_empty(5, Selection.select_all(0)) and
-        Selection.is_empty(8, Selection.clear(reversed))
+        Selection.contains(8, reversed, 6) and
+        Selection.contains(8, reversed, 1) == Bool.False and
+        Selection.contains(8, reversed, 7) == Bool.False and
+        Selection.contains(5, reversed, 5) == Bool.False and
+        Selection.contains(8, Empty, 0) == Bool.False
+}
+expect {
+    reversed = Selected({ anchor: 6, cursor: 2 })
+    stale = Selected({ anchor: 12, cursor: 2 })
+    empty_collapsed = match Selection.collapse(8, Empty, ToStart) {
+        Empty => Bool.True
+        Selected(_) => Bool.False
+    }
+    empty_collapsed and
+        is_selection(Selection.collapse(8, reversed, ToStart), 2, 2) and
+        is_selection(Selection.collapse(8, reversed, ToEnd), 6, 6) and
+        is_selection(Selection.collapse(8, reversed, ToAnchor), 6, 6) and
+        is_selection(Selection.collapse(8, reversed, ToCursor), 2, 2) and
+        is_selection(Selection.collapse(5, stale, ToEnd), 4, 4)
+}
+
+expect {
+    batch : List(Form.Entry)
+    batch = [
+        { name: "name", value: Text("ada") },
+        { name: "role", value: Text("admin") },
+        { name: "role", value: Text("editor") },
+        { name: "avatar", value: NonText },
+        { name: "extra", value: Text("x") },
+    ]
+    Form.text_or(batch, "name", "anon") == Ok("ada")
+        and Form.text_or(batch, "nick", "anon") == Ok("anon")
+        and Form.text_or(batch, "role", "guest") == Err({ field: "role", reason: Duplicate })
+        and Form.all_texts(batch, "role") == Ok(["admin", "editor"])
+        and Form.all_texts(batch, "none") == Ok([])
+        and Form.all_texts(batch, "avatar") == Err({ field: "avatar", reason: NotText })
+        and Form.field_names(batch) == ["name", "role", "avatar", "extra"]
+        and Form.unexpected_fields(batch, ["name", "role"]) == ["avatar", "extra"]
+        and Form.failure_count(batch, ["name", "role", "avatar", "missing"]) == 3
 }

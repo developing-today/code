@@ -24,6 +24,26 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
     values : DenseGrid(a) -> List(a)
     values = |grid| grid.cells
 
+    ## Total number of cells stored in the grid.
+    len : DenseGrid(a) -> U64
+    len = |grid| List.len(grid.cells)
+
+    ## Whether `(x, y)` lies inside the grid's bounds.
+    contains : DenseGrid(a), U64, U64 -> Bool
+    contains = |grid, x, y| x < grid.columns and y < grid.rows
+
+    ## Count cells satisfying `predicate` without allocating an intermediate list.
+    count_if : DenseGrid(a), (a -> Bool) -> U64
+    count_if = |grid, predicate| List.fold(grid.cells, 0, |total, cell|
+        if predicate(cell) { total + 1 } else { total })
+
+    ## Transform a single in-bounds cell in place, leaving all other cells intact.
+    update : DenseGrid(a), U64, U64, (a -> a) -> Try(DenseGrid(a), [Outside])
+    update = |grid, x, y, transform| match get(grid, x, y) {
+        Err(Outside) => Err(Outside)
+        Ok(current) => set(grid, x, y, transform(current))
+    }
+
     get : DenseGrid(a), U64, U64 -> Try(a, [Outside])
     get = |grid, x, y| match offset(grid, x, y) {
         Err(Outside) => Err(Outside)
@@ -48,6 +68,66 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
     set = |grid, x, y, value| match replace(grid, x, y, value) {
         Err(Outside) => Err(Outside)
         Ok(updated) => Ok(updated.grid)
+    }
+
+    ## Apply at most 256 ordered row-major point replacements. Ties and
+    ## reversed order fail. No partial grid is returned on refusal.
+    set_cells : DenseGrid(a), List({ x : U64, y : U64, value : a }), U64 -> Try(DenseGrid(a), [InvalidSource, OverCellBudget, Outside, Unordered])
+    set_cells = |grid, edits, max_changed| {
+        if List.len(edits) > 256 or List.len(edits) > max_changed { Err(OverCellBudget) }
+        else { match count_cells(grid.columns, grid.rows, 65_536) {
+            Err(_) => Err(InvalidSource)
+            Ok(count) => if List.len(grid.cells) != count { Err(InvalidSource) }
+                else {
+                    changed = List.fold_until(edits, Ok((0.U64, grid.cells)), |acc, edit| match acc {
+                        Err(reason) => Break(Err(reason))
+                        Ok((minimum, cells)) => match offset(grid, edit.x, edit.y) {
+                            Err(Outside) => Break(Err(Outside))
+                            Ok(at) => if at < minimum { Break(Err(Unordered)) }
+                                else { match List.replace(cells, at, edit.value) {
+                                    Err(_) => Break(Err(InvalidSource))
+                                    Ok(replaced) => Continue(Ok((at + 1, replaced.list)))
+                                } }
+                        }
+                    })
+                    match changed {
+                        Err(reason) => Err(reason)
+                        Ok((_, cells)) => Ok({ ..grid, cells })
+                    }
+                }
+        } }
+    }
+
+    ## Produce a canonical patch accepted by set_cells. The caller's
+    ## equivalence predicate defines which cells need replacements.
+    changed_cells : DenseGrid(a), DenseGrid(a), U64, (a, a -> Bool) ->
+        Try(List({ x : U64, y : U64, value : a }), [InvalidSource, ShapeMismatch, OverCellBudget])
+    changed_cells = |before, after, max_changed, same| {
+        if before.columns != after.columns or before.rows != after.rows { Err(ShapeMismatch) }
+        else { match count_cells(before.columns, before.rows, 65_536) {
+            Err(_) => Err(InvalidSource)
+            Ok(count) => if List.len(before.cells) != count or List.len(after.cells) != count {
+                Err(InvalidSource)
+            } else {
+                limit = if max_changed < 256 { max_changed } else { 256 }
+                changes = List.fold_until(after.cells, Ok((0.U64, [])), |prior, next| match prior {
+                    Err(reason) => Break(Err(reason))
+                    Ok((index, edits)) => match List.get(before.cells, index) {
+                        Err(_) => Break(Err(InvalidSource))
+                        Ok(old) => if same(old, next) { Continue(Ok((index + 1, edits))) }
+                            else if List.len(edits) >= limit { Break(Err(OverCellBudget)) }
+                            else {
+                                edit = { x: index % before.columns, y: index / before.columns, value: next }
+                                Continue(Ok((index + 1, List.append(edits, edit))))
+                            }
+                    }
+                })
+                match changes {
+                    Err(reason) => Err(reason)
+                    Ok((_, edits)) => Ok(edits)
+                }
+            }
+        } }
     }
 
     ## Copy a rectangular row-major viewport. The caller must request the
@@ -81,6 +161,24 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
             clipped_x = if width < available_x { width } else { available_x }
             clipped_y = if height < available_y { height } else { available_y }
             window(grid, x, y, clipped_x, clipped_y, max_cells)
+        }
+    }
+
+    ## Read only the visible overlap of a non-wrapping signed viewport.
+    ## Offsets describe how many columns/rows were clipped from its origin.
+    ## The budget limits copied cells, not the size of the requested view.
+    clipped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try({ grid : DenseGrid(a), skip_columns : U64, skip_rows : U64 }, [Empty, OverCellBudget, Outside])
+    clipped_window_signed = |grid, x, y, width, height, max_cells| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else {
+            match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+                (Ok(visible_x), Ok(visible_y)) =>
+                    match window(grid, visible_x.destination, visible_y.destination, visible_x.count, visible_y.count, max_cells) {
+                        Ok(cropped) => Ok({ grid: cropped, skip_columns: visible_x.source, skip_rows: visible_y.source })
+                        Err(problem) => Err(problem)
+                    }
+                _ => Err(Outside)
+            }
         }
     }
 
@@ -137,6 +235,38 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Read a signed world coordinate while preserving the positive
+    ## modulo behavior of the existing unsigned cell lookup.
+    get_wrapped_signed : DenseGrid(a), I64, I64 -> Try(a, [InvalidSource])
+    get_wrapped_signed = |grid, x, y| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => get_wrapped(grid, origin.x, origin.y)
+    }
+
+    ## Read a bounded wrapping viewport whose camera can start west or
+    ## north of zero. Normalize before adding the viewport offsets.
+    wrapped_window_signed : DenseGrid(a), I64, I64, U64, U64, U64 -> Try(DenseGrid(a), [Empty, OverCellBudget, InvalidSource])
+    wrapped_window_signed = |grid, x, y, width, height, max_cells| match signed_origin(grid, x, y) {
+        Err(InvalidSource) => Err(InvalidSource)
+        Ok(origin) => wrapped_window(grid, origin.x, origin.y, width, height, max_cells)
+    }
+
+    signed_origin : DenseGrid(a), I64, I64 -> Try({ x : U64, y : U64 }, [InvalidSource])
+    signed_origin = |grid, x, y| match count_cells(grid.columns, grid.rows, 65536) {
+        Err(_) => Err(InvalidSource)
+        Ok(_) => Ok({ x: normalize_signed(x, grid.columns), y: normalize_signed(y, grid.rows) })
+    }
+
+    normalize_signed : I64, U64 -> U64
+    normalize_signed = |position, extent| {
+        # The validated extent is nonzero and at most 65,536.
+        # Never negate the input, which may be the smallest signed value.
+        size = U64.to_i64_wrap(extent)
+        remainder = position % size
+        nonnegative = if remainder < 0 { remainder + size } else { remainder }
+        I64.to_u64_wrap(nonnegative)
+    }
+
     ## Paste an entire rectangle without wrapping, clipping or modifying the
     ## source. The budget limits changed cells, not the size of the source.
     paste : DenseGrid(a), U64, U64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
@@ -148,6 +278,49 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
             Ok(write_rows(grid, x, y, patch.columns, patch.rows, |row|
                 List.take_first(List.drop_first(patch.cells, row * patch.columns), patch.columns)
             ))
+        }
+    }
+
+    ## Paste the visible overlap of a signed patch origin. Fully offscreen
+    ## patches return Outside. Count only copied cells against max_changed.
+    ## Neither source nor destination is modified on refusal.
+    paste_clipped : DenseGrid(a), I64, I64, U64, DenseGrid(a) -> Try(DenseGrid(a), [OverCellBudget, Outside])
+    paste_clipped = |grid, x, y, max_changed, patch| {
+        match (clip_axis(x, grid.columns, patch.columns), clip_axis(y, grid.rows, patch.rows)) {
+            (Ok(visible_x), Ok(visible_y)) => {
+                width = visible_x.count
+                height = visible_y.count
+                if width * height > max_changed { Err(OverCellBudget) }
+                else {
+                    Ok(write_rows(grid, visible_x.destination, visible_y.destination, width, height, |row|
+                        List.take_first(List.drop_first(patch.cells, (visible_y.source + row) * patch.columns + visible_x.source), width)
+                    ))
+                }
+            }
+            _ => Err(Outside)
+        }
+    }
+
+    clip_axis : I64, U64, U64 -> Try({ source : U64, destination : U64, count : U64 }, [Outside])
+    clip_axis = |position, destination_size, source_size| {
+        if position < 0 {
+            # Take the magnitude without negating I64.min. A requested
+            # extent may exceed I64.max even though the overlap is bounded.
+            source = I64.to_u64_wrap(-(position + 1)) + 1
+            if source >= source_size { Err(Outside) }
+            else {
+                remaining = source_size - source
+                count = if remaining < destination_size { remaining } else { destination_size }
+                Ok({ source, destination: 0, count })
+            }
+        } else {
+            destination = I64.to_u64_wrap(position)
+            if destination >= destination_size { Err(Outside) }
+            else {
+                available = destination_size - destination
+                count = if source_size < available { source_size } else { available }
+                Ok({ source: 0, destination, count })
+            }
         }
     }
 
@@ -183,6 +356,19 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
                 Ok(write_rows(grid, x, y, width, height, |_| stripe))
             }
         }
+    }
+
+    ## Fill only the visible intersection of a signed rectangle and the grid.
+    ## The budget counts visible writes, including cells already equal to value.
+    ## Empty rectangles and rectangles wholly outside the grid are refused.
+    fill_rectangle_clipped : DenseGrid(a), I64, I64, U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    fill_rectangle_clipped = |grid, x, y, width, height, max_changed, value| {
+        if width == 0 or height == 0 { Err(Empty) }
+        else { match (clip_axis(x, grid.columns, width), clip_axis(y, grid.rows, height)) {
+            (Ok(horizontal), Ok(vertical)) =>
+                fill_rectangle(grid, horizontal.destination, vertical.destination, horizontal.count, vertical.count, max_changed, value)
+            _ => Err(Outside)
+        } }
     }
 
     ## Copy a rectangle within one grid, as if the source were captured
@@ -393,5 +579,22 @@ expect match (
     DenseGrid.fill_rectangle(window_fixture, 3, 1, 2, 2, 4, 77),
 ) {
     (Err(OverCellBudget), Err(Empty), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
+
+expect DenseGrid.len(window_fixture) == 12
+expect DenseGrid.contains(window_fixture, 3, 2)
+expect !DenseGrid.contains(window_fixture, 4, 0)
+expect !DenseGrid.contains(window_fixture, 0, 3)
+expect DenseGrid.count_if(window_fixture, |v| v % 2 == 0) == 6
+
+expect match DenseGrid.update(window_fixture, 2, 1, |v| v + 100) {
+    Err(_) => Bool.False
+    Ok(updated) => DenseGrid.get(updated, 2, 1) == Ok(106)
+        and DenseGrid.get(window_fixture, 2, 1) == Ok(6)
+}
+
+expect match DenseGrid.update(window_fixture, 4, 1, |v| v + 1) {
+    Err(Outside) => Bool.True
     _ => Bool.False
 }

@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {bindDrafts,draftShelf,indexVault,markdownFileName,matchesNote,readMarkdown} from "../player/vault.mjs";
+import {
+  applyWikilinkCompletion,
+  bindDrafts,
+  draftShelf,
+  filterGraphWikilinkResults,
+  findWikilinkQuery,
+  indexVault,
+  markdownFileName,
+  matchesNote,
+  rankLocalWikilinkMatches,
+  readMarkdown,
+} from "../player/vault.mjs";
 
 test("Roc determines which links count, including aliases and absent targets",()=>{
   // Oracle: the guest's directed edge list, never Markdown parsed by the UI.
@@ -136,4 +147,41 @@ test("Markdown import preserves the original bytes and rejects binary files",asy
     await assert.rejects(readMarkdown(new File([Uint8Array.from(bytes)],"bad.md")),/UTF-8/);
   }
   await assert.rejects(readMarkdown({size:512*1024+1}),/portable save limit/);
+});
+
+test("oracle: wikilink autocomplete detects open [[ queries and absorbs existing closing brackets",()=>{
+  assert.deepEqual(findWikilinkQuery("See [[Tes",9),{start:4,end:9,query:"Tes"});
+  assert.deepEqual(findWikilinkQuery("See [[Tes]] after",9),{start:4,end:11,query:"Tes"});
+  assert.equal(findWikilinkQuery("Closed [[Test]] here",20),null);
+  assert.equal(findWikilinkQuery("Broken [[line\nnext",18),null);
+  assert.equal(findWikilinkQuery("No brackets here",5),null);
+
+  const m = findWikilinkQuery("Plan [[Tr]] next",9);
+  assert.deepEqual(applyWikilinkCompletion("Plan [[Tr]] next",m,"Trip"),{value:"Plan [[Trip]] next",cursor:13});
+  const open = findWikilinkQuery("Plan [[Tr",9);
+  assert.deepEqual(applyWikilinkCompletion("Plan [[Tr",open,"Trip"),{value:"Plan [[Trip]]",cursor:13});
+});
+
+test("oracle: local wikilink ranking prioritizes prefix matches and graph filter excludes external code/docs",()=>{
+  const notes = new Map([
+    ["Notes on trips",{name:"Notes on trips",content:""}],
+    ["Trip",{name:"Trip",content:""}],
+    ["Trip log",{name:"Trip log",content:""}],
+  ]);
+  const drafts = new Map([[Symbol(),{name:"Trip draft",content:""}],[Symbol(),{name:"Trip",content:""}]]);
+  assert.deepEqual(
+    rankLocalWikilinkMatches(notes,drafts,"trip").map(x=>x.label),
+    ["Trip","Trip draft","Trip log","Notes on trips"],
+  );
+
+  const filtered = filterGraphWikilinkResults([
+    {id:"g1",object:{kind:"note",label:"Atlas Note"}},
+    {id:"c1",object:{kind:"external_code",label:"main.rs"}},
+    {id:"c2",object:{kind:"external_doc",label:"README.md"}},
+    {id:"c3",room:"code",object:{kind:"file",label:"app.js"}},
+    {id:"g2",object:{kind:"post",label:"Forum Topic"}},
+    {id:"g1",object:{kind:"note",label:"Duplicate"}},
+  ]);
+  assert.deepEqual(filtered.map(x=>x.id),["g1","g2"]);
+  assert.deepEqual(filtered.map(x=>x.source),["graph","graph"]);
 });

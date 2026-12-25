@@ -56,9 +56,16 @@ export function contactResponse(storage,viewer,admit,data,reply,problem,notify){
     }
     if (action==="block"){
       if (!edge()?.blocked && sql("SELECT count(*) AS n FROM social_edges WHERE owner=? AND blocked=1",viewer)[0].n>=500)return full();
+      const subjectBlockedViewer=sql("SELECT 1 FROM social_edges WHERE owner=? AND peer=? AND blocked=1",subject,viewer).length>0;
+      const hadPair=Boolean(link);
       sql("INSERT OR REPLACE INTO social_edges VALUES(?,?,1)",viewer,subject);
       sql("DELETE FROM social_pairs WHERE a=? AND b=?",a,b);
-      notice={actors:[viewer,subject],event:{type:"social",action:"block",from:viewer,subject}};
+      // Never disclose a private block action to the blocked target or allow a
+      // blocked sender to harass the blocker via repeated block/unblock events.
+      notice=[{actors:[viewer],event:{type:"social",action:"block",from:viewer,subject}}];
+      if (hadPair && !subjectBlockedViewer) {
+        notice.push({actors:[subject],event:{type:"social",action:"disconnect",subject:viewer}});
+      }
       return state();
     }
     if (edge()?.blocked)return denied();
@@ -100,6 +107,8 @@ export function contactResponse(storage,viewer,admit,data,reply,problem,notify){
       if (!prior){
         const now=Date.now();
         sql("INSERT INTO social_messages(a,b,sender,nonce,text,created) VALUES(?,?,?,?,?,?)",a,b,viewer,nonce,text,now);
+        sql(`DELETE FROM social_messages WHERE a=? AND b=? AND id NOT IN (
+          SELECT id FROM social_messages WHERE a=? AND b=? ORDER BY id DESC LIMIT 500)`,a,b,a,b);
         sql("UPDATE social_pairs SET recent=? WHERE a=? AND b=?",now,a,b);
         notice={actors:[viewer,subject],event:{type:"social",action:"send",from:viewer,subject,ticket}};
       }
@@ -110,7 +119,9 @@ export function contactResponse(storage,viewer,admit,data,reply,problem,notify){
     return reply({viewer,subject,ticket,messages,before:rows.length>40?messages[0].id:null});
   });
   if (notice && notify) {
-    try { notify(notice.actors, notice.event); } catch { /* Best-effort live notification. */ }
+    for (const item of Array.isArray(notice) ? notice : [notice]) {
+      try { notify(item.actors, item.event); } catch { /* Best-effort live notification. */ }
+    }
   }
   return result;
 }

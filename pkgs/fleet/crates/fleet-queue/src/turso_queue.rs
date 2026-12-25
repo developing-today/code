@@ -52,7 +52,7 @@ mod closed_bound;
 mod core;
 pub mod ctx_scope;
 #[cfg(all(test, feature = "queue-broker"))]
-mod hrana_double;
+pub(crate) mod hrana_double;
 mod label_enrich;
 mod lane_share;
 mod lifecycle;
@@ -4090,6 +4090,22 @@ mod tests {
             "only the race-loss branch consumes the race budget"
         );
         assert!(pick.contains("skipped >= 32"), "race budget unchanged");
+    }
+
+    #[test]
+    fn priority_recheck_preserves_external_wait_23208() {
+        let mut row = claimable_row(valid_payload());
+        row["priority"] = json!(15);
+        row["status"] = json!("blocked");
+        row["last_error"] =
+            json!("quarantined by claim path: packet.priority: 15 is not on the design scale");
+        row["ready_condition"] = json!({"kind": "external", "event": "event_drain_report"});
+        assert_eq!(
+            quarantine_recheck_verdict(&row),
+            QuarantineRecheck::NotApplicable
+        );
+        row["ready_condition"] = Value::Null;
+        assert_eq!(quarantine_recheck_verdict(&row), QuarantineRecheck::Release);
     }
 
     #[test]

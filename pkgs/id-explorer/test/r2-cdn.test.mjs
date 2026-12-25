@@ -860,3 +860,40 @@ test("ORA-R2-H1-SECRET: Default_Ignorable_Code_Point, U+2800, lone surrogates, a
   assert.equal(emojiRes.status, 200);
   assert.equal(await emojiRes.text(), "TOP_SECRET");
 });
+
+test("ORA-R2-WAVE2-POLISH: mintSignedR2Url reads opts.secret once (TOCTOU-safe) and r2CacheHeaders strips C1 controls", async () => {
+  const { mintSignedR2Url, r2CacheHeaders } = await workerModPromise;
+  const key = "launchpad-private/v1/owner_123456/11111111-2222-4333-8444-555555555555";
+  const now = Math.floor(Date.now() / 1000);
+
+  // (c) Hostile getter returns a valid secret on first read and an invalid/different value on any second read.
+  let reads = 0;
+  const opts = {
+    kind: "blob",
+    key,
+    ttlSeconds: 60,
+    nowSeconds: now,
+    get secret() {
+      reads++;
+      return reads === 1 ? "stable-first-secret" : "mutated-second-secret";
+    },
+  };
+  const minted = await mintSignedR2Url(opts);
+  assert.equal(reads, 1, "mintSignedR2Url must read opts.secret exactly once");
+  const expected = await mintSignedR2Url({
+    kind: "blob",
+    key,
+    secret: "stable-first-secret",
+    ttlSeconds: 60,
+    nowSeconds: now,
+  });
+  assert.equal(minted.sig, expected.sig, "signature must match the single captured secret value");
+
+  // (e) C1 controls (\u0080-\u009f) are stripped cleanly (never percent-encoded as %C2%80..%C2%9F in filename*).
+  const c1Headers = new Headers(r2CacheHeaders({ visibility: "private", filename: "a\u0080b\u0085c\u009fd.bin" }));
+  assert.equal(c1Headers.get("content-disposition"), 'attachment; filename="a_b_c_d.bin"');
+  const mixedHeaders = new Headers(r2CacheHeaders({ visibility: "private", filename: "caf\u00e9\u0085.bin" }));
+  const cd = mixedHeaders.get("content-disposition");
+  assert.equal(cd, 'attachment; filename="caf__.bin"; filename*=UTF-8\'\'caf%C3%A9_.bin');
+  assert.doesNotMatch(cd, /%C2%(?:8[0-9A-F]|9[0-9A-F])/i);
+});

@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <meta name="theme-color" content="#0a131e" />
     <title>Lantern Trail · Loomdeep</title>
     <link rel="stylesheet" href="./trail.css" />
@@ -37,7 +40,24 @@
             <h1>Lantern Trail</h1>
           </div>
         </div>
-        <button id="undo" disabled>↶ Undo</button>
+        <button id="undo" disabled>
+          <svg
+            aria-hidden="true"
+            focusable="false"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style="vertical-align: -0.2em"
+          >
+            <path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 5 5" />
+          </svg>
+          Undo
+        </button>
         <button id="journal">Journal</button>
         <button id="menu" aria-label="Settings, saves and game modes">
           ☰
@@ -113,7 +133,8 @@
       <span id="autosave"></span>
       <a href="./hollow.html">Mine &amp; build in Bell Hollow</a>
       <a href="./">Shared worlds</a
-      ><a href="../player/?app=loomdeep">Code arena</a>
+      ><a href="../player/?app=loomdeep">Code arena</a
+      ><a href="/try/store/">Launchpad</a>
     </footer>
     <dialog
       id="jobPreview"

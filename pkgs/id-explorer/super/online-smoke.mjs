@@ -41,7 +41,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -94,7 +94,7 @@ async function joinVisitor(name,mobile=false) {
   })
   const page=await context.newPage()
   page.setDefaultTimeout(30000)
-  const visitor={name,context,page,welcomes:[],trips:[],poses:[],chat:[],acks:[],departures:[]}
+  const visitor={name,context,page,welcomes:[],trips:[],catchUp:[],poses:[],chat:[],acks:[],departures:[]}
   clients.push(visitor)
   page.on('pageerror',error=>errors.push(name+' '+error.message))
   page.on('websocket',ws=>{
@@ -103,6 +103,7 @@ async function joinVisitor(name,mobile=false) {
       if(String(payload).includes('FizzyPeach77'))errors.push('Private petname sent to server')
       const m=JSON.parse(String(payload))
       if(m.type==='trip')visitor.trips.push(m)
+      if(m.type==='pose'&&m.catchUp)visitor.catchUp.push(...m.points)
     })
     ws.on('framereceived',({payload})=>{
       const m=JSON.parse(String(payload))
@@ -126,23 +127,23 @@ async function joinVisitor(name,mobile=false) {
   await page.getByRole('button',{name:'Save',exact:true}).click()
   return visitor
 }
-async function chat(sender,receiver,text) {
+async function chat(sender,receiver,text,global=false) {
   const page=sender.page
   const start=performance.now()
   await page.locator('#talk').click()
+  if(global)await page.getByLabel('Chat channel').selectOption('global')
   await page.locator('#compose input').fill(text)
   await page.locator('#compose button[type=submit],#compose button:not([type])').click()
-  const event=await until('peer chat',()=>receiver.chat.find(m=>m.text===text))
+  const event=await until('peer chat',()=>receiver.chat.find(m=>m.text===(global?'/g ':'')+text))
   assert.equal(event.player.id,sender.id)
   assert.equal(event.player.name,sender.name)
   console.log('Chat UI to peer frame, including Playwright input (ms)',Math.round(performance.now()-start))
   await menu(receiver.page)
-  await receiver.page.locator('#content p').filter({hasText:sender.name+' · '+text}).waitFor()
+  await receiver.page.locator('#content p').filter({hasText:sender.name+(global?' [Global]':'')+' · '+text}).waitFor()
   await close(receiver.page)
 }
-async function move(page,key,field,goal,run=false) {
+async function move(page,key,field,goal) {
   const direction=['ArrowLeft','ArrowUp'].includes(key)?-1:1
-  if(run)await page.keyboard.down('Shift')
   await page.keyboard.down(key)
   try {
     await page.waitForFunction(([axis,target,d])=>{
@@ -151,7 +152,6 @@ async function move(page,key,field,goal,run=false) {
     },[field,goal,direction])
   } finally {
     await page.keyboard.up(key)
-    if(run)await page.keyboard.up('Shift')
   }
   console.log(key,await position(page))
 }
@@ -172,9 +172,11 @@ try {
   const target=new URL(await page.locator('#panel iframe').getAttribute('src'))
   assert.equal(target.origin,service.origin)
   assert.equal(target.pathname,'/try/player/')
-  assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super'})
+  // Feedback retains the Super return route without entering cabinet mode.
+  assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super',return:'super'})
   await close(page)
-  await move(page,'ArrowLeft','x',-700)
+  // Stay inside the 96 px two-way Say radius, even while facing away.
+  await move(page,'ArrowLeft','x',-600)
   await chat(a,b,'Meet me at the desk')
   await chat(b,a,'See you upstairs')
   await menu(page)
@@ -188,10 +190,14 @@ try {
     await until('peer expression '+label,()=>b.poses.some(p=>p.id===a.id&&p.emote===value))
   }
   await capture(b.page,'sticker')
+  // The solid reception partition ends at x=840. Walk around it via Hall.
+  await move(page,'ArrowDown','y',3250)
+  await move(page,'ArrowRight','x',928)
+  await move(page,'ArrowUp','y',2230)
   await move(page,'ArrowLeft','x',-786)
-  await move(page,'ArrowUp','y',1322,true)
-  await move(page,'ArrowRight','x',-12,true)
-  await move(page,'ArrowUp','y',16,true)
+  await move(page,'ArrowUp','y',1322)
+  await move(page,'ArrowRight','x',-12)
+  await move(page,'ArrowUp','y',16)
   const hint=text=>page.locator('#hint').filter({hasText:text}).waitFor()
   await hint('Tube')
   await until('peer sees warehouse arrival',()=>b.poses.some(p=>p.id===a.id&&p.y<220))
@@ -215,9 +221,9 @@ try {
   await map.getByRole('button',{name:'OK',exact:true}).click()
   await page.waitForFunction(()=>+document.querySelector('#world').dataset.x>15000)
   const middle=await position(page)
-  assert.ok(middle.x>0&&middle.x<101*1088)
+  assert.ok(middle.x>0&&middle.x<101*2176)
   await capture(page,'crossing')
-  const far={x:101*1088,y:-2*896},home={x:0,y:0}
+  const far={x:101*2176,y:-2*1792},home={x:0,y:0}
   const arrived=async(place,label)=>{
     await hint(label)
     assert.deepEqual(await position(page),place)
@@ -229,7 +235,8 @@ try {
   await arrived(far,'101. 2.')
   await capture(page,'arrival')
   await page.keyboard.press('x')
-  await map.locator('nav button').filter({hasText:'0. 0.'}).first().click()
+  await map.locator('nav button').filter({hasText:'0,0'}).first().click()
+  assert.equal(await map.locator('canvas').count(),0,'the return keypad has no map')
   await go.click()
   await arrived(home,'Tube')
   assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[
@@ -246,8 +253,36 @@ try {
   await hint('Tube')
   await page.keyboard.press('x')
   await map.locator('nav button').filter({hasText:'101. 2.'}).waitFor()
+  assert.equal(await map.locator('canvas').count(),0,'the walk-in keypad has no map')
+  assert.equal(await map.getByLabel('X',{exact:true}).inputValue(),'101')
+  assert.equal(await map.getByLabel('Y',{exact:true}).inputValue(),'2')
   await capture(page,'restored')
   await close(page)
+
+  // Disconnect only this browser, walk a corner and rejoin. The two
+  // endpoints are visible to the player, the Worker and a second visitor.
+  await a.context.setOffline(true)
+  await page.locator('#status').filter({hasText:'Offline'}).waitFor()
+  await count(b.page,1)
+  await page.keyboard.press('x')
+  await hint('Maintenance')
+  assert.equal(await page.locator('#panel').isVisible(),false)
+  await move(page,'ArrowUp','y',-115)
+  await move(page,'ArrowLeft','x',-90)
+  await page.locator('#world[data-motion="idle"]').waitFor()
+  const walked=await position(page)
+  const atWalk=p=>p&&Math.round(p.x)===walked.x&&Math.round(p.y)===walked.y
+  assert.ok(walked.y<=-115&&walked.x<=-90)
+  await a.context.setOffline(false)
+  await until('reconnected as original visitor',()=>a.welcomes[2]?.id===a.id)
+  await until('Worker accepts the offline endpoint',()=>atWalk(a.acks.at(-1)))
+  await until('peer sees the recovered visitor',()=>b.poses.some(p=>p.id===a.id&&atWalk(p)))
+  assert.ok(a.catchUp.length>=2&&atWalk(a.catchUp.at(-1)))
+  await count(page,2)
+  assert.deepEqual(await position(page),walked)
+  assert.equal(await page.locator('#recover').isVisible(),false)
+  await capture(page,'reconnected')
+  console.log('PASS · offline tube maintenance, walking around a corner and verified rejoin',walked)
   // A guest can block and later undo a block. They cannot file reports.
   const press=async (p,name)=>p.getByRole('button',{name,exact:true}).click()
   await menu(b.page)
@@ -292,7 +327,8 @@ try {
   await press(b.page,'Confirm clear all')
   assert.doesNotMatch(await b.page.locator('#content').textContent(),/FizzyPeach77/)
   await close(b.page)
-  await chat(a,b,'Back in the lobby')
+  // The speaker is in the Warehouse and the listener in Reception.
+  await chat(a,b,'Back in the lobby',true)
   console.log('PASS · guest report boundary, room block, private restore, unblock and fresh chat')
   a.departures.length=0
   await b.context.close()

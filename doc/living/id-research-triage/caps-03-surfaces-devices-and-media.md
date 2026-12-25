@@ -86,3 +86,18 @@
 - **Acceptance sketch**:
   1. Add optional `[platforms.transport]` parsing to `app.toml` manifest schema (backward-compatible).
   2. Emit non-blocking pre-flight upgrade advisories when the active transport degrades below declared thresholds.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0024` | 2 | **Clustered -> Packet C3-A** | `speech.*` conversational audio capability family verification in shipped catalog (relates to `#20421` routed speech). |
+| `IDEA-0058` | 3 | **Clustered -> Packet C3-B** | Three-axis capability taxonomy across web, ESP32/MQTT, and text/audio surfaces (`device.info`, `form.*`, `loc.*`, `media.*`, `speech.*`). |
+| `IDEA-0066` | 3 | **Clustered -> Packet C3-B** | Client-side capability providers (camera, location, speech) under a default-excluded ceiling and two-key grant rule. |
+| `IDEA-0068` | 3 | **Clustered -> Packet C3-C** | Concrete bug/bound fix: `MediaStream::push_frame` must reject frames before exceeding cumulative artifact ceiling instead of only checking at finalization. |
+| `IDEA-0074` | 3 | **Clustered -> Packet C3-B** | `loc.*` location capabilities with accuracy ceiling and per-use consent. |
+| `IDEA-0075` | 3 | **Clustered -> Packet C3-D** | MQTT device bridge `id.device.v1` (`#2343`, relates to `#5783` ESP32 hardware line). |
+| `IDEA-0076` | 3 | **Clustered -> Packet C3-A** | Plain audio-out provider in capability catalog (stop overloading `speech.synthesize` for Bevy presenter audio). |
+| `IDEA-0077` | 3 | **Clustered -> Packet C3-E** | Presentation capability tiers via local TTY probe with safe fallback (not `$TERM` or in-band negotiation). |
+| `IDEA-0082` | 3 | **Clustered -> Packet C3-E** | Shared `world-terminal` module for SSH and iroh adapters. |
+| `IDEA-0083` | 3 | **Flagged: stale/broad TODO umbrella** | "Web UI 1:1 capability parity with the CLI, plus web REPL (`TODO.md`)" is an unbounded multi-epic umbrella rather than an issue-ready packet; split per CLI command family if pursued. |
+| `IDEA-0590` | 2 | **Deduped -> open `#21545`** | Async `http.request` v2 world capability is already filed as `#21545`. |
+| `IDEA-0592` | 3 | **Deduped -> open `#21547`** | Outbound `ws.connect` world capability and `net.connect` executor is already filed as `#21547`. |
+| `IDEA-0596` | 3 | **Clustered -> Packet C3-F** | Machine-readable `[platforms.transport]` suitability declarations in `app.toml` and pre-flight upgrade advisories. |

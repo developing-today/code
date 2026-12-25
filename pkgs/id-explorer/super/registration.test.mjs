@@ -71,7 +71,7 @@ test('S12 return oracle • an unopened target is rejected even if supplied in a
   await ws.post(request(origin,far))
   assert.equal((await ws.post(depart(origin,far))).type,'ack')
   r.wait()
-  assert.equal((await ws.post(arrive)).x,101*1088)
+  assert.equal((await ws.post(arrive)).x,101*2176)
   r.restart()
   const otherDevice=await r.join(one)
   assert.equal((await otherDevice.post({...depart(far,other,true),entries:[other]})).type,'recover')
@@ -80,7 +80,7 @@ test('S12 return oracle • an unopened target is rejected even if supplied in a
   const home=await otherDevice.post(arrive)
   assert.equal(home.x,0)
   assert.equal(home.y,0)
-  r.anchor(one,4*1088,0)
+  r.anchor(one,4*2176,0)
   const next=await r.join(one)
   assert.equal((await next.post(request(other))).greeting,'REGISTERED')
   assert.equal((await next.post(request(other))).greeting,'WELCOME')
@@ -89,7 +89,7 @@ test('S12 return oracle • an unopened target is rejected even if supplied in a
 test('S12 compatibility • observed legacy outbound, retained receipts and narrow origin rescue',async t=>{
   const r=await room(t)
   if(!r)return
-  r.anchor(one,4*1088,0)
+  r.anchor(one,4*2176,0)
   const old=await r.join(one,true)
   assert.equal(old.welcome.freight,undefined)
   assert.equal((await old.post(depart(other,far))).type,'ack')
@@ -102,7 +102,7 @@ test('S12 compatibility • observed legacy outbound, retained receipts and narr
   const known=await r.join(one)
   assert.deepEqual(known.welcome.freight.entries,[other])
   assert.equal(known.welcome.freight.warned,true)
-  r.anchor(two,101*1088,-2*896)
+  r.anchor(two,101*2176,-2*1792)
   const lost=await r.join(two)
   assert.ok(lost.welcome.freight.rescue)
   assert.deepEqual(lost.welcome.freight.entries,[])
@@ -117,13 +117,13 @@ test('ORA-REG-HISTORY • #27760 1,280+ durable stops, O(log N) permits, keyset 
   const expected=new Map()
   for(let i=0;i<1285;i++){
     const point={x:4*i,y:0}
-    const res=store.register({id:one,x:point.x*1088,y:0},point,i===1?far:undefined,1000+i)
+    const res=store.register({id:one,x:point.x*2176,y:0},point,i===1?far:undefined,1000+i)
     assert.equal(res.greeting,i===0?'INITIALIZED':'REGISTERED')
     assert.equal(res.warning,i===1)
     expected.set(point.x+','+point.y,point)
   }
   // Revisit origin/stop #1 -> WELCOME, stop_count unchanged, warning never repeats.
-  const revisit=store.register({id:one,x:4*1088,y:0},other,far,5000)
+  const revisit=store.register({id:one,x:4*2176,y:0},other,far,5000)
   assert.equal(revisit.greeting,'WELCOME')
   assert.equal(revisit.warning,false)
   assert.equal(store.count(one),1285)
@@ -226,7 +226,7 @@ test('ORA-REG-EVICT • #27760 never evicts signed-in accounts or an active gues
   r.sql.exec('INSERT INTO super_stops_meta(actor,guest,initialized,warned,next_seq,stop_count,touched) VALUES(?,?,?,?,?,?,?)','g-empty-stale',1,0,0,0,0,100)
   store.register({id:'g-stale',x:0,y:0},origin,undefined,200)
   store.register({id:'g-multi',x:0,y:0},origin,undefined,2100)
-  store.register({id:'g-multi',x:4*1088,y:0},other,undefined,2101)
+  store.register({id:'g-multi',x:4*2176,y:0},other,undefined,2101)
   // Flood 20 fresh guests; activeGuest's sole route and all signed-in accounts survive.
   for(let i=0;i<20;i++){
     const gid='g-flood-'+i
@@ -254,7 +254,7 @@ test('S12 browser oracle • different actors cannot inherit locally cached righ
   assert.deepEqual(local,{actor:two,entries:{},marks:{},visited:{},warned:false})
 })
 
-test('S12 fresh device • welcome restores registration, prior notice and an authorized return without local data',t=>{
+test('S12 fresh device • welcome restores registration, prior notice and an authorized return without local data',async t=>{
   const old=Object.getOwnPropertyDescriptor(globalThis,'document')
   Object.defineProperty(globalThis,'document',{value:{createElement:()=>({})},configurable:true})
   const closer=[],calls=[],messages=[],requests=[]
@@ -272,7 +272,10 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
     registerStation:(point,target,done)=>{requests.push({point,target});done?.({greeting:'WELCOME'})}}
   const floor=warehouse(api)
   function use(kind){floor.act(floor.objects(player.x,player.y).find(o=>o.kind===kind))}
+  // The tube only dispatches. Registration happens at the map terminal.
   use('tube')
+  assert.equal(requests.length,0)
+  use('terminal')
   assert.equal(status.textContent,'WELCOME')
   assert.equal(requests.length,1)
   form.elements[0].value='101'
@@ -284,9 +287,22 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
   for(let i=0;i<360;i++)floor.step(1/60)
   use('iris')
   assert.equal(rows.length,1)
-  rows[0].onclick()
+  close()
+  remote.nextCursor=5
+  api.stationPage=async cursor=>{
+    assert.equal(cursor,5)
+    return {actor:one,entries:[other],hasMore:false,nextCursor:null}
+  }
+  use('iris')
+  const click=label=>rows.find(b=>b.textContent.includes(label)).onclick()
+  await click('Older stops')
+  assert.equal(rows.length,3,'older page contains pinned origin and Recent stops')
+  click('Recent stops')
+  assert.equal(rows.length,2)
+  await click('Older stops')
+  click('4,0')
   form.onsubmit({preventDefault(){}})
-  assert.deepEqual(calls.at(-1).target,origin)
+  assert.deepEqual(calls.at(-1).target,other)
   assert.equal(calls.at(-1).returning,true)
 })
 
@@ -315,7 +331,7 @@ test('ORA-REG-CURSOR • Cloudflare DO SqlStorageCursor (iterable only, no Array
   const store=openRegistration(sql,{maxGuestProfiles:3,guestStaleMs:100,isActiveGuest:id=>id===activeGuest})
   for(let i=0;i<140;i++){
     const pt={x:4*i,y:0}
-    const r=store.register({id:one,x:pt.x*1088,y:0},pt,i===2?far:undefined,1000+i)
+    const r=store.register({id:one,x:pt.x*2176,y:0},pt,i===2?far:undefined,1000+i)
     assert.ok(r)
     assert.equal(r.warning,i===2)
   }
@@ -340,7 +356,7 @@ test('ORA-REG-CURSOR • Cloudflare DO SqlStorageCursor (iterable only, no Array
   for(let i=0;i<70;i++){
     const gid='g-cur-'+String(i).padStart(3,'0')
     store.register({id:gid,x:0,y:0},origin,undefined,2000)
-    if(i%2===0)store.register({id:gid,x:4*1088,y:0},other,undefined,2000)
+    if(i%2===0)store.register({id:gid,x:4*2176,y:0},other,undefined,2000)
   }
   assert.equal(store.permits(activeGuest,origin),true)
   assert.ok(store.count('g-cur-000')===0||db.prepare('SELECT count(*) AS n FROM super_stops_meta WHERE guest=1').get().n<71)
@@ -363,23 +379,23 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
     assert.equal(store.register(bad,origin,undefined,1000),null,'bad player '+JSON.stringify(bad))
   }
   assert.ok(store.register({id:one,x:0,y:0},origin,undefined,NaN))
-  assert.ok(store.register({id:one,x:4*1088,y:0},other,undefined,undefined))
+  assert.ok(store.register({id:one,x:4*2176,y:0},other,undefined,undefined))
   assert.equal(store.count(one),2)
 
   // F1: partial super_stops_meta wipe with intact super_stop_rows must NOT cause seq collisions or dropped rows.
   const f1='u-'+'f'.repeat(32)
   for(let i=0;i<5;i++){
     const pt={x:4*i,y:0}
-    store.register({id:f1,x:pt.x*1088,y:0},pt,undefined,100+i)
+    store.register({id:f1,x:pt.x*2176,y:0},pt,undefined,100+i)
   }
-  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(100,f1,'trip',JSON.stringify({phase:'start',trip:[100,0,0,4*1088,0,0]}))
-  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(101,f1,'trip',JSON.stringify({phase:'start',trip:[101,4*1088,0,8*1088,0,0]}))
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(100,f1,'trip',JSON.stringify({phase:'start',trip:[100,0,0,4*2176,0,0]}))
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(101,f1,'trip',JSON.stringify({phase:'start',trip:[101,4*2176,0,8*2176,0,0]}))
   db.prepare('DELETE FROM super_stops_meta WHERE actor=?').run(f1)
   const restoredF1=store.restore(f1,{x:0,y:0},500)
   assert.equal(restoredF1.total,5)
   assert.equal(restoredF1.entries.length,5)
   assert.equal(db.prepare('SELECT next_seq FROM super_stops_meta WHERE actor=?').get(f1).next_seq,5,'recoverFromEvents must preserve MAX(seq)')
-  store.register({id:f1,x:20*1088,y:0},{x:20,y:0},undefined,501)
+  store.register({id:f1,x:20*2176,y:0},{x:20,y:0},undefined,501)
   const seqRows=db.prepare('SELECT seq FROM super_stop_rows WHERE actor=? ORDER BY seq DESC').all(f1).map(r=>r.seq)
   assert.equal(new Set(seqRows).size,6,'zero duplicate seq after meta wipe')
   const f1Seen=new Set()
@@ -403,7 +419,7 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   const f4b='u-'+'5'.repeat(32)
   db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(200,f4b,'trip','not-json')
   db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(201,f4b,'trip',JSON.stringify({phase:'start',trip:[201,0,0,1e308,0,0]}))
-  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(202,f4b,'trip',JSON.stringify({phase:'start',trip:[202,0,0,100.6*1088,0,0]}))
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(202,f4b,'trip',JSON.stringify({phase:'start',trip:[202,0,0,100.6*2176,0,0]}))
   const r4b=store.restore(f4b,{x:0,y:0},300)
   assert.deepEqual(r4b.entries,[origin])
   assert.equal(r4b.warned,false,'non-grid/infinite trip targets must not set warned=1')
@@ -420,9 +436,9 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   const f1b='u-'+'e'.repeat(32)
   for(let i=0;i<5;i++){
     const pt={x:4*i,y:0}
-    store.register({id:f1b,x:pt.x*1088,y:0},pt,undefined,100+i)
+    store.register({id:f1b,x:pt.x*2176,y:0},pt,undefined,100+i)
   }
-  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(102,f1b,'trip',JSON.stringify({phase:'start',trip:[102,24*1088,0,28*1088,0,0]}))
+  db.prepare('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)').run(102,f1b,'trip',JSON.stringify({phase:'start',trip:[102,24*2176,0,28*2176,0,0]}))
   db.prepare('DELETE FROM super_stops_meta WHERE actor=?').run(f1b)
   const restoredF1b=store.restore(f1b,{x:0,y:0},500)
   assert.equal(restoredF1b.total,6)
@@ -454,12 +470,12 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   evictDb.prepare('INSERT INTO super_stops(actor,guest,touched,data) VALUES(?,?,?,?)').run(vip,0,100,JSON.stringify({entries:[origin],warned:true}))
   evictStore.restore(vip,origin,200)
   assert.equal(evictDb.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(vip).guest,0)
-  evictStore.register({id:vip,x:4*1088,y:0},other,undefined,201)
+  evictStore.register({id:vip,x:4*2176,y:0},other,undefined,201)
   assert.equal(evictDb.prepare('SELECT guest FROM super_stops_meta WHERE actor=?').get(vip).guest,0,'register() must preserve existing guest=0')
   for(let i=0;i<10;i++){
     const gid='g-vip-flood-'+i
     evictStore.register({id:gid,x:0,y:0},origin,undefined,1000+i)
-    evictStore.register({id:gid,x:4*1088,y:0},other,undefined,1000+i)
+    evictStore.register({id:gid,x:4*2176,y:0},other,undefined,1000+i)
   }
   assert.equal(evictStore.permits(vip,origin),true,'VIP with guest=0 must not be evicted by guest flood')
   assert.equal(evictStore.permits(vip,other),true)
@@ -470,4 +486,35 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   assert.deepEqual(wiped,{entries:[],warned:true,total:0,hasMore:false,nextCursor:null})
   assert.equal(store.count(f4a),0)
   assert.deepEqual(store.flags(f4a),{initialized:true,warned:true,total:0})
+})
+
+
+test('#27760 private pages • cold restart, owner binding, valid cursors and deletion without resurrection',async t=>{
+  const r=await room(t)
+  if(!r)return
+  const store=openRegistration(r.sql)
+  for(let i=0;i<260;i++)store.register({id:one,x:i*4*2176,y:0},{x:i*4,y:0},undefined,i)
+  r.restart()
+  const peer=await r.join(two),a=await r.join(one)
+  const before=peer.packets.length
+  const ask=(cursor,actor=one)=>({type:'freight-page',actor,request:4,cursor})
+  for(const bad of [null,0,-1,'3',0.5])assert.ok((await a.post(ask(bad))).error)
+  const hot=a.welcome.freight
+  assert.equal(hot.entries.length,128)
+  const older=await a.post(ask(hot.nextCursor))
+  assert.equal(older.entries.length,128)
+  assert.equal(older.actor,one)
+  assert.equal(older.request,4)
+  assert.equal(peer.packets.length,before)
+  r.wait()
+  const oldest=await a.post(ask(older.nextCursor))
+  assert.equal(oldest.hasMore,false)
+  assert.equal(new Set([...hot.entries,...older.entries,...oldest.entries].map(p=>p.x)).size,260)
+  assert.ok((await peer.post(ask(hot.nextCursor))).error)
+  assert.deepEqual((await peer.post(ask(hot.nextCursor,two))).entries,[])
+  for(const actor of [one,two])r.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)',10,actor,'freight',JSON.stringify({...other,warning:true}))
+  store.deleteActor(one)
+  const fresh=openRegistration(r.sql)
+  assert.deepEqual(fresh.restore(one,origin,200).entries,[])
+  assert.deepEqual(fresh.restore(two,origin,200).entries,[other])
 })

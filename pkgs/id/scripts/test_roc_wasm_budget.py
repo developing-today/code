@@ -83,5 +83,38 @@ class Budget(unittest.TestCase):
                 self.assertEqual(self.invoke("--limit-bytes", bad)[0], 2)
 
 
+    def test_json_output_reports_headroom_and_override_reason(self):
+        import json
+
+        self.fixture(EXCLUSIVE_DEFAULT - 10)
+        code, out, err = self.invoke("--json")
+        self.assertEqual((code, err), (0, ""))
+        data = json.loads(out)
+        self.assertEqual(data["app"], "fixture/web")
+        self.assertEqual(data["size_bytes"], EXCLUSIVE_DEFAULT - 10)
+        self.assertEqual(data["limit_bytes"], EXCLUSIVE_DEFAULT)
+        self.assertEqual(data["headroom_bytes"], 9)
+        self.assertTrue(data["within_budget"])
+        self.assertNotIn("override_reason", data)
+
+        self.fixture(EXCLUSIVE_DEFAULT)
+        code, out, err = self.invoke("--json")
+        self.assertEqual((code, out), (1, ""))
+        over = json.loads(err)
+        self.assertEqual(over["headroom_bytes"], -1)
+        self.assertFalse(over["within_budget"])
+
+        code, out, err = self.invoke(
+            "--json", "--limit-bytes", "410000", "--override-reason", "measured assets"
+        )
+        self.assertEqual((code, err), (0, ""))
+        override_data = json.loads(out)
+        self.assertEqual(override_data["override_reason"], "measured assets")
+        self.assertEqual(override_data["headroom_bytes"], 9999)
+
+    def test_limit_at_wasm_header_size_is_usage_error(self):
+        self.fixture(24)
+        self.assertEqual(self.invoke("--limit-bytes", str(len(WASM_V1)))[0], 2)
+
 if __name__ == "__main__":
     unittest.main()

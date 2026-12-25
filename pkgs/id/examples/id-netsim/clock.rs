@@ -1,5 +1,8 @@
 //! Receiver-local readings for synthetic peers. These readings do not
 //! feed back into the global delivery schedule or loss windows.
+//!
+//! Pure native Rust clock-offset simulation module; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 use std::collections::BTreeMap;
 
@@ -63,6 +66,12 @@ impl PeerClocks {
         Ok(())
     }
 
+    /// Remove the change at exactly this peer and tick. Earlier offsets
+    /// then remain in effect until the next scheduled change.
+    pub fn cancel_offset(&mut self, peer: u16, starts_at: u64) -> bool {
+        self.changes.remove(&(peer, starts_at)).is_some()
+    }
+
     /// Return the local reading, rejecting an unrepresentable time rather
     /// than wrapping or silently clamping it.
     pub fn local_tick(&self, peer: u16, global_tick: u64) -> Result<u64, ClockError> {
@@ -101,6 +110,54 @@ impl PeerClocks {
 mod tests {
     use super::super::{Direction, Outcome, Plan};
     use super::*;
+
+    #[test]
+    fn canceling_a_scheduled_offset_frees_only_that_slot() {
+        let mut clocks = PeerClocks::default();
+        clocks.set_offset(1, 4).unwrap();
+        clocks.schedule_offset(1, 5, 10).unwrap();
+        clocks.schedule_offset(1, 8, 20).unwrap();
+        for tick in 0..u64::try_from(MAX_OFFSET_CHANGES - 2).unwrap() {
+            clocks.schedule_offset(2, tick, -1).unwrap();
+        }
+        assert_eq!(
+            clocks.schedule_offset(3, 5, 3),
+            Err(ClockError::TooManyChanges)
+        );
+        assert!(!clocks.cancel_offset(1, 6));
+        assert_eq!(
+            clocks.schedule_offset(3, 5, 3),
+            Err(ClockError::TooManyChanges)
+        );
+
+        let mut plan = Plan::new(0, 0, 0).unwrap();
+        let direction = Direction { from: 2, to: 1 };
+        plan.send(5, direction, 1).unwrap();
+        plan.send(8, direction, 2).unwrap();
+        let trace = plan.trace();
+        assert_eq!(clocks.project(&trace).unwrap()[0].local_tick, 15);
+
+        assert!(clocks.cancel_offset(1, 5));
+        assert!(!clocks.cancel_offset(1, 5));
+        clocks.schedule_offset(3, 5, 3).unwrap();
+        assert_eq!(clocks.local_tick(2, 5), Ok(4));
+        assert_eq!(clocks.local_tick(3, 5), Ok(8));
+        let readings = clocks.project(&trace).unwrap();
+        assert_eq!(
+            readings[0],
+            ReceiverReading {
+                event: trace[0],
+                local_tick: 9
+            }
+        );
+        assert_eq!(
+            readings[1],
+            ReceiverReading {
+                event: trace[1],
+                local_tick: 28
+            }
+        );
+    }
 
     #[test]
     fn receiver_offsets_annotate_without_reordering_delivery() {

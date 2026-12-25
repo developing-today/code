@@ -30,11 +30,20 @@ export class MigrationTransitionError extends Error {
   }
 }
 
+function isJurisdiction(value: unknown): value is Jurisdiction {
+  return value === "us" || value === "eu";
+}
+
 export function beginMigration(
   directory: DirectoryRoute,
   request: { migrationId: string; targetJurisdiction: Jurisdiction },
 ): MigrationState {
-  if (!request.migrationId) throw new MigrationTransitionError("migration ID must not be empty");
+  if (!request.migrationId || request.migrationId.trim() === "") {
+    throw new MigrationTransitionError("migration ID must not be empty");
+  }
+  if (!isJurisdiction(directory.activeJurisdiction) || !isJurisdiction(request.targetJurisdiction)) {
+    throw new MigrationTransitionError("invalid migration jurisdiction");
+  }
   if (directory.activeJurisdiction === request.targetJurisdiction) {
     throw new MigrationTransitionError("target jurisdiction must differ from source");
   }
@@ -58,22 +67,48 @@ export function beginMigration(
 }
 
 function assertState(state: MigrationState): void {
-  if (!state.migrationId || state.sourceJurisdiction === state.targetJurisdiction) {
+  if (
+    !state.migrationId ||
+    state.migrationId.trim() === "" ||
+    !isJurisdiction(state.sourceJurisdiction) ||
+    !isJurisdiction(state.targetJurisdiction) ||
+    state.sourceJurisdiction === state.targetJurisdiction
+  ) {
     throw new MigrationTransitionError("invalid migration identity");
   }
   if (!Number.isSafeInteger(state.routingEpoch) || state.routingEpoch < 1) {
     throw new MigrationTransitionError("routing epoch must be a positive safe integer");
   }
 
-  const expected: Record<MigrationState["phase"], [Jurisdiction, boolean, boolean]> = {
-    pending: [state.sourceJurisdiction, false, false],
-    frozen: [state.sourceJurisdiction, true, false],
-    verified: [state.sourceJurisdiction, true, false],
-    switched: [state.targetJurisdiction, true, false],
-    active: [state.targetJurisdiction, true, true],
-    aborted: [state.sourceJurisdiction, false, false],
-  };
-  const [active, frozen, serving] = expected[state.phase];
+  let active: Jurisdiction;
+  let frozen: boolean;
+  let serving: boolean;
+  switch (state.phase) {
+    case "pending":
+    case "aborted":
+      active = state.sourceJurisdiction;
+      frozen = false;
+      serving = false;
+      break;
+    case "frozen":
+    case "verified":
+      active = state.sourceJurisdiction;
+      frozen = true;
+      serving = false;
+      break;
+    case "switched":
+      active = state.targetJurisdiction;
+      frozen = true;
+      serving = false;
+      break;
+    case "active":
+      active = state.targetJurisdiction;
+      frozen = true;
+      serving = true;
+      break;
+    default:
+      throw new MigrationTransitionError(`unknown migration phase ${String(state.phase)}`);
+  }
   if (state.activeJurisdiction !== active || state.sourceFrozen !== frozen || state.targetServing !== serving) {
     throw new MigrationTransitionError(`state invariants do not hold for phase ${state.phase}`);
   }
@@ -126,5 +161,7 @@ export function transitionMigration(state: MigrationState, event: MigrationEvent
         sourceFrozen: false,
         targetServing: false,
       };
+    default:
+      throw new MigrationTransitionError(`unknown migration event ${String((event as { type?: unknown })?.type)}`);
   }
 }

@@ -47,3 +47,8 @@ This supplement synthesizes the MessagePack type system, wire format families, s
 
 - [MessagePack Specification (`msgpack/spec.md`) -- GitHub](https://github.com/msgpack/msgpack/blob/master/spec.md)
 - [MessagePack Overview & Implementations -- msgpack.org](https://msgpack.org/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Wire breakage with legacy MessagePack v4 peers | Emitting `bin 8/16/32` or `str 8` (`0xd9`) before all decoders upgrade | Roll out decoder support for `bin` and `str 8` first, or enable v4 compatibility mode until mixed-version peers retire |
+| Invalid timestamp panic or wrap-around | Decoding Timestamp 64/96 payloads with `nanoseconds > 999999999` or mis-shifting the 30-bit/34-bit split | Explicitly validate `nsec <= 999_999_999` and verify bit masks (`>> 34` and `& 0x00000003ffffffff`) in unit tests |
+| Non-deterministic byte hashes across encoders | Assuming every serializer emits minimal-width integers or canonical map key order | Never hash raw MessagePack wire bytes for content addressing without enforcing shortest-encoding and deterministic key ordering |

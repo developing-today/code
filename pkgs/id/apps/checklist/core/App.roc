@@ -4,6 +4,7 @@ import sync.OrderedLog
 import lib.RocJson
 import cal.Icalendar
 import cal.Recurrence
+import lib.RocText
 
 ## checklist: offline shared checklists that merge without a server.
 ##
@@ -54,6 +55,7 @@ Model : {
     editing : Bool,
     steps : U64,
     last_msg : Str,
+    locale : Str,
 }
 
 Register : { value : Op, heads : List(Op) }
@@ -125,6 +127,7 @@ init = |_seed| {
     editing: Bool.False,
     steps: 0,
     last_msg: "READY checklist replica=alice list=todo",
+    locale: base_locale,
 }
 
 wants : Model -> Str
@@ -160,7 +163,9 @@ dispatch = |model, raw_ev| {
             "delete" => handle_delete(model, cmd.args)
             "clear" => handle_clear(model)
             "filter" => handle_filter(model, cmd.args)
+            "locale" => handle_locale(model, cmd.args)
             "export_vtodo" => handle_export_vtodo(model, cmd.args)
+            "graph" => handle_graph(model, cmd.args)
             "sync" => handle_sync(model, cmd.args)
             "syncall" => sync_all(model)
             "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
@@ -192,19 +197,19 @@ handle_form_result : Model, Str -> Model
 handle_form_result = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(doc) => {
-        form_id = json_str_or(doc, "form_id", "")
-        action_id = json_str_or(doc, "action_id", "")
+        form_id = RocJson.get_string_or(doc, "form_id", "")
+        action_id = RocJson.get_string_or(doc, "action_id", "")
         values = json_field(doc, "values")
         if form_id == "add_task" and action_id == "add_task" {
-            added = handle_add(model, [json_str_or(values, "id", ""), json_str_or(values, "text", "")])
-            uid = json_str_or(values, "id", "")
+            added = handle_add(model, [RocJson.get_string_or(values, "id", ""), RocJson.get_string_or(values, "text", "")])
+            uid = RocJson.get_string_or(values, "id", "")
             if Str.starts_with(added.last_msg, "ADDED ") {
                 { ..added, selected_uid: uid, editing: Bool.False }
             } else {
                 added
             }
         } else if form_id == "edit_task" and action_id == "save_edit" {
-            text = json_str_or(values, "text", "")
+            text = RocJson.get_string_or(values, "text", "")
             if text == "" {
                 { ..model, last_msg: "ERROR: missing_text" }
             } else {
@@ -240,7 +245,7 @@ cancel_edit : Model -> Model
 cancel_edit = |model| { ..model, editing: Bool.False, last_msg: "EDIT cancelled" }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
+help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | graph [export] | sync <from> <to> | syncall | conflicts | quit"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -350,6 +355,107 @@ handle_filter = |model, args| match arg(args, 0) {
     _ => { ..model, last_msg: "ERROR: invalid_filter" }
 }
 
+# --- Host localization catalog (packaged, slice 2 of #21857) ---------------
+#
+# The packaged catalog (locales/catalogue.json) pins Fluent messages to the
+# Checklist release: English is the base catalog and the Arabic file is a
+# demonstration overlay that a user must select explicitly. Only display
+# strings are translatable; protocol help, item text, event IDs and action
+# commands are never translated. Locale is presenter state only: it is not
+# an operation, so editing or ticking under a translation yields the same
+# item and event identity as the English baseline.
+
+app_release : Str
+app_release = "0.1.0"
+
+catalog_format : Str
+catalog_format = "fluent/1"
+
+base_locale : Str
+base_locale = "en-US"
+
+overlay_locale : Str
+overlay_locale = "ar"
+
+overlay_id : Str
+overlay_id = "checklist-ar-example-v1"
+
+overlay_publisher : Str
+overlay_publisher = "example:checklist-translations"
+
+## The locale a selection names, or the current one when it is not packaged.
+known_locale : Str -> Bool
+known_locale = |locale| locale == base_locale or locale == overlay_locale
+
+locale_source : Str -> Str
+locale_source = |locale| if locale == overlay_locale { "overlay" } else { "base" }
+
+locale_report : Str -> Str
+locale_report = |locale|
+    if locale == overlay_locale {
+        "LOCALE ${locale} app=checklist release=${app_release} source=overlay overlay=${overlay_id} publisher=${overlay_publisher}"
+    } else {
+        "LOCALE ${locale} app=checklist release=${app_release} source=base"
+    }
+
+handle_locale : Model, List(Str) -> Model
+handle_locale = |model, args| match arg(args, 0) {
+    "" => { ..model, last_msg: locale_report(model.locale) }
+    "en" => { ..model, locale: base_locale, last_msg: locale_report(base_locale) }
+    "en-US" => { ..model, locale: base_locale, last_msg: locale_report(base_locale) }
+    "ar" => { ..model, locale: overlay_locale, last_msg: locale_report(overlay_locale) }
+    other => { ..model, last_msg: "ERROR: unsupported_locale ${other}" }
+}
+
+## checklist-title for the selected locale.
+localized_title : Model -> Str
+localized_title = |model|
+    if model.locale == overlay_locale {
+        "قائمة التحقق: ${model.list}"
+    } else {
+        "Checklist: ${model.list}"
+    }
+
+## checklist-item-count for the selected locale, with its plural rules.
+localized_count : Model, U64 -> Str
+localized_count = |model, count| {
+    n = U64.to_str(count)
+    if model.locale == overlay_locale {
+        if count == 0 {
+            "لا عناصر"
+        } else if count == 1 {
+            "عنصر واحد"
+        } else if count == 2 {
+            "عنصران"
+        } else if count >= 3 and count <= 10 {
+            "${n} عناصر"
+        } else if count >= 11 and count <= 99 {
+            "${n} عنصرًا"
+        } else {
+            "${n} عنصر"
+        }
+    } else if count == 1 {
+        "1 item"
+    } else {
+        "${n} items"
+    }
+}
+
+## checklist-empty-state. The packaged Arabic overlay omits this message,
+## so the Arabic presenter falls back to the readable English base string.
+localized_empty_state : Model -> Str
+localized_empty_state = |_model| "No items yet"
+
+## Visible provenance for the catalog in use, publisher included whenever
+## the explicitly selected overlay supplies the messages.
+locale_note : Model -> Str
+locale_note = |model|
+    if model.locale == overlay_locale {
+        "Locale: ar · overlay ${overlay_id} by ${overlay_publisher} · checklist ${app_release} · ${catalog_format}"
+    } else {
+        "Locale: en-US · base catalog · checklist ${app_release} · ${catalog_format}"
+    }
+
 ## Export the selected list's reconciled projection. The caller supplies and
 ## persists a globally unique namespace plus a reproducible UTC DTSTAMP; item
 ## IDs are stable inside that namespace. Tombstones and operation-log metadata
@@ -389,7 +495,7 @@ task_uid : Str, Str, Str -> Str
 task_uid = |namespace, list, item| {
     encode = |value| Str.join_with(List.map(Str.to_utf8(value), |b|
         if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 64 or b == 95 {
-            bytes_to_str([b])
+            RocText.text_of([b])
         } else {
             "+${U8.to_str(b)}+"
         }), "")
@@ -402,6 +508,21 @@ vtodo_task_problem = |problem| match problem {
     Icalendar.TaskProblem.DuplicateUid => "duplicate_uid"
     Icalendar.TaskProblem.TitleTooLong => "title_too_long"
     Icalendar.TaskProblem.BadTitleControl => "invalid_title"
+}
+
+handle_graph : Model, List(Str) -> Model
+handle_graph = |model, args| {
+    sub = arg(args, 0)
+    if sub == "export" {
+        exported = graph_records_of(all_items(current_ops(model)))
+        { ..model, last_msg: if exported == "" { "GRAPH_EXPORT empty" } else { exported } }
+    } else if sub == "" {
+        items = all_items(current_ops(model))
+        lists = names_of(items)
+        { ..model, last_msg: "GRAPH items=${U64.to_str(List.len(items))} lists=${U64.to_str(List.len(lists))}" }
+    } else {
+        { ..model, last_msg: "ERROR: usage: graph [export]" }
+    }
 }
 
 ## Author an edit to an existing item. The new operation supersedes every
@@ -730,7 +851,7 @@ view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
 layout = |model, width, height| {
-    if exporting_calendar(model) {
+    if exporting_calendar(model) or exporting_graph(model) {
         model.last_msg
     } else {
         checklist_layout(model, width, height)
@@ -739,6 +860,9 @@ layout = |model, width, height| {
 
 exporting_calendar : Model -> Bool
 exporting_calendar = |model| Str.starts_with(model.last_msg, "BEGIN:VCALENDAR\r\n")
+
+exporting_graph : Model -> Bool
+exporting_graph = |model| Str.starts_with(model.last_msg, "id.checklist/v1:")
 
 checklist_layout : Model, U64, U64 -> Str
 checklist_layout = |model, width, height| {
@@ -793,24 +917,27 @@ checklist_layout = |model, width, height| {
     } else {
         []
     }
+    empty_note = if List.is_empty(shown) { [Ui.note(localized_empty_state(model))] } else { [] }
     page_content = List.concat([
-        Ui.heading(1, "Checklist: ${model.list}"),
+        Ui.heading(1, localized_title(model)),
         Ui.alert("info", model.last_msg),
         Ui.note(selection),
-        Ui.table("${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
-        add_form,
-    ], List.concat(edit_form, [
+        Ui.note(locale_note(model)),
+        Ui.table("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
+    ], List.concat(empty_note, List.concat([add_form], List.concat(edit_form, [
         Ui.panel("Lists", [Ui.list("unordered", lists)]),
         Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
         Ui.status_bar_text(
             "checklist",
-            "replica=${model.current} list=${model.list} shown=${U64.to_str(List.len(shown))} selected=${model.selected_uid} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+            "replica=${model.current} list=${model.list} locale=${model.locale} shown=${U64.to_str(List.len(shown))} selected=${model.selected_uid} vp=${U64.to_str(w)}x${U64.to_str(h)}",
         ),
-    ]))
+    ]))))
     actions = List.concat([
         Ui.action("syncall", "syncall", "Sync all replicas"),
         Ui.action("clear", "clear", "Clear done items"),
         Ui.action("conflicts", "conflicts", "Conflicts"),
+        Ui.action("locale_en", "locale en", "English"),
+        Ui.action("locale_ar", "locale ar", "Arabic overlay (example)"),
     ], List.concat(select_actions, editing_actions))
     root = Ui.document([
         Ui.page("Checklist", page_content),
@@ -820,7 +947,7 @@ checklist_layout = |model, width, height| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    if exporting_calendar(model) {
+    if exporting_calendar(model) or exporting_graph(model) {
         model.last_msg
     } else {
         ops = current_ops(model)
@@ -841,16 +968,19 @@ records = |model| {
     # and filter without parsing table labels or reading deleted text.
     items = all_items(ops)
     live = List.keep_if(items, |it| it.list == model.list)
-    encode_json_safe(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("checklist") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "list", value: RocJson.String(model.list) },
         { key: "lists", value: RocJson.String(describe_lists(items)) },
-        { key: "list_names", value: RocJson.Array(List.map(names_of(items), |name| RocJson.String(name))) },
+        { key: "list_names", value: RocJson.from_strings(names_of(items)) },
         { key: "writers", value: RocJson.Array(List.map(model.replicas, |r| RocJson.String(r.name))) },
         { key: "selected_uid", value: RocJson.String(model.selected_uid) },
         { key: "editing", value: RocJson.Bool(model.editing) },
         { key: "show_done", value: RocJson.Bool(model.show_done) },
+        { key: "app_release", value: RocJson.String(app_release) },
+        { key: "locale", value: RocJson.String(model.locale) },
+        { key: "locale_source", value: RocJson.String(locale_source(model.locale)) },
         {
             key: "tasks",
             value: RocJson.Array(List.map(live, |it| RocJson.Object([
@@ -858,7 +988,7 @@ records = |model| {
                 { key: "text", value: RocJson.String(it.text) },
                 { key: "done", value: RocJson.Bool(it.done) },
                 { key: "author", value: RocJson.String(it.author) },
-                { key: "conflicts", value: RocJson.Array(List.map(conflict_kinds(it), |kind| RocJson.String(kind))) },
+                { key: "conflicts", value: RocJson.from_strings(conflict_kinds(it)) },
             ]))),
         },
         { key: "items", value: RocJson.Number(U64.to_str(List.len(live))) },
@@ -868,8 +998,51 @@ records = |model| {
         { key: "conflicts", value: RocJson.String(describe_conflicts(items)) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
-    ]))
+        { key: "graph_records", value: RocJson.String(graph_records_of(live)) },
+    ]), "{}")
 }
+
+## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
+## under id.checklist/v1 for each reconciled live checklist item.
+graph_records_of : List(Item) -> Str
+graph_records_of = |items| {
+    lines = List.fold(items, [], |acc, it| {
+        subject = "id.checklist/v1:${encode_id_component(it.list)}:item:${encode_id_component(it.uid)}"
+        done_j = if it.done { "true" } else { "false" }
+        List.concat(acc, [
+            triple_line(subject, "type", Line.json_quote("checklist_item")),
+            triple_line(subject, "list", Line.json_quote(it.list)),
+            triple_line(subject, "id", Line.json_quote(it.uid)),
+            triple_line(subject, "text", Line.json_quote(it.text)),
+            triple_line(subject, "done", done_j),
+            triple_line(subject, "author", Line.json_quote(it.author)),
+        ])
+    })
+    Str.join_with(lines, "\n")
+}
+
+triple_line : Str, Str, Str -> Str
+triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
+
+encode_id_component : Str -> Str
+encode_id_component = |text| {
+    encoded = List.fold(Str.to_utf8(text), [], |out, b| {
+        is_unreserved =
+            (b >= 65 and b <= 90) or
+            (b >= 97 and b <= 122) or
+            (b >= 48 and b <= 57) or
+            b == 45 or b == 95 or b == 46
+        if is_unreserved {
+            List.append(out, b)
+        } else {
+            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
+        }
+    })
+    RocText.text_of(encoded)
+}
+
+hex_upper : U8 -> U8
+hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
 
 ## An operation as one tab-separated line; the text is last because it may
 ## hold any text but a tab.
@@ -889,9 +1062,9 @@ op_line = |op| Str.join_with([
 
 parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
-    parts = List.map(split_bytes(Str.to_utf8(line), 9), bytes_to_str)
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
     part = |idx| List.get(parts, idx) ?? ""
-    number = |idx| parse_u64_or(part(idx), 0)
+    number = |idx| RocText.digits_u64_or(part(idx), 19, 0)
     prev_text = part(8)
     op = {
         writer: part(0),
@@ -931,6 +1104,7 @@ save_model = |model| encode_snapshot(RocJson.Object([
     { key: "show_done", value: RocJson.Bool(model.show_done) },
     { key: "selected_uid", value: RocJson.String(model.selected_uid) },
     { key: "editing", value: RocJson.Bool(model.editing) },
+    { key: "locale", value: RocJson.String(model.locale) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -956,14 +1130,14 @@ restore_model : Str -> Model
 restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "CHK1" {
+        if RocJson.get_string_or(obj, "v", "") != "CHK1" {
             init(0)
         } else {
             base = init(0)
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
-            current = json_str_or(obj, "current", "")
-            list = json_str_or(obj, "list", "")
-            selected_uid = json_str_or(obj, "selected_uid", "")
+            current = RocJson.get_string_or(obj, "current", "")
+            list = RocJson.get_string_or(obj, "list", "")
+            selected_uid = RocJson.get_string_or(obj, "selected_uid", "")
             selected_exists = selected_uid == "" or List.any(all_items(current_ops({ ..base, replicas: replicas, current: current })), |it| it.uid == selected_uid)
             if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) or !selected_exists {
                 base
@@ -973,11 +1147,12 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     replicas: replicas,
                     current: current,
                     list: if valid_name(list) { list } else { default_list },
-                    show_done: json_bool_or(obj, "show_done", Bool.True),
+                    show_done: RocJson.get_bool_or(obj, "show_done", Bool.True),
                     selected_uid: selected_uid,
-                    editing: json_bool_or(obj, "editing", Bool.False) and selected_uid != "",
+                    editing: RocJson.get_bool_or(obj, "editing", Bool.False) and selected_uid != "",
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY checklist")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY checklist")),
+                    locale: if known_locale(RocJson.get_string_or(obj, "locale", "")) { RocJson.get_string_or(obj, "locale", "") } else { base_locale },
                 }
             }
         }
@@ -985,7 +1160,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
 
 restore_replica : RocJson -> Replica
 restore_replica = |item| {
-    name = json_str_or(item, "name", "")
+    name = RocJson.get_string_or(item, "name", "")
     lines = List.map(json_array_or(item, "ops"), |v| match RocJson.as_string(v) {
         Ok(s) => s
         Err(_) => ""
@@ -1027,17 +1202,6 @@ digits = |bytes, start, count| {
 }
 
 ## Up to 19 digits, so ranks near 2^40 survive a snapshot.
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 parse_export_stamp : Str -> Try(Icalendar.Stamp, [Invalid])
 parse_export_stamp = |raw| {
@@ -1104,12 +1268,6 @@ bytes_lt = |a, b, idx| {
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.
 encode_snapshot : RocJson -> Str
@@ -1118,44 +1276,14 @@ encode_snapshot = |val| match RocJson.encode_document(val) {
     Err(_) => crash "Unable to encode replica snapshot"
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_field : RocJson, Str -> RocJson
 json_field = |obj, key| match RocJson.get(obj, key) {
     Ok(value) => value
     Err(_) => RocJson.Null
 }
 
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -1419,6 +1547,63 @@ expect {
     )
 }
 
+# Locale selection (slice 2 of #21857): the browser presenter renders the
+# packaged catalog for the explicitly selected locale. The Arabic overlay
+# supplies the title and pluralized count; its missing empty-state message
+# falls back to readable English; the overlay publisher stays visible.
+expect {
+    arabic = run(init(0), ["locale ar"])
+    v = view(arabic)
+    Str.contains(v, "قائمة التحقق: todo")
+    and Str.contains(v, "لا عناصر")
+    and Str.contains(v, "No items yet")
+    and Str.contains(v, "example:checklist-translations")
+    and Str.contains(v, "checklist-ar-example-v1")
+    and arabic.last_msg == "LOCALE ar app=checklist release=0.1.0 source=overlay overlay=checklist-ar-example-v1 publisher=example:checklist-translations"
+    and Str.contains(records(arabic), "\"app_release\":\"0.1.0\"")
+    and Str.contains(records(arabic), "\"locale\":\"ar\"")
+    and Str.contains(records(arabic), "\"locale_source\":\"overlay\"")
+}
+
+# Plural categories follow the packaged catalogs: English one/other and
+# Arabic zero/one/two/few/many/other, and an unsupported locale is an error
+# that changes nothing.
+expect {
+    en = init(0)
+    ar = update(en, 1, "locale ar")
+    localized_count(en, 1) == "1 item"
+    and localized_count(en, 5) == "5 items"
+    and localized_count(ar, 0) == "لا عناصر"
+    and localized_count(ar, 1) == "عنصر واحد"
+    and localized_count(ar, 2) == "عنصران"
+    and localized_count(ar, 7) == "7 عناصر"
+    and localized_count(ar, 23) == "23 عنصرًا"
+    and localized_count(ar, 250) == "250 عنصر"
+    and update(en, 1, "locale fr").last_msg == "ERROR: unsupported_locale fr"
+    and update(en, 1, "locale fr").locale == "en-US"
+    and update(en, 1, "locale").last_msg == "LOCALE en-US app=checklist release=0.1.0 source=base"
+}
+
+# Oracle: locale is presenter state, never an operation. Adding, ticking and
+# editing under the Arabic overlay produce exactly the English baseline's
+# item and event identity, and the selection survives a snapshot round-trip.
+expect {
+    script = ["add m1 Milk", "add e1 Eggs", "check m1"]
+    english = run(init(0), script)
+    arabic = run(update(init(0), 1, "locale ar"), script)
+    edited = run(arabic, ["select e1", "begin_edit"])
+    saved = update(edited, 1, "{\"form_id\":\"edit_task\",\"action_id\":\"save_edit\",\"values\":{\"text\":\"Eggs, free range\"}}")
+    edited_en = run(english, ["select e1", "begin_edit"])
+    saved_en = update(edited_en, 1, "{\"form_id\":\"edit_task\",\"action_id\":\"save_edit\",\"values\":{\"text\":\"Eggs, free range\"}}")
+    digest(current_ops(arabic)) == digest(current_ops(english))
+    and digest(current_ops(saved)) == digest(current_ops(saved_en))
+    and Str.contains(digest(current_ops(saved)), "e1|todo|Eggs, free range| |---")
+    and Str.contains(digest(current_ops(saved)), "m1|todo|Milk|x|---")
+    and records(restore(snapshot(arabic))) == records(arabic)
+    and restore(snapshot(arabic)).locale == "ar"
+    and help_text == "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | graph [export] | sync <from> <to> | syncall | conflicts | quit"
+}
+
 # A freshly restored writer recovers its old edits from a peer, then
 # appends under a fresh ID. Neither sync path may acknowledge a lost edit.
 expect {
@@ -1433,3 +1618,57 @@ expect {
         and snapshot(restore(snapshot(edited))) == snapshot(edited)
     })
 }
+
+# ID Graph emission: records().graph_records stays scoped to the open list,
+# graph export emits all live reconciled items across lists, and deleted items
+# are excluded from both.
+expect {
+    empty_exp = update(init(0), 1, "graph export")
+    m = run(init(0), [
+        "list home",
+        "{\"form_id\":\"add_task\",\"action_id\":\"add_task\",\"values\":{\"id\":\"h1\",\"text\":\"Paint \\\"wall\\\" \\\\ ceiling\"}}",
+        "list groceries",
+        "add m1 Milk",
+        "check m1",
+        "add d1 Drop me",
+        "delete d1",
+    ])
+    m_sum = update(m, 1, "graph")
+    m_exp = update(m, 1, "graph export")
+    exported = stdio_view(m_exp)
+    rec = records(m)
+    empty_exp.last_msg == "GRAPH_EXPORT empty"
+    and m_sum.last_msg == "GRAPH items=2 lists=2"
+    and Str.contains(exported, "id.checklist/v1:home:item:h1\ttype\t\"checklist_item\"")
+    and Str.contains(exported, "id.checklist/v1:home:item:h1\ttext\t\"Paint \\\"wall\\\" \\\\ ceiling\"")
+    and Str.contains(exported, "id.checklist/v1:groceries:item:m1\tdone\ttrue")
+    and Str.contains(exported, "id.checklist/v1:groceries:item:m1\tauthor\t\"alice\"")
+    and !Str.contains(exported, "Drop me")
+    and !Line.has_escape(exported)
+    and layout(m_exp, 80, 24) == exported
+    and Str.contains(rec, "\"graph_records\":\"id.checklist/v1:groceries:item:m1\\ttype\\t\\\"checklist_item\\\"")
+    and !Str.contains(rec, "Paint")
+    and !Str.contains(rec, "Drop me")
+}
+
+expect {
+    # Subject percent-encoding isolates punctuation in item ids.
+    g = graph_records_of([
+        {
+            uid: "a:b/c",
+            list: "todo",
+            author: "alice",
+            text: "Check\tescaping",
+            done: Bool.False,
+            rank: 1,
+            text_conflict: Bool.False,
+            done_conflict: Bool.False,
+            rank_conflict: Bool.False,
+            deleted: Bool.False,
+        },
+    ])
+    Str.contains(g, "id.checklist/v1:todo:item:a%3Ab%2Fc\ttype\t\"checklist_item\"")
+    and Str.contains(g, "id.checklist/v1:todo:item:a%3Ab%2Fc\ttext\t\"Check\\tescaping\"")
+    and !Line.has_escape(g)
+}
+

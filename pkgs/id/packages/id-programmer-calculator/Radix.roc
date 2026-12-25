@@ -25,6 +25,32 @@ Radix := {}.{
     ## Canonical lowercase, unpadded, ungrouped, and unprefixed representation.
     format : Base, U32 -> Str
     format = |base, word| format_digits(base_number(base), word.to_u64(), "")
+
+    ## Numeric radix (2, 8, 10, or 16) for a base.
+    radix_value : Base -> U64
+    radix_value = |base| base_number(base)
+
+    ## Canonical lowercase literal prefix ("0b", "0o", "", or "0x").
+    prefix : Base -> Str
+    prefix = |base| match base {
+        Base.Binary => "0b"
+        Base.Octal => "0o"
+        Base.Decimal => ""
+        Base.Hexadecimal => "0x"
+    }
+
+    ## Lowercase representation with its canonical base prefix (unprefixed for decimal).
+    format_prefixed : Base, U32 -> Str
+    format_prefixed = |base, word| Str.concat(prefix(base), format(base, word))
+
+    ## Lowercase unprefixed representation left-padded with ASCII '0' to at least min_width digits.
+    format_padded : Base, U32, U64 -> Str
+    format_padded = |base, word, min_width| {
+        digits = format(base, word)
+        len = Str.count_utf8_bytes(digits)
+        if len >= min_width { digits }
+        else { Str.concat(Str.join_with(List.repeat("0", min_width - len), ""), digits) }
+    }
 }
 
 base_number : Radix.Base -> U64
@@ -187,3 +213,31 @@ expect match Radix.parse(Radix.Base.Decimal, Str.join_with(List.repeat("0", 97),
     Err(Radix.Failure.TooLong) => Bool.True
     _ => Bool.False
 }
+
+expect Radix.radix_value(Radix.Base.Binary) == 2
+expect Radix.radix_value(Radix.Base.Octal) == 8
+expect Radix.radix_value(Radix.Base.Decimal) == 10
+expect Radix.radix_value(Radix.Base.Hexadecimal) == 16
+
+expect Radix.prefix(Radix.Base.Binary) == "0b"
+expect Radix.prefix(Radix.Base.Octal) == "0o"
+expect Radix.prefix(Radix.Base.Decimal) == ""
+expect Radix.prefix(Radix.Base.Hexadecimal) == "0x"
+
+expect Radix.format_prefixed(Radix.Base.Binary, 10) == "0b1010"
+expect Radix.format_prefixed(Radix.Base.Octal, 255) == "0o377"
+expect Radix.format_prefixed(Radix.Base.Decimal, 255) == "255"
+expect Radix.format_prefixed(Radix.Base.Hexadecimal, 255) == "0xff"
+
+expect List.all([0, 1, 16, 255, 4294967295], |word|
+    word_is(Radix.parse(Radix.Base.Binary, Radix.format_prefixed(Radix.Base.Binary, word)), word)
+        and word_is(Radix.parse(Radix.Base.Octal, Radix.format_prefixed(Radix.Base.Octal, word)), word)
+        and word_is(Radix.parse(Radix.Base.Decimal, Radix.format_prefixed(Radix.Base.Decimal, word)), word)
+        and word_is(Radix.parse(Radix.Base.Hexadecimal, Radix.format_prefixed(Radix.Base.Hexadecimal, word)), word)
+)
+
+expect Radix.format_padded(Radix.Base.Hexadecimal, 0xAB, 8) == "000000ab"
+expect Radix.format_padded(Radix.Base.Binary, 5, 8) == "00000101"
+expect Radix.format_padded(Radix.Base.Decimal, 42, 2) == "42"
+expect Radix.format_padded(Radix.Base.Decimal, 42, 0) == "42"
+expect Radix.format_padded(Radix.Base.Hexadecimal, 0, 4) == "0000"

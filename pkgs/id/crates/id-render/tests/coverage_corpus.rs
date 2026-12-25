@@ -191,7 +191,12 @@ fn authored_note_keeps_its_non_alert_role_in_the_web_artifact() {
         note.children,
         [WebNode::Text("Local settings only.".to_owned())]
     );
-    assert!(!report.element_defaults.iter().any(|entry| entry.kind == "note"));
+    assert!(
+        !report
+            .element_defaults
+            .iter()
+            .any(|entry| entry.kind == "note")
+    );
 }
 
 // Source-to-artefact coverage; this does not exercise a physical OS adapter.
@@ -224,7 +229,10 @@ fn native_note_uses_a_standard_text_control_and_retains_its_name() {
         assert_eq!(note.role, "note", "{platform}");
         assert_eq!(note.name, "Local settings only.", "{platform}");
         assert!(
-            !report.element_defaults.iter().any(|entry| entry.kind == "note"),
+            !report
+                .element_defaults
+                .iter()
+                .any(|entry| entry.kind == "note"),
             "{platform}"
         );
     }
@@ -254,13 +262,17 @@ fn native_titled_panel_preserves_the_region_name_and_child_content() {
         assert_eq!(panel.name, "Storage", "{platform}");
         assert_eq!(panel.children[0].name, "Local files.", "{platform}");
         assert!(
-            native.control_sequence.iter().any(|entry| {
-                entry.kind == "panel" && entry.control == expected
-            }),
+            native
+                .control_sequence
+                .iter()
+                .any(|entry| { entry.kind == "panel" && entry.control == expected }),
             "{platform}"
         );
         assert!(
-            !report.element_defaults.iter().any(|entry| entry.kind == "panel"),
+            !report
+                .element_defaults
+                .iter()
+                .any(|entry| entry.kind == "panel"),
             "{platform}"
         );
     }
@@ -295,13 +307,17 @@ fn native_code_and_preformatted_text_use_monospace_descriptors() {
         assert_eq!(block.name, "server ready");
         for kind in ["code", "pre"] {
             assert!(
-                native.control_sequence.iter().any(|entry| {
-                    entry.kind == kind && entry.control == expected
-                }),
+                native
+                    .control_sequence
+                    .iter()
+                    .any(|entry| { entry.kind == kind && entry.control == expected }),
                 "{platform}: {kind}"
             );
             assert!(
-                !report.element_defaults.iter().any(|entry| entry.kind == kind),
+                !report
+                    .element_defaults
+                    .iter()
+                    .any(|entry| entry.kind == kind),
                 "{platform}: {kind}"
             );
         }
@@ -337,14 +353,19 @@ fn native_divider_and_status_line_preserve_distinct_semantics() {
 
         for (kind, control, count) in [("divider", separator, 1), ("status-bar", status, 2)] {
             assert_eq!(
-                native.control_sequence.iter().filter(|entry| {
-                    entry.kind == kind && entry.control == control
-                }).count(),
+                native
+                    .control_sequence
+                    .iter()
+                    .filter(|entry| { entry.kind == kind && entry.control == control })
+                    .count(),
                 count,
                 "{platform}: {kind}",
             );
             assert!(
-                !report.element_defaults.iter().any(|entry| entry.kind == kind),
+                !report
+                    .element_defaults
+                    .iter()
+                    .any(|entry| entry.kind == kind),
                 "{platform}: {kind}",
             );
         }
@@ -358,6 +379,8 @@ fn native_split_preserves_direction_and_pane_order() {
             <split><panel title="First"></panel><panel title="Second"></panel></split>
             <split dir="h"><panel title="Left"></panel><panel title="Right"></panel></split>
             <split dir="v"><panel title="Top"></panel><panel title="Bottom"></panel></split>
+            <split direction="v"><panel title="Alias top"></panel><panel title="Alias bottom"></panel></split>
+            <split dir="h" direction="v"><panel title="Canonical left"></panel><panel title="Canonical right"></panel></split>
         </page></document>"#,
     )
     .expect("split corpus validates");
@@ -379,21 +402,36 @@ fn native_split_preserves_direction_and_pane_order() {
             .filter(|entry| entry.kind == "split")
             .map(|entry| entry.control.as_str())
             .collect();
-        assert_eq!(controls, [horizontal, horizontal, vertical], "{platform}");
+        assert_eq!(
+            controls,
+            [horizontal, horizontal, vertical, vertical, horizontal],
+            "{platform}"
+        );
         let groups = &native.a11y.children[0].children;
-        assert_eq!(groups.len(), 3);
+        assert_eq!(groups.len(), 5);
         for (group, expected) in groups.iter().zip([
             ["First", "Second"],
             ["Left", "Right"],
             ["Top", "Bottom"],
+            ["Alias top", "Alias bottom"],
+            ["Canonical left", "Canonical right"],
         ]) {
             assert_eq!(group.role, "group");
             assert_eq!(
-                group.children.iter().map(|pane| pane.name.as_str()).collect::<Vec<_>>(),
+                group
+                    .children
+                    .iter()
+                    .map(|pane| pane.name.as_str())
+                    .collect::<Vec<_>>(),
                 expected
             );
         }
-        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "split"));
+        assert!(
+            !report
+                .element_defaults
+                .iter()
+                .any(|entry| entry.kind == "split")
+        );
     }
 }
 
@@ -415,9 +453,15 @@ fn native_preference_kind_selects_a_labelled_control() {
         ("spinbutton", "Width"),
     ];
     for (platform, controls) in [
-        ("mac", ["checkbox", "pop-up button", "text field", "number field"]),
+        (
+            "mac",
+            ["checkbox", "pop-up button", "text field", "number field"],
+        ),
         ("windows", ["CheckBox", "ComboBox", "TextBox", "NumberBox"]),
-        ("gnome", ["GtkCheckButton", "GtkDropDown", "GtkEntry", "GtkSpinButton"]),
+        (
+            "gnome",
+            ["GtkCheckButton", "GtkDropDown", "GtkEntry", "GtkSpinButton"],
+        ),
     ] {
         let target = TargetSpec {
             name: platform.to_owned(),
@@ -439,7 +483,12 @@ fn native_preference_kind_selects_a_labelled_control() {
         for (entry, (role, name)) in group.children.iter().zip(shapes) {
             assert_eq!((entry.role.as_str(), entry.name.as_str()), (role, name));
         }
-        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "preference"));
+        assert!(
+            !report
+                .element_defaults
+                .iter()
+                .any(|entry| entry.kind == "preference")
+        );
     }
 }
 
@@ -481,13 +530,25 @@ fn web_preference_kind_emits_a_labelled_native_control() {
     ];
     assert_eq!(controls.len(), expected.len());
     for (element, (tag, input_type, role, label)) in controls.iter().zip(expected) {
-        let attr = |key| element.attributes.iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str());
+        let attr = |key| {
+            element
+                .attributes
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.as_str())
+        };
         assert_eq!((element.tag.as_str(), attr("type")), (tag, input_type));
-        assert_eq!((element.role.as_str(), attr("aria-label")), (role, Some(label)));
+        assert_eq!(
+            (element.role.as_str(), attr("aria-label")),
+            (role, Some(label))
+        );
     }
-    assert!(!report.element_defaults.iter().any(|entry| entry.kind == "preference"));
+    assert!(
+        !report
+            .element_defaults
+            .iter()
+            .any(|entry| entry.kind == "preference")
+    );
 }
 
 #[test]
@@ -495,10 +556,14 @@ fn web_embed_slot_preserves_inert_fallback_without_a_guest_source() {
     use id_render::lower::{WebElement, WebNode};
 
     fn only_child(parent: &WebElement) -> &WebElement {
-        parent.children.iter().find_map(|child| match child {
-            WebNode::Element(element) => Some(element),
-            _ => None,
-        }).unwrap()
+        parent
+            .children
+            .iter()
+            .find_map(|child| match child {
+                WebNode::Element(element) => Some(element),
+                _ => None,
+            })
+            .unwrap()
     }
 
     for (markup, fallback) in [
@@ -511,7 +576,8 @@ fn web_embed_slot_preserves_inert_fallback_without_a_guest_source() {
             "Interactive content unavailable",
         ),
     ] {
-        let source = format!(r#"<document version="1"><page title="Example">{markup}</page></document>"#);
+        let source =
+            format!(r#"<document version="1"><page title="Example">{markup}</page></document>"#);
         let doc = id_render::parse_and_validate(&source).unwrap();
         let target = TargetSpec {
             name: "web".to_owned(),
@@ -526,10 +592,18 @@ fn web_embed_slot_preserves_inert_fallback_without_a_guest_source() {
         assert_eq!(embed.role, "region with label");
         assert_eq!(
             embed.attributes,
-            [("aria-label".to_owned(), "chess".to_owned()), ("role".to_owned(), "region".to_owned())],
+            [
+                ("aria-label".to_owned(), "chess".to_owned()),
+                ("role".to_owned(), "region".to_owned())
+            ],
         );
         assert_eq!(embed.children, [WebNode::Text(fallback.to_owned())]);
-        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "embed-slot"));
+        assert!(
+            !report
+                .element_defaults
+                .iter()
+                .any(|entry| entry.kind == "embed-slot")
+        );
     }
 }
 
@@ -577,7 +651,12 @@ fn native_embed_slot_uses_a_labelled_passive_fallback() {
             assert_eq!(a11y.role, "region with label");
             assert_eq!(slot.children, [NativeNode::Text(fallback.to_string())]);
         }
-        assert!(!report.element_defaults.iter().any(|entry| entry.kind == "embed-slot"));
+        assert!(
+            !report
+                .element_defaults
+                .iter()
+                .any(|entry| entry.kind == "embed-slot")
+        );
         assert!(!emit_native_json(&native, &report).contains("example.invalid"));
     }
 }
@@ -606,7 +685,18 @@ fn preformatted_whitespace_survives_web_and_native_json_artifacts() {
             let (native, report) = lower_native(&doc, &composed).unwrap();
             emit_native_json(&native, &report)
         };
-        assert!(json.contains(r#""  first\n\tsecond\n  ""#), "{platform}: {json}");
+        assert!(
+            json.contains(r#""  first\n\tsecond\n  ""#),
+            "{platform}: {json}"
+        );
         assert!(json.contains(r#""ordinary prose""#), "{platform}: {json}");
     }
+}
+
+#[test]
+fn split_direction_alias_refuses_unknown_orientation() {
+    let source = r#"<document version="1"><page title="Layout">
+        <split direction="diagonal"><panel title="A"></panel><panel title="B"></panel></split>
+    </page></document>"#;
+    assert!(id_render::parse_and_validate(source).is_err());
 }

@@ -183,7 +183,12 @@ test("loopback trace: interrupted batch, reordered note, duplicate reply, repeat
   // A saves the second note while the primary path is unavailable:
   // the batch is interrupted after its first entry (a re-delivery of
   // note1) and note2 never arrives in this transfer.
-  const note2 = await signEvent(clientA, { seq: 1, backlink: note1.idBytes, kind: "message", body: text("second note") });
+  const note2 = await signEvent(clientA, {
+    seq: 1,
+    backlink: note1.idBytes,
+    kind: "message",
+    body: text("second note"),
+  });
   const interrupted = await both([note1], NOW + 1);
   assert.equal(interrupted[0].kind, "duplicate");
   // Replica B saves its own reply, after A's first note.

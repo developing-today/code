@@ -802,6 +802,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.inspect.page",
                     }),
@@ -810,6 +811,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.inspect.pages",
                     }),
@@ -818,6 +820,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.inspect.background",
                         "excluded_from_wildcard": true,
@@ -827,6 +830,7 @@ async fn api_layout_introspect(
                     StatusCode::FORBIDDEN,
                     json!({
                         "ok": false,
+                        "error": "cap_denied",
                         "cap_denied": true,
                         "required": "layout.self",
                     }),
@@ -1255,6 +1259,7 @@ async fn api_caps_cross_boundary_call(Json(req): Json<CrossBoundaryCallReq>) -> 
             StatusCode::FORBIDDEN,
             json!({
                 "ok": false,
+                "error": "cap_denied",
                 "cap_denied": true,
                 "code": refusal.code,
             }),

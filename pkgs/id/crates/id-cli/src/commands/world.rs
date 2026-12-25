@@ -31,6 +31,7 @@ mod contract_check;
 mod invitation;
 pub use invitation::{TicketRelease, TicketTarget};
 #[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod invitation_refusal_tests;
 mod join;
 mod journal;
@@ -3661,6 +3662,119 @@ mod tests {
                 .to_string()
                 .contains("contract pin does not match")
         );
+    }
+
+    #[test]
+    fn suite_manifest_file_references_stay_under_the_manifest_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        let digest = blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        let evidence = r#"{"schema":"id-shell-workflow-evidence","version":1,"oracle":"fixture","cases":[{"id":"join","expected":["accepted"],"evidence":["test"]}]}"#;
+        let session = "{\"from\":\"server\",\"frame\":{\"type\":\"snapshot\",\"snapshot\":{}}}\n";
+        std::fs::write(dir.path().join("workflow-evidence.json"), evidence).unwrap();
+        std::fs::write(dir.path().join("session.jsonl"), session).unwrap();
+        std::fs::write(outside.path().join("workflow-evidence.json"), evidence).unwrap();
+        std::fs::write(outside.path().join("session.jsonl"), session).unwrap();
+        let relative_outside_evidence = std::path::Path::new("..")
+            .join(outside.path().file_name().unwrap())
+            .join("workflow-evidence.json")
+            .to_string_lossy()
+            .into_owned();
+        let relative_outside_session = std::path::Path::new("..")
+            .join(outside.path().file_name().unwrap())
+            .join("session.jsonl")
+            .to_string_lossy()
+            .into_owned();
+
+        let manifest = dir.path().join("suite.json");
+        let make_manifest = |workflow_evidence: &str, session: &str| {
+            serde_json::json!({
+                "suite": "id-shell-conformance-suite",
+                "version": 1,
+                "contract": {
+                    "version": contract.version,
+                    "revision": contract.revision,
+                    "digest": format!("blake3:{digest}"),
+                },
+                "workflow_evidence": workflow_evidence,
+                "shells": [{
+                    "name": "external",
+                    "artifact": {
+                        "name": "external-shell",
+                        "version": "0.1.0",
+                        "digest": format!("blake3:{}", "b".repeat(64)),
+                    },
+                    "target": "x86_64-unknown-linux-gnu",
+                    "statement": {
+                        "sends": ["join"],
+                        "presents": ["snapshot"],
+                        "providers": [],
+                        "workflow": ["join"],
+                    },
+                    "exclusions": ["rendering"],
+                    "session": session,
+                }]
+            })
+        };
+        let run = |workflow_evidence: &str, session: &str| {
+            std::fs::write(
+                &manifest,
+                make_manifest(workflow_evidence, session).to_string(),
+            )
+            .unwrap();
+            check_suite_file(&manifest, true)
+        };
+
+        // Oracle: any file read by a manifest must canonicalize beneath its own directory.
+        assert!(run("workflow-evidence.json", "session.jsonl").is_ok());
+        assert!(run("./workflow-evidence.json", "./session.jsonl").is_ok());
+        assert!(run(".", "session.jsonl").is_err());
+        assert!(run("workflow-evidence.json", ".").is_err());
+        assert!(
+            run(
+                "workflow-evidence.json",
+                dir.path().join("session.jsonl").to_str().unwrap(),
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                outside
+                    .path()
+                    .join("workflow-evidence.json")
+                    .to_str()
+                    .unwrap(),
+                "session.jsonl",
+            )
+            .is_err()
+        );
+        assert!(run(&relative_outside_evidence, "session.jsonl").is_err());
+        assert!(
+            run(
+                "workflow-evidence.json",
+                outside.path().join("session.jsonl").to_str().unwrap()
+            )
+            .is_err()
+        );
+        assert!(run("workflow-evidence.json", &relative_outside_session).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("workflow-evidence.json"),
+                dir.path().join("escaped-evidence.json"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                outside.path().join("session.jsonl"),
+                dir.path().join("escaped-session.jsonl"),
+            )
+            .unwrap();
+            assert!(run("escaped-evidence.json", "session.jsonl").is_err());
+            assert!(run("workflow-evidence.json", "escaped-session.jsonl").is_err());
+        }
     }
 
     #[test]

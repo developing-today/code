@@ -14,20 +14,20 @@
       "runDeploys": true,
       "address": "https://pm.security.cab",
       "next": "The platform the others join.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "pm-service",
       "title": "PM service",
       "group": "platform",
       "path": "pm-stack/pm-service",
-      "does": "The hosted PM service: serves the #9060 \u00a76 read API (projects, item, roadmap, releases) from the tenant plane's Turso DB through the async store layer (CF-5c).",
+      "does": "Serves the hosted PM dashboard and read API via the console edge. Central D1 tenancy resolves the active account, pm-auth stores browser sessions and pm-service stores the US tenant projections.",
       "state": "in service",
       "deploy": "actions",
       "workflow": "pm-service-deploy.yml",
       "address": "https://pm-service.developing-today.workers.dev",
-      "next": "Stood up 2026-11-25 (deploy run 45603345016); /health reports the deployed commit. Serves real data once the PM_TENANT_DB_URL / PM_TENANT_DB_TOKEN Worker secrets are provisioned from the tenant plane; until then the API routes answer an honest 503.",
-      "lastDeployedCommit": "672bf65d51cfc302f19544f3211405096ad0a122"
+      "next": "Verify the registered callback and audited identity link through Access, then test private reads and logout. The scheduled collector and quota and event refresh still need production adapters. See #14969 and #14970.",
+      "lastDeployedCommit": "809f29bec96e500fa80ace15f560cee816aeec41"
     },
     {
       "name": "pm-dispatch-hosted",
@@ -40,7 +40,7 @@
       "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
+      "lastDeployedCommit": "5b42ac1ba5942a078de79de7cbbc908b539b2265"
     },
     {
       "name": "message-bridge",
@@ -53,7 +53,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "60df4fb2d48f4a15daae7924c598719571c1d832"
     },
     {
       "name": "decision-events",
@@ -66,7 +66,7 @@
       "workflow": "decision-events-worker-deploy.yml",
       "address": "https://decision-events.developing-today.workers.dev",
       "next": "Deployed from Actions with VERSION set to the full commit SHA and /health required to report that exact SHA. The broader PM migration will add the console's staged route-flip and rollback flow.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "cc1ee3152a6050ce4f3ea5e556ed6cef01b75ae3"
     },
     {
       "name": "pm-notify",
@@ -79,7 +79,7 @@
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
       "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
-      "lastDeployedCommit": "f2c8ecb80f462a975a8bce78db006ddc9cf9dc25"
+      "lastDeployedCommit": "1166b3aeddb2adfd4712b24d1090f6e7809310b3"
     },
     {
       "name": "mcpx",
@@ -92,7 +92,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "6dbf9fb887cccea2152fb40f0baedcc84a2b1aa0"
+      "lastDeployedCommit": "dbf19ae2e30a6444a7672f62ecf372a5f37392a9"
     },
     {
       "name": "github-ci",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "9081c0c4ce55714b20575adbd5239bf9598dc02b"
+      "lastDeployedCommit": "ded877be04b7bc84e2391ec6c127b422b05327e4"
     },
     {
       "name": "voice-line",
@@ -117,8 +117,8 @@
       "deploy": "actions",
       "workflow": "voice-line-worker-deploy.yml",
       "address": "https://voice-line.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy. A spoken prompt goes in as any other prompt from the app does.",
-      "lastDeployedCommit": null
+      "next": "D1 voice-line-ledger via d1-gateway VoiceLineGateway RPC (#16852). Use only rollback versions compatible with the live D1 binding. The former Turso database no longer exists.",
+      "lastDeployedCommit": "7e2bab0bca66e0c573155eb82582f36f86a46d5c"
     },
     {
       "name": "muse-agent-handoff",
@@ -144,7 +144,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "6dbf9fb887cccea2152fb40f0baedcc84a2b1aa0"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "fleet-hosted",
@@ -157,7 +157,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "b325f2742cd2f012494bcccc33ad4aa259976d23"
+      "lastDeployedCommit": "af02c87156944606b2b1d1cf92c5f4ae468ed1b0"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -170,7 +170,59 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
+      "lastDeployedCommit": "f3cef1ae210d43d10e0525436c5c5d0dad1e8965"
+    },
+    {
+      "name": "agent-inbox",
+      "title": "Agent inbox",
+      "group": "fleet",
+      "path": "pm-stack/agent-inbox/worker",
+      "does": "Receives Cloudflare Email Routing mail for agent addresses, archives raw .eml messages in R2, extracts codes/links, and indexes them in Turso behind an ADMIN_TOKEN read API.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": "https://agent-inbox.developing-today.workers.dev",
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Verified HTTP 200 on 2026-12-21. Needs an Actions delivery workflow and verified deployed commit baseline (#28196).",
+      "lastDeployedCommit": null
+    },
+    {
+      "name": "webhook-gateway",
+      "title": "Webhook gateway",
+      "group": "fleet",
+      "path": "pm-stack/webhook-gateway",
+      "does": "Receives signed GitHub webhooks (HMAC X-Hub-Signature-256), stores raw payloads in R2, appends delivery rows via ledger-svc RPC, and delivers through a Queue + 5-min cron sweeper to SINK/TARGET_URL.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": "https://webhook-gateway.developing-today.workers.dev",
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Verified HTTP 200 on /health on 2026-12-21. Needs an Actions delivery workflow and verified deployed commit baseline (#28196); deploy webhook-gateway-sink and ledger-svc first.",
+      "lastDeployedCommit": null
+    },
+    {
+      "name": "webhook-gateway-sink",
+      "title": "Webhook gateway sink",
+      "group": "fleet",
+      "path": "pm-stack/webhook-gateway/sink",
+      "does": "Interim receiver Worker bound as SINK by webhook-gateway; records incoming webhook deliveries in the SINK_LOG KV namespace until the cluster tunnel target is wired.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": "https://webhook-gateway-sink.developing-today.workers.dev",
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Verified HTTP 404 on /version on 2026-12-21 (GET / timed out reading KV sequentially). Needs an Actions delivery workflow and verified deployed commit baseline (#28196).",
+      "lastDeployedCommit": null
+    },
+    {
+      "name": "ledger-svc",
+      "title": "Ledger service (RPC)",
+      "group": "fleet",
+      "path": "pm-stack/webhook-gateway/ledger-svc",
+      "does": "Internal-only RPC Worker (workers_dev = false, no fetch handler, no public URL or routes) exposing LedgerService over a service binding to webhook-gateway for appends to the shared webhook-gateway D1 database.",
+      "state": "in service",
+      "deploy": "by hand",
+      "workflow": null,
+      "address": null,
+      "next": "Source preserved verbatim from dezren39/hatch-personal (#25907). Internal-only RPC Worker: do not assign a workers.dev address or HTTP probe binding. Needs an Actions delivery workflow and verified deployed commit baseline (#28196).",
+      "lastDeployedCommit": null
     },
     {
       "name": "drive-door",
@@ -195,7 +247,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "1851c3049b12604233e007f4b3d69b286c92f49f"
+      "lastDeployedCommit": "0acdb9762d565356755100e17f21356c250e7c89"
     },
     {
       "name": "d1-gateway",
@@ -208,7 +260,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "a404ef5e0684ad592ae0ff049663099296595ee2"
+      "lastDeployedCommit": "6a868fa963c7450927e3bf109bb35705e6589deb"
     },
     {
       "name": "cold-store-rehydrator",
@@ -221,7 +273,7 @@
       "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "38b1341b0202d9067ec5ac929c1055ee5440b4ed"
+      "lastDeployedCommit": "6a868fa963c7450927e3bf109bb35705e6589deb"
     },
     {
       "name": "developing-today-backup",
@@ -234,7 +286,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "d41137c2d6adfcc8c48c0a158d73d9099f51133b"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "fleet-git-rehost",
@@ -260,19 +312,33 @@
       "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
       "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
-      "lastDeployedCommit": "bcacc54f28d0060d13fe9826c258a22881754496"
+      "lastDeployedCommit": "af73fd4f686e0f1eb853bc9ec021efbf2bab7cd1"
     },
     {
       "name": "id-hosted-worker",
       "title": "id hosted data plane",
       "group": "id",
       "path": "pkgs/id/hosted-worker",
-      "does": "The first local slice of id's hosted data plane.",
-      "state": "not deployed",
-      "deploy": "none",
-      "workflow": null,
-      "address": null,
-      "next": "Local only until its own issue deploys it."
+      "does": "Hosted data plane Worker for id backed by D1 (id-hosted-tenancy), US/EU R2 blob buckets, SQLite DOs, and a 6-hour GC cron. Deploys fail-closed (HTTP 503 on /v1/objects/smoke) until front-door auth is configured.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-hosted-worker-deploy.yml",
+      "address": "https://id-hosted-worker.developing-today.workers.dev",
+      "next": "Deployed via id-hosted-worker-deploy.yml using wrangler.deploy.toml (#27686). Verified HTTP 503 fail-closed on 2026-12-21. Omits WFP TENANT_WORKERS (10121) and FedRAMP R2 (10003) pending #28660; add /version SHA recording in follow-up.",
+      "lastDeployedCommit": "b441ca0c9814b65da543ec8bd1c9c099f894c95d"
+    },
+    {
+      "name": "id-mail",
+      "title": "id mail Worker",
+      "group": "id",
+      "path": "nixos/services/id-mail/worker",
+      "does": "POST-only Cloudflare Worker sending id confirmation and sign-in code emails for security.cab (deployed on Cloudflare as script name 'mail').",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-mail-worker-publish.yml",
+      "address": "https://mail.security.cab",
+      "next": "Registered for #28195 using config.json generator (worker='mail', retire=['id-mail']). Protected environment mail-worker-production (#23060) gates uploads; add GET /version contract or POST-only probe and seed baseline commit (#28197).",
+      "lastDeployedCommit": null
     },
     {
       "name": "id-worker-poc",
@@ -321,7 +387,8 @@
       "deploy": "actions",
       "workflow": "id-explorer-deploy.yml",
       "address": "https://id-launchpad.developing-today.workers.dev",
-      "next": "Read the active version from the Cloudflare census API; the automatic release passes the full source SHA to /version. Inventory inclusion does not establish the active version's source revision."
+      "next": "Read the active version from the Cloudflare census API; the automatic release passes the full source SHA to /version. Inventory inclusion does not establish the active version's source revision.",
+      "lastDeployedCommit": "96dd30a1050914a168b91917b0897a039785c318"
     },
     {
       "name": "lab-ops-hub",
@@ -334,7 +401,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "895fc6692d755ccccd2730bb3ee5c41701f685a4"
+      "lastDeployedCommit": "f3cef1ae210d43d10e0525436c5c5d0dad1e8965"
     },
     {
       "name": "cf-container-hello",
@@ -344,10 +411,23 @@
       "does": "A clean-room test Worker that runs Cloudflare's hello-world container, built to debug the lab hub's container starts.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "306408f8e367764ea1897babcc5b60dade08d132"
+      "lastDeployedCommit": "35735ed3b1a59c15aefafed45d686936a9b8cf91"
+    },
+    {
+      "name": "bedside-and-away-backend",
+      "title": "Bedside & Away backend",
+      "group": "lab",
+      "path": "pkgs/bedside-and-away",
+      "does": "Signed /api/* backend Worker for Bedside & Away, built into a prebuilt manifest by external/cf-build.mjs (no wrangler file) with Turso and gateway origin config.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "bedside-and-away-release.yml",
+      "address": "https://bedside-and-away-backend.developing-today.workers.dev",
+      "next": "Manual two-environment release via bedside-and-away-release.yml (cf workers versions create --prebuilt). Verified HTTP 401 fail-closed on 2026-12-21. Needs /version contract and baseline commit (#28195).",
+      "lastDeployedCommit": "30f597665b066d9343072958294f4b70445ce571"
     }
   ]
 }

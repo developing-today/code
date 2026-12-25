@@ -4,6 +4,11 @@ formula protection helpers for Google Drive patch-series exchange.
 
 Pure standard-library CLI (zero network fetches). Implements guardrails from
 Epic #27621 (#27624, #27625, #27626, #27627 foundation, #27628).
+
+Argument contract (#3352):
+  Every argument is declared and parsed strictly (allow_abbrev=False) on the
+  root parser and every subparser before any file read, write, or subprocess.
+  Unknown/abbreviated flags or invalid flag combinations exit 2.
 """
 
 from __future__ import annotations
@@ -20,6 +25,9 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 ALLOWED_MANIFEST_STATUSES = {"ready", "landed", "superseded"}
+DEFAULT_LANDED_FOLDER_ID = "1y76qyhTzQhU_SbAQu5JiK9ynIIojqJu3"
+DEFAULT_SUPERSEDED_FOLDER_ID = "17MjwOPQMoosxtanzQZAdjxp7ZOEqmAVm"
+ALLOWED_ARCHIVE_DISPOSITIONS = {"landed", "superseded", "duplicate"}
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIFF_FILE_RE = re.compile(r"^\+\+\+ b/(.+)$")
 URL_RE = re.compile(r'https?://[^\s\)\]>"]+')
@@ -47,6 +55,14 @@ CLIPPY_DENY_PATTERNS = (
     "todo!(",
     "unimplemented!(",
     "dbg!(",
+)
+RUST_PROP_ASSERT_INLINE_FORMAT_RE = re.compile(
+    r'\bprop_assert!\(.*\bformat!\(\s*"[^"]*\{[A-Za-z_]'
+)
+RUST_PROP_ASSERT_MATCHES_BRACE_RE = re.compile(r"\bprop_assert!\(\s*matches!\([^)]*\{")
+JAVA_COLLECTION_OF_RE = re.compile(r"\b(?:Set|Map|List)\.of\(")
+JAVA_INSTANCEOF_PATTERN_RE = re.compile(
+    r"\binstanceof\s+[A-Z][A-Za-z0-9_<>]*\s+[a-z][A-Za-z0-9_]*\b"
 )
 
 
@@ -196,6 +212,35 @@ def audit_patch_bytes(
                                 f"in non-test Rust source: {added.strip()}"
                             )
                             break
+                uncommented = added.split("//", 1)[0]
+                if RUST_PROP_ASSERT_INLINE_FORMAT_RE.search(uncommented):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): inline `format!` variable capture "
+                        f"inside `prop_assert!` fails macro expansion: {added.strip()}"
+                    )
+                if RUST_PROP_ASSERT_MATCHES_BRACE_RE.search(code):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): `{{` inside `prop_assert!(matches!(...))` "
+                        f"breaks format-string expansion; bind bool first: {added.strip()}"
+                    )
+            elif (
+                current_file
+                and current_file.startswith("pkgs/id/android/")
+                and current_file.endswith(".java")
+            ):
+                jcode = added.split("//", 1)[0]
+                if JAVA_COLLECTION_OF_RE.search(jcode):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): Java 9+ Set/Map/List.of() "
+                        f"incompatible with minSdk 26: {added.strip()}"
+                    )
+                if current_file.startswith(
+                    "pkgs/id/android/app/"
+                ) and JAVA_INSTANCEOF_PATTERN_RE.search(jcode):
+                    errors.append(
+                        f"{label}:{lineno} ({current_file}): Java 16+ pattern-matching instanceof "
+                        f"rejected by check-android-shell.sh -source 8: {added.strip()}"
+                    )
         elif line.startswith("-"):
             seen_old += 1
         elif line.startswith(" "):
@@ -334,21 +379,33 @@ def canonicalize_url(url: str) -> str:
 
 def extract_urls_from_text(text: str) -> set[str]:
     urls: set[str] = set()
+    keywords = (
+        "primary source",
+        "canonical",
+        "source url",
+        "url:",
+        "sources",
+        "source:",
+    )
+    in_source_list = False
     for line in text.splitlines():
-        low = line.lower()
-        if any(
-            k in low
-            for k in (
-                "primary source",
-                "canonical",
-                "source url",
-                "url:",
-                "sources",
-                "source:",
-            )
-        ):
+        stripped = line.strip()
+        if not stripped:
+            in_source_list = False
+            continue
+        low = stripped.lower()
+        is_indented = line.startswith((" ", "\t"))
+        if any(k in low for k in keywords):
             for u in URL_RE.findall(line):
                 urls.add(canonicalize_url(u))
+            in_source_list = stripped.endswith(":")
+            continue
+        if in_source_list:
+            if is_indented:
+                for u in URL_RE.findall(line):
+                    urls.add(canonicalize_url(u))
+                continue
+            in_source_list = False
     m_src = re.search(r"##\s*\d*\.?\s*(?:Primary )?Sources?(.*)", text, re.S | re.I)
     if m_src:
         for u in URL_RE.findall(m_src.group(1)[:1500]):
@@ -677,15 +734,155 @@ def cmd_verify_batch(args: argparse.Namespace) -> int:
     return 0 if not errors else 1
 
 
-def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
-    formulas_raw = json.loads(Path(args.formulas_json).read_text(encoding="utf-8"))
+def _load_formulas_map(
+    formulas_path: Path, default_sheet: str
+) -> dict[str, list[list[Any]]]:
+    formulas_raw = json.loads(formulas_path.read_text(encoding="utf-8"))
     if isinstance(formulas_raw, list):
-        formulas_by_sheet = {args.sheet_name: formulas_raw}
-    elif "values" in formulas_raw and isinstance(formulas_raw["values"], list):
-        formulas_by_sheet = {args.sheet_name: formulas_raw["values"]}
-    else:
-        formulas_by_sheet = formulas_raw
+        return {default_sheet: formulas_raw}
+    if "values" in formulas_raw and isinstance(formulas_raw["values"], list):
+        return {default_sheet: formulas_raw["values"]}
+    return formulas_raw
 
+
+def plan_drive_archive(
+    entries: list[dict[str, Any]],
+    *,
+    repo_root: Path,
+    main_ref: str = "origin/main",
+    landed_folder_id: str = DEFAULT_LANDED_FOLDER_ID,
+    superseded_folder_id: str = DEFAULT_SUPERSEDED_FOLDER_ID,
+    ancestor_checker: Any | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build non-destructive Drive folder moves and verify landed SHAs are ancestors of main_ref."""
+    moves: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    def default_is_ancestor(sha: str) -> bool:
+        res = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", sha, main_ref],
+            cwd=repo_root,
+            text=True,
+            capture_output=True,
+        )
+        return res.returncode == 0
+
+    check_ancestor = ancestor_checker or default_is_ancestor
+    for idx, entry in enumerate(entries):
+        folder_id = str(entry.get("folder_id", "")).strip()
+        folder_name = str(entry.get("folder_name", "")).strip() or folder_id
+        disposition = str(entry.get("disposition", "")).strip().lower()
+        merge_sha = str(entry.get("merge_sha", "") or "").strip()
+
+        if not folder_id:
+            errors.append(f"entry[{idx}] ({folder_name}): missing folder_id")
+            continue
+        if disposition not in ALLOWED_ARCHIVE_DISPOSITIONS:
+            errors.append(
+                f"entry[{idx}] ({folder_name}): invalid disposition {disposition!r} "
+                f"(expected one of {sorted(ALLOWED_ARCHIVE_DISPOSITIONS)})"
+            )
+            continue
+
+        if disposition == "landed":
+            if not merge_sha:
+                errors.append(
+                    f"entry[{idx}] ({folder_name}): landed disposition requires merge_sha"
+                )
+                continue
+            if not check_ancestor(merge_sha):
+                errors.append(
+                    f"entry[{idx}] ({folder_name}): merge_sha {merge_sha} is not an ancestor of {main_ref}"
+                )
+                continue
+            dest = landed_folder_id
+        else:
+            dest = superseded_folder_id
+
+        moves.append(
+            {
+                "folder_id": folder_id,
+                "folder_name": folder_name,
+                "disposition": disposition,
+                "merge_sha": merge_sha or None,
+                "dest_folder_id": dest,
+            }
+        )
+    return moves, errors
+
+
+def cmd_archive(args: argparse.Namespace) -> int:
+    raw = json.loads(Path(args.disposition_json).read_text(encoding="utf-8"))
+    entries = (
+        raw if isinstance(raw, list) else raw.get("entries", raw.get("folders", []))
+    )
+    if not isinstance(entries, list):
+        print(
+            "ERROR: disposition JSON must be a list or contain an 'entries'/'folders' list"
+        )
+        return 1
+
+    moves, errors = plan_drive_archive(
+        entries,
+        repo_root=Path(args.repo_root),
+        main_ref=args.main_ref,
+        landed_folder_id=args.landed_folder_id,
+        superseded_folder_id=args.superseded_folder_id,
+    )
+
+    sheet_ops_checked = 0
+    if (args.formulas_json is not None) != (args.ops_json is not None):
+        errors.append("both --formulas-json and --ops-json must be supplied together")
+    elif args.formulas_json is not None and args.ops_json is not None:
+        if not args.formulas_json.strip() or not args.ops_json.strip():
+            errors.append(
+                "--formulas-json and --ops-json must be non-empty file paths"
+            )
+        else:
+            formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
+            ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
+            sheet_ops_checked = len(ops)
+            errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
+
+    executed = 0
+    if args.execute and not errors:
+        for mv in moves:
+            res = subprocess.run(
+                ["gdrive", "mutate", "mv", mv["folder_id"], mv["dest_folder_id"]],
+                text=True,
+                capture_output=True,
+            )
+            if res.returncode != 0:
+                errors.append(
+                    f"gdrive mutate mv failed for {mv['folder_name']} ({mv['folder_id']}): "
+                    f"{res.stderr.strip() or res.stdout.strip()}"
+                )
+            else:
+                executed += 1
+
+    payload = {
+        "ok": len(errors) == 0,
+        "mode": "execute" if args.execute else "dry-run",
+        "planned_moves": moves,
+        "executed_moves": executed,
+        "sheet_ops_checked": sheet_ops_checked,
+        "errors": errors,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for e in errors:
+            print(f"ERROR: {e}")
+        print(
+            f"archive ({payload['mode']}): {'OK' if not errors else 'BLOCKED'} "
+            f"({len(moves)} planned, {executed} moved, {sheet_ops_checked} sheet ops checked, "
+            f"{len(errors)} errors)"
+        )
+    return 0 if not errors else 1
+
+
+def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
+    formulas_by_sheet = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
     ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
     errors = check_sheet_ops_against_formulas(formulas_by_sheet, ops)
     payload = {"ok": len(errors) == 0, "ops_checked": len(ops), "errors": errors}
@@ -702,12 +899,15 @@ def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Drive patch-series exchange audit, dedupe, and landing guardrails."
+        description="Drive patch-series exchange audit, dedupe, and landing guardrails.",
+        allow_abbrev=False,
     )
     sub = p.add_subparsers(dest="command", required=True)
 
     pa = sub.add_parser(
-        "audit-patch", help="Audit .patch files and optional MANIFEST.json/SHA256SUMS."
+        "audit-patch",
+        help="Audit .patch files and optional MANIFEST.json/SHA256SUMS.",
+        allow_abbrev=False,
     )
     pa.add_argument("paths", nargs="+")
     pa.add_argument(
@@ -719,7 +919,9 @@ def build_parser() -> argparse.ArgumentParser:
     pa.set_defaults(func=cmd_audit_patch)
 
     pd = sub.add_parser(
-        "dedupe", help="Check candidates for slug, doc/ dir, and URL collisions."
+        "dedupe",
+        help="Check candidates for slug, doc/ dir, and URL collisions.",
+        allow_abbrev=False,
     )
     pd.add_argument("--repo-root", default=".")
     pd.add_argument(
@@ -733,6 +935,7 @@ def build_parser() -> argparse.ArgumentParser:
     pv = sub.add_parser(
         "verify-batch",
         help="Verify disjoint patches, SHA256SUMS, and cargo test targets (>0 tests).",
+        allow_abbrev=False,
     )
     pv.add_argument("--repo-root", default=".")
     pv.add_argument("--cargo-cwd")
@@ -744,17 +947,51 @@ def build_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser(
         "check-sheet-ops",
         help="Ensure gsheets mutate batch ops never overwrite formula cells.",
+        allow_abbrev=False,
     )
     ps.add_argument("--formulas-json", required=True)
     ps.add_argument("--ops-json", required=True)
     ps.add_argument("--sheet-name", default="Summary & Census")
     ps.add_argument("--json", action="store_true")
     ps.set_defaults(func=cmd_check_sheet_ops)
+
+    par = sub.add_parser(
+        "archive",
+        help="Verify landed merge SHAs and move Drive published/ folders to landed/ or superseded/ (dry-run by default).",
+        allow_abbrev=False,
+    )
+    par.add_argument("--disposition-json", required=True)
+    par.add_argument("--repo-root", default=".")
+    par.add_argument("--main-ref", default="origin/main")
+    par.add_argument("--landed-folder-id", default=DEFAULT_LANDED_FOLDER_ID)
+    par.add_argument("--superseded-folder-id", default=DEFAULT_SUPERSEDED_FOLDER_ID)
+    par.add_argument("--formulas-json")
+    par.add_argument("--ops-json")
+    par.add_argument("--sheet-name", default="Summary & Census")
+    par.add_argument(
+        "--execute",
+        action="store_true",
+        help="Actually run gdrive mutate mv (default is dry-run).",
+    )
+    par.add_argument("--json", action="store_true")
+    par.set_defaults(func=cmd_archive)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "archive":
+        if not args.disposition_json.strip():
+            parser.error("--disposition-json must be a non-empty file path")
+        if args.formulas_json is not None and not args.formulas_json.strip():
+            parser.error("--formulas-json must be a non-empty file path")
+        if args.ops_json is not None and not args.ops_json.strip():
+            parser.error("--ops-json must be a non-empty file path")
+        if (args.formulas_json is not None) != (args.ops_json is not None):
+            parser.error(
+                "both --formulas-json and --ops-json must be supplied together"
+            )
     return int(args.func(args))
 
 

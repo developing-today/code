@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {floor,spawn} from './floor.mjs'
-import {catalog,gap,movement} from './play.mjs'
-import {warehouse} from './tube.mjs'
-import {clickWalk} from './walk.mjs'
-import {obstacleMap,validateTrace} from './world.mjs'
+import {catalog,gap,movement,near} from './play.mjs'
+import {warehouse,WAREHOUSE_W,WAREHOUSE_H} from './tube.mjs'
+import {clickWalk,destinations} from './walk.mjs'
+import {obstacleMap,validateTrace,controls} from './world.mjs'
 
 function hotel(start=spawn){
   const p={...start},states={},actions=[],messages=[],log=[]
@@ -36,7 +36,7 @@ function hotel(start=spawn){
   return {p,states,actions,messages,nav,api,points,frame,finish,tube,feet,blocked,log}
 }
 
-test('walk around reception using ordinary inputs, pass the plant opening, and replay the sampled route',()=>{
+test('walk around reception using ordinary inputs, route east via Hall into Atrium, and replay the sampled route',()=>{
   const h=hotel(),goal={x:-700,y:2310}
   assert.ok(h.nav.go(goal))
   assert.deepEqual(h.log,[['input',{action:'walk',phase:'start',dx:goal.x-spawn.x,dy:goal.y-spawn.y,kind:undefined}]])
@@ -44,7 +44,8 @@ test('walk around reception using ordinary inputs, pass the plant opening, and r
   assert.equal(h.log.at(-1)[1].phase,'arrive')
   assert.ok(Math.hypot(h.p.x-goal.x,h.p.y-goal.y)<=1)
   assert.deepEqual(h.actions,[])
-  assert.ok(h.points.some(p=>p.y<2850&&p.y>2820&&p.x< -724))
+  // Reception-to-Atrium baffle at y=2640 ends at x=-72, so route bypasses east of x=-72.
+  assert.ok(h.points.some(p=>p.x>=-72&&p.y<2640))
   const trace=h.points.filter((_,i)=>i%3===2).map(p=>({...p,ms:150}))
   assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
 })
@@ -114,7 +115,7 @@ test('a newly closed shutter cannot be walked through, a replaced cabinet cannot
 
 test('blocked solids, invalid points and distant requests cannot teleport or interact',()=>{
   const h=hotel()
-  assert.equal(h.nav.go({x:-842,y:2942}),false)
+  assert.equal(h.nav.go({x:-1360,y:2890}),false)
   assert.equal(h.nav.go({x:NaN,y:2}),false)
   assert.equal(h.nav.go({x:1e9,y:1e9}),false)
   assert.equal(h.nav.active(),false)
@@ -127,7 +128,7 @@ test('the freight hall can enter the warehouse, and a remote iris requires walki
   assert.ok(h.nav.go({x:114,y:21}))
   h.finish()
   assert.deepEqual(h.actions.map(o=>o.kind),['terminal'])
-  const x=1088*2000000000,y=-896*2000000000
+  const x=WAREHOUSE_W*2000000000,y=-WAREHOUSE_H*2000000000
   const far=hotel({x:x+185,y:y+18})
   const iris=far.tube.objects(x,y).find(o=>o.kind==='iris')
   assert.ok(far.nav.go(iris))
@@ -137,9 +138,215 @@ test('the freight hall can enter the warehouse, and a remote iris requires walki
 })
 
 test('a wall blocks use even when a player is close to the back of the refrigerator',()=>{
-  const h=hotel({x:868,y:1540})
+  const h=hotel({x:446,y:1868})
   const fridge=h.api.objects.find(o=>o.kind==='fridge')
   assert.ok(gap(h.p,fridge)<42)
   assert.equal(h.nav.go(fridge),false)
   assert.deepEqual(h.actions,[])
+})
+
+test('a distant bar request goes through the east opening and stops at the actual shop',()=>{
+  const h=hotel()
+  const shop=h.api.objects.find(o=>o.kind==='shop')
+  assert.ok(h.nav.go(shop))
+  h.finish(true)
+  assert.deepEqual(h.actions,[shop])
+  assert.ok(h.points.some(q=>Math.abs(q.y-3792)<12&&q.x>860))
+  assert.ok(gap(h.p,shop)<=42)
+  const trace=h.points.filter((_,i)=>i%3===2).map(q=>({...q,ms:150}))
+  assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
+})
+
+test('walk from reception to the walk-in through the arcade, service door and freight hall',()=>{
+  const h=hotel()
+  const tube=h.tube.objects(0,0).find(o=>o.kind==='tube')
+  assert.ok(h.nav.go(tube))
+  h.finish(true)
+  assert.deepEqual(h.actions,[tube])
+  assert.ok(h.points.some(q=>Math.abs(q.x+72)<10&&q.y>1260&&q.y<1360))
+  assert.ok(h.points.some(q=>Math.abs(q.x)<49&&q.y<220))
+  const trace=h.points.filter((_,i)=>i%3===2).map(q=>({...q,ms:150}))
+  assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
+})
+
+test('23,040 px requests load only the immediate section, even two billion districts from the lobby',()=>{
+  const h=hotel({x:WAREHOUSE_W*2000000000,y:-WAREHOUSE_H*2000000000-112})
+  const goal={x:h.p.x+23040,y:h.p.y}
+  const original=h.tube.objects
+  let queries=0
+  h.tube.objects=(...args)=>{queries++;return original(...args)}
+  assert.equal(h.nav.go({...goal,x:goal.x+1}),false)
+  assert.equal(queries,0)
+  h.messages.length=0
+  assert.ok(h.nav.go(goal))
+  assert.ok(queries<=5,'no raster of all intervening warehouse tiles')
+  let maxQueries=0
+  for(let n=0;n<2100&&h.nav.active();n++){
+    const before=queries
+    h.frame(.05,true)
+    maxQueries=Math.max(maxQueries,queries-before)
+  }
+  assert.ok(maxQueries<=7,'bounded per-section refinement, including movement lookup')
+  assert.deepEqual(h.messages,[])
+  assert.equal(h.nav.active(),false)
+  assert.ok(Math.hypot(goal.x-h.p.x,goal.y-h.p.y)<=1)
+  assert.deepEqual(h.log.map(([,v])=>v.phase),['start','arrive'])
+  assert.equal(h.actions.length,0)
+})
+
+test('a manual override or a changed deal at a later cabinet cancels the entire itinerary',()=>{
+  for(const manual of [true,false]){
+    const h=hotel({x:WAREHOUSE_W*4,y:-112})
+    const machine=h.tube.objects(0,0).find(o=>o.kind==='cabinet')
+    assert.ok(h.nav.go(machine))
+    for(let i=0;i<30;i++)h.frame()
+    if(manual){
+      const stick={x:1,y:0,fast:false}
+      assert.equal(h.nav.steer(.05,stick),stick)
+    }else{
+      machine.game={...machine.game,seed:92489}
+      h.frame()
+    }
+    assert.equal(h.nav.active(),false)
+    assert.equal(h.log.at(-1)[1].phase,'cancel')
+    assert.deepEqual(h.actions,[])
+  }
+})
+
+test('every directory entry walks from reception to the selected public fixture',()=>{
+  const list=destinations(hotel().api)
+  assert.equal(list.length,29)
+  for(const [i,entry] of list.entries()){
+    const h=hotel()
+    assert.ok(destinations(h.api)[i].go(h.nav),entry.label)
+    h.finish(true)
+    assert.equal(h.actions.length,1,entry.label)
+    const [o]=h.actions
+    if(i<5)assert.equal(o.kind,['desk','music','bar','jukebox','shop'][i])
+    else assert.equal(o.slot,i-5,entry.label)
+  }
+})
+
+test('a shutter or a new game invalidates a directory selection before departure',()=>{
+  const h=hotel(),game=destinations(h.api)[5]
+  h.states.arcade=true
+  assert.equal(destinations(h.api).length,5)
+  assert.equal(game.go(h.nav),false)
+  h.states.arcade=false
+  h.api.objects.find(o=>o.kind==='cabinet').game={id:'other'}
+  assert.equal(game.go(h.nav),false)
+  assert.ok(!h.nav.active())
+  assert.deepEqual(h.actions,[])
+})
+
+test('#27935 route oracle • 230,400 px online walk refines a single district at a time and stops on disconnect',()=>{
+  const start={x:WAREHOUSE_W*2000000000,y:-WAREHOUSE_H*2000000000-112}
+  const h=hotel(start),goal={x:start.x+230400,y:start.y}
+  let online=true,calls=0
+  h.api.online=()=>online
+  const objects=h.tube.objects
+  h.tube.objects=(...args)=>{calls++;return objects(...args)}
+  assert.equal(h.nav.go({...goal,x:goal.x+1}),false)
+  assert.equal(calls,0)
+  h.messages.length=0
+  assert.ok(h.nav.go(goal))
+  assert.ok(calls<=5)
+  for(let n=0;n<18000&&h.nav.active();n++){
+    const before=calls
+    h.frame(.05,true)
+    assert.ok(calls-before<=7)
+  }
+  assert.equal(h.nav.active(),false)
+  assert.deepEqual(h.messages,[])
+  assert.ok(Math.hypot(goal.x-h.p.x,goal.y-h.p.y)<=1)
+  assert.deepEqual(h.log.map(([,v])=>v.phase),['start','arrive'])
+  assert.ok(h.nav.go({x:h.p.x-200000,y:h.p.y}))
+  h.frame()
+  online=false
+  const still={x:0,y:0}
+  assert.equal(h.nav.steer(.05,still),still)
+  assert.equal(h.nav.active(),false)
+  assert.equal(h.log.at(-1)[1].phase,'cancel')
+  assert.equal(h.actions.length,0)
+})
+
+test('Door oracle • X and tap can open from both sides, then a tap can cross the threshold',()=>{
+  for(const side of [-1,1]){
+    const {p,api,states,nav,actions,finish}=hotel({x:-72+side*38,y:1310})
+    states.breakroom=true
+    const door=api.objects.find(o=>o.key==='breakroom')
+    assert.equal(near(p,api.objects),door)
+    assert.equal(door.label,'Open door')
+    assert.equal(nav.go(door),true)
+    finish()
+    assert.deepEqual(actions,[door])
+    assert.equal(controls(api.read).check('breakroom',false,p,[p]),'')
+    states.breakroom=false
+    assert.equal(door.label,'')
+    assert.equal(nav.go({x:-72-side*36,y:1310}),true)
+    finish()
+    assert.ok((p.x+72)*side<0)
+    assert.equal(actions.length,1)
+  }
+})
+
+test('Reception oracle • the rug between each tabletop and armchairs is traversable, bases stay solid',()=>{
+  for(const x of [-250,-1130])for(const scaleClass of ['small','medium','large']){
+    const tableY=x===-250?3390:3120
+    const {p,api,feet,blocked}=hotel({x:x-125,y:tableY+31,scaleClass})
+    const table=api.objects.find(o=>o.x===x&&o.y===tableY)
+    assert.ok(blocked(table))
+    for(let i=0;i<105;i++){
+      feet.step(1/60,{x:1,y:0},api.objects)
+      assert.ok(!blocked(p))
+    }
+    assert.ok(p.x>x+125,'cross the entire front of '+table.kind+' at '+scaleClass)
+    p.x=x
+    for(let i=0;i<25;i++)feet.step(1/60,{x:0,y:-1},api.objects)
+    assert.ok(!blocked(p)&&p.y>tableY&&p.y<=tableY+30)
+  }
+})
+
+test('Shared trace oracle • height clears a low tabletop only, never the hotel wall',()=>{
+  const {blocked}=hotel()
+  const start={x:-250,y:3430,n:0}
+  const end={x:-250,y:3390,n:1,ms:150}
+  for(const jump of [0,24,59,Infinity,'25']){
+    assert.equal(validateTrace(start,[{...end,jump}],150,blocked),null)
+  }
+  assert.ok(validateTrace(start,[{...end,jump:25}],150,blocked))
+  assert.equal(validateTrace({x:-250,y:2670,n:0},[{...end,y:2620,jump:58}],150,blocked),null)
+})
+
+import {atmosphere} from './atmosphere.mjs'
+test('Door oracle • continuous gamepad movement enters and exits via the ordinary server-approved door edit',()=>{
+  for(const side of [-1,1])for(const scaleClass of ['small','medium','large']){
+    const {p,api,states,feet,blocked}=hotel({x:-72+side*80,y:1310,scaleClass})
+    states.breakroom=true
+    let edits=0
+    const authority=controls(api.read)
+    api.online=()=>true
+    api.people=()=>[]
+    api.write=(key,value)=>{
+      if(key!=='breakroom')return false
+      assert.equal(authority.check(key,value,p,[p]),'')
+      assert.equal(value,false)
+      states[key]=value
+      edits++
+      return true
+    }
+    const env=atmosphere(api)
+    const input={x:-side,y:0}
+    env.step(1/60)
+    env.approachDoor(input)
+    assert.ok(states.breakroom)
+    for(let i=0;i<66;i++){
+      env.step(1/60)
+      env.approachDoor(input)
+      feet.step(1/60,input,api.objects)
+      assert.equal(Boolean(blocked(p)),false)
+    }
+    assert.equal(edits,1)
+    assert.ok((p.x+72)*side<0)
+  }
 })

@@ -150,10 +150,11 @@ function panelFocusables(panelEl: HTMLElement): HTMLElement[] {
       if (el.disabled) return false;
     }
     if (el.getAttribute("tabindex") === "-1") return false;
-    // Walk up to the panel: a row hidden with display:none hides its controls.
+    // Walk up to the panel: a row hidden with display:none or hidden hides its controls.
     let node: HTMLElement | null = el;
     while (node && node !== panelEl) {
-      if (node.style.display === "none") return false;
+      if (node.hidden || node.style.display === "none") return false;
+      if (typeof window !== "undefined" && window.getComputedStyle(node).display === "none") return false;
       node = node.parentElement;
     }
     return true;
@@ -192,9 +193,15 @@ function setupPanelEvents(): void {
   const view = panelState.view;
   if (!view) return;
 
-  // Tab cycles within the panel while it is open.
+  // Tab cycles within the panel and Escape closes it from any control (#26284).
   panelEl.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (e.key === "Tab") trapPanelTab(panelEl, e);
+    if (e.key === "Tab") {
+      trapPanelTab(panelEl, e);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearchPanel(view);
+    }
   });
 
   // Search input: live update on typing
@@ -215,9 +222,6 @@ function setupPanelEvents(): void {
       } else {
         findNext(view.state, view.dispatch, view);
       }
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      closeSearchPanel(view);
     } else if (e.key === "F3") {
       e.preventDefault();
       if (e.shiftKey) {
@@ -231,10 +235,7 @@ function setupPanelEvents(): void {
   if (replaceInput) {
     replaceInput.addEventListener("input", () => syncQuery(view));
     replaceInput.addEventListener("keydown", (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeSearchPanel(view);
-      } else if (e.key === "Enter") {
+      if (e.key === "Enter") {
         e.preventDefault();
         replaceNext(view.state, view.dispatch, view);
         updateMatchCount(view);

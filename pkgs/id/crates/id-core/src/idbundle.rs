@@ -51,6 +51,9 @@ pub enum IdBundleError {
     /// Duplicate entry path inside one bundle.
     #[error("duplicate IDBUNDLE entry: {0}")]
     DuplicateEntry(String),
+    /// Requested entry is not present in an `IDBUNDLE/2` archive.
+    #[error("IDBUNDLE/2 entry not found: {0}")]
+    EntryNotFound(String),
     /// An input stream did not contain the declared number of payload bytes.
     #[error("IDBUNDLE entry {name:?} length mismatch: expected {expected}, got {actual}")]
     EntryLengthMismatch {
@@ -68,6 +71,7 @@ pub enum IdBundleError {
 
 /// One content-addressed entry inside an [`IdBundleV1`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleEntry {
     /// Confined relative entry name (no leading `/`, no `..`).
     pub name: String,
@@ -81,6 +85,7 @@ pub struct IdBundleEntry {
 
 /// Complete, self-verifying `IDBUNDLE` v1 sneakernet archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleV1 {
     /// Magic format tag (`"IDBUNDLE/1"`).
     pub magic: String,
@@ -101,6 +106,10 @@ fn is_safe_entry_name(name: &str) -> bool {
     name.split('/').all(|seg| {
         !seg.is_empty() && seg != "." && seg != ".." && !seg.chars().any(char::is_control)
     })
+}
+
+fn has_manifest_control_chars(value: &str) -> bool {
+    value.chars().any(char::is_control)
 }
 
 fn blake3_hex(bytes: &[u8]) -> String {
@@ -143,10 +152,22 @@ impl IdBundleV1 {
         author: impl Into<String>,
         raw_entries: Vec<(String, String, Vec<u8>)>,
     ) -> Result<Self, IdBundleError> {
+        let bundle_id = bundle_id.into();
+        let author = author.into();
+        if has_manifest_control_chars(&bundle_id) || has_manifest_control_chars(&author) {
+            return Err(IdBundleError::InvalidHeader(
+                "IDBUNDLE/1 bundle_id and author must not contain control characters".into(),
+            ));
+        }
         let mut by_name: BTreeMap<String, IdBundleEntry> = BTreeMap::new();
         for (name, media_type, bytes) in raw_entries {
             if !is_safe_entry_name(&name) {
                 return Err(IdBundleError::UnsafeEntryName(name));
+            }
+            if has_manifest_control_chars(&media_type) {
+                return Err(IdBundleError::DecodeError(format!(
+                    "IDBUNDLE/1 entry {name:?} media_type contains control characters"
+                )));
             }
             if by_name.contains_key(&name) {
                 return Err(IdBundleError::DuplicateEntry(name));
@@ -163,8 +184,6 @@ impl IdBundleV1 {
             );
         }
         let entries: Vec<IdBundleEntry> = by_name.into_values().collect();
-        let bundle_id = bundle_id.into();
-        let author = author.into();
         let manifest_blake3 =
             compute_manifest_digest(IDBUNDLE_MAGIC, &bundle_id, &author, &entries);
         Ok(Self {
@@ -193,8 +212,8 @@ impl IdBundleV1 {
     /// Rejects malformed archives, unsafe paths, duplicate paths, manifest
     /// digest mismatches, or any tampered entry payload.
     pub fn from_bytes_verified(bytes: &[u8]) -> Result<Self, IdBundleError> {
-        let bundle: Self =
-            serde_json::from_slice(bytes).map_err(|e| IdBundleError::DecodeError(e.to_string()))?;
+        let bundle: Self = crate::json_unique::from_slice_without_duplicate_keys(bytes)
+            .map_err(|e| IdBundleError::DecodeError(e.to_string()))?;
         bundle.verify()?;
         Ok(bundle)
     }
@@ -209,10 +228,21 @@ impl IdBundleV1 {
         if self.magic != IDBUNDLE_MAGIC {
             return Err(IdBundleError::InvalidHeader(self.magic.clone()));
         }
+        if has_manifest_control_chars(&self.bundle_id) || has_manifest_control_chars(&self.author) {
+            return Err(IdBundleError::InvalidHeader(
+                "IDBUNDLE/1 bundle_id and author must not contain control characters".into(),
+            ));
+        }
         let mut seen = std::collections::BTreeSet::new();
         for entry in &self.entries {
             if !is_safe_entry_name(&entry.name) {
                 return Err(IdBundleError::UnsafeEntryName(entry.name.clone()));
+            }
+            if has_manifest_control_chars(&entry.media_type) {
+                return Err(IdBundleError::DecodeError(format!(
+                    "IDBUNDLE/1 entry {:?} media_type contains control characters",
+                    entry.name
+                )));
             }
             if !seen.insert(entry.name.as_str()) {
                 return Err(IdBundleError::DuplicateEntry(entry.name.clone()));
@@ -539,6 +569,13 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
             .try_into()
             .map_err(|_| IdBundleError::DecodeError("index entry count".into()))?,
     ) as usize;
+    // Each IDX2 record occupies at least 8 (offset) + 8 (length) + 4 (name_len) + 32 (digest) = 52 bytes.
+    let max_possible_entries = (index.len() - 8) / 52;
+    if entry_count > max_possible_entries {
+        return Err(IdBundleError::DecodeError(format!(
+            "IDBUNDLE/2 index entry count {entry_count} exceeds index capacity ({max_possible_entries})"
+        )));
+    }
     let mut cursor = 8_usize;
     let mut index_entries: Vec<IdBundleV2IndexEntry> = Vec::with_capacity(entry_count);
     for _ in 0..entry_count {
@@ -563,7 +600,15 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
                 .map_err(|_| IdBundleError::DecodeError("index entry name length".into()))?,
         ) as usize;
         cursor += 20;
-        if cursor + name_len + 32 > index.len() {
+        let Some(entry_end) = cursor
+            .checked_add(name_len)
+            .and_then(|end| end.checked_add(32))
+        else {
+            return Err(IdBundleError::DecodeError(
+                "IDBUNDLE/2 index entry name/digest length overflow".into(),
+            ));
+        };
+        if entry_end > index.len() {
             return Err(IdBundleError::DecodeError(
                 "IDBUNDLE/2 index entry name/digest overruns index".into(),
             ));
@@ -643,6 +688,12 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
                 actual: framed_length,
             });
         }
+        if name_len != entry.name.len() {
+            return Err(IdBundleError::DecodeError(format!(
+                "IDBUNDLE/2 framed name length {name_len} does not match index for entry {:?}",
+                entry.name
+            )));
+        }
         let mut framed_name = vec![0_u8; name_len];
         read_exact_or_decode(&mut source, &mut framed_name, "entry name")?;
         if framed_name != entry.name.as_bytes() {
@@ -704,6 +755,118 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
         )));
     }
     Ok(verified)
+}
+
+/// Verify an `IDBUNDLE/2` archive, then stream one named payload to `destination`.
+///
+/// The entire archive is verified before any payload bytes are written. The
+/// selected payload is hashed again while copying, so a source that changes
+/// after the first verification is rejected. If this function returns an I/O
+/// or integrity error after the destination has been written to, the caller
+/// must discard that partial destination.
+///
+/// # Errors
+///
+/// Returns the archive verification error, [`IdBundleError::EntryNotFound`]
+/// when `name` is absent, or an I/O/integrity error while copying the selected
+/// entry.
+pub fn copy_verified_idbundle_v2_entry<R, W>(
+    mut source: R,
+    name: &str,
+    destination: &mut W,
+) -> Result<IdBundleV2VerifiedEntry, IdBundleError>
+where
+    R: std::io::Read + std::io::Seek,
+    W: std::io::Write,
+{
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    let verified = verify_idbundle_v2(&mut source)?;
+    let entry = verified
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| IdBundleError::EntryNotFound(name.to_owned()))?;
+
+    source
+        .seek(SeekFrom::Start(entry.offset))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+    let mut marker = [0_u8; 1];
+    read_exact_or_decode(&mut source, &mut marker, "entry header")?;
+    if marker[0] != 1 {
+        return Err(IdBundleError::DecodeError(
+            "IDBUNDLE/2 entry framing changed after verification".into(),
+        ));
+    }
+    let mut lens = [0_u8; 16];
+    read_exact_or_decode(&mut source, &mut lens, "entry header")?;
+    let name_len = u32::from_le_bytes(
+        lens[..4]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
+    ) as usize;
+    let media_type_len = u32::from_le_bytes(
+        lens[4..8]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
+    ) as u64;
+    let framed_length = u64::from_le_bytes(
+        lens[8..16]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("entry payload length".into()))?,
+    );
+    if name_len != entry.name.len() || framed_length != entry.length {
+        return Err(IdBundleError::DecodeError(
+            "IDBUNDLE/2 entry framing changed after verification".into(),
+        ));
+    }
+    let mut framed_name = vec![0_u8; name_len];
+    read_exact_or_decode(&mut source, &mut framed_name, "entry name")?;
+    if framed_name != entry.name.as_bytes() {
+        return Err(IdBundleError::DecodeError(
+            "IDBUNDLE/2 entry name changed after verification".into(),
+        ));
+    }
+    let payload_offset = entry
+        .offset
+        .checked_add(17)
+        .and_then(|offset| offset.checked_add(name_len as u64))
+        .and_then(|offset| offset.checked_add(media_type_len))
+        .ok_or_else(|| IdBundleError::DecodeError("archive offset overflow".into()))?;
+    source
+        .seek(SeekFrom::Start(payload_offset))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+
+    let mut remaining = entry.length;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    while remaining > 0 {
+        let limit = usize::try_from(remaining.min(buffer.len() as u64))
+            .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
+        let count = source
+            .read(&mut buffer[..limit])
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+        if count == 0 {
+            return Err(IdBundleError::EntryLengthMismatch {
+                name: entry.name.clone(),
+                expected: entry.length,
+                actual: entry.length - remaining,
+            });
+        }
+        destination
+            .write_all(&buffer[..count])
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+        hasher.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    let actual = hasher.finalize().to_hex().to_string();
+    if actual != entry.blake3 {
+        return Err(IdBundleError::EntryDigestMismatch {
+            name: entry.name.clone(),
+            expected: entry.blake3.clone(),
+            actual,
+        });
+    }
+    Ok(entry)
 }
 
 #[cfg(test)]
@@ -895,6 +1058,125 @@ mod tests {
     }
 
     #[test]
+    fn v2_copy_streams_the_verified_writer_payload_and_returns_its_digest() {
+        use std::io::Cursor;
+
+        let payload: Vec<u8> = (0..150_000_u32).map(|i| (i % 251) as u8).collect();
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("notes/readme.txt", "text/plain", 4, Cursor::new(b"skip"))
+            .unwrap();
+        writer
+            .add_entry(
+                "data/snapshot.idexport",
+                "application/vnd.id.export",
+                payload.len() as u64,
+                Cursor::new(&payload),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        let mut restored = Vec::new();
+        let entry = copy_verified_idbundle_v2_entry(
+            Cursor::new(&encoded),
+            "data/snapshot.idexport",
+            &mut restored,
+        )
+        .unwrap();
+
+        // Oracle: the original bytes written by IdBundleV2Writer and its
+        // BLAKE3 identity must be exactly what the streaming copy returns.
+        assert_eq!(restored, payload);
+        assert_eq!(entry.name, "data/snapshot.idexport");
+        assert_eq!(entry.length, payload.len() as u64);
+        assert_eq!(entry.blake3, blake3::hash(&payload).to_hex().to_string());
+    }
+
+    #[test]
+    fn v2_copy_rejects_an_absent_name_before_writing_output() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("present.txt", "text/plain", 3, Cursor::new(b"yes"))
+            .unwrap();
+        writer.finish().unwrap();
+
+        let mut restored = Vec::new();
+        assert_eq!(
+            copy_verified_idbundle_v2_entry(Cursor::new(&encoded), "missing.txt", &mut restored,),
+            Err(IdBundleError::EntryNotFound("missing.txt".into()))
+        );
+        assert_eq!(restored, [] as [u8; 0]);
+    }
+
+    #[test]
+    fn v2_copy_rechecks_the_entry_digest_while_streaming() {
+        use std::io::{Cursor, Read, Seek, SeekFrom};
+
+        struct MutatingCursor {
+            inner: Cursor<Vec<u8>>,
+            entry_offset: u64,
+            payload_offset: usize,
+            entry_visits: usize,
+        }
+
+        impl Read for MutatingCursor {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.inner.read(buffer)
+            }
+        }
+
+        impl Seek for MutatingCursor {
+            fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+                let offset = self.inner.seek(position)?;
+                if offset == self.entry_offset {
+                    self.entry_visits += 1;
+                    if self.entry_visits == 2 {
+                        self.inner.get_mut()[self.payload_offset] ^= 0xff;
+                    }
+                }
+                Ok(offset)
+            }
+        }
+
+        let name = "snapshot.idexport";
+        let payload = b"signed snapshot";
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry(
+                name,
+                "application/vnd.id.export",
+                payload.len() as u64,
+                Cursor::new(payload),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        let entry_offset = IDBUNDLE_V2_PREFIX.len() as u64;
+        let payload_offset =
+            IDBUNDLE_V2_PREFIX.len() + 17 + name.len() + "application/vnd.id.export".len();
+        let source = MutatingCursor {
+            inner: Cursor::new(encoded),
+            entry_offset,
+            payload_offset,
+            entry_visits: 0,
+        };
+        let mut copied = Vec::new();
+
+        assert!(matches!(
+            copy_verified_idbundle_v2_entry(source, name, &mut copied),
+            Err(IdBundleError::EntryDigestMismatch { .. })
+        ));
+        // The destination is partial/untrusted after an error and must be
+        // discarded, as the API contract documents.
+        assert_eq!(copied.len(), payload.len());
+    }
+
+    #[test]
     fn pack_roundtrip_and_atomic_reject_on_tamper() {
         let bundle = IdBundleV1::pack(
             "sneakernet-1",
@@ -930,5 +1212,95 @@ mod tests {
             Err(IdBundleError::EntryDigestMismatch { .. })
         ));
         assert!(untouched.is_empty());
+    }
+
+    #[test]
+    fn v2_verify_rejects_inflated_index_entry_count_without_oom() {
+        use std::io::Cursor;
+
+        let mut index = Vec::new();
+        index.extend_from_slice(IDBUNDLE_V2_INDEX_MAGIC);
+        index.extend_from_slice(&u32::MAX.to_le_bytes());
+        let index_digest = blake3::hash(&index);
+
+        let mut archive = Vec::new();
+        archive.extend_from_slice(IDBUNDLE_V2_PREFIX);
+        archive.extend_from_slice(&index);
+        archive.extend_from_slice(index_digest.as_bytes());
+        archive.extend_from_slice(&(index.len() as u64).to_le_bytes());
+        archive.extend_from_slice(IDBUNDLE_V2_FOOTER_MAGIC);
+
+        let err = verify_idbundle_v2(Cursor::new(archive)).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+    }
+
+    #[test]
+    fn v2_verify_rejects_inflated_framed_name_len_without_oom() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("a.txt", "text/plain", 3, Cursor::new(b"abc"))
+            .unwrap();
+        writer.finish().unwrap();
+
+        // Corrupt the framed name_len (right after 10-byte prefix + 1-byte marker) to u32::MAX.
+        let name_len_offset = IDBUNDLE_V2_PREFIX.len() + 1;
+        encoded[name_len_offset..name_len_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+
+        let err = verify_idbundle_v2(Cursor::new(encoded)).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+    }
+
+    #[test]
+    fn v1_rejects_duplicate_json_keys_and_manifest_control_chars() {
+        let bundle = IdBundleV1::pack(
+            "sneakernet-2",
+            "alice",
+            vec![("a.txt".into(), "text/plain".into(), b"hello".to_vec())],
+        )
+        .unwrap();
+        let encoded = bundle.to_bytes().unwrap();
+        let mut dup = br#"{"author":"mallory","#.to_vec();
+        dup.extend_from_slice(&encoded[1..]);
+        let err = IdBundleV1::from_bytes_verified(&dup).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+
+        assert!(matches!(
+            IdBundleV1::pack("bad\nid", "alice", vec![]),
+            Err(IdBundleError::InvalidHeader(_))
+        ));
+        assert!(matches!(
+            IdBundleV1::pack("ok-id", "bad\tauthor", vec![]),
+            Err(IdBundleError::InvalidHeader(_))
+        ));
+        assert!(matches!(
+            IdBundleV1::pack(
+                "ok-id",
+                "alice",
+                vec![("a.txt".into(), "text/plain\tbad".into(), b"x".to_vec())]
+            ),
+            Err(IdBundleError::DecodeError(_))
+        ));
+    }
+
+    #[test]
+    fn from_bytes_verified_rejects_unknown_fields_in_envelope_and_entry() {
+        let bundle = IdBundleV1::pack(
+            "world-1",
+            "alice",
+            vec![("a.txt".into(), "text/plain".into(), b"hello".to_vec())],
+        )
+        .unwrap();
+        let encoded = bundle.to_bytes().unwrap();
+
+        let mut extra_envelope = br#"{"unhashed_extra":"smuggled","#.to_vec();
+        extra_envelope.extend_from_slice(&encoded[1..]);
+        let err = IdBundleV1::from_bytes_verified(&extra_envelope).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+
+        let bad_entry = r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
+        assert!(serde_json::from_str::<IdBundleEntry>(bad_entry).is_err());
     }
 }

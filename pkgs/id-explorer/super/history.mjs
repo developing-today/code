@@ -10,23 +10,60 @@ const token = s => typeof s === 'string' && /^[a-zA-Z0-9_ .:/-]{1,64}$/.test(s)
 const numbers = ['x','y','tick','ms','dx','dy','jump','drunk','seed','score','volume','speed','angle','power','n']
 const flags = ['run','fast','down','held','pressed','jump','muted','reducedMotion','paused','enabled','sound']
 const labels = ['game','action','room','phase','emote','kind','direction','theme','mode','button','difficulty','control','version']
+// Locally captured preferences and restored pages cross the same allowlist.
+// Partial legacy events must not invent defaults, especially for reverse seeks.
+function controls(data) {
+  const values={}
+  for(const k of ['fullScreen','tapWalk','leftHanded','dragWalk'])if(typeof data?.[k]==='boolean')values[k]=data[k]
+  if([.8,1,1.25].includes(data?.cameraZoom))values.cameraZoom=data.cameraZoom
+  if(['compact','normal','large'].includes(data?.controlSize))values.controlSize=data.controlSize
+  if(['hold','toggle','edge'].includes(data?.runMode))values.runMode=data.runMode
+  if(['auto','off','on'].includes(data?.showPad))values.showPad=data.showPad
+  if([.1,.15,.2,.25,.35].includes(data?.gamepadDeadzone))values.gamepadDeadzone=data.gamepadDeadzone
+  if([.75,1,1.25,1.5].includes(data?.gamepadSensitivity))values.gamepadSensitivity=data.gamepadSensitivity
+  for(const k of ['gamepadAction','gamepadJump','gamepadRun'])if(Number.isInteger(data?.[k])&&data[k]>=0&&data[k]<=7)values[k]=data[k]
+  return values
+}
+function describeControls(c){
+  const text=[]
+  if(c.cameraZoom!==undefined)text.push('Camera '+({'0.8':'Wide',1:'Auto','1.25':'Close'})[c.cameraZoom])
+  if(c.tapWalk!==undefined)text.push(c.tapWalk?'Tap walking on':'Tap walking off')
+  if(c.dragWalk!==undefined)text.push(c.dragWalk?'Drag walking on':'Drag walking off')
+  if(c.leftHanded!==undefined)text.push(c.leftHanded?'Move with right hand':'Move with left hand')
+  if(c.controlSize)text.push(c.controlSize+' buttons')
+  if(c.showPad)text.push('Pad '+c.showPad)
+  if(c.runMode)text.push('Run '+c.runMode)
+  if(c.fullScreen!==undefined)text.push(c.fullScreen?'Full screen requested':'Keep browser bars')
+  if(c.gamepadDeadzone!==undefined)text.push('Gamepad deadzone '+Math.round(c.gamepadDeadzone*100)+'%')
+  if(c.gamepadSensitivity!==undefined)text.push('Gamepad sensitivity '+c.gamepadSensitivity+'×')
+  if(c.gamepadAction!==undefined)text.push('Gamepad action '+c.gamepadAction)
+  if(c.gamepadJump!==undefined)text.push('Gamepad jump '+c.gamepadJump)
+  if(c.gamepadRun!==undefined)text.push('Gamepad run '+c.gamepadRun)
+  return text.join(' · ')
+}
+// A seat is a visual offset from the authenticated walking position. Never
+// use the chair location to extend the route, grant a lease or change play.
+function cushion(anchor,x,y){
+  return [anchor?.x,anchor?.y,x,y].every(Number.isFinite)&&
+    Math.abs(x)<1e14&&Math.abs(y)<1e14&&Math.hypot(anchor.x-x,anchor.y-y)<=160 ? {x,y} : null
+}
+function nextState(state,event){
+  if(event.type==='settings')return {...state,controls:{...state.controls,...controls(event)}}
+  if(event.type==='pose')return {...state,seat:event.emote==='sit'?cushion(event,event.seatX,event.seatY):null}
+  return state
+}
+
 export function sample(type, data, player, seq, at, online) {
   const e = {seq,at,type:token(type) ? type : 'event',offline:!online}
   if (!data || typeof data !== 'object') data = {}
   if(e.type==='input' && data.action==='stick')data={action:'stick',dx:data.x,dy:data.y}
-  for (const k of numbers) {
+  for (const k of e.type==='chat'?['x','y']:numbers) {
     const v = data[k] ?? (k === 'x' || k === 'y' ? player[k] : undefined)
     if (Number.isFinite(v)) e[k] = v
   }
   if (e.type === 'chat') return e
-  if(e.type==='settings'){
-    for(const k of ['fullScreen','tapWalk','leftHanded'])if(typeof data[k]==='boolean')e[k]=data[k]
-    if([.8,1,1.25].includes(data.cameraZoom))e.cameraZoom=data.cameraZoom
-    if(['compact','normal','large'].includes(data.controlSize))e.controlSize=data.controlSize
-    if(['hold','toggle','edge'].includes(data.runMode))e.runMode=data.runMode
-    if(['auto','off','on'].includes(data.showPad))e.showPad=data.showPad
-  }
-  if(e.type==='pose'&&data.emote==='sit'&&Number.isFinite(data.seat?.x)&&Number.isFinite(data.seat?.y)){
+  if(e.type==='settings')Object.assign(e,controls(data))
+  if(e.type==='pose'&&data.emote==='sit'&&cushion(e,data.seat?.x,data.seat?.y)){
     e.seatX=data.seat.x
     e.seatY=data.seat.y
   }
@@ -40,9 +77,10 @@ export function sample(type, data, player, seq, at, online) {
     e.kind='retention'
     e.ms=Math.max(0,Math.round(data.value))
   }
+  for (const k of flags) if (typeof data[k] === 'boolean') e[k] = data[k]
+  if(e.type==='settings')return e
   if ((e.type==='fixture' || data.action==='interact') && token(data.key)) e.kind=data.key
   if (data.action==='gesture' && (gestures.includes(data.value)||stickers.includes(data.value)||data.value==='trophy')) e.emote=data.value
-  for (const k of flags) if (typeof data[k] === 'boolean') e[k] = data[k]
   for (const k of labels) if (token(data[k])) e[k] = data[k]
   return e
 }
@@ -75,7 +113,7 @@ export function encodePage(data, graph) {
   return pack(state,true)
 }
 
-export function decodePage(bytes, name, graph) {
+function readPage(bytes, name, graph) {
   if (bytes.byteLength > maxBytes) throw Error('Page too large')
   const parse = b => JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b))
   let data
@@ -94,13 +132,37 @@ export function decodePage(bytes, name, graph) {
         e.seq === data.events[0].seq+i && typeof e.offline === 'boolean' &&
         [e.x,e.y].every(n=>n === undefined || (Number.isFinite(n) && Math.abs(n)<1e14))) ||
       name !== pageName(data.run,data.events)) throw Error('Invalid journal page')
-  return data.events
+  return data
+}
+
+export function decodePage(bytes,name,graph) {
+  return readPage(bytes,name,graph).events
+}
+
+// Independent pages remain playable after the preceding page expires. The
+// context is optional in v1 and is never restored into the live world.
+export function decodeReplay(bytes,name,graph) {
+  const {events,initial}=readPage(bytes,name,graph)
+  let state={controls:controls(initial?.controls),seat:cushion(events[0],initial?.seat?.x,initial?.seat?.y)}
+  const frames=events.map(e=>{
+    state=nextState(state,e)
+    return state
+  })
+  return {events,frames}
 }
 
 const options = {method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',credentials:'same-origin',referrerPolicy:'origin'}
+function sameOriginParent() {
+  if (window.parent === window) return true
+  try {
+    return Boolean(window.parent?.location?.origin) && window.parent.location.origin === location.origin
+  } catch {
+    return false
+  }
+}
 export async function owner() {
   // Never fall back to the public host when a different destination was requested.
-  if (location.search || window.parent !== window) return 'guest'
+  if (location.search || !sameOriginParent()) return 'guest'
   try {
     const res = await fetch('/try/store/save-session',{...options,headers:{'content-type':'application/json'},
       signal:AbortSignal.timeout(5000),body:'{"op":"status"}'})
@@ -111,7 +173,7 @@ export async function owner() {
 }
 
 export async function privatePage(id, command, body, send=fetch) {
-  if (!account(id)) throw Error('Sign in for private backups')
+  if (!account(id)) throw Error('Sign in to sync with Cloudflare')
   const header = encodeURIComponent(JSON.stringify({...command,owner:id,kind:'app'}))
   const res = await send('/try/store/saves',{...options,signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/octet-stream','x-id-save':header},body})
@@ -130,7 +192,9 @@ export async function privatePage(id, command, body, send=fetch) {
 // Each database contains one owner's records. Page keys are assigned in
 // transaction order even if two tabs or two clocks produce the same timestamp.
 export function memoryPages(limit=maxPages,retentionDays=30) {
-  let rows = [], next = 0, cap = limit, maxAgeMs = retentionDays * 86400000
+  const clampCap = v => Number.isFinite(v) ? Math.max(1, Math.min(2048, Math.round(v))) : maxPages
+  const clampAgeMs = d => (Number.isFinite(d) ? Math.max(0, Math.min(365, Math.round(d))) : 30) * 86400000
+  let rows = [], next = 0, cap = clampCap(limit), maxAgeMs = clampAgeMs(retentionDays)
   function prune(now=Date.now()) {
     let evicted = 0
     if (maxAgeMs > 0) {
@@ -157,8 +221,10 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
       return prune()
     },
     add(row) {
-      rows.push({...row,at:row.at??Date.now(),key:++next})
-      return prune(row.at??Date.now()) || undefined
+      if (!row || typeof row !== 'object') return undefined
+      const ts = Number.isFinite(row.at) ? row.at : Date.now()
+      rows.push({...row,at:ts,key:++next})
+      return prune(ts) || undefined
     },
     read(before=Infinity) { return rows.filter(r=>r.key<before).at(-1) },
     pending() { return rows.find(r=>r.pending) },
@@ -255,9 +321,10 @@ export async function uploadOne(db,id,send=fetch) {
 }
 
 export function history(api) {
-  const scenes=recentScene()
+  const scenes=recentScene({windowMs:REVIEW_WINDOW_MS})
   const run = crypto.randomUUID()
   let seq=0, events=[], status='', busy=false, closed=false, generation=0
+  let state={controls:{},seat:null},initial=state
   const bootOwner = api.owner?.() ?? null
   const retentionOf = id => {
     const raw = api.local?.('history-retention-'+id, null)
@@ -271,11 +338,15 @@ export function history(api) {
     // Named rooms have separate local journals. Their namespace cannot
     // pass the save-account check used for official hotel backups.
     const id = api.place?'place/'+api.owner()+'/'+api.place:await owner()
+    // A session can change between the store profile and this second request.
+    // Do not open either the new profile's database or the shared guest cache.
+    if(!sameOwner()||(!api.place&&bootOwner!==null&&bootOwner!==id))
+      return {id:'unverified',db:memoryPages(),codec:null}
     const db = await database(id).catch(()=>memoryPages())
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
   })()
-  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,false) === true
+  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,true) !== false
   async function sync() {
     if (busy || !api.online() || !sameOwner()) return
     busy = true
@@ -284,7 +355,7 @@ export function history(api) {
       const start = generation
       for (let i=0;i<4 && enabled(id) && start===generation && api.online() && sameOwner();i++) {
         if (!await uploadOne(db,id)) break
-        status = 'Saved privately'
+        status = 'Synced to Cloudflare'
       }
     } catch (err) { status = err.message+' · upload pending' }
     finally { busy=false }
@@ -292,13 +363,15 @@ export function history(api) {
   let writing = Promise.resolve()
   function flush() {
     if (events.length) {
-      const batch = events
+      const batch = events,context=initial
       events = []
+      initial=state
       writing = writing.then(async()=>{
         if (!sameOwner()) return
         const {id,db,codec} = await ready
         const ret = retentionOf(id)
-        const bytes = encodePage({run,events:batch},codec)
+        if(!sameOwner())return
+        const bytes = encodePage({run,events:batch,initial:context},codec)
         if (bytes.length>maxBytes) throw Error('Page too large')
         const evicted = await db.add({name:pageName(run,batch),bytes,at:Date.now(),pending:Number(enabled(id))},ret.maxPages,ret.retentionDays)
         if (evicted) api.say('Oldest unsent page expired from this device')
@@ -307,8 +380,10 @@ export function history(api) {
     return writing
   }
   function log(type,data) {
-    if (closed) return
-    events.push(sample(type,data,api.player,++seq,Date.now(),api.online()))
+    if (closed||!sameOwner()) return
+    const e=sample(type,data,api.player,++seq,Date.now(),api.online())
+    state=nextState(state,e)
+    events.push(e)
     if (events.length===maxEvents) void flush()
   }
   const timer = setInterval(()=>{ void flush().then(sync) },15000)
@@ -354,7 +429,7 @@ export function history(api) {
       }
       return b
     }
-    function play(rows) {
+    function play({events:rows,frames}) {
       clearTimeout(tick)
       view.replaceChildren()
       const canvas=node(view,'canvas')
@@ -362,17 +437,22 @@ export function history(api) {
       canvas.style.cssText='width:100%;max-height:35vh;object-fit:contain;background:#092031;border-radius:12px'
       const ctx=canvas.getContext('2d')
       const info=node(view,'div')
+      const prefs=node(view,'small')
       const slider=node(view,'input')
       slider.type='range';slider.min='0';slider.max=String(rows.length-1);slider.style.width='100%'
       slider.setAttribute('aria-label','Event number')
       const points=rows.filter(e=>Number.isFinite(e.x)&&Number.isFinite(e.y))
-      const xs=points.map(e=>e.x),ys=points.map(e=>e.y)
+      const anchors=points.concat(frames.map(f=>f.seat).filter(Boolean))
+      const xs=anchors.map(e=>e.x),ys=anchors.map(e=>e.y)
       const left=Math.min(...xs), top=Math.min(...ys)
       const width=Math.max(...xs)-left,height=Math.max(...ys)-top
       const scale=Math.min(580/Math.max(1,width),180/Math.max(1,height))
       let i=0, playing=false, rally
       function draw() {
+        if(cancel||fenceLost())return
         const e=rows[i]
+        const frame=frames[i]
+        prefs.textContent=describeControls(frame.controls)
         slider.value=String(i)
         info.textContent=new Date(e.at).toLocaleTimeString()+' · '+e.type+(e.offline?' *':'')+
           ' · '+(e.emote||e.action||e.game||e.room||e.control||e.kind||e.phase||'')+' #'+e.seq+' ('+(i+1)+'/'+rows.length+')'
@@ -392,9 +472,16 @@ export function history(api) {
           }
           last=[x,y]
         }
+        if(frame.seat){
+          const {x,y}=frame.seat
+          ctx.strokeStyle='#ffad86';ctx.lineWidth=4
+          ctx.strokeRect(320+(x-left-width/2)*scale-10,120+(y-top-height/2)*scale-10,20,20)
+          info.textContent+=' · Seated · square marks cushion, dot marks feet'
+        }
       }
       function pause(){clearTimeout(tick);playing=false;toggle.textContent='Play'}
       function advance(){
+        if(cancel||fenceLost())return pause()
         draw()
         if (i===rows.length-1) return pause()
         tick=setTimeout(()=>{i++;advance()},Math.min(1000,Math.max(50,rows[i+1].at-rows[i].at)))
@@ -433,10 +520,10 @@ export function history(api) {
       }
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more local pages. ')+status
+      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more cached pages. ')+status
       if(row) {
         try {
-          play(decodePage(row.bytes,row.name,codec))
+          play(decodeReplay(row.bytes,row.name,codec))
         } catch {
           node(view,'p','Skipped a corrupted local page.')
         }
@@ -447,7 +534,7 @@ export function history(api) {
       }
       if(cancel||revision!==v||fenceLost())return
       if(before)button(nav,'Latest',()=>localPage())
-      if (account(id)) button(nav,'Private archive',()=>cloudPage(prefix))
+      if (account(id)) button(nav,'Cloud archive',()=>cloudPage(prefix))
     }
     async function cloudPage(cursor) {
       const v=++revision
@@ -461,7 +548,7 @@ export function history(api) {
       if(cancel||revision!==v||!sameOwner())return
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent='Private archive · select a route'
+      note.textContent='Cloud archive · select a route'
       for(const item of items) {
         if(item.deleted || !item.name.startsWith(prefix) || item.size>maxBytes) continue
         const {name,rev}=item
@@ -470,7 +557,7 @@ export function history(api) {
           if(fenceLost())return
           const bytes=await privatePage(id,{op:'read',name,rev})
           if(cancel||revision!==v||fenceLost())return
-          play(decodePage(bytes,name,codec))
+          play(decodeReplay(bytes,name,codec))
           button(nav,'Back to archive',()=>cloudPage(cursor))
         })
         button(line,'Delete',async b=>{
@@ -483,7 +570,7 @@ export function history(api) {
       }
       if(!view.childElementCount)node(view,'p','No recordings here.')
       if(next?.startsWith(prefix))button(nav,'Older',()=>cloudPage(next))
-      button(nav,'This device',()=>localPage())
+      button(nav,'Cached locally',()=>localPage())
     }
     ready.then(async({id,db})=>{
       if(cancel||!sameOwner()){
@@ -491,7 +578,7 @@ export function history(api) {
         return
       }
       if(account(id)) {
-        const label=()=>enabled(id)?'Pause private backup':'Back up new routes privately'
+        const label=()=>enabled(id)?'Pause Cloudflare sync':'Auto-sync routes to Cloudflare'
         button(tools,label(),async b=>{
           if(fenceLost())return
           await flush()
@@ -500,8 +587,9 @@ export function history(api) {
           b.textContent=label()
           if(enabled(id))void sync()
         })
-      } else node(tools,'small',api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
-      button(tools,"Around me",()=>{if(fenceLost())return;reviewScene(api,scenes.read(performance.now()),show)})
+      } else node(tools,'small',id==='unverified'?'Could not confirm this profile. Journal stays in memory until reload.':
+        api.place?'This room has a separate cached journal in this browser.':'Guest cache on this browser. Sign in to sync routes to Cloudflare.')
+      button(tools,"Around me",()=>{if(fenceLost())return;reviewScene(api,scenes.read(performance.now()),show,sameOwner)})
       const stats=await db.stats?.()??{count:0,bytes:0,pendingCount:0}
       if(cancel||fenceLost())return
       const usage=node(tools,'small',stats.count+' pages · '+Math.ceil(stats.bytes/1024)+' KB local · '+stats.pendingCount+' pending')
@@ -539,6 +627,7 @@ export function history(api) {
         generation++
         scenes.clear()
         events=[]
+        initial=state
         await writing
         if(fenceLost())return
         await db.clear()
@@ -553,6 +642,7 @@ export function history(api) {
         generation++
         scenes.clear()
         events=[]
+        initial=state
         await writing
         if(fenceLost())return
         await db.clear()
@@ -561,42 +651,118 @@ export function history(api) {
         api.save?.('history-cloud-'+id,false)
         if(cancel||fenceLost())return
         b.textContent='Clear local cache & journal'
-        status='Local cache & journal cleared; automatic cloud backup paused. Cloud archive, contacts and blocks unchanged.'
+        status='Local cache & journal cleared; automatic Cloudflare sync paused. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       await localPage()
     }).catch(err=>{note.textContent=err.message})
   }
-  return {log,show,flush,stop,capture:scenes.capture}
+  function capture(at,me,others,online){
+    if(!closed&&sameOwner())scenes.capture(at,me,others,online,state.controls)
+  }
+  return {log,show,flush,stop,capture}
 }
 
 // A short, volatile movement review. No participant identifier, name, chat,
 // typed text, profile, shared state or replay packet enters a route page.
-export function recentScene() {
-  const ring=[]
-  let last=-Infinity
-  function expire(at) {
-    while(ring.length && at-ring[0].at>60000)ring.shift()
+//
+// Frames are kept as relative deltas against the previous frame, with a full
+// checkpoint every `checkpointEvery` frames and always at the front of the
+// window, so a still crowd costs almost nothing per frame and a ten-minute
+// window costs far less than ten one-minute rings (#27765). `read` decodes
+// the same full frames the review has always drawn.
+export const REVIEW_WINDOW_MS = 600000
+const CAPTURE_INTERVAL_MS = 200
+const REVIEW_ACTORS = 96
+const actorKeys = ['x','y','face','seat','jump','color','emote','playing']
+const sameSeat = (a,b)=>a===b || (!!a && !!b && a.x===b.x && a.y===b.y)
+function actorDelta(prev,next){
+  let delta=null
+  for(const k of actorKeys){
+    const same=k==='seat'?sameSeat(prev[k],next[k]):prev[k]===next[k]
+    if(same)continue
+    delta??={}
+    delta[k]=k==='seat'&&next.seat===undefined?null:next[k]
   }
-  function capture(at,me,others,online) {
-    if(at<last+200)return
+  return delta
+}
+function applyDelta(actor,delta){
+  const out={...actor,...delta}
+  if(delta.seat===null)delete out.seat
+  return out
+}
+function frameOf(entry,actors){
+  return {at:entry.at,actors,offline:entry.offline,...(entry.controls?{controls:entry.controls}:{})}
+}
+export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
+  const winMs = Number.isFinite(windowMs) && windowMs >= 0 ? windowMs : 60000
+  const every = Number.isInteger(checkpointEvery) && checkpointEvery >= 1 ? checkpointEvery : 25
+  const ring=[]
+  let last=-Infinity,prev=[],sinceCheckpoint=0
+  // ring[0] is always a checkpoint, so the window can be decoded from its front.
+  function decodeNext(actors,entry){
+    if(entry.actors)return entry.actors
+    const out=actors.slice(0,entry.n)
+    for(const [i,delta] of entry.set)out[i]=i<actors.length&&i<out.length?applyDelta(out[i],delta):applyDelta({},delta)
+    return out
+  }
+  function expire(at) {
+    while(ring.length && at-ring[0].at>winMs){
+      if(ring.length>1 && !ring[1].actors){
+        const next=ring[1]
+        ring[1]={at:next.at,offline:next.offline,...(next.controls?{controls:next.controls}:{}),actors:decodeNext(ring[0].actors,next)}
+      }
+      ring.shift()
+    }
+    if(!ring.length){prev=[];sinceCheckpoint=0}
+  }
+  function capture(at,me,others,online,preferences) {
+    if(!Number.isFinite(at))return
+    if(Number.isFinite(last)&&at>=last&&at<last+CAPTURE_INTERVAL_MS)return
     last=at
     expire(at)
     const actors=[]
     for(const p of [me,...(online?others:[])]) {
-      if(actors.length===96)break
+      if(actors.length===REVIEW_ACTORS)break
       if(Math.abs(p.x-me.x)>480||Math.abs(p.y-me.y)>270)continue
+      const seat=p.emote==='sit'&&!p.ride&&cushion(p,p.seat?.x,p.seat?.y)
       actors.push({x:Math.round(p.x),y:Math.round(p.y),face:p.face===-1?-1:1,
+        ...(seat?{seat}:{}),
         jump:Math.round(p.jump||0),color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:'#f5ba74',
         emote:(gestures.includes(p.emote)||stickers.includes(p.emote)||['fall','sit'].includes(p.emote))?p.emote:'',
         playing:!!p.game})
     }
-    ring.push({at,actors,offline:!online})
+    const head={at,offline:!online,...(preferences?{controls:controls(preferences)}:{})}
+    if(!ring.length || sinceCheckpoint+1>=every){
+      ring.push({...head,actors})
+      sinceCheckpoint=0
+    }else{
+      const set=[]
+      for(let i=0;i<actors.length;i++){
+        const delta=i<prev.length?actorDelta(prev[i],actors[i]):{...actors[i]}
+        if(delta)set.push([i,delta])
+      }
+      ring.push({...head,n:actors.length,set})
+      sinceCheckpoint++
+    }
+    prev=actors
   }
-  return {capture,read(at){expire(at);return ring.slice()},clear(){ring.length=0;last=-Infinity}}
+  function read(at){
+    if(Number.isFinite(at))expire(at)
+    const frames=[]
+    let actors=[]
+    for(const entry of ring){
+      actors=decodeNext(actors,entry)
+      frames.push(frameOf(entry,actors))
+    }
+    return frames
+  }
+  // The stored size in JSON characters, for capacity checks.
+  const size=()=>JSON.stringify(ring).length
+  return {capture,read,size,clear(){ring.length=0;last=-Infinity;prev=[];sinceCheckpoint=0}}
 }
 
-function reviewScene(api,frames,back) {
+function reviewScene(api,frames,back,sameOwner) {
   const root=api.panel('Around me')
   function append(tag,text='') {
     const el=document.createElement(tag)
@@ -604,19 +770,27 @@ function reviewScene(api,frames,back) {
     root.append(el)
     return el
   }
-  append('small','The last minute of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
+  append('small','The last ten minutes of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
   if(!frames.length) {append('p','Walk around to start a new clip.');return}
   const canvas=append('canvas'),c=canvas.getContext('2d')
   canvas.width=960;canvas.height=540
   canvas.style.cssText='width:100%;max-height:45vh;object-fit:contain;border-radius:12px;margin-top:10px'
   const info=append('p')
+  const prefs=append('small')
   const seek=append('input')
   seek.type='range';seek.min='0';seek.max=String(frames.length-1);seek.value='0'
   seek.setAttribute('aria-label','Room frame');seek.style.width='100%'
   const play=append('button','Play'),step=append('button','Next frame')
   let timer,i=0
   function draw() {
-    const {at,actors,offline}=frames[i],me=actors[0]
+    if(!sameOwner()){
+      pause()
+      root.replaceChildren()
+      append('p','Account changed · reload Super.')
+      return false
+    }
+    const {at,actors,offline,controls}=frames[i],me=actors[0]
+    prefs.textContent=describeControls(controls??{})
     seek.value=String(i)
     info.textContent=api.room(me.x,me.y)+(offline?' *':'')+' · '+((at-frames[0].at)/1000).toFixed(1)+' s · '+(actors.length-1)+' nearby'
     c.fillStyle='#0d1d28';c.fillRect(0,0,960,540)
@@ -633,22 +807,24 @@ function reviewScene(api,frames,back) {
       const q=frames[j].actors[0]
       c.fillStyle='#79cbba';c.fillRect(q.x-3,q.y-3,6,6)
     }
-    for(const p of [...actors].sort((a,b)=>a.y-b.y)) {
+    for(const actor of [...actors].sort((a,b)=>(a.seat?.y??a.y)-(b.seat?.y??b.y))) {
+      const p=actor.seat?{...actor,...actor.seat,jump:0}:actor
       c.save()
-      if(p===me){
+      if(actor===me){
         c.strokeStyle='#ffdb91';c.lineWidth=3
         c.beginPath();c.ellipse(p.x,p.y,25,10,0,0,Math.PI*2);c.stroke()
       }
-      api.avatar(c,{...p,id:p===me?'self':'neighbor'})
-      const label=p.playing?'Playing':p.emote|| (p===me?'You':'')
+      api.avatar(c,{...p,id:actor===me?'self':'neighbor'})
+      const label=p.playing?'Playing':p.emote|| (actor===me?'You':'')
       if(label){c.font='bold 20px system-ui';c.textAlign='center';c.fillStyle='#fff2bc';c.fillText(label,p.x,p.y-p.jump-68)}
       c.restore()
     }
     c.restore()
+    return true
   }
   function pause(){clearTimeout(timer);play.textContent='Play'}
   function advance() {
-    draw()
+    if(!draw())return
     if(i===frames.length-1)return pause()
     timer=setTimeout(()=>{i++;advance()},Math.min(1000,frames[i+1].at-frames[i].at))
   }
@@ -662,4 +838,330 @@ function reviewScene(api,frames,back) {
   append('button','Back to journal').onclick=back
   api.onClose(pause)
   draw()
+}
+
+const zeroScope = 'u-' + '0'.repeat(64)
+const validAccountScope = id => typeof id === 'string' && id !== zeroScope && /^u-[0-9a-f]{3,64}$/.test(id)
+const IDENTITY_STORAGE_KEY_RE = /(?:^|[._-])(?:auth[-_]?changed|session|account|identity)(?:[._-]|$)/i
+
+export function isIdentityStorageKey(key) {
+  if (key === null) return true
+  if (typeof key !== 'string' || !key) return false
+  if (key === 'id.launchpad.auth-changed') return true
+  return IDENTITY_STORAGE_KEY_RE.test(key)
+}
+
+function normalizeIdentityScope(value) {
+  if (value === 'guest' || value === null) return 'guest'
+  if (validAccountScope(value)) return value
+  return null
+}
+
+function parseIdentityProbe(result) {
+  if (result === null || result === 'guest') return { ok: true, scope: 'guest' }
+  if (typeof result === 'string') {
+    const scope = normalizeIdentityScope(result)
+    return scope ? { ok: true, scope } : { ok: false, error: Error('Invalid identity scope') }
+  }
+  if (!result || typeof result !== 'object') {
+    return { ok: false, error: Error('Malformed identity response') }
+  }
+  if (result.transient === true || result.error) {
+    return {
+      ok: false,
+      error: result.error instanceof Error ? result.error : Error(String(result.error || 'Transient identity check failure')),
+    }
+  }
+  if (typeof result.status === 'number' && (result.status === 0 || result.status === 408 || result.status === 429 || result.status >= 500)) {
+    return { ok: false, error: Error('Identity check failed with HTTP ' + result.status) }
+  }
+  if (result.ok === false) {
+    return { ok: false, error: Error('Identity check returned not-ok') }
+  }
+  if (result.guest === true) return { ok: true, scope: 'guest' }
+  for (const field of ['scope', 'account', 'id']) {
+    if (Object.hasOwn(result, field)) {
+      const normalized = normalizeIdentityScope(result[field])
+      if (normalized) return { ok: true, scope: normalized }
+      return { ok: false, error: Error('Invalid identity ' + field) }
+    }
+  }
+  return { ok: false, error: Error('Missing identity field') }
+}
+
+// Bounded session-change identity recheck controller (#27781).
+// Serializes probes behind a single in-flight promise lock and enforces a
+// minIntervalMs cooldown on ambient triggers (visibility/focus/online).
+// Explicit force:true bypasses the cooldown only for real scope-signal events
+// (such as cross-tab storage broadcasts) and still serializes behind the lock.
+export function createIdentityWatcher({
+  initialScope = 'guest',
+  probe,
+  minIntervalMs = 5000,
+  now = () => Date.now(),
+  onScopeChange,
+  onTransientError,
+  onStateChange,
+} = {}) {
+  if (typeof probe !== 'function') throw TypeError('probe must be a function')
+  const intervalMs = Number.isFinite(minIntervalMs) && minIntervalMs >= 0 ? minIntervalMs : 5000
+  let currentScope = normalizeIdentityScope(initialScope) ?? 'guest'
+  let status = 'idle'
+  let privateControlsLocked = false
+  let consecutiveFailures = 0
+  let lastReason = null
+  let lastProbeAt = null
+  let disposed = false
+  let inFlight = null
+  let pendingForceReason = null
+  let pendingFollowUp = null
+  let probes = 0
+  let coalesced = 0
+  let transientErrors = 0
+  let scopeChanges = 0
+
+  function metrics() {
+    return { probes, coalesced, transientErrors, scopeChanges, lastProbeAt }
+  }
+  function state() {
+    return {
+      scope: currentScope,
+      status,
+      privateControlsLocked,
+      consecutiveFailures,
+      lastReason,
+      lastProbeAt,
+      disposed,
+      inFlight: Boolean(inFlight),
+    }
+  }
+  function emitState() {
+    try { onStateChange?.(state()) } catch { /* Listener errors must not stall the lock. */ }
+  }
+  function disposedResult() {
+    return {
+      scope: currentScope,
+      status: 'disposed',
+      changed: false,
+      coalesced: false,
+      transient: false,
+      locked: privateControlsLocked,
+      skipped: true,
+      disposed: true,
+    }
+  }
+
+  function executeProbe(safeReason, force) {
+    if (disposed) return Promise.resolve(disposedResult())
+    lastProbeAt = now()
+    lastReason = safeReason
+    probes += 1
+    if (force) privateControlsLocked = true
+    status = 'checking'
+    emitState()
+
+    const run = (async () => {
+      let raw
+      try {
+        raw = await probe(safeReason)
+      } catch (err) {
+        if (disposed) return disposedResult()
+        transientErrors += 1
+        consecutiveFailures += 1
+        status = 'transient'
+        privateControlsLocked = true
+        emitState()
+        onTransientError?.({ error: err, reason: safeReason, consecutiveFailures, scope: currentScope })
+        return {
+          scope: currentScope,
+          status: 'transient',
+          changed: false,
+          coalesced: false,
+          transient: true,
+          locked: true,
+          error: err,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      if (disposed) return disposedResult()
+      const parsed = parseIdentityProbe(raw)
+      if (!parsed.ok) {
+        transientErrors += 1
+        consecutiveFailures += 1
+        status = 'transient'
+        privateControlsLocked = true
+        emitState()
+        onTransientError?.({ error: parsed.error, reason: safeReason, consecutiveFailures, scope: currentScope })
+        return {
+          scope: currentScope,
+          status: 'transient',
+          changed: false,
+          coalesced: false,
+          transient: true,
+          locked: true,
+          error: parsed.error,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      const nextScope = parsed.scope
+      if (nextScope !== currentScope) {
+        const from = currentScope
+        currentScope = nextScope
+        scopeChanges += 1
+        consecutiveFailures = 0
+        status = 'changed'
+        privateControlsLocked = true
+        emitState()
+        onScopeChange?.({ from, to: nextScope, reason: safeReason })
+        return {
+          scope: currentScope,
+          from,
+          to: nextScope,
+          status: 'changed',
+          changed: true,
+          coalesced: false,
+          transient: false,
+          locked: true,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      consecutiveFailures = 0
+      if (scopeChanges === 0) {
+        privateControlsLocked = false
+        status = 'ok'
+      } else {
+        privateControlsLocked = true
+        status = 'changed'
+      }
+      emitState()
+      return {
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: false,
+        transient: false,
+        locked: privateControlsLocked,
+        skipped: false,
+        disposed: false,
+      }
+    })()
+
+    inFlight = run
+    run.finally(() => {
+      if (inFlight === run) inFlight = null
+    })
+    return run
+  }
+
+  function check(reason = 'check', opts = {}) {
+    if (disposed) return Promise.resolve(disposedResult())
+    const safeReason = typeof reason === 'string' && reason ? reason : 'check'
+    const force = opts?.force === true
+
+    if (pendingFollowUp) {
+      coalesced += 1
+      if (force) {
+        privateControlsLocked = true
+        lastReason = safeReason
+        pendingForceReason = safeReason
+        emitState()
+      }
+      return pendingFollowUp
+    }
+
+    if (inFlight) {
+      if (force) {
+        privateControlsLocked = true
+        lastReason = safeReason
+        pendingForceReason = safeReason
+        emitState()
+        pendingFollowUp = inFlight.then(() => {
+          const nextReason = pendingForceReason
+          pendingForceReason = null
+          pendingFollowUp = null
+          if (disposed || !nextReason) {
+            coalesced += 1
+            return disposed ? disposedResult() : {
+              scope: currentScope,
+              status,
+              changed: false,
+              coalesced: true,
+              transient: status === 'transient',
+              locked: privateControlsLocked,
+              skipped: true,
+              disposed: false,
+            }
+          }
+          return executeProbe(nextReason, true)
+        })
+        return pendingFollowUp
+      }
+      // If connectivity returns during a failing focus/visibility probe,
+      // wait for its result. Count the trigger only once, when we know
+      // whether it reused this result or needs a fresh check.
+      if (safeReason === 'online' && lastReason !== 'online') {
+        return inFlight.then(result => {
+          if (result.transient) return check('online')
+          coalesced += 1
+          return result
+        })
+      }
+      coalesced += 1
+      return inFlight
+    }
+
+    const elapsed = lastProbeAt === null ? Infinity : now() - lastProbeAt
+    // A brief offline foreground visit can lock the private controls. One
+    // reconnect probe can recover before cooldown, but repeated online events
+    // after a failed reconnect must still be throttled.
+    const reconnect = safeReason === 'online' && status === 'transient' && lastReason !== 'online'
+    if (!force && !reconnect && elapsed >= 0 && elapsed < intervalMs) {
+      coalesced += 1
+      return Promise.resolve({
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: true,
+        transient: status === 'transient',
+        locked: privateControlsLocked,
+        skipped: true,
+        disposed: false,
+      })
+    }
+
+    return executeProbe(safeReason, force)
+  }
+
+  function notifyStorage(key) {
+    if (disposed) return Promise.resolve(disposedResult())
+    if (!isIdentityStorageKey(key)) {
+      return Promise.resolve({
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: false,
+        transient: status === 'transient',
+        locked: privateControlsLocked,
+        skipped: true,
+        disposed: false,
+        ignored: true,
+      })
+    }
+    const label = key === null ? 'storage:clear' : 'storage:' + key
+    return check(label, { force: true })
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    pendingForceReason = null
+    pendingFollowUp = null
+    status = 'disposed'
+    emitState()
+  }
+
+  return { check, notifyStorage, state, metrics, dispose }
 }

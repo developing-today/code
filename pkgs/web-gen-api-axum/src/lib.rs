@@ -1,10 +1,9 @@
-use cfg_if::cfg_if;
 pub mod app;
 pub mod dark_mode;
 pub mod error_template;
 pub mod fileserv;
 
-cfg_if! { if #[cfg(feature = "hydrate")] {
+cfg_select! { feature = "hydrate" => {
     use leptos::*;
     use wasm_bindgen::prelude::wasm_bindgen;
     use crate::app::*;
@@ -22,4 +21,4 @@ cfg_if! { if #[cfg(feature = "hydrate")] {
             }
         });
     }
-}}
+} _ => {} }

@@ -77,6 +77,8 @@ fn the_recorded_session_folds_and_keys_send_its_client_frames() {
     assert_eq!(app.session().resume_token(), Some("r4"));
 
     assert_eq!(key(&mut app, Key::BackTab), None);
+    assert_eq!(app.keys().prompt.focus, Focus::FormField(0));
+    assert_eq!(key(&mut app, Key::BackTab), None);
     assert_eq!(app.keys().prompt.focus, Focus::Document);
     assert_eq!(
         key(&mut app, Key::Char('l')),
@@ -84,6 +86,8 @@ fn the_recorded_session_folds_and_keys_send_its_client_frames() {
     );
     host(&mut app, &server[3]);
 
+    assert_eq!(key(&mut app, Key::Tab), None);
+    assert_eq!(app.keys().prompt.focus, Focus::FormField(0));
     assert_eq!(key(&mut app, Key::Tab), None);
     assert_eq!(app.keys().prompt.focus, Focus::Chat);
     for c in "hello".chars() {
@@ -410,4 +414,110 @@ fn chat_scroll_survives_resize_and_clamps_at_oldest_history() {
         key(&mut app, Key::Enter),
         Some(Step::Send(frames::chat("still typing", None).unwrap()))
     );
+}
+
+#[test]
+fn wrapped_chat_can_scroll_to_its_start_and_hold_position_during_arrival() {
+    let (_, server) = recorded("tui.jsonl");
+    let mut app = App::new(CAPABILITY);
+    app.opening_frames(24, 7).unwrap();
+    for frame in &server[..3] {
+        host(&mut app, frame);
+    }
+    let event = |sequence: u64, data: String| {
+        json!({
+            "type": "event",
+            "event": {
+                "sequence": sequence,
+                "participant_id": 1,
+                "kind": {"kind": "chat", "data": data},
+            }
+        })
+    };
+    host(
+        &mut app,
+        &event(5, format!("START {} END", "界".repeat(28))),
+    );
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(24, 7)).unwrap();
+    let mut chat = |app: &App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        (1..=2)
+            .flat_map(|y| (1..23).map(move |x| (x, y)))
+            .map(|point| terminal.backend().buffer().cell(point).unwrap().symbol())
+            .collect::<String>()
+    };
+
+    let tail = chat(&app);
+    assert!(tail.contains("END"));
+    assert!(!tail.contains("START"));
+    for _ in 0..6 {
+        key(&mut app, Key::Up);
+    }
+    let before = chat(&app);
+    assert!(before.contains("START"));
+    assert!(!before.contains("END"));
+
+    host(
+        &mut app,
+        &event(6, format!("NEW {} NEWEND", "a".repeat(64))),
+    );
+    assert_eq!(chat(&app), before);
+    for _ in 0..12 {
+        key(&mut app, Key::Down);
+    }
+    assert!(chat(&app).contains("NEWEND"));
+}
+
+#[test]
+fn narrowing_a_scrolled_chat_keeps_the_same_bottom_message() {
+    let (_, server) = recorded("tui.jsonl");
+    let mut app = App::new(CAPABILITY);
+    app.opening_frames(80, 24).unwrap();
+    for frame in &server[..3] {
+        host(&mut app, frame);
+    }
+    let send = |app: &mut App, sequence: u64, data: String| {
+        host(
+            app,
+            &json!({
+                "type": "event",
+                "event": {
+                    "sequence": sequence,
+                    "participant_id": 1,
+                    "kind": {"kind": "chat", "data": data},
+                }
+            }),
+        );
+    };
+    for seq in 5..17 {
+        send(&mut app, seq, format!("previous {seq}"));
+    }
+    send(&mut app, 17, "KEEP THIS".to_owned());
+    send(&mut app, 18, "LATER ".repeat(14));
+    for _ in 0..2 {
+        key(&mut app, Key::Up);
+    }
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    let screen = |terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .map(|point| buffer.cell(point).unwrap().symbol())
+            .collect::<String>()
+    };
+    let wide = screen(&mut terminal, &app);
+    assert!(wide.contains("KEEP THIS"));
+    assert!(!wide.contains("LATER"));
+    terminal.backend_mut().resize(24, 8);
+    assert_eq!(
+        key(&mut app, Key::Resize(24, 8)),
+        Some(Step::Send(frames::resize(24, 8).unwrap()))
+    );
+    let narrow = screen(&mut terminal, &app);
+    assert!(narrow.contains("KEEP THIS"));
+    assert!(!narrow.contains("LATER"));
+    key(&mut app, Key::Down);
+    assert!(screen(&mut terminal, &app).contains("LATER"));
 }

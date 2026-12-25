@@ -9,14 +9,15 @@ import {SuperWorld} from './world.mjs'
 const read=(key,fallback)=>fallback
 const {objects}=floor({read,catalog:[{id:'rally',title:'Rally'}]})
 const center={x:-1130,y:3036},right={x:-1084,y:3036}
-const origin={x:-1130,y:2980}
+const rightSeat={...right,facing:'s'},centerSeat={...center,facing:'s'}
+const origin={x:-1130,y:3062}
 const chair=objects.find(o=>o.kind==='chair'&&o.x===right.x&&o.y===right.y)
 const point=({x,y})=>({x,y})
 
 test('chair position is visual only, including when choosing a non-nearest cushion',()=>{
   const p={...origin},m=movement(p,{read})
   m.sit(chair)
-  assert.deepEqual(p.seat,right)
+  assert.deepEqual(p.seat,rightSeat)
   assert.deepEqual(point(seatedActor(p,objects)),right)
   assert.deepEqual(point(p),origin)
   assert.deepEqual(point(seatedActor({...p,seat:undefined},objects)),center)
@@ -125,7 +126,7 @@ test('client and room preserve chosen seat across a late join, strip invalid sea
   move.sit(chair)
   sync.pose()
   const pose=socket.packets.pop()
-  assert.deepEqual(pose.seat,right)
+  assert.deepEqual(pose.seat,rightSeat)
   assert.deepEqual(pose.points,[])
   await send(player,pose)
   const other=serverSocket('other')
@@ -147,10 +148,12 @@ test('client and room preserve chosen seat across a late join, strip invalid sea
     assert.equal(peer().seat,undefined)
     assert.equal(peer().emote,'')
   }
-  await send(player,{...pose,seat:{...right,extra:'discard'},moving:true,jump:45})
-  assert.deepEqual(peer().seat,right)
+  await send(player,{...pose,seat:{...rightSeat,extra:'discard'},moving:true,jump:45})
+  assert.deepEqual(peer().seat,rightSeat)
   assert.equal(peer().moving,false)
   assert.equal(peer().jump,0)
   const [{payload}]=sql.exec("SELECT payload FROM events WHERE kind='pose' ORDER BY seq DESC LIMIT 1")
-  assert.deepEqual(JSON.parse(payload).player.seat,right)
+  assert.deepEqual(JSON.parse(payload).player.seat,rightSeat)
+  await send(player,{...pose,seat:{...right,facing:'bad'}})
+  assert.deepEqual(peer().seat,right)
 })

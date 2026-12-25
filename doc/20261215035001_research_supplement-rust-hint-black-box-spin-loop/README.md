@@ -37,3 +37,4 @@ This supplement synthesizes the official Rust documentation for [`std::hint::bla
 - [Rust Standard Library: `std::hint::spin_loop`](https://doc.rust-lang.org/std/hint/fn.spin_loop.html)
 - [Rust Standard Library: `std::hint` Module](https://doc.rust-lang.org/std/hint/index.html)
 - [Rust Standard Library: `std::sync::atomic::spin_loop_hint` (Deprecated)](https://doc.rust-lang.org/std/sync/atomic/fn.spin_loop_hint.html)
+- **Output-only scoping pitfall**: `black_box` affects how its *output* is treated, not how the *input expression* is evaluated. Writing `black_box(5 * 10)` allows the compiler to constant-fold `5 * 10` to `50` before passing it in; to block folding, wrap the operands individually (`black_box(5) * black_box(10)`).

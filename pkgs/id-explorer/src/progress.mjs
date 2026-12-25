@@ -1,6 +1,7 @@
 import apps from "./packaged.json" with { type: "json" };
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { maxBytes, validProgress } from "../player/saves.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 
 export const progressPath = "/try/player/progress";
 export const progressInternal = "/internal/player-progress";
@@ -113,7 +114,13 @@ function getHash(sql, id) {
 export async function serveProgress(state, store, request, admit) {
   const owner = request.headers.get("x-progress-owner");
   if (!owner || state.id.toString() !== tenant(store, owner).toString()) return fail(404, "Unknown account.");
-  const command = await request.json().catch(() => null);
+  let command;
+  try {
+    command = await readBoundedJson(request, 2 * maxBytes + 1024);
+  } catch (err) {
+    if (err instanceof BoundedBodyError && err.status === 413) return fail(413, "Expected a bounded backup request.");
+    return fail(400, "Invalid request.");
+  }
   if (!command || typeof command !== "object") return fail(400, "Invalid request.");
   if (command.owner !== owner) return fail(403, "Your account changed. Reload the player.");
   const { app, version, op, id, base, payload } = command;

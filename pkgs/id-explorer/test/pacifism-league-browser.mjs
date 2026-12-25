@@ -14,6 +14,7 @@ try {
     if (url.origin!=="https://id.test" || !url.pathname.startsWith("/try/")) return route.abort();
     if (url.pathname==="/try/league/api") {
       const params=url.searchParams;
+      if (params.has("scope")) return route.fulfill({status:503,json:{}});
       requests.push([request.method(),params.get("game"),params.get("difficulty")]);
       const safe=params.get("difficulty")==="22";
       return route.fulfill({json:{
@@ -42,11 +43,13 @@ try {
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   await select.selectOption("22");
   await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+  await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
   await host.getByText("Safe pilot",{exact:true}).waitFor();
   await host.getByText(/Self-reported scores/).waitFor();
   assert.equal(await host.getByText("Classic pilot",{exact:true}).count(),0);
   await select.selectOption("21");
   await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+  await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
   await host.getByText("Classic pilot",{exact:true}).waitFor();
   assert.equal(await host.getByText("Safe pilot",{exact:true}).count(),0);
   await open("&offline=1");
@@ -78,6 +81,7 @@ try {
     }
     assert.equal(requests.length,before);
     await host.getByRole("button",{name:"Public standings",exact:true}).tap();
+    await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
     await host.getByText("Classic pilot",{exact:true}).waitFor();
     assert.deepEqual(requests.slice(before),[["GET",id,"2"]]);
     for (const [name,app] of [["Live chat","irc"],["Forum","phpbb"]]) {

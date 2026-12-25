@@ -20,7 +20,7 @@ export function confirmTaskSave(app) {
 function workspace(app,r,scope) {
   let session = sessions.get(app);
   if (session?.scope!==scope) {
-    session = {scope,lists:new Map(),waiting:new Map()};
+    session = {scope,lists:new Map(),waiting:new Map(),locale:"en-US"};
     sessions.set(app,session);
   }
   const key = encodeURIComponent(r.replica)+"/"+encodeURIComponent(r.list)+"/";
@@ -33,6 +33,8 @@ function workspace(app,r,scope) {
       batchShelf,batches:batches.drafts,transfer:!!batches.drafts.length,query:"",doneOnly:false});
   }
   const s = session.lists.get(key);
+  s.locale = session.locale;
+  s.setLocale = locale => { session.locale = locale; };
   if (s.pending) {
     const {draft,verb,id,text} = s.pending;
     if (r.last_msg.startsWith(verb+" "+id+" ") && r.tasks.some(t=>t.id===id && t.text===text)) {
@@ -200,7 +202,7 @@ function textField(label,initial,store) {
   };
   return el;
 }
-function progress({items,done,list}) {
+function progress({items,done,list},localizedCount) {
   const head = node("div","task-summary");
   const value = items ? Math.round(100*done/items) : 0;
   const meter = node("div","task-meter");
@@ -222,7 +224,11 @@ function progress({items,done,list}) {
   meter.append(svg,node("strong","",value+"%"));
   const goal = node("div");
   const left = items-done;
+  const localizedCountNode = node("small","task-locale-count",localizedCount.text);
+  if (localizedCount.resolvedLocale) localizedCountNode.lang = localizedCount.resolvedLocale;
+  localizedCountNode.dir = "auto";
   goal.append(node("small","",list),
+    localizedCountNode,
     node("h2","",!items?"Start your list":!left?"All done":left+(left===1?" task left":" tasks left")),
     node("span","",done+" of "+items+" completed"));
   head.append(meter,goal);
@@ -378,6 +384,33 @@ function transferPanel(app,r,s,host) {
   }};
 }
 
+function localePicker(localization,s,redraw) {
+  if (!localization) return null;
+  const metadata = localization.metadata;
+  const resolved = localization.resolve(s.locale,"checklist-title",{name:"todo"});
+  const panel = node("section","task-locale");
+  panel.dataset.appId = metadata.app_id;
+  panel.dataset.appRelease = metadata.app_release;
+  panel.dataset.selectedLocale = s.locale;
+  const label = node("label","","Display language");
+  label.htmlFor = "checklist-locale";
+  const picker = node("select");
+  picker.id = "checklist-locale";
+  picker.setAttribute("aria-label","Checklist display language");
+  for (const locale of localization.locales) picker.add(new Option(locale.label,locale.id));
+  picker.value = s.locale;
+  picker.onchange = ()=>{ s.locale = picker.value; s.setLocale(picker.value); redraw(); };
+  const provenance = node("small","task-locale-provenance");
+  provenance.setAttribute("role","status");
+  provenance.dataset.status = resolved.status;
+  provenance.dataset.locale = s.locale;
+  provenance.textContent = resolved.publisherId
+    ? `${metadata.app_id} ${metadata.app_release} · ${resolved.resolvedLocale} · ${resolved.source} ${resolved.overlayId} · Publisher: ${resolved.publisherId}`
+    : `${metadata.app_id} ${metadata.app_release} · ${resolved.resolvedLocale} · ${resolved.source}`;
+  panel.append(label,picker,provenance);
+  return panel;
+}
+
 export function renderChecklist(surface,app,input,preserve=false,scope="local",host) {
   if (preserve && sessions.get(app)?.scope===scope && surface.querySelector(".task-shell")) return true;
   const r = app.records();
@@ -387,6 +420,10 @@ export function renderChecklist(surface,app,input,preserve=false,scope="local",h
     return true;
   }
   const s = workspace(app,r,scope);
+  const localization = host?.localization;
+  const locale = localization ? s.locale : "en-US";
+  const titleMessage = localization?.resolve(locale,"checklist-title",{name:r.list});
+  const countMessage = localization?.resolve(locale,"checklist-item-count",{count:r.items});
   const {addition,edits,others} = matchDrafts(s.drafts,r.tasks);
   function redraw() { renderChecklist(surface,app,input,false,scope,host); }
   function discard(draft) {
@@ -397,6 +434,11 @@ export function renderChecklist(surface,app,input,preserve=false,scope="local",h
   }
   if (!r.show_done) s.doneOnly = false;
   const root = node("div","task-shell");
+  if (localization) {
+    root.dataset.appId = localization.metadata.app_id;
+    root.dataset.appRelease = localization.metadata.app_release;
+    root.dataset.selectedLocale = locale;
+  }
   const status = node("p","task-feedback");
   status.setAttribute("role","status");
   const note = r.last_msg;
@@ -442,7 +484,7 @@ export function renderChecklist(surface,app,input,preserve=false,scope="local",h
   chooserPanel.append(node("summary","","Lists & local writers · "+r.replica),
     chooser("list","List",r.list,["todo",...r.list_names],input),
     chooser("as","Writer",r.replica,r.writers,input),
-    node("p","","Writers here are separate copies in this app. Sync merges their tasks on this device."),
+    node("p","","Writers here are separate copies in this app. Sync merges their tasks in the local cache."),
     button("sync","Sync all writers",()=>input("syncall")),
     node("p","","Use lowercase letters, digits, hyphens or underscores for list and writer names."));
   const nav = node("div","task-filters");
@@ -525,8 +567,18 @@ export function renderChecklist(surface,app,input,preserve=false,scope="local",h
     });
     transfer?.show(visible);
     empty.hidden = visible.length!==0;
-    empty.textContent = r.items===0 ? "Add a task to get started." : s.query ? "No matching tasks." :
-      filter==="open" ? "No open tasks left." : "No completed tasks yet.";
+    const emptyMessage = r.items===0 && localization
+      ? localization.resolve(locale,"checklist-empty-state") : null;
+    empty.textContent = emptyMessage?.text ?? (r.items===0 ? "Add a task to get started." : s.query ? "No matching tasks." :
+      filter==="open" ? "No open tasks left." : "No completed tasks yet.");
+    if (emptyMessage) {
+      empty.lang = emptyMessage.resolvedLocale;
+      empty.dir = "auto";
+      empty.dataset.fallback = emptyMessage.status.includes("fallback") ? emptyMessage.status : "none";
+    } else {
+      empty.removeAttribute("lang");
+      delete empty.dataset.fallback;
+    }
   }
   search.oninput = ()=>{s.query=search.value;filterRows();};
   filterRows();
@@ -534,7 +586,14 @@ export function renderChecklist(surface,app,input,preserve=false,scope="local",h
     if (confirm("Delete all "+r.done+" completed tasks in "+r.list+", including hidden matches?")) input("clear");
   });
   clear.disabled = !r.done;
-  root.append(progress(r),chooserPanel,add,status,saved,drop);
+  const title = node("h1","task-title",titleMessage?.text ?? `Checklist: ${r.list}`);
+  if (titleMessage) {
+    title.lang = titleMessage.resolvedLocale;
+    title.dir = "auto";
+  }
+  if (localization) root.append(localePicker(localization,s,redraw),title);
+  else root.append(title);
+  root.append(progress(r,countMessage ?? {text:`${r.items} ${r.items===1?"item":"items"}`}),chooserPanel,add,status,saved,drop);
   if (s.warning) root.append(node("p","task-warning",s.warning));
   for (const other of others) {
     const card = node("div","task-recovery");

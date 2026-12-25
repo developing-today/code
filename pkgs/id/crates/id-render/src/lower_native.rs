@@ -120,6 +120,8 @@ pub struct A11yNode {
     /// attribute when it carries one, else text content, else empty.
     /// Buttons, links and headings also use text inside phrasing wrappers.
     pub name: String,
+    /// Authored semantic heading level; unset on all other nodes.
+    pub heading_level: Option<u8>,
     /// Child elements, in source order (text is name source,
     /// not a tree node).
     pub children: Vec<A11yNode>,
@@ -368,7 +370,7 @@ fn resolve_control(
     report: &mut NativeReport,
 ) -> String {
     let variant = match el.name.as_str() {
-        "split" => source.attr("dir"),
+        "split" => source.attr("dir").or_else(|| source.attr("direction")),
         _ => source.attr("kind"),
     };
     if let Some(control) = native_table::variant_control(&el.name, variant, platform) {
@@ -480,6 +482,17 @@ fn collect_name_text<'a>(nodes: &'a [NativeNode], include_phrasing: bool, out: &
     }
 }
 
+pub(crate) fn semantic_heading_level(kind: &str, source: Option<&Element>) -> Option<u8> {
+    if kind != "heading" {
+        return None;
+    }
+    source?
+        .attr("level")?
+        .parse::<u8>()
+        .ok()
+        .filter(|level| (1..=6).contains(level))
+}
+
 /// Builds the accessibility tree from the lowered tree and the
 /// validated IR (for accessible names).
 fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) -> A11yNode {
@@ -493,7 +506,10 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
                 return title.to_string();
             }
             if el.kind == "embed-slot" {
-                return source.attr("app").unwrap_or("Interactive content").to_string();
+                return source
+                    .attr("app")
+                    .unwrap_or("Interactive content")
+                    .to_string();
             }
             if el.kind == "image" {
                 // The authored alternative names the image. Empty alt
@@ -516,6 +532,7 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
         kind: el.kind.clone(),
         role: el.role.clone(),
         name,
+        heading_level: semantic_heading_level(&el.kind, source_by_path.get(&el.path).copied()),
         children,
     }
 }

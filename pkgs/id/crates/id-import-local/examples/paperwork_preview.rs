@@ -396,6 +396,37 @@ mod tests {
     }
 
     #[test]
+    fn export_retry_skips_old_staging_and_never_replaces_a_published_report() {
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("id-paperwork-{}-{unique}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let scratch = Scratch(path);
+        let stale = scratch
+            .0
+            .join(format!(".id-paperwork-{}-0.tmp", std::process::id()));
+        let destination = scratch.0.join("report.json");
+        fs::write(&stale, b"previous interrupted export").unwrap();
+
+        publish_export(&destination, b"first complete report").unwrap();
+        let error = publish_export(&destination, b"second report").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&destination).unwrap(), b"first complete report");
+        assert_eq!(fs::read(&stale).unwrap(), b"previous interrupted export");
+        assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 2);
+    }
+
+    #[test]
     fn export_honors_the_verifier_limit_including_final_newline() {
         let companion = LocalTextCompanion {
             relative_path: "note.txt",

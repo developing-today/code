@@ -456,3 +456,53 @@ javac --release 8 -d "$classes" \
 javac -cp "$classes" -d "$classes" \
   app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java
 java -ea -cp "$classes" org.developingtoday.id.NdefUriDecoderFixtureTest
+
+python3 -I - <<'PY'
+import json
+import pathlib
+import re
+
+root = pathlib.Path(".")
+contract_path = root / "../contract/iroh-relay-ping-hosts.v1.json"
+contract = json.loads(contract_path.read_text(encoding="utf-8"))
+assert contract.get("schema") == "iroh-relay-ping-hosts/v1", (
+    f"unexpected relay contract schema: {contract.get('schema')}"
+)
+expected_hosts = contract.get("hosts")
+assert (
+    isinstance(expected_hosts, list)
+    and expected_hosts
+    and all(isinstance(h, str) and h for h in expected_hosts)
+    and len(expected_hosts) == len(set(expected_hosts))
+), f"invalid hosts in {contract_path}: {expected_hosts!r}"
+
+java_path = root / "launchpad/src/main/java/today/developing/id/launchpad/HostedLinks.java"
+java_text = java_path.read_text(encoding="utf-8")
+java_match = re.search(
+    r"IROH_RELAY_PING_HOSTS\s*=\s*\{([^}]*)\};",
+    java_text,
+    re.DOTALL,
+)
+assert java_match is not None, f"IROH_RELAY_PING_HOSTS array not found in {java_path}"
+java_hosts = re.findall(r'"([^"]+)"', java_match.group(1))
+assert java_hosts == expected_hosts, (
+    f"HostedLinks.java relay hosts {java_hosts!r} != contract {expected_hosts!r}"
+)
+
+mjs_path = root / "../../id-explorer/player/club/iroh-relays.mjs"
+mjs_text = mjs_path.read_text(encoding="utf-8")
+mjs_match = re.search(
+    r"export\s+const\s+relayHosts\s*=\s*Object\.freeze\(\s*\[([^\]]*)\]\s*\)",
+    mjs_text,
+    re.DOTALL,
+)
+assert mjs_match is not None, f"relayHosts array not found in {mjs_path}"
+mjs_hosts = re.findall(r'"([^"]+)"', mjs_match.group(1))
+assert mjs_hosts == expected_hosts, (
+    f"iroh-relays.mjs relay hosts {mjs_hosts!r} != contract {expected_hosts!r}"
+)
+
+print(
+    f"PASS: Iroh relay ping allowlist parity verified ({len(expected_hosts)} hosts across contract, HostedLinks.java, iroh-relays.mjs)"
+)
+PY

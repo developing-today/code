@@ -8,27 +8,36 @@ Sources: [Phase 11](../../.opencode/plans/phase-11-foundations.md), [Phase 12](.
 
 ## Now — the path to Phase 12
 
-**Update 2026-11-21 (proposed in the [results-first plan](../plans/2026-11-21_results-first.md)):** the ordered path to Phase 12 closed on 2026-11-08 (#1235), and 14 of the 18 Phase 12 items are closed. The four that remain are the Now work, together with one end-to-end slice of the #9106 substrate. The phase is finished when its nine exit criteria are each recorded as met by a command, and the first `id` release is tagged. Priority labels and queue bands follow at that plan's step 0.
+**Update 2026-12-24.** All 18 Phase 12 items are closed. The #9106 slice runs between two nodes and from the CLI (#12232). [Audit 9](../../doc/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun.md) records nine criteria met, including three earlier measurements. Before tagging `id/v0.12.0` (#12231), check the full `id` run after #30602, the benchmark regression (#30424) and the `mcpx` push on the release commit. Apply the [release policy](../../.github/ci-policy.md#release-gate-1782) to all ten workflows and recheck main before tagging.
 
-| Title                                               | Status   | Intent                                                                                                                                                                                                  | Links        |
-| --------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| One end-to-end slice of the signed-record substrate | proposed | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it. The library modules are merged; nothing reaches them from the CLI yet. | #9106, #9112 |
+| Title                                               | Status      | Intent                                                                                                                               | Links                                                            |
+| --------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `id` is tested before it merges                     | in-progress | A change that breaks `id` is caught before main has it. Done at ten consecutive green batches and two weeks at 3 or fewer breakages. | #12229                                                           |
+| Phase 12 exit audit and the `id/v0.12.0` tag        | in-progress | Verify the release gate on the current main commit and publish the tag with the nine command results.                                | #12231, [audit 9](https://github.com/developing-today/code/pull/30029) |
+| One end-to-end slice of the signed-record substrate | shipped     | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it.     | #12232, #9106                                                    |
 
 ## Next — Phase 12: platform flexibility
 
 Make the platform something other people can build on without changing its core: new capabilities added as components, worlds described and reproduced as data, programs written in several languages and upgraded without losing state, and many worlds run on one node and across nodes — all with the same sandbox and authority rules. Full plan: [Phase 12](../../.opencode/plans/phase-12-platform-flexibility.md). Sequencing inside the phase is in the plan; the F12.4 gate bug (#838: the default ceiling is the whole catalog) is fixed before the registry lands.
 
-| Title                                    | Status   | Intent                                                                                                                                      | Links |
-| ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| Sync protocol + tags/documents hardening | proposed | Check the Keybase server side, old-style invites and a real accept before P6.3. The tag index (#183) and the removal rules (#195) are done. | #194  |
+| Title                                                               | Status      | Intent                                                                                                                                      | Links                         |
+| ------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Sync protocol + tags/documents hardening                            | proposed    | Check the Keybase server side, old-style invites and a real accept before P6.3. The tag index (#183) and the removal rules (#195) are done. | #194                          |
+| Remaining #9106 rows: federation, namespaces, extensible primitives | in-progress | Other servers and apps can add their own record kinds and namespaces without a change to the core.                                          | #9106, #10192, #10214, #10267 |
+| Native Android client v1                                            | in-progress | `id` as an app on a phone, in slices from the #5780 design.                                                                                 | #7938, #24370                 |
+| Sign in to `id` without holding a key                               | in-progress | A person signs in with an account they already have, and the account points at their identity.                                              | #13710, #13658                |
 
 ## Later — Phase 13 and long-term ideas (priority/low)
 
 Phase 13 plan: [phase-13-client-shells.md](../../.opencode/plans/phase-13-client-shells.md). F13.1 (shell contract, #783) and F13.2 (SSH frame transport, #784) are already done; the rest waits behind Phase 12 foundations (F13.7 needs F12.4 + F12.6; F13.4/F13.5 need the F11.9 baseline).
 
-| Title             | Status | Intent                                                                              | Links |
-| ----------------- | ------ | ----------------------------------------------------------------------------------- | ----- |
-| Native TUI client | idea   | A ratatui TUI on the shell contract, with a custom efficient presentation protocol. | #1071 |
+| Title                                             | Status      | Intent                                                                                           | Links                                          |
+| ------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| Native TUI client                                 | idea        | A ratatui TUI on the shell contract, with a custom efficient presentation protocol.              | #1071                                          |
+| ESP32 hardware platform line                      | in-progress | `id` on small boards: provisioning, firmware lifecycle and updates.                              | #5783, #6298                                   |
+| Research fan-out: corpus, tracks, book, build-out | in-progress | Every idea in the corpus is written down once, researched where it matters, and filed as work.   | #18437, #20788                                 |
+| Spec-derived tests from the generation worker     | in-progress | Deterministic parts of `id` get test tables taken from their written contracts.                  | #20785, #20793, #27622                         |
+| Focus waves: Roc games, utilities and UX          | in-progress | More to open and play on the platform, and fewer rough edges in the web, Explorer and Launchpad. | #25987, #25988, #25989, #25990, #25991, #25992 |
 
 ## Later — Phase 14: hosted, federated, local-first (plan of record #6312)
 

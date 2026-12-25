@@ -16,6 +16,7 @@ const services = createAppServices({
   hosted: publicHost && !offlineEdition,
   params: new URL(location.href).searchParams,
   request: fetch.bind(globalThis),
+  canonicalRunJson, // from live-session.mjs
   active: () => !locked && !replaying && !inSharedMatch,
 });
 const scores = mountScorebook({
@@ -26,6 +27,9 @@ const scores = mountScorebook({
   storage: () => ownerStorage,
   services,
   eligible: () => eligibleRun(session, restored),
+  restartForWitness: async () => startFreshRecordedSession(),
+  exportRun: () => session?.exportBundle(),
+  listStoredRuns: async () => runStore?.listRuns({ appId: id }) ?? [],
 });
 // After each update or render, while this solo game is active
 scores.sync(guest.records());
@@ -35,7 +39,19 @@ The scorebook only records a finished transition. Restored, stepped, offline, tr
 
 A custom surface can call `services.discussions()` to render per-game chat and forum links. Call `services.standings(2)` to read the default board or pass `true` as the second argument for followed players. The built-in view refreshes every 30 seconds while open and visible. A write requires a separate user gesture and a signed-in account. Never pass a save or a guest-supplied action to the transport. Only a dedicated composer sends a message.
 
-These boards are **self-reported**. The Worker validates identity, board, fields and bounds. A client can invent a score within bounds. Replay verification requires a separate trust policy.
+## Verified results
+
+Public standings opens the verified tier for the five solo games and Pacifism. The player checks each receipt against the current site's Ed25519 keys at `/.well-known/id-run-keys.json`, validates its content ID and binds the game, score, player and replay. This trusts the HTTPS site for keys. It does not independently pin the issuer key. Release, validator, mode and settings groups rank separately. The replay link uses the signed run ID on this site.
+
+Choose **Review current run** or **Saved runs** while signed in. The preview contains the exact public header and frames. It excludes local player identities, unrelated data and the guest's requested score. The public server associates the signed-in player ID with the submission. Publication uses a fresh stable run ID and the host recomputes the result. Retries of the same publication reuse that ID. Replication requires a separate choice and can leave permanent copies.
+
+A complete offline recording can be submitted later for replay checking. A restored save, unsupported input, missing evidence or assisted run cannot be submitted this way. Playback checks do not prove live observation or human input. The legacy board remains available through **Legacy scores**. Its numeric scores are self-reported, even when the Worker checks their bounds.
+
+Run `node --test test/score-proof.test.mjs` and `node test/score-phone.mjs` with Playwright Chromium installed to check the disclosure boundary, signed standings and the phone flow against local fixtures.
+
+## Live sharing
+
+Choose **Share a live run** and **Start over & share live** to start a fresh single-player session. Publishing begins immediately and stops with that session. Host callbacks must return a fresh RunSession with exactly one start frame. A second independent recording uses a fresh public ID and excludes the guest result, custom files, profile and unrelated events. The server rotates a challenge on every contiguous batch. Missing challenges downgrade to replay, and an interrupted upload leaves the original local recording available for separate review. Stopping sharing cannot recall a previous batch. Only an authenticated live receipt is labeled as witnessed.
 
 ## Private history
 

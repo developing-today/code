@@ -408,28 +408,91 @@ export class WorldRequestTimeoutError extends Error {
   }
 }
 
+function normalizeTimeoutMs(timeoutMs: number | undefined): number {
+  return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : WORLD_REQUEST_TIMEOUT_MS;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  if (typeof DOMException === "function") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
 /**
- * One bounded GET with a single retry. Both current-release requests are
- * idempotent GETs, so a transport failure (including a timeout abort)
- * earns exactly one retry; an HTTP response — success or error status —
- * is returned as-is and never retried.
+ * One bounded HTTP request with zero retries. Safe for non-idempotent
+ * mutations (POST/DELETE) such as invites, grants, saves, and auth so a
+ * slow response never triggers a duplicate side effect. Respects any
+ * caller-provided `init.signal` without listener leaks and never masks a
+ * caller-initiated abort as `WorldRequestTimeoutError`.
  */
-async function fetchWorldGet(
+export async function fetchWorldRequest(
   fetcher: typeof fetch,
   url: string,
-  init: RequestInit,
-  timeoutMs: number,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
+  const effectiveTimeoutMs = normalizeTimeoutMs(timeoutMs);
+  const callerSignal = init.signal ?? undefined;
+  if (callerSignal?.aborted) {
+    throw abortReason(callerSignal);
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let onCallerAbort: (() => void) | undefined;
+  if (callerSignal) {
+    onCallerAbort = () => {
+      clearTimeout(timer);
+      controller.abort(callerSignal.reason);
+    };
+    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new WorldRequestTimeoutError(url, effectiveTimeoutMs));
+  }, effectiveTimeoutMs);
+  try {
+    return await fetcher(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new WorldRequestTimeoutError(url, effectiveTimeoutMs);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+}
+
+/**
+ * One bounded idempotent GET with a single retry. A transport failure
+ * (including a timeout abort) earns exactly one retry; an HTTP response —
+ * success or error status — is returned as-is and never retried, and a
+ * caller-initiated abort is propagated immediately with zero retries.
+ */
+export async function fetchWorldGet(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const callerSignal = init.signal ?? undefined;
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetcher(url, { ...init, signal: controller.signal });
+      return await fetchWorldRequest(fetcher, url, init, timeoutMs);
     } catch (error) {
-      lastError = controller.signal.aborted ? new WorldRequestTimeoutError(url, timeoutMs) : error;
-    } finally {
-      clearTimeout(timer);
+      if (callerSignal?.aborted) {
+        throw error;
+      }
+      lastError = error;
     }
   }
   throw lastError;
@@ -442,14 +505,24 @@ export async function resolveCurrentWorldRelease(
   fetcher: typeof fetch = fetch,
   options: { timeoutMs?: number } = {},
 ): Promise<VerifiedWorldRelease> {
-  if (!capability) throw new Error("Release unavailable: a join capability is required");
-  const timeoutMs = options.timeoutMs ?? WORLD_REQUEST_TIMEOUT_MS;
+  if (!capability.trim()) throw new Error("Release unavailable: a join capability is required");
+  const timeoutMs = normalizeTimeoutMs(options.timeoutMs);
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
-  const proofResponse = await fetchWorldGet(fetcher, `/api/world/current-release?${query}`, { headers, cache: "no-store" }, timeoutMs);
+  const proofResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release?${query}`,
+    { headers, cache: "no-store" },
+    timeoutMs,
+  );
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
-  const proof = (await proofResponse.json()) as unknown;
+  let proof: unknown;
+  try {
+    proof = (await proofResponse.json()) as unknown;
+  } catch {
+    throw new Error("Release unavailable: current release response is not valid JSON");
+  }
   if (!isRecord(proof) || typeof proof.active_module_hash !== "string") {
     throw new Error("Release unavailable: current release response is malformed");
   }
@@ -464,10 +537,15 @@ export async function resolveCurrentWorldRelease(
   }
   const moduleQuery = new URLSearchParams({ module_hash: proof.active_module_hash });
   if (world) moduleQuery.set("world", world);
-  const moduleResponse = await fetchWorldGet(fetcher, `/api/world/current-release/module?${moduleQuery}`, {
-    headers,
-    cache: "no-store",
-  }, timeoutMs);
+  const moduleResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release/module?${moduleQuery}`,
+    {
+      headers,
+      cache: "no-store",
+    },
+    timeoutMs,
+  );
   if (!moduleResponse.ok) throw new Error(`Release unavailable: module request returned ${moduleResponse.status}`);
   return verifyCurrentReleasePayload(proof, new Uint8Array(await moduleResponse.arrayBuffer()));
 }
@@ -571,7 +649,7 @@ export function parseWorldInviteResponse(payload: unknown): WorldInviteResponse 
     throw new Error("Invite failed: malformed /api/world/invite response (expected an object)");
   }
   const { capability, display_name } = payload;
-  if (typeof capability !== "string" || capability.length === 0) {
+  if (typeof capability !== "string" || capability.trim().length === 0) {
     throw new Error("Invite failed: malformed /api/world/invite response (capability must be a non-empty string)");
   }
   return {

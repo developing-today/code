@@ -53,6 +53,28 @@ pub struct Panels {
     pub document: Vec<String>,
     /// Chatroom: the folded events.
     pub chat: Vec<String>,
+    /// Number of interactive fields in the document's active form.
+    pub form_field_count: usize,
+}
+
+impl Panels {
+    /// Whether the projected document currently presents an interactive form.
+    #[must_use]
+    pub const fn has_active_form(&self) -> bool {
+        self.form_field_count > 0
+    }
+
+    /// Total projected lines across selector, document, and chat panels.
+    #[must_use]
+    pub fn total_lines(&self) -> usize {
+        self.selector.len() + self.document.len() + self.chat.len()
+    }
+
+    /// Whether all three panels have zero projected lines.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.selector.is_empty() && self.document.is_empty() && self.chat.is_empty()
+    }
 }
 
 /// Project a folded session onto the three panels.
@@ -62,6 +84,7 @@ pub fn project(session: &Session) -> Panels {
         selector: selector_lines(session),
         document: document_lines(session),
         chat: chat_lines(session),
+        form_field_count: form::active(session).map_or(0, |form| form.fields.len()),
     }
 }
 
@@ -73,6 +96,14 @@ pub fn escape_free(text: &str) -> String {
         .filter(|c| !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
         .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
         .collect()
+}
+
+/// Whether `text` is already free of terminal control characters and
+/// explicit directional override controls.
+#[must_use]
+pub fn is_escape_free(text: &str) -> bool {
+    text.chars()
+        .all(|c| !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
 }
 
 /// Split multi-line text into escape-free lines.
@@ -187,7 +218,7 @@ fn participant_name(session: &Session, id: Option<u64>) -> String {
 }
 
 /// One folded event as one chat line.
-fn event_line(session: &Session, event: &Value) -> String {
+pub(crate) fn event_line(session: &Session, event: &Value) -> String {
     let sequence = event["sequence"].as_u64().unwrap_or_default();
     let who = participant_name(session, event["participant_id"].as_u64());
     let kind = &event["kind"];
@@ -221,4 +252,48 @@ pub fn chat_lines(session: &Session) -> Vec<String> {
         .iter()
         .map(|event| event_line(session, event))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_free_sanitizes_controls_and_bidi_overrides_while_preserving_rtl() {
+        assert!(is_escape_free("hello world"));
+        assert!(is_escape_free("שלום"));
+        assert!(!is_escape_free("hi\x1b[31mred"));
+        assert!(!is_escape_free("bidi\u{202E}override"));
+
+        let cleaned = escape_free("a\x1bb\u{202E}c\u{2066}d");
+        assert_eq!(cleaned, "a\u{FFFD}bcd");
+        assert!(is_escape_free(&cleaned));
+        assert_eq!(escape_free("שלום"), "שלום");
+    }
+
+    #[test]
+    fn panels_helpers_report_counts_and_form_state() {
+        let empty = Panels::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.total_lines(), 0);
+        assert!(!empty.has_active_form());
+
+        let populated = Panels {
+            selector: vec!["room/a".to_owned()],
+            document: vec!["line 1".to_owned(), "line 2".to_owned()],
+            chat: vec!["[1] host: hi".to_owned()],
+            form_field_count: 2,
+        };
+        assert!(!populated.is_empty());
+        assert_eq!(populated.total_lines(), 4);
+        assert!(populated.has_active_form());
+    }
+
+    #[test]
+    fn value_text_and_lines_of_format_json_and_multiline_text() {
+        assert_eq!(value_text(&serde_json::json!("plain")), "plain");
+        assert_eq!(value_text(&serde_json::json!(42)), "42");
+        let lines: Vec<String> = lines_of("first\nsecond\x07").collect();
+        assert_eq!(lines, vec!["first".to_owned(), "second\u{FFFD}".to_owned()]);
+    }
 }
