@@ -386,6 +386,7 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
   try {
     cpSync("player", join(stage, "player"), { recursive: true });
     cpSync("community", join(stage, "community"), { recursive: true });
+    cpSync("platforms", join(stage, "platforms"), { recursive: true });
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(stage, "player", file));
     }

@@ -26,6 +26,8 @@ cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,run-replay.mjs,midway.mjs,styles.css} "$dest/player/"
 cp player/{saves,checkpoints,progress,graph-sync,hold,default-controls,virtual-stick,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
 cp player/{boards,checklist,vault,replay}.css "$dest/player/"
+mkdir -p "$dest/platforms"
+cp platforms/{system-registry,diagnostics-panel,notices-panel}.mjs "$dest/platforms/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
 import { readFileSync, writeFileSync } from "node:fs";

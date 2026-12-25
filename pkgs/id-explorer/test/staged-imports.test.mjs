@@ -8,14 +8,14 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = readFileSync(join(root, "build-starter.sh"), "utf8");
-const PAGES = ["player", "store", "super"];
+const PAGES = ["player", "store", "super", "platforms"];
 
 // Run the script's own copy lines for these pages. Bundled and generated
 // modules are recorded by name, since building them needs esbuild and Roc.
 function stage(source = script) {
   const dir = mkdtempSync(join(tmpdir(), "staged-imports-"));
   const copies = source.split("\n").map(line => line.trim()).filter(line =>
-    /^(?:mkdir -p "\$dest\/(?:player|store|super)|cp -r community\/|cp (?:player|store|super|src)\/|cp "\$web\/web\/"\{renderer|cp "\$dest\/runtime\.mjs"|cp \.\.\/id\/examples\/roc-web-wasm\/web\/runtime\.mjs)/.test(line));
+    /^(?:mkdir -p "\$dest\/(?:player|store|super|platforms)|cp -r (?:community|platforms\/fixtures)\/|cp (?:player|store|super|platforms|src)\/|cp platforms\/(?:adapters|notices)\/|cp "\$web\/web\/"\{renderer|cp "\$dest\/runtime\.mjs"|cp \.\.\/id\/examples\/roc-web-wasm\/web\/runtime\.mjs)/.test(line));
   execFileSync("bash", ["-euo", "pipefail", "-c",
     'dest="$1"; web=../id/examples/roc-web-wasm; mkdir -p "$dest"/{community,realms}\n' + copies.join("\n"),
     "stage", dir], { cwd: root });
@@ -42,15 +42,15 @@ function missing({ dir, generated }) {
   return [...new Set(out)].sort();
 }
 
-test("oracle: every static import of the player, store and Super is staged by build-starter.sh", () => {
+test("oracle: every static import of the player, store, Super and platforms is staged by build-starter.sh", () => {
   const staged = stage();
   try { assert.deepEqual(missing(staged), []); }
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
 
-test("the staging check notices a module the script forgets to copy", () => {
-  const staged = stage(script.replace("hold,default-controls,", "hold,"));
-  try { assert.deepEqual(missing(staged), ["player/player.mjs -> player/default-controls.mjs"]); }
+test("the staging check notices a platform module the script forgets to copy", () => {
+  const staged = stage(script.replace("diagnostics-panel,", ""));
+  try { assert.deepEqual(missing(staged), ["player/player.mjs -> platforms/diagnostics-panel.mjs"]); }
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
 
@@ -71,7 +71,7 @@ test("oracle: test/midway-browser.sh stages all static imports of player/player.
       const text = readFileSync(file, "utf8");
       for (const [, spec] of text.matchAll(/^\s*(?:import|export)\b(?!\s*\()[^;'"()]*?(?:\bfrom\s*)?["'](\.{1,2}\/[^"'?]+)(?:\?[^"']*)?["']/gm)) {
         const target = relative(dir, resolve(dirname(file), spec));
-        if (!target.startsWith("player/") && !target.startsWith("community/")) continue;
+        if (!target.startsWith("player/") && !target.startsWith("platforms/") && !target.startsWith("community/")) continue;
         if (!existsSync(join(dir, target))) out.push(relative(dir, file) + " -> " + target);
       }
     }

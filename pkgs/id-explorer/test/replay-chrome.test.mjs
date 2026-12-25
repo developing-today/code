@@ -43,6 +43,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
+    cpSync("platforms", join(tryRoot, "platforms"), { recursive: true });
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
     }
@@ -398,6 +399,7 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
+    cpSync("platforms", join(tryRoot, "platforms"), { recursive: true });
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
     }
