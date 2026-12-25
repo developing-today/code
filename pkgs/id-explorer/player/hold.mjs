@@ -18,12 +18,13 @@ const movement = new Map([
   ["comet-rally", "ad"], ["honey-run", "wasd"], ["glimmer-otter", "wasd"],
   // Real-time games
   ["berzerk-rooms", "wasd"], ["bomber-arena", "wasd"], ["centipede-trail", "wasd"],
-  ["defender-scroll", "wasd"], ["night-ferryman", "wasd"],
+  ["defender-scroll", "wasd"], ["night-ferryman", "wasd"], ["orbit-arcade", "ws"],
   ["volt-vault", "ad"], ["bellhop-peak", "ad"], ["pinwheel-pier", "ad"],
   ["crank-castle", "adjl"], ["lemming-rescue", "ad"],
   // Action / roguelike / tactics
   ["lunar-lander", "ad"], ["tempest-tunnel", "ad"], ["snake-arena", "wasd"],
   ["rogue-fov-dungeon", "wasd"], ["sonar-hunt", "wasd"], ["tide-merge", "wasd"],
+  ["artillery-wind", "wasd"], ["elevator-dispatch", "wasd"],
   ["territory", "hjkl"],
   ["light-trails", ["w", "a", "s", "d", "i", "j", "k", "l", "t", "f", "g", "h", "up", "left", "down", "right"]],
   // Command-pad directional games

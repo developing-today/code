@@ -1345,3 +1345,74 @@ test("oracle: F18 22 newly added games are hold-capable while drift-salvage/faul
   cancelLt.destroy();
 });
 
+test("oracle: artillery-wind, elevator-dispatch, and orbit-arcade repeat directional keys while action keys and faultline/loomdeep/drift-salvage remain tap-only", () => {
+  for (const id of ["artillery-wind", "elevator-dispatch", "orbit-arcade"]) {
+    assert.equal(isHoldCapable(id), true, `${id} must be hold-capable`);
+  }
+  for (const tapOnly of ["faultline", "loomdeep", "drift-salvage"]) {
+    assert.equal(isHoldCapable(tapOnly), false, `${tapOnly} must remain tap-only`);
+  }
+
+  function makeGamePad(id, keys) {
+    const pending = new Map();
+    const win = Object.assign(new EventTarget(), {
+      setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+      clearTimeout(fn) { pending.delete(fn); },
+    });
+    const doc = Object.assign(new EventTarget(), { defaultView: win, hidden: false });
+    const buttons = Object.fromEntries(keys.map(key => [key, Object.assign(new EventTarget(), {
+      dataset: { key }, isConnected: true, setPointerCapture() {},
+    })]));
+    const events = [];
+    const controls = { ownerDocument: doc, querySelectorAll: () => Object.values(buttons) };
+    const cancel = installHold(controls, id, key => events.push(key), () => true, { mode: "hold" });
+    for (const [key, button] of Object.entries(buttons)) {
+      button.addEventListener("click", () => events.push(key));
+    }
+    const pointer = (key, type, pointerId = 1, detail = 1) => {
+      buttons[key].dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, detail }));
+    };
+    const fire = () => {
+      const tasks = [...pending.keys()];
+      pending.clear();
+      for (const fn of tasks) fn();
+    };
+    return { events, buttons, pending, pointer, fire, cancel };
+  }
+
+  const cases = [
+    { id: "artillery-wind", holdKeys: ["w", "a", "s", "d"], tapKeys: ["x"] },
+    { id: "elevator-dispatch", holdKeys: ["w", "a", "s", "d"], tapKeys: ["n", "g", "e"] },
+    { id: "orbit-arcade", holdKeys: ["w", "s"], tapKeys: ["x", "a", "d"] },
+  ];
+
+  for (const { id, holdKeys, tapKeys } of cases) {
+    const rig = makeGamePad(id, [...holdKeys, ...tapKeys]);
+    for (const key of holdKeys) {
+      assert.equal(rig.buttons[key].dataset.hold, "", `${id}: directional key "${key}" must opt into hold`);
+      const before = rig.events.length;
+      rig.pointer(key, "pointerdown");
+      assert.equal(rig.pending.size, 1, `${id}: holding "${key}" must schedule repeat timer`);
+      rig.fire();
+      rig.fire();
+      rig.pointer(key, "pointerup");
+      rig.pointer(key, "click");
+      const emitted = rig.events.slice(before);
+      assert.deepEqual(emitted, [key, key, key], `${id}: holding "${key}" must repeat cleanly and suppress trailing click`);
+      assert.equal(rig.pending.size, 0, `${id}: releasing "${key}" must clear repeat timer`);
+    }
+    for (const key of tapKeys) {
+      assert.equal(rig.buttons[key].dataset.hold, undefined, `${id}: non-directional/action key "${key}" must stay tap-only`);
+      const before = rig.events.length;
+      rig.pointer(key, "pointerdown");
+      assert.equal(rig.pending.size, 0, `${id}: "${key}" must not schedule a repeat timer`);
+      rig.fire();
+      rig.pointer(key, "pointerup");
+      rig.pointer(key, "click");
+      assert.deepEqual(rig.events.slice(before), [key], `${id}: "${key}" must fire once on click only`);
+    }
+    rig.cancel.destroy();
+  }
+});
+
+
