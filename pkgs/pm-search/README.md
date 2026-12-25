@@ -33,9 +33,16 @@ record in
 
 ## Release
 
-Tag `pm/vX.Y.Z` (fleet grammar) → `.github/workflows/pm-search-release.yml`
-builds, signs, verifies, and publishes the GitHub release with
-`PM-<version>.apk`, `SHA256SUMS`, and `latest.json`.
+Worker source changes under `worker/` use
+`.github/workflows/pm-search-door-deploy.yml` and the shared staged versions
+gate. The gate checks `/health` and requires `/version` to report the exact
+source commit before promotion; it records the deployed commit in
+`pm-stack/platform/workers.json`.
+
+Separately, a tag `pm/vX.Y.Z` (fleet grammar) →
+`.github/workflows/pm-search-release.yml` builds, signs, verifies, and
+publishes the GitHub release with `PM-<version>.apk`, `SHA256SUMS`, and
+`latest.json`.
 
 ## Schedule & CI registry alignment
 

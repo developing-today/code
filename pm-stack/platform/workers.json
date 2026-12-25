@@ -30,6 +30,19 @@
       "lastDeployedCommit": "809f29bec96e500fa80ace15f560cee816aeec41"
     },
     {
+      "name": "pm-search-door",
+      "title": "PM unified search door",
+      "group": "platform",
+      "path": "pkgs/pm-search/worker",
+      "does": "Backend for unified PM search: live Atlas search, Atlas Ledger snapshot search, Drive name matching through drive-door, and GitHub issue/code search. ID graph and fleet queue are reported as not_wired until they have query surfaces.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "pm-search-door-deploy.yml",
+      "address": "https://pm-search-door.developing-today.workers.dev",
+      "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
+      "lastDeployedCommit": null
+    },
+    {
       "name": "pm-dispatch-hosted",
       "title": "PM dispatch hosted",
       "group": "platform",

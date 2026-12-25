@@ -78,6 +78,7 @@ pub mod content_id;
 pub mod cose_key_thumbprint;
 pub mod custody;
 pub mod deprecation_notice;
+pub mod diagnostic_envelope;
 pub mod discovery;
 pub mod discovery_search;
 pub mod durable_write;
