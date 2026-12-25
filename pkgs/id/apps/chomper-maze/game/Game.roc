@@ -565,26 +565,7 @@ load_fresh_stage = |m, stage_num, cause, hist_tok, notice, reset_turns| {
 
 advance_stage : Model -> Model
 advance_stage = |m|
-    if m.phase == "won" {
-        # Continue into a fresh loop, banked score kept (a quarter buys
-        # another run, not a dead end). History token X replays this.
-        ms = load_maze(m.seed, 1)
-        def = stage_def(m.seed, 1)
-        {
-            ..m,
-            stage: 1,
-            lives: max_lives,
-            phase: "playing",
-            notice: "New loop: ${def.name}. Score kept. Go!",
-            inspect: "",
-            history: "${m.history}X",
-            maze: ms,
-            start_player: ms.player,
-            attempt_tick: 0,
-            attempt_frames: [initial_frame(ms)],
-            attempt_open: Bool.True,
-        }
-    } else if m.phase != "stage_clear" or m.stage >= stage_count {
+    if m.phase != "stage_clear" or m.stage >= stage_count {
         m
     } else {
         next_stage = m.stage + 1
@@ -753,6 +734,17 @@ view_legend = |m| {
     "${render_hud(m)}\n[LEGEND]\n  #  Wall (closed border)\n  @  Player (Chomper)\n  G  Ghost (chasing - fatal without power)\n  g  Ghost (frightened - catch for +200)\n  X  Collision / failure marker\n  .  Pellet (+10)\n  O  Power pellet (+50, 4 power turns)\n     Open floor\nlegend to return"
 }
 
+ghost_adjacent : Model -> Bool
+ghost_adjacent = |m| {
+    px = m.maze.player % 7
+    py = m.maze.player / 7
+    gx = m.maze.ghost % 7
+    gy = m.maze.ghost / 7
+    dx = if px >= gx { px - gx } else { gx - px }
+    dy = if py >= gy { py - gy } else { gy - py }
+    dx + dy <= 1
+}
+
 view : Model -> Str
 view = |m|
     match m.inspect {
@@ -764,18 +756,18 @@ view = |m|
             footer =
                 if m.phase == "stage_clear" {
                     "next to advance | retry | reset | trace | graph"
-                } else if m.phase == "won" {
-                    "[Next] new loop (score kept) | [Retry] | [Reset]"
-                } else if m.phase == "lost" {
-                    "[Retry] | [Reset] | stage 1-${U64.to_str(stage_count)}"
+                } else if m.phase == "won" or m.phase == "lost" {
+                    "retry | reset | stage 1-${U64.to_str(stage_count)} | trace | graph"
                 } else {
-                    "[^][<][v][>] move | [.] wait | [Next] | [Retry] | [Reset] | [Help]"
+                    "WASD/arrows/N,E,S,west | . wait | stage 1-${U64.to_str(stage_count)} | retry | next | reset | trace | graph | help | legend"
                 }
-            dx = cell_x(m.maze.player) - cell_x(m.maze.ghost)
-            dy = cell_y(m.maze.player) - cell_y(m.maze.ghost)
-            ghost_gap = (if dx < 0 { 0 - dx } else { dx }) + (if dy < 0 { 0 - dy } else { dy })
-            warn = if m.phase == "playing" and m.maze.power == 0 and ghost_gap <= 2 { "\nGHOST CLOSE!" } else { "" }
-            "${render_hud(m)}\n${render_board(m)}\n${m.notice}${warn}\n${footer}"
+            danger =
+                if m.phase == "playing" and m.maze.power == 0 and ghost_adjacent(m) {
+                    "DANGER: ghost beside you!\n"
+                } else {
+                    ""
+                }
+            "${render_hud(m)}\n${render_board(m)}\n${danger}${m.notice}\n[<][^][v][>] [Wait .] [Retry] [Next] [Reset] [Help]\n${footer}"
         }
     }
 
@@ -1205,7 +1197,7 @@ expect {
     near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
     victory = apply_move(near_win, Maze.Direction.East)
     victory.stage == 5 and victory.phase == "won" and victory.banked_score == 310 and
-        total_score(victory) == 310 and update(victory, 1, "next").phase == "playing" and update(victory, 1, "next").stage == 1 and total_score(update(victory, 1, "next")) == 310
+        total_score(victory) == 310 and same_model(update(victory, 1, "next"), victory)
 }
 
 # 18. Oracle: "retry" commits active attempt with cause "retry", resets stage lives/pellets, preserves best_score and timeline.
@@ -1330,12 +1322,4 @@ expect {
         layout(s3.state, 80, 24) == view(s3.state)
 }
 
-# 29. Oracle: won + next continues into a new loop keeping banked score;
-# forged next while playing is a no-op; snapshot replays the continue.
-expect {
-    won = { ..init(0), phase: "won", stage: stage_count, banked_score: 1234, best_score: 1234 }
-    looped = update(won, 1, "next")
-    looped.phase == "playing" and looped.stage == 1 and looped.lives == 3 and
-    total_score(looped) == 1234 and Str.contains(view(won), "[Next] new loop") and
-    same_model(update(init(0), 1, "next"), init(0))
-}
+expect Str.contains(view(init(0)), "[Retry]") and Str.contains(view(init(0)), "[<][^][v][>]")
