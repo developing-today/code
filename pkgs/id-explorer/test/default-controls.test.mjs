@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   classifyDirectionalDeck,
   clampTerminalPosition,
+  composeDeckCancelHold,
   createTerminal,
   createTranscript,
   declaredDeckUpdate,
@@ -21,6 +23,7 @@ import {
   textBoxWanted,
 } from "../player/default-controls.mjs";
 import { installHold } from "../player/hold.mjs";
+import { createVirtualStick } from "../player/virtual-stick.mjs";
 
 function mulberry32(seed) {
   let s = seed >>> 0;
@@ -814,4 +817,90 @@ test("oracle: defaultDeck exposes padStyleKey/stickMode and classifyDirectionalD
     );
   }
 });
+
+test("oracle: composeDeckCancelHold cancels installDefaultHold repeats with or without virtualStick and player.mjs wires else if (deck)", () => {
+  // 1. Default deck WITHOUT virtualStick (e.g. excluded game or no dirSpec): cancelHold stops repeat immediately.
+  {
+    const m = mockDefaultPad();
+    const cancelDeckHold = installDefaultHold(m.padEl, key => m.events.push(key), m.ready, { mode: "hold" });
+    const cancelHold = composeDeckCancelHold(cancelDeckHold, null);
+
+    m.pointer("ArrowRight", "pointerdown");
+    assert.deepEqual(m.events, ["ArrowRight"]);
+    assert.equal(m.pending.size, 1);
+
+    cancelHold();
+    assert.equal(m.pending.size, 0, "cancelHold() must cancel pending defaultDeck repeat timer when virtualStick is null");
+    assert.equal(m.buttons.ArrowRight.dataset.held, undefined);
+    for (let i = 0; i < 3; i++) m.fire();
+    assert.deepEqual(m.events, ["ArrowRight"]);
+
+    // Repeated destroy + cancel calls on controls() rebuild stay cleanly idempotent.
+    assert.doesNotThrow(() => {
+      cancelHold.destroy();
+      cancelHold.destroy();
+      cancelDeckHold();
+    });
+  }
+
+  // 2. Default deck WITH virtualStick (e.g. dpad mode or active stick) and arcadeControls: cancels all cleanly.
+  {
+    const m = mockDefaultPad();
+    const cancelDeckHold = installDefaultHold(m.padEl, key => m.events.push(key), m.ready, { mode: "hold" });
+    const dom = createFakeDom();
+    dom.doc.hidden = false;
+    dom.win.setTimeout = m.win.setTimeout;
+    dom.win.clearTimeout = m.win.clearTimeout;
+    const prevDoc = globalThis.document;
+    globalThis.document = dom.doc;
+    let arcadeCancelled = 0;
+    let stickChanges = [];
+    try {
+      const host = dom.makeEl("div");
+      dom.body.append(host);
+      const stick = createVirtualStick({
+        container: host,
+        mode: "4way",
+        onChange: st => stickChanges.push(st.sector),
+      });
+      stick.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
+      stick.element.setPointerCapture = () => {};
+      stick.element.releasePointerCapture = () => {};
+
+      const cancelHold = composeDeckCancelHold(cancelDeckHold, stick, { cancel() { arcadeCancelled++; } });
+
+      // Hold D-pad ArrowLeft AND deflect virtual stick East simultaneously
+      m.pointer("ArrowLeft", "pointerdown");
+      stick.element.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), {
+        button: 0, isPrimary: true, pointerId: 7, clientX: 90, clientY: 50,
+      }));
+      assert.equal(m.pending.size, 1);
+      assert.equal(stickChanges.at(-1), "e");
+
+      cancelHold();
+      assert.equal(arcadeCancelled, 1);
+      assert.equal(m.pending.size, 0, "cancelHold() must stop defaultDeck repeat even when virtualStick is also mounted");
+      assert.equal(m.buttons.ArrowLeft.dataset.held, undefined);
+      assert.equal(stickChanges.at(-1), null, "cancelHold() must also reset virtualStick to neutral");
+      for (let i = 0; i < 3; i++) m.fire();
+      assert.deepEqual(m.events, ["ArrowLeft"]);
+
+      // Double-destroy matches controls() rebuild sequence (virtualStick.destroy -> cancelHold.destroy -> cancelDeckHold.destroy).
+      assert.doesNotThrow(() => {
+        stick.destroy();
+        cancelHold.destroy();
+        cancelDeckHold.destroy?.();
+        cancelDeckHold();
+      });
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  }
+
+  // 3. player.mjs source wires else if (deck) to composeDeckCancelHold without gating on virtualStick.
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(playerSrc, /else if \(deck\)\s*\{\s*cancelHold = composeDeckCancelHold\(cancelDeckHold, virtualStick, arcadeControls\);/);
+  assert.doesNotMatch(playerSrc, /else if \(deck && virtualStick\)/);
+});
+
 

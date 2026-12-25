@@ -66,6 +66,7 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>keys.delete(e.code))
 const navControls=[...document.querySelectorAll('nav button[id="left"], nav button[id="right"], nav button[id="brake"], nav button[id="action"]')]
 function cancel(){tap=false;stickX=0;steerStick?.reset();keys.clear();pointers.clear();for(const b of navControls)b.classList.remove('down')}
+const dropPointer=e=>pointers.delete(e.pointerId)
 for(const el of [canvas,...navControls]){
   el.onpointerdown=e=>{
     if(paused)return
@@ -74,7 +75,7 @@ for(const el of [canvas,...navControls]){
     pointers.set(e.pointerId,{id:el.id,x:e.clientX,start:e.clientX})
   }
   el.onpointermove=e=>{const p=pointers.get(e.pointerId);if(p)p.x=e.clientX}
-  el.onlostpointercapture=el.onpointerup=el.onpointercancel=e=>pointers.delete(e.pointerId)
+  el.onlostpointercapture=el.onpointerup=el.onpointercancel=dropPointer
   el.oncontextmenu=e=>e.preventDefault()
 }
 const steerHost=$('#steer-stick')
@@ -88,7 +89,10 @@ if(steerHost && typeof steerHost.addEventListener==='function'){
     onChange:st=>{ stickX=st.x },
   })
 }
+addEventListener('pointerup',dropPointer)
+addEventListener('pointercancel',dropPointer)
 addEventListener('blur',pause)
+addEventListener('pagehide',pause)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
 const poly=(color,...xy)=>{
   c.fillStyle=color;c.beginPath();c.moveTo(xy[0],xy[1])

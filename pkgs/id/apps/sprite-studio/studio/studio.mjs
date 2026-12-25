@@ -669,6 +669,11 @@ function endDrag(e){
 canvas.onpointerup=endDrag;
 canvas.onpointercancel=endDrag;
 canvas.onlostpointercapture=endDrag;
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+  window.addEventListener('blur',()=>endDrag());
+  window.addEventListener('pagehide',()=>endDrag());
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)endDrag();});
 document.addEventListener('keydown',e=>{
   const target=e.target,tag=target?.tagName||'';
   if(document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/i.test(tag) || Boolean(target?.isContentEditable))return;

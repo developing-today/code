@@ -436,3 +436,99 @@ test('F20 Rally steer buttons release on off-button window pointerup after captu
   for(const set of winListeners.values()) assert.equal(set.size,0,'zero window listeners leaked after close')
 })
 
+test('F20 Rally pause clears active steer buttons/keys, ignores steer pointerdown while paused/closed, and clears on pagehide',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const winListeners=new Map()
+  const addWin=(ev,fn)=>{if(!winListeners.has(ev))winListeners.set(ev,new Set());winListeners.get(ev).add(fn)}
+  const rmWin=(ev,fn)=>{winListeners.get(ev)?.delete(fn)}
+  const fireWin=(ev,e)=>{for(const fn of [...(winListeners.get(ev)||[])])fn(e)}
+  let rafQueue=[],now=performance.now()
+  const makeEl=tag=>({
+    tag,style:{},children:[],textContent:'',hidden:false,disabled:false,value:'0',checked:false,
+    parentElement:{hidden:false},className:'',
+    append(...a){this.children.push(...a)},appendChild(a){this.children.push(a);return a},
+    replaceChildren(){this.children=[]},setAttribute(){},focus(){},
+    getBoundingClientRect:()=>({left:0,top:0,width:480,height:360}),
+    setPointerCapture(){throw Error('synthetic capture fail')},
+    getContext:()=>new Proxy({createLinearGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  })
+  const map={},root=makeEl('div')
+  root.querySelector=s=>{
+    if(!map[s]) map[s]=makeEl(s==='canvas'?'canvas':'button')
+    return map[s]
+  }
+  let currentRoot=root
+  Object.defineProperty(globalThis,'document',{value:{hidden:false,createElement:t=>t==='div'&&currentRoot?(t=currentRoot,currentRoot=null,t):makeEl(t),addEventListener(){},removeEventListener(){}},configurable:true})
+  Object.defineProperty(globalThis,'window',{value:{addEventListener:addWin,removeEventListener:rmWin},configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:true}),configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:cb=>{rafQueue.push(cb);return rafQueue.length},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+
+  const logs=[]
+  let closeFn=null
+  rally({
+    player:{id:'p1',game:'',view:''},people:()=>[],online:()=>true,read:()=>idle(),
+    local:(_,f)=>f,save(){},log:(_,e)=>logs.push(e),say(){},sound(){},write:()=>true,
+    panel:()=>({appendChild(){}}),watch:()=>()=>{},onClose:fn=>{closeFn=fn}
+  },false)
+  const pumpRaf=(stepMs=20)=>{const cb=rafQueue.shift();if(cb){now=Math.max(now,performance.now())+stepMs;cb(now)}}
+
+  assert.equal(winListeners.get('pagehide')?.size,1,'pagehide listener must be bound')
+
+  map['[data-practice]'].onclick()
+  const leftBtn=map['[data-steer-left]']
+  const rightBtn=map['[data-steer-right]']
+  const pauseBtn=map['[data-pause]']
+
+  // 1. Hold steer button + keyboard key, then pause -> must clear steer buttons, keys, and window pointer listeners
+  leftBtn.onpointerdown({button:0,pointerId:21,preventDefault(){}})
+  fireWin('keydown',{type:'keydown',code:'ArrowLeft',target:map.canvas,preventDefault(){},stopPropagation(){}})
+  assert.equal(winListeners.get('pointerup')?.size,1)
+  pumpRaf(20)
+  assert.equal(logs.filter(e=>e.action==='input').at(-1)?.angle,-1)
+
+  pauseBtn.onclick()
+  assert.equal(winListeners.get('pointerup')?.size,0,'pausing must detach steer button window pointerup fallback')
+  assert.equal(winListeners.get('pointercancel')?.size,0,'pausing must detach steer button window pointercancel fallback')
+
+  // 2. Pressing steer button while paused must be ignored (no listeners added, no steering on resume)
+  rightBtn.onpointerdown({button:0,pointerId:22,preventDefault(){}})
+  assert.equal(winListeners.get('pointerup')?.size,0,'steer button pointerdown while paused must be ignored')
+
+  // Resume -> angle returns to 0 (no stuck left or paused right steering)
+  pauseBtn.onclick()
+  pumpRaf(20)
+  assert.equal(logs.filter(e=>e.action==='input').at(-1)?.angle,0,'resuming after pause must have neutral angle 0')
+
+  // 3. pagehide while holding steer button clears active steering and pauses cleanly
+  rightBtn.onpointerdown({button:0,pointerId:23,preventDefault(){}})
+  assert.equal(winListeners.get('pointerup')?.size,1)
+  pumpRaf(20)
+  assert.equal(logs.filter(e=>e.action==='input').at(-1)?.angle,1)
+
+  fireWin('pagehide',{})
+  assert.equal(winListeners.get('pointerup')?.size,0,'pagehide must clear active steer button fallback')
+  assert.equal(logs.at(-1)?.action,'pause','pagehide must pause active rally run')
+
+  // Resume and verify neutral angle after pagehide
+  pauseBtn.onclick()
+  pumpRaf(20)
+  assert.equal(logs.filter(e=>e.action==='input').at(-1)?.angle,0,'resuming after pagehide must have neutral angle 0')
+
+  // 4. After onClose, steer button pointerdown is ignored and pagehide is unbound
+  closeFn?.()
+  assert.equal(winListeners.get('pagehide')?.size,0,'onClose must unbind pagehide listener')
+  leftBtn.onpointerdown({button:0,pointerId:24,preventDefault(){}})
+  for(const set of winListeners.values()) assert.equal(set.size,0,'zero leaked listeners after close + stray pointerdown')
+})
+
+

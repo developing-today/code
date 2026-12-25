@@ -222,6 +222,22 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
   });
 }
 
+/**
+ * Compose a lifecycle cancellation callback for a default-deck pad so game-over,
+ * pause, modal, seat-change, and rebuild paths cancel both `installDefaultHold`
+ * repeats and any paired virtual stick or arcade controls.
+ */
+export function composeDeckCancelHold(cancelDeckHold, virtualStick = null, arcadeControls = null) {
+  const cancel = () => {
+    try { arcadeControls?.cancel?.(); } catch {}
+    try { cancelDeckHold?.(); } finally { virtualStick?.reset?.(); }
+  };
+  cancel.destroy = () => {
+    try { cancelDeckHold?.destroy?.(); } finally { virtualStick?.destroy?.(); }
+  };
+  return cancel;
+}
+
 function buildKeyLabelMap(availableKeys) {
   const labels = new Map();
   if (!availableKeys) return labels;

@@ -397,4 +397,290 @@ test("oracle: twinstick-arena stick teardown (game-over paint, stop) and inactiv
   }
 });
 
+test("oracle: touch.stop() invalidates painted so re-painting identical state remounts virtual sticks cleanly without duplicates", async t => {
+  const { setPadStyle } = await import("../player/virtual-stick.mjs");
+
+  const makeTarget = () => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, opts) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        const set = listeners.get(type);
+        const entry = { fn };
+        set.add(entry);
+        if (opts?.signal) {
+          if (opts.signal.aborted) set.delete(entry);
+          else opts.signal.addEventListener("abort", () => set.delete(entry), { once: true });
+        }
+      },
+      removeEventListener(type, fn) {
+        const set = listeners.get(type);
+        if (!set) return;
+        for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+      },
+      dispatchEvent(ev) {
+        const set = listeners.get(ev.type);
+        if (set) for (const entry of [...set]) entry.fn(ev);
+        return true;
+      },
+      listenerCount() {
+        let n = 0;
+        for (const set of listeners.values()) n += set.size;
+        return n;
+      },
+    };
+  };
+
+  let nextId = 1;
+  const timeouts = new Map();
+  const intervals = new Map();
+  const fakeSetTimeout = fn => { const id = nextId++; timeouts.set(id, fn); return id; };
+  const fakeClearTimeout = id => { timeouts.delete(id); };
+  const fakeSetInterval = fn => { const id = nextId++; intervals.set(id, fn); return id; };
+  const fakeClearInterval = id => { intervals.delete(id); };
+
+  const win = {
+    ...makeTarget(),
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClearInterval,
+  };
+  const doc = {
+    ...makeTarget(),
+    hidden: false,
+    defaultView: win,
+    createElement(tag) {
+      const target = makeTarget();
+      const attrs = new Map();
+      const classes = new Set();
+      let rect = { left: 0, top: 0, width: 100, height: 100 };
+      const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+      const node = {
+        ...target,
+        tagName: tag.toUpperCase(),
+        nodeName: tag.toUpperCase(),
+        textContent: "",
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+        childNodes: [],
+        parentNode: null,
+        ownerDocument: doc,
+        width: 360,
+        height: 200,
+        clientWidth: 360,
+        get isConnected() {
+          for (let cur = this; cur; cur = cur.parentNode) if (cur === body) return true;
+          return false;
+        },
+        get className() { return [...classes].join(" "); },
+        set className(val) {
+          classes.clear();
+          for (const part of String(val ?? "").split(/\s+/).filter(Boolean)) classes.add(part);
+        },
+        classList: {
+          toggle(c, force) {
+            const on = force === undefined ? !classes.has(c) : Boolean(force);
+            if (on) classes.add(c); else classes.delete(c);
+            return on;
+          },
+          contains: c => classes.has(c),
+        },
+        get lastChild() { return this.childNodes.at(-1) ?? null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...kids) {
+          for (const k of kids) {
+            if (k.parentNode) k.remove();
+            k.parentNode = this;
+            this.childNodes.push(k);
+          }
+        },
+        replaceChildren(...kids) {
+          for (const c of [...this.childNodes]) c.parentNode = null;
+          this.childNodes.length = 0;
+          this.append(...kids);
+        },
+        replaceWith(fresh) {
+          const p = this.parentNode;
+          if (!p) return;
+          const idx = p.childNodes.indexOf(this);
+          if (idx >= 0) {
+            this.parentNode = null;
+            fresh.parentNode = p;
+            p.childNodes[idx] = fresh;
+          }
+        },
+        remove() {
+          if (!this.parentNode) return;
+          const idx = this.parentNode.childNodes.indexOf(this);
+          if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+          this.parentNode = null;
+        },
+        contains(other) {
+          for (let cur = other; cur; cur = cur.parentNode) if (cur === this) return true;
+          return false;
+        },
+        closest(sel) {
+          const want = sel.toUpperCase();
+          for (let cur = this; cur; cur = cur.parentNode) if (cur.tagName === want) return cur;
+          return null;
+        },
+        querySelectorAll(sel) {
+          const wantClass = sel.startsWith(".") ? sel.slice(1) : null;
+          const wantTag = !wantClass ? sel.toUpperCase() : null;
+          const out = [];
+          const walk = n => {
+            for (const c of n.childNodes) {
+              if ((wantClass && c.classList.contains(wantClass)) || (wantTag && c.tagName === wantTag)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        setBoundingClientRect(r) { rect = r; },
+        getBoundingClientRect() { return rect; },
+        setPointerCapture() {},
+        releasePointerCapture() {},
+        getContext() { return ctx; },
+      };
+      return node;
+    },
+  };
+  const body = doc.createElement("body");
+  doc.body = body;
+
+  const savedGlobals = [
+    ["document", Object.getOwnPropertyDescriptor(globalThis, "document")],
+    ["window", Object.getOwnPropertyDescriptor(globalThis, "window")],
+    ["localStorage", Object.getOwnPropertyDescriptor(globalThis, "localStorage")],
+    ["setTimeout", Object.getOwnPropertyDescriptor(globalThis, "setTimeout")],
+    ["clearTimeout", Object.getOwnPropertyDescriptor(globalThis, "clearTimeout")],
+    ["setInterval", Object.getOwnPropertyDescriptor(globalThis, "setInterval")],
+    ["clearInterval", Object.getOwnPropertyDescriptor(globalThis, "clearInterval")],
+  ];
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  Object.defineProperty(globalThis, "document", { value: doc, configurable: true });
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+  Object.defineProperty(globalThis, "setTimeout", { value: fakeSetTimeout, configurable: true });
+  Object.defineProperty(globalThis, "clearTimeout", { value: fakeClearTimeout, configurable: true });
+  Object.defineProperty(globalThis, "setInterval", { value: fakeSetInterval, configurable: true });
+  Object.defineProperty(globalThis, "clearInterval", { value: fakeClearInterval, configurable: true });
+  t.after(() => {
+    for (const [k, d] of savedGlobals) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+
+  setPadStyle("stick");
+  const ptr = (type, extra) => ({ type, button: 0, isPrimary: true, preventDefault() {}, ...extra });
+
+  // 1. paint() -> stop() -> paint(same records, same text) remounts both twinstick sticks without duplicates
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const records = {
+      phase: "playing", wave: 1, waves: 5, lives: 3, score: 0, multiplier: 1,
+      enemies: 2, queued: 1, rescued: 0, hostages: 1, lost: 0,
+    };
+    const text = "#..................#\n#..@............E..#\n#..................#";
+    const touch = createTouch("twinstick-arena", { send: c => sent.push(c), active: () => true });
+    assert.equal(touch.paint(surface, records, text), true);
+    assert.equal(surface.querySelectorAll(".virtual-stick").length, 2);
+
+    touch.stop();
+    assert.equal(surface.querySelectorAll(".virtual-stick").length, 0, "stop() destroys mounted sticks");
+
+    assert.equal(touch.paint(surface, records, text), true);
+    const remounted = surface.querySelectorAll(".virtual-stick");
+    assert.equal(remounted.length, 2, "paint(same records, same text) after stop() must remount both sticks");
+
+    // Repeated paint with identical state does not create duplicate sticks
+    assert.equal(touch.paint(surface, records, text), true);
+    assert.equal(surface.querySelectorAll(".virtual-stick").length, 2, "idempotent paint must not duplicate sticks");
+
+    // Remounted stick still emits commands cleanly
+    remounted[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
+    remounted[0].dispatchEvent(ptr("pointerdown", { pointerId: 5, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent.at(-1), ["move e"]);
+    remounted[0].dispatchEvent(ptr("pointerup", { pointerId: 5, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent.at(-1), ["move stop"]);
+
+    touch.stop();
+    surface.remove();
+  }
+
+  // 2. Empty or empty-row tile boards never throw or produce NaN/Infinity canvas dimensions
+  {
+    assert.equal(tileAt({ rows: [] }, box, 120, 80), null);
+    assert.equal(tileAt({ rows: null }, box, 120, 80), null);
+
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("horde-survival", { send() {}, active: () => true });
+    const emptyBoardRecords = {
+      phase: "in_progress", beat: 1, level: 1, kills: 0, board: [], hp: 10, max_hp: 10,
+      xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+    };
+    assert.doesNotThrow(() => touch.paint(surface, emptyBoardRecords, ""));
+    const canvas = surface.querySelectorAll("canvas")[0];
+    assert.ok(canvas && Number.isFinite(canvas.width) && Number.isFinite(canvas.height));
+
+    assert.doesNotThrow(() => touch.paint(surface, { ...emptyBoardRecords, board: [""] }, ""));
+    assert.ok(Number.isFinite(canvas.width) && canvas.width > 0 && Number.isFinite(canvas.height) && canvas.height > 0);
+    touch.stop();
+    surface.remove();
+  }
+
+  // 3. D-pad hold repeat interval pauses while document.hidden === true and resumes when visible
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("horde-survival", { send: c => sent.push(c), active: () => true });
+    const records = {
+      phase: "in_progress", beat: 1, level: 1, kills: 0, board: ["@."], hp: 10, max_hp: 10,
+      xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+    };
+    touch.paint(surface, records, "");
+    const root = surface.childNodes[0];
+    const upBtn = surface.querySelectorAll("button").find(b => b.getAttribute("aria-label") === "Up" || b.textContent.includes("↑"))
+      ?? surface.querySelectorAll("button")[0];
+    assert.ok(upBtn, "horde-survival pad button exists");
+
+    timeouts.clear();
+    intervals.clear();
+    doc.hidden = false;
+    root.dispatchEvent(ptr("pointerdown", { target: upBtn }));
+    assert.equal(sent.length, 1, "initial pointerdown emits once");
+
+    // Trigger initial delay timeout -> schedules repeat interval
+    for (const fn of [...timeouts.values()]) fn();
+    timeouts.clear();
+    assert.equal(intervals.size, 1, "repeat interval armed after initial delay");
+
+    // Tick while hidden -> must NOT emit
+    doc.hidden = true;
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(sent.length, 1, "D-pad hold repeat must pause while document.hidden is true");
+
+    // Tick once visible again -> emits repeat
+    doc.hidden = false;
+    for (const fn of [...intervals.values()]) fn();
+    assert.equal(sent.length, 2, "D-pad hold repeat resumes when document.hidden becomes false");
+
+    root.dispatchEvent(ptr("pointerup", { target: upBtn }));
+    touch.stop();
+    assert.equal(intervals.size, 0);
+    surface.remove();
+  }
+});
+
+
 

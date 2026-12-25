@@ -485,6 +485,12 @@ export function rally(api,watch=false,deal) {
   function setPaused(next) {
     if (!playing()||next===paused) return
     paused=next
+    if (paused) {
+      stopPointer()
+      clearSteer()
+      keys.clear()
+      input={}
+    }
     controls?.pause(paused)
     if (paused) run.pause()
     else run.resume()
@@ -596,7 +602,7 @@ export function rally(api,watch=false,deal) {
     if (!btn) return
     btn.oncontextmenu=e=>e.preventDefault()
     btn.onpointerdown=e=>{
-      if (!playing() || (e.button!==undefined && e.button!==0)) return
+      if (closed || !playing() || paused || (e.button!==undefined && e.button!==0)) return
       const pid=e.pointerId??0
       try { btn.setPointerCapture?.(pid) } catch {}
       e.preventDefault?.()
@@ -678,6 +684,7 @@ export function rally(api,watch=false,deal) {
   window.addEventListener('keydown',key,true)
   window.addEventListener('keyup',key,true)
   window.addEventListener('blur',blur)
+  window.addEventListener('pagehide',blur)
   document.addEventListener('visibilitychange',visibility)
   play.onclick=()=>start(true)
   practice.onclick=()=>start(false)
@@ -745,6 +752,7 @@ export function rally(api,watch=false,deal) {
     window.removeEventListener('keydown',key,true)
     window.removeEventListener('keyup',key,true)
     window.removeEventListener('blur',blur)
+    window.removeEventListener('pagehide',blur)
     document.removeEventListener('visibilitychange',visibility)
   })
   render(performance.now())

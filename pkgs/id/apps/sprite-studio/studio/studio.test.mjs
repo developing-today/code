@@ -460,3 +460,56 @@ test('oracle: F20 zoom controls scale stage width cleanly and pixel-cursor D-pad
   await undo.onclick();
 });
 
+test('oracle: window blur, pagehide, and document visibilitychange(hidden) end active stroke, clear fallback listeners, and unblock subsequent painting', () => {
+  const draw = getEl('draw');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+  draw.hasPointerCapture = () => false;
+
+  // 1. window blur ends active drag and cleans up window fallback listeners
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 60, clientX: 10, clientY: 10, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1);
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+  dispatchWin('blur', {});
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'blur must remove window pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'blur must remove window pointercancel fallback');
+  assert.equal(getEl('status').textContent, 'Editing');
+
+  // Subsequent stroke paints normally after blur
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 61, clientX: 30, clientY: 30, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'stroke after blur must paint normally');
+
+  // 2. visibilitychange with hidden=false must NOT abort active stroke
+  document.hidden = false;
+  document.dispatch('visibilitychange', {});
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'visibilitychange while visible must keep active stroke');
+
+  // 3. visibilitychange with hidden=true ends active drag and cleans up fallback listeners
+  document.hidden = true;
+  document.dispatch('visibilitychange', {});
+  document.hidden = false;
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'visibilitychange(hidden) must remove pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'visibilitychange(hidden) must remove pointercancel fallback');
+
+  // Subsequent stroke paints normally after visibilitychange(hidden)
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 62, clientX: 50, clientY: 50, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'stroke after visibilitychange(hidden) must paint normally');
+
+  // 4. window pagehide ends active drag and cleans up fallback listeners
+  dispatchWin('pagehide', {});
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'pagehide must remove pointerup fallback');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'pagehide must remove pointercancel fallback');
+
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 63, clientX: 70, clientY: 70, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'stroke after pagehide must paint normally');
+  dispatchWin('pointerup', { isPrimary: true, pointerId: 63 });
+});
+
+
