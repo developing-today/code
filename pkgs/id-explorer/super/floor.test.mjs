@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {tableStart,move} from './backroom.mjs'
 import {floor,spawn,pitches} from './floor.mjs'
 
 const catalog=Array.from({length:30},(_,id)=>({id,title:'Slot '+id}))
@@ -77,7 +78,7 @@ test('Oracle • flood fill for a 22 px body connects reception to all fixtures,
     }
   }
   assert.equal(grid[idx(0,220)],2)
-  assert.equal(grid[idx(2900,370)],0)
+  assert.equal(grid[idx(2900,370)],2)
   assert.equal(grid[idx(470,620)],0)
   for(const o of objects.filter(o=>o.label)){
     let reached=false
@@ -152,7 +153,7 @@ test('Oracle • Backroom fridge sits on South wall immediately west of sink wit
   assert.ok(sinkLeft-fridgeRight<=10,'fridge must sit immediately west of sink')
   assert.equal(fridgeBottom,sinkBottom,'fridge south edge must align flush with sink/counter')
   assert.ok(fridgeBottom<southWallInner&&southWallInner-fridgeBottom<=5,'fridge must sit flush against South wall without overlapping it')
-  // Zero overlap with any other solid wall, sink, or chair (notably nearby chair at 346,1662).
+  // Zero overlap with any other solid wall, sink, or chair.
   for(const other of objects.filter(o=>o!==fridge&&o.solid&&['wall','sink','shelf','chair','pool','chess'].includes(o.kind))){
     const overlap=fridgeLeft<other.x+other.w/2&&fridgeRight>other.x-other.w/2&&fridgeTop<other.y+other.h/2&&fridgeBottom>other.y-other.h/2
     assert.equal(overlap,false,'fridge must not overlap '+other.kind+' at '+other.x+','+other.y)
@@ -190,8 +191,8 @@ test('Oracle • Backroom fridge sits on South wall immediately west of sink wit
       assert.equal(rectOverlaps(doorWorld,cb),false,'open fridge door must clear chair at '+ch.x+','+ch.y)
     }
   }
-  // Unused SW Backroom corner (x=100..220, y=1480..1700) remains open walkable floor.
-  for(let x=100;x<=220;x+=40)for(let y=1480;y<=1700;y+=40){
+  // Entire unused SW Backroom corner (x=100..360, y=1480..1760) remains open walkable floor.
+  for(let x=100;x<=360;x+=40)for(let y=1480;y<=1760;y+=40){
     assert.ok(objects.every(o=>!o.solid||Math.abs(o.x-x)>=o.w/2||Math.abs(o.y-y)>=o.h/2))
   }
   assert.equal(room(3072,5336),'Hall')
@@ -317,11 +318,12 @@ test('oracle: fireplaces flush to solid walls, NW/NE wall molding trimmed, Recep
     if(checkEdge==='west')assert.ok(trims.every(r=>r.x>=-1450),'NW molding must not extend past west wall inner face')
     if(checkEdge==='east')assert.ok(trims.every(r=>r.x+r.w<=3062),'NE molding must not extend past east wall inner face')
   }
-  // Reception-to-Atrium wall at y=2640 is one continuous solid segment from -1460 to 840.
+  // Reception-to-Atrium baffle at y=2640 spans -1460 to -72, leaving -72..840 open.
   const recWalls=walls.filter(w=>w.w>w.h&&w.y===2640)
   assert.equal(recWalls.length,1)
   assert.equal(recWalls[0].x-recWalls[0].w/2,-1460)
-  assert.equal(recWalls[0].x+recWalls[0].w/2,840)
+  assert.equal(recWalls[0].x+recWalls[0].w/2,-72)
+  assert.ok(objects.every(o=>!o.solid||Math.abs(o.x-280)>=o.w/2+11||Math.abs(o.y-2640)>=o.h/2+11),'east of Reception baffle must be open')
   // Backroom north chess chair has ample walkway clearance south of the pool rail.
   const pool=all('pool')[0]
   const northChessChair=all('chair').filter(c=>c.activity==='chess').sort((a,b)=>a.y-b.y)[0]
@@ -356,5 +358,109 @@ test('oracle: fireplaces flush to solid walls, NW/NE wall molding trimmed, Recep
   state.arcade=true
   assert.equal(brDoor.solid,false)
   assert.equal(mainGate.solid,true)
+})
+
+
+test('Exterior Mask oracle • Backroom renders as seamless exterior #130e22 from Hotel with hideBackroom, backroomOnly flags, vertical locked door, and nondescript breakroom door',()=>{
+  const rects=[],moves=[]
+  const ctx={save(){},restore(){},beginPath(){},rect(){},clip(){},rotate(){},scale(){},
+    ellipse(){},fill(){},translate(x,y){moves.push([x,y])},
+    fillRect(x,y,w,h){rects.push({x,y,w,h,color:this.fillStyle})}}
+  model().coverInterior(ctx,300,1840,1050,800,1)
+  assert.ok(rects.some(r=>r.color==='#130e22'&&r.x===-62&&r.y===154&&r.w===892&&r.h===1676),'coverInterior must fill entire Backroom + north extrusion with exterior #130e22')
+  assert.ok(!rects.some(r=>r.color==='#2a2349'),'coverInterior must never draw fake purple Arcade carpet tiles')
+  assert.ok(!moves.some(([,y])=>y===1740),'coverInterior must never draw fake plants at y=1740')
+  assert.deepEqual(moves.at(-1),[246,1840],'coverInterior must repaint raised Atrium north wall cleanly')
+
+  const hiddenRects=[]
+  const hCtx={save(){},restore(){},beginPath(){},rect(){},clip(){},rotate(){},scale(){},
+    ellipse(){},fill(){},translate(){},
+    fillRect(x,y,w,h){hiddenRects.push({x,y,w,h,color:this.fillStyle})}}
+  model().draw(hCtx,300,1000,1050,800,{hideBackroom:true})
+  assert.ok(!hiddenRects.some(r=>r.color==='#323341'||r.color==='#4e505e'),'hideBackroom must skip Backroom floor tiles')
+
+  // Every Backroom fixture and Backroom-only wall is flagged backroomOnly.
+  for(const kind of ['pool','chess','crt','fridge','sink','shelf']){
+    assert.ok(all(kind).every(o=>o.backroomOnly===true),`${kind} must be flagged backroomOnly`)
+  }
+  const brSeats=all('chair').filter(o=>o.x>-72&&o.x<840&&o.y>220&&o.y<1840)
+  assert.ok(brSeats.length===3&&brSeats.every(o=>o.backroomOnly===true),'only chess/CRT chairs should exist inside Backroom and all must be backroomOnly')
+  const brWalls=all('wall').filter(w=>w.backroomOnly===true)
+  assert.equal(brWalls.length,4,'expected corridor, ceiling, and both north Backroom wall segments tagged backroomOnly')
+
+  // Diagram locked door sits vertically on x=840 at y=310 inside Hall/Backroom divider wall.
+  const locked=all('locked')[0]
+  assert.equal(locked.x,840)
+  assert.equal(locked.y,310)
+  assert.equal(locked.w,20)
+  assert.equal(locked.h,72)
+  const lockRects=[]
+  const lCtx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){lockRects.push({x:locked.x+x,y:locked.y+y,w,h,fill:this.fillStyle})}},{get:(o,k)=>o[k]??(()=>{})})
+  model().paint(lCtx,locked)
+  assert.ok(lockRects.some(r=>r.fill==='#f8cf65'&&r.w===5&&r.h===9),'vertical locked door must render gold handle')
+
+  // Closed breakroom door paints no glowing chevrons outside [-84, -60].
+  const brDoor=model({breakroom:true}).objects.find(o=>o.kind==='shutter'&&o.key==='breakroom')
+  const doorRects=[]
+  const dCtx=new Proxy({save(){},restore(){},fillRect(x,y,w,h){doorRects.push({x:brDoor.x+x,y:brDoor.y+y,w,h,fill:this.fillStyle})}},{get:(o,k)=>o[k]??(()=>{})})
+  model({breakroom:true}).paint(dCtx,brDoor)
+  assert.ok(doorRects.every(r=>r.x>=-84&&r.x+r.w<=-60),'closed breakroom door must not paint chevrons outside its frame')
+})
+
+test('The floor follows the shared game, chess moves, checker colors and crowns, and legacy tables',()=>{
+  const state={},hotel=model(state),fixture=all('chess')[0]
+  const gold='#f8cf65',ink='#120f23'
+  function paint(){
+    const pieces=[],rotations=[]
+    const ctx=new Proxy({
+      ellipse(x,y,r){pieces.push([(y+28)+(x+28)/8,r,this.fillStyle])},
+      rotate(angle){rotations.push(angle)}
+    },{get:(o,k)=>o[k]??(()=>{})})
+    hotel.paint(ctx,fixture)
+    return {pieces,rotations}
+  }
+  assert.equal(paint().pieces.length,32)
+  const initial=tableStart(),chess=move(initial.chess,{from:52,to:36})
+  state.chess={...initial,chess}
+  const moved=paint()
+  assert.ok(moved.pieces.some(([i,r,c])=>i===36&&r===3&&c===gold))
+  assert.ok(!moved.pieces.some(([i])=>i===52))
+  const board=Array(64).fill('.')
+  board[1]='W';board[10]='b';board[49]='B';board[58]='w'
+  state.chess={...state.chess,mode:'checkers',checkers:{...initial.checkers,board:board.join('')}}
+  assert.deepEqual(paint().pieces.sort(([a],[b])=>a-b),[
+    [1,3,gold],[1,1.5,ink],[10,3,ink],[49,3,ink],[49,1.5,gold],[58,3,gold]
+  ])
+  state.chess={...state.chess,mode:'chess'}
+  assert.deepEqual(paint(),moved)
+  state.chess={...chess,flipped:true}
+  assert.deepEqual(paint(),{...moved,rotations:[Math.PI]})
+})
+
+test('Oracle • bounds(x,y) returns tight room plans for all 7 rooms (not exterior), immutable copies, and east-to-west Backroom south-wall fixture order (#28237)',()=>{
+  const expected=[
+    ['Arcade',-700,1000,{name:'Arcade',left:-1460,top:220,right:-72,bottom:1840}],
+    ['Backroom',400,1300,{name:'Backroom',left:-72,top:780,right:840,bottom:1840}],
+    ['Backroom',0,400,{name:'Backroom',left:-72,top:220,right:840,bottom:1840}],
+    ['Atrium',-400,2200,{name:'Atrium',left:-1460,top:1840,right:840,bottom:2640}],
+    ['Reception',-550,2950,{name:'Reception',left:-1460,top:2640,right:840,bottom:3792}],
+    ['Bar',-400,4500,{name:'Bar',left:-1460,top:3792,right:840,bottom:5336}],
+    ['Den',2000,800,{name:'Den',left:840,top:220,right:3072,bottom:1300}],
+    ['Hall',1500,2800,{name:'Hall',left:840,top:220,right:3072,bottom:5336}],
+    ['Hall',900,1500,{name:'Hall',left:840,top:220,right:3072,bottom:5336}],
+  ]
+  for(const [name,x,y,want] of expected){
+    const got=bounds(x,y)
+    assert.equal(room(x,y),name)
+    assert.deepEqual(got,want,`tight bounds mismatch for ${name} at (${x},${y})`)
+    got.left=-99999
+    assert.deepEqual(bounds(x,y),want,`mutating returned bounds for ${name} must not corrupt floor plan`)
+  }
+  // Doc #1 & #28237 east-to-west South wall order: L-counter (SE corner) -> sink -> fridge.
+  const shelves=all('shelf')
+  const sink=all('sink')[0]
+  const fridge=all('fridge')[0]
+  const southCounter=shelves.find(s=>s.w>s.h)
+  assert.ok(southCounter&&southCounter.x>sink.x&&sink.x>fridge.x,'Backroom south-wall fixtures run east->west: L-counter -> sink -> fridge')
 })
 

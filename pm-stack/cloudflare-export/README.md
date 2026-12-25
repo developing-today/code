@@ -139,8 +139,10 @@ bash pm-stack/cloudflare-export/install-laptop.sh   # run ON the laptop
 ```
 
 Installs exporter + wrapper to `~/atlas/cloudflare-export/`, the
-systemd user service + 15-minute timer to `~/.config/systemd/user/`,
-and starts one run immediately.
+systemd user units (`cloudflare-quota-export.service` +
+`cloudflare-quota-export.timer`: `OnCalendar=*:0/15`,
+`RandomizedDelaySec=20`, `Persistent=true`) to
+`~/.config/systemd/user/`, and starts one run immediately.
 
 Manual run / debugging:
 
@@ -154,3 +156,13 @@ journalctl --user -u cloudflare-quota-export.service
 ```sh
 node --test pm-stack/cloudflare-export/cloudflare-quota-export.test.mjs
 ```
+
+## Schedule Registry
+
+`cloudflare-quota-export.timer` (`OnCalendar=*:0/15`, `RandomizedDelaySec=20`,
+`Persistent=true`, triggering `cloudflare-quota-export.service`; managed via
+Home Manager `nixos/home/cloudflare-quota-export.nix` on `amd` and mirrored by
+`install-laptop.sh`) is tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 2b**. Update the registry whenever the timer cadence, randomization
+window, or deployment state changes.

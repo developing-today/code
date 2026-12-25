@@ -8,11 +8,17 @@
     />
     <meta name="theme-color" content="#0a1720" />
     <title>Bell Hollow · Loomdeep</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23141d2e'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23d2b5ff' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23f5f0ff'%3EB%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./hollow.css" />
     <link rel="stylesheet" href="./town-panel.css" />
     <script type="module" src="./hollow.mjs"></script>
   </head>
   <body data-state="loading">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <header>
       <div class="bar">
         <svg
@@ -40,14 +46,14 @@
           <small>Loomdeep</small>
           <h1>Bell Hollow</h1>
         </div>
-        <button id="sound" aria-label="Sound" aria-pressed="false">
+        <button type="button" id="sound" aria-label="Sound" aria-pressed="false">
           Sound off
         </button>
-        <button id="help" aria-label="How to play">?</button>
-        <button id="saves">Saves</button>
+        <button type="button" id="help" aria-label="How to play">?</button>
+        <button type="button" id="saves">Saves</button>
       </div>
     </header>
-    <main>
+    <main id="main-content" tabindex="-1">
       <p id="loading" role="status">Lighting the lanterns…</p>
       <noscript>Enable JavaScript to play Bell Hollow.</noscript>
       <p id="warning" role="alert" hidden></p>
@@ -70,13 +76,13 @@
           </div>
           <div class="stock" id="stash" aria-label="Town stores"></div>
           <div id="tools">
-            <button data-tab="bag">
+            <button type="button" data-tab="bag">
               <canvas data-icon="9"></canvas>Inventory
             </button>
-            <button data-tab="workshop">
+            <button type="button" data-tab="workshop">
               <canvas data-icon="11"></canvas>Workshop
             </button>
-            <button data-tab="quests">
+            <button type="button" data-tab="quests">
               <canvas data-icon="6"></canvas>Quests <span id="ready"></span>
             </button>
           </div>
@@ -86,14 +92,14 @@
             <small id="layer"></small>
             <h2 id="biome"></h2>
             <div id="modes" role="group" aria-label="Choose a mine mode">
-              <button data-mode="0">Expedition</button
-              ><button data-mode="1">Cozy</button
-              ><button data-mode="2">Rush</button>
+              <button type="button" data-mode="0">Expedition</button
+              ><button type="button" data-mode="1">Cozy</button
+              ><button type="button" data-mode="2">Rush</button>
             </div>
             <p id="description"></p>
-            <button id="depart" class="primary">Enter mine ↓</button>
+            <button type="button" id="depart" class="primary">Enter mine ↓</button>
           </section>
-          <button class="card request" id="request">
+          <button type="button" class="card request" id="request">
             <canvas
               id="face"
               width="64"
@@ -117,8 +123,8 @@
                 aria-label="Lamp energy"
               ></progress>
             </div>
-            <button id="pause" aria-label="Pause mine">Ⅱ</button>
-            <button id="home">Return ↑</button>
+            <button type="button" id="pause" aria-label="Pause mine">Ⅱ</button>
+            <button type="button" id="home">Return ↑</button>
           </div>
           <div id="viewport">
             <canvas
@@ -132,24 +138,24 @@
             <output id="compass"></output>
           </div>
           <div class="drive" aria-label="Movement and mining">
-            <button data-key="left" aria-label="Move left">←</button>
-            <button data-key="right" aria-label="Move right">→</button>
-            <button data-key="down" aria-label="Dig down">
+            <button type="button" data-key="left" aria-label="Move left">←</button>
+            <button type="button" data-key="right" aria-label="Move right">→</button>
+            <button type="button" data-key="down" aria-label="Dig down">
               ↓ <span>Dig</span>
             </button>
-            <button data-key="dig" aria-label="Drill ahead">Drill</button>
-            <button data-key="up" aria-label="Jump and hover">
+            <button type="button" data-key="dig" aria-label="Drill ahead">Drill</button>
+            <button type="button" data-key="up" aria-label="Jump and hover">
               ↑ <span>Jet</span>
             </button>
           </div>
           <div class="belt">
-            <button data-key="pulse">
+            <button type="button" data-key="pulse">
               <canvas data-icon="11"></canvas>Pulse <b></b>
             </button>
-            <button data-key="flare">
+            <button type="button" data-key="flare">
               <canvas data-icon="12"></canvas>Flare <b></b>
             </button>
-            <button data-key="heal">
+            <button type="button" data-key="heal">
               <canvas data-icon="13"></canvas>Tonic <b></b>
             </button>
           </div>
@@ -157,10 +163,10 @@
         <aside class="card cargo">
           <div class="line">
             <h2 id="mineName"></h2>
-            <button id="pack" aria-label="Manage pack"></button>
+            <button type="button" id="pack" aria-label="Manage pack"></button>
           </div>
           <div id="haul" class="stock" aria-label="In your pack"></div>
-          <button id="tracker"></button>
+          <button type="button" id="tracker"></button>
           <p id="hint"></p>
           <div class="keys">
             <kbd>←</kbd> <kbd>→</kbd> Move &nbsp; <kbd>↓</kbd> Dig &nbsp;
@@ -185,7 +191,7 @@
     <dialog id="modal" aria-labelledby="title">
       <div class="line modalhead">
         <h2 id="title"></h2>
-        <button id="close" aria-label="Close">×</button>
+        <button type="button" id="close" aria-label="Close">×</button>
       </div>
       <p id="feedback" role="status" hidden></p>
       <div id="content"></div>

@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocText
+import kit.Tape
 
 # Sideways momentum is 0 left, 1 still, 2 right. The two paths share a
 # tilt and flipper pulse. Resolve both contacts before charging a round.
@@ -46,7 +48,7 @@ init = |seed| {
     score: 0,
     cool: 0,
     ticks: 0,
-    pending: ".",
+    pending: "",
     tape: "",
     phase: "in_progress",
     notice: "S to serve. Flip X from row 7",
@@ -84,12 +86,13 @@ advance = |shift, ball, key, flip| {
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") {
+    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
         m
     } else {
-        flip = m.pending == "x" and m.cool == 0
-        a = advance(m.shift, m.a, m.pending, flip)
-        b = advance(m.shift, m.b, m.pending, flip)
+        key = first_key(m.pending)
+        flip = key == "x" and m.cool == 0
+        a = advance(m.shift, m.a, key, flip)
+        b = advance(m.shift, m.b, key, flip)
         drain = a.drained or b.drained
         rounds = if drain { m.rounds - 1 } else { m.rounds }
         points = m.score + a.points + b.points
@@ -101,9 +104,9 @@ tick = |m| {
             else if ticks == 64 { "closed" }
             else { "in_progress" }
         notice =
-            if phase == "drained" { "Last round! Reset to play again" }
-            else if phase == "closed" { "Pier closed. Reset for more" }
-            else if phase == "jackpot" { "Jackpot! Reset for a new table" }
+            if phase == "drained" { "Drained out! [Next] other table  [Reset]" }
+            else if phase == "closed" { "Pier closed. [Next] other table  [Reset]" }
+            else if phase == "jackpot" { "Jackpot! [Next] other table  [Reset]" }
             else if a.drained and b.drained { "Twin drain! One round lost" }
             else if drain { "Drain! One round lost" }
             else if flip and (a.ball.y == 8 or b.ball.y == 8) { "Saved! Two points per catch" }
@@ -121,14 +124,30 @@ tick = |m| {
             ticks: ticks,
             phase: phase,
             notice: notice,
-            pending: ".",
-            tape: "${m.tape}${m.pending}",
+            pending: rest_keys(m.pending),
+            tape: "${m.tape}${if key == "" { "." } else { key }}",
         }
     }
 }
 
 command : Str -> Bool
 command = |key| key == "a" or key == "d" or key == "s" or key == "x"
+
+# Inputs queue three deep so a tilt+flip between beats is not dropped;
+# the tape still records one canonical key per beat.
+first_key : Str -> Str
+first_key = |pending| RocText.text_of(List.take_first(Str.to_utf8(pending), 1))
+
+rest_keys : Str -> Str
+rest_keys = |pending| RocText.text_of(List.drop_first(Str.to_utf8(pending), 1))
+
+canonical : Str -> Str
+canonical = |key|
+    if key == "left" { "a" }
+    else if key == "right" { "d" }
+    else if key == "down" or key == "brake" { "s" }
+    else if key == "flip" or key == "enter" or key == " " { "x" }
+    else { key }
 
 tile : Model, U64, U64 -> Str
 tile = |m, x, y| {
@@ -158,7 +177,8 @@ view = |m| {
     grid = Str.join_with(rows, "\n")
     left = 64 - m.ticks
     flip = if m.cool == 0 { "ready" } else { m.cool.to_str() }
-    "PINWHEEL PIER   ${m.score.to_str()}/16   Rounds ${m.rounds.to_str()}\n${grid}\nA ${heading(m.a)}  B ${heading(m.b)}   Flip ${flip}   Time ${left.to_str()}\n${m.notice}\nA/D tilt   S brake   X flip   [${m.pending}]"
+    queued = if m.pending == "" { "-" } else { m.pending }
+    "PINWHEEL PIER   ${m.score.to_str()}/16   Rounds ${m.rounds.to_str()}\n${grid}\nA ${heading(m.a)}  B ${heading(m.b)}   Flip ${flip}   Time ${left.to_str()}\n${m.notice}\n[<][Brake][>] tilt/brake  [Flip] flip  A/D/arrows tilt  S brake  X/space flip  queued ${queued}"
 }
 
 records : Model -> Str
@@ -168,8 +188,12 @@ records = |m| {
 }
 
 queue : Model, Str -> Model
-queue = |m, key|
-    if m.phase == "in_progress" and command(key) { { ..m, pending: key } } else { m }
+queue = |m, key| {
+    k = canonical(key)
+    if m.phase == "in_progress" and command(k) and List.len(Str.to_utf8(m.pending)) < 3 {
+        { ..m, pending: "${m.pending}${k}" }
+    } else { m }
+}
 
 clock : Str -> Bool
 clock = |key|
@@ -187,8 +211,9 @@ clock = |key|
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.shift) }
+    else if key == "next" and m.phase != "in_progress" { init(1 - m.shift) }
     else if m.phase != "in_progress" or List.len(Str.to_utf8(key)) > 512 { m }
-    else if command(key) { queue(m, key) }
+    else if command(canonical(key)) { queue(m, key) }
     else if key == "tick" or key == "time.tick" or clock(key) { tick(m) }
     else { m }
 
@@ -197,36 +222,43 @@ layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") { "{}" }
+    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:430\"],\"requests\":[]}" }
 
 # Canonical replay has a version tag, course digit, queued key and
 # one byte per completed beat. No externally supplied score or timer.
 snapshot : Model -> Str
-snapshot = |m| "P1${m.shift.to_str()}${m.pending}${m.tape}"
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
+snapshot = |m| "P2${m.shift.to_str()}${List.len(Str.to_utf8(m.pending)).to_str()}${m.pending}${m.tape}"
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, b| tick(queue(m, as_text([b]))))
+play = |start, tape| Tape.play(start, tape, |m, key| tick(queue(m, key)))
 
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) < 4 or List.len(bytes) > 68 {
+    if List.len(bytes) < 4 or List.len(bytes) > 71 {
         init(0)
-    } else {
-        shift = match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 1 }))) {
+    } else if Str.starts_with(text, "P1") {
+        shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 1 }))) {
             Ok(n) => n
             Err(_) => 0
         }
-        played = play(init(shift), as_text(List.drop_first(bytes, 4)))
-        m = queue(played, as_text(List.sublist(bytes, { start: 3, len: 1 })))
+        played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4)))
+        pending = RocText.text_of(List.sublist(bytes, { start: 3, len: 1 }))
+        m = if pending == "." { played } else { queue(played, pending) }
+        if "P1${m.shift.to_str()}${if m.pending == "" { "." } else { m.pending }}${m.tape}" == text { m } else { init(0) }
+    } else {
+        shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 1 }))) {
+            Ok(n) => n
+            Err(_) => 0
+        }
+        qlen = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 1 }))) {
+            Ok(n) => n
+            Err(_) => 9
+        }
+        played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4 + qlen)))
+        queued = RocText.text_of(List.sublist(bytes, { start: 4, len: qlen }))
+        m = List.fold(Str.to_utf8(queued), played, |acc, b| queue(acc, RocText.text_of([b])))
         if snapshot(m) == text { m } else { init(0) }
     }
 }
@@ -242,6 +274,13 @@ expect {
 expect update(finish, 1, "a") == finish and tick(finish) == finish and wants(finish) == "{}"
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}.") == init(0)
 expect restore("P10.s?") == init(0) and restore("P12.s") == init(0) and restore("P20.s") == init(0)
+expect restore("P10.s") == play(init(0), "s") and restore("P10..") == play(init(0), ".")
+expect {
+    queued = queue(queue(play(init(0), "s"), "left"), "flip")
+    queued.pending == "ax" and restore(snapshot(queued)) == queued
+}
+expect update(finish, 1, "next") == init(1) and update(init(0), 1, "next") == init(0)
+expect Str.contains(view(init(0)), "[Flip]")
 
 finish : Model
 finish = play(init(0), "s.....x...............x")

@@ -62,6 +62,20 @@ with an independent cell budget for each route. An individual outside,
 unreachable, malformed route chain or over-budget start does not discard
 the others. Invalid shared bounds or field indexing fail the whole batch.
 
+### Refresh a cached flow field
+
+Reuse a field while bounds, entry costs and destination set are unchanged,
+even when a unit's starting cell changes. On a three-cell corridor with
+the goal at the far end, a unit starting at the near end needs a route
+budget of three cells; a unit starting at the middle needs two.
+
+If the middle cell becomes blocked, the old field can still describe
+a structurally valid route through it. Recompute on that map change:
+the near end is now unreachable. Route reconstruction only checks the
+supplied field; it does not read fresh terrain costs. If you validate a
+reconstructed walk against current costs instead, a passing validation
+still does not prove that the walk remains cheapest.
+
 `GridPath.route_cost(bounds, route, costs)` validates and prices a supplied
 walk on the current weighted grid without searching. The starting cell
 must be passable but costs nothing. Each later cardinal entry is charged,
@@ -98,3 +112,15 @@ the starting cell's 9.
 
 Keep the grid snapshot consistent between display and any later move.
 If the map changes, validate the route again against current costs.
+
+### Grid geometry, walk-budget helpers, and exported types
+
+- **Geometry & walk helpers**:
+  - `GridPath.in_bounds(bounds, cell)` — whether `cell` lies within `[0, bounds.columns) x [0, bounds.rows)`.
+  - `GridPath.cell_count(bounds)` — total number of cells (`columns * rows`), or `0` when empty.
+  - `GridPath.manhattan_distance(a, b)` — exact L1 cardinal distance between two cells.
+  - `GridPath.is_cardinal_adjacent(a, b)` — whether `manhattan_distance(a, b) == 1`.
+  - `GridPath.step_count(cells)` — number of cardinal transitions (`len - 1`, or `0` for `0..1` cells).
+  - `GridPath.walk_fits_budget(summary)` — whether `summary.stop` is `WalkStop.Fits`.
+  - `GridPath.budget_shortfall(summary)` — additional budget required for the first unaffordable entry, or `0` when the full walk fits.
+- **Exported nominal types**: `Bounds`, `Cell`, `Failure`, `WeightedFailure`, `WeightedPath`, `Reach`, `Direction`, `Flow`, `MultiFailure`, `FlowRouteFailure`, `BatchRouteFailure`, `RouteCostFailure`, `WalkStop`, and `WalkBudget`.

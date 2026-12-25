@@ -150,7 +150,7 @@ test("when size is refused but counts and schema answer, the store stays answere
     answers: true,
     error: null,
     sizeBytes: null,
-    rows: { incidents: 1 },
+    rows: { alerts_incidents: 1, alerts_push_subscriptions: 2, alerts_notification_sends: 3 },
     liveSchemaVersion: "9",
   });
   expect(Object.values(livePlatform?.rows ?? {})).toEqual([1, 2, 3, 4, 5, 6, 7]);

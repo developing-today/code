@@ -345,6 +345,7 @@ export function mountRescue(game) {
     for(const level of ["scout","ace"]) $(level).onclick=()=>offer(raceCode(level,r.seed));
     for(const [i,name] of ["Coral","Mint","Gold","Lilac","Sky","Rose"].entries()) {
       const b=document.createElement("button"),canvas=document.createElement("canvas");
+      b.type="button";
       canvas.width=canvas.height=72;
       b.setAttribute("aria-label",name);
       b.title=name;

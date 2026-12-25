@@ -8,6 +8,41 @@ pub(super) fn first_slot_id(tree: &LayoutNode) -> Option<String> {
     collect_slots(tree).first().map(|leaf| leaf.slot_id.clone())
 }
 
+pub(super) fn leaf_count(node: &LayoutNode) -> usize {
+    match node {
+        LayoutNode::Leaf(_) => 1,
+        LayoutNode::Split {
+            children: nodes, ..
+        }
+        | LayoutNode::Grid { cells: nodes, .. } => nodes.iter().map(leaf_count).sum(),
+        LayoutNode::SidePanel { sides, center } => {
+            sides.iter().map(|s| leaf_count(&s.node)).sum::<usize>() + leaf_count(center)
+        }
+        LayoutNode::Tabs { tabs, .. } => tabs.iter().map(|t| leaf_count(&t.node)).sum(),
+    }
+}
+
+pub(super) fn contains_slot(node: &LayoutNode, slot_id: &str) -> bool {
+    find_leaf(node, slot_id).is_some()
+}
+
+pub(super) fn has_unoccupied_leaf(
+    node: &LayoutNode,
+    sessions: &BTreeMap<String, ChildPaneSession>,
+) -> bool {
+    find_first_unoccupied_leaf(node, sessions).is_some()
+}
+
+pub(super) fn occupied_slot_count(
+    node: &LayoutNode,
+    sessions: &BTreeMap<String, ChildPaneSession>,
+) -> usize {
+    collect_slots(node)
+        .into_iter()
+        .filter(|leaf| !leaf.app_id.is_empty() && sessions.contains_key(&leaf.session_id))
+        .count()
+}
+
 pub(super) fn leaf_depth(node: &LayoutNode, slot_id: &str) -> Option<usize> {
     leaf_depth_inner(node, slot_id, 0)
 }
@@ -287,5 +322,148 @@ pub(super) fn apply_launch_placement(
             split_leaf_in_tree(tree, parent_slot, *dir, leaf, 0).map_err(anyhow::Error::new)?;
             Ok((new_slot.clone(), true))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use id_core::layout::{TabBarPos, TabSpec};
+
+    fn empty_leaf(slot_id: &str) -> LayoutNode {
+        LayoutNode::Leaf(make_leaf(slot_id.to_owned(), "", "", "", EmbedMode::Embed))
+    }
+
+    #[test]
+    fn leaf_count_and_contains_slot_traverse_nested_layouts() {
+        let tree = LayoutNode::Split {
+            dir: SplitDir::Horizontal,
+            weights: vec![50, 50],
+            children: vec![
+                empty_leaf("left"),
+                LayoutNode::Tabs {
+                    bar_pos: TabBarPos::Top,
+                    active_idx: 0,
+                    tabs: vec![
+                        TabSpec {
+                            id: "t1".to_owned(),
+                            label: "One".to_owned(),
+                            badge: String::new(),
+                            node: empty_leaf("tab-a"),
+                        },
+                        TabSpec {
+                            id: "t2".to_owned(),
+                            label: "Two".to_owned(),
+                            badge: String::new(),
+                            node: empty_leaf("tab-b"),
+                        },
+                    ],
+                },
+            ],
+        };
+
+        assert_eq!(leaf_count(&tree), 3);
+        assert!(contains_slot(&tree, "left"));
+        assert!(contains_slot(&tree, "tab-b"));
+        assert!(!contains_slot(&tree, "missing"));
+        assert_eq!(leaf_depth(&tree, "left"), Some(1));
+        assert_eq!(leaf_depth(&tree, "tab-b"), Some(2));
+        assert_eq!(leaf_depth(&tree, "missing"), None);
+    }
+
+    #[test]
+    fn bind_clear_and_clear_all_update_leaf_bindings() {
+        let mut tree = LayoutNode::Split {
+            dir: SplitDir::Vertical,
+            weights: vec![50, 50],
+            children: vec![empty_leaf("a"), empty_leaf("b")],
+        };
+
+        bind_leaf(
+            &mut tree,
+            "a",
+            "files",
+            "sess-1",
+            "Files",
+            EmbedMode::Integrate,
+        );
+        bind_leaf(&mut tree, "b", "notes", "sess-2", "Notes", EmbedMode::Embed);
+
+        let a = find_leaf(&tree, "a").unwrap();
+        assert_eq!(a.app_id, "files");
+        assert_eq!(a.session_id, "sess-1");
+        assert_eq!(a.title, "Files");
+        assert_eq!(a.mode, EmbedMode::Integrate);
+
+        clear_leaf_binding(&mut tree, "a");
+        let a_cleared = find_leaf(&tree, "a").unwrap();
+        assert!(a_cleared.app_id.is_empty());
+        assert!(a_cleared.session_id.is_empty());
+        assert!(a_cleared.title.is_empty());
+        assert_eq!(find_leaf(&tree, "b").unwrap().app_id, "notes");
+
+        clear_all_leaf_bindings(&mut tree);
+        assert!(find_leaf(&tree, "b").unwrap().app_id.is_empty());
+    }
+
+    #[test]
+    fn split_leaf_in_tree_splits_target_and_enforces_max_depth() {
+        let mut tree = empty_leaf("root");
+        let new_leaf = make_leaf("pane-2".to_owned(), "term", "s2", "Term", EmbedMode::Embed);
+        let split = split_leaf_in_tree(&mut tree, "root", SplitDir::Horizontal, new_leaf, 0)
+            .expect("root split should succeed");
+        assert!(split);
+        assert_eq!(leaf_count(&tree), 2);
+        assert!(contains_slot(&tree, "root"));
+        assert!(contains_slot(&tree, "pane-2"));
+
+        let missing = split_leaf_in_tree(
+            &mut tree,
+            "unknown",
+            SplitDir::Vertical,
+            make_leaf("pane-3".to_owned(), "", "", "", EmbedMode::Embed),
+            0,
+        )
+        .expect("missing slot should return Ok(false)");
+        assert!(!missing);
+
+        let err = split_leaf_in_tree(
+            &mut tree,
+            "root",
+            SplitDir::Vertical,
+            make_leaf("pane-4".to_owned(), "", "", "", EmbedMode::Embed),
+            MAX_DEPTH,
+        )
+        .unwrap_err();
+        assert!(matches!(err, LayoutError::MaxDepthExceeded));
+    }
+
+    #[test]
+    fn activate_tab_containing_selects_matching_tab_index() {
+        let mut tree = LayoutNode::Tabs {
+            bar_pos: TabBarPos::Top,
+            active_idx: 0,
+            tabs: vec![
+                TabSpec {
+                    id: "t0".to_owned(),
+                    label: "First".to_owned(),
+                    badge: String::new(),
+                    node: empty_leaf("slot-0"),
+                },
+                TabSpec {
+                    id: "t1".to_owned(),
+                    label: "Second".to_owned(),
+                    badge: String::new(),
+                    node: empty_leaf("slot-1"),
+                },
+            ],
+        };
+
+        assert!(activate_tab_containing(&mut tree, "slot-1"));
+        match &tree {
+            LayoutNode::Tabs { active_idx, .. } => assert_eq!(*active_idx, 1),
+            _ => panic!("expected Tabs node"),
+        }
+        assert!(!activate_tab_containing(&mut tree, "nonexistent"));
     }
 }

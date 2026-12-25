@@ -2,6 +2,8 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import graph.Graph
+import lib.RocList
+import hash.Sha256
 
 ## pastebin: a content-addressed pastebin (everyday utility suite, #21554).
 ##
@@ -194,7 +196,7 @@ commit = |model, pid, d, others| {
         with_drafts(model, others, "ERROR an empty paste is not saved")
     } else {
         text = Str.join_with(d.lines, "\n")
-        hash = sha256_hex(Str.to_utf8(text))
+        hash = Sha256.hash_bytes(Str.to_utf8(text))
         match by_hash(model.pastes, hash) {
             Ok(p) => with_pastes(model, model.pastes, others, p.hash, "EXISTS ${short(p.hash)} has the same text; nothing new stored")
             Err(_) => {
@@ -267,7 +269,7 @@ verify : Model, Str -> Model
 verify = |model, raw_id| match resolve(model.pastes, raw_id) {
     Err(msg) => say(model, msg)
     Ok(p) => {
-        if sha256_hex(Str.to_utf8(p.text)) == p.hash {
+        if Sha256.hash_bytes(Str.to_utf8(p.text)) == p.hash {
             say(model, "VERIFIED ${short(p.hash)} matches its sha256")
         } else {
             say(model, "MISMATCH ${short(p.hash)} no longer matches its sha256")
@@ -496,128 +498,12 @@ skip_words = |bytes, idx, n| {
 mask32 : U64
 mask32 = 4294967295
 
-sha_k : List(U64)
-sha_k = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
-]
-
-sha_h0 : List(U64)
-sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-rotr : U64, U8 -> U64
-rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
-
-add32 : U64, U64 -> U64
-add32 = |a, b| U64.bitwise_and(a + b, mask32)
-
 xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-sha_pad : List(U8) -> List(U8)
-sha_pad = |bytes| {
-    len = List.len(bytes)
-    r = (len + 1) % 64
-    zeros = if r <= 56 { 56 - r } else { 120 - r }
-    bits = len * 8
-    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
-    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
-}
-
-word_at : List(U8), U64, U64 -> U64
-word_at = |bytes, base, i| {
-    b = |k| (List.get(bytes, base + i * 4 + k) ?? 0).to_u64()
-    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
-}
-
-sha_schedule : List(U64) -> List(U64)
-sha_schedule = |w| {
-    n = List.len(w)
-    if n >= 64 {
-        w
-    } else {
-        g = |k| List.get(w, n - k) ?? 0
-        w15 = g(15)
-        w2 = g(2)
-        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
-        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
-        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
-    }
-}
-
-ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
-
-sha_round : ShaState, List(U64), U64 -> ShaState
-sha_round = |st, w, i| {
-    if i >= 64 {
-        st
-    } else {
-        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
-        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
-        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
-        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
-        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
-        t2 = add32(big_s0, maj)
-        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
-        sha_round(next, w, i + 1)
-    }
-}
 
 ## One 64-byte block, read in place at `base` so long texts are not copied.
-sha_block : List(U64), List(U8), U64 -> List(U64)
-sha_block = |hs, padded, base| {
-    w = sha_schedule(List.map(seq(16), |i| word_at(padded, base, i)))
-    hv = |k| List.get(hs, k) ?? 0
-    start_state = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
-    out = sha_round(start_state, w, 0)
-    [
-        add32(hv(0), out.a),
-        add32(hv(1), out.b),
-        add32(hv(2), out.c),
-        add32(hv(3), out.d),
-        add32(hv(4), out.e),
-        add32(hv(5), out.f),
-        add32(hv(6), out.g),
-        add32(hv(7), out.h),
-    ]
-}
-
-sha_blocks : List(U64), List(U8), U64 -> List(U64)
-sha_blocks = |hs, padded, offset| {
-    if offset >= List.len(padded) {
-        hs
-    } else {
-        sha_blocks(sha_block(hs, padded, offset), padded, offset + 64)
-    }
-}
-
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    Str.from_utf8_lossy(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
-}
-
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
 
 ## ---- views -----------------------------------------------------------------
 
@@ -738,7 +624,7 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        pastes = List.fold(array_field(doc, "pastes"), [], |acc, v| {
+        pastes = List.fold(RocJson.get_array_or(doc, "pastes", []), [], |acc, v| {
             body = clean_text(raw_str_field(v, "text"))
             hash = lower(raw_str_field(v, "hash"))
             bytes = List.len(Str.to_utf8(body))
@@ -749,16 +635,16 @@ restore = |text| match RocJson.decode(text) {
             and List.len(acc) < max_pastes
             and total_bytes(acc) + bytes <= max_total_bytes
             and !(is_found_paste(by_hash(acc, hash)))
-            and sha256_hex(Str.to_utf8(body)) == hash
+            and Sha256.hash_bytes(Str.to_utf8(body)) == hash
             if ok {
                 List.append(acc, { hash, title: clip_bytes(str_field(v, "title"), max_title), author: num_field(v, "author"), text: body, lines, bytes })
             } else {
                 acc
             }
         })
-        drafts = List.fold(array_field(doc, "drafts"), [], |acc, v| {
+        drafts = List.fold(RocJson.get_array_or(doc, "drafts", []), [], |acc, v| {
             pid = num_field(v, "pid")
-            lines = List.take_first(List.map(array_field(v, "lines"), |l| match RocJson.as_string(l) {
+            lines = List.take_first(List.map(RocJson.get_array_or(v, "lines", []), |l| match RocJson.as_string(l) {
                 Ok(t) => Line.format_line(t)
                 Err(_) => ""
             }), max_paste_lines)
@@ -769,14 +655,14 @@ restore = |text| match RocJson.decode(text) {
                 List.append(acc, { pid, title: clip_bytes(str_field(v, "title"), max_title), lines, bytes: size })
             }
         })
-        pins = List.fold(array_field(doc, "pins"), [], |acc, v| match RocJson.as_string(v) {
+        pins = List.fold(RocJson.get_array_or(doc, "pins", []), [], |acc, v| match RocJson.as_string(v) {
             Ok(raw_h) => {
                 h = lower(raw_h)
                 if is_found_paste(by_hash(pastes, h)) and !List.any(acc, |x| x == h) { List.append(acc, h) } else { acc }
             }
             Err(_) => acc
         })
-        ttls = List.fold(array_field(doc, "ttls"), [], |acc, v| {
+        ttls = List.fold(RocJson.get_array_or(doc, "ttls", []), [], |acc, v| {
             h = lower(raw_str_field(v, "hash"))
             s = num_field(v, "secs")
             if s >= 1 and s <= 31536000 and is_found_paste(by_hash(pastes, h)) and !List.any(acc, |x| x.hash == h) {
@@ -807,15 +693,6 @@ is_found_paste = |r| match r {
 ## Paste text keeps its line breaks; each line is made escape-free.
 clean_text : Str -> Str
 clean_text = |t| Str.join_with(List.map(Str.split_on(t, "\n"), Line.format_line), "\n")
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
 
 raw_str_field : RocJson, Str -> Str
 raw_str_field = |doc, key| match RocJson.get(doc, key) {
@@ -850,13 +727,13 @@ msg_of : List(Str) -> Str
 msg_of = |lines| run(lines).last_msg
 
 ## FIPS 180-2 vectors, including the empty message and a two-block message.
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-expect sha256_hex(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect Sha256.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
 
 ## "hello\nworld" hashes as one text with a single line break.
 hello_hash : Str
-hello_hash = sha256_hex(Str.to_utf8("hello\nworld"))
+hello_hash = Sha256.hash_bytes(Str.to_utf8("hello\nworld"))
 
 expect msg_of(["paste greeting", "hello", "world", "."]) == "SAVED ${short(hello_hash)} 2 lines 11 bytes"
 expect msg_of(["paste", "hello", "world", ".", "paste again", "hello", "world", "."]) == "EXISTS ${short(hello_hash)} has the same text; nothing new stored"
@@ -923,12 +800,12 @@ expect {
 expect restore("{{nope").pastes == []
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["paste", "hello", "world", "."])), "sha256:${hello_hash}")
-expect !Line.has_escape(stdio_view(run(["paste", "red \u(001b)[31mtext", ".", "raw ${short(sha256_hex(Str.to_utf8("red text")))}"])))
+expect !Line.has_escape(stdio_view(run(["paste", "red \u(001b)[31mtext", ".", "raw ${short(Sha256.hash_bytes(Str.to_utf8("red text")))}"])))
 expect Str.contains(records(run(["paste", "hello", "world", "."])), "\"id\":\"sha256:${hello_hash}\"")
 
 ## M4 Hardened Oracles: diff, pin/unpin, ttl, id.workspace/v1 + Graph.plan.
 expect {
-    h2 = sha256_hex(Str.to_utf8("hello\nroc"))
+    h2 = Sha256.hash_bytes(Str.to_utf8("hello\nroc"))
     m = run(["paste a", "hello", "world", ".", "paste b", "hello", "roc", ".", "diff ${short(hello_hash)} ${short(h2)}"])
     Str.contains(m.last_msg, "- world") and Str.contains(m.last_msg, "+ roc") and Str.contains(m.last_msg, "  hello")
 }

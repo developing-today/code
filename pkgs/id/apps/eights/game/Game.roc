@@ -1,4 +1,8 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
+import hash.Sha256
 
 # Crazy Eights: a shedding card game for two to four seats, with per-viewer
 # hands, a committed shuffle and a reveal journal at the end of each hand.
@@ -130,7 +134,7 @@ shuffle = |seed, hand_no| {
         shuffle_steps,
         { rng: start, cards: fresh_deck },
         |acc, i| {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             j = next % (i + 1)
             { rng: next, cards: swap_at(acc.cards, i, j) }
         },
@@ -178,11 +182,11 @@ bury = |cards, left| {
 }
 
 commitment : U64, List(U64) -> Str
-commitment = |hand_no, deck| sha256_hex(Str.to_utf8("eights hand ${hand_no.to_str()} deck ${names(deck)}"))
+commitment = |hand_no, deck| Sha256.hash_bytes(Str.to_utf8("eights hand ${hand_no.to_str()} deck ${names(deck)}"))
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    words = List.keep_if(Str.split_on(trim_ascii(raw), " "), |w| w != "")
+    words = List.keep_if(Str.split_on(RocText.trim(raw), " "), |w| w != "")
     cmd = lower(part(words, 0))
     first_arg = part(words, 1)
     second_arg = part(words, 2)
@@ -278,7 +282,7 @@ play_card = |model, seat, card_word, suit_word| {
 end_hand : Model, U64, Str -> Model
 end_hand = |model, winner, how| {
     points = List.fold(seat_list(model.seats), 0, |acc, s| if s == winner { acc } else { acc + hand_value(hand_of(model, s)) })
-    scores = set_at(model.scores, winner, at(model.scores, winner) + points)
+    scores = RocList.replace_at(model.scores, winner, at(model.scores, winner) + points)
     seat_text = (winner + 1).to_str()
     hand_text = model.hand_no.to_str()
     result = "hand ${hand_text} ${how} by seat ${seat_text} for ${points.to_str()} points"
@@ -422,8 +426,8 @@ parse_card : Str -> U64
 parse_card = |word| {
     bytes = Str.to_utf8(upper(word))
     short = if List.len(bytes) == 3 and at_byte(bytes, 0) == 49 and at_byte(bytes, 1) == 48 { List.concat([84], List.drop_first(bytes, 2)) } else { bytes }
-    r = index_of(rank_letters, bytes_to_str(List.take_first(short, 1), ""))
-    s = index_of(suit_letters, bytes_to_str(List.drop_first(short, 1), ""))
+    r = index_of(rank_letters, RocText.text_of(List.take_first(short, 1)))
+    s = index_of(suit_letters, RocText.text_of(List.drop_first(short, 1)))
     if List.len(short) == 2 and r != no_seat and s != no_seat { s * 13 + r } else { none_card }
 }
 
@@ -435,10 +439,10 @@ at_byte = |bytes, index|
     }
 
 upper : Str -> Str
-upper = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
+upper = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 lower : Str -> Str
-lower = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
+lower = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 part : List(Str), U64 -> Str
 part = |words, index|
@@ -514,7 +518,7 @@ records = |model| {
             { key: "scores", value: RocJson.Array(List.map(model.scores, number)) },
             { key: "commit", value: RocJson.String(model.commit) },
             { key: "viewer", value: RocJson.String(model.viewer) },
-            { key: "journal", value: RocJson.Array(List.map(model.journal, |entry| RocJson.String(entry))) },
+            { key: "journal", value: RocJson.from_strings(model.journal) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -560,7 +564,7 @@ snapshot = |model| {
 }
 
 cards_text : List(U64) -> Str
-cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: two to four seats,
 ## a full deck, every card once across the stock, the pile and the hands, a
@@ -657,134 +661,16 @@ parse_cards = |bytes| List.map_with_index(List.repeat("", List.len(bytes) / 2), 
 pile_ok : List(U8) -> Bool
 pile_ok = |bytes| List.len(bytes) % 2 == 0 and List.all(bytes, |b| b >= 48 and b <= 57) and List.all(parse_cards(bytes), |card| card < 52)
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
 
 # --- SHA-256 ---------------------------------------------------------------
 
 mask32 : U64
 mask32 = 4294967295
 
-sha_k : List(U64)
-sha_k = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
-]
-
-sha_h0 : List(U64)
-sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-rotr : U64, U8 -> U64
-rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
-
-add32 : U64, U64 -> U64
-add32 = |a, b| U64.bitwise_and(a + b, mask32)
-
 xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-sha_pad : List(U8) -> List(U8)
-sha_pad = |bytes| {
-    len = List.len(bytes)
-    r = (len + 1) % 64
-    zeros = if r <= 56 { 56 - r } else { 120 - r }
-    bits = len * 8
-    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
-    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
-}
-
-word_at : List(U8), U64 -> U64
-word_at = |bytes, i| {
-    b = |k| (List.get(bytes, i * 4 + k) ?? 0).to_u64()
-    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
-}
-
-sha_schedule : List(U64) -> List(U64)
-sha_schedule = |w| {
-    n = List.len(w)
-    if n >= 64 {
-        w
-    } else {
-        g = |k| List.get(w, n - k) ?? 0
-        w15 = g(15)
-        w2 = g(2)
-        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
-        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
-        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
-    }
-}
-
-ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
-
-sha_round : ShaState, List(U64), U64 -> ShaState
-sha_round = |st, w, i| {
-    if i >= 64 {
-        st
-    } else {
-        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
-        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
-        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
-        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
-        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
-        t2 = add32(big_s0, maj)
-        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
-        sha_round(next, w, i + 1)
-    }
-}
-
-sha_block : List(U64), List(U8) -> List(U64)
-sha_block = |hs, block| {
-    w = sha_schedule(List.map(seq(16), |i| word_at(block, i)))
-    hv = |k| List.get(hs, k) ?? 0
-    start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
-    out = sha_round(start, w, 0)
-    [
-        add32(hv(0), out.a),
-        add32(hv(1), out.b),
-        add32(hv(2), out.c),
-        add32(hv(3), out.d),
-        add32(hv(4), out.e),
-        add32(hv(5), out.f),
-        add32(hv(6), out.g),
-        add32(hv(7), out.h),
-    ]
-}
-
-sha_blocks : List(U64), List(U8), U64 -> List(U64)
-sha_blocks = |hs, padded, offset| {
-    if offset >= List.len(padded) {
-        hs
-    } else {
-        sha_blocks(sha_block(hs, List.sublist(padded, { start: offset, len: 64 })), padded, offset + 64)
-    }
-}
-
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))), "")
-}
 
 
 # --- helpers ---------------------------------------------------------------
@@ -792,39 +678,6 @@ sha256_hex = |bytes| {
 encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "eights attempted to encode an invalid or oversized JSON value"
-}
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 ## A decimal digit at `index`; 99 when it is not a digit.
@@ -851,13 +704,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64
@@ -867,18 +713,11 @@ at = |counts, index|
         Err(_) => 0
     }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
-    }
-
 swap_at : List(U64), U64, U64 -> List(U64)
 swap_at = |cards, i, j| {
     a = at(cards, i)
     b = at(cards, j)
-    set_at(set_at(cards, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(cards, i, b), j, a)
 }
 
 # --- Tests ---------------------------------------------------------------------
@@ -893,8 +732,8 @@ match_inputs = ["as 1", "play 8H H", "as 2", "play 5H", "as 1", "play JH", "as 2
 played : U64 -> Model
 played = |n| run(119, List.take_first(match_inputs, n))
 
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 expect List.all(fresh_deck, |c| parse_card(card_name(c)) == c)
 expect parse_card("10h") == parse_card("TH") and parse_card("qs") == 11 and parse_card("1H") == none_card and parse_card("") == none_card
 

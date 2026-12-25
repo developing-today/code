@@ -1,4 +1,8 @@
 import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
 
 # Tower Defense: hold a grid against six waves of walkers.
 #
@@ -80,15 +84,6 @@ max_path = 900
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 ## ---- routing -------------------------------------------------------------------
 
 ## Up, right, down, left: the order walkers try their next square in.
@@ -144,24 +139,12 @@ blockers = |m| List.concat(m.rocks, List.map(m.towers, |t| t.cell))
 
 ## ---- seeded start --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 place_rocks : U64, List(U64) -> List(U64)
 place_rocks = |rng, rocks|
     if List.len(rocks) >= 4 {
         rocks
     } else {
-        pick = sample(rng, cells)
+        pick = Rng.park_miller_sample(rng, cells)
         c = pick.index
         cut = distance(field(List.append(rocks, c)), entry_cell) == far
         if c == entry_cell or c == exit_cell or List.any(rocks, |r| r == c) or cut {
@@ -218,7 +201,7 @@ near : U64, U64, U64 -> Bool
 near = |a, b, r| gap(a % columns, b % columns) <= r and gap(a / columns, b / columns) <= r
 
 tower_slot : Model, U64 -> U64
-tower_slot = |m, c| List.fold(indices(List.len(m.towers)), missing, |found, i| {
+tower_slot = |m, c| List.fold(RocList.indices(List.len(m.towers)), missing, |found, i| {
     t = List.get(m.towers, i) ?? { cell: far, level: 0 }
     if found == missing and t.cell == c { i } else { found }
 })
@@ -274,7 +257,7 @@ shoot = |acc, t, beat, dist|
     if t.level == 1 and beat % 2 == 1 {
         acc
     } else {
-        aim = List.fold(indices(List.len(acc.foes)), missing, |best, i| {
+        aim = List.fold(RocList.indices(List.len(acc.foes)), missing, |best, i| {
             f = List.get(acc.foes, i) ?? { cell: 0, hp: 0 }
             closer = best == missing or distance(dist, f.cell) < distance(dist, (List.get(acc.foes, best) ?? f).cell)
             if near(t.cell, f.cell, reach(t.level)) and closer { i } else { best }
@@ -284,7 +267,7 @@ shoot = |acc, t, beat, dist|
         } else {
             hit = List.get(acc.foes, aim) ?? { cell: 0, hp: 0 }
             if hit.hp <= damage(t.level) {
-                rest = List.fold(indices(List.len(acc.foes)), [], |kept, i| if i == aim { kept } else { List.append(kept, List.get(acc.foes, i) ?? hit) })
+                rest = List.fold(RocList.indices(List.len(acc.foes)), [], |kept, i| if i == aim { kept } else { List.append(kept, List.get(acc.foes, i) ?? hit) })
                 { foes: rest, gold: acc.gold + 3, kills: acc.kills + 1 }
             } else {
                 foes = List.set(acc.foes, aim, { ..hit, hp: hit.hp - damage(t.level) }) ?? acc.foes
@@ -328,6 +311,22 @@ tick = |m| {
     }
 }
 
+## Sell the tower under the cursor for half its invested gold (5/10/20),
+## reopening its square. A mistaken build is no longer permanent.
+sell : Model -> Model
+sell = |m| {
+    slot = tower_slot(m, m.cursor)
+    if slot == missing {
+        { ..m, notice: "No tower here to sell." }
+    } else {
+        t = List.get(m.towers, slot) ?? { cell: m.cursor, level: 1 }
+        refund = if t.level == 1 { 5 } else if t.level == 2 { 10 } else { 20 }
+        towers = List.keep_if(m.towers, |other| other.cell != m.cursor)
+        sold = { ..m, towers, gold: m.gold + refund, notice: "Tower sold for ${refund.to_str()} gold." }
+        { ..sold, dist: field(blockers(sold)) }
+    }
+}
+
 launch : Model -> Model
 launch = |m|
     if m.running {
@@ -356,13 +355,18 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.running { capped(tick(m)) } else { m } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
-    else if key == "x" { capped(build({ ..m, path: "${m.path}x" })) }
-    else if key == "f" { capped(launch(m)) }
+    else if key == "w" or key == "up" { capped(steer(m, "w")) }
+    else if key == "a" or key == "left" { capped(steer(m, "a")) }
+    else if key == "s" or key == "down" { capped(steer(m, "s")) }
+    else if key == "d" or key == "right" { capped(steer(m, "d")) }
+    else if key == "x" or key == "build" { capped(build({ ..m, path: "${m.path}x" })) }
+    else if key == "z" or key == "sell" { capped(sell({ ..m, path: "${m.path}z" })) }
+    else if key == "f" or key == "wave" { capped(launch(m)) }
     else { m }
 
 wants : Model -> Str
@@ -386,7 +390,7 @@ square = |m, path_cells, p| {
 board : Model -> Str
 board = |m| {
     path_cells = route(m)
-    Str.join_with(List.map(indices(rows), |y| Str.join_with(List.map(indices(columns), |x| square(m, path_cells, y * columns + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(rows), |y| Str.join_with(List.map(RocList.indices(columns), |x| square(m, path_cells, y * columns + x)), "")), "\n")
 }
 
 under_cursor : Model -> Str
@@ -397,7 +401,7 @@ under_cursor = |m| {
     else if List.any(m.rocks, |r| r == c) { "a rock" }
     else if slot != missing {
         t = List.get(m.towers, slot) ?? { cell: c, level: 3 }
-        if t.level >= 3 { "a level 3 tower" } else { "a level ${t.level.to_str()} tower, X raises it for ${upgrade_cost(t.level).to_str()} gold" }
+        if t.level >= 3 { "a level 3 tower, Z sells it for 20 gold" } else { "a level ${t.level.to_str()} tower, X raises it for ${upgrade_cost(t.level).to_str()} gold, Z sells it" }
     }
     else { "open ground, X builds for 10 gold" }
 }
@@ -405,7 +409,9 @@ under_cursor = |m| {
 view : Model -> Str
 view = |m| {
     head = "TOWER DEFENSE  ${level_name(m)}  ${points(m).to_str()} pts\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
-    hint = if m.path == "" { "WASD cursor  X build  F wave  V level before play" } else { "WASD cursor  X build  F wave" }
+    hint = if m.phase != "in_progress" { "[Next] new field  [Reset] retry" }
+        else if m.path == "" { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  V level before play" }
+        else { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F" }
     "${head}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${m.notice}\n${hint}"
 }
 
@@ -413,39 +419,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    total = points(m).to_str()
-    result = "{\"app_id\":\"tower-defense-grid\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${total},\"outcome\":\"${m.phase}\",\"summary\":\"Tower Defense ${m.phase} on ${level_name(m)}, ${total} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${total},\"p1\":${total},\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"kills\":${m.kills.to_str()},\"gold\":${m.gold.to_str()},\"towers\":${List.len(m.towers).to_str()},\"beats\":${m.beat.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "tower-defense-grid", title: "Tower Defense", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "wave", value: m.wave }, { name: "lives", value: m.lives }, { name: "kills", value: m.kills }, { name: "gold", value: m.gold }, { name: "towers", value: List.len(m.towers) }, { name: "beats", value: m.beat }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the rocks, towers, walkers and score.
 snapshot : Model -> Str
-snapshot = |m| "TD1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("TD1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("TD1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "TD1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -493,3 +488,13 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(
 expect restore(snapshot(play(init(5), "v"))) == play(init(5), "v") and restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("TD1104") == init(0) and restore("TD1002") == init(0) and restore("TD1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and wants(init(0)) == RocCap.beat_subscription(Bool.False, 500)
+
+# Quarter fixes: sell refunds half and reopens the square (tape replays),
+# arrow words steer canonically, next deals a new field after the run ends.
+expect {
+    sold = play(init(0), "xz")
+    sold.gold == 25 and List.is_empty(sold.towers) and sold.notice == "Tower sold for 5 gold." and restore(snapshot(sold)) == sold
+}
+expect play(init(0), "xxz").gold == 20 and play(init(0), "z").notice == "No tower here to sell."
+expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "build") == update(init(0), 1, "x")
+expect update(play(init(0), route_zero), 1, "next") == start(1, 2) and update(init(0), 1, "next") == init(0)

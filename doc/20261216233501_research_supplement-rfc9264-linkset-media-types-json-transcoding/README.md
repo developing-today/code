@@ -26,3 +26,6 @@ When a resource needs to publish dozens or hundreds of typed web links (RFC 8288
 
 - Prefer `application/linkset+json` for API discovery catalogs (such as `/.well-known/api-catalog` per RFC 9727) and validate required `anchor` and `rel` bindings before dispatching follow-up requests.
 - Enforce bounded document sizes and strict URI validation when ingesting third-party linksets to mitigate SSRF and parser exhaustion risks.
+| Media Type | Format | Primary Use |
+|---|---|---|
+| `application/linkset` | Text format mirroring RFC 8288 HTTP `Link` header field-value syntax. | Lightweight line-oriented serialization and direct compatibility with existing `Link` header parsers. |

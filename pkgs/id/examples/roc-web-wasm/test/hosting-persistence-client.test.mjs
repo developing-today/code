@@ -1,3 +1,6 @@
+// Unit tests for `../web/hosting-persistence-client.mjs` (`IDBUNDLE/2`
+// backups, auto-saves, and replays); persisted guest snapshots remain
+// opaque UTF-8 payloads per `../ABI.md` and `../../roc-world/ABI.md`.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

@@ -21,6 +21,52 @@ Grid := {}.{
     contains : Board, Cell -> Bool
     contains = |board, cell| cell.x < board.columns and cell.y < board.rows
 
+    ## Reverse a cardinal direction by 180 degrees.
+    opposite : Direction -> Direction
+    opposite = |direction| match direction {
+        Direction.North => Direction.South
+        Direction.East => Direction.West
+        Direction.South => Direction.North
+        Direction.West => Direction.East
+    }
+
+    ## Rotate a cardinal direction 90 degrees clockwise.
+    turn_right : Direction -> Direction
+    turn_right = |direction| match direction {
+        Direction.North => Direction.East
+        Direction.East => Direction.South
+        Direction.South => Direction.West
+        Direction.West => Direction.North
+    }
+
+    ## Rotate a cardinal direction 90 degrees counterclockwise.
+    turn_left : Direction -> Direction
+    turn_left = |direction| match direction {
+        Direction.North => Direction.West
+        Direction.West => Direction.South
+        Direction.South => Direction.East
+        Direction.East => Direction.North
+    }
+
+    ## Whether an in-bounds cell lies on any outer edge of `board`.
+    is_on_edge : Board, Cell -> Bool
+    is_on_edge = |board, cell| {
+        contains(board, cell)
+            and (cell.x == 0 or cell.y == 0 or cell.x + 1 == board.columns or cell.y + 1 == board.rows)
+    }
+
+    ## Clamp any cell into a non-empty board, refusing zero-sized boards.
+    clamp : Board, Cell -> Try(Cell, [Empty])
+    clamp = |board, cell| {
+        if board.columns == 0 or board.rows == 0 {
+            Err(Empty)
+        } else {
+            x = if cell.x >= board.columns { board.columns - 1 } else { cell.x }
+            y = if cell.y >= board.rows { board.rows - 1 } else { cell.y }
+            Ok({ x, y })
+        }
+    }
+
     ## Large sparse boards can have cells with no representable dense index.
     index : Board, Cell -> Try(U64, [Outside, Overflow])
     index = |board, cell| {
@@ -280,3 +326,45 @@ Grid := {}.{
 
 same_cell : Grid.Cell, Grid.Cell -> Bool
 same_cell = |left, right| left.x == right.x and left.y == right.y
+
+expect match Grid.opposite(Grid.Direction.North) {
+    Grid.Direction.South => Bool.True
+    _ => Bool.False
+}
+expect match Grid.opposite(Grid.Direction.East) {
+    Grid.Direction.West => Bool.True
+    _ => Bool.False
+}
+expect match Grid.turn_right(Grid.Direction.North) {
+    Grid.Direction.East => Bool.True
+    _ => Bool.False
+}
+expect match Grid.turn_left(Grid.Direction.North) {
+    Grid.Direction.West => Bool.True
+    _ => Bool.False
+}
+expect match Grid.turn_right(Grid.turn_left(Grid.Direction.South)) {
+    Grid.Direction.South => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    board = { columns: 3, rows: 3 }
+    Grid.is_on_edge(board, { x: 0, y: 1 })
+        and Grid.is_on_edge(board, { x: 2, y: 2 })
+        and !Grid.is_on_edge(board, { x: 1, y: 1 })
+        and !Grid.is_on_edge(board, { x: 3, y: 0 })
+}
+
+expect match Grid.clamp({ columns: 4, rows: 3 }, { x: 9, y: 5 }) {
+    Ok({ x: 3, y: 2 }) => Bool.True
+    _ => Bool.False
+}
+expect match Grid.clamp({ columns: 4, rows: 3 }, { x: 1, y: 1 }) {
+    Ok({ x: 1, y: 1 }) => Bool.True
+    _ => Bool.False
+}
+expect match Grid.clamp({ columns: 0, rows: 3 }, { x: 0, y: 0 }) {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}

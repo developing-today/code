@@ -1,0 +1,1056 @@
+[
+  {
+    "name": "developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "207.207.210.23",
+        "TTL": 26
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 26
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 26
+      }
+    ]
+  },
+  {
+    "name": "developing.today",
+    "type": "AAAA",
+    "status": 0,
+    "answers": []
+  },
+  {
+    "name": "developing.today",
+    "type": "MX",
+    "status": 0,
+    "answers": [
+      {
+        "data": "10 monday.mxrouting.net.",
+        "TTL": 600
+      },
+      {
+        "data": "20 monday-relay.mxrouting.net.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "v=spf1 include:mxlogin.com -all",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "developing.today",
+    "type": "NS",
+    "status": 0,
+    "answers": [
+      {
+        "data": "maceio.ns.porkbun.com.",
+        "TTL": 21600
+      },
+      {
+        "data": "fortaleza.ns.porkbun.com.",
+        "TTL": 21600
+      },
+      {
+        "data": "curitiba.ns.porkbun.com.",
+        "TTL": 21600
+      },
+      {
+        "data": "salvador.ns.porkbun.com.",
+        "TTL": 21600
+      }
+    ]
+  },
+  {
+    "name": "developing.today",
+    "type": "SOA",
+    "status": 0,
+    "answers": [
+      {
+        "data": "curitiba.ns.porkbun.com. dns.cloudflare.com. 2423590366 10000 2400 604800 1800",
+        "TTL": 1800
+      }
+    ]
+  },
+  {
+    "name": "developing.today",
+    "type": "CAA",
+    "status": 0,
+    "answers": []
+  },
+  {
+    "name": "developing.today",
+    "type": "SRV",
+    "status": 0,
+    "answers": []
+  },
+  {
+    "name": "_dmarc.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "x._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "dkim._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "default._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "mail._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "google._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "selector1._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "selector2._domainkey.developing.today",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "www.developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "www.developing.today",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "mail.developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "mail.developing.today",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "autoconfig.developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "autoconfig.developing.today",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "autodiscover.developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "autodiscover.developing.today",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "_autodiscover._tcp.developing.today",
+    "type": "SRV",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "pki.developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "pki.developing.today",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "207.207.210.50",
+        "TTL": 12
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 12
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 12
+      }
+    ]
+  },
+  {
+    "name": "developing-today.com",
+    "type": "AAAA",
+    "status": 0,
+    "answers": []
+  },
+  {
+    "name": "developing-today.com",
+    "type": "MX",
+    "status": 0,
+    "answers": [
+      {
+        "data": "20 monday-relay.mxrouting.net.",
+        "TTL": 600
+      },
+      {
+        "data": "10 monday.mxrouting.net.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "v=spf1 include:mxlogin.com -all",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "developing-today.com",
+    "type": "NS",
+    "status": 0,
+    "answers": [
+      {
+        "data": "curitiba.ns.porkbun.com.",
+        "TTL": 21600
+      },
+      {
+        "data": "maceio.ns.porkbun.com.",
+        "TTL": 21600
+      },
+      {
+        "data": "fortaleza.ns.porkbun.com.",
+        "TTL": 21600
+      },
+      {
+        "data": "salvador.ns.porkbun.com.",
+        "TTL": 21600
+      }
+    ]
+  },
+  {
+    "name": "developing-today.com",
+    "type": "SOA",
+    "status": 0,
+    "answers": [
+      {
+        "data": "curitiba.ns.porkbun.com. dns.cloudflare.com. 2423570191 10000 2400 604800 1800",
+        "TTL": 1800
+      }
+    ]
+  },
+  {
+    "name": "developing-today.com",
+    "type": "CAA",
+    "status": 0,
+    "answers": []
+  },
+  {
+    "name": "developing-today.com",
+    "type": "SRV",
+    "status": 0,
+    "answers": []
+  },
+  {
+    "name": "_dmarc.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "x._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "dkim._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "default._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "mail._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "google._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "selector1._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "selector2._domainkey.developing-today.com",
+    "type": "TXT",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "www.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "www.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "mail.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "mail.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "autoconfig.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "autoconfig.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "autodiscover.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "autodiscover.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "_autodiscover._tcp.developing-today.com",
+    "type": "SRV",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "pki.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "pki.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "news.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "dt.smol.pub.",
+        "TTL": 600
+      },
+      {
+        "data": "213.219.38.200",
+        "TTL": 3600
+      }
+    ]
+  },
+  {
+    "name": "news.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "dt.smol.pub.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "static.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "developing-today.github.io.",
+        "TTL": 600
+      },
+      {
+        "data": "185.199.110.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.109.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.111.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.108.153",
+        "TTL": 3600
+      }
+    ]
+  },
+  {
+    "name": "static.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "developing-today.github.io.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "zettel.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "developing-today.github.io.",
+        "TTL": 600
+      },
+      {
+        "data": "185.199.108.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.110.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.111.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.109.153",
+        "TTL": 3600
+      }
+    ]
+  },
+  {
+    "name": "zettel.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "developing-today.github.io.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "archive.zulip.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "developing-today.github.io.",
+        "TTL": 600
+      },
+      {
+        "data": "185.199.111.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.109.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.110.153",
+        "TTL": 3600
+      },
+      {
+        "data": "185.199.108.153",
+        "TTL": 3600
+      }
+    ]
+  },
+  {
+    "name": "archive.zulip.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "developing-today.github.io.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "code.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "code.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "git.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "git.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "zk.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "zk.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "zulip.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "zulip.developing-today.com",
+    "type": "CNAME",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      }
+    ]
+  },
+  {
+    "name": "cutover-probe-nonexistent-7f3a.developing.today",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      }
+    ]
+  },
+  {
+    "name": "cutover-probe-nonexistent-7f3a.developing-today.com",
+    "type": "A",
+    "status": 0,
+    "answers": [
+      {
+        "data": "uixie.porkbun.com.",
+        "TTL": 600
+      },
+      {
+        "data": "207.207.210.36",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.50",
+        "TTL": 60
+      },
+      {
+        "data": "207.207.210.23",
+        "TTL": 60
+      }
+    ]
+  }
+]

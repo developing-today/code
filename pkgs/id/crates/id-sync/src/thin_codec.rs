@@ -1,20 +1,17 @@
 //! Canonical postcard wire payload codec for the [`WireProfile::Thin`]
-//! microcontroller profile (`S3.16`, `#27689`).
+//! microcontroller profile (`S3.16`, `#27689`, `#28004`).
 //!
-//! `id-hw-shell` and `id-firmware` cannot depend directly on `id-sync` without
-//! pulling `tokio`, `iroh`, and `reqwest` (and editing the workspace manifest/lock),
-//! so they mirror this exact postcard-v1 wire layout in pure Rust. Cross-crate
-//! byte-for-byte identity is pinned via identical golden hex vectors in
-//! `id-sync`, `id-hw-shell`, and `id-firmware`.
+//! All thin wire types, constants, validation, and postcard-v1 encoding/decoding
+//! live in the zero-dependency `#![no_std]` + `alloc` [`id_wire`] leaf crate so
+//! `id-sync`, `id-hw-shell`, and `id-firmware` compile strictly one codec
+//! implementation.
 
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::profile_negotiation::{
-    EXT_INTEREST_SCOPE, EXT_WIRE_PROFILE, FrameMetadata, InterestScope, NegotiationError, QosTier,
-    SyncState, WireProfile, is_forbidden_id_char, validate_room_id,
+pub use id_wire::{
+    ESP32_MAX_FRAME_RAM_STRIP_BYTES, THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES,
+    THIN_MAX_LABEL_BYTES, THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, ThinMessage,
 };
-use crate::wire_frame::{FrameError, FrameKind, FrameV1, SCHEMA_MAJOR};
 
 /// Hard maximum encoded [`FrameV1`] size for the `thin` profile (1 KiB).
 pub const THIN_MAX_FRAME_BYTES: usize = 1024;
@@ -321,135 +318,59 @@ pub fn encode_thin_frame(
     sync_state: SyncState,
     msg: &ThinMessage,
 ) -> Result<Vec<u8>, ThinCodecError> {
-    if qos == QosTier::BulkBackfill {
-        return Err(ThinCodecError::Invalid(
-            "thin profile forbids BulkBackfill QoS".to_owned(),
-        ));
-    }
-    msg.validate()?;
-    let payload =
-        postcard::to_allocvec(msg).map_err(|err| ThinCodecError::Invalid(err.to_string()))?;
-    let meta = FrameMetadata {
-        profile: WireProfile::Thin,
-        qos,
-        sync_state,
-        interest: Some(InterestScope::SingleRoom(msg.room_id().to_owned())),
-    };
-    let mut extensions = Vec::with_capacity(4);
-    meta.apply_to_extensions(&mut extensions)?;
-    let frame = FrameV1 {
-        major: SCHEMA_MAJOR,
-        minor: 0,
-        kind: FrameKind::Direct.wire(),
-        flags: 0,
+    let thin_qos = id_wire::ThinQos::from_wire(qos.wire()).ok_or_else(|| {
+        ThinCodecError::Invalid("thin profile forbids BulkBackfill QoS".to_owned())
+    })?;
+    let thin_sync = id_wire::ThinSyncState::from_wire(sync_state.wire())
+        .ok_or_else(|| ThinCodecError::Invalid("unknown sync_state byte".to_owned()))?;
+    id_wire::encode_thin_frame_ref(
         sender,
-        recipient: None,
+        None,
         stream_id,
         sequence,
         timestamp_ms,
-        extensions,
-        payload,
-    };
-    let bytes = frame.encode()?;
-    if bytes.len() > THIN_MAX_FRAME_BYTES {
-        return Err(ThinCodecError::Oversized(bytes.len()));
-    }
-    Ok(bytes)
+        thin_qos,
+        thin_sync,
+        msg,
+    )
+    .map_err(map_wire_error)
 }
 
 /// Decode and validate a `thin` [`FrameV1`], rejecting `> 1024` bytes before parsing.
 pub fn decode_thin_frame(
     bytes: &[u8],
 ) -> Result<(FrameV1, FrameMetadata, ThinMessage), ThinCodecError> {
-    if bytes.len() > THIN_MAX_FRAME_BYTES {
-        return Err(ThinCodecError::Oversized(bytes.len()));
-    }
-    let frame = FrameV1::decode(bytes)?;
-    if frame.major != SCHEMA_MAJOR {
-        return Err(ThinCodecError::Invalid(
-            "unsupported schema major".to_owned(),
-        ));
-    }
-    if frame.minor != 0 {
-        return Err(ThinCodecError::Invalid(
-            "unsupported schema minor".to_owned(),
-        ));
-    }
-    if frame.endpoint_kind()? != FrameKind::Direct {
-        return Err(ThinCodecError::Invalid("thin frame must be Direct".to_owned()));
-    }
-    if frame.flags != 0 {
-        return Err(ThinCodecError::Invalid("thin frame must have flags == 0".to_owned()));
-    }
-    let thin_limits = WireProfile::Thin.limits();
-    if frame.extensions.len() > thin_limits.max_extensions {
-        return Err(ThinCodecError::Invalid(
-            "too many extensions for Thin profile".to_owned(),
-        ));
-    }
-    let mut total_tlv_bytes = 0_usize;
-    let mut prev_key: Option<u16> = None;
-    for (key, value) in &frame.extensions {
-        if !matches!(*key, EXT_WIRE_PROFILE..=EXT_INTEREST_SCOPE) {
-            return Err(ThinCodecError::Invalid(format!(
-                "unexpected extension TLV {key:#06x} on Thin frame"
-            )));
-        }
-        if prev_key.is_some_and(|prev| *key <= prev) {
-            return Err(ThinCodecError::Invalid(
-                "Thin extension TLVs must be strictly sorted and unique".to_owned(),
-            ));
-        }
-        prev_key = Some(*key);
-        total_tlv_bytes = total_tlv_bytes.saturating_add(value.len());
-    }
-    if total_tlv_bytes > thin_limits.max_tlv_bytes {
-        return Err(ThinCodecError::Invalid(format!(
-            "total Thin TLV bytes {total_tlv_bytes} exceeds {}",
-            thin_limits.max_tlv_bytes
-        )));
-    }
-    let meta = FrameMetadata::from_frame(&frame)?
-        .ok_or_else(|| ThinCodecError::Invalid("missing thin metadata TLVs".to_owned()))?;
-    if meta.profile != WireProfile::Thin {
-        return Err(ThinCodecError::Invalid("frame profile is not Thin".to_owned()));
-    }
-    if meta.qos == QosTier::BulkBackfill {
-        return Err(ThinCodecError::Invalid(
-            "thin frame forbids BulkBackfill QoS".to_owned(),
-        ));
-    }
-    let (msg, rest) = postcard::take_from_bytes::<ThinMessage>(&frame.payload)
-        .map_err(|err| ThinCodecError::Invalid(err.to_string()))?;
-    if !rest.is_empty() {
-        return Err(ThinCodecError::Trailing(rest.len()));
-    }
-    let reencoded =
-        postcard::to_allocvec(&msg).map_err(|err| ThinCodecError::Invalid(err.to_string()))?;
-    if reencoded != frame.payload {
-        return Err(ThinCodecError::NonCanonical);
-    }
-    msg.validate()?;
-    match &msg {
-        ThinMessage::PresenceDelta { sync_state, .. }
-        | ThinMessage::JournalHead { sync_state, .. }
-            if SyncState::from_wire(*sync_state) != Some(meta.sync_state) =>
-        {
-            return Err(ThinCodecError::Invalid(
-                "thin payload sync_state disagrees with SyncState TLV".to_owned(),
-            ));
-        }
-        _ => {}
-    }
-    match &meta.interest {
-        Some(InterestScope::SingleRoom(room_id)) if room_id == msg.room_id() => {}
-        _ => {
-            return Err(ThinCodecError::Invalid(
-                "thin frame must carry matching SingleRoom interest TLV".to_owned(),
-            ));
-        }
-    }
-    Ok((frame, meta, msg))
+    let decoded = id_wire::decode_thin_frame(bytes).map_err(map_wire_error)?;
+    let qos = QosTier::from_wire(decoded.qos.wire())
+        .ok_or_else(|| ThinCodecError::Invalid("invalid QosTier TLV".to_owned()))?;
+    let sync_state = SyncState::from_wire(decoded.sync_state.wire())
+        .ok_or_else(|| ThinCodecError::Invalid("invalid SyncState TLV".to_owned()))?;
+    let meta = FrameMetadata {
+        profile: WireProfile::Thin,
+        qos,
+        sync_state,
+        interest: Some(InterestScope::SingleRoom(
+            decoded.message.room_id().to_owned(),
+        )),
+    };
+    let mut extensions = Vec::with_capacity(4);
+    meta.apply_to_extensions(&mut extensions)?;
+    let mut payload = Vec::new();
+    id_wire::encode_thin_message(&decoded.message, &mut payload);
+    let frame = FrameV1 {
+        major: id_wire::SCHEMA_MAJOR,
+        minor: 0,
+        kind: FrameKind::Direct.wire(),
+        flags: 0,
+        sender: decoded.sender,
+        recipient: decoded.recipient,
+        stream_id: decoded.stream_id,
+        sequence: decoded.sequence,
+        timestamp_ms: decoded.timestamp_ms,
+        extensions,
+        payload,
+    };
+    Ok((frame, meta, decoded.message))
 }
 
 #[cfg(test)]

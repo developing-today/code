@@ -16,8 +16,12 @@ score.
 Inputs are `roll`, `bank`, `k` followed by the positions of the dice to set
 aside (`k15` keeps the first and fifth dice shown), and `reset`.
 Click-classified primary pointer `release`s work too: on a die in row 0 (four
-columns per die) to set that one die aside, and on `[roll]` or `[bank]` in
-row 1.
+columns per die) to select or deselect it (selected dice show bracketed, with
+the selection's score previewed as `keep_score=`), then on `[keep]` in row 1
+to set the whole selection aside — so combinations like three of a kind, a
+straight, or three pairs are reachable by click, not only by typing `k`. The
+typed equivalents are `t<position>` to toggle a die and `confirm` to keep the
+selection. `[roll]` and `[bank]` are also in row 1.
 
 It is the starter library's Farkle witness for seeded randomness with a
 choice (#21553): the dice come from a xorshift generator seeded by the host
@@ -34,10 +38,23 @@ restores a new game.
 
 ## Build and test
 
+`app.toml` registers `farkle` (`primary_genre = "dice"`,
+`genres = ["dice", "push-your-luck"]`) on `/farkle` (`mode = "adapter"`) and
+declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
+`permissions = []` (web bundle: `web/farkle-web.wasm`).
+
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (from pkgs/id/apps/farkle/: 47 expects in game/Game.roc + 5 in stdio/main.roc)
+roc test game/main.roc
+roc test stdio/main.roc
+
+# roc-world host
+bash program/build.sh
+
+# roc-web-wasm and roc-stdio hosts (from pkgs/id/apps/farkle/)
+bash web/build.sh
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

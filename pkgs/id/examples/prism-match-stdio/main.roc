@@ -10,6 +10,11 @@ import prism.Turn
 import prism.Shuffle
 import prism.Checkpoint
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Seeds deterministic refill/shuffle from the host `U64` argument in `init`, caps
+## undo history at 32 snapshots, and emits escape-free plain text from `view`.
+
 Snapshot : { board : List(U8), seed : U64, cleared : U64 }
 Model : { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool, prior : List(Snapshot), reply : Str }
 

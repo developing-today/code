@@ -65,6 +65,9 @@ enum Action {
         /// Pin one Iroh identity. Requires --addr or --relay.
         #[arg(long, conflicts_with = "dht", required_unless_present = "dht")]
         peer: Option<EndpointId>,
+        /// Also probe this endpoint through --relay when Mainline is slow or empty.
+        #[arg(long, requires_all = ["relay", "dht"], conflicts_with = "peer")]
+        seed_peer: Option<EndpointId>,
         /// Direct UDP address for the selected peer.
         #[arg(long, requires = "peer", conflicts_with = "dht")]
         addr: Option<SocketAddr>,
@@ -112,6 +115,7 @@ impl Transport {
 async fn seek(
     service: &str,
     peer: Option<EndpointId>,
+    seed_peer: Option<EndpointId>,
     addr: Option<SocketAddr>,
     watch: bool,
     room_services: bool,
@@ -128,23 +132,37 @@ async fn seek(
     );
     let builder = transport.builder(false)?;
     #[cfg(feature = "dht")]
-    let resolver = if transport.dht {
-        Some(tokio::select! {
-            result = directory::reader(watch) => result?,
-            signal = tokio::signal::ctrl_c() => {
-                signal?;
-                return Ok(());
-            },
-        })
-    } else {
-        None
-    };
+    let mut bootstrap = Box::pin(directory::reader(watch));
+    #[cfg(feature = "dht")]
+    let mut resolver = None;
     let endpoint = builder.bind().await?;
     let mut sessions = BTreeMap::new();
     loop {
         let mut peers = BTreeSet::new();
-        if let Some(peer) = peer {
+        if let Some(peer) = peer.or(seed_peer) {
             peers.insert(peer);
+        }
+        #[cfg(feature = "dht")]
+        if transport.dht && resolver.is_none() {
+            // Keep a pending bootstrap alive between watch snapshots. Direct
+            // lookups never poll it, including when DHT configuration is bad.
+            tokio::select! {
+                result = &mut bootstrap => match result {
+                    Ok(reader) => resolver = Some(reader),
+                    Err(error) if seed_peer.is_some() => {
+                        eprintln!("Mainline unavailable, probing seed: {error}");
+                        bootstrap = Box::pin(directory::reader(watch));
+                    }
+                    Err(error) => return Err(error),
+                },
+                _ = tokio::time::sleep(Duration::from_secs(8)), if seed_peer.is_some() => {
+                    eprintln!("Mainline bootstrap pending, probing seed");
+                }
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    return Ok(());
+                }
+            }
         }
         #[cfg(feature = "dht")]
         if let Some(reader) = &resolver {
@@ -152,8 +170,17 @@ async fn seek(
                 .resolve_bounded(service, Duration::from_secs(10), directory::MAX_PEERS)
                 .await
             {
-                Ok(ids) => peers.extend(ids),
-                Err(error) if watch => eprintln!("Mainline refresh failed: {error}"),
+                Ok(ids) => {
+                    for id in ids {
+                        if peers.len() >= directory::MAX_PEERS {
+                            break;
+                        }
+                        peers.insert(id);
+                    }
+                }
+                Err(error) if watch || seed_peer.is_some() => {
+                    eprintln!("Mainline refresh failed: {error}");
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -256,11 +283,23 @@ async fn main() -> Result<()> {
         Action::Seek {
             service,
             peer,
+            seed_peer,
             addr,
             watch,
             room_services,
             transport,
-        } => seek(&service, peer, addr, watch, room_services, transport).await,
+        } => {
+            seek(
+                &service,
+                peer,
+                seed_peer,
+                addr,
+                watch,
+                room_services,
+                transport,
+            )
+            .await
+        }
         Action::Announce {
             service,
             listen,
@@ -293,13 +332,14 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[expect(clippy::unwrap_used)]
     async fn test_public_directory_room_services_requires_room() {
         // Reject a non-room selector before opening an endpoint or DHT reader.
         let transport = Transport {
             dht: true,
             relay: None,
         };
-        let error = seek("peer:arcade", None, None, false, true, transport)
+        let error = seek("peer:arcade", None, None, None, false, true, transport)
             .await
             .unwrap_err();
         assert!(error.to_string().contains("--room-services"));
@@ -311,6 +351,11 @@ mod tests {
         let id = SecretKey::generate().public().to_string();
         let base = ["id-discover", "seek", "--service", "server:arcade"];
         assert!(Cli::try_parse_from(base).is_err());
+        let seed = ["--relay", "https://relay.example/", "--seed-peer", &id];
+        assert!(Cli::try_parse_from(base.into_iter().chain(seed)).is_err());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--dht"]).chain(seed)).is_ok());
+        let missing_relay = base.into_iter().chain(["--dht", "--seed-peer", &id]);
+        assert!(Cli::try_parse_from(missing_relay).is_err());
         assert!(Cli::try_parse_from(base.into_iter().chain(["--watch", "--dht"])).is_ok());
         assert!(Cli::try_parse_from(base.into_iter().chain(["--dht", "--peer", &id])).is_err());
         assert!(

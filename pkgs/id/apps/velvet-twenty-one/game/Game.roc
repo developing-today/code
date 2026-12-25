@@ -1,4 +1,8 @@
 # Five hands, two chips per hand. A natural wins three chips.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
     player : List(U64), dealer : List(U64), reserve : List(U64),
@@ -21,21 +25,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else {
-        { rng: next, index: raw % width }
-    }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -46,19 +35,13 @@ text_at = |items, i| match List.get(items, i) {
 # shrinking pool for each card and reserve the same count every hand.
 Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 shoe : U64, U64 -> Shoe
 shoe = |rng, count| {
     pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
     initial = { pool: pool, cards: [], rng: rng }
     List.fold(List.repeat("", count), initial, |s, _v| {
-        pick = sample(s.rng, List.len(s.pool))
-        card = at(s.pool, pick.index)
+        pick = Rng.park_miller_sample(s.rng, List.len(s.pool))
+        card = (List.get(s.pool, pick.index) ?? 0)
         {
             rng: pick.rng,
             cards: List.append(s.cards, card),
@@ -125,8 +108,8 @@ deal : Model -> Model
 deal = |m| {
     hand = shoe(m.rng, 22)
     c = hand.cards
-    player = [at(c, 0), at(c, 2)]
-    dealer = [at(c, 1), at(c, 3)]
+    player = [(List.get(c, 0) ?? 0), (List.get(c, 2) ?? 0)]
+    dealer = [(List.get(c, 1) ?? 0), (List.get(c, 3) ?? 0)]
     next = {
         ..m, active: Bool.True, rng: hand.rng, player: player, dealer: dealer,
         reserve: List.drop_first(c, 4), status: "Stake 2 / dealer stands on 17",
@@ -138,14 +121,32 @@ deal = |m| {
 can_double : Model -> Bool
 can_double = |m| m.active and List.len(m.player) == 2 and m.chips >= 4
 
+# Button/word aliases canonicalise to the logged keys, so snapshots
+# replay identically however the player pressed: [H]it/[S]tand/[D]ouble
+# buttons, typed words (text box / terminal), or the old X/Z/D keys.
+canonical : Str -> Str
+canonical = |ev|
+    if ev == "h" or ev == "hit" or ev == "deal" { "x" }
+    else if ev == "s" or ev == "stand" { "z" }
+    else if ev == "double" { "d" }
+    else { ev }
+
+soft : List(U64) -> Bool
+soft = |hand| {
+    low : U64
+    low = List.fold(hand, 0, |n, c| n + (if c % 13 >= 9 { 10 } else { c % 13 + 1 }))
+    low <= 11 and List.any(hand, |c| c % 13 == 0)
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, ev|
+update = |m, _pid, raw| {
+    ev = canonical(raw)
     if ev == "reset" { init(m.seed) }
     else if outcome(m) != "in_progress" { m }
     else if !m.active { if ev == "x" { deal(m) } else { m } }
     else if ev == "z" { settle({ ..m, logbook: "${m.logbook}z" }, 2) }
     else if ev == "x" or (ev == "d" and can_double(m)) {
-        player = List.append(m.player, at(m.reserve, 0))
+        player = List.append(m.player, (List.get(m.reserve, 0) ?? 0))
         hit = {
             ..m, player: player, reserve: List.drop_first(m.reserve, 1),
             logbook: "${m.logbook}${ev}",
@@ -154,23 +155,24 @@ update = |m, _pid, ev|
         else if total(player) >= 21 { settle(hit, 2) }
         else { hit }
     } else { m }
+}
 
 view : Model -> Str
 view = |m| {
-    head = "VELVET 21  ${m.rounds.to_str()}/5  Play chips ${m.chips.to_str()}"
+    head = "VELVET 21  hand ${(if m.rounds >= 5 { 5 } else { m.rounds + 1 }).to_str()}/5  Play chips ${m.chips.to_str()}  Goal >10"
     empty = List.is_empty(m.player)
-    visible = if m.active { [at(m.dealer, 0)] } else { m.dealer }
-    d_label = if empty { "-" } else if m.active { "?" } else { total(visible).to_str() }
+    visible = if m.active { [(List.get(m.dealer, 0) ?? 0)] } else { m.dealer }
+    d_label = if empty { "-" } else if m.active { "shows ${total(visible).to_str()}" } else { total(visible).to_str() }
     d_cards = if empty { "?? ??" } else if m.active { "${faces(visible)} ??" } else { faces(visible) }
-    p_label = if empty { "-" } else { total(m.player).to_str() }
+    p_label = if empty { "-" } else if soft(m.player) { "${total(m.player).to_str()} soft" } else { total(m.player).to_str() }
     p_cards = if empty { "?? ??" } else { faces(m.player) }
     table = "Dealer ${d_label}\n${d_cards}\nYou ${p_label}\n${p_cards}"
     result = outcome(m)
     prompt =
         if result != "in_progress" { "${result}  reset to replay" }
-        else if !m.active { "X deal for 2 chips   Goal >10" }
-        else if can_double(m) { "X hit  Z stand  D double for 4" }
-        else { "X hit  Z stand" }
+        else if !m.active { "[Deal] for 2 chips  Type 'deal'" }
+        else if can_double(m) { "[H]it  [S]tand  [D]ouble for 4  Type 'hit', 'stand' or 'double'" }
+        else { "[H]it  [S]tand  Type 'hit' or 'stand'" }
     "${head}\n${table}\n${m.status}\n${prompt}"
 }
 
@@ -195,17 +197,11 @@ records = |m| {
     "{\"chips\":${chips},\"rounds\":${rounds},\"app_result\":{\"app_id\":\"velvet-twenty-one\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}\"}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 seed_value : List(U8) -> U64
-seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 11 }))) {
+seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 11 }))) {
     Ok(n) => if n >= 10000000000 { n - 10000000000 } else { 0 }
     Err(_) => 0
 }
@@ -224,7 +220,7 @@ restore = |s| {
     if List.len(bytes) < 13 or List.len(bytes) > 68 {
         init(0)
     } else {
-        candidate = play(init(seed_value(bytes)), as_text(List.drop_first(bytes, 13)))
+        candidate = play(init(seed_value(bytes)), RocText.text_of(List.drop_first(bytes, 13)))
         if snapshot(candidate) == s { candidate } else { init(0) }
     }
 }
@@ -255,3 +251,12 @@ expect {
     restore(snapshot(pending)) == pending and update(pending, 1, "reset") == init(2147483645)
 }
 expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)
+
+# Lane RA: button/word aliases equal the old keys and log canonically.
+expect update(init(0), 1, "deal") == update(init(0), 1, "x")
+expect play(init(0), "xhsxsxsxsxs") == finish
+expect restore(snapshot(play(init(0), "xhsz"))) == play(init(0), "xxzz")
+expect {
+    dealt = update(init(0), 1, "deal")
+    Str.contains(view(dealt), "[H]it") and Str.contains(view(dealt), "shows ")
+}

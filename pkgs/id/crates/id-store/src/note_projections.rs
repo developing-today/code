@@ -163,7 +163,7 @@ pub fn outline_entries(tree: &BlockTree) -> Vec<OutlineEntry<'_>> {
     fn walk<'a>(block: &'a Block, depth: usize, out: &mut Vec<OutlineEntry<'a>>) {
         out.push(OutlineEntry { block, depth });
         for child in &block.children {
-            walk(child, depth + 1, out);
+            walk(child, depth.saturating_add(1), out);
         }
     }
     for block in &tree.blocks {
@@ -194,7 +194,13 @@ pub fn folded_entries<'a>(
         out.push(OutlineEntry { block, depth });
         let hide_children = collapsed.contains(&block.id);
         for child in &block.children {
-            walk(child, depth + 1, hidden || hide_children, collapsed, out);
+            walk(
+                child,
+                depth.saturating_add(1),
+                hidden || hide_children,
+                collapsed,
+                out,
+            );
         }
     }
     for block in &tree.blocks {
@@ -214,7 +220,7 @@ pub fn hoisted_entries<'a>(tree: &'a BlockTree, focus: &BlockId) -> Option<Vec<O
     fn walk<'a>(block: &'a Block, depth: usize, out: &mut Vec<OutlineEntry<'a>>) {
         out.push(OutlineEntry { block, depth });
         for child in &block.children {
-            walk(child, depth + 1, out);
+            walk(child, depth.saturating_add(1), out);
         }
     }
     walk(root, 0, &mut out);
@@ -444,7 +450,7 @@ pub fn database_view<'a>(
                 def.columns
                     .iter()
                     .position(|c| c == sort_col)
-                    .and_then(|i| r.cells[i].clone())
+                    .and_then(|i| r.cells.get(i).copied().flatten())
             };
             let ord = compare_values(key(a), key(b));
             match dir {

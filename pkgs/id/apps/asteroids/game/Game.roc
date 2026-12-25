@@ -3,6 +3,8 @@ import lib.RocJson
 import lib.Screen
 import graph.RunGraph
 import sim.SimSnapshot
+import lib.RocText
+import rng.Rng
 
 # Asteroids: deterministic fixed-point integer physics arcade game.
 #
@@ -91,10 +93,10 @@ inactive_ufo = { active: Bool.False, kind: "large", x: 0, y: 0, vx: 0, vy: 0, fi
 init : U64 -> Model
 init = |seed| {
     r0 = if seed == 0 { 2685821657736338717 } else { seed }
-    r1 = xorshift(r0)
-    r2 = xorshift(r1)
-    r3 = xorshift(r2)
-    r4 = xorshift(r3)
+    r1 = Rng.step(r0)
+    r2 = Rng.step(r1)
+    r3 = Rng.step(r2)
+    r4 = Rng.step(r3)
     a1 = {
         x: 600 + (r1 % 2600).to_i64_wrap(),
         y: 250 + (r2 % 250).to_i64_wrap(),
@@ -138,7 +140,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, ev|
     match RocJson.decode(ev) {
         Ok(event) =>
-            if string_field(event, "cap") == "time.tick" {
+            if RocJson.get_string_or(event, "cap", "") == "time.tick" {
                 if model.paused { model } else { tick(model) }
             } else {
                 handle_input(model, ev)
@@ -151,7 +153,7 @@ handle_input = |model, ev|
     if ev == " " {
         if model.paused { model } else { fire(model) }
     } else {
-        trimmed = trim_ascii(ev)
+        trimmed = RocText.trim(ev)
         if trimmed == "pause" {
             toggle_pause(model)
         } else if trimmed == "resume" {
@@ -164,6 +166,8 @@ handle_input = |model, ev|
             model
         } else if trimmed == "thrust" {
             thrust(model)
+        } else if trimmed == "brake" {
+            brake(model)
         } else if trimmed == "fire" {
             fire(model)
         } else if trimmed == "tick" {
@@ -214,6 +218,7 @@ apply_key = |model, key|
                 } else {
                     match key {
                         Up | Char("w") | Char("W") => thrust(model)
+                        Down | Char("s") | Char("S") => brake(model)
                         Left | Char("a") | Char("A") => rotate_left(model)
                         Right | Char("d") | Char("D") => rotate_right(model)
                         Char(" ") => fire(model)
@@ -246,13 +251,19 @@ thrust = |model|
         }
     }
 
+## Brake halves drift so thrust overshoot is recoverable without a
+## full opposite burn (the old ship could only accelerate).
+brake : Model -> Model
+brake = |model|
+    if model.phase != "playing" { model } else { { ..model, ship_vx: model.ship_vx / 2, ship_vy: model.ship_vy / 2 } }
+
 hyperspace : Model -> Model
 hyperspace = |model|
     if model.phase != "playing" {
         model
     } else {
-        r1 = xorshift(model.rng)
-        r2 = xorshift(r1)
+        r1 = Rng.step(model.rng)
+        r2 = Rng.step(r1)
         nx = (r1 % arena_w.to_u64_wrap()).to_i64_wrap()
         ny = (r2 % arena_h.to_u64_wrap()).to_i64_wrap()
         { ..model, rng: r2, ship_x: nx, ship_y: ny, ship_vx: 0, ship_vy: 0, invuln: 24 }
@@ -383,8 +394,8 @@ advance_shot = |v, shot| {
                     if hit.size == 1 {
                         { ..v, rocks: others, score: v.score + 100 }
                     } else {
-                        r1 = xorshift(v.rng)
-                        r2 = xorshift(r1)
+                        r1 = Rng.step(v.rng)
+                        r2 = Rng.step(r1)
                         kx = 6 + (r1 % 8).to_i64_wrap()
                         ky = 6 + (r2 % 8).to_i64_wrap()
                         c1 = {
@@ -419,8 +430,8 @@ spawn_wave : U64, U64 -> { list : List(Asteroid), rng : U64 }
 spawn_wave = |wave, rng_in| {
     count = if wave >= 5 { 6 } else { wave + 1 }
     List.fold_with_index(List.repeat(0, count), { list: [], rng: rng_in }, |acc, _, i| {
-        r1 = xorshift(acc.rng)
-        r2 = xorshift(r1)
+        r1 = Rng.step(acc.rng)
+        r2 = Rng.step(r1)
         side : I64
         side = if i % 2 == 0 { 1 } else { -1 }
         a = {
@@ -465,8 +476,8 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
     if !ufo.active {
         # Spawn UFO ONLY when ticks >= 180 (wave-1 short traces are 100% untouched!)
         if next_ticks >= 180 and next_ticks % 180 == 0 {
-            r1 = xorshift(rng_in)
-            r2 = xorshift(r1)
+            r1 = Rng.step(rng_in)
+            r2 = Rng.step(r1)
             kind = if wave >= 3 and (r1 % 2 == 0) { "small" } else { "large" }
             dir : I64
             dir = if r1 % 2 == 0 { 1 } else { -1 }
@@ -483,7 +494,7 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
         }
     } else {
         # Move active UFO; jink vertically every 30 ticks; despawn if crossing opposite edge after 120 ticks
-        r1 = if next_ticks % 30 == 0 { xorshift(rng_in) } else { rng_in }
+        r1 = if next_ticks % 30 == 0 { Rng.step(rng_in) } else { rng_in }
         next_vy =
             if next_ticks % 30 == 0 {
                 rem = r1 % 3
@@ -494,7 +505,7 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
         nx = wrap_i64(ufo.x + ufo.vx, arena_w)
         ny = wrap_i64(ufo.y + next_vy, arena_h)
         if ufo.fire_cd <= 1 and List.len(moved_shots) < 3 {
-            r2 = xorshift(r1)
+            r2 = Rng.step(r1)
             ang =
                 if ufo.kind == "small" {
                     aim_angle_to(nx, ny, ship_x, ship_y)
@@ -669,14 +680,6 @@ wrap_i64 = |v, lim| {
 clamp_i64 : I64, I64, I64 -> I64
 clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 # --- rendering -------------------------------------------------------------
 
 plain : { fg : U8, bg : U8, bold : Bool }
@@ -685,7 +688,7 @@ plain = { fg: 0, bg: 0, bold: Bool.False }
 view : Model -> Str
 view = |model| {
     badge = if model.paused { " [PAUSED]" } else if model.invuln > 0 { " [SHLD]" } else { "" }
-    hud = "ASTEROIDS S:${model.score.to_str()} L:${model.lives.to_str()} W${model.wave.to_str()}${badge}"
+    hud = "ASTEROIDS S:${model.score.to_str()} L:${model.lives.to_str()} W${model.wave.to_str()} ROCKS:${List.len(model.asteroids).to_str()}${badge}"
     s0 = Screen.put_text(Screen.new(40, 22), 0, 0, hud, { fg: 226, bg: 0, bold: Bool.True })
     s1 = List.fold(model.asteroids, s0, |scr, a| {
         cx = (a.x / 100).to_u64_wrap()
@@ -711,7 +714,7 @@ view = |model| {
     sy = 1 + (model.ship_y / 100).to_u64_wrap()
     ship_ch = ship_glyph(model.angle)
     s2 = Screen.put_text(trails, sx, sy, ship_ch, { fg: 51, bg: 0, bold: Bool.True })
-    foot = if model.phase == "lost" { "GAME OVER   R to restart" } else { "A/D turn W thrust SPC fire H jump P pause" }
+    foot = if model.phase == "lost" { "GAME OVER [R] restart" } else { "[<][>] turn [^] thrust [v] brake [FIRE] [H] jump [P]" }
     Screen.render_json(Screen.put_text(s2, 0, 21, foot, plain))
 }
 
@@ -893,8 +896,8 @@ parse_ufo = |doc|
     match RocJson.get(doc, "ufo") {
         Err(_) => inactive_ufo
         Ok(u) => {
-            act = bool_field(u, "active", Bool.False)
-            raw_k = string_field(u, "kind")
+            act = RocJson.get_bool_or(u, "active", Bool.False)
+            raw_k = RocJson.get_string_or(u, "kind", "")
             k = if raw_k == "small" { "small" } else { "large" }
             {
                 active: act,
@@ -957,19 +960,19 @@ restore = |text|
                     init(0)
                 } else {
                     fresh = init(0)
-                    raw_phase = string_field(doc, "phase")
+                    raw_phase = RocJson.get_string_or(doc, "phase", "")
                     phase = if raw_phase == "lost" { "lost" } else { "playing" }
-                    asts = List.fold(array_field(doc, "asteroids"), [], |acc, item|
+                    asts = List.fold(RocJson.get_array_or(doc, "asteroids", []), [], |acc, item|
                         match parse_ast(item) {
                             Ok(a) => List.append(acc, a)
                             Err(_) => acc
                         })
-                    shots = List.fold(List.take_first(array_field(doc, "shots"), 4), [], |acc, item|
+                    shots = List.fold(List.take_first(RocJson.get_array_or(doc, "shots", []), 4), [], |acc, item|
                         match parse_shot(item) {
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
                         })
-                    ufo_shots = List.fold(List.take_first(array_field(doc, "ufo_shots"), 3), [], |acc, item|
+                    ufo_shots = List.fold(List.take_first(RocJson.get_array_or(doc, "ufo_shots", []), 3), [], |acc, item|
                         match parse_shot(item) {
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
@@ -996,8 +999,8 @@ restore = |text|
                         lives: u64_field(doc, "lives", 3),
                         wave: u64_field(doc, "wave", 1),
                         ticks: u64_field(doc, "ticks", 0),
-                        paused: bool_field(doc, "paused", Bool.False),
-                        next_tick_assisted: bool_field(doc, "next_tick_assisted", Bool.False),
+                        paused: RocJson.get_bool_or(doc, "paused", Bool.False),
+                        next_tick_assisted: RocJson.get_bool_or(doc, "next_tick_assisted", Bool.False),
                         phase: phase,
                     }
                 }
@@ -1031,31 +1034,6 @@ encode_or_crash = |value|
         Err(_) => crash "asteroids attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |doc, key, fallback|
-    match RocJson.as_bool(field(doc, key)) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-
 parse_u64 : RocJson, U64 -> U64
 parse_u64 = |val, fallback|
     match RocJson.as_number(val) {
@@ -1079,32 +1057,10 @@ parse_i64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
+i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
 
 # --- tests -----------------------------------------------------------------
 
@@ -1223,4 +1179,14 @@ expect {
     near_10k = { ..range_start, score: 9950, ufo: { active: Bool.True, kind: "large", x: 2150, y: 1000, vx: 0, vy: 0, fire_cd: 30 } }
     hit_10k = tick(fire(near_10k))
     hit_10k.score == 10150 and hit_10k.lives == 4 and hit_10k.next_extra_life == 20000
+}
+
+# Brake: S / down / brake word all halve drift; footer declares buttons.
+expect {
+    drifting = { ..range_start, ship_vx: 80, ship_vy: -40 }
+    braked = update(drifting, 1, "s")
+    braked.ship_vx == 40 and braked.ship_vy == -20 and
+    update(drifting, 1, "brake") == braked and
+    update(braked, 1, "s").ship_vx == 20 and
+    Str.contains(view(range_start), "ROCKS:1")
 }

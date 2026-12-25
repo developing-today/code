@@ -121,7 +121,12 @@ fn thin_golden_vectors_match_pinned_cross_crate_hex() {
     .unwrap();
 
     for (name, bytes, expected_hex, expected_msg) in [
-        ("THIN_VEC_SUBSCRIBE", &subscribe, THIN_VEC_SUBSCRIBE, &subscribe_msg),
+        (
+            "THIN_VEC_SUBSCRIBE",
+            &subscribe,
+            THIN_VEC_SUBSCRIBE,
+            &subscribe_msg,
+        ),
         ("THIN_VEC_CONFIRM", &confirm, THIN_VEC_CONFIRM, &confirm_msg),
         ("THIN_VEC_HEAD", &head, THIN_VEC_HEAD, &head_msg),
         ("THIN_VEC_STRIP", &strip, THIN_VEC_STRIP, &strip_msg),
@@ -301,12 +306,23 @@ fn rich_profile_validation_and_negative_cases() {
     ] {
         let mut a = good_asset.clone();
         a.url = bad_url.to_owned();
-        assert!(a.validate().is_err(), "expected rejection for URL: {bad_url}");
+        assert!(
+            a.validate().is_err(),
+            "expected rejection for URL: {bad_url}"
+        );
     }
-    for bad_mime in ["image/png\r\nX-Inject: 1", "image/png; charset=utf-8", "nope", "a/b/c"] {
+    for bad_mime in [
+        "image/png\r\nX-Inject: 1",
+        "image/png; charset=utf-8",
+        "nope",
+        "a/b/c",
+    ] {
         let mut a = good_asset.clone();
         a.content_type = bad_mime.to_owned();
-        assert!(a.validate().is_err(), "expected rejection for MIME: {bad_mime}");
+        assert!(
+            a.validate().is_err(),
+            "expected rejection for MIME: {bad_mime}"
+        );
     }
 }
 
@@ -352,7 +368,10 @@ proptest! {
 /// BiDi/ZWSP/BOM identifiers.
 #[test]
 fn rich_and_thin_r2_regression_guards() {
-    use id_sync::profile_negotiation::{CAP_PREFETCH_HINTS, EXT_CHUNK_META, EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE};
+    use id_sync::profile_negotiation::{
+        CAP_PREFETCH_HINTS, EXT_CHUNK_META, EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE,
+        EXT_WIRE_PROFILE,
+    };
     use id_sync::wire_frame::{FLAG_COMPRESSED, FrameKind, FrameV1, SCHEMA_MAJOR};
 
     let good_asset = AssetDescriptor {
@@ -379,7 +398,10 @@ fn rich_and_thin_r2_regression_guards() {
     ] {
         let mut a = good_asset.clone();
         a.url = smuggled.to_owned();
-        assert!(a.validate().is_err(), "expected URL rejection for {smuggled:?}");
+        assert!(
+            a.validate().is_err(),
+            "expected URL rejection for {smuggled:?}"
+        );
     }
 
     // Rich decode rejects flags != 0.
@@ -415,97 +437,112 @@ fn rich_and_thin_r2_regression_guards() {
         false,
     )
     .unwrap();
-    let hello = cli_no_prefetch.start_hello([1; 32], None, 1, [0x44; 16]).unwrap();
+    let hello = cli_no_prefetch
+        .start_hello([1; 32], None, 1, [0x44; 16])
+        .unwrap();
     let (no_prefetch_sess, _) = srv.accept_hello_frame(&hello, [2; 32], None, 2).unwrap();
-    assert!(encode_rich_frame(
-        &no_prefetch_sess,
-        [1; 32],
-        None,
-        1,
-        1,
-        1,
-        QosTier::StateReliable,
-        SyncState::Live,
-        None,
-        &RichMessage::Prefetch(PrefetchHint {
-            room_ids: vec!["lobby".to_owned()],
-            cabinet_ids: vec![],
-            priority: 1,
-        }),
-    )
-    .is_err());
+    assert!(
+        encode_rich_frame(
+            &no_prefetch_sess,
+            [1; 32],
+            None,
+            1,
+            1,
+            1,
+            QosTier::StateReliable,
+            SyncState::Live,
+            None,
+            &RichMessage::Prefetch(PrefetchHint {
+                room_ids: vec!["lobby".to_owned()],
+                cabinet_ids: vec![],
+                priority: 1,
+            }),
+        )
+        .is_err()
+    );
 
     // thin_codec rejects zero-dim/empty DisplayStrip.
     for (w, h, bytes) in [(0, 0, vec![]), (0, 2, vec![])] {
-        assert!(encode_thin_frame(
-            [1; 32],
-            1,
-            1,
-            1,
-            QosTier::PresenceBestEffort,
-            SyncState::Live,
-            &ThinMessage::DisplayStrip {
-                room_id: "lobby".to_owned(),
-                frame_id: 1,
-                strip_index: 0,
-                strip_count: 1,
-                y_offset: 0,
-                width: w,
-                height: h,
-                rgb565_bytes: bytes,
-            },
-        )
-        .is_err());
+        assert!(
+            encode_thin_frame(
+                [1; 32],
+                1,
+                1,
+                1,
+                QosTier::PresenceBestEffort,
+                SyncState::Live,
+                &ThinMessage::DisplayStrip {
+                    room_id: "lobby".to_owned(),
+                    frame_id: 1,
+                    strip_index: 0,
+                    strip_count: 1,
+                    y_offset: 0,
+                    width: w,
+                    height: h,
+                    rgb565_bytes: bytes,
+                },
+            )
+            .is_err()
+        );
     }
 
     // thin_codec rejects BiDi, ZWSP, BOM, and control chars in room_id, form_id, action_id.
-    for ch in ['\x07', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{feff}'] {
+    for ch in [
+        '\x07', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}', '\u{2069}',
+        '\u{feff}',
+    ] {
         let bad = format!("x{ch}y");
-        assert!(encode_thin_frame(
-            [1; 32],
-            1,
-            1,
-            1,
-            QosTier::ControlCritical,
-            SyncState::Live,
-            &ThinMessage::ConfirmAct {
-                room_id: bad.clone(),
-                correlation_seq: 1,
-                form_id: "f".to_owned(),
-                action_id: "a".to_owned(),
-            },
-        )
-        .is_err());
-        assert!(encode_thin_frame(
-            [1; 32],
-            1,
-            1,
-            1,
-            QosTier::ControlCritical,
-            SyncState::Live,
-            &ThinMessage::ConfirmAct {
-                room_id: "lobby".to_owned(),
-                correlation_seq: 1,
-                form_id: bad.clone(),
-                action_id: "a".to_owned(),
-            },
-        )
-        .is_err());
-        assert!(encode_thin_frame(
-            [1; 32],
-            1,
-            1,
-            1,
-            QosTier::ControlCritical,
-            SyncState::Live,
-            &ThinMessage::ConfirmAct {
-                room_id: "lobby".to_owned(),
-                correlation_seq: 1,
-                form_id: "f".to_owned(),
-                action_id: bad,
-            },
-        )
-        .is_err());
+        assert!(
+            encode_thin_frame(
+                [1; 32],
+                1,
+                1,
+                1,
+                QosTier::ControlCritical,
+                SyncState::Live,
+                &ThinMessage::ConfirmAct {
+                    room_id: bad.clone(),
+                    correlation_seq: 1,
+                    form_id: "f".to_owned(),
+                    action_id: "a".to_owned(),
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            encode_thin_frame(
+                [1; 32],
+                1,
+                1,
+                1,
+                QosTier::ControlCritical,
+                SyncState::Live,
+                &ThinMessage::ConfirmAct {
+                    room_id: "lobby".to_owned(),
+                    correlation_seq: 1,
+                    form_id: bad.clone(),
+                    action_id: "a".to_owned(),
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            encode_thin_frame(
+                [1; 32],
+                1,
+                1,
+                1,
+                QosTier::ControlCritical,
+                SyncState::Live,
+                &ThinMessage::ConfirmAct {
+                    room_id: "lobby".to_owned(),
+                    correlation_seq: 1,
+                    form_id: "f".to_owned(),
+                    action_id: bad,
+                },
+            )
+            .is_err()
+        );
     }
 
     // thin_codec::decode_thin_frame rejects 0x0024, unknown 0x0099, and unsorted TLVs.
@@ -735,4 +772,3 @@ fn oracle_thin_codec_matches_hw_shell_strictness() {
         "thin_codec must reject PresenceDelta sync_state mismatch"
     );
 }
-

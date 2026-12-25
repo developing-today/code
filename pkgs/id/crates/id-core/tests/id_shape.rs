@@ -168,7 +168,7 @@ fn unknown_version_and_profile_and_kind_are_classified() {
     assert_eq!(
         Id::parse_bytes(&bytes),
         Err(IdShapeError::UnsupportedProfile {
-            profile: "tag 0x09".to_string(),
+            profile: "tag 0x09".to_owned(),
         })
     );
     // Unknown profile token in text form.
@@ -177,7 +177,7 @@ fn unknown_version_and_profile_and_kind_are_classified() {
             "content/sha-256.e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         ),
         Err(IdShapeError::UnsupportedProfile {
-            profile: "sha-256".to_string(),
+            profile: "sha-256".to_owned(),
         })
     );
     // Unknown derived kind tag.
@@ -225,7 +225,7 @@ fn profile_policy_is_configured_dispatch() {
     assert_eq!(
         Id::parse_bytes_with(&Id::Content(atlas).to_bytes(), &raw_only),
         Err(IdShapeError::UnsupportedProfile {
-            profile: "atlas-chunk-sha256-utf8".to_string(),
+            profile: "atlas-chunk-sha256-utf8".to_owned(),
         })
     );
     assert_eq!(

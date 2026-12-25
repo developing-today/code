@@ -18,7 +18,10 @@ pub(super) fn inspect_manifest(
 ) -> Result<String> {
     if let Some(digest) = expected_digest {
         ensure!(
-            digest.len() == 64 && digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
             "expected manifest digest must be 64 lowercase hexadecimal characters"
         );
     }
@@ -61,9 +64,8 @@ pub(super) fn inspect_manifest(
         });
         return Ok(format!("{report}\n"));
     }
-    let mut report = String::from(
-        "Offline parity preview (no live host, release trust, or admission check)\n",
-    );
+    let mut report =
+        String::from("Offline parity preview (no live host, release trust, or admission check)\n");
     report.push_str(&card);
     Ok(report)
 }

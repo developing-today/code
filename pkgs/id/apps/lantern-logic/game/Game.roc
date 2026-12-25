@@ -14,6 +14,11 @@
 #
 # Board squares are 0 for blank, 1 for a lantern and 2 for a dot, a note that
 # the square is dark. Windows are 0 for none, else one more than the count.
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
+
 Model : {
     seed : U64, difficulty : U64, side : U64, truth : List(U64), windows : List(U64),
     row_clues : List(U64), col_clues : List(U64), board : List(U64),
@@ -42,32 +47,12 @@ max_path = 900
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 gap : U64, U64 -> U64
 gap = |a, b| if a > b { a - b } else { b - a }
 
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
 
 ## ---- puzzles -----------------------------------------------------------------
 
@@ -78,7 +63,7 @@ side_of = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 6 } el
 
 ## The squares around square i, corners included.
 around : U64, U64 -> List(U64)
-around = |n, i| List.keep_if(indices(n * n), |j| j != i and gap(j / n, i / n) <= 1 and gap(j % n, i % n) <= 1)
+around = |n, i| List.keep_if(RocList.indices(n * n), |j| j != i and gap(j / n, i / n) <= 1 and gap(j % n, i % n) <= 1)
 
 ## How many of the squares around i are set in a 0/1 grid.
 lit_around : U64, List(U64), U64 -> U64
@@ -88,21 +73,21 @@ Clues : { rows : List(U64), cols : List(U64) }
 
 clues_of : U64, List(U64) -> Clues
 clues_of = |n, grid| {
-    rows = List.map(indices(n), |r| total(List.sublist(grid, { start: r * n, len: n })))
-    cols = List.map(indices(n), |c| List.fold(indices(n), 0, |a, r| a + (List.get(grid, r * n + c) ?? 0)))
+    rows = List.map(RocList.indices(n), |r| total(List.sublist(grid, { start: r * n, len: n })))
+    cols = List.map(RocList.indices(n), |c| List.fold(RocList.indices(n), 0, |a, r| a + (List.get(grid, r * n + c) ?? 0)))
     { rows, cols }
 }
 
 ## Every row pattern with no two switches side by side.
 patterns : U64 -> List(List(U64))
-patterns = |n| List.fold(indices(n), [[]], |acc, _k| List.fold(acc, [], |out, p| {
+patterns = |n| List.fold(RocList.indices(n), [[]], |acc, _k| List.fold(acc, [], |out, p| {
     with_off = List.append(out, List.append(p, 0))
     if (List.last(p) ?? 0) == 0 { List.append(with_off, List.append(p, 1)) } else { with_off }
 }))
 
 ## A row that touches no switch of the row above it, straight or diagonal.
 clear_of : List(U64), List(U64), U64 -> Bool
-clear_of = |above, p, n| !List.any(indices(n), |c| {
+clear_of = |above, p, n| !List.any(RocList.indices(n), |c| {
     is_on = List.get(p, c) ?? 0
     left = if c > 0 { List.get(above, c - 1) ?? 0 } else { 0 }
     right = List.get(above, c + 1) ?? 0
@@ -113,7 +98,7 @@ clear_of = |above, p, n| !List.any(indices(n), |c| {
 windows_hold : Puzzle, List(U64), U64 -> Bool
 windows_hold = |pz, grid, r| {
     n = pz.side
-    !List.any(indices(n), |c| {
+    !List.any(RocList.indices(n), |c| {
         w = List.get(pz.windows, r * n + c) ?? 0
         w != 0 and lit_around(n, grid, r * n + c) + 1 != w
     })
@@ -123,9 +108,9 @@ fits : Puzzle, List(U64), List(U64), U64, List(U64) -> Bool
 fits = |pz, grid, colsum, r, p| {
     n = pz.side
     count_ok = total(p) == (List.get(pz.row_clues, r) ?? 0)
-    dark_windows = !List.any(indices(n), |c| (List.get(p, c) ?? 0) == 1 and (List.get(pz.windows, r * n + c) ?? 0) != 0)
+    dark_windows = !List.any(RocList.indices(n), |c| (List.get(p, c) ?? 0) == 1 and (List.get(pz.windows, r * n + c) ?? 0) != 0)
     above = if r > 0 { List.sublist(grid, { start: (r - 1) * n, len: n }) } else { [] }
-    cols_ok = !List.any(indices(n), |c| (List.get(colsum, c) ?? 0) + (List.get(p, c) ?? 0) > (List.get(pz.col_clues, c) ?? 0))
+    cols_ok = !List.any(RocList.indices(n), |c| (List.get(colsum, c) ?? 0) + (List.get(p, c) ?? 0) > (List.get(pz.col_clues, c) ?? 0))
     if !count_ok or !dark_windows or !cols_ok or !clear_of(above, p, n) {
         Bool.False
     } else if r > 0 {
@@ -161,7 +146,7 @@ place = |n, acc, left, tries|
     if left == 0 or tries == 0 {
         acc
     } else {
-        d = sample(acc.rng, n * n)
+        d = Rng.park_miller_sample(acc.rng, n * n)
         crowded = (List.get(acc.grid, d.index) ?? 0) == 1 or lit_around(n, acc.grid, d.index) > 0
         if crowded {
             place(n, { rng: d.rng, grid: acc.grid }, left, tries - 1)
@@ -177,7 +162,7 @@ open_windows = |pz, truth, rng|
         pz
     } else {
         n = pz.side
-        d = sample(rng, n * n)
+        d = Rng.park_miller_sample(rng, n * n)
         taken = (List.get(truth, d.index) ?? 0) == 1 or (List.get(pz.windows, d.index) ?? 0) != 0
         if taken {
             open_windows(pz, truth, d.rng)
@@ -189,7 +174,7 @@ open_windows = |pz, truth, rng|
 
 ## The fixed tutorial: four switches and two windows.
 tutorial_truth : List(U64)
-tutorial_truth = List.map(indices(25), |i| if i == 1 or i == 8 or i == 15 or i == 22 { 1 } else { 0 })
+tutorial_truth = List.map(RocList.indices(25), |i| if i == 1 or i == 8 or i == 15 or i == 22 { 1 } else { 0 })
 
 Dealt : { truth : List(U64), puzzle : Puzzle }
 
@@ -199,7 +184,7 @@ deal = |seed, difficulty| {
     if difficulty == 1 {
         truth = tutorial_truth
         clues = clues_of(n, truth)
-        windows = List.map(indices(n * n), |i| if i == 6 or i == 12 { lit_around(n, truth, i) + 1 } else { 0 })
+        windows = List.map(RocList.indices(n * n), |i| if i == 6 or i == 12 { lit_around(n, truth, i) + 1 } else { 0 })
         { truth, puzzle: { side: n, row_clues: clues.rows, col_clues: clues.cols, windows } }
     } else {
         placed = place(n, { rng: seed + 1, grid: List.repeat(0, n * n) }, n, 400)
@@ -250,7 +235,7 @@ col_over = |m| {
 touching : Model -> Bool
 touching = |m| {
     lit = lamps(m)
-    List.any(indices(m.side * m.side), |i| (List.get(lit, i) ?? 0) == 1 and lit_around(m.side, lit, i) > 0)
+    List.any(RocList.indices(m.side * m.side), |i| (List.get(lit, i) ?? 0) == 1 and lit_around(m.side, lit, i) > 0)
 }
 
 ## A window with more lanterns around it than it shows.
@@ -261,7 +246,7 @@ window_over = |m, i| {
 }
 
 any_over : Model -> Bool
-any_over = |m| List.any(row_over(m), |b| b) or List.any(col_over(m), |b| b) or List.any(indices(m.side * m.side), |i| window_over(m, i))
+any_over = |m| List.any(row_over(m), |b| b) or List.any(col_over(m), |b| b) or List.any(RocList.indices(m.side * m.side), |i| window_over(m, i))
 
 switches : Model -> U64
 switches = |m| total(m.truth)
@@ -302,7 +287,7 @@ mark = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -342,8 +327,8 @@ grid_text = |m| {
     n = m.side
     rows = row_over(m)
     cols = col_over(m)
-    lines = List.map(indices(n), |r| {
-        cells = Str.join_with(List.map(indices(n), |c| cell_text(m, r, c)), "")
+    lines = List.map(RocList.indices(n), |r| {
+        cells = Str.join_with(List.map(RocList.indices(n), |c| cell_text(m, r, c)), "")
         clue = (List.get(m.row_clues, r) ?? 0).to_str()
         if (List.get(rows, r) ?? Bool.False) { "${cells}  ${clue} !" } else { "${cells}  ${clue}" }
     })
@@ -376,46 +361,31 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"lantern-logic\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Lantern Logic ${m.phase} on ${level_name(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"marks\":${m.marks.to_str()},\"switches\":${switches(m).to_str()},\"windows\":${window_count(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "lantern-logic", title: "Lantern Logic", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "marks", value: m.marks }, { name: "switches", value: switches(m) }, { name: "windows", value: window_count(m) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore deals the same puzzle and replays every mark.
 snapshot : Model -> Str
-snapshot = |m| "LL1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("LL1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("LL1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "LL1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
 lit_cells : List(U64) -> List(U64)
-lit_cells = |grid| List.keep_if(indices(List.len(grid)), |i| (List.get(grid, i) ?? 0) == 1)
+lit_cells = |grid| List.keep_if(RocList.indices(List.len(grid)), |i| (List.get(grid, i) ?? 0) == 1)
 
 set_cells : List(U64) -> List(U64)
-set_cells = |cells| List.keep_if(indices(List.len(cells)), |i| (List.get(cells, i) ?? 0) != 0)
+set_cells = |cells| List.keep_if(RocList.indices(List.len(cells)), |i| (List.get(cells, i) ?? 0) != 0)
 
 ## Seed 0 on Normal, one lantern per switch.
 route_zero : Str

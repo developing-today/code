@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
 
 # A two-player game of Farkle with six dice, first to 10,000 points.
 #
@@ -31,6 +33,7 @@ Model : {
     phase : Str,
     winner : Str,
     farkled : Str,
+    selected : List(U64),
 }
 
 Game := {}.{
@@ -55,12 +58,12 @@ target = 10000
 init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
-    { seed: seed, rng: rng, dice: [], left: 6, turn_points: 0, x_score: 0, o_score: 0, turn: "X", phase: "roll", winner: "", farkled: "" }
+    { seed: seed, rng: rng, dice: [], left: 6, turn_points: 0, x_score: 0, o_score: 0, turn: "X", phase: "roll", winner: "", farkled: "", selected: [] }
 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if model.winner != "" {
@@ -71,8 +74,10 @@ update = |model, _pid, ev| {
             roll(model)
         } else if action == "bank" and model.phase == "decide" {
             bank(model)
+        } else if model.phase == "keep" and action == "confirm" {
+            keep(model, keep_action(model.selected))
         } else if model.phase == "keep" {
-            keep(model, action)
+            keep_phase(model, action)
         } else {
             model
         }
@@ -88,7 +93,7 @@ roll = |model| {
         List.drop_last(six_slots, 6 - count),
         { rng: model.rng, dice: [] },
         |acc, _i| {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             { rng: next, dice: List.append(acc.dice, 1 + next % 6) }
         },
     )
@@ -99,17 +104,20 @@ roll = |model| {
     }
 }
 
-## Set aside the dice at the given positions ("k" then digits 1-6). Every
-## chosen die has to score, or nothing happens.
+## Set aside the dice at the given positions ("k" then digits 1-6, with spaces
+## or commas between them if you like). Every chosen die has to score, or
+## nothing happens.
 keep : Model, Str -> Model
 keep = |model, action| {
     bytes = Str.to_utf8(action)
-    positions = List.map(List.drop_first(bytes, 1), |b| b.to_u64() - 48)
+    digits = List.keep_if(List.drop_first(bytes, 1), |b| b != 32 and b != 44)
+    in_range = List.all(digits, |b| b >= 49 and b <= 54)
+    # Only digits have a position: subtracting 48 from anything lower overflows.
+    positions = if in_range { List.map(digits, |b| b.to_u64() - 48) } else { [] }
     first_is_k = match List.first(bytes) {
         Ok(b) => b == 107
         Err(_) => Bool.False
     }
-    in_range = List.all(List.drop_first(bytes, 1), |b| b >= 49 and b <= 54)
     distinct = List.all(positions, |p| List.len(List.keep_if(positions, |q| q == p)) == 1)
     shown = List.len(model.dice)
     if !first_is_k or List.len(positions) == 0 or !in_range or !distinct or !List.all(positions, |p| p <= shown) {
@@ -125,7 +133,7 @@ keep = |model, action| {
                 |entry| List.all(positions, |p| p != entry.position),
             )
             remaining = List.map(rest, |entry| entry.die)
-            { ..model, dice: remaining, left: List.len(remaining), turn_points: model.turn_points + points, phase: "decide" }
+            { ..model, dice: remaining, left: List.len(remaining), turn_points: model.turn_points + points, phase: "decide", selected: [] }
         }
     }
 }
@@ -148,19 +156,27 @@ bank = |model| {
 ## next and who last farkled.
 view : Model -> Str
 view = |model| {
-    dice = List.fold(model.dice, "", |acc, d| "${acc} ${d.to_str()}  ")
+    dice = (List.fold(model.dice, { text: "", position: 1 }, |acc, d| {
+        marked = if List.len(List.keep_if(model.selected, |p| p == acc.position)) > 0 {
+            "[${d.to_str()}] "
+        } else {
+            " ${d.to_str()}  "
+        }
+        { text: "${acc.text}${marked}", position: acc.position + 1 }
+    })).text
+    preview = selection_score(List.map(model.selected, |p| die_at(model.dice, p - 1)))
     turn = if model.winner != "" "-" else model.turn
     next = if model.winner != "" {
         "winner=${model.winner}"
     } else if model.phase == "keep" {
-        "next=keep"
+        "next=keep keep_score=${preview.to_str()}"
     } else if model.phase == "decide" {
         "next=roll or bank"
     } else {
         "next=roll"
     }
     note = if model.farkled != "" " (${model.farkled} farkled)" else ""
-    "${dice}\n[roll] [bank]\nX ${model.x_score.to_str()} | O ${model.o_score.to_str()}\nturn ${turn} ${model.turn_points.to_str()} points ${model.left.to_str()} dice left\n${next}${note}"
+    "${dice}\n[roll] [bank] [keep]\nX ${model.x_score.to_str()} | O ${model.o_score.to_str()}\nturn ${turn} ${model.turn_points.to_str()} points ${model.left.to_str()} dice left\n${next}${note}"
 }
 
 ## This program wants nothing from the host.
@@ -217,10 +233,20 @@ snapshot = |model| {
     } else {
         "r"
     }
-    dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
-    padding = bytes_to_str(List.drop_last(twenty_zeros, 14 + List.len(model.dice)), "")
+    dice = (List.fold(model.dice, { text: "", position: 1 }, |acc, d| {
+        ch = if List.len(List.keep_if(model.selected, |p| p == acc.position)) > 0 {
+            match List.get(["a", "b", "c", "d", "e", "f"], d - 1) {
+                Ok(s) => s
+                Err(_) => "0"
+            }
+        } else {
+            d.to_str()
+        }
+        { text: "${acc.text}${ch}", position: acc.position + 1 }
+    })).text
+    padding = RocText.text_of(List.drop_last(twenty_zeros, 14 + List.len(model.dice)))
     farkled = if model.farkled == "" "-" else model.farkled
-    "${model.turn}${phase}${model.left.to_str()}${dice}${padding}${pad(model.turn_points, 5)}${pad(model.x_score, 5)}${pad(model.o_score, 5)}${farkled}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${model.turn}${phase}${model.left.to_str()}${dice}${padding}${RocText.zero_pad(model.turn_points, 5)}${RocText.zero_pad(model.x_score, 5)}${RocText.zero_pad(model.o_score, 5)}${farkled}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: a known side and
@@ -233,8 +259,12 @@ restore = |text| {
     turn = byte_str(bytes, 0)
     phase_code = byte_str(bytes, 1)
     left = digit_at(bytes, 2)
-    shown = List.keep_if(List.map([3, 4, 5, 6, 7, 8], |i| digit_at(bytes, i)), |d| d != 0)
-    padded_ok = List.all([3, 4, 5, 6, 7, 8], |i| digit_at(bytes, i) <= 6)
+    shown = List.keep_if(List.map([3, 4, 5, 6, 7, 8], |i| face_at(bytes, i)), |d| d != 0)
+    selected = List.keep_if([1, 2, 3, 4, 5, 6], |p| byte_at(bytes, p + 2) >= 97 and byte_at(bytes, p + 2) <= 102)
+    padded_ok = List.all([3, 4, 5, 6, 7, 8], |i| {
+        b = byte_at(bytes, i)
+        (b == 48 or (b >= 49 and b <= 54) or (b >= 97 and b <= 102)) and ((i - 3 < List.len(shown)) == (face_at(bytes, i) != 0))
+    })
     turn_points = number_at(bytes, 9, 5)
     x_score = number_at(bytes, 14, 5)
     o_score = number_at(bytes, 19, 5)
@@ -255,7 +285,7 @@ restore = |text| {
     count = List.len(shown)
     fifty = turn_points % 50 == 0 and x_score % 50 == 0 and o_score % 50 == 0
     mover = if turn == "X" x_score else o_score
-    shape_ok = List.len(bytes) == 65 and (turn == "X" or turn == "O") and phase != "" and left <= 6 and padded_ok and fifty and rng != 0
+    shape_ok = List.len(bytes) == 65 and (turn == "X" or turn == "O") and phase != "" and left <= 6 and padded_ok and fifty and rng != 0 and (phase == "keep" or List.len(selected) == 0)
     farkle_ok = farkled == "-" or farkled == "X" or farkled == "O"
     phase_ok = if phase == "roll" {
         count == 0 and left == 6 and turn_points == 0
@@ -272,7 +302,7 @@ restore = |text| {
     } else {
         winner = if phase == "over" turn else ""
         who = if farkled == "-" "" else farkled
-        { seed: seed, rng: rng, dice: shown, left: left, turn_points: turn_points, x_score: x_score, o_score: o_score, turn: turn, phase: phase, winner: winner, farkled: who }
+        { seed: seed, rng: rng, dice: shown, left: left, turn_points: turn_points, x_score: x_score, o_score: o_score, turn: turn, phase: phase, winner: winner, farkled: who, selected: selected }
     }
 }
 
@@ -283,71 +313,7 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "farkle attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## One entry per die rolled; only the count matters.
 six_slots : List(U64)
@@ -363,7 +329,7 @@ other = |turn| if turn == "X" "O" else "X"
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -448,24 +414,54 @@ action_of = |ev|
         }
     }
 
-## A primary click: die i of row 0 (four columns per die) keeps that die,
+## The keep action naming exactly the selected positions.
+keep_action : List(U64) -> Str
+keep_action = |positions| List.fold(positions, "k", |acc, p| "${acc}${p.to_str()}")
+
+## In the keep phase, "t<position>" toggles a die in or out of the
+## selection (what a die click sends); anything else is a keep action.
+keep_phase : Model, Str -> Model
+keep_phase = |model, action| {
+    first_is_t = match List.first(Str.to_utf8(action)) {
+        Ok(b) => b == 116
+        Err(_) => Bool.False
+    }
+    if first_is_t toggle(model, action) else keep(model, action)
+}
+
+toggle : Model, Str -> Model
+toggle = |model, action| {
+    bytes = Str.to_utf8(action)
+    digit = digit_at(bytes, 1)
+    if List.len(bytes) != 2 or digit < 1 or digit > List.len(model.dice) {
+        model
+    } else if List.len(List.keep_if(model.selected, |p| p == digit)) > 0 {
+        { ..model, selected: List.keep_if(model.selected, |p| p != digit) }
+    } else {
+        { ..model, selected: List.append(model.selected, digit) }
+    }
+}
+
+## A primary click: die i of row 0 (four columns per die) selects that die,
 ## and the buttons on row 1 roll (columns 0-5) or bank (columns 7-12).
 ## Only the click-classified primary `release` counts.
 click_action : RocJson -> Str
 click_action = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     die = x / 4 + 1
     if !is_click {
         ""
     } else if y == 0 and x <= 23 {
-        "k${die.to_str()}"
+        "t${die.to_str()}"
     } else if y == 1 and x <= 5 {
         "roll"
     } else if y == 1 and x >= 7 and x <= 12 {
         "bank"
+    } else if y == 1 and x >= 14 and x <= 19 {
+        "confirm"
     } else {
         ""
     }
@@ -478,6 +474,22 @@ digit_at = |bytes, index|
         Ok(d) => if d >= 48 and d <= 57 d.to_u64() - 48 else 99
         Err(_) => 99
     }
+
+## The byte at `index` as a number; 0 when absent.
+byte_at : List(U8), U64 -> U64
+byte_at = |bytes, index|
+    match List.get(bytes, index) {
+        Ok(b) => b.to_u64()
+        Err(_) => 0
+    }
+
+## A die face in a snapshot slot: a digit, or a letter a-f for a selected
+## die showing 1-6; 0 for padding or anything else.
+face_at : List(U8), U64 -> U64
+face_at = |bytes, index| {
+    b = byte_at(bytes, index)
+    if b >= 49 and b <= 54 b - 48 else if b >= 97 and b <= 102 b - 96 else 0
+}
 
 twenty_zeros : List(U8)
 twenty_zeros = Str.to_utf8("00000000000000000000")
@@ -495,13 +507,6 @@ number_at = |bytes, start, width| {
 }
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 
@@ -521,7 +526,11 @@ expect scores_anything([2, 2, 3, 3, 4, 4]) and scores_anything([4, 4, 4, 2])
 
 # A roll shows dice from the seed; keeping scoring dice moves to a choice.
 expect run(3, ["roll"]).dice  == [4, 1, 4, 2, 6, 3] and run(3, ["roll"]).phase == "keep"
-expect view(run(3, ["roll"])) == " 4   1   4   2   6   3  \n[roll] [bank]\nX 0 | O 0\nturn X 0 points 6 dice left\nnext=keep"
+expect view(run(3, ["roll"])) == " 4   1   4   2   6   3  \n[roll] [bank] [keep]\nX 0 | O 0\nturn X 0 points 6 dice left\nnext=keep keep_score=0"
+
+# Text that is not a list of dice is ignored, whatever bytes it holds.
+expect List.all(["X 0", "k 0", "k/", "k!", "k", "k 7", "1 3"], |text| run(3, ["roll", text]) == run(3, ["roll"]))
+expect run(5, ["roll", "k 1, 2, 4 5 6"]) == run(5, ["roll", "k12456"]) and run(5, ["roll", "k12456"]).phase == "decide"
 expect {
     kept = run(3, ["roll", "k2"])
     kept.dice == [4, 4, 2, 6, 3] and kept.turn_points == 100 and kept.left == 5 and kept.phase == "decide"
@@ -547,7 +556,7 @@ whole : Model
 whole = run(5, ["roll", "k12456", "bank", "roll", "k1456", "bank", "roll", "k135", "bank", "roll", "k23456", "bank", "roll", "k36", "roll", "k1234", "bank", "roll", "k12356", "bank", "roll", "k2356", "bank", "roll", "k235", "roll", "k2", "roll", "k2", "bank", "roll", "k1235", "bank", "roll", "k234", "roll", "roll", "k12456", "bank", "roll", "k123", "bank", "roll", "k1236", "bank", "roll", "k25", "roll", "k12", "roll", "k2", "bank", "roll", "k3456", "bank", "roll", "k1456", "bank", "roll", "k12456", "bank", "roll", "k45", "roll", "k13", "bank", "roll", "k134", "roll", "k2", "roll", "roll", "k56", "roll", "k1", "roll", "k3", "bank", "roll", "k45", "roll", "k3", "bank", "roll", "k235", "roll", "roll", "k156", "roll", "k2", "bank", "roll", "k123456", "bank", "roll", "k1235", "bank", "roll", "k34", "roll", "k124", "bank", "roll", "k236", "roll", "k1", "roll", "k12", "bank", "roll", "k5", "roll", "k13", "roll", "k2", "bank", "roll", "k135", "bank", "roll", "k235", "roll", "k1", "roll", "roll", "k46", "roll", "k1", "roll", "k2", "bank", "roll", "k126", "bank", "roll", "k125", "roll", "k1", "bank", "roll", "k24", "roll", "k34", "roll", "k12", "bank", "roll", "k234", "roll", "k12", "bank"])
 
 expect whole.winner == "X" and whole.x_score == 10050 and whole.o_score == 8350 and whole.phase == "over"
-expect view(whole) == "\n[roll] [bank]\nX 10050 | O 8350\nturn - 0 points 6 dice left\nwinner=X"
+expect view(whole) == "\n[roll] [bank] [keep]\nX 10050 | O 8350\nturn - 0 points 6 dice left\nwinner=X"
 expect update(whole, 1, "roll") == whole
 expect Str.contains(records(whole), "\"summary\":\"X wins 10050-8350\"")
 expect Str.contains(records(whole), "\"outcome\":\"X\"")
@@ -577,7 +586,7 @@ click_release = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"ev
 press_at = "{\"environment\":\"android\",\"event\":\"press\",\"pointer_id\":0,\"type\":\"pointer\",\"x\":0,\"y\":1}"
 
 expect update(init(3), 1, click_release("2", "1")) == run(3, ["roll"])
-expect update(run(3, ["roll"]), 1, click_release("5", "0")) == run(3, ["roll", "k2"])
+expect update(run(3, ["roll"]), 1, click_release("5", "0")).selected == [2] and update(update(run(3, ["roll"]), 1, click_release("5", "0")), 1, click_release("15", "1")) == run(3, ["roll", "k2"])
 expect update(run(3, ["roll", "k2"]), 1, click_release("9", "1")) == run(3, ["roll", "k2", "bank"])
 expect update(init(3), 1, press_at) == init(3)
 expect update(init(3), 1, click_release("6", "1")) == init(3)
@@ -589,4 +598,20 @@ expect {
     restored = restore(snapshot(checkpoint))
     finished = List.fold(["roll", "k3", "bank", "roll", "k235", "roll", "roll", "k156", "roll", "k2", "bank", "roll", "k123456", "bank", "roll", "k1235", "bank", "roll", "k34", "roll", "k124", "bank", "roll", "k236", "roll", "k1", "roll", "k12", "bank", "roll", "k5", "roll", "k13", "roll", "k2", "bank", "roll", "k135", "bank", "roll", "k235", "roll", "k1", "roll", "roll", "k46", "roll", "k1", "roll", "k2", "bank", "roll", "k126", "bank", "roll", "k125", "roll", "k1", "bank", "roll", "k24", "roll", "k34", "roll", "k12", "bank", "roll", "k234", "roll", "k12", "bank"], restored, |m, ev| update(m, 1, ev))
     restored == checkpoint and finished == whole and records(finished) == records(whole)
+}
+
+# Clicking dice selects them and [keep] confirms, so a triple (worthless
+# one die at a time) is keepable by click; the selection round-trips.
+expect {
+    triple = restore("Xk6222155000000000000000-0000000000012345678900000000000000000009")
+    picked = List.fold(["t1", "t2", "t3"], triple, |m, ev| update(m, 1, ev))
+    kept = update(picked, 1, "confirm")
+    triple.dice == [2, 2, 2, 1, 5, 5] and selection_score([2]) == 0
+        and picked.selected == [1, 2, 3] and restore(snapshot(picked)) == picked
+        and Str.contains(view(picked), "[2] [2] [2]") and Str.contains(view(picked), "keep_score=200")
+        and kept.turn_points == 200 and kept.left == 3 and kept.phase == "decide" and kept.selected == []
+}
+expect {
+    m = run(3, ["roll", "t2", "t2"])
+    m.selected == [] and update(m, 1, "confirm") == m and update(m, 1, "t9") == m
 }

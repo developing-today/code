@@ -19,6 +19,8 @@
  * the whole shell (importing main.ts runs init()).
  */
 
+import { fetchWorldRequest } from "./world-http";
+
 /** The slice of the app object navigation needs (main.ts's IdApp). */
 type IdAppLike = {
   collab: unknown;
@@ -39,7 +41,7 @@ type FetchPartialOptions = {
 
 export type Navigation = {
   fetchPartial: (url: string, targetSelector: string, options?: FetchPartialOptions) => Promise<void>;
-  navigateTo: (url: string, pushUrl?: boolean) => Promise<void>;
+  navigateTo: (url: string, pushUrl?: boolean, closeEditorBeforeFetch?: boolean) => Promise<void>;
 };
 
 export function createNavigation(deps: NavigationDeps): Navigation {
@@ -62,11 +64,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
    * Fetch a URL and replace the innerHTML of a target element.
    * Used for partial page updates (search, pagination, tags WS refresh, peers auto-refresh).
    */
-  async function fetchPartial(
-    url: string,
-    targetSelector: string,
-    options?: FetchPartialOptions,
-  ): Promise<void> {
+  async function fetchPartial(url: string, targetSelector: string, options?: FetchPartialOptions): Promise<void> {
     if (options?.skipIfInFlight && partialInFlight.has(targetSelector)) return;
 
     const token = (partialTokens.get(targetSelector) ?? 0) + 1;
@@ -75,7 +73,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
     const generation = pageGeneration;
     const isCurrent = (): boolean => partialTokens.get(targetSelector) === token && generation === pageGeneration;
     try {
-      const response = await fetch(url, {
+      const response = await fetchWorldRequest(fetch, url, {
         headers: { "X-Partial-Request": "true" },
       });
       if (!isCurrent()) return;
@@ -87,7 +85,38 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (!isCurrent()) return;
       const target = document.querySelector(targetSelector);
       if (target) {
+        // Focus preservation (#26293): replacing innerHTML destroys the
+        // focused control when it lives inside the target, dropping
+        // keyboard focus to the document body. Record the invoking
+        // element before the swap so focus can return to its successor.
+        const active = document.activeElement;
+        const focusInside =
+          active instanceof HTMLElement && active !== target && target.contains(active) ? active : null;
+        const focusId = focusInside?.id || null;
+        const focusWasTextEntry =
+          focusInside !== null &&
+          (focusInside instanceof HTMLInputElement ||
+            focusInside instanceof HTMLTextAreaElement ||
+            focusInside instanceof HTMLSelectElement ||
+            focusInside.isContentEditable);
         target.innerHTML = html;
+        if (focusInside && document.activeElement !== focusInside) {
+          const byId = focusId ? document.getElementById(focusId) : null;
+          const successor = byId instanceof HTMLElement && target.contains(byId) ? byId : null;
+          if (successor) {
+            successor.focus();
+          } else if (!focusWasTextEntry) {
+            // The invoking control is gone: land on the view heading
+            // (or the target itself) instead of the document body.
+            // Text-entry fields are exempt — a background refresh must
+            // not yank a typist to a heading.
+            const fallback = target.querySelector<HTMLElement>("h1, h2, h3, h4, h5, h6") ?? target;
+            if (fallback instanceof HTMLElement) {
+              if (!fallback.hasAttribute("tabindex")) fallback.setAttribute("tabindex", "-1");
+              fallback.focus();
+            }
+          }
+        }
         // Only a committed file-list request may update the shareable URL.
         // Opening a file and returning via browser Back restores this page.
         if (targetSelector === "#file-list-content" && window.location.pathname === "/files") {
@@ -112,11 +141,19 @@ export function createNavigation(deps: NavigationDeps): Navigation {
    * Navigate to a URL by fetching it as a partial and swapping #main content.
    * Used by [data-nav] link clicks, programmatic navigation, and popstate.
    */
-  async function navigateTo(url: string, pushUrl: boolean = true): Promise<void> {
+  async function navigateTo(
+    url: string,
+    pushUrl: boolean = true,
+    closeEditorBeforeFetch: boolean = false,
+  ): Promise<void> {
     const token = ++navigationToken;
     const isCurrent = (): boolean => token === navigationToken;
     try {
-      const response = await fetch(url, {
+      const app = (window as unknown as Record<string, IdAppLike | undefined>).idApp;
+      if (closeEditorBeforeFetch && app?.collab) {
+        app.closeEditor();
+      }
+      const response = await fetchWorldRequest(fetch, url, {
         headers: { "X-Partial-Request": "true" },
       });
       if (!isCurrent()) return;
@@ -130,13 +167,11 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (!isCurrent()) return;
       const main = document.getElementById("main");
       if (main) {
-        // Close the editor only once this navigation is known to land:
-        // a superseded navigation must not close/reopen the editor for
-        // a page that never arrives (#1462). The old page's DOM is
-        // still in place here, so the close sees the same state it did
-        // when it ran before the fetch.
-        const app = (window as unknown as Record<string, IdAppLike | undefined>).idApp;
-        if (app?.collab) {
+        // Ordinary navigation closes the editor only once this page is
+        // known to land, so a superseded request cannot close it for a
+        // page that never arrives (#1462). Rename opts into an earlier
+        // close after it has flushed and moved the old file.
+        if (!closeEditorBeforeFetch && app?.collab) {
           app.closeEditor();
         }
         pageGeneration++;

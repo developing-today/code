@@ -116,3 +116,26 @@ expect {
         _ => Bool.False
     }
 }
+
+## Moving focus on refresh does not activate a stale displayed row.
+expect {
+    first : Dialogue.Choice
+    first = { id: "ask", label: "Ask", availability: Dialogue.Availability.Enabled }
+    second : Dialogue.Choice
+    second = { id: "leave", label: "Leave", availability: Dialogue.Availability.Enabled }
+    displayed = [first, second]
+    fresh = [{ ..first, availability: Dialogue.Availability.Disabled("Unavailable now") }, second]
+    match (
+        Dialogue.project("Speak", displayed, "ask", Dialogue.Cursor.Stay),
+        Dialogue.project("Speak", fresh, "ask", Dialogue.Cursor.Stay),
+        Dialogue.choose_row("Speak", fresh, 1, "ask"),
+        Dialogue.choose_row("Speak", fresh, 2, "leave"),
+    ) {
+        (Ok(before), Ok(after), Err(Dialogue.Failure.Unavailable), Ok("leave")) =>
+            match (Dialogue.focused_row(before), Dialogue.focused_row(after)) {
+                (Ok(1), Ok(2)) => Bool.True
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}

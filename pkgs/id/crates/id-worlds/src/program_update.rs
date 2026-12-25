@@ -343,6 +343,9 @@ pub enum BundleUpdateError {
     /// account's F12.10 storage quota (#1067, #8546). Nothing changed.
     #[error("update_quota_exceeded (storage): {0}")]
     QuotaExceeded(crate::account_charge::AccountStorageRefusal),
+    /// The candidate bundle matches an active tombstone and cannot be applied.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The world refused the verified candidate exactly as it would refuse
     /// the same signed install.
     #[error("the verified update was not installed: {0:?}")]
@@ -726,5 +729,273 @@ mod tests {
             serde_json::from_value::<UpdateSummary>(pinned_json).unwrap(),
             pinned_summary
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use std::collections::BTreeSet;
+
+    use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
+
+    use crate::program_bundle::{AbiDescriptor, ProgramSpec, export_with_changelog};
+    use crate::world_caps::HttpFetchSource;
+
+    use super::*;
+
+    fn key(byte: u8) -> SigningKey {
+        SigningKey::from_bytes(&[byte; 32])
+    }
+
+    fn build_bundle(
+        name: &str,
+        version: u64,
+        changelog: Option<&str>,
+        author: &SigningKey,
+    ) -> ProgramBundle {
+        let mut payload = b"\0asm\x01\0\0\0".to_vec();
+        payload.extend_from_slice(&version.to_le_bytes());
+        payload.extend_from_slice(name.as_bytes());
+        export_with_changelog(
+            payload,
+            ProgramSpec {
+                name,
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            changelog,
+            author,
+        )
+        .unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn prop_check_line_refusals_and_acceptance(
+            same_author in any::<bool>(),
+            same_name in any::<bool>(),
+            installed_ver in 1_u64..=100,
+            offered_ver in 1_u64..=100,
+        ) {
+            let author_a = key(11);
+            let author_b = key(22);
+            let installed = build_bundle("chess", installed_ver, None, &author_a).provenance();
+            let offered_author = if same_author { &author_a } else { &author_b };
+            let offered_name = if same_name { "chess" } else { "checkers" };
+            let candidate = build_bundle(offered_name, offered_ver, None, offered_author);
+
+            let res = check_line(&installed, candidate.manifest());
+            if !same_author || !same_name {
+                prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })), "expected wrong-line refusal");
+            } else if offered_ver <= installed_ver {
+                prop_assert_eq!(
+                    res,
+                    Err(UpdateRefusal::NotNewer {
+                        installed: installed_ver,
+                        offered: offered_ver,
+                    })
+                );
+            } else {
+                prop_assert_eq!(res, Ok(()));
+            }
+        }
+
+        #[test]
+        fn prop_decide_update_envelope_and_policy_invariants(
+            tracking in any::<bool>(),
+            abi_match in any::<bool>(),
+            installed_caps in proptest::collection::btree_set("[a-z]{1,6}", 0..6),
+            candidate_caps in proptest::collection::btree_set("[a-z]{1,6}", 0..6),
+            migration_ok in any::<bool>(),
+            changelog_mode in 0_u8..3,
+        ) {
+            let author = key(33);
+            let mut installed = build_bundle("chess", 1, None, &author).provenance();
+            installed.policy = if tracking {
+                InstallPolicy::Tracking
+            } else {
+                InstallPolicy::Pinned
+            };
+            if !abi_match {
+                installed.abi = AbiDescriptor {
+                    family: "plaza".to_owned(),
+                    version: 99,
+                };
+            }
+            let changelog_opt = match changelog_mode {
+                0 => None,
+                1 => None,
+                _ => Some("Fix endgame draw detection"),
+            };
+            let candidate = build_bundle("chess", 2, changelog_opt, &author);
+            let migration = if migration_ok {
+                MigrationProbe::Passed
+            } else {
+                MigrationProbe::Failed("incompatible state".to_owned())
+            };
+
+            let decision = decide_update(
+                &installed,
+                candidate.manifest(),
+                RequiredCapabilities {
+                    installed: &installed_caps,
+                    candidate: &candidate_caps,
+                },
+                &migration,
+            )
+            .unwrap();
+
+            let expected_added: BTreeSet<String> = candidate_caps
+                .difference(&installed_caps)
+                .cloned()
+                .collect();
+            let mut expected_terms: Vec<&'static str> = Vec::new();
+            if !abi_match {
+                expected_terms.push("abi_change");
+            }
+            if !expected_added.is_empty() {
+                expected_terms.push("capability_widening");
+            }
+            if !migration_ok {
+                expected_terms.push("migration_failure");
+            }
+
+            let summary = decision.summary();
+            let actual_terms: Vec<&'static str> =
+                summary.breaches.iter().map(EnvelopeBreach::term).collect();
+            prop_assert_eq!(actual_terms, expected_terms.clone());
+            prop_assert_eq!(summary.policy, installed.policy);
+            prop_assert_eq!(&summary.from, &installed.program);
+            prop_assert_eq!(&summary.to, &candidate.identity());
+
+            let expected_changelog = match changelog_mode {
+                2 => "Fix endgame draw detection",
+                _ => NO_CHANGELOG,
+            };
+            prop_assert_eq!(summary.changelog.as_str(), expected_changelog);
+
+            if tracking && expected_terms.is_empty() {
+                prop_assert!(matches!(decision, UpdateDecision::Applies(_)));
+            } else {
+                prop_assert!(matches!(decision, UpdateDecision::ApprovalRequired(_)));
+            }
+
+            let after = updated_install_record(&installed, &candidate);
+            prop_assert_eq!(after.policy, installed.policy);
+            prop_assert_eq!(after.program, candidate.identity());
+        }
+
+        #[test]
+        fn prop_update_summary_json_round_trip(
+            tracking in any::<bool>(),
+            abi_changed in any::<bool>(),
+            added_caps in proptest::collection::btree_set("[a-z0-9.:-]{1,10}", 0..4),
+            mig_failed in any::<bool>(),
+            changelog in "[a-zA-Z0-9 ._-]{1,32}",
+        ) {
+            let author = key(44);
+            let from = build_bundle("chess", 1, None, &author).identity();
+            let to = build_bundle("chess", 2, None, &author).identity();
+            let mut breaches = Vec::new();
+            if abi_changed {
+                breaches.push(EnvelopeBreach::AbiChanged {
+                    from: AbiDescriptor::plaza_v1(),
+                    to: AbiDescriptor {
+                        family: "plaza".to_owned(),
+                        version: 2,
+                    },
+                });
+            }
+            if !added_caps.is_empty() {
+                breaches.push(EnvelopeBreach::CapabilitiesWidened { added: added_caps });
+            }
+            if mig_failed {
+                breaches.push(EnvelopeBreach::MigrationFailed {
+                    reason: "rollback".to_owned(),
+                });
+            }
+            let summary = UpdateSummary {
+                from,
+                to,
+                changelog,
+                policy: if tracking {
+                    InstallPolicy::Tracking
+                } else {
+                    InstallPolicy::Pinned
+                },
+                breaches,
+            };
+            let json = serde_json::to_string(&summary).unwrap();
+            let decoded: UpdateSummary = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, summary);
+        }
+
+        #[test]
+        fn prop_discover_sorted_deduplicated_and_policy_invariant(
+            items in proptest::collection::vec((1_u64..=10, any::<bool>(), any::<bool>()), 1..10),
+        ) {
+            let author = key(55);
+            let mut tracking_install = build_bundle("chess", 4, None, &author).provenance();
+            tracking_install.policy = InstallPolicy::Tracking;
+            let mut pinned_install = tracking_install.clone();
+            pinned_install.policy = InstallPolicy::Pinned;
+
+            let mut offered = Vec::with_capacity(items.len());
+            let mut expected_tampered_positions = Vec::new();
+            for (pos, (ver, same_name, tamper)) in items.iter().copied().enumerate() {
+                let name = if same_name { "chess" } else { "go" };
+                let mut record = build_bundle(name, ver, None, &author).record();
+                if tamper {
+                    record.manifest.push(' ');
+                    expected_tampered_positions.push(pos);
+                }
+                offered.push(record);
+            }
+
+            let d_tracking = discover(&tracking_install, &offered);
+            let d_pinned = discover(&pinned_install, &offered);
+            prop_assert_eq!(&d_tracking, &d_pinned);
+
+            let unverified_positions: Vec<usize> =
+                d_tracking.unverified.iter().map(|(pos, _)| *pos).collect();
+            prop_assert_eq!(unverified_positions, expected_tampered_positions);
+
+            for window in d_tracking.candidates.windows(2) {
+                let ord = window[0]
+                    .version
+                    .cmp(&window[1].version)
+                    .then_with(|| window[0].content_hash.cmp(&window[1].content_hash));
+                prop_assert!(ord.is_lt());
+            }
+            for cand in &d_tracking.candidates {
+                prop_assert!(tracking_install.program.same_channel(cand));
+                prop_assert!(cand.version > tracking_install.program.version);
+            }
+        }
+
+        #[test]
+        fn prop_http_fetch_capabilities_bijection(
+            entries in proptest::collection::vec("[a-z0-9.-]{1,12}", 0..8),
+        ) {
+            prop_assert!(http_fetch_capabilities(None).is_empty());
+            let sources: Vec<HttpFetchSource> = entries
+                .iter()
+                .map(|entry| HttpFetchSource {
+                    entry: entry.clone(),
+                    capture_lifetime_ms: None,
+                })
+                .collect();
+            let expected: BTreeSet<String> = entries
+                .iter()
+                .map(|entry| format!("http.fetch:{entry}"))
+                .collect();
+            prop_assert_eq!(http_fetch_capabilities(Some(&sources)), expected);
+        }
     }
 }

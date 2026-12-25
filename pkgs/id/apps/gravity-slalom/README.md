@@ -52,9 +52,18 @@ and the score. A snapshot holds the seed, heading, power, pulses and tick,
 and `restore` replays the flight; it refuses one that does not replay to the
 same tick and phase.
 
+## Platforms & Manifest
+
+Declared in `app.toml` (`id = "gravity-slalom"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/gravity-slalom`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/gravity-slalom-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "flying"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 21 `expect` checks in `game/Game.roc`
+
 ## Tests
 
-- `roc test apps/gravity-slalom/game/main.roc` checks each course's flight
+- `roc test pkgs/id/apps/gravity-slalom/game/main.roc` checks each course's flight
   and several failed and pulsed flights against a reference model, clicks,
   illegal input and snapshots.
 - `node test-web.mjs` flies all 144 launches of every course in the browser

@@ -100,3 +100,28 @@ expect {
         _ => Bool.False
     }
 }
+
+## A refresh can preserve, remove, or apply the same selected gear.
+expect {
+    equipped_old = [{ slot: "hand", gear: "wood" }]
+    requested = Equipment.Selection.Equip("iron")
+    match (
+        Equipment.project([preview_slot], [preview_old, preview_next], equipped_old),
+        Equipment.project([preview_slot], [preview_next, preview_old], equipped_old),
+        Equipment.project([preview_slot], [preview_old], equipped_old),
+        Equipment.project([preview_slot], [preview_old, preview_next], [{ slot: "hand", gear: "iron" }]),
+    ) {
+        (Ok([original]), Ok([reordered]), Ok([removed]), Ok([applied])) =>
+            match (Equipment.preview(original, requested), Equipment.preview(reordered, requested),
+                Equipment.preview(removed, requested), Equipment.preview(applied, requested)) {
+                (Ok(prior), Ok(fresh), Err(Equipment.PreviewFailure.MissingAlternative), Err(Equipment.PreviewFailure.Unchanged)) =>
+                    match (prior.after, fresh.after) {
+                        (Equipment.Occupant.Equipped(first), Equipment.Occupant.Equipped(second)) =>
+                            first.id == "iron" and second.id == first.id
+                        _ => Bool.False
+                    }
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # Galley Rush: two cooks share one oven and must coordinate each ticket.
 #
@@ -18,6 +19,10 @@ Model : {
     claim_b : U64,
     active : U64,
     done : Bool,
+    points : U64,
+    streak : U64,
+    best_streak : U64,
+    notice : Str,
 }
 
 Game := {}. {
@@ -56,18 +61,27 @@ init = |seed| {
     claim_b: claim_none,
     active: 0,
     done: Bool.False,
+    points: 0,
+    streak: 0,
+    best_streak: 0,
+    notice: "",
 }
 
 ## No clock subscription: every key, touch or line command is one manual step.
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    event = trim_ascii(raw)
+    event = RocText.trim(raw)
     if event == "reset" or event == "RESET" or event == "r" or event == "R" {
         init(model.seed)
     } else if model.done {
         model
     } else if event == "tab" or event == "next" or event == "p" {
-        { ..model, active: 1 - model.active }
+        # A cook who has locked a dish is done until the round settles.
+        if model.claim_a == claim_none and model.claim_b == claim_none {
+            { ..model, active: 1 - model.active }
+        } else {
+            model
+        }
     } else {
         command = named_claim(event)
         if command.valid {
@@ -112,6 +126,8 @@ settle = |model| {
         finished = model.round >= round_limit
         gained = if won { 1 } else { 0 }
         burned = if won { 0 } else { 1 }
+        streak = if won { model.streak + 1 } else { 0 }
+        earned = if won { 100 + 25 * model.streak } else { 0 }
         {
             ..model,
             round: if finished { model.round } else { model.round + 1 },
@@ -122,6 +138,10 @@ settle = |model| {
             claim_b: claim_none,
             active: 0,
             done: finished,
+            points: model.points + earned,
+            streak,
+            best_streak: if streak > model.best_streak { streak } else { model.best_streak },
+            notice: if won { "Matched ${recipe_name(ticket(model))}! +${earned.to_str()} pts${if streak >= 2 { "  COMBO x${streak.to_str()}" } else { "" }}" } else { "Burned — ticket was ${recipe_name(ticket(model))}. Streak lost." },
         }
     }
 }
@@ -167,8 +187,8 @@ named_claim = |event| {
 click_recipe : Str -> U64
 click_recipe = |event| match RocJson.decode(event) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
         x = u64_field(doc, "x")
         y = u64_field(doc, "y")
         if is_click and y == 2 and x <= 2 { x } else { claim_none }
@@ -179,13 +199,13 @@ click_recipe = |event| match RocJson.decode(event) {
 view : Model -> Str
 view = |model| {
     if model.done {
-        "GALLEY RUSH — service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}\n${result_summary(model)}\nPress R to reset."
+        "GALLEY RUSH — service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}  points: ${model.points.to_str()}  best streak: ${model.best_streak.to_str()}  grade: ${grade(model)}\n${result_summary(model)}\nPress R to reset."
     } else {
-        ticket_name = recipe_name(ticket(model))
+        ticket_name = if model.round >= 5 { "clue: ${ticket_clue(ticket(model))} (rush round — name it from the clue)" } else { recipe_name(ticket(model)) }
         a_status = if model.claim_a == claim_none { "ready" } else { "locked" }
         b_status = if model.claim_b == claim_none { "ready" } else { "locked" }
         active_name = if model.active == 0 { "Cook A" } else { "Cook B" }
-        "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart\nCook A: ${a_status}    Cook B: ${b_status}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Baked: ${model.baked.to_str()}\nR resets the shift."
+        "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart    [Tab] swap cook    [R] reset\nCook A: ${a_status}    Cook B: ${b_status}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Points: ${model.points.to_str()}  Streak: ${model.streak.to_str()}\n${model.notice}"
     }
 }
 
@@ -233,6 +253,8 @@ records = |model| encode_or_crash(
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "burnt", value: RocJson.Number(model.burnt.to_str()) },
+        { key: "points", value: RocJson.Number(model.points.to_str()) },
+        { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
         { key: "baked", value: RocJson.Number(model.baked.to_str()) },
         { key: "active_cook", value: RocJson.String(if model.active == 0 { "A" } else { "B" }) },
         { key: "ticket", value: RocJson.String(recipe_name(ticket(model))) },
@@ -255,7 +277,7 @@ records = |model| encode_or_crash(
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
+        { key: "version", value: RocJson.Number("2") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
@@ -264,6 +286,9 @@ snapshot = |model| encode_or_crash(
         { key: "claim_a", value: RocJson.Number(model.claim_a.to_str()) },
         { key: "claim_b", value: RocJson.Number(model.claim_b.to_str()) },
         { key: "active", value: RocJson.Number(model.active.to_str()) },
+        { key: "points", value: RocJson.Number(model.points.to_str()) },
+        { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+        { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
     ]),
 )
 
@@ -279,9 +304,13 @@ restore = |text| match RocJson.decode(text) {
         claim_a = u64_field(doc, "claim_a")
         claim_b = u64_field(doc, "claim_b")
         active = u64_field(doc, "active")
+        points = if version == 2 { u64_field(doc, "points") } else { 0 }
+        streak = if version == 2 { u64_field(doc, "streak") } else { 0 }
+        best_streak = if version == 2 { u64_field(doc, "best_streak") } else { 0 }
         done = baked == round_limit
-        valid = Str.count_utf8_bytes(text) <= 256
-            and version == 1
+        valid = Str.count_utf8_bytes(text) <= 384
+            and (version == 1 or version == 2)
+            and points <= 2000 and streak <= round_limit and best_streak <= round_limit and best_streak >= streak
             and seed <= seed_limit
             and round >= 1 and round <= round_limit
             and score <= round_limit and burnt <= round_limit
@@ -297,11 +326,19 @@ restore = |text| match RocJson.decode(text) {
         if !valid {
             init(0)
         } else {
-            { seed, round, score, burnt, baked, claim_a, claim_b, active, done }
+            { seed, round, score, burnt, baked, claim_a, claim_b, active, done, points, streak, best_streak, notice: "" }
         }
     }
     Err(_) => init(0)
 }
+
+ticket_clue : U64 -> Str
+ticket_clue = |recipe|
+    if recipe == 0 { "brothy" } else if recipe == 1 { "hearty" } else { "sweet" }
+
+grade : Model -> Str
+grade = |model|
+    if model.points >= 900 { "S" } else if model.points >= 700 { "A" } else if model.points >= 500 { "B" } else { "C" }
 
 recipe_name : U64 -> Str
 recipe_name = |recipe|
@@ -310,18 +347,6 @@ recipe_name = |recipe|
 field = |value, key| match RocJson.get(value, key) {
     Ok(found) => found
     Err(_) => RocJson.Null
-}
-
-string_field : RocJson, Str -> Str
-string_field = |value, key| match RocJson.as_string(field(value, key)) {
-    Ok(text) => text
-    Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key| match RocJson.as_bool(field(value, key)) {
-    Ok(result) => result
-    Err(_) => Bool.False
 }
 
 u64_field : RocJson, Str -> U64
@@ -336,31 +361,6 @@ u64_field = |value, key| match RocJson.as_number(field(value, key)) {
 encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "galley-rush attempted to encode invalid JSON"
-}
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 # --- executable oracles ----------------------------------------------------
@@ -426,7 +426,7 @@ expect update(init(0), 1, touch_release("3", "2")) == init(0)
 
 # Versioned saves preserve a pending cook and reject malformed / future saves.
 expect restore(snapshot(update(init(7), 0, "1"))) == update(init(7), 0, "1")
-expect restore("{\"version\":2}") == init(0)
+expect restore("{\"version\":3}") == init(0)
 expect restore("not a save") == init(0)
 
 # Completing eight tickets returns a durable result record.
@@ -439,4 +439,19 @@ expect {
     finished.done and finished.baked == round_limit
         and Str.contains(records(finished), "\"app_id\":\"galley-rush\"")
         and Str.contains(records(finished), "\"result_kind\":\"match\"")
+}
+
+# Combo scoring + clue rounds + full-shift completion (lane RG oracle).
+expect {
+    perfect = play(0, [
+        "a soup", "b soup", "a stew", "b stew", "a tart", "b tart",
+        "a soup", "b soup", "a stew", "b stew", "a tart", "b tart",
+        "a soup", "b soup", "a stew", "b stew",
+    ])
+    perfect.done and perfect.score == 8 and perfect.points == 1500
+        and perfect.best_streak == 8 and grade(perfect) == "S"
+        and restore(snapshot(perfect)) == { ..perfect, notice: "" }
+        and Str.contains(view(play(0, ["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup"])), "clue: hearty")
+        and play(0, ["a tart", "b tart"]).streak == 0
+        and Str.contains(play(0, ["a tart", "b tart"]).notice, "Burned")
 }

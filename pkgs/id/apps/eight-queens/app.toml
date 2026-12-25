@@ -3,6 +3,8 @@ id = "eight-queens"
 name = "Eight Queens"
 version = "0.1.0"
 description = "Place 8 queens on an 8x8 board so none attacks another, with conflict counting, undo, and a found-solutions counter."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/eight-queens"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/eight-queens-web.wasm"

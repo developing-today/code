@@ -2,6 +2,7 @@ import lib.Line
 import live.Seed
 import sim.SimSnapshot
 import graph.RunGraph
+import lib.RocList
 
 ## Rogue FOV Dungeon (#26009): pure turn-based 5-floor roguelike with seeded
 ## rooms & spanning-tree corridors, integer symmetric shadowcast FOV (radius 5),
@@ -112,9 +113,6 @@ tile_amulet = 3
 
 # --- basic helpers ---------------------------------------------------------
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 cell_idx : U64, U64 -> U64
 cell_idx = |x, y| y * map_w + x
 
@@ -169,7 +167,7 @@ generate_rooms : Seed.State -> { seed : Seed.State, rooms : List(Room) }
 generate_rooms = |rng0| {
     t_draw = draw_range(rng0, 3)
     target = 4 + t_draw.value
-    placed = List.fold(indices(36), { seed: t_draw.seed, rooms: [] }, |acc, _attempt| {
+    placed = List.fold(RocList.indices(36), { seed: t_draw.seed, rooms: [] }, |acc, _attempt| {
         if List.len(acc.rooms) >= target {
             acc
         } else {
@@ -201,8 +199,8 @@ generate_rooms = |rng0| {
 
 carve_rect : List(U8), Room -> List(U8)
 carve_rect = |tiles, room|
-    List.fold(indices(room.h), tiles, |acc_y, dy|
-        List.fold(indices(room.w), acc_y, |acc_x, dx|
+    List.fold(RocList.indices(room.h), tiles, |acc_y, dy|
+        List.fold(RocList.indices(room.w), acc_y, |acc_x, dx|
             set_u8(acc_x, cell_idx(room.x + dx, room.y + dy), tile_floor),
         ),
     )
@@ -211,14 +209,14 @@ carve_h : List(U8), U64, U64, U64 -> List(U8)
 carve_h = |tiles, x1, x2, y| {
     lo = if x1 < x2 { x1 } else { x2 }
     hi = if x1 < x2 { x2 } else { x1 }
-    List.fold(indices(hi - lo + 1), tiles, |acc, d| set_u8(acc, cell_idx(lo + d, y), tile_floor))
+    List.fold(RocList.indices(hi - lo + 1), tiles, |acc, d| set_u8(acc, cell_idx(lo + d, y), tile_floor))
 }
 
 carve_v : List(U8), U64, U64, U64 -> List(U8)
 carve_v = |tiles, y1, y2, x| {
     lo = if y1 < y2 { y1 } else { y2 }
     hi = if y1 < y2 { y2 } else { y1 }
-    List.fold(indices(hi - lo + 1), tiles, |acc, d| set_u8(acc, cell_idx(x, lo + d), tile_floor))
+    List.fold(RocList.indices(hi - lo + 1), tiles, |acc, d| set_u8(acc, cell_idx(x, lo + d), tile_floor))
 }
 
 carve_corridor : List(U8), Room, Room, Bool -> List(U8)
@@ -236,7 +234,7 @@ build_floor_tiles = |rooms| {
     if count <= 1 {
         with_rooms
     } else {
-        List.fold(indices(count - 1), with_rooms, |acc, i| {
+        List.fold(RocList.indices(count - 1), with_rooms, |acc, i| {
             a = List.get(rooms, i) ?? make_room(2, 2, 3, 3)
             b = List.get(rooms, i + 1) ?? make_room(2, 2, 3, 3)
             carve_corridor(acc, a, b, i % 2 == 0)
@@ -320,7 +318,7 @@ monster_glyph = |m|
 
 room_free_spot : Room, Seed.State, U64, U64, U64, U64, List(Monster), List(Pickup) -> { seed : Seed.State, x : U64, y : U64, ok : Bool }
 room_free_spot = |room, rng0, px, py, sx, sy, monsters, pickups|
-    List.fold(indices(12), { seed: rng0, x: room.cx, y: room.cy, ok: Bool.False }, |acc, _i| {
+    List.fold(RocList.indices(12), { seed: rng0, x: room.cx, y: room.cy, ok: Bool.False }, |acc, _i| {
         if acc.ok {
             acc
         } else {
@@ -522,7 +520,7 @@ scan_row = |tiles, oct, ox, oy, row, col, s_num, s_den, e_num, e_den, prev_wall,
 compute_fov : List(U8), U64, U64 -> List(U8)
 compute_fov = |tiles, ox, oy| {
     base = set_u8(List.repeat(0, map_cells), cell_idx(ox, oy), 1)
-    List.fold(indices(8), base, |acc, oct| cast_octant(tiles, oct, ox, oy, 1, 0, 1, 1, 1, acc))
+    List.fold(RocList.indices(8), base, |acc, oct| cast_octant(tiles, oct, ox, oy, 1, 0, 1, 1, 1, acc))
 }
 
 merge_explored : List(U8), List(U8) -> List(U8)
@@ -1082,8 +1080,8 @@ view = |m| {
     score = compute_score(m)
     hdr = "ROGUE FOV  F${m.floor.to_str()}/${max_floors.to_str()}  ${diff_label(m.difficulty)}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  ATK ${m.atk.to_str()}  DEF ${m.def.to_str()}"
     sub = "LVL ${m.level.to_str()}  XP ${m.xp.to_str()}  GOLD ${m.gold.to_str()}  POT ${m.potions.to_str()}  SCR ${m.scrolls.to_str()}  SCORE ${score.to_str()}  T${m.ticks.to_str()}"
-    rows = List.map(indices(map_h), |y|
-        Str.join_with(List.map(indices(map_w), |x| render_cell(m, x, y)), ""),
+    rows = List.map(RocList.indices(map_h), |y|
+        Str.join_with(List.map(RocList.indices(map_w), |x| render_cell(m, x, y)), ""),
     )
     hint = if m.ticks == 0 {
         "WASD move/atk  X wait/stairs  Z potion  F scroll  V diff"
@@ -1351,7 +1349,7 @@ expect wants(init(0)) == "{}" and wants(init(42)) == "{}"
 expect {
     # Open strip with a wall barrier at x=5 across all y
     open_tiles = List.repeat(tile_floor, map_cells)
-    walled = List.fold(indices(map_h), open_tiles, |acc, y| set_u8(acc, cell_idx(5, y), tile_wall))
+    walled = List.fold(RocList.indices(map_h), open_tiles, |acc, y| set_u8(acc, cell_idx(5, y), tile_wall))
     fov_l = compute_fov(walled, 3, 5)
     fov_r = compute_fov(walled, 7, 5)
     # Wall at (5,5) is visible from (3,5), but tile (6,5) behind it is NOT visible

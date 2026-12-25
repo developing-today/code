@@ -53,6 +53,21 @@ pub struct JournalGapSignal {
     pub last_missing_sequence: u64,
 }
 
+impl JournalGapSignal {
+    /// Inclusive count of consecutive dropped journal sequences.
+    ///
+    /// Returns `0` if `last_missing_sequence < first_missing_sequence` and
+    /// saturates at `u64::MAX` for full-range spans.
+    #[must_use]
+    pub const fn missing_count(&self) -> u64 {
+        if self.last_missing_sequence < self.first_missing_sequence {
+            0
+        } else {
+            (self.last_missing_sequence - self.first_missing_sequence).saturating_add(1)
+        }
+    }
+}
+
 /// Reconnect delay for a 0-based attempt: exponential backoff from
 /// [`RECONNECT_BASE_MS`] capped at [`RECONNECT_CAP_MS`].
 #[must_use]
@@ -118,6 +133,24 @@ impl Authenticator {
     pub fn provision(&mut self, device_id: &str, token: &str) {
         self.provisioned
             .insert(device_id.to_owned(), token.to_owned());
+    }
+
+    /// Revoke a provisioned device secret, returning `true` if the device was
+    /// previously provisioned.
+    pub fn revoke(&mut self, device_id: &str) -> bool {
+        self.provisioned.remove(device_id).is_some()
+    }
+
+    /// Number of currently provisioned devices.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.provisioned.len()
+    }
+
+    /// Whether no devices are currently provisioned.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.provisioned.is_empty()
     }
 
     /// Check a credential. The comparison is exact; failure carries no
@@ -280,6 +313,18 @@ impl FakeBroker {
     /// the manifest, which is the reconnect path the PoC exercises.
     pub fn disconnect(&mut self, device_id: &str) {
         self.connected.remove(device_id);
+    }
+
+    /// Number of devices currently connected to the broker.
+    #[must_use]
+    pub fn connected_count(&self) -> usize {
+        self.connected.len()
+    }
+
+    /// Whether `device_id` currently has an active connection to the broker.
+    #[must_use]
+    pub fn is_connected(&self, device_id: &str) -> bool {
+        self.connected.contains(device_id)
     }
 
     fn require_connected(&self, device_id: &str) -> std::result::Result<(), BrokerError> {
@@ -498,6 +543,30 @@ impl FakeDevice {
     #[must_use]
     pub fn reconnect_delay_ms(&self) -> u64 {
         backoff_delay_ms(self.failed_attempts)
+    }
+
+    /// Whether the fake device currently believes it is connected to a broker.
+    #[must_use]
+    pub const fn is_connected(&self) -> bool {
+        self.connected
+    }
+
+    /// Number of consecutive failed connect attempts driving reconnect backoff.
+    #[must_use]
+    pub const fn failed_attempts(&self) -> u32 {
+        self.failed_attempts
+    }
+
+    /// Number of buffered events currently held in the local device journal.
+    #[must_use]
+    pub fn journal_len(&self) -> usize {
+        self.journal.len()
+    }
+
+    /// Configured maximum event capacity of the local device journal.
+    #[must_use]
+    pub const fn journal_capacity(&self) -> usize {
+        self.journal_capacity
     }
 
     /// Record one tick no faster than [`MIN_TIME_TICK_MS`].
@@ -785,5 +854,89 @@ mod tests {
         let event = device.encoder_event("volume", -3);
         assert_eq!(event["kind"], "Key");
         assert_eq!(event["args"]["delta"], -3);
+    }
+
+    #[test]
+    fn journal_gap_signal_missing_count_handles_bounds() {
+        let single = JournalGapSignal {
+            first_missing_sequence: 5,
+            last_missing_sequence: 5,
+        };
+        assert_eq!(single.missing_count(), 1);
+
+        let range = JournalGapSignal {
+            first_missing_sequence: 10,
+            last_missing_sequence: 14,
+        };
+        assert_eq!(range.missing_count(), 5);
+
+        let inverted = JournalGapSignal {
+            first_missing_sequence: 9,
+            last_missing_sequence: 4,
+        };
+        assert_eq!(inverted.missing_count(), 0);
+
+        let full = JournalGapSignal {
+            first_missing_sequence: 0,
+            last_missing_sequence: u64::MAX,
+        };
+        assert_eq!(full.missing_count(), u64::MAX);
+    }
+
+    #[test]
+    fn authenticator_revoke_and_counts() {
+        let mut auth = Authenticator::new();
+        assert!(auth.is_empty());
+        assert_eq!(auth.len(), 0);
+        assert!(!auth.revoke("device-1"));
+
+        auth.provision("device-1", "secret-1");
+        assert!(!auth.is_empty());
+        assert_eq!(auth.len(), 1);
+
+        let cred = Credential {
+            device_id: "device-1".to_owned(),
+            token: "secret-1".to_owned(),
+        };
+        assert!(auth.authenticate(&cred).is_ok());
+        assert!(auth.revoke("device-1"));
+        assert!(auth.is_empty());
+        assert!(auth.authenticate(&cred).is_err());
+    }
+
+    #[test]
+    fn broker_and_device_observability_accessors() {
+        let mut auth = Authenticator::new();
+        auth.provision("device-1", "secret-1");
+        let mut broker = FakeBroker::new(auth);
+        assert_eq!(broker.connected_count(), 0);
+        assert!(!broker.is_connected("device-1"));
+
+        let mut device =
+            FakeDevice::with_journal_capacity("device-1", "worlds/abc", example_manifest(), 8)
+                .unwrap();
+        assert!(!device.is_connected());
+        assert_eq!(device.failed_attempts(), 0);
+        assert_eq!(device.journal_len(), 0);
+        assert_eq!(device.journal_capacity(), 8);
+
+        let bad_cred = Credential {
+            device_id: "device-1".to_owned(),
+            token: "wrong".to_owned(),
+        };
+        assert!(device.connect(&mut broker, &bad_cred).is_err());
+        assert!(!device.is_connected());
+        assert_eq!(device.failed_attempts(), 1);
+        assert_eq!(broker.connected_count(), 0);
+
+        let good_cred = Credential {
+            device_id: "device-1".to_owned(),
+            token: "secret-1".to_owned(),
+        };
+        assert!(device.connect(&mut broker, &good_cred).is_ok());
+        assert!(device.is_connected());
+        assert_eq!(device.failed_attempts(), 0);
+        assert_eq!(broker.connected_count(), 1);
+        assert!(broker.is_connected("device-1"));
     }
 }

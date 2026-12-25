@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.RocText
+import lib.RocList
+import rng.Rng
 
 # Ant Colony: pheromone foraging on a 24 by 12 grid.
 #
@@ -26,6 +29,8 @@ Model : {
     to_food : List(U64),
     to_home : List(U64),
     outcome : Str,
+    scents : U64,
+    scent_log : List(Str),
 }
 
 Game := {}.{
@@ -95,6 +100,13 @@ home_bias = 600
 tick_cap : U64
 tick_cap = 20000
 
+## A season is the game: store the goal before it ends for a win and grade.
+season_ticks : U64
+season_ticks = 3000
+
+season_goal : U64
+season_goal = 60
+
 max_steps : U64
 max_steps = 1000
 
@@ -111,13 +123,10 @@ offsets = [
     { dx: -1, dy: -1 },
 ]
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 init : U64 -> Model
 init = |seed| {
     start = seed % 2147483646 + 1
-    placed = List.fold(indices(source_count), { rng: start, food: [] }, |acc, _i| {
+    placed = List.fold(RocList.indices(source_count), { rng: start, food: [] }, |acc, _i| {
         a = sample(acc.rng, 10)
         b = sample(a.rng, 10)
         { rng: b.rng, food: List.append(acc.food, { x: 12 + a.index, y: 1 + b.index, left: food_per_source }) }
@@ -127,34 +136,33 @@ init = |seed| {
         rng: placed.rng,
         ticks: 0,
         stored: 0,
-        ants: List.map(indices(ant_count), |i| { x: nest_x, y: nest_y, heading: i % 8, carrying: Bool.False }),
+        ants: List.map(RocList.indices(ant_count), |i| { x: nest_x, y: nest_y, heading: i % 8, carrying: Bool.False }),
         food: placed.food,
         to_food: List.repeat(0, cell_count),
         to_home: List.repeat(0, cell_count),
         outcome: "",
+        scents: 5,
+        scent_log: [],
     }
 }
 
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 over : Model -> Bool
-over = |model| model.ticks >= tick_cap or model.stored == total_food
+over = |model| model.ticks >= season_ticks or model.stored == total_food
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" {
         { ..init(model.seed), outcome: "reset" }
+    } else if Str.starts_with(trimmed, "scent") {
+        scent(model, trimmed)
     } else if trimmed == "tick" {
         advance(model, 1)
     } else if Str.starts_with(trimmed, "step ") {
@@ -178,9 +186,57 @@ update = |model, _pid, ev| {
     }
 }
 
+## Drop a pheromone lure in a quadrant (scent ne|nw|se|sw, or scent for the
+## richest food source): a strong to-food trail blob ants detour to follow.
+## Five charges per season; each use is logged for snapshot replay.
+scent : Model, Str -> Model
+scent = |model, trimmed| {
+    if over(model) or model.scents == 0 {
+        { ..model, outcome: "refused" }
+    } else {
+        target = scent_target(model, trimmed)
+        cells = List.join(List.map(RocList.indices(5), |dy| List.map(RocList.indices(5), |dx| { x: target.x + dx, y: target.y + dy })))
+        trail = List.fold(cells, model.to_food, |t, c| if c.x < width and c.y < height { lay_strong(t, c.y * width + c.x) } else { t })
+        { ..model, to_food: trail, scents: model.scents - 1, scent_log: List.append(model.scent_log, "${model.ticks.to_str()}:${scent_code(trimmed)}"), outcome: "scented" }
+    }
+}
+
+scent_code : Str -> Str
+scent_code = |trimmed| {
+    if trimmed == "scent nw" { "nw" }
+    else if trimmed == "scent sw" { "sw" }
+    else if trimmed == "scent ne" { "ne" }
+    else if trimmed == "scent se" { "se" }
+    else { "auto" }
+}
+
+lay_strong : List(U64), U64 -> List(U64)
+lay_strong = |trail, index| List.set(trail, index, trail_cap) ?? trail
+
+scent_target : Model, Str -> { x : U64, y : U64 }
+scent_target = |model, trimmed| {
+    if trimmed == "scent nw" { { x: 4, y: 1 } }
+    else if trimmed == "scent sw" { { x: 4, y: 7 } }
+    else if trimmed == "scent ne" { { x: 16, y: 1 } }
+    else if trimmed == "scent se" { { x: 16, y: 7 } }
+    else {
+        richest = List.fold(model.food, { x: 16, y: 4, left: 0 }, |best, fd| if fd.left > best.left { fd } else { best })
+        { x: if richest.x > 2 { richest.x - 2 } else { 0 }, y: if richest.y > 2 { richest.y - 2 } else { 0 } }
+    }
+}
+
+grade : Model -> Str
+grade = |model| {
+    if model.stored >= total_food { "S" }
+    else if model.stored >= 90 { "A" }
+    else if model.stored >= season_goal { "B" }
+    else if model.stored >= 35 { "C" }
+    else { "D" }
+}
+
 advance : Model, U64 -> Model
 advance = |model, count| {
-    ran = List.fold(indices(count), model, |m, _i| tick(m))
+    ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
     { ..ran, outcome: if over(ran) { "done" } else { "ticked" } }
 }
 
@@ -240,7 +296,7 @@ choices : Ant -> List(Move)
 choices = |ant| List.join(List.map([ant.heading, (ant.heading + 1) % 8, (ant.heading + 7) % 8], |h| neighbor(ant.x, ant.y, h)))
 
 food_index : List(Food), U64, U64 -> List(U64)
-food_index = |food, x, y| List.keep_if(indices(List.len(food)), |i| {
+food_index = |food, x, y| List.keep_if(RocList.indices(List.len(food)), |i| {
     f = List.get(food, i) ?? { x: 0, y: 0, left: 0 }
     f.x == x and f.y == y and f.left > 0
 })
@@ -310,7 +366,7 @@ pick : U64, List(Move), List(U64) -> { rng : U64, move : Move }
 pick = |rng, moves, weights| {
     total = List.fold(weights, 0, |acc, w| acc + w)
     drawn = sample(rng, total)
-    walked = List.fold(indices(List.len(moves)), { left: drawn.index, chosen: 0, found: Bool.False }, |acc, i| {
+    walked = List.fold(RocList.indices(List.len(moves)), { left: drawn.index, chosen: 0, found: Bool.False }, |acc, i| {
         w = List.get(weights, i) ?? 0
         if acc.found {
             acc
@@ -354,11 +410,15 @@ cell_char = |model, x, y| {
 status : Model -> Str
 status = |model| {
     if model.stored == total_food {
-        "All food stored after ${model.ticks.to_str()} ticks"
-    } else if model.ticks >= tick_cap {
-        "Run ended at tick ${tick_cap.to_str()}"
+        "All food stored after ${model.ticks.to_str()} ticks — grade ${grade(model)}"
+    } else if model.ticks >= season_ticks {
+        if model.stored >= season_goal {
+            "Season won: ${model.stored.to_str()}/${total_food.to_str()} stored — grade ${grade(model)}. Reset for a new season."
+        } else {
+            "Season lost: ${model.stored.to_str()}/${season_goal.to_str()} goal — grade ${grade(model)}. Reset and scent earlier."
+        }
     } else {
-        "${carrying(model).to_str()} ants carrying food"
+        "${carrying(model).to_str()} ants carrying food · goal ${season_goal.to_str()} by tick ${season_ticks.to_str()} · scent charges ${model.scents.to_str()}"
     }
 }
 
@@ -366,8 +426,8 @@ view : Model -> Str
 view = |model| {
     header = "Ant Colony  tick ${model.ticks.to_str()}  stored ${model.stored.to_str()}/${total_food.to_str()}  food left ${food_left(model).to_str()}"
     border = "+${Str.join_with(List.repeat("-", width), "")}+"
-    grid = List.map(indices(height), |y| "|${Str.join_with(List.map(indices(width), |x| cell_char(model, x, y)), "")}|")
-    lines = List.concat(List.concat([header, border], grid), [border, status(model), "N nest  * food  a ant  A ant with food  : food trail  . home trail", "tick | step 50 | reset"])
+    grid = List.map(RocList.indices(height), |y| "|${Str.join_with(List.map(RocList.indices(width), |x| cell_char(model, x, y)), "")}|")
+    lines = List.concat(List.concat([header, border], grid), [border, status(model), "N nest  * food  a ant  A ant with food  : food trail  . home trail", "[Tick] [Step 50] [Scent] [Reset]  (scent ne|nw|se|sw drops a lure; text box/terminal accept step N)"])
     Str.join_with(lines, "\n")
 }
 
@@ -393,6 +453,9 @@ records = |model| encode_or_crash(
         { key: "food", value: RocJson.Array(List.map(model.food, |f| RocJson.Array([num(f.x), num(f.y), num(f.left)]))) },
         { key: "ants", value: RocJson.Array(List.map(model.ants, |a| RocJson.Array([num(a.x), num(a.y), num(a.heading), RocJson.Bool(a.carrying)]))) },
         { key: "outcome", value: RocJson.String(model.outcome) },
+        { key: "scents_left", value: num(model.scents) },
+        { key: "season_goal", value: num(season_goal) },
+        { key: "grade", value: RocJson.String(grade(model)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -410,17 +473,27 @@ records = |model| encode_or_crash(
 ## The run depends only on the seed and the tick count, so a snapshot
 ## holds just those and restore replays the ticks.
 snapshot : Model -> Str
-snapshot = |model| "ant-colony v1 seed ${model.seed.to_str()} tick ${model.ticks.to_str()}"
+snapshot = |model| "ant-colony v2 seed ${model.seed.to_str()} tick ${model.ticks.to_str()} scents ${if List.is_empty(model.scent_log) { "none" } else { Str.join_with(model.scent_log, ",") }}"
 
 restore : Str -> Model
 restore = |text| {
-    words = Str.split_on(trim_ascii(text), " ")
+    words = Str.split_on(RocText.trim(text), " ")
     seed = digits_any(List.get(words, 3) ?? "")
     ticks = digits_any(List.get(words, 5) ?? "")
-    shape = List.len(words) == 6 and List.get(words, 0) == Ok("ant-colony") and List.get(words, 1) == Ok("v1") and List.get(words, 2) == Ok("seed") and List.get(words, 4) == Ok("tick")
+    v1 = List.len(words) == 6 and List.get(words, 1) == Ok("v1")
+    v2 = List.len(words) == 8 and List.get(words, 1) == Ok("v2") and List.get(words, 6) == Ok("scents")
+    shape = (v1 or v2) and List.get(words, 0) == Ok("ant-colony") and List.get(words, 2) == Ok("seed") and List.get(words, 4) == Ok("tick")
     if shape and seed.ok and ticks.ok and ticks.value <= tick_cap {
-        replayed = List.fold(indices(ticks.value), init(seed.value), |m, _i| tick(m))
-        if replayed.ticks == ticks.value { replayed } else { init(0) }
+        events = if v2 { List.keep_if(Str.split_on(List.get(words, 7) ?? "", ","), |e| e != "" and e != "none") } else { [] }
+        replayed = List.fold(RocList.indices(ticks.value + 1), init(seed.value), |m, t| {
+            scented = List.fold(events, m, |acc, e| {
+                parts = Str.split_on(e, ":")
+                at = digits_any(List.get(parts, 0) ?? "")
+                if at.ok and at.value == t { scent(acc, "scent ${List.get(parts, 1) ?? "auto"}") } else { acc }
+            })
+            if t < ticks.value { tick(scented) } else { scented }
+        })
+        if replayed.ticks == ticks.value { { ..replayed, outcome: "" } } else { init(0) }
     } else {
         init(0)
     }
@@ -462,28 +535,6 @@ string_field = |value, key|
         Err(_) => ""
     }
 
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 # --- tests -----------------------------------------------------------------
 # Golden values come from an independent Python model of the same rules.
 
@@ -505,7 +556,7 @@ expect hundred.ticks == 100 and hundred.stored == 7 and food_left(hundred) == 10
 expect List.first(hundred.ants) == Ok({ x: 7, y: 9, heading: 2, carrying: Bool.False })
 
 forty_two : Model
-forty_two = List.fold(indices(4), init(42), |m, _i| update(m, 1, "step 50"))
+forty_two = List.fold(RocList.indices(4), init(42), |m, _i| update(m, 1, "step 50"))
 expect forty_two.stored == 19 and food_left(forty_two) == 92 and carrying(forty_two) == 9
 expect List.first(forty_two.ants) == Ok({ x: 3, y: 6, heading: 4, carrying: Bool.True })
 
@@ -517,7 +568,7 @@ expect food_left(forty_two) + carrying(forty_two) + forty_two.stored == total_fo
 expect update(seed0, 1, "{\"v\":1,\"cap\":\"time.tick\"}").ants == one.ants
 
 # Snapshots restore by replay, and the run continues identically.
-expect snapshot(hundred) == "ant-colony v1 seed 0 tick 100"
+expect snapshot(hundred) == "ant-colony v2 seed 0 tick 100 scents none"
 expect restore(snapshot(hundred)) == { ..hundred, outcome: "" }
 expect update(restore(snapshot(hundred)), 1, "step 7").ants == update(hundred, 1, "step 7").ants
 expect restore("ant-colony v1 seed 0 tick 20001") == init(0)
@@ -530,9 +581,28 @@ expect update(hundred, 1, "reset").ticks == 0 and update(hundred, 1, "reset").fo
 
 # Evaporation always reaches zero, and deposits stop at the cap.
 expect fade(1) == 0 and fade(1000) == 960 and fade(25) == 24
-expect List.get(List.fold(indices(60), List.repeat(0, 2), |t, _i| lay(t, 1)), 1) == Ok(trail_cap)
+expect List.get(List.fold(RocList.indices(60), List.repeat(0, 2), |t, _i| lay(t, 1)), 1) == Ok(trail_cap)
 
 expect Str.contains(view(seed0), "Ant Colony  tick 0  stored 0/120  food left 120")
 expect Str.contains(view(seed0), "|  N")
 expect Str.contains(records(hundred), "\"stored\":7") and Str.contains(records(hundred), "\"app_id\":\"ant-colony-sim\"")
 expect wants(seed0) == "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}"
+
+# Lane RF: scent lure spends a charge, lays trail, replays via snapshot;
+# season ends at season_ticks with a win/lose grade; buttons declared.
+expect {
+    scented = update(seed0, 1, "scent ne")
+    scented.scents == 4 and scented.outcome == "scented" and
+        level_at(scented.to_food, 18, 3) == trail_cap and
+        Str.contains(view(seed0), "[Scent]")
+}
+expect {
+    played = update(update(seed0, 1, "scent"), 1, "step 50")
+    restore(snapshot(played)) == { ..played, outcome: "" } and
+        restore("ant-colony v1 seed 0 tick 100") == { ..hundred, outcome: "" }
+}
+expect {
+    season = List.fold(RocList.indices(3), seed0, |m, _i| update(m, 1, "step 1000"))
+    season.ticks <= season_ticks and over(season) and
+        (Str.contains(view(season), "Season won") or Str.contains(view(season), "Season lost") or Str.contains(view(season), "All food stored"))
+}

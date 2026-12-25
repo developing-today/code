@@ -76,7 +76,10 @@ test("D1 and libSQL queries produce the same live attachment report through R2 f
         assert.equal(after, states.length < 4 ? ids[states.length - 1] : undefined);
       } while (after);
       assert.deepEqual(states, ["primary", "replica", "missing", "unknown"]);
-      assert.deepEqual(probes, ids.slice(0, 4).map((id) => `objects/us/tenant-private/${id}`));
+      assert.deepEqual(
+        probes,
+        ids.slice(0, 4).map((id) => `objects/us/tenant-private/${id}`),
+      );
     }
   }
   sql.close();
@@ -86,11 +89,22 @@ test("invalid partitions, cursors, rows and provider errors cannot become a clea
   // Oracle: no probes on invalid input or SQL failure, no provider message in the result.
   let queries = 0;
   let probes = 0;
-  const plane = { partition, head: async () => { probes++; return null; } };
+  const plane = {
+    partition,
+    head: async () => {
+      probes++;
+      return null;
+    },
+  };
   const source: AttachmentSource = {
     backend: "turso",
     partition,
-    db: { execute: async () => { queries++; throw new Error("provider detail"); } },
+    db: {
+      execute: async () => {
+        queries++;
+        throw new Error("provider detail");
+      },
+    },
   };
   for (const opts of [{ limit: 0 }, { limit: 21 }, { limit: 1.5 }, { after: "invalid" }]) {
     assert.equal((await attachmentPage(source, plane, opts)).ok, false);
@@ -109,33 +123,45 @@ test("invalid partitions, cursors, rows and provider errors cannot become a clea
 
 async function exportFixture() {
   const payloads = [new Uint8Array(), new Uint8Array([1]), new Uint8Array([1, 2]), new Uint8Array([1, 2, 3])];
-  const data = new Map(await Promise.all(payloads.map(async b => [await sha256Hex(b), b] as const)));
+  const data = new Map(await Promise.all(payloads.map(async (b) => [await sha256Hex(b), b] as const)));
   const sorted = [...data.keys()].sort();
   const { sql, sources } = fixture(sorted);
   const reads: string[] = [];
   const cancelled: string[] = [];
   const adapter = (corrupt = false, fallback = false, delta = 0) => {
     const bucket = (primary: boolean) => ({
-      head: assert.fail, put: assert.fail, delete: assert.fail, list: assert.fail,
+      head: assert.fail,
+      put: assert.fail,
+      delete: assert.fail,
+      list: assert.fail,
       get: async (key: string) => {
         const id = key.split("/").at(-1)!;
         reads.push(id);
         const bytes = data.get(id);
         if (!bytes) return null;
         const size = bytes.length + delta;
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const actual = primary && corrupt ? new Uint8Array(bytes.length) : bytes;
-            for (const octet of actual) controller.enqueue(Uint8Array.of(octet));
+        const body = new ReadableStream<Uint8Array>(
+          {
+            start(controller) {
+              const actual = primary && corrupt ? new Uint8Array(bytes.length) : bytes;
+              for (const octet of actual) controller.enqueue(Uint8Array.of(octet));
+            },
+            pull(controller) {
+              controller.close();
+            },
+            cancel() {
+              cancelled.push(id);
+            },
           },
-          pull(controller) { controller.close(); },
-          cancel() { cancelled.push(id); },
-        }, { highWaterMark: 0 });
+          { highWaterMark: 0 },
+        );
         return { body, size };
       },
     });
     return new R2ObjectPlaneAdapter({
-      partition, capabilityKey: new Uint8Array(32), bucket: bucket(true),
+      partition,
+      capabilityKey: new Uint8Array(32),
+      bucket: bucket(true),
       replicas: fallback ? [{ bucket: bucket(false) }] : [],
     });
   };
@@ -154,7 +180,10 @@ test("oracle: every D1 and Turso export page order reconstructs the original con
       do {
         const page = await exportAttachmentPage(source, plane, grant, { limit, after, maxBytes: 6 });
         assert.ok(page.ok);
-        assert.equal(page.value.sizeBytes, page.value.objects.reduce((sum, o) => sum + o.bytes.length, 0));
+        assert.equal(
+          page.value.sizeBytes,
+          page.value.objects.reduce((sum, o) => sum + o.bytes.length, 0),
+        );
         assert.deepEqual(page.value.partition, partition);
         for (const item of page.value.objects) {
           assert.deepEqual(item.bytes, data.get(item.contentId));
@@ -171,11 +200,20 @@ test("oracle: every D1 and Turso export page order reconstructs the original con
 });
 
 test("oracle: rejected grants never read bytes and a later refusal never releases a partial page", async () => {
-  const { sql, sources: [source], sorted, reads, plane, grant } = await exportFixture();
+  const {
+    sql,
+    sources: [source],
+    sorted,
+    reads,
+    plane,
+    grant,
+  } = await exportFixture();
   const valid = await grant(sorted[0]);
   const denied = { ok: false, refusal: { kind: "attachment", reason: "denied" } };
   for (const value of [
-    null, { ...valid, mac: "bad" }, await grant(sorted[1]),
+    null,
+    { ...valid, mac: "bad" },
+    await grant(sorted[1]),
     await plane.mintCapability({ contentId: sorted[0], expiresAt: "2000-01-01" }),
     await plane.mintCapability({ contentId: sorted[0], expiresAt: "2099-01-01", rangeStart: 0, rangeEnd: 1 }),
   ]) {
@@ -185,13 +223,25 @@ test("oracle: rejected grants never read bytes and a later refusal never release
     assert.equal((await exportAttachmentPage(source, plane, grant, { maxBytes })).ok, false);
   }
   assert.deepEqual(reads, []);
-  assert.deepEqual(await exportAttachmentPage(source, plane, async id => id === sorted[1] ? null : grant(id)), denied);
+  assert.deepEqual(
+    await exportAttachmentPage(source, plane, async (id) => (id === sorted[1] ? null : grant(id))),
+    denied,
+  );
   assert.deepEqual(reads, [sorted[0]]);
   sql.close();
 });
 
 test("oracle: cap is cumulative, stream length must match and read errors never count as absence", async () => {
-  const { sql, sources: [source], data, sorted, cancelled, adapter, plane, grant } = await exportFixture();
+  const {
+    sql,
+    sources: [source],
+    data,
+    sorted,
+    cancelled,
+    adapter,
+    plane,
+    grant,
+  } = await exportFixture();
   const tooLarge = await exportAttachmentPage(source, plane, grant, { maxBytes: 5 });
   assert.deepEqual(tooLarge, { ok: false, refusal: { kind: "attachment", reason: "byte_limit" } });
   assert.equal(cancelled.length, 1);
@@ -199,10 +249,16 @@ test("oracle: cap is cumulative, stream length must match and read errors never 
   for (const bad of [adapter(true), adapter(false, false, 1), adapter(false, false, -1)]) {
     assert.deepEqual(await exportAttachmentPage(source, bad, grant), absent);
   }
-  const outage = await exportAttachmentPage(source, {
-    partition,
-    async readBounded() { throw new Error("private provider diagnostic"); },
-  }, grant);
+  const outage = await exportAttachmentPage(
+    source,
+    {
+      partition,
+      async readBounded() {
+        throw new Error("private provider diagnostic");
+      },
+    },
+    grant,
+  );
   assert.ok(!outage.ok && outage.refusal.kind === "unavailable");
   assert.doesNotMatch(JSON.stringify(outage), /private provider/);
   data.delete(sorted.at(-1)!);
@@ -230,15 +286,12 @@ test("attachmentPage probes object-plane heads concurrently while preserving pag
   const page = await attachmentPage(sources[0], plane, { limit: 4 });
   assert.ok(page.ok);
   assert.equal(maxInFlight, 4, "all page HEAD probes should run concurrently");
-  assert.deepEqual(
-    page.value.items,
-    [
-      { contentId: ids[0], state: "primary" },
-      { contentId: ids[1], state: "replica" },
-      { contentId: ids[2], state: "missing" },
-      { contentId: ids[3], state: "unknown" },
-    ],
-  );
+  assert.deepEqual(page.value.items, [
+    { contentId: ids[0], state: "primary" },
+    { contentId: ids[1], state: "replica" },
+    { contentId: ids[2], state: "missing" },
+    { contentId: ids[3], state: "unknown" },
+  ]);
   assert.deepEqual(page.value.counts, { primary: 1, replica: 1, missing: 1, unknown: 1 });
   sql.close();
 });

@@ -28,3 +28,4 @@ Li and Hudak classify coherence managers by how page ownership and synchronizati
   2. Verify at most one processor holds write permission (`owner` with empty `copy_set`) for any given page at any instant.
   3. Verify `prob_owner` forwarding in the dynamic distributed manager never forms a cycle and always terminates at the true current owner even under concurrent write faults.
   4. Verify local reads on a resident read-only page incur zero network messages and execute at native local memory speed.
+- **Primary Source**: K. Li and P. Hudak, *Memory Coherence in Shared Virtual Memory Systems*, ACM Transactions on Computer Systems 7(4):321-359 (November 1989) -- https://web.eecs.umich.edu/~mosharaf/Readings/Memory-Coherence.pdf

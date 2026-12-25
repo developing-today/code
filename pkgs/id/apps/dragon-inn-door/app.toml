@@ -3,6 +3,8 @@ id = "dragon-inn-door"
 name = "Dragon Inn Door"
 version = "0.1.0"
 description = "LORD-inspired daily-turn fantasy tavern BBS door RPG with bank conservation, quests, duels, and a multi-phase Red Dragon boss."
+primary_genre = "bbs-door"
+genres = ["bbs-door", "rpg", "adventure"]
 
 [program]
 kind = "roc-world"

@@ -14,7 +14,10 @@ Routes:
   container application (the isolation probe that split "our image" from
   "their platform" from "the wedged Oct-20 application")
 - `/worker-marker` — plain Worker response, to tell Worker-served from
-  container-served apart (the only public route; it touches no container)
+  container-served apart (public; touches no container)
+- `/version` — unauthenticated `{ok, service, version}` deployed commit
+  stamp (`#15793`, verified by `cf-worker-versions-release.yml` and
+  polled by `pm-console-edge`; touches no container)
 
 ## Auth — required before any deploy (#955)
 
@@ -67,3 +70,15 @@ validator the probe now runs refuses `file://`, loopback, private-IP
 and redirect-to-private targets; no stale crawler copy exists in this
 package; wrangler points CrawlerProbe at the hardened `:v5` image; and
 the Worker's fail-closed gate sits before every container forward.
+
+## CI & Release Workflows
+
+- **Nightly tests (`.github/workflows/cf-container-hello.yml`):** runs
+  `npm test` (with `pkgs/lab-ops-hub/container/requirements.txt`) daily at
+  `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`#1439`, `#17379`;
+  tracked in `doc/fleet-schedule-registry.md` Surface 4).
+- **Automatic release (`.github/workflows/cf-container-hello-deploy.yml`):**
+  triggers on `main` pushes touching `pkgs/cf-container-hello/**` (and on
+  `workflow_dispatch`), delegating to
+  `.github/workflows/cf-worker-versions-release.yml`.
+- **Cron triggers:** none declared in `wrangler.jsonc`.

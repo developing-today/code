@@ -1,6 +1,8 @@
 # Dipole and Antenna Lengths (dipole-antenna)
 
-A dipole and antenna length calculator for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26023).
+A dipole and antenna length calculator (`0.1.0`) for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26023).
+
+- **Manifest (`app.toml`)**: `default_surface = "semantic"`, `line_mode = true`, `route = "/dipole-antenna"` (`interfaces.web.mode = "adapter"`), `wasm_bundle = "web/dipole-antenna-web.wasm"`, `purity = "pure"`, `permissions = []`.
 
 The app is pure and exact. Every length is a Roc `Dec` worked out from the speed of light, 299792458 m/s, so a 146 MHz half wave is exactly 1.0266865 m. Results are shown in m, cm or mm, rounded half up to three decimals.
 
@@ -36,6 +38,14 @@ A refused command changes nothing and says why, for example `ERROR: vf=1.2 must 
 Records carry the current input and result, the saved list, the journal and the step count.
 
 A snapshot holds the current input, the saved inputs and the journal, never a result. A restore works every result out again from its input. It refuses a snapshot whose input no longer computes or that holds more than 50 saved entries, and starts empty instead.
+
+## Manifest & Platforms
+
+Declared in `app.toml` (`id = "dipole-antenna"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, web adapter route `/dipole-antenna`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/dipole-antenna-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 42 `expect` checks)
 
 ## Build and test
 

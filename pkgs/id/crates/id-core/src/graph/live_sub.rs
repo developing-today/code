@@ -560,7 +560,11 @@ impl LiveSubHost {
         let Some(cursor) = request.resume else {
             return Ok(());
         };
-        let mut view = self.views.get(&request.vis_key).cloned().unwrap_or_default();
+        let mut view = self
+            .views
+            .get(&request.vis_key)
+            .cloned()
+            .unwrap_or_default();
         if initial_seed && view.policy_epoch != policy_epoch {
             view.policy_epoch = policy_epoch;
             view.history.clear();
@@ -592,7 +596,8 @@ impl LiveSubHost {
     ) -> Result<Option<CausalWatermark>, SubError> {
         let store_epoch = self.config.store_epoch;
         let view = self.views.entry(vis_key).or_default();
-        let Some((batch, _)) = view.apply_batch(store_epoch, self.config.retention, changes)? else {
+        let Some((batch, _)) = view.apply_batch(store_epoch, self.config.retention, changes)?
+        else {
             return Ok(None);
         };
         for id in &view.subscribers {
@@ -1440,7 +1445,8 @@ mod tests {
         let mut host = LiveSubHost::new(config());
         let id = host.register(reg(KEY_A, 10)).unwrap();
         snapshot(&mut host, id);
-        host.commit(KEY_A, vec![assert_row("secret", "1", 1)]).unwrap();
+        host.commit(KEY_A, vec![assert_row("secret", "1", 1)])
+            .unwrap();
         let before = host.head(&KEY_A);
 
         host.clear_view(&KEY_A);
@@ -1464,7 +1470,7 @@ mod tests {
             })
             .unwrap();
         let (rows, watermark, reset) = snapshot(&mut host, reopened);
-        assert!(rows.is_empty());
+        assert_eq!(rows, [] as [crate::graph::live_sub::Row; 0]);
         assert!(reset);
         assert_eq!(watermark.log_seq, after.log_seq);
         assert_eq!(watermark.prev_delta_digest, after.prev_delta_digest);
@@ -1472,7 +1478,8 @@ mod tests {
 
         // Subsequent commit chains cleanly from the cleared watermark.
         let mut tracker = CursorTracker::new(watermark);
-        host.commit(KEY_A, vec![assert_row("fresh", "2", 2)]).unwrap();
+        host.commit(KEY_A, vec![assert_row("fresh", "2", 2)])
+            .unwrap();
         let delta = next_delta(&mut host, reopened);
         assert_eq!(delta.seq, after.log_seq + 1);
         tracker.accept(&delta).unwrap();

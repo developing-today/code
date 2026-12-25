@@ -1,5 +1,8 @@
 import lib.RocCap
 import rng.Rng
+import lib.RocText
+import lib.RocList
+import kit.Tape
 
 # Gauntlet Crawl: a real-time dungeon for one or two heroes.
 #
@@ -161,18 +164,6 @@ gen_hp = |floor| 3 + U64.to_i64_wrap(floor)
 gen_gap : U64 -> U64
 gen_gap = |floor| if floor == 0 { 9 } else if floor == 1 { 7 } else { 5 }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
-
 sign : I64 -> I64
 sign = |v| if v > 0 { 1 } else if v < 0 { -1 } else { 0 }
 
@@ -192,8 +183,8 @@ cell = |floor, x, y|
     }
 
 cells : U64 -> List(Cell)
-cells = |floor| List.fold(indices(height), [], |acc, r|
-    List.fold(indices(width), acc, |row, c| {
+cells = |floor| List.fold(RocList.indices(height), [], |acc, r|
+    List.fold(RocList.indices(width), acc, |row, c| {
         x = U64.to_i64_wrap(c)
         y = U64.to_i64_wrap(r)
         List.append(row, { x, y, c: cell(floor, x, y) })
@@ -269,7 +260,7 @@ lead : Model, U64 -> Hero
 lead = |m, i| List.get(m.heroes, i) ?? hero(0, 1, 1)
 
 with_hero : Model, U64, Hero -> Model
-with_hero = |m, i, h| { ..m, heroes: put_at(m.heroes, i, h) }
+with_hero = |m, i, h| { ..m, heroes: RocList.replace_at(m.heroes, i, h) }
 
 pickup : Model, U64 -> Model
 pickup = |m, i| {
@@ -366,7 +357,7 @@ fly = |m, i| {
         m
     } else {
         power = power_of(start_h.cls)
-        went = List.fold(indices(speed_of(start_h.cls)), { m, h: start_h, live: Bool.True }, |acc, _|
+        went = List.fold(RocList.indices(speed_of(start_h.cls)), { m, h: start_h, live: Bool.True }, |acc, _|
             if !acc.live {
                 acc
             } else {
@@ -419,7 +410,7 @@ act = |m| {
                     bite = foe_bite(e.kind)
                     dmg = if bite > armor + 1 { bite - armor } else { 1 }
                     hit = { ..h, hp: if h.hp > dmg { h.hp - dmg } else { 0 } }
-                    heroes = put_at(acc.heroes, near.at, hit)
+                    heroes = RocList.replace_at(acc.heroes, near.at, hit)
                     if e.kind == 1 { { done: List.append(acc.done, e), heroes } } else { { ..acc, heroes } }
                 } else {
                     gx = h.x - e.x
@@ -471,7 +462,7 @@ drain = |m| {
 tick : Model -> Model
 tick = |m| {
     stepped = { ..m, beat: m.beat + 1, path: "${m.path}.", event: "" }
-    flown = List.fold(indices(List.len(m.heroes)), stepped, |acc, i| fly(acc, i))
+    flown = List.fold(RocList.indices(List.len(m.heroes)), stepped, |acc, i| fly(acc, i))
     after = drain(spawn(act(flown)))
     if List.any(after.heroes, |h| h.alive) { after } else { { ..after, phase: "lost", event: "The dungeon claimed the party." } }
 }
@@ -515,8 +506,21 @@ seat_two = |m, key|
     else if key == "u" { keyed(fire(m, 1), key) }
     else { keyed(potion(m, 1), key) }
 
+## Arrow keys / words / buttons normalize to the tape's single keys, so
+## replays and snapshots stay canonical whichever input the player used.
+normalize : Str -> Str
+normalize = |key|
+    if key == "up" or key == "north" { "w" }
+    else if key == "down" or key == "south" { "s" }
+    else if key == "left" or key == "west" { "a" }
+    else if key == "right" or key == "east" { "d" }
+    else if key == "fire" or key == "space" or key == "enter" { "f" }
+    else if key == "potion" { "g" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = normalize(raw_key)
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
@@ -531,6 +535,7 @@ update = |m, _pid, key|
     }
     else if key == "i" or key == "j" or key == "k" or key == "l" or key == "u" or key == "o" { seat_two(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)
@@ -554,7 +559,7 @@ square = |m, y, x|
                             "D"
                         } else {
                             match List.first(List.keep_if(m.items, |t| t.x == x and t.y == y)) {
-                                Ok(t) => as_text([t.k])
+                                Ok(t) => RocText.text_of([t.k])
                                 Err(_) => {
                                     c = cell(m.floor, x, y)
                                     if c == 35 { "#" } else if c == 62 { ">" } else { "." }
@@ -566,13 +571,13 @@ square = |m, y, x|
     }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(height), |r| Str.join_with(List.map(indices(width), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
+board_rows = |m| List.map(RocList.indices(height), |r| Str.join_with(List.map(RocList.indices(width), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 hero_line : Hero, U64 -> Str
 hero_line = |h, i| {
     who = "P${(i + 1).to_str()} ${name_of(h.cls)}"
     if h.alive {
-        "${who}  Health ${h.hp.to_str()}  Potions ${h.potions.to_str()}  Score ${h.score.to_str()}"
+        "${who}  Health ${h.hp.to_str()}${if h.hp <= 50 { "  LOW — find food (%) or drink a potion!" } else { "" }}  Potions ${h.potions.to_str()}  Score ${h.score.to_str()}"
     } else {
         "${who}  fallen  Score ${h.score.to_str()}"
     }
@@ -601,7 +606,7 @@ points = |m| List.fold(m.heroes, 0, |acc, h| acc + h.score)
 view : Model -> Str
 view = |m| {
     head = "GAUNTLET CRAWL  Floor ${(m.floor + 1).to_str()} of 3  Beat ${m.beat.to_str()}  Keys ${m.keys.to_str()}  Monsters ${List.len(m.monsters).to_str()}  Score ${points(m).to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${party_lines(m)}\n${notice(m)}\nP1 W A S D walk  F fire  G potion  1-4 hero   P2 I J K L walk  U fire  O potion"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${party_lines(m)}\n${notice(m)}\n[^][<][v][>] / W A S D walk  [FIRE] F  [POTION] G  1-4 hero  [Reset]   P2 I J K L walk  U fire  O potion"
 }
 
 layout : Model, U64, U64 -> Str
@@ -629,28 +634,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
 snapshot : Model -> Str
-snapshot = |m| "GC1${(m.seed + 10).to_str()}${m.path}"
+snapshot = |m| Tape.write_seed("GC1", m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("GC1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count {
-            init(0)
-        } else {
-            replay = play(start(seed - 10), as_text(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay_seed(text, "GC1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -778,3 +774,12 @@ expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") a
 expect Str.contains(records(play(init(0), "j")), "\"players\":[\"p1\",\"p2\"]")
 expect Str.contains(wants(play(init(0), "s")), "time.tick:200") and !Str.contains(wants(init(0)), "time.tick")
 expect update(init(0), 1, "q") == init(0) and update(init(0), 1, "W") == init(0)
+
+# Arrows/words/buttons replay identically to WASD/F/G (lane RG oracle).
+expect {
+    arrows = update(update(update(init(0), 1, "right"), 1, "down"), 1, "fire")
+    keys = update(update(update(init(0), 1, "d"), 1, "s"), 1, "f")
+    arrows == keys and restore(snapshot(arrows)) == arrows
+        and Str.contains(view(init(0)), "[FIRE]")
+        and Str.contains(hero_line({ ..hero(0, 1, 1), hp: 40 }, 0), "LOW")
+}

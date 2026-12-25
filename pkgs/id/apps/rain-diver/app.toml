@@ -3,6 +3,8 @@ id = "rain-diver"
 name = "Rain Diver"
 version = "0.1.0"
 description = "Dive through a flooded clock tower and ride updrafts through the grates."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

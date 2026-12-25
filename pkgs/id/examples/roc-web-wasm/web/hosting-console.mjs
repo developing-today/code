@@ -1,6 +1,8 @@
 // Browser controller for `/hosting-console`.
 // Uses strictly XSS-safe DOM construction (`createElement` + `textContent`).
-// Talks to `id-web` through `/static/roc-web-wasm/hosting-persistence-client.mjs`.
+// Talks to `id-web` through `/static/roc-web-wasm/hosting-persistence-client.mjs`,
+// displaying host-side instance, auto-save, and replay metadata while keeping
+// guest state opaque per `../ABI.md` and `../../roc-world/ABI.md`.
 
 import { createHostingPersistenceClient } from "./hosting-persistence-client.mjs";
 

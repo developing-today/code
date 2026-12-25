@@ -8,7 +8,7 @@
 
 use crate::algorithm::{self, AlgorithmId};
 use crate::algorithm_lab;
-use crate::bundle::{list_bundles, load_bundle, pem_decode_all, read_artifact};
+use crate::bundle::{list_bundles, load_bundle, pem_decode_all};
 use crate::chain::TrustSelection;
 use crate::engine;
 use crate::error::{CertError, Result};
@@ -25,6 +25,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+#[path = "cli_diagnostics.rs"]
 mod cli_diagnostics;
 
 /// Full usage for the cert domain (also what `fleet cert --help`
@@ -1806,14 +1807,14 @@ fn inspect_cmd(args: &[String], json_out: bool, want: Option<BundleType>) -> Res
         .or_else(|| p.positional(0).map(|s| s.to_string()))
         .ok_or_else(|| CertError::usage("inspect needs a bundle directory"))?;
     let bundle = load_bundle(&PathBuf::from(&dir))?;
-    if let Some(w) = want {
-        if bundle.manifest.bundle_type != w {
-            return Err(CertError::usage(format!(
-                "{dir} is a {} bundle, not a {}",
-                bundle.manifest.bundle_type.as_str(),
-                w.as_str()
-            )));
-        }
+    if let Some(w) = want
+        && bundle.manifest.bundle_type != w
+    {
+        return Err(CertError::usage(format!(
+            "{dir} is a {} bundle, not a {}",
+            bundle.manifest.bundle_type.as_str(),
+            w.as_str()
+        )));
     }
     let m = &bundle.manifest;
     let mut text = manifest_text("Bundle", m, &dir);
@@ -1902,10 +1903,10 @@ fn publish_cmd(args: &[String], json_out: bool) -> Result<i32> {
                 std::fs::write(out, format!("{out_text}\n"))?;
             }
             if format == "yaml" && !json_out {
-                print!("{out_text}\n");
+                println!("{out_text}");
                 return Ok(0);
             }
-            Ok(emit(json_out, format!("{text}"), value))
+            Ok(emit(json_out, text.to_string(), value))
         }
         "verify" | "status" => {
             if rest.iter().any(|a| a == "--live") {

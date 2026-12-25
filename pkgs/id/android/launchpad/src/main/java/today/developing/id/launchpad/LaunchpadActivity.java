@@ -138,7 +138,7 @@ public final class LaunchpadActivity extends Activity {
         HorizontalScrollView tabs = new HorizontalScrollView(this);
         tabs.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = row();
-        for (String key : new String[]{"All", "Featured", "Games", "Apps", "Platforms", "Community"}) {
+        for (String key : new String[]{"All", "Featured", "Games", "Racing", "Apps", "Platforms", "Community"}) {
             Button tab = button(key, () -> {
                 if (audio != null) audio.playCue("tap", 0.6);
                 filter = key;
@@ -180,17 +180,45 @@ public final class LaunchpadActivity extends Activity {
         results.setAdapter(rows);
         results.setEmptyView(message);
         results.setOnItemClickListener((parent, view, index, id) -> {
-            if (index >= 0 && index < visible.size()) details(visible.get(index), null);
+            if (index >= 0 && index < visible.size()) openListing(visible.get(index));
         });
         root.addView(results, fill());
 
+        HorizontalScrollView navScroll = new HorizontalScrollView(this);
+        navScroll.setHorizontalScrollBarEnabled(false);
+        navScroll.setHorizontalFadingEdgeEnabled(true);
+        navScroll.setFadingEdgeLength(dp(24));
+        navScroll.setFillViewport(true);
         LinearLayout nav = row();
-        ViewerControls.action(nav, "Graph", 1, () -> graph(null));
-        ViewerControls.action(nav, "Chat", 1, () -> app("irc"));
-        ViewerControls.action(nav, "Forums", 1.15f, () -> app("phpbb"));
-        ViewerControls.action(nav, "Pages", 1, () -> hosted(HostedLinks.PAGES));
-        ViewerControls.action(nav, "Store", 1, () -> hosted(Catalog.STORE));
-        root.addView(nav, margin(8));
+        ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
+        ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
+        ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
+        ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
+        ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
+        int navPad = dp(10);
+        int navMinWidth = dp(48);
+        int navHalfGap = dp(2); // dp(2) outer edges, dp(2) + dp(2) = dp(4) inner gaps.
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            View child = nav.getChildAt(i);
+            if (child instanceof Button) {
+                Button tab = (Button) child;
+                tab.setMinWidth(navMinWidth);
+                tab.setMinimumWidth(navMinWidth);
+                tab.setMaxLines(1);
+                tab.setPadding(navPad, tab.getPaddingTop(), navPad, tab.getPaddingBottom());
+                ViewGroup.LayoutParams raw = tab.getLayoutParams();
+                if (raw instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
+                    lp.width = WRAP_CONTENT;
+                    lp.setMarginStart(navHalfGap);
+                    lp.setMarginEnd(navHalfGap);
+                    tab.setLayoutParams(lp);
+                }
+            }
+        }
+        navScroll.addView(nav);
+        root.addView(navScroll, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
@@ -232,7 +260,7 @@ public final class LaunchpadActivity extends Activity {
                     if (item != null) entries.add(item);
                 }
             }
-            entries.sort(Comparator.comparing((JSONObject x) -> !x.optBoolean("featured"))
+            entries.sort(Comparator.comparingInt(Catalog::priority)
                     .thenComparing(x -> x.optString("title"), String.CASE_INSENSITIVE_ORDER));
             status = live ? "Live" : data.optLong("updated") > 0 ? "Last saved" : "Bundled";
             if (pending != null) {
@@ -388,9 +416,17 @@ public final class LaunchpadActivity extends Activity {
         @Override public JSONObject getItem(int i) { return visible.get(i); }
         @Override public long getItemId(int i) { return i; }
         @Override public View getView(int i, View convert, ViewGroup parent) {
-            LinearLayout view = (LinearLayout) convert;
-            if (view == null) {
+            LinearLayout row = (LinearLayout) convert;
+            LinearLayout view;
+            if (row == null) {
+                row = row();
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(card(PANEL));
                 view = stack();
+                row.addView(view, flex());
+                Button info = button("•••", () -> {}, false);
+                info.setMinWidth(dp(48));
+                row.addView(info, new LinearLayout.LayoutParams(dp(52), dp(48)));
                 view.setPadding(dp(14), dp(13), dp(14), dp(13));
                 view.setBackground(card(PANEL));
                 view.addView(label("", 12, BLUE));
@@ -401,23 +437,34 @@ public final class LaunchpadActivity extends Activity {
                 description.setMaxLines(2);
                 description.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 view.addView(description, margin(3));
-            }
+            } else view = (LinearLayout) row.getChildAt(0);
             JSONObject x = getItem(i);
+            view.setOnClickListener(v -> openListing(x));
+            view.setFocusable(true);
+            Button info = (Button) row.getChildAt(1);
+            info.setContentDescription("Details and offline options for " + x.optString("title"));
+            info.setOnClickListener(v -> details(x, null));
             TextView heading = (TextView) view.getChildAt(0);
             heading.setText(type(x) + "   ·   " + x.optString("namespace"));
-            heading.setTextColor(x.optBoolean("featured") ? MINT : BLUE);
+            heading.setTextColor(Catalog.featured(x) ? MINT : BLUE);
             heading.setMaxLines(1);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             ((TextView) view.getChildAt(1)).setText(x.optString("title"));
             ((TextView) view.getChildAt(2)).setText(x.optString("description"));
-            NativeAppearance.applyRow(LaunchpadActivity.this, view);
-            return view;
+            NativeAppearance.applyRow(LaunchpadActivity.this, row);
+            return row;
         }
     }
 
     private String type(JSONObject x) {
-        return (x.optBoolean("featured") ? "★  Featured   ·   " : "")
-                + ("platform".equals(x.optString("kind")) ? "Platform" : "App");
+        return (Catalog.featured(x) ? "★  Featured   ·   " : "")
+                + ("platform".equals(x.optString("kind")) ? "Platform" : Catalog.isGame(x) ? "Game" : "App");
+    }
+
+    private void openListing(JSONObject item) {
+        String url = Catalog.destination(item, null);
+        if (url != null && !url.equals(Catalog.listingUrl(item.optString("id")))) hosted(url);
+        else details(item, null);
     }
 
     private void details(JSONObject x, String room) {

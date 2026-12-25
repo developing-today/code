@@ -4,15 +4,43 @@ Enter `bmi 70 175` for weight in kilograms and height in centimetres: 70 / 1.75^
 
 Every result carries the caveat in plain language: these are population estimates, not medical advice. All arithmetic is exact integer arithmetic (tenths of a kilogram, hundredths of a kilocalorie), rounded once at display. Invalid entries leave the previous result intact.
 
+## Manifest & Capabilities (`app.toml`)
+
+- **App ID / Version:** `body-metrics-calc` (`0.1.0`)
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/body-metrics-calc"`
+- **WASM bundle:** `web/body-metrics-calc-web.wasm`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`
+- **Runtime `wants` (`core/App.roc`):** emits `{}`.
+
+## Commands, Bounds & Snapshots
+
+Inputs are single-line commands capped at `400` UTF-8 bytes (`Commands.read(raw, 400)`):
+
+- `bmi <kg> <cm>`: weight `0.1`–`1000.0 kg` (up to 1 decimal place), height `50`–`300 cm` (whole numbers).
+- `bmr <m|f> <kg> <cm> <age>`: adds sex (`m` or `f`) and whole-year age `1`–`120`.
+- `tdee <m|f> <kg> <cm> <age> <activity>`: adds `sedentary`, `light`, `moderate`, `active`, or `athlete`.
+- `example`: loads `bmi 70 175`.
+- `help` / `reset`: shows command usage or clears back to `init(0)`.
+
+- **`records`:** exported via `Panel.records(panel(model))`.
+- **`snapshot` / `restore`:** `snapshot` returns `""` when empty, or the space-joined validated input tokens (`bmi ...`, `bmr ...`, or `tdee ...`). `restore` replays any string starting with `"bmi "`, `"bmr "`, or `"tdee "` through `update(init(0), 1, text)` and falls back to `init(0)` otherwise.
+
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+`core/App.roc` includes 13 `expect` tests covering BMI/BMR/TDEE formulas, range validation, and snapshot round-trips.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+Run these commands from the repository root (or omit the prefix when already inside `pkgs/id/apps/body-metrics-calc/`):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/body-metrics-calc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/stdio/build.sh
 ```
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/body-metrics-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/body-metrics-calc-web.wasm"`.

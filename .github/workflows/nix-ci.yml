@@ -3,23 +3,17 @@ name: nix ci
 # CI tier policy: see .github/ci-policy.md
 on:
   schedule:
-    # Nightly backstop: the full flake check runs on main + nightly, not PRs.
+    # Nightly backstop: runs on schedule (17 8 * * * UTC) and workflow_dispatch, not push/PRs (see doc/fleet-schedule-registry.md Surface 4).
     - cron: "17 8 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392). A conditional
-# cancel-in-progress (the mcpx-conformance pattern) would still let a
-# third rapid merge displace the second merge's pending run, so push
-# runs are keyed by run_id here, matching dezren39/nix PR #495.
+# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
+# so a per-ref concurrency group supersedes overlapping runs on the same ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,9 +22,9 @@ jobs:
   # .opencode/opencode.jsonc) must match the single definitions in
   # home/common/default.nix, or a non-shell launch silently dials
   # the wrong — or an empty — port (#434, #435). Pure bash/grep: no
-  # Nix needed. This copy runs on main/schedule/manual runs; the
-  # dedicated proxy-port-fallbacks.yml runs it on PR events so the
-  # expensive host/flake jobs retain their own triggers.
+  # Nix needed. This copy runs on nightly schedule and workflow_dispatch;
+  # the dedicated proxy-port-fallbacks.yml provides a standalone
+  # workflow_dispatch-only copy without running the expensive host/flake jobs.
   # The same job runs the openclaw unit Wants guard (#2581):
   # generated proxy units must not carry a proxy `Wants` that
   # #2092 deliberately removed, and a clean merge must not be

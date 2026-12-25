@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv recipe-scaler-web.wasm.opt recipe-scaler-web.wasm
 $WASM_TOOLS strip recipe-scaler-web.wasm -o recipe-scaler-web.wasm.stripped
 mv recipe-scaler-web.wasm.stripped recipe-scaler-web.wasm
 $WASM_TOOLS validate recipe-scaler-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget recipe-scaler recipe-scaler-web.wasm

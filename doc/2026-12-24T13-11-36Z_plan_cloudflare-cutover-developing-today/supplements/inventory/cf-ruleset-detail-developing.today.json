@@ -1,0 +1,35 @@
+{
+  "result": {
+    "description": "",
+    "id": "e235c780c1c34c1aa41b3ebf70d9cb96",
+    "kind": "zone",
+    "last_updated": "2026-12-24T05:15:43.927744Z",
+    "name": "developing.today forwarding (Porkbun parity, pki carved out)",
+    "phase": "http_request_dynamic_redirect",
+    "rules": [
+      {
+        "action": "redirect",
+        "action_parameters": {
+          "from_value": {
+            "preserve_query_string": false,
+            "status_code": 307,
+            "target_url": {
+              "expression": "concat(\"http://developing-today.com\", http.request.uri.path)"
+            }
+          }
+        },
+        "description": "everything except pki.developing.today -\u003e developing-today.com, path preserved, 307",
+        "enabled": true,
+        "expression": "http.host ne \"pki.developing.today\"",
+        "id": "6d1675e0a30b49289b1c89864aaef3a2",
+        "last_updated": "2026-12-24T05:15:43.927744Z",
+        "ref": "6d1675e0a30b49289b1c89864aaef3a2",
+        "version": "1"
+      }
+    ],
+    "version": "1"
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

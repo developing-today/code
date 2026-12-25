@@ -1,4 +1,9 @@
 import lib.RocCap
+import kit.Tape
+import rng.Rng
+import lib.RocText
+import kit.Record
+import lib.RocList
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
 #
@@ -80,27 +85,6 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 hp_at : List(U8), U64 -> U8
 hp_at = |hp, i| List.get(hp, i) ?? 0
 
@@ -116,10 +100,10 @@ set_flag = |flags, at, value| List.map_with_index(flags, |f, i| if i == at { val
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    grown = List.fold(indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
+    grown = List.fold(RocList.indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
         row = i / cols
         if row >= 1 and row <= rows - 2 and i != player_start {
-            d = sample(acc.rng, 8)
+            d = Rng.park_miller_sample(acc.rng, 8)
             { rng: d.rng, hp: List.append(acc.hp, if d.index == 0 { 3 } else { 0 }) }
         } else {
             { ..acc, hp: List.append(acc.hp, 0) }
@@ -127,7 +111,7 @@ start = |seed, difficulty| {
     })
     {
         seed: s, difficulty, rng: grown.rng, hp: grown.hp, poison: List.repeat(Bool.False, cell_count),
-        segs: List.map(indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
+        segs: List.map(RocList.indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
         at: player_start, alive: Bool.True, bullet: gone, flea: gone, spider: gone,
         spider_right: Bool.True, spider_down: Bool.True, scorpion: gone, beats: 0, score: 0,
         kills: 0, intent: "", phase: "in_progress", path: "",
@@ -185,7 +169,7 @@ strike = |m, cell| {
 
 shoot : Model -> Model
 shoot = |m| {
-    flown = List.fold(indices(3), { m, b: m.bullet, on: Bool.True }, |acc, _k| {
+    flown = List.fold(RocList.indices(3), { m, b: m.bullet, on: Bool.True }, |acc, _k| {
         if !(acc.on) {
             acc
         } else if acc.b < cols {
@@ -234,12 +218,12 @@ flea_turn = |m| {
         f = m.flea
         row = f / cols
         seeded = if row >= 1 and row <= rows - 2 and hp_at(m.hp, f) == 0 {
-            d = sample(m.rng, 3)
+            d = Rng.park_miller_sample(m.rng, 3)
             { ..m, rng: d.rng, hp: if d.index == 0 { set_hp(m.hp, f, 3) } else { m.hp } }
         } else { m }
         { ..seeded, flea: if row < rows - 1 { f + cols } else { gone } }
     } else if m.beats % 40 == 0 {
-        d = sample(m.rng, cols)
+        d = Rng.park_miller_sample(m.rng, cols)
         { ..m, rng: d.rng, flea: d.index }
     } else { m }
     if moved.flea == moved.at { { ..moved, alive: Bool.False } } else { moved }
@@ -263,7 +247,7 @@ spider_turn = |m| {
             { ..m, spider: gone, spider_down: !turn_up }
         }
     } else if m.beats % 30 == 15 {
-        d = sample(m.rng, 2)
+        d = Rng.park_miller_sample(m.rng, 2)
         cell = (zone_top + 1) * cols + (if d.index == 0 { 0 } else { cols - 1 })
         eat({ ..m, rng: d.rng, spider_right: d.index == 0, spider_down: Bool.True, spider: cell }, cell)
     } else { m }
@@ -282,7 +266,7 @@ scorpion_turn = |m| {
             { ..m, scorpion: gone }
         }
     } else if m.beats % 70 == 35 {
-        d = sample(m.rng, 8)
+        d = Rng.park_miller_sample(m.rng, 8)
         cell = (1 + d.index) * cols
         poison_at({ ..m, rng: d.rng, scorpion: cell }, cell)
     } else { m }
@@ -332,16 +316,32 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
+
+## Canonicalise aliases (uppercase, arrows-as-words, action word) to the
+## single tape byte, so button/text/terminal input replays identically.
+canon : Str -> Str
+canon = |key|
+    match key {
+        "W" | "up" | "^" => "w"
+        "A" | "left" | "<" => "a"
+        "S" | "down" => "s"
+        "D" | "right" | ">" => "d"
+        "X" | "fire" => "x"
+        "V" => "v"
+        _ => key
+    }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = canon(raw_key)
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
@@ -349,7 +349,7 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 mushroom : Model, U64 -> U8
 mushroom = |m, i| {
@@ -380,7 +380,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.map(RocList.indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 mushrooms : Model -> U64
 mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))
@@ -394,12 +394,13 @@ notice = |m|
     else if m.phase == "lost" { "Caught. Reset to retry." }
     else if m.path == "" { "WASD moves in the bottom four rows and X fires up. Clear every segment." }
     else if m.spider != gone { "Spider in your rows!" }
+    else if List.any(m.segs, |s| s.at >= 150) { "Centipede in your rows!" }
     else { "A hit segment turns into a mushroom and the one behind leads." }
 
 view : Model -> Str
 view = |m| {
-    status = "Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}"
-    hint = if m.path == "" { "WASD move  X fire  V level before play" } else { "WASD move  X fire" }
+    status = "Beat ${m.beats.to_str()} of ${max_beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}  Next: ${if m.intent == "" { "-" } else { m.intent }}"
+    hint = if m.path == "" { "[^][<][v][>] move  [X] fire  [V] level  [Reset]" } else { "[^][<][v][>] move  [X] fire  [Reset]" }
     "CENTIPEDE TRAIL  ${level(m)}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -407,39 +408,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = m.score.to_str()
-    result = "{\"app_id\":\"centipede-trail\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Centipede Trail ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"kills\":${m.kills.to_str()},\"segments\":${List.len(m.segs).to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "centipede-trail", title: "Centipede Trail", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.score,
+    fields: [{ name: "kills", value: m.kills }, { name: "segments", value: List.len(m.segs) }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the field and the run.
 snapshot : Model -> Str
-snapshot = |m| "CT1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("CT1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("CT1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "CT1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -495,3 +485,10 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("CT1104") == init(0) and restore("CT1002") == init(0) and restore("CT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1622")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect {
+    aliased = play(init(0), "W")
+    aliased.path == "w" and update(init(0), 1, "up").path == "w" and
+    update(init(0), 1, "fire").path == "x" and update(init(0), 1, "X").path == "x" and
+    Str.contains(view(init(0)), "[X] fire") and Str.contains(view(init(0)), "of 600")
+}

@@ -51,3 +51,10 @@ Primary references:
 3. **Lint Recording Rules With `promtool check rules` and Unit Tests in CI**:
    Validate rule syntax, label preservation, and zero duplicate series before
    reloading Prometheus.
+| Convention | Rule (Prometheus Official Best Practices) | Example |
+| --- | --- | --- |
+| **Three-Part Structure** | `level:metric:operations` (`level` = remaining output labels; `metric` = original metric name; `operations` = newest-first ops) | `job_path:http_requests:rate5m` |
+| **Counter `_total` Stripping** | Strip `_total` suffix from counters once `rate()` or `irate()` is applied | `http_requests_total` -> `http_requests:rate5m` |
+| **Ratios (`_per_` + `ratio`)** | Aggregate numerator and denominator **separately**, then divide; join names with `_per_` and end with `ratio` | `job:http_errors_per_requests:ratio_rate5m` |
+| **Summary `mean`** | Divide aggregated `_sum` by aggregated `_count`; drop `_sum`/`_count` and use `mean` | `job:request_duration_seconds:mean5m` |
+| **`without` vs. `by`** | Prefer `without (instance, pod)` so unexpected/new labels like `job` or `cluster` are preserved cleanly | `sum without (instance) (rate(http_requests_total[5m]))` |

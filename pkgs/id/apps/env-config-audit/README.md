@@ -22,7 +22,7 @@ Each command accepts up to 4,096 UTF-8 bytes. Environments are capped at 8, entr
 
 ## Hosts and checks
 
-Each host uses the same pure Roc program and requests no permissions.
+Each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`) across all eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), with `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/env-config-audit-web.wasm"`.
 
 ```sh
 roc test core/main.roc

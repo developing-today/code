@@ -15,6 +15,9 @@ moment it ends, so the host wakes the app to ring it.
 | `pomodoro [work short long every]` | Work and break phases in minutes, 25, 5 and 15 with a long break after every 4th work phase by default. |
 | `skip`                             | End the current Pomodoro phase now without ringing.                                                     |
 | `now <unix ms>`                    | Set the clock by hand on a host without `time.now`.                                                     |
+| `help` / `quit`                    | Show the command summary, or end the session (`BYE timers`).                                            |
+
+Timer names are 1 to 24 ASCII letters, digits, `-`, or `_`.
 
 ## How time works
 
@@ -33,11 +36,30 @@ paused, cancelled or changed is ignored.
 Snapshot and restore keep the timers, the fires the host holds, the pending
 requests and the queue. At most 16 timers run at once.
 
-## Build
+## Wants, Records, and Snapshots
+
+Implemented in `core/App.roc`:
+
+- **`wants`**: returns `"{}"` when no capability requests are pending, or `{"v":1,"subscribe":[],"requests":[...]}` carrying queued `time.now`, `schedule.at`, and `schedule.cancel` requests.
+- **`records`**: emits JSON with `app_id` (`"timers"`), `timers` (each with `name`, `pomo`, `phase`, `round`, `work`, `short`, `long`, `every`, `length`, `state`, `ends_at`, `remaining`), `running`, `waiting`, `fires_scheduled`, `rang`, `refused`, `steps`, and `last_msg`.
+- **`snapshot` / `restore`**: encodes JSON tagged `"v": "TMR1"` with `timers`, `scheduled`, `counter`, `requests`, `has_now`, `now_ms`, `next_sid`, `awaiting`, `rings`, `fired`, `refused`, `steps`, and `last_msg`. `restore` validates `"TMR1"`, deduplicates timers (capped at 16), filters invalid queued commands (capped at 16), and falls back to `init(0)` on decode or version failure.
+
+## Manifest Contract (`app.toml`)
+
+- **App ID / Version**: `timers` (`0.1.0`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
+- **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/timers"`, `wasm_bundle = "web/timers-web.wasm"`
+- **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "semantic"` (`Ui.render_json` in `core/App.roc`), `line_mode = true`
+- **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`
+
+## Build & Verification
+
+All `25` inline `expect` tests live in `core/App.roc`.
 
 ```sh
-cd program && bash build.sh   # roc-world wasm
-cd stdio && bash build.sh     # roc-stdio binary
-cd web && bash build.sh       # roc-web-wasm bundle
-roc test program/main.roc
+cd program && bash build.sh   # roc-world wasm -> program/timers.wasm
+cd stdio && bash build.sh     # roc-stdio binary -> stdio/timers-stdio
+cd web && bash build.sh       # roc-web-wasm bundle -> web/timers-web.wasm
+roc test core/main.roc
 ```

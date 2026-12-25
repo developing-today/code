@@ -77,9 +77,11 @@ pub fn subsumes(covering: &str, covered: &str) -> bool {
         | (CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE)
         | (CLASS_LAYOUT_PAGE, CLASS_LAYOUT_PAGES | CLASS_LAYOUT_BACKGROUND)
         | (CLASS_LAYOUT_PAGES, CLASS_LAYOUT_BACKGROUND) => true,
-        (narrow, CLASS_NET_OUT) => {
-            narrow.len() > "net.host.".len() && narrow.starts_with("net.host.")
-        }
+        (narrow, CLASS_NET_OUT) => narrow.strip_prefix("net.host.").is_some_and(|host| {
+            !host.is_empty()
+                && !host.contains('*')
+                && !host.chars().any(|c| c.is_control() || c.is_whitespace())
+        }),
         _ => false,
     }
 }
@@ -163,6 +165,30 @@ impl CapDiff {
     #[must_use]
     pub const fn triggers(&self) -> bool {
         !self.new_classes.is_empty()
+    }
+
+    /// Whether the comparison is silent (no uncovered classes).
+    #[must_use]
+    pub const fn is_silent(&self) -> bool {
+        self.new_classes.is_empty()
+    }
+
+    /// Number of uncovered capability classes in this diff.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.new_classes.len()
+    }
+
+    /// Whether `class` appears among the uncovered classes.
+    #[must_use]
+    pub fn contains(&self, class: &str) -> bool {
+        self.new_classes.iter().any(|entry| entry == class)
+    }
+
+    /// Whether the diff contains the fail-closed `unknown` class.
+    #[must_use]
+    pub fn has_unknown(&self) -> bool {
+        self.contains(crate::cap_class::CLASS_UNKNOWN)
     }
 }
 
@@ -663,6 +689,55 @@ mod tests {
                     .collect();
                 prop_assert!(!compare(&b, &covered).triggers());
             }
+        }
+    }
+
+    #[test]
+    fn cap_diff_query_helpers_report_silence_counts_and_unknowns() {
+        let silent = compare(&classes(&[CLASS_CHAT_READ]), &classes(&[CLASS_CHAT_READ]));
+        assert!(silent.is_silent());
+        assert!(!silent.triggers());
+        assert_eq!(silent.len(), 0);
+        assert!(!silent.contains(CLASS_CHAT_READ));
+        assert!(!silent.has_unknown());
+
+        let changed = compare(
+            &classes(&[CLASS_CHAT_READ]),
+            &classes(&[CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_DEVICE_LOCATION]),
+        );
+        assert!(!changed.is_silent());
+        assert!(changed.triggers());
+        assert_eq!(changed.len(), 2);
+        assert!(changed.contains(CLASS_CHAT_WRITE));
+        assert!(changed.contains(CLASS_DEVICE_LOCATION));
+        assert!(!changed.has_unknown());
+
+        let uncomputable = uncomputable_diff();
+        assert!(uncomputable.triggers());
+        assert!(!uncomputable.is_silent());
+        assert_eq!(uncomputable.len(), 1);
+        assert!(uncomputable.has_unknown());
+    }
+
+    #[test]
+    fn net_out_does_not_subsume_malformed_whitespace_control_or_wildcard_hosts() {
+        assert!(subsumes(CLASS_NET_OUT, "net.host.api.example.com"));
+        for malformed in [
+            "net.host.",
+            "net.host. ",
+            "net.host.*",
+            "net.host.*.example.com",
+            "net.host.bad host",
+            "net.host.evil\n.example.com",
+            "net.host.evil\u{0085}.example.com",
+        ] {
+            assert!(
+                !subsumes(CLASS_NET_OUT, malformed),
+                "net.out must not subsume malformed host class {malformed:?}"
+            );
+            let baseline = classes(&[CLASS_NET_OUT]);
+            let new = classes(&[malformed]);
+            assert!(compare(&baseline, &new).triggers());
         }
     }
 }

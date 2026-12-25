@@ -1,4 +1,8 @@
 # Six contracts for each player, five dice and three rolls per turn.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -24,39 +28,16 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
 }
 
 contracts : List(U64)
@@ -76,7 +57,7 @@ init = |seed| {
 }
 
 bit : U64 -> U64
-bit = |i| at([1, 2, 4, 8, 16, 32], i)
+bit = |i| (List.get([1, 2, 4, 8, 16, 32], i) ?? 0)
 
 marked : U64, U64 -> Bool
 marked = |mask, i| (mask / bit(i)) % 2 == 1
@@ -91,7 +72,7 @@ name = |i| match List.get(["Sum", "Pairs", "Triple", "Run", "House", "Crown"], i
 }
 
 available : Model -> List(U64)
-available = |m| List.keep_if(contracts, |c| !marked(at(m.used, m.seat - 1), c))
+available = |m| List.keep_if(contracts, |c| !marked((List.get(m.used, m.seat - 1) ?? 0), c))
 
 # A scorecard gives the six simultaneous legal previews without exposing
 # any future dice from the generator.
@@ -103,7 +84,7 @@ card = |dice| {
     sum = List.fold(dice, 0, |n, die| n + die)
     freq = List.map(faces, |face| count(dice, face))
     same = high(freq)
-    pairs = List.fold(faces, 0, |n, face| if at(freq, face - 1) >= 2 { n + 2 * face } else { n })
+    pairs = List.fold(faces, 0, |n, face| if (List.get(freq, face - 1) ?? 0) >= 2 { n + 2 * face } else { n })
     triple = if same >= 3 { sum + 8 } else { 0 }
     streak = List.fold(freq, { best: 0, len: 0 }, |prev, n| {
         len = if n > 0 { prev.len + 1 } else { 0 }
@@ -118,33 +99,33 @@ card = |dice| {
 choose : Model, U64 -> Model
 choose = |m, direction| {
     order = List.map(faces, |i| (m.target + i * direction) % 6)
-    valid = List.keep_if(order, |i| !marked(at(m.used, m.seat - 1), i))
-    { ..m, target: at(valid, 0) }
+    valid = List.keep_if(order, |i| !marked((List.get(m.used, m.seat - 1) ?? 0), i))
+    { ..m, target: (List.get(valid, 0) ?? 0) }
 }
 
 roll : Model, U64 -> Model
 roll = |m, mask| {
     initial = { rng: m.rng, dice: [] }
     drawn = List.fold(slots, initial, |prev, i| {
-        if marked(mask, i) { { ..prev, dice: List.append(prev.dice, at(m.dice, i)) } }
+        if marked(mask, i) { { ..prev, dice: List.append(prev.dice, (List.get(m.dice, i) ?? 0)) } }
         else {
-            sample_die = sample(prev.rng, 6)
+            sample_die = Rng.park_miller_sample(prev.rng, 6)
             { rng: sample_die.rng, dice: List.append(prev.dice, sample_die.index + 1) }
         }
     })
     code = 10 + mask
     {
         ..m, dice: drawn.dice, rng: drawn.rng, mask: mask, rolls: m.rolls + 1,
-        cursor: 0, target: at(available(m), 0), path: "${m.path}${code.to_str()}",
+        cursor: 0, target: (List.get(available(m), 0) ?? 0), path: "${m.path}${code.to_str()}",
     }
 }
 
 bank : Model, U64 -> Model
 bank = |m, target| {
-    gain = at(card(m.dice), target)
+    gain = (List.get(card(m.dice), target) ?? 0)
     seat = m.seat - 1
-    scores = put(m.scores, seat, at(m.scores, seat) + gain)
-    used = put(m.used, seat, at(m.used, seat) + bit(target))
+    scores = put(m.scores, seat, (List.get(m.scores, seat) ?? 0) + gain)
+    used = put(m.used, seat, (List.get(m.used, seat) ?? 0) + bit(target))
     done = m.turn == 23
     code = 42 + target
     notice = "P${m.seat.to_str()}  ${name(target)} +${gain.to_str()}"
@@ -153,7 +134,7 @@ bank = |m, target| {
         seat: if done { m.seat } else { m.seat % 4 + 1 }, path: "${m.path}${code.to_str()}",
         dice: [], mask: 0, cursor: 0, rolls: 0,
     }
-    { ..next, target: at(available(next), 0) }
+    { ..next, target: (List.get(available(next), 0) ?? 0) }
 }
 
 # A human can take over from a suggested roll and change any choice.
@@ -161,7 +142,7 @@ bank = |m, target| {
 restore_move : Model, U64 -> Model
 restore_move = |m, code|
     if code >= 10 and code <= 40 and m.rolls < 3 and (m.rolls != 0 or code == 10) { roll(m, code - 10) }
-    else if code >= 42 and code <= 47 and m.rolls > 0 and !marked(at(m.used, m.seat - 1), code - 42) { bank(m, code - 42) }
+    else if code >= 42 and code <= 47 and m.rolls > 0 and !marked((List.get(m.used, m.seat - 1) ?? 0), code - 42) { bank(m, code - 42) }
     else { m }
 
 position : Model, U64, U64 -> Model
@@ -169,7 +150,7 @@ position = |m, locks, select|
     if m.done or cpu(m) or m.rolls == 0 or locks < 10 or locks > 41 or select < 10 or select > 39 { m }
     else {
         target = (select - 10) / 5
-        if marked(at(m.used, m.seat - 1), target) { m }
+        if marked((List.get(m.used, m.seat - 1) ?? 0), target) { m }
         else { { ..m, mask: locks - 10, target: target, cursor: select % 5 } }
     }
 
@@ -179,13 +160,13 @@ plan : Model -> U64
 plan = |m| {
     best = List.fold(faces, 1, |prev, f| if count(m.dice, f) >= count(m.dice, prev) { f } else { prev })
     distinct = List.len(List.keep_if(faces, |f| count(m.dice, f) > 0))
-    unlocked = at(m.used, m.seat - 1)
+    unlocked = (List.get(m.used, m.seat - 1) ?? 0)
     keep_run = m.difficulty == 3 and !marked(unlocked, 3) and distinct >= 4
     keep_pairs = m.difficulty == 3 and !marked(unlocked, 4) and distinct == 3
     List.fold(slots, 0, |mask, i| {
-        die = at(m.dice, i)
+        die = (List.get(m.dice, i) ?? 0)
         keep =
-            if keep_run { !List.any(slots, |k| k < i and at(m.dice, k) == die) }
+            if keep_run { !List.any(slots, |k| k < i and (List.get(m.dice, k) ?? 0) == die) }
             else if keep_pairs { count(m.dice, die) >= 2 }
             else { die == best }
         if keep { mask + bit(i) } else { mask }
@@ -198,17 +179,35 @@ auto_move = |m|
     else {
         options = available(m)
         values = card(m.dice)
-        top = List.fold(options, at(options, 0), |prev, c| if at(values, c) >= at(values, prev) { c } else { prev })
-        if m.difficulty == 1 { bank(m, at(options, 0)) }
-        else if m.rolls == 3 or at(values, top) >= 30 { bank(m, top) }
+        top = List.fold(options, (List.get(options, 0) ?? 0), |prev, c| if (List.get(values, c) ?? 0) >= (List.get(values, prev) ?? 0) { c } else { prev })
+        if m.difficulty == 1 { bank(m, (List.get(options, 0) ?? 0)) }
+        else if m.rolls == 3 or (List.get(values, top) ?? 0) >= 30 { bank(m, top) }
         else {
             mask = plan(m)
             if mask == 31 { bank(m, top) } else { roll(m, mask) }
         }
     }
 
+# Button/word aliases canonicalise to the single keys; only roll/bank
+# decisions enter the snapshot path, so aliases replay identically.
+canonical : Str -> Str
+canonical = |key|
+    if key == "roll" { "x" }
+    else if key == "hold" { "z" }
+    else if key == "bank" { "f" }
+    else if key == "left" { "a" }
+    else if key == "right" { "d" }
+    else if key == "up" { "w" }
+    else if key == "down" { "s" }
+    else if key == "auto" { "b" }
+    else if key == "advance" { "c" }
+    else if key == "humans" { "u" }
+    else if key == "difficulty" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = canonical(raw)
     if key == "reset" { init(m.seed) }
     else if m.done { m }
     else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
@@ -224,6 +223,7 @@ update = |m, _pid, key|
     else if key == "d" { { ..m, cursor: (m.cursor + 1) % 5 } }
     else if key == "z" and m.rolls < 3 { { ..m, mask: toggle(m.mask, m.cursor) } }
     else { m }
+}
 
 view : Model -> Str
 view = |m| {
@@ -231,15 +231,19 @@ view = |m| {
     title = "VAULT DICE  ${round.to_str()}/6"
     dice = if m.rolls == 0 { "- - - - -" } else { Str.join_with(List.map(m.dice, |die| die.to_str()), " ") }
     locks = Str.join_with(List.map(slots, |i| if marked(m.mask, i) { "H" } else { "." }), " ")
-    line = "Die  ${(m.cursor + 1).to_str()}   Rolls  ${m.rolls.to_str()}"
+    line = "Die  ${(m.cursor + 1).to_str()}   Rolls  ${m.rolls.to_str()}/3"
     preview =
         if m.done { "All contracts complete" }
         else if m.rolls == 0 { "X roll  /  3 tries per turn" }
-        else { "W/S  ${name(m.target)} +${at(card(m.dice), m.target).to_str()}   F bank" }
+        else {
+            values = card(m.dice)
+            best = List.fold(available(m), m.target, |prev, c| if (List.get(values, c) ?? 0) > (List.get(values, prev) ?? 0) { c } else { prev })
+            "W/S  ${name(m.target)} +${(List.get(values, m.target) ?? 0).to_str()}   Best ${name(best)} +${(List.get(values, best) ?? 0).to_str()}"
+        }
     hint =
         if m.done { "Final scores" }
-        else if m.rolls == 3 or m.mask == 31 { "Bank or choose a contract" }
-        else { "A/D die  Z hold  X roll" }
+        else if m.rolls == 3 or m.mask == 31 { "[Bank] or W/S choose  Type 'bank'" }
+        else { "[<][>] die  [Hold]  [Roll]  Type 'roll', 'hold' or 'bank'" }
     "${title}\n${standings(m)}\nDice  ${dice}\nLocks  ${locks}\n${line}\n${preview}\n${m.notice}\n${hint}\n${settings(m)}"
 }
 
@@ -253,8 +257,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -263,7 +267,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -288,12 +292,12 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Vault Dice ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"vault-dice\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.
@@ -353,7 +357,7 @@ expect {
     turn = play(init(13), "xzdzsw")
     reroll = play(turn, "x")
     turn.mask == 3 and turn.target == 0 and turn.cursor == 1 and restore(snapshot(turn)) == turn and
-        at(turn.dice, 0) == at(reroll.dice, 0) and at(turn.dice, 1) == at(reroll.dice, 1) and
+        (List.get(turn.dice, 0) ?? 0) == (List.get(reroll.dice, 0) ?? 0) and (List.get(turn.dice, 1) ?? 0) == (List.get(reroll.dice, 1) ?? 0) and
         Str.contains(view(turn), "Locks  H H . . .") and play(turn, "zzad") == turn
 }
 expect {
@@ -384,3 +388,9 @@ expect finish.done and !cpu(finish) and finish.used == [63, 63, 63, 63] and fini
 expect play(finish, "wxsdcvbf") == finish and update(finish, 1, "reset") == init(2147483645)
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
 expect Str.contains(records(finish), "vault-dice") and Str.contains(view(finish), "Final scores")
+
+# Lane RA: word aliases equal the keys; best-contract preview shows.
+expect update(init(3), 1, "roll") == update(init(3), 1, "x")
+expect update(update(init(3), 1, "roll"), 1, "right") == update(update(init(3), 1, "x"), 1, "d")
+expect Str.contains(view(update(init(3), 1, "roll")), "Best ")
+expect restore(snapshot(update(update(init(3), 1, "roll"), 1, "bank"))) == update(update(init(3), 1, "x"), 1, "f")

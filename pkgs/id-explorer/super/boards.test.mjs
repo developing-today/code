@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {record,personal,signedStandings,isPoolGame,createBoardSource,resolveBoardSource} from './boards.mjs'
+import {record,personal,resultArchive,signedStandings,isPoolGame,createBoardSource,resolveBoardSource} from './boards.mjs'
 import {createRun} from './sdk.mjs'
 import {rallyGame,over} from './rally.mjs'
 
@@ -22,6 +22,7 @@ function run(seed=3,{mode='easy',offline=false,assist=false,adjust=false,early=f
 test('Projection oracle • consent, no pool, replay integrity, completed rounds, profile isolation and no cached rank',()=>{
   const api=device(), other=device()
   const valid=run()
+  api.save('records.enabled.v1',false)
   assert.equal(record(api,game,valid).ok,false)
   api.save('records.enabled.v1',true)
   assert.equal(record(api,{...game,id:'pool'},valid).ok,false)
@@ -557,3 +558,82 @@ test('main.mjs wiring oracle • wires fail-closed boardSource getter and never 
   assert.match(main,/Launchpad league feed \(unsigned JSON\)/)
 })
 
+
+function fixtureStore(){
+  const map=new Map()
+  return {
+    get length(){return map.size},key:i=>[...map.keys()][i],
+    getItem:key=>map.get(key)??null,setItem:(k,v)=>map.set(k,v),removeItem:key=>map.delete(key),
+  }
+}
+
+test('Archive oracle • non-best scores persist, offline retry survives reload, only private summaries leave this profile',async t=>{
+  const owner='u-'+'a'.repeat(64), storage=fixtureStore(), api=device(), cloud=new Map()
+  let current=owner,online=false,calls=0
+  const page=async(id,command,bytes)=>{
+    calls++
+    assert.equal(id,owner)
+    if(command.op==='list')return {items:[...cloud.keys()].map(name=>({name,rev:'r1'}))}
+    if(command.op==='read')return cloud.get(command.name)
+    assert.equal(command.op,'write')
+    assert.equal(command.base,null)
+    assert.match(command.name,/^super\/results\/v1\/hotel\/counter\/run-/)
+    const row=JSON.parse(new TextDecoder().decode(bytes))
+    assert.equal(row.trust,'personal')
+    assert.equal(row.frames,undefined)
+    assert.equal(row.rank,undefined)
+    cloud.set(command.name,bytes)
+    return {item:{name:command.name,rev:'r1'}}
+  }
+  const open=()=>resultArchive({storage,owner,prefix:'self.',current:()=>current,ready:()=>online,page})
+  api.results=open()
+  t.after(()=>api.results.stop())
+  for(let i=0;i<15;i++)assert.ok(record(api,game,run(i)).archived)
+  assert.equal(record(api,game,run(3)).duplicate,true)
+  assert.equal(personal(api)[0].length,10)
+  assert.equal(api.results.rows().length,15)
+  const first=api.results.rows()[0]
+  assert.equal(api.results.receipt(first.game,first.id),'pending')
+  assert.equal(calls,0)
+  api.results.stop()
+  api.results=open()
+  current='guest';online=true
+  await api.results.sync()
+  assert.equal(calls,0)
+  assert.deepEqual(api.results.rows(),[])
+  assert.equal(api.results.receipt(first.game,first.id),null)
+  current=owner
+  await api.results.sync()
+  assert.equal(cloud.size,15)
+  assert.equal(api.results.receipt(first.game,first.id),'private')
+  await api.results.sync()
+  assert.equal(calls,15)
+  assert.ok(api.results.clear())
+  assert.equal(await api.results.restore(),15)
+  assert.equal(await api.results.restore(),0)
+  assert.equal(api.results.rows().length,15)
+  assert.equal(personal(api)[0][0].score,14)
+})
+
+test('Receipt oracle • missing or lost receipt stays pending, clearing during upload never recreates a round',async t=>{
+  const api=device(), storage=fixtureStore(), names=[]
+  const owner='u-'+'b'.repeat(64)
+  const page=async(_,command)=>{
+    names.push(command.name)
+    if(names.length===1)throw Error('Lost receipt')
+    if(names.length===2)return {item:{name:'wrong',rev:'wrong'}}
+    api.results.clear()
+    return {item:{name:command.name,rev:'r1'}}
+  }
+  api.results=resultArchive({storage,owner,prefix:'test.',current:()=>owner,ready:()=>true,page})
+  t.after(()=>api.results.stop())
+  assert.ok(record(api,game,run(21)).ok)
+  await api.results.sync()
+  assert.match(api.results.status(),/pending/)
+  await api.results.sync()
+  assert.match(api.results.status(),/pending/)
+  await api.results.sync()
+  assert.equal(names.length,3)
+  assert.equal(new Set(names).size,1)
+  assert.equal(storage.length,0)
+})

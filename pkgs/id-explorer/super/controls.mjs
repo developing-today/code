@@ -2,7 +2,7 @@
 export const defaults={
   tapWalk:true,
   leftHanded:false,
-  controlSize:'large',
+  controlSize:'normal',
   runMode:'edge',
   showPad:'auto',
   cameraZoom:.8,
@@ -13,6 +13,7 @@ export const defaults={
   gamepadAction:0,
   gamepadJump:1,
   gamepadRun:5,
+  chatButton:'bottom',
 }
 const gamepadButtons=[
   [0,'A / Cross'],
@@ -38,6 +39,7 @@ const fields=[
   ['gamepadAction','Gamepad Action',gamepadButtons],
   ['gamepadJump','Gamepad Jump',gamepadButtons],
   ['gamepadRun','Gamepad Run',gamepadButtons],
+  ['chatButton','Chat button',[['bottom','Bottom'],['top','Top']]],
 ]
 export function options(stored){
   const state={...defaults}
@@ -50,10 +52,17 @@ export function settings(api,prefs,update){
   const form=document.createElement('div')
   root.append(form)
   form.className='control-prefs'
+  const editor=document.createElement('button')
+  editor.type='button'
+  editor.textContent='Edit touch layout'
+  editor.onclick=()=>api.layout.edit()
+  form.append(editor)
   const selects=new Map()
   const info=document.createElement('small')
   const reset=document.createElement('button')
+  reset.type='button'
   const done=document.createElement('button')
+  done.type='button'
   function sync(){
     for(const [key,select] of selects)select.value=String(prefs[key])
     info.textContent=prefs.tapWalk?'Tap a clear spot to walk there, or tap an object to approach and use it. Hold and drag to steer continuously.':'Use the pad, arrow keys, or drag to move. Tap an object within reach to use it.'
@@ -74,8 +83,8 @@ export function settings(api,prefs,update){
     if(key==='tapWalk')form.append(info)
   }
   const note=document.createElement('small')
-  note.textContent='Hiding the pad turns on tap walking. Stick edge hides the Run button. Games always fill Super.'
-  reset.textContent='Reset controls';reset.onclick=()=>{update({...defaults});sync()}
+  note.textContent='Hiding the pad turns on tap walking. Drag a control in the editor, then use the slider to resize it. Stick edge: inner ring walks, middle runs, outer sprints. Games always fill Super.'
+  reset.textContent='Reset controls';reset.onclick=()=>{api.layout.reset();update({...defaults});sync()}
   done.textContent='Done';done.onclick=api.close
   const bar=document.createElement('div')
   bar.append(reset,done);form.append(note,bar)
@@ -102,7 +111,7 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     // The camera can move while a finger is down. Capture the floor point
     // now, but wait for the owner to release before starting any action.
     point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e),dragging:false}
-    canvas.setPointerCapture(e.pointerId)
+    try{canvas.setPointerCapture?.(e.pointerId)}catch{}
   }
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{
     if(point?.id===e.pointerId)clear()
@@ -111,7 +120,10 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     if(point?.id!==e.pointerId)return
     const dx=e.clientX-point.x,dy=e.clientY-point.y
     const dist=Math.hypot(dx,dy)
-    if(dist<=DRAG_DEADZONE_PX)return
+    if(dist<=DRAG_DEADZONE_PX){
+      if(point.dragging&&hasDrag)onDrag(0,0,null)
+      return
+    }
     if(!hasDrag){clear();return}
     if(!enabled()){clear();return}
     point.dragging=true
@@ -135,7 +147,7 @@ export function pollGamepad(prefs=defaults,getGamepads=()=>globalThis.navigator?
   if(!pads)return idle
   let pad=null
   for(const candidate of pads){
-    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||Array.isArray(candidate.buttons))){
+    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
       pad=candidate;break
     }
   }

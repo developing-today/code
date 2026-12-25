@@ -133,6 +133,19 @@ pub enum QueryError {
     Expired,
 }
 
+impl QueryError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestIdMismatch => "request_id_mismatch",
+            Self::BadSignature => "bad_signature",
+            Self::HopBound => "hop_bound",
+            Self::Expired => "expired",
+        }
+    }
+}
+
 impl OriginQuery {
     /// Sign a new query as the origin.
     pub fn sign(key: &SigningKey, nonce: OriginNonce, binding: QueryBinding) -> Self {
@@ -324,6 +337,44 @@ pub enum ChainError {
     },
 }
 
+impl ChainError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Query(_) => "query",
+            Self::WrongRequest { .. } => "wrong_request",
+            Self::WrongOriginQuery { .. } => "wrong_origin_query",
+            Self::BrokenLink { .. } => "broken_link",
+            Self::RelayNotGranted { .. } => "relay_not_granted",
+            Self::HopIndex { .. } => "hop_index",
+            Self::PathMismatch { .. } => "path_mismatch",
+            Self::HopBoundExceeded { .. } => "hop_bound_exceeded",
+            Self::ExpiryWidened { .. } => "expiry_widened",
+            Self::Expired { .. } => "expired",
+            Self::BadSignature { .. } => "bad_signature",
+        }
+    }
+
+    /// Position of the offending grant in the chain, or `None` if the origin query failed.
+    #[must_use]
+    pub const fn grant_index(self) -> Option<usize> {
+        match self {
+            Self::Query(_) => None,
+            Self::WrongRequest { index }
+            | Self::WrongOriginQuery { index }
+            | Self::BrokenLink { index }
+            | Self::RelayNotGranted { index }
+            | Self::HopIndex { index }
+            | Self::PathMismatch { index }
+            | Self::HopBoundExceeded { index }
+            | Self::ExpiryWidened { index }
+            | Self::Expired { index }
+            | Self::BadSignature { index } => Some(index),
+        }
+    }
+}
+
 /// A verified chain: the relays in order and the peer holding the last
 /// grant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +391,18 @@ impl GrantPath {
     /// Whether `peer` signed a grant on this path.
     pub fn visits(&self, peer: &PeerKey) -> bool {
         self.relays.contains(peer)
+    }
+
+    /// Number of relays along this verified grant path.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        self.relays.len()
+    }
+
+    /// Whether the current holder still has hop budget to forward onward.
+    #[must_use]
+    pub const fn can_forward(&self) -> bool {
+        self.remaining_hops > 0
     }
 }
 
@@ -418,6 +481,22 @@ impl Completeness {
             Self::Partial => 1,
             Self::Complete => 2,
         }
+    }
+
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unstated => "unstated",
+            Self::Partial => "partial",
+            Self::Complete => "complete",
+        }
+    }
+
+    /// Whether the responder explicitly claims completeness for its scope.
+    #[must_use]
+    pub const fn is_complete(self) -> bool {
+        matches!(self, Self::Complete)
     }
 }
 
@@ -574,6 +653,24 @@ pub enum ResponseError {
     },
 }
 
+impl ResponseError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chain(_) => "chain",
+            Self::NotTheAskedPeer => "not_the_asked_peer",
+            Self::ResponderMismatch => "responder_mismatch",
+            Self::WrongRequest => "wrong_request",
+            Self::ScopeMismatch => "scope_mismatch",
+            Self::BadResponderSignature => "bad_responder_signature",
+            Self::ReceiptCount => "receipt_count",
+            Self::ReceiptMismatch { .. } => "receipt_mismatch",
+            Self::BadReceiptSignature { .. } => "bad_receipt_signature",
+        }
+    }
+}
+
 /// A response the requester can use, with the path that carried it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedResponse {
@@ -583,6 +680,20 @@ pub struct VerifiedResponse {
     pub relays: Vec<PeerKey>,
     /// The digest of the responder's unchanged response.
     pub response_digest: Digest32,
+}
+
+impl VerifiedResponse {
+    /// Whether the response arrived directly without passing through relays.
+    #[must_use]
+    pub fn is_direct(&self) -> bool {
+        self.relays.is_empty()
+    }
+
+    /// Number of relays that forwarded this response.
+    #[must_use]
+    pub fn hop_count(&self) -> usize {
+        self.relays.len()
+    }
 }
 
 /// Verify a response received after asking `asked`, to the same

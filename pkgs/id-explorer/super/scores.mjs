@@ -65,7 +65,7 @@ export function ownsTurn(turn,room,id,now) {
 // codes represent a target paddle coordinate on the 480px court.
 export const controlCode=input=>input.target??((input.direction||0)-2)
 export function applyBatch(turn,room,id,packet,now) {
-  if(!ownsTurn(turn,room,id,now)||packet.until!==room.until||
+  if(!packet||typeof packet!=='object'||!Number.isFinite(now)||!ownsTurn(turn,room,id,now)||packet.until!==room.until||
       packet.tick!==turn.state.tick||typeof packet.paused!=='boolean'||
       typeof packet.share!=='boolean'||!Array.isArray(packet.controls)||
       packet.controls.length>15||(!packet.controls.length&&packet.paused===turn.paused))return null
@@ -84,13 +84,14 @@ export function applyBatch(turn,room,id,packet,now) {
 // The caller validates the proposed side/round transition using rallyTurn.
 // Rebuild both scores from server values even for clients missing the stream.
 export function finishTurn(turn,room,player,user,now) {
-  const held=ownsTurn(turn,room,player.id,now)
+  const playerId=player?.id
+  const held=ownsTurn(turn,room,playerId,now)
   const points=held?turn.state.score:0
   const value={a:room.a,b:room.b,side:room.side==='a'?'b':'a',round:room.round+1,turn:'',until:0}
   value[room.side]+=points
   const ranked=held&&turn.eligible&&over(turn.state)&&now-turn.last<=1250&&
-    player.id===user&&/^u-[a-f0-9]{32}$/.test(user)
-  return {value,best:ranked?{actor:user,name:player.name,points,at:now}:null}
+    playerId===user&&/^u-[a-f0-9]{32}$/.test(user)
+  return {value,best:ranked?{actor:user,name:player?.name??'',points,at:now}:null}
 }
 
 const order='points DESC, at ASC, actor ASC'
@@ -131,6 +132,9 @@ export function streamTurn(api,room,share) {
   return {
     frame(input) {controls.push(controlCode(input));if(controls.length===15)send()},
     pause:send,
-    flush:()=>send()
+    flush:()=>send(),
+    pending:()=>controls.length,
+    isPaused:()=>paused,
+    reset() {controls=[];paused=false}
   }
 }

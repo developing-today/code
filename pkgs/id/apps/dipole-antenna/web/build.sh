@@ -14,3 +14,5 @@ mv dipole-antenna-web.wasm.opt dipole-antenna-web.wasm
 $WASM_TOOLS strip dipole-antenna-web.wasm -o dipole-antenna-web.wasm.stripped
 mv dipole-antenna-web.wasm.stripped dipole-antenna-web.wasm
 $WASM_TOOLS validate dipole-antenna-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget dipole-antenna dipole-antenna-web.wasm

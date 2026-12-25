@@ -497,4 +497,55 @@ public final class OfflineBundleDiffTest {
         assertFalse(OfflineBundleDiff.matchesDigest(null, emptySha256));
         assertFalse(OfflineBundleDiff.matchesDigest(new byte[0], emptySha256.toUpperCase()));
     }
+
+    @Test public void oracleRefreshPlanQueriesAndNullSafety() {
+        OfflineBundleDiff.RefreshPlan empty = new OfflineBundleDiff.RefreshPlan(null, null, null, null);
+        assertTrue(empty.isUpToDate());
+        assertFalse(empty.hasChanges());
+        assertFalse(empty.hasDownloads());
+        assertEquals(0, empty.downloadCount());
+        assertEquals(0, empty.totalRemoteCount());
+
+        OfflineBundleDiff.RefreshPlan removedOnly = new OfflineBundleDiff.RefreshPlan(
+                Collections.<String>emptySet(),
+                setOf("chess"),
+                setOf("old-app"),
+                Collections.<String>emptySet());
+        assertFalse(removedOnly.hasDownloads());
+        assertTrue(removedOnly.hasChanges());
+        assertFalse(removedOnly.isUpToDate());
+        assertEquals(0, removedOnly.downloadCount());
+        assertEquals(1, removedOnly.totalRemoteCount());
+
+        OfflineBundleDiff.RefreshPlan mixed = new OfflineBundleDiff.RefreshPlan(
+                setOf("chess", "notes"),
+                setOf("pong"),
+                Collections.<String>emptySet(),
+                setOf("chess"));
+        assertTrue(mixed.hasDownloads());
+        assertTrue(mixed.hasChanges());
+        assertFalse(mixed.isUpToDate());
+        assertEquals(2, mixed.downloadCount());
+        assertEquals(3, mixed.totalRemoteCount());
+    }
+
+    @Test public void oracleRefreshOutcomeQueriesAndValueEquality() {
+        String h1 = digest(wasm(1));
+        String h2 = digest(wasm(2));
+        OfflineBundleDiff.RefreshOutcome okA = new OfflineBundleDiff.RefreshOutcome(
+                "chess", OfflineBundleDiff.ModuleState.UNCHANGED, h1, h1, null);
+        OfflineBundleDiff.RefreshOutcome okB = new OfflineBundleDiff.RefreshOutcome(
+                "chess", OfflineBundleDiff.ModuleState.UNCHANGED, h1, h1, null);
+        OfflineBundleDiff.RefreshOutcome stale = new OfflineBundleDiff.RefreshOutcome(
+                "chess", OfflineBundleDiff.ModuleState.STALE, h1, h2, "timeout");
+
+        assertTrue(okA.isUpToDate());
+        assertFalse(okA.hasError());
+        assertEquals(okA, okB);
+        assertEquals(okA.hashCode(), okB.hashCode());
+
+        assertFalse(stale.isUpToDate());
+        assertTrue(stale.hasError());
+        assertNotEquals(okA, stale);
+    }
 }

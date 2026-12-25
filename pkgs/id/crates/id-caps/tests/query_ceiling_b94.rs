@@ -4,7 +4,9 @@ use id_caps::query_ceiling::{
     CeilingAttenuateError, CeilingQueryCap, CeilingServeError, serve_within_ceiling,
 };
 use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
-use id_core::graph::query::{Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
+use id_core::graph::query::{
+    Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
+};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -57,9 +59,7 @@ fn serves_at_or_below_ceiling_and_refuses_above_ceiling() {
     assert!(cap.admits(&frontier_at(5)));
     assert!(!cap.admits(&frontier_at(11)));
 
-    assert!(
-        serve_within_ceiling(&cap, &q, &snap, &frontier_at(8), &Profile::INITIAL, 500).is_ok()
-    );
+    assert!(serve_within_ceiling(&cap, &q, &snap, &frontier_at(8), &Profile::INITIAL, 500).is_ok());
     assert_eq!(
         serve_within_ceiling(&cap, &q, &snap, &frontier_at(11), &Profile::INITIAL, 500),
         Err(CeilingServeError::AboveCeiling)

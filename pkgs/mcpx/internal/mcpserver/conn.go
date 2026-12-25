@@ -178,6 +178,17 @@ type Peer struct {
 	Caps map[string]json.RawMessage
 }
 
+// argumentErrorsAreResults reports whether this client's revision puts a tool
+// argument that fails the tool's inputSchema in the result, with isError set,
+// where the model can read it and try again. 2025-11-25 moved it there
+// (SEP-1303); before that it was the protocol error -32602. An unknown tool and
+// a malformed request are protocol errors in every revision.
+//
+// https://modelcontextprotocol.io/specification/2026-07-28/schema#invalidparamserror
+func (p Peer) argumentErrorsAreResults() bool {
+	return AtLeast(p.Version, "2025-11-25")
+}
+
 // peerFor resolves the capabilities governing one request.
 func (c *Conn) peerFor(params json.RawMessage) Peer {
 	if v := requestVersion(params); v != "" {

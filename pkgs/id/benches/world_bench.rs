@@ -13,8 +13,9 @@
 //!
 //! The workloads and the surface each one measures:
 //!
-//! - `guest_replay` — replaying N committed events: `WorldCore::restore`
-//!   over a journal of N `Committed` chat events, then the restored
+//! - `guest_replay` — replaying N committed input events: `WorldCore::restore`
+//!   over a journal of N `Committed` input events (committed chat is applied
+//!   to core state directly and never replayed; #1403), then the restored
 //!   `replay` events are pushed through a `WorldProgram` (an in-process
 //!   counting guest). The wasm sandbox replay path is environment-gated
 //!   (it needs the nix-built host), so this measures the host-side replay
@@ -94,7 +95,9 @@
 //!   tier being run — the 100x tier holds more concurrent active leases
 //!   than the 1,024 default; see #16266), and
 //!   `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (the guest burn bound; unset
-//!   keeps the auto-sized default; see #19350). After the
+//!   keeps the auto-sized default; see #19350), and
+//!   `ID_BENCH_MW_JOURNAL_ACK_MODE` (`sync` default, `batched`, `async`;
+//!   see `src/bench_ack_mode.rs`, #557). After the
 //!   timed load it also
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
@@ -273,6 +276,11 @@ mod stress;
 
 #[path = "world_bench/chat_pacing.rs"]
 mod chat_pacing;
+
+#[path = "world_bench/histogram.rs"]
+mod histogram;
+
+use histogram::{delta_histogram, histogram_mean_us, histogram_percentile_field, merge_histograms};
 
 /// The fixed seed of every bench run on the core: a bench run must
 /// be replayable from its spec (#5891, determinism before realism).
@@ -460,94 +468,6 @@ fn percentile(samples: &[Duration], fraction: f64) -> f64 {
         .saturating_sub(1)
         .min(sorted.len().saturating_sub(1));
     sorted[index]
-}
-
-/// Merge per-world latency histograms into one. All snapshots share the
-/// actor metrics' bucket bounds, so bucket counts, totals, and sums add
-/// directly; percentiles read back off the merged buckets are bucket
-/// upper bounds (the same approximation `HistogramSnapshot::p95_us`
-/// documents), while means from `sum_us / count` are exact.
-fn merge_histograms(snapshots: &[id::world::HistogramSnapshot]) -> id::world::HistogramSnapshot {
-    let mut merged = id::world::HistogramSnapshot {
-        bucket_bounds_us: snapshots
-            .first()
-            .map(|snapshot| snapshot.bucket_bounds_us.clone())
-            .unwrap_or_default(),
-        ..Default::default()
-    };
-    for snapshot in snapshots {
-        merged.count += snapshot.count;
-        merged.sum_us += snapshot.sum_us;
-        if merged.buckets.len() < snapshot.buckets.len() {
-            merged.buckets.resize(snapshot.buckets.len(), 0);
-        }
-        for (index, bucket) in snapshot.buckets.iter().enumerate() {
-            merged.buckets[index] += bucket;
-        }
-    }
-    merged
-}
-
-/// Per-phase difference of two cumulative latency histograms taken from
-/// the same world's metrics: the observations recorded between the two
-/// snapshots. Bucket counts, totals, and sums subtract directly because
-/// both snapshots share the actor metrics' bucket bounds.
-fn delta_histogram(
-    after: &id::world::HistogramSnapshot,
-    before: &id::world::HistogramSnapshot,
-) -> id::world::HistogramSnapshot {
-    let mut delta = id::world::HistogramSnapshot {
-        bucket_bounds_us: after.bucket_bounds_us.clone(),
-        ..Default::default()
-    };
-    delta.count = after.count.saturating_sub(before.count);
-    delta.sum_us = after.sum_us.saturating_sub(before.sum_us);
-    delta.buckets = after
-        .buckets
-        .iter()
-        .enumerate()
-        .map(|(index, bucket)| {
-            bucket.saturating_sub(before.buckets.get(index).copied().unwrap_or(0))
-        })
-        .collect();
-    delta
-}
-
-/// Approximate percentile in microseconds from a bucketed histogram:
-/// the upper bound of the first bucket holding the percentile
-/// observation; the overflow bucket reports `u64::MAX`.
-fn histogram_percentile_us(histogram: &id::world::HistogramSnapshot, fraction: f64) -> u64 {
-    if histogram.count == 0 {
-        return 0;
-    }
-    let target = (histogram.count as f64 * fraction).ceil() as u64;
-    let mut cumulative = 0_u64;
-    for (index, bucket) in histogram.buckets.iter().enumerate() {
-        cumulative += bucket;
-        if cumulative >= target {
-            return histogram
-                .bucket_bounds_us
-                .get(index)
-                .copied()
-                .unwrap_or(u64::MAX);
-        }
-    }
-    u64::MAX
-}
-
-/// Format one histogram percentile for a profile line. A percentile
-/// landing in the overflow bucket comes back as `u64::MAX` - a
-/// saturation sentinel, not a measurement - so print the word
-/// `saturated` instead of the raw constant (#15094).
-fn histogram_percentile_field(histogram: &id::world::HistogramSnapshot, fraction: f64) -> String {
-    match histogram_percentile_us(histogram, fraction) {
-        u64::MAX => "saturated".to_string(),
-        value => value.to_string(),
-    }
-}
-
-fn histogram_mean_us(histogram: &id::world::HistogramSnapshot) -> u64 {
-    histogram.sum_us.checked_div(histogram.count).unwrap_or(0)
 }
 
 fn checkpoint_sequences(dir: &Path) -> Result<Vec<u64>> {
@@ -1238,22 +1158,32 @@ fn spawn_staggered_ticker(
     let (senders, receivers): (Vec<_>, Vec<_>) = (0..lanes)
         .map(|_| tokio::sync::mpsc::unbounded_channel())
         .unzip();
-    let name = if lanes == 1 { "fuel-spin-ticker" } else { "many-worlds-ticker" };
+    let name = if lanes == 1 {
+        "fuel-spin-ticker"
+    } else {
+        "many-worlds-ticker"
+    };
     let handle = std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
             for tick in 0..ticks {
                 let mut alive = false;
                 for (index, tx) in senders.iter().enumerate() {
-                    if tx.is_closed() { continue; }
+                    if tx.is_closed() {
+                        continue;
+                    }
                     alive = true;
                     let phase = index as u64 * interval_nanos / lanes as u64;
                     let deadline = start + Duration::from_nanos(tick * interval_nanos + phase);
                     let now = Instant::now();
-                    if deadline > now { std::thread::sleep(deadline - now); }
+                    if deadline > now {
+                        std::thread::sleep(deadline - now);
+                    }
                     let _ = tx.send(deadline);
                 }
-                if !alive { break; }
+                if !alive {
+                    break;
+                }
             }
         })
         .map_err(|error| anyhow::anyhow!("spawn {name} thread: {error}"))?;
@@ -2473,7 +2403,8 @@ async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
 /// instead of letting it sleep out the whole schedule.
 async fn check_precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
     let start = Instant::now() + Duration::from_millis(5);
-    let (rx, ticker) = spawn_staggered_ticker(start, 10_000, 10_000_000, 1).context("spawn ticker")?;
+    let (rx, ticker) =
+        spawn_staggered_ticker(start, 10_000, 10_000_000, 1).context("spawn ticker")?;
     drop(rx);
     std::thread::sleep(Duration::from_millis(200));
     assert!(ticker.is_finished());

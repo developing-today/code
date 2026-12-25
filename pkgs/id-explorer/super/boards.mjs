@@ -57,7 +57,7 @@ const safeScore=n=>Number.isSafeInteger(n)&&Math.abs(n)<1e12
 const maxGroups=24,top=10
 const compare=(a,b)=>b.score-a.score || b.ticks-a.ticks || a.started-b.started || a.id.localeCompare(b.id)
 const tuple=r=>JSON.stringify([r.game,r.build,r.version,r.mode,r.hz,r.offline,r.assisted,r.adjusted])
-const enabled=api=>api.local(enabledKey,false)===true
+const enabled=api=>api.local(enabledKey,true)!==false
 // The host can catch a quota error and show a toast behind the open dialog.
 // Read back the scoped data before reporting a successful save or clear.
 function stored(api,key,data) {
@@ -76,11 +76,131 @@ function localRow(r) {
   return {game,build,version,mode,id,started,ticks,hz,score,offline,assisted,adjusted,trust:'personal'}
 }
 
+// One immutable summary per run also serves as the durable outbox. A lost
+// receipt is safe to retry: private saves accept the same bytes and base.
+// Pin both the local namespace and cloud owner at boot, never at retry time.
+export function resultArchive({storage, prefix, owner, room='hotel', current, ready, page}) {
+  const remote='super/results/v1/'+room+'/'
+  const keyFor=row=>row.game+'/'+encodeURIComponent(row.id)
+  let active=true, sending=null, timer, wait=5000, generation=0
+  const listeners=new Set()
+  const notify=()=>{ for(const fn of listeners) fn() }
+  const valid=()=>active&&current()===owner
+  function entries() {
+    if(!valid())return []
+    const all=[]
+    for(let i=0;i<storage.length;i++){
+      const key=storage.key(i)
+      if(!key?.startsWith(prefix))continue
+      try {
+        const raw=storage.getItem(key), data=JSON.parse(raw), row=localRow(data?.row)
+        if(row&&prefix+keyFor(row)===key)all.push({key,raw,row,pending:data.pending===true})
+      } catch { /* Ignore corrupted rows, never submit unchecked fields. */ }
+    }
+    return all
+  }
+  function persist(key,row,pending) {
+    const raw=JSON.stringify({row,pending,backedUp:Boolean(page)&&!pending})
+    storage.setItem(key,raw)
+    if(storage.getItem(key)!==raw)throw Error('Check device storage')
+  }
+  function retry(){
+    if(!valid()||!page||timer)return
+    timer=setTimeout(()=>{timer=null;void sync()},wait)
+    wait=Math.min(120000,wait*2)
+  }
+  function sync(){
+    if(!valid()||!page)return
+    if(!ready()){if(entries().some(item=>item.pending))retry();return}
+    if(sending)return sending
+    const start=generation
+    sending=Promise.resolve().then(async()=>{
+      for(const {key,raw,row,pending} of entries()){
+        if(!valid()||!ready()||generation!==start)return
+        if(!pending||storage.getItem(key)!==raw)continue
+        const name=remote+keyFor(row)
+        const receipt=await page(owner,{op:'write',base:null,name},new TextEncoder().encode(JSON.stringify(row)))
+        if(!valid()||generation!==start)return
+        if(receipt?.item?.name!==name||!receipt.item.rev)throw Error('Missing private receipt')
+        if(storage.getItem(key)===raw)persist(key,row,false)
+      }
+      wait=5000
+    }).catch(retry).finally(()=>{
+      sending=null
+      if(valid()){
+        notify()
+        if(entries().some(item=>item.pending))retry()
+      }
+    })
+    return sending
+  }
+  async function restore(){
+    if(!valid()||!page||!ready())throw Error('Connect to restore private results.')
+    const start=generation
+    const check=()=>{if(!valid()||!ready()||generation!==start)throw Error('Restore interrupted.')}
+    let cursor=remote, count=0
+    do {
+      check()
+      const batch=await page(owner,{op:'list',cursor})
+      check()
+      for(const item of batch.items){
+        if(!item.name.startsWith(remote))return count
+        if(item.deleted||item.size>2048)continue
+        const key=prefix+item.name.slice(remote.length)
+        if(storage.getItem(key)!==null)continue
+        const bytes=await page(owner,{op:'read',name:item.name,rev:item.rev})
+        check()
+        let row
+        try { row=localRow(JSON.parse(new TextDecoder().decode(bytes))) } catch { continue }
+        if(!row||remote+keyFor(row)!==item.name||storage.getItem(key)!==null)continue
+        persist(key,row,false)
+        count++
+      }
+      if(!batch.cursor||batch.cursor<=cursor)break
+      cursor=batch.cursor
+    }while(cursor.startsWith(remote))
+    return count
+  }
+  return {
+    sync,restore:page?restore:null,
+    receipt(game,id){
+      if(!valid())return null
+      try{
+        const item=JSON.parse(storage.getItem(prefix+keyFor({game,id})))
+        if(!item||item.row?.game!==game||item.row?.id!==id)return null
+        return item.pending?'pending':item.backedUp?'private':'local'
+      }catch{return null}
+    },
+    rows:()=>entries().map(e=>e.row).sort((a,b)=>b.started-a.started),
+    status(){
+      const all=entries(), pending=all.filter(e=>e.pending).length
+      return !page?'Cached locally. Sign in to sync rounds to Cloudflare.':
+        pending?pending+' queued (pending Cloudflare sync). Retrying automatically.':'Synced to Cloudflare.'
+    },
+    watch(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
+    add(row){
+      if(!valid())throw Error('Account changed')
+      const key=prefix+keyFor(row)
+      if(storage.getItem(key)!==null)return {ok:true,duplicate:true}
+      persist(key,row,Boolean(page))
+      void sync()
+      return {ok:true,archived:true,trust:'personal'}
+    },
+    clear(){
+      generation++
+      for(const {key} of entries())storage.removeItem(key)
+      notify()
+      return entries().length===0
+    },
+    stop(){active=false;clearTimeout(timer);listeners.clear()},
+  }
+}
+
 export function personal(api) {
   const rows=api.local(dataKey,[])
-  if (!Array.isArray(rows)) return []
+  const archive=api.results?.rows()??[]
   const groups=new Map()
-  for (const raw of rows.slice(0,maxGroups*(top+1))) {
+  for (const raw of [...archive,...(Array.isArray(rows)?rows.slice(0,maxGroups*(top+1)):[])]) {
     const row=localRow(raw)
     if (!row)continue
     const id=tuple(row)
@@ -91,8 +211,9 @@ export function personal(api) {
   return [...groups.values()].map(best)
 }
 function best(rows) {
-  const longest=rows.reduce((a,b)=>a.ticks>=b.ticks?a:b)
   const list=rows.sort(compare).slice(0,top)
+  // When several rounds tie for duration, prefer the highest score.
+  const longest=rows.reduce((a,b)=>a.ticks>=b.ticks?a:b)
   if (!list.includes(longest)) list.push(longest)
   return list
 }
@@ -100,7 +221,7 @@ function best(rows) {
 export function record(api,game,transcript) {
   try {
     if (isPoolGame(game?.id)) return {ok:false,disabled:true,reason:'pool_has_no_score'}
-    if (!enabled(api)) return {ok:false,reason:'Opt in to save personal records'}
+    if (!enabled(api)) return {ok:false,reason:'Recording paused'}
     if (!gameId(game?.id))return {ok:false,reason:'No board for this game'}
     const result=verifyRun(game,transcript)
     if (!result.ok || !result.finished || !safeScore(result.score))
@@ -113,6 +234,7 @@ export function record(api,game,transcript) {
       id:head.id,started:head.started,ticks:last.tick,hz,mode,score:result.score,
       offline:result.offline,assisted:result.assisted,adjusted:result.adjusted})
     if(!row)return {ok:false,reason:'Game needs a supported clock and mode'}
+    if(api.results)return api.results.add(row)
     const groups=personal(api)
     const same=groups.find(g=>tuple(g[0])===tuple(row))??[]
     if (same.some(r=>r.id===row.id)) return {ok:true,duplicate:true}
@@ -366,24 +488,40 @@ export function boards(api,game,transcript) {
   const controls=add(panel,'div')
   controls.className='br-records'
   const poolGame=isPoolGame(game?.id)
-  const info=add(panel,'p',poolGame?'Pool has no score or leaderboard.':'Only completed rounds count. Times use the game clock.')
+  const info=add(panel,'p',poolGame?'Pool has no score or leaderboard.':enabled(api)?'Completed rounds save automatically. Only your best scores are ranked here.':'Recording paused.')
   info.setAttribute('role','status')
   if (['rally','lanterns'].includes(game?.id) && api.launch) {
     const back=add(controls,'button',game.id==='rally'?'← Rally':'← Lanterns')
     back.className='br-back'
     back.onclick=()=>api.launch(game)
   }
+  if(!poolGame&&api.results){
+    const backup=add(panel,'small')
+    const update=()=>{backup.textContent=api.results.status()}
+    update()
+    api.onClose?.(api.results.watch(update))
+  }
+  if(api.results?.restore&&!poolGame){
+    const restore=button('Restore private results',async()=>{
+      restore.disabled=true
+      try {
+        const count=await api.results.restore()
+        info.textContent=count?'Restored '+count+' private results.':'No missing results.'
+      } catch { info.textContent='Restore interrupted. Check your connection and storage, then retry.' }
+      finally { restore.disabled=false;render() }
+    })
+  }
   const toggle=button('',()=>{
     const wanted=!enabled(api)
     info.textContent=stored(api,enabledKey,wanted) ?
-      (wanted ? 'Future results will be saved on this device.' : 'Saving paused. Existing records are unchanged.') :
+      (wanted ? 'Completed rounds save automatically.' : 'Saving paused. Existing records are unchanged.') :
       'Could not change recording preferences. Check device storage.'
     render()
   })
   const save=button('Add last round',()=>{
     const result=record(api,game,transcript)
     info.textContent=result.ok ?
-      (result.duplicate?'Already recorded':result.retained?'Personal result saved':'Outside your best results') : result.reason
+      (result.duplicate?'Already recorded':result.retained||result.archived?'Personal result saved':'Outside your best results') : result.reason
     render()
   })
   const clear=button('Clear records',()=>{
@@ -391,10 +529,13 @@ export function boards(api,game,transcript) {
       clear.textContent='Confirm clear'
       clear.className='br-confirm'
       cancel.hidden=false
-      info.textContent='Clear all personal scores on this device? Replays will remain.'
+      info.textContent='Clear local score cache and pending uploads? Existing Cloudflare records and replays will remain.'
       return
     }
-    info.textContent=stored(api,dataKey,[]) ? 'Personal scores cleared. Replays are unchanged.' : 'Could not clear personal scores.'
+    try {
+      info.textContent=stored(api,dataKey,[]) && (!api.results||api.results.clear()) ?
+        'Local score cache cleared. Cloud records and replays are unchanged.' : 'Could not clear personal scores.'
+    } catch { info.textContent='Could not clear personal scores.' }
     render()
   })
   const cancel=button('Cancel',()=>{
@@ -409,16 +550,35 @@ export function boards(api,game,transcript) {
     cancel.hidden=true
     clear.className=''
     clear.textContent='Clear records'
-    toggle.textContent=enabled(api)?'Pause recording':'Save future results'
+    toggle.textContent=enabled(api)?'Pause recording':'Resume recording'
     toggle.className=enabled(api)?'':'br-enable'
-    save.hidden=poolGame||!game||!transcript||!enabled(api)
+    const recorded=row=>row.id===transcript?.head?.id&&row.game===game?.id
+    save.hidden=Boolean(poolGame||!game||!transcript||!enabled(api)||groups.some(g=>g.some(recorded))||api.results?.rows().some(recorded))
     clear.hidden=!groups.length
     list.replaceChildren()
-    if(!groups.length)add(list,'p',enabled(api)?'Finish a round to set your first personal best.':'Turn on saving to keep your best scores on this device.')
+    if(!groups.length)add(list,'p',enabled(api)?'Finish a round to set your first personal best.':'Recording is paused.')
+    const rounds=api.results?.rows()??[]
+    if(rounds.length){
+      const all=add(list,'details')
+      add(all,'summary','All rounds · '+rounds.length)
+      const more=add(all,'button','Show more')
+      let index=0
+      const next=()=>{
+        for(const row of rounds.slice(index,index+25)){
+          const line=add(all,'p',title(row.game)+' · '+row.mode+' · '+row.score+' pts · '+new Date(row.started).toLocaleString())
+          if(row.offline)line.textContent+=' · Offline *'
+        }
+        index+=25
+        more.hidden=index>=rounds.length
+        all.append(more)
+      }
+      more.onclick=next
+      next()
+    }
     for(const group of groups){
       const r=group[0]
       const box=add(list,'details')
-      box.open=list.children.length===1
+      box.open=group===groups[0]
       box.style.cssText='padding:12px;margin:12px 0;background:#16112a;border-radius:14px'
       const summary=add(box,'summary',title(r.game)+' · '+title(r.mode)+' · '+r.score+' pts'+(r.offline?' *':'')+(r.assisted?' · Single-step':''))
       summary.style.cssText='color:#7bf6d1;font-weight:bold;cursor:pointer'

@@ -263,6 +263,32 @@ pub struct FetchPage {
     pub resume_from: Option<u64>,
 }
 
+impl FetchPage {
+    /// Whether this fetch stopped early because a per-share cap was reached.
+    #[must_use]
+    pub const fn is_capped(&self) -> bool {
+        self.capped_by.is_some()
+    }
+
+    /// Whether this fetch completed the snapshot cut with no objects remaining.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.capped_by.is_none()
+    }
+
+    /// Whether this fetch planned zero objects.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.objects == 0
+    }
+
+    /// Exclusive ending object index (`start + objects`, saturating on overflow).
+    #[must_use]
+    pub const fn end(&self) -> u64 {
+        self.start.saturating_add(self.objects)
+    }
+}
+
 /// Plan one reader fetch of a snapshot cut.
 ///
 /// `object_sizes` is the cut's object byte sizes in snapshot order
@@ -354,6 +380,21 @@ impl ServingRefusal {
             Self::OwnerAggregateExceeded => "owner_aggregate_exceeded",
             Self::OwnerConcurrencyExceeded => "owner_concurrency_exceeded",
         }
+    }
+
+    /// Retry delay in milliseconds when refused for rate limiting.
+    #[must_use]
+    pub const fn retry_after_ms(self) -> Option<u64> {
+        match self {
+            Self::RateLimited { retry_after_ms } => Some(retry_after_ms),
+            Self::OwnerAggregateExceeded | Self::OwnerConcurrencyExceeded => None,
+        }
+    }
+
+    /// Whether this refusal came from the per-share request-rate limiter.
+    #[must_use]
+    pub const fn is_rate_limited(self) -> bool {
+        matches!(self, Self::RateLimited { .. })
     }
 }
 
@@ -1170,5 +1211,35 @@ mod tests {
         assert_eq!(gate.owner_in_flight_count("owner"), 0);
         gate.prune(61_000);
         assert_eq!(gate.tracked_owner_windows(), 0);
+    fn fetch_page_and_refusal_query_helpers() {
+        let lim = limits(2, 1_000, 10);
+        let page = plan_fetch(&[10, 20, 30], 0, &lim);
+        assert!(page.is_capped());
+        assert!(!page.is_complete());
+        assert!(!page.is_empty());
+        assert_eq!(page.end(), 2);
+
+        let tail = plan_fetch(&[10, 20, 30], 2, &lim);
+        assert!(!tail.is_capped());
+        assert!(tail.is_complete());
+        assert_eq!(tail.end(), 3);
+
+        let empty = plan_fetch(&[], 0, &lim);
+        assert!(empty.is_empty());
+        assert!(empty.is_complete());
+        assert_eq!(empty.end(), 0);
+
+        let rl = ServingRefusal::RateLimited { retry_after_ms: 42 };
+        assert!(rl.is_rate_limited());
+        assert_eq!(rl.retry_after_ms(), Some(42));
+        assert!(!ServingRefusal::OwnerAggregateExceeded.is_rate_limited());
+        assert_eq!(
+            ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+            None
+        );
+        assert_eq!(
+            ServingRefusal::OwnerConcurrencyExceeded.retry_after_ms(),
+            None
+        );
     }
 }

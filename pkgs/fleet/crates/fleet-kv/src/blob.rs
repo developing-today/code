@@ -233,7 +233,10 @@ impl KvBlobRefV1 {
         if !is_label(tier) {
             return Err(BlobError::MalformedRef("tier"));
         }
-        if locator.is_empty() || locator.chars().any(char::is_control) {
+        if locator.trim().is_empty()
+            || locator.chars().any(char::is_control)
+            || locator.split('/').any(|seg| seg == "..")
+        {
             return Err(BlobError::MalformedRef("locator"));
         }
         if state != PUBLISHED {
@@ -385,7 +388,7 @@ pub fn digest_copy(reader: &mut dyn Read, out: &mut dyn Write) -> io::Result<Dig
         };
         hasher.update(&chunk[..read]);
         out.write_all(&chunk[..read])?;
-        bytes_len += read as u64;
+        bytes_len = bytes_len.saturating_add(read as u64);
     }
     Ok(Digest {
         bytes_len,
@@ -408,9 +411,15 @@ pub fn verify_copy(
     reader: &mut dyn Read,
     out: &mut dyn Write,
 ) -> Result<u64, BlobError> {
+    if !is_digest(&reference.digest) {
+        return Err(BlobError::MalformedRef("digest"));
+    }
+    let Some(read_limit) = reference.bytes_len.checked_add(1) else {
+        return Err(BlobError::MalformedRef("bytes_len"));
+    };
     // One byte past the expected length shows an over-long stream without
     // reading the rest of it.
-    let mut limited = reader.take(reference.bytes_len.saturating_add(1));
+    let mut limited = reader.take(read_limit);
     let got = digest_copy(&mut limited, out)?;
     if got.bytes_len != reference.bytes_len {
         return Err(BlobError::LengthMismatch {
@@ -719,5 +728,37 @@ mod tests {
             let refused = wanted.resolve_in(&other).expect_err("other partition");
             assert_eq!(refused.code(), "partition_mismatch");
         }
+    }
+
+    #[test]
+    fn malformed_locators_with_whitespace_or_traversal_are_refused() {
+        let wanted = reference(b"bytes");
+        let encoded = String::from_utf8(wanted.encode()).expect("utf8");
+        for bad_locator in ["   ", "\t", "r2:objects/../secret", "../escape"] {
+            let tampered = encoded.replace("locator=r2:objects/abc", &format!("locator={bad_locator}"));
+            match KvBlobRefV1::decode(tampered.as_bytes()) {
+                Err(BlobError::MalformedRef("locator")) => {}
+                other => panic!("{bad_locator:?}: expected malformed locator, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn verify_copy_fails_fast_on_malformed_digest_or_max_length() {
+        let mut bad_digest = reference(b"bytes");
+        bad_digest.digest = "not-a-valid-digest".to_string();
+        let mut out = Vec::new();
+        let err = verify_copy(&bad_digest, &mut &b"bytes"[..], &mut out)
+            .expect_err("malformed digest must fail fast");
+        assert!(matches!(err, BlobError::MalformedRef("digest")));
+        assert!(out.is_empty());
+
+        let mut max_len = reference(b"bytes");
+        max_len.bytes_len = u64::MAX;
+        let mut out2 = Vec::new();
+        let err2 = verify_copy(&max_len, &mut &b"bytes"[..], &mut out2)
+            .expect_err("u64::MAX bytes_len must fail fast");
+        assert!(matches!(err2, BlobError::MalformedRef("bytes_len")));
+        assert!(out2.is_empty());
     }
 }

@@ -28,6 +28,12 @@ name: id-explorer deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      recover_android_run:
+        description: "Android only. Original main run that published the still-live site and failed only on Android"
+        type: string
+        required: false
+        default: ""
   release:
     types: [published]
   push:
@@ -46,6 +52,8 @@ on:
       - "pkgs/id/nix/roc.nix"
       - "pkgs/id/nix/roc-version"
       - "pkgs/id/examples/roc-toolchain.sh"
+      - "pkgs/id/examples/wasm-size-budget.sh"
+      - "pkgs/id/examples/wasm-size-budgets.txt"
       - "pkgs/id/examples/bloom-commons/**"
       - "pkgs/id/scripts/roc-kit.py"
       - "pkgs/id/scripts/roc_kit_*.py"
@@ -60,6 +68,26 @@ on:
       - "pkgs/id/examples/*-counter/**"
       - "pkgs/id/scripts/graph/**"
       - ".github/workflows/id-explorer-deploy.yml"
+      # A push containing only these files must not replace a waiting release.
+      # Keep source (including inline Roc tests), staged asset directories,
+      # browser fixtures and build-time imports such as test/playthroughs.mjs.
+      - "!pkgs/id/apps/*/README.md"
+      - "!pkgs/id/packages/*/README.md"
+      - "!pkgs/id-explorer/*.md"
+      - "!pkgs/id-explorer/docs/**/*.md"
+      - "!pkgs/id-explorer/player/**/*.md"
+      - "!pkgs/id-explorer/super/**/*.md"
+      - "!pkgs/id-explorer/test/**/*.md"
+      - "!pkgs/id-explorer/player/**/*.test.mjs"
+      - "!pkgs/id-explorer/super/**/*.test.mjs"
+      - "!pkgs/id-explorer/test/**/*.test.mjs"
+
+# Keep the active build and only the latest pending main push. Each build
+# compiles the full catalog, so a newer main already includes earlier fixes.
+# Tagged releases and explicit dispatches must each keep their own place.
+concurrency:
+  group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -71,9 +99,10 @@ jobs:
   candidate:
     # Ignore other products, previews and the release our signing host publishes itself.
     if: >-
-      github.event_name != 'release' ||
+      (github.event_name != 'workflow_dispatch' || !inputs.recover_android_run) &&
+      (github.event_name != 'release' ||
       (startsWith(github.event.release.tag_name, 'id-launchpad-v') &&
-       !github.event.release.prerelease && !contains(github.event.release.assets.*.name, 'latest.json'))
+       !github.event.release.prerelease && !contains(github.event.release.assets.*.name, 'latest.json')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -114,7 +143,7 @@ jobs:
           set -euo pipefail
           python3 catalog.py --write
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
-          node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          node --experimental-transform-types --test test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 
@@ -270,7 +299,7 @@ jobs:
   publish:
     name: "publish: release and verify the public Launchpad"
     needs: apps
-    # Builds can finish in either order. Protect only the public write and
+    # Push, tag and manual builds can finish in either order. Protect only the public write and
     # its census, retaining queued candidates for the ancestry check below.
     concurrency:
       group: id-launchpad-public-publisher
@@ -537,7 +566,14 @@ jobs:
   android:
     name: "android: test and package the same offline apps for the Fleet signer"
     needs: [candidate, apps, publish]
-    if: needs.candidate.outputs.android == 'true' && needs.publish.outputs.released == 'true'
+    if: >-
+      !cancelled() &&
+      ((success() && needs.candidate.outputs.android == 'true' && needs.publish.outputs.released == 'true') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.recover_android_run && needs.candidate.result == 'skipped'))
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -545,7 +581,24 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Require a new Android version for recovery
+        if: inputs.recover_android_run
+        id: recovery_plan
+        run: bash pkgs/id/android/launchpad/release-plan.sh
+
+      - name: Validate the live publication and restore its offline assets
+        if: inputs.recover_android_run
+        id: recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVER_RUN: ${{ inputs.recover_android_run }}
+          RELEASE_DUE: ${{ steps.recovery_plan.outputs.android }}
+        run: |
+          test "$RELEASE_DUE" = true
+          bash pkgs/id/android/launchpad/recover-browser.sh
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: "!inputs.recover_android_run"
         with:
           name: id-browser-apps
           path: pkgs/id-explorer/built
@@ -555,8 +608,14 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py'
           python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'
-          (cd pkgs/id-explorer && python3 catalog.py --write)
+          if [[ -z "$RECOVERED_WEB" ]]; then (cd pkgs/id-explorer && python3 catalog.py --write); fi
           bash pkgs/id/android/launchpad/build-release.sh
+          if [[ -n "$RECOVERED_WEB" ]]; then
+            live=$(curl -fsS --max-time 30 https://id-launchpad.developing-today.workers.dev/version | jq -er .version)
+            [[ "$RECOVERED_WEB" == "$live" ]]
+          fi
+        env:
+          RECOVERED_WEB: ${{ steps.recovery.outputs.live }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

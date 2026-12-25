@@ -2,7 +2,7 @@
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm } from "./forms.mjs";
+import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -13,7 +13,7 @@ import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
-import { mountScorebook } from "./club/scores.mjs";
+import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
 import { atlas } from "./club/atlas.mjs";
@@ -29,7 +29,7 @@ import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
-import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
+import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
 import * as liveSessionApi from "./live-session.mjs";
@@ -38,14 +38,19 @@ import { RunSession } from "./live-session.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
+  isPoolExcludedId,
   mountReplayPanel,
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
+import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas } from "./club/grid-canvas.mjs";
+import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createTouch } from "./touch/view.mjs";
+import { createToolForm } from "./touch/tool-form.mjs";
+import { createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -285,9 +290,26 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
   aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
+function isReturnToSuper() {
+  if (presentation.get("return") === "super") return true;
+  try {
+    const ref = new URL(document.referrer);
+    return ref.origin === location.origin && ref.pathname.startsWith("/try/super/");
+  } catch { return false; }
+}
+function isSuperCabinet() {
+  return window.parent !== window && (presentation.get("cabinet")==="1" || isReturnToSuper());
+}
+function navigatePlayer(url) {
+  if (immersive || isReturnToSuper() || isSuperCabinet()) location.replace(url);
+  else location.assign(url);
+}
+const isPoolApp = isPoolExcludedId;
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (isReturnToSuper()) url.searchParams.set("return", "super");
+  if (presentation.get("cabinet")==="1") url.searchParams.set("cabinet", "1");
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
@@ -301,7 +323,7 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -317,6 +339,20 @@ const isTouchUI = () => {
       (matchMedia("(any-pointer: coarse)").matches && !matchMedia("(hover: hover)").matches);
   } catch { return false; }
 };
+// Narrow layout (#26274): drive it from the visual viewport width so
+// pinch-zoom / split-screen narrowings count, not only the layout viewport
+// the CSS media queries see. player.css keys 44px targets and fluid widths
+// off .narrow-viewport as well as its max-width media queries.
+export function isNarrowViewport(width) {
+  return Number.isFinite(width) && width > 0 && width <= 480;
+}
+function syncNarrowViewport() {
+  const width = window.visualViewport?.width ?? innerWidth;
+  document.documentElement.classList.toggle("narrow-viewport", isNarrowViewport(width));
+}
+syncNarrowViewport();
+window.visualViewport?.addEventListener?.("resize", syncNarrowViewport);
+addEventListener("resize", syncNarrowViewport);
 let holdMode = getHoldMode();
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
@@ -338,12 +374,21 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
-const immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
+function storePlayer() {
+  try {
+    return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
+  } catch { return false; }
+}
+let immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
   presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
   id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
 if (immersive) document.body.dataset.cabinet="play";
 const motion = playable ? createMotion(id) : null;
-const drawClassic = classic ? atlas(id,input) : null;
+// The live camera and the input adapters use the same quarter-turn.
+// Store snapshots, peer data, rules and replay inputs stay in world coordinates.
+const verticalFlight=()=>immersive && illustrated && (id==="asteroids" || id==="pacifism") &&
+  innerHeight>innerWidth*1.3;
+const drawClassic = classic ? atlas(id,input,verticalFlight) : null;
 let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
 let browsing = false, trail;
 function moveGuest(seat,key) {
@@ -358,12 +403,23 @@ function sendKeys(keys) {
   });
   surface.focus({preventScroll:true});
 }
+// A touch screen's button can stand for several commands. Deliver them as one
+// move, and let the first press start a game that is waiting for its player.
+function sendCommands(list) {
+  if (!list.length || replayActive || browsing || restoring || pair?.input(list)) return;
+  if (awaitingStart) $("pause").click();
+  playerAudio?.onInput(list[0], { isCalculator: false, isNote: false });
+  update(()=>{
+    join();
+    for (const command of list) moveGuest(player,command);
+  });
+}
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas;
+let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -379,9 +435,12 @@ function cyclePilot() {
 }
 let paused = false;
 let awaitingStart = false;
+const boroughUndo = [];
+let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {}, caveThrust;
-let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
+let pilot, pilotScreen, arcadeControls, arena, gamepadControls, quakeTerminal;
+let deckState = null, cancelDeckHold = () => {};
 let restoring = false;
 let replayActive = false;
 let intervals = [];
@@ -393,6 +452,11 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
+const syncedRunIds = new Set(), verifiedRunIds = new Set(), verifyDoneRunIds = new Set();
+const verifyBackoff = new Map();
+const pendingLocalWrites = new Map();
+const MAX_VERIFY_ATTEMPTS = 3;
+let activeSyncRunId = null;
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
 let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null, bootedFromSnapshot = false;
 
@@ -402,7 +466,9 @@ function isRunHosted() {
 
 function collectRunSettings() {
   const s = { appVersion: meta?.version ?? "1" };
-  if (table) s.opponent = table.mode();
+  // Go has a board but no computer opponent, and a run refuses an undefined setting.
+  const opponent = table?.mode();
+  if (opponent) s.opponent = opponent;
   if (id === "pacifism" && arena) {
     const rec = (() => { try { return app?.records(); } catch { return null; } })();
     s.walls = rec?.initial?.walls ?? "classic";
@@ -413,64 +479,423 @@ function collectRunSettings() {
   return s;
 }
 
+function emitSyncState(state, { pending = 0, bytes, label } = {}) {
+  try {
+    const detail = { state, pending };
+    if (Number.isFinite(bytes)) detail.bytes = bytes;
+    if (label) detail.label = label;
+    window.dispatchEvent(new CustomEvent("id-sync-state", { detail }));
+  } catch {}
+}
+
+function automaticGameArchive() {
+  return Boolean(isRunHosted() && (playable || boardGames.has(id) || meta?.category==="game") &&
+    !isNonGameUtility && (!document.body.hasAttribute("data-private-saves") || gameBackupEnabled()));
+}
 function activeRunConsent() {
-  if (!isRunHosted()) return { privateArchive: false, publicGraph: false };
-  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix });
+  if (!isRunHosted() || document.body.hasAttribute("data-private-saves") && !gameBackupEnabled()) {
+    return { privateArchive: false, publicGraph: false };
+  }
+  const publicEligible = !isPoolApp(id);
+  const auto = automaticGameArchive();
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto && publicEligible });
+  return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
 }
 
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
-  await runStore.putRun({
-    runId: bundle.header.runId,
-    appId: bundle.header.appId,
-    startedAt: bundle.header.startedAt,
-    updatedAt: Date.now(),
-    offline: bundle.summary.offline,
-    synced: false,
-    verified: false,
-    consent: bundle.header.consent,
-    header: bundle.header,
-    frames: bundle.frames,
-    summary: bundle.summary,
-  }).catch(() => null);
-  if (finalized) void replayPanel?.refreshRunList?.();
+  const runId = bundle.header.runId;
+  await trackLocalWrite(runId, async () => {
+    const READ_FAILED = Symbol("read-failed");
+    let existing = null;
+    if (typeof runStore.getRun === "function") {
+      try { existing = await runStore.getRun(runId); }
+      catch { existing = READ_FAILED; }
+    }
+    if (existing === READ_FAILED && bundle.summary?.lifecycle === "ended") return;
+    const prev = existing === READ_FAILED ? null : existing;
+    hydrateVerifyState(runId, prev);
+    const synced = prev?.synced === true || syncedRunIds.has(runId);
+    const verified = prev?.verified === true || verifiedRunIds.has(runId);
+    const verifyDone = prev?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+    const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+    const storedAttempts = Number.isInteger(prev?.verifyAttempts) ? prev.verifyAttempts : 0;
+    const verifyAttempts = Math.max(storedAttempts, memAttempts);
+    const record = {
+      runId,
+      appId: bundle.header.appId,
+      startedAt: bundle.header.startedAt,
+      updatedAt: Date.now(),
+      offline: bundle.summary.offline,
+      synced,
+      verified,
+      consent: bundle.header.consent,
+      header: bundle.header,
+      frames: bundle.frames,
+      summary: bundle.summary,
+    };
+    if (verifyDone) record.verifyDone = true;
+    if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+    await runStore.putRun(record);
+  });
+  if (finalized) {
+    void replayPanel?.refreshRunList?.();
+    if (immersive && bundle.summary.lifecycle==="ended") {
+      window.dispatchEvent(new Event("id-cabinet-finished"));
+    }
+  }
   void replayPanel?.refreshCacheMeter?.();
 }
 
+// A private backup key alone cannot authorize replay writes. A device
+// that also holds a matching authenticated player session may sync.
+let deviceSession=false;
 function verifiedRunSyncOwner() {
-  return !device && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
+  return !locked && (!device || deviceSession) && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
+}
+
+function trackLocalWrite(runId, writeFn) {
+  const prev = pendingLocalWrites.get(runId);
+  const run = () => {
+    try { return Promise.resolve(writeFn()).catch(() => null); }
+    catch { return Promise.resolve(null); }
+  };
+  const next = prev ? prev.catch(() => null).then(run) : run();
+  pendingLocalWrites.set(runId, next);
+  next.finally(() => {
+    if (pendingLocalWrites.get(runId) === next) pendingLocalWrites.delete(runId);
+  });
+  return next;
+}
+async function awaitLocalWrite(runId) {
+  while (pendingLocalWrites.has(runId)) {
+    await pendingLocalWrites.get(runId);
+  }
+}
+function cloneBundleRecord(runId, bundle) {
+  return {
+    runId,
+    appId: bundle.header.appId,
+    startedAt: bundle.header.startedAt,
+    updatedAt: Date.now(),
+    offline: bundle.summary?.offline ?? false,
+    consent: bundle.header.consent ? { ...bundle.header.consent } : undefined,
+    header: { ...bundle.header, consent: bundle.header.consent ? { ...bundle.header.consent } : undefined },
+    frames: Array.isArray(bundle.frames) ? bundle.frames.slice() : [],
+    summary: bundle.summary ? { ...bundle.summary } : undefined,
+  };
+}
+function hydrateVerifyState(runId, record) {
+  if (!record) return;
+  if (record.verified === true) {
+    verifiedRunIds.add(runId);
+    verifyDoneRunIds.add(runId);
+  } else if (record.verifyDone === true) {
+    verifyDoneRunIds.add(runId);
+  }
+}
+function recordVerifyFailure(runId, prevAttempts = 0) {
+  const attempts = (Number.isInteger(prevAttempts) ? prevAttempts : 0) + 1;
+  const delay = 30_000 * (2 ** Math.min(attempts - 1, 4));
+  verifyBackoff.set(runId, { attempts, nextAt: Date.now() + delay });
+  return attempts;
+}
+function canRetryVerify(runId, storedAttempts = 0, record = null) {
+  if (record?.verified === true || record?.verifyDone === true) {
+    hydrateVerifyState(runId, record);
+    return false;
+  }
+  if (verifiedRunIds.has(runId) || verifyDoneRunIds.has(runId)) return false;
+  const mem = verifyBackoff.get(runId);
+  const attempts = Math.max(Number.isInteger(storedAttempts) ? storedAttempts : 0, mem?.attempts ?? 0);
+  if (attempts >= MAX_VERIFY_ATTEMPTS) return false;
+  return Date.now() >= (mem?.nextAt ?? 0);
 }
 
 function flushRunToServer({ keepalive = false } = {}) {
-  if (!runSync || !runSession || pair?.live || !isRunHosted() || device) return Promise.resolve();
+  if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
   const consent = activeRunConsent();
   if (!consent.privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
     if (!runSession) return;
     const bundle = runSession.exportBundle();
     if (!bundle.frames.length) return;
-    if (!runStartedRemote) {
-      const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
-      if (!startRes.ok) return;
-      runStartedRemote = true;
-    }
+    const runId = bundle.header.runId;
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
-    if (!pending.length) return;
-    const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
-    if (res.ok) {
-      runAckedSeq = pending.at(-1).seq;
-      if (runSession.lifecycle === "ended" && runStore) {
-        const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-        if (stored) {
-          stored.synced = true;
-          await runStore.putRun(stored).catch(() => null);
+    const ended = runSession.lifecycle === "ended";
+    const pool = isPoolApp(bundle.header.appId);
+    if (ended && runStore) await awaitLocalWrite(runId);
+    const storedBefore = (ended && runStore) ? await runStore.getRun(runId).catch(() => null) : null;
+    hydrateVerifyState(runId, storedBefore);
+    const alreadySynced = syncedRunIds.has(runId) || storedBefore?.synced === true;
+    const needsVerify = ended && !pool && !keepalive && !storedBefore?.verified && !storedBefore?.verifyDone && canRetryVerify(runId, storedBefore?.verifyAttempts ?? 0, storedBefore);
+    if (!pending.length && (!ended || (alreadySynced && !needsVerify))) return;
+    if (navigator.onLine === false) {
+      const stats = await runStore?.stats?.().catch(() => null);
+      emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      return;
+    }
+    activeSyncRunId = runId;
+    try {
+      emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
+      let inlineVerify = null;
+      if (!alreadySynced) {
+        if (!runStartedRemote) {
+          const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+          if (!startRes.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runStartedRemote = true;
+        }
+        if (pending.length) {
+          const res = await runSync.flushFrames(runId, pending, { keepalive });
+          if (!res.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runAckedSeq = pending.at(-1).seq;
+          inlineVerify = res.data ?? null;
+        }
+      }
+      if (ended) {
+        syncedRunIds.add(runId);
+        let verifiedFlag = storedBefore?.verified === true || verifiedRunIds.has(runId);
+        let verifyDoneFlag = storedBefore?.verifyDone === true || verifyDoneRunIds.has(runId);
+        let verifyAttempts = storedBefore?.verifyAttempts ?? 0;
+        let verifyFailed = false;
+        let verificationStatus = null;
+        let rankLabel = "Synced to Cloudflare";
+        if (!pool && inlineVerify?.verified === true) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = true;
+          verifyDoneFlag = true;
+          verifiedRunIds.add(runId);
+          verifyDoneRunIds.add(runId);
+          verificationStatus = typeof inlineVerify.verificationStatus === "string"
+            ? inlineVerify.verificationStatus
+            : "verified";
+          if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+            rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+          }
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+          verificationStatus = "rate_limited";
+          verifyFailed = true;
+          verifyBackoff.set(runId, {
+            attempts: verifyAttempts,
+            nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+          });
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = false;
+          verifyDoneFlag = true;
+          verifyDoneRunIds.add(runId);
+          verificationStatus = inlineVerify.verificationStatus;
+        } else if (needsVerify) {
+          if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+          const vr = await runSync.verifyRun(runId).catch(() => null);
+          if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
+            verifyBackoff.delete(runId);
+            if (vr.data.verified === true) {
+              verifiedFlag = true;
+              verifyDoneFlag = true;
+              verifiedRunIds.add(runId);
+              verifyDoneRunIds.add(runId);
+              verificationStatus = typeof vr.data.verificationStatus === "string"
+                ? vr.data.verificationStatus
+                : "verified";
+            } else {
+              verifyDoneFlag = true;
+              verifyDoneRunIds.add(runId);
+              if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+              else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
+            }
+            if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+              rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+            }
+          } else {
+            verifyFailed = true;
+            verifyAttempts = recordVerifyFailure(runId, verifyAttempts);
+            if (verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+              verifyDoneFlag = true;
+              verifyDoneRunIds.add(runId);
+            }
+          }
+        } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+          verificationStatus = inlineVerify.verificationStatus;
+        }
+        if (runStore) {
+          await awaitLocalWrite(runId);
+          const stored = await runStore.getRun(runId).catch(() => null);
+          const record = stored ?? cloneBundleRecord(runId, bundle);
+          record.synced = true;
+          if (verifiedFlag) record.verified = true;
+          if (verifyDoneFlag) record.verifyDone = true;
+          if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
+          record.verifyAttempts = verifyAttempts;
+          await runStore.putRun(record).catch(() => null);
           void replayPanel?.refreshRunList?.();
           void replayPanel?.refreshCacheMeter?.();
         }
+        const stats = await runStore?.stats?.().catch(() => null);
+        if (verifyFailed) {
+          emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+        } else {
+          const rem = stats?.unsyncedCount ?? 0;
+          emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+        }
+      } else {
+        const stats = await runStore?.stats?.().catch(() => null);
+        const rem = stats?.unsyncedCount ?? 0;
+        emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
       }
+    } finally {
+      if (activeSyncRunId === runId) activeSyncRunId = null;
     }
-  }).catch(() => null);
+  }).catch(async () => {
+    const stats = await runStore?.stats?.().catch(() => null);
+    emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+  });
+  return runSyncPromise;
+}
+
+let queueFlushing = false;
+function flushQueuedRuns() {
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return Promise.resolve();
+  const owner = verifiedRunSyncOwner();
+  if (!owner) return Promise.resolve();
+  queueFlushing = true;
+  runSyncPromise = runSyncPromise.then(async () => {
+    try {
+      if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
+      const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+      const pendingRuns = all.filter((r) => {
+        const p0 = r?.header?.participants?.[0]?.playerId;
+        if (p0 !== owner) return false;
+        const savedConsent = r?.header?.consent ?? r?.consent;
+        if (savedConsent?.privateArchive !== true) return false;
+        const ended = r?.summary?.lifecycle === "ended";
+        if (!r.synced) return true;
+        hydrateVerifyState(r.runId, r);
+        return ended && !isPoolApp(r.appId) && !r.verified && !r.verifyDone && canRetryVerify(r.runId, r.verifyAttempts ?? 0, r);
+      });
+      if (!pendingRuns.length) return;
+      emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
+      let verifyPending = 0;
+      let rankLabel = "Synced to Cloudflare";
+      for (const row of pendingRuns) {
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+        await awaitLocalWrite(row.runId);
+        const full = await runStore.getRun(row.runId).catch(() => null);
+        if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+        const runId = full.header.runId;
+        if (runId === activeSyncRunId) continue;
+        if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
+        const savedConsent = full.header.consent ?? full.consent;
+        if (savedConsent?.privateArchive !== true) continue;
+        const pool = isPoolApp(full.appId);
+        const runConsent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent?.publicGraph !== false,
+        };
+        activeSyncRunId = runId;
+        try {
+          let inlineVerify = null;
+          if (!full.synced) {
+            const up = await runSync.uploadBundle({
+              header: { ...full.header, consent: runConsent },
+              frames: full.frames,
+            }).catch(() => null);
+            if (!up?.ok) continue;
+            full.synced = true;
+            syncedRunIds.add(runId);
+            inlineVerify = up.data ?? null;
+          }
+          hydrateVerifyState(runId, full);
+          if (full.summary?.lifecycle === "ended" && !pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            full.verified = true;
+            full.verifyDone = true;
+            full.verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            const curAttempts = full.verifyAttempts ?? 0;
+            full.verificationStatus = "rate_limited";
+            verifyPending++;
+            verifyBackoff.set(runId, {
+              attempts: curAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(curAttempts - 1, 0), 4)),
+            });
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            full.verified = false;
+            full.verifyDone = true;
+            full.verificationStatus = inlineVerify.verificationStatus;
+            verifyDoneRunIds.add(runId);
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
+            if (typeof inlineVerify?.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
+            const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
+              verifyBackoff.delete(runId);
+              if (vr.data.verified === true) {
+                full.verified = true;
+                full.verifyDone = true;
+                verifiedRunIds.add(runId);
+                verifyDoneRunIds.add(runId);
+                full.verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
+              } else {
+                full.verifyDone = true;
+                verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") full.verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") full.verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+              }
+            } else {
+              verifyPending++;
+              full.verifyAttempts = recordVerifyFailure(runId, full.verifyAttempts ?? 0);
+              if (full.verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+                full.verifyDone = true;
+                verifyDoneRunIds.add(runId);
+              }
+            }
+          } else if (full.summary?.lifecycle === "ended" && !pool && typeof inlineVerify?.verificationStatus === "string") {
+            full.verificationStatus = inlineVerify.verificationStatus;
+          }
+          await runStore.putRun(full).catch(() => null);
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
+        }
+      }
+      void replayPanel?.refreshRunList?.();
+      void replayPanel?.refreshCacheMeter?.();
+      const stats = await runStore.stats().catch(() => null);
+      const remaining = stats?.unsyncedCount ?? 0;
+      if (remaining > 0) {
+        emitSyncState("queued", { pending: remaining, bytes: stats?.unsyncedBytes, label: `${remaining} queued offline` });
+      } else if (verifyPending > 0) {
+        emitSyncState("queued", { pending: verifyPending, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+      } else {
+        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: rankLabel });
+      }
+    } finally {
+      queueFlushing = false;
+    }
+  }).catch(() => {
+    queueFlushing = false;
+  });
   return runSyncPromise;
 }
 
@@ -510,46 +935,198 @@ function archiveDetachedSession(prevSession, reason) {
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
-    void runStore.putRun({
-      runId: bundle.header.runId,
-      appId: bundle.header.appId,
-      startedAt: bundle.header.startedAt,
-      updatedAt: Date.now(),
-      offline: bundle.summary.offline,
-      synced: false,
-      verified: false,
-      consent: bundle.header.consent,
-      header: bundle.header,
-      frames: bundle.frames,
-      summary: bundle.summary,
+    const runId = bundle.header.runId;
+    void trackLocalWrite(runId, async () => {
+      const READ_FAILED = Symbol("read-failed");
+      let existing = null;
+      if (typeof runStore.getRun === "function") {
+        try { existing = await runStore.getRun(runId); }
+        catch { existing = READ_FAILED; }
+      }
+      if (existing === READ_FAILED && bundle.summary?.lifecycle === "ended") return;
+      const prev = existing === READ_FAILED ? null : existing;
+      hydrateVerifyState(runId, prev);
+      const synced = prev?.synced === true || syncedRunIds.has(runId);
+      const verified = prev?.verified === true || verifiedRunIds.has(runId);
+      const verifyDone = prev?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+      const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+      const storedAttempts = Number.isInteger(prev?.verifyAttempts) ? prev.verifyAttempts : 0;
+      const verifyAttempts = Math.max(storedAttempts, memAttempts);
+      const record = {
+        runId,
+        appId: bundle.header.appId,
+        startedAt: bundle.header.startedAt,
+        updatedAt: Date.now(),
+        offline: bundle.summary.offline,
+        synced,
+        verified,
+        consent: bundle.header.consent,
+        header: bundle.header,
+        frames: bundle.frames,
+        summary: bundle.summary,
+      };
+      if (verifyDone) record.verifyDone = true;
+      if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+      await runStore.putRun(record);
     }).then(() => {
       void replayPanel?.refreshRunList?.();
       void replayPanel?.refreshCacheMeter?.();
-    }).catch(() => null);
+    });
   }
-  if (runSync && isRunHosted() && !device && bundle.frames.length) {
-    const consent = activeRunConsent();
-    if (consent.privateArchive) {
+  if (runSync && isRunHosted() && verifiedRunSyncOwner() && bundle.frames.length) {
+    const savedConsent = bundle.header.consent;
+    if (savedConsent?.privateArchive === true) {
+      const pool = isPoolApp(bundle.header.appId);
+      const consent = {
+        privateArchive: true,
+        publicGraph: !pool && savedConsent?.publicGraph !== false,
+      };
       runSyncPromise = runSyncPromise.then(async () => {
-        let started = prevStarted;
-        if (!started) {
-          const sr = await runSync.startRun({ ...bundle.header, consent });
-          if (!sr.ok) return;
-          started = true;
+        if (navigator.onLine === false) {
+          const stats = await runStore?.stats?.().catch(() => null);
+          emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+          return;
         }
-        const pending = bundle.frames.filter((f) => f.seq > prevAcked);
-        if (!pending.length) return;
-        const fr = await runSync.flushFrames(bundle.header.runId, pending);
-        if (fr.ok && runStore) {
-          const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-          if (stored) {
-            stored.synced = true;
-            await runStore.putRun(stored).catch(() => null);
-            void replayPanel?.refreshRunList?.();
-            void replayPanel?.refreshCacheMeter?.();
+        const runId = bundle.header.runId;
+        activeSyncRunId = runId;
+        try {
+          let started = prevStarted;
+          if (!started) {
+            const sr = await runSync.startRun({ ...bundle.header, consent });
+            if (!sr.ok) {
+              const stats = await runStore?.stats?.().catch(() => null);
+              emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+              return;
+            }
+            started = true;
           }
+          const pending = bundle.frames.filter((f) => f.seq > prevAcked);
+          if (!pending.length) return;
+          const fr = await runSync.flushFrames(runId, pending);
+          if (!fr.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          const inlineVerify = fr.data ?? null;
+          syncedRunIds.add(runId);
+          const READ_FAILED = Symbol("read-failed");
+          let storedBefore = null;
+          if (runStore) {
+            await awaitLocalWrite(runId);
+            if (typeof runStore.getRun === "function") {
+              try { storedBefore = await runStore.getRun(runId); }
+              catch { storedBefore = READ_FAILED; }
+            }
+          }
+          const prevBefore = storedBefore === READ_FAILED ? null : storedBefore;
+          hydrateVerifyState(runId, prevBefore);
+          let verifiedFlag = prevBefore?.verified === true || verifiedRunIds.has(runId);
+          let verifyDoneFlag = prevBefore?.verifyDone === true || verifyDoneRunIds.has(runId) || verifiedFlag;
+          let verifyAttempts = Math.max(
+            Number.isInteger(prevBefore?.verifyAttempts) ? prevBefore.verifyAttempts : 0,
+            verifyBackoff.get(runId)?.attempts ?? 0,
+          );
+          let verifyFailed = false;
+          let verificationStatus = null;
+          let rankLabel = "Synced to Cloudflare";
+          if (!pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = true;
+            verifyDoneFlag = true;
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            verificationStatus = "rate_limited";
+            verifyFailed = true;
+            verifyBackoff.set(runId, {
+              attempts: verifyAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+            });
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = false;
+            verifyDoneFlag = true;
+            verifyDoneRunIds.add(runId);
+            verificationStatus = inlineVerify.verificationStatus;
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
+            if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+            const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
+              verifyBackoff.delete(runId);
+              if (vr.data.verified === true) {
+                verifiedFlag = true;
+                verifyDoneFlag = true;
+                verifiedRunIds.add(runId);
+                verifyDoneRunIds.add(runId);
+                verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
+              } else {
+                verifyDoneFlag = true;
+                verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+              }
+            } else {
+              verifyFailed = true;
+              verifyAttempts = recordVerifyFailure(runId, verifyAttempts);
+              if (verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+                verifyDoneFlag = true;
+                verifyDoneRunIds.add(runId);
+              }
+            }
+          } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+            verificationStatus = inlineVerify.verificationStatus;
+          }
+          if (runStore) {
+            await awaitLocalWrite(runId);
+            let stored = null;
+            if (typeof runStore.getRun === "function") {
+              try { stored = await runStore.getRun(runId); }
+              catch { stored = READ_FAILED; }
+            }
+            if (stored !== READ_FAILED) {
+              const record = stored ?? cloneBundleRecord(runId, bundle);
+              record.synced = true;
+              const finalVerified = verifiedFlag || stored?.verified === true;
+              const finalVerifyDone = verifyDoneFlag || stored?.verifyDone === true || finalVerified;
+              const finalAttempts = Math.max(
+                verifyAttempts,
+                Number.isInteger(stored?.verifyAttempts) ? stored.verifyAttempts : 0,
+              );
+              if (finalVerified) record.verified = true;
+              if (finalVerifyDone) record.verifyDone = true;
+              if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
+              if (finalAttempts > 0 || stored?.verifyAttempts !== undefined || !pool) record.verifyAttempts = finalAttempts;
+              await runStore.putRun(record).catch(() => null);
+              void replayPanel?.refreshRunList?.();
+              void replayPanel?.refreshCacheMeter?.();
+            }
+          }
+          const stats = await runStore?.stats?.().catch(() => null);
+          if (verifyFailed) {
+            emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+          } else {
+            const rem = stats?.unsyncedCount ?? 0;
+            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+          }
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
         }
-      }).catch(() => null);
+      }).catch(async () => {
+        const stats = await runStore?.stats?.().catch(() => null);
+        emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      });
     }
   }
 }
@@ -560,6 +1137,8 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
     try { runSession.end({ reason, seat: player }); } catch {}
   }
   await persistLocalRun(true);
+  if (edition) emitSyncState("offline", { pending: 0 });
+  else if (!verifiedRunSyncOwner()) emitSyncState("local-cache", { pending: 0, label: "Cached locally · sign in to sync" });
   await flushRunToServer({ keepalive });
 }
 
@@ -728,6 +1307,7 @@ const hints = {
   "slipstream-sleds":"Choose one action for each rider; the round resolves when both have chosen.",
 };
 const buttons = {
+  "abyss-ledger":["map","w","f","a","x","d","z","s","stairs","inv","talk","ledger","quests","shop","commands"],
   "chess":["a","w","s","d"," "], "checkers":["a","w","s","d"," "],
   "pacifism":["a","w","s","d","restart"], "asteroids":["ArrowLeft","ArrowUp","ArrowRight"," ","h","restart"],
   "space-invaders":["a","d"," ","Enter"], "territory":["h","j","k","l"," "],
@@ -742,12 +1322,14 @@ const buttons = {
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "abyss-ledger":["Map","↑","Skill","←","Wait","→","Tonic","↓","To stairs","Bag","Talk","Run history","Quests","Shop","Commands"],
   "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
   "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
   "space-invaders":["←","→","Fire","Next"], "territory":["←","↓","↑","→","Claim"],
   "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
   "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →","C ↑","C ←","C ↓","C →","D ↑","D ←","D ↓","D →","2 riders","3 riders","4 riders"],
   "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
+  "connect-four":[..."1234567"],
   "slipstream-sleds":["P1 Coast","P1 Draft","P1 Boost","P2 Coast","P2 Draft","P2 Boost"],
 };
 const screenKeys = [...arrowNames,"Enter"," "];
@@ -787,34 +1369,183 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+// Re-parse the actions the game declares in its own text on every paint
+// and rebuild just the declared buttons when the set changes — a game
+// that only mentions "Press F to fire" after the blaster pickup gets its
+// Fire button then, not never. Nav/core/reset/chrome buttons are untouched.
+function syncDeclaredDeck(view) {
+  if (!deckState || typeof view !== "string" || view === deckState.text) return;
+  deckState.text = view;
+  const { changed, declared, keys } = declaredDeckUpdate(deckState.declared, view.slice(0, 12000), deckState.taken);
+  if (!changed) return;
+  deckState.declared = keys;
+  const pad = $("keys");
+  for (const stale of pad.querySelectorAll("button[data-declared]")) stale.remove();
+  const anchor = pad.querySelector("button[data-deck-chrome]") ||
+    [...pad.querySelectorAll("button[data-key]")].find(b => deckState.taken.includes(b.dataset.key) && (b.dataset.key === "reset" || b.dataset.key === "restart"));
+  for (const [key, label] of declared) {
+    const b = document.createElement("button");
+    b.dataset.key = key;
+    b.dataset.declared = key;
+    b.textContent = label;
+    b.setAttribute("aria-label", label);
+    b.classList.add("default-deck-key");
+    if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", key);
+    b.onclick = () => { input(key); surface.focus({preventScroll:true}); };
+    if (anchor) pad.insertBefore(b, anchor); else pad.append(b);
+  }
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
+  if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
+    $("keys").classList.add("grid-direction-pad");
+    $("line").hidden=true;
+  }
   arcadeControls?.destroy();
   arcadeControls = undefined;
   caveThrust?.destroy();
   caveThrust = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
-  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  // Default button deck: every game without hand-built controls (touch
+  // screen, command pad, button list, club board) still gets nav + core
+  // buttons, plus buttons for actions its own text declares. Buttons send
+  // the keyboard's tokens, so keyboard play is unchanged.
+  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || classic || game?.family);
+  const viewText = (()=>{ try { return app?.view() ?? ""; } catch { return ""; } })();
+  const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
+  const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
+  if (id==="abyss-ledger") {
+    $("line").hidden=true;
+    $("keys").classList.add("abyss-controls");
+    surface.classList.add("abyss-surface");
+  }
   $("keys").replaceChildren(...allKeys.map((key,i)=>{
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    if (deckLabels.has(key)) {
+      b.setAttribute("aria-label", deckLabels.get(key).name);
+      b.classList.add("default-deck-key");
+      if (deckLabels.get(key).group === "nav") b.dataset.deckNav = "";
+      if (deckLabels.get(key).group === "declared") b.dataset.declared = key;
+    }
+    if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
+      b.setAttribute("aria-label", "Column " + (Number(key) + 1));
+    }
     if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
-    b.onclick = () => {
-      if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
-      input(!pad && screenKeys.includes(key) ? encode(key) : key);
+    // After a swipe, some touch browsers suppress the next compatibility
+    // click. Activate the Abyss pad on a release inside its button, and
+    // swallow only the duplicate click for that physical touch.
+    let touched=false;
+    if(id==="abyss-ledger"){
+      b.onpointerdown=()=>{touched=false};
+      b.onpointerup=e=>{
+        if(e.pointerType!=="touch" || !e.isPrimary)return;
+        const rect=b.getBoundingClientRect();
+        if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+        touched=true;
+        b.click();
+      };
+    }
+    b.onclick = event => {
+      if (id==="abyss-ledger") {
+        if(touched&&event?.detail){touched=false;return}
+        if (key==="commands") {
+          $("line").hidden=!$("line").hidden;
+          if (!$("line").hidden) $("command").focus();
+          return;
+        }
+        if (key==="stairs") {
+          const rows=extractTextGrid(app.view())?.rows;
+          if (!rows) { input("map"); return; }
+          const y=rows.findIndex(row=>row.includes(">"));
+          const step=y<0 ? "" : abyssStep(rows,rows[y].indexOf(">"),y);
+          if (step) input(step);
+          else $("keys").querySelector('[data-key="stairs"]').textContent="Path blocked";
+          return;
+        }
+      }
+      if (id==="basalt-borough") {
+        if (key==="retry") {
+          if (!boroughRetryArmed) {
+            boroughRetryArmed=true;
+            b.textContent="Confirm retry?";
+            clearTimeout(boroughRetryTimer);
+            boroughRetryTimer=setTimeout(()=>{
+              boroughRetryArmed=false;
+              if (b.isConnected) b.textContent="Retry";
+            },4000);
+            return;
+          }
+          clearTimeout(boroughRetryTimer);
+          boroughRetryArmed=false;
+          b.textContent="Retry";
+        } else if (boroughRetryArmed) {
+          clearTimeout(boroughRetryTimer);
+          boroughRetryArmed=false;
+          const rb=$("keys").querySelector('[data-key="retry"]');
+          if (rb) rb.textContent="Retry";
+        }
+      }
+      input(!pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
   }));
+  pilot?.mount();
+  quakeTerminal?.destroy(); quakeTerminal = undefined;
+  document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  if (deck) {
+    $("keys").classList.add("default-deck");
+    // Text stays available beside the buttons; text-centric games get
+    // their command box back even if an earlier screen hid it.
+    if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
+    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
+    const terminalBtn = document.createElement("button");
+    terminalBtn.type = "button";
+    terminalBtn.textContent = "Terminal";
+    terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
+    terminalBtn.onclick = () => quakeTerminal.toggle();
+    const positionBtn = document.createElement("button");
+    positionBtn.type = "button";
+    const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
+    syncPosition();
+    positionBtn.setAttribute("aria-label", "Move the button controls to the top or bottom");
+    positionBtn.onclick = () => {
+      const top = !document.body.classList.contains("deck-top");
+      document.body.classList.toggle("deck-top", top);
+      try { localStorage.setItem(DECK_POSITION_KEY, top ? "top" : "bottom"); } catch {}
+      syncPosition();
+      surface.focus({preventScroll:true});
+    };
+    terminalBtn.dataset.deckChrome = "";
+    positionBtn.dataset.deckChrome = "";
+    $("keys").append(terminalBtn, positionBtn);
+    // Declared actions are re-parsed on every paint (syncDeclaredDeck):
+    // games declare new actions mid-game, and the deck follows.
+    deckState = { declared: [...deck.declared], taken: allKeys.filter(key => !deck.declared.includes(key)), text: viewText };
+    // Hold-to-repeat on the nav pad only; Confirm/Action/Back and
+    // declared actions stay tap-only. Respects the hold/tap preference.
+    cancelDeckHold();
+    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), () =>
+      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      { mode: () => holdMode });
+  } else {
+    $("keys").classList.remove("default-deck");
+    deckState = null;
+    cancelDeckHold();
+    cancelDeckHold = () => {};
+  }
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
@@ -823,7 +1554,7 @@ function controls(kind) {
   }
   syncRetryEmphasis();
   document.getElementById("hold-mode-toggle")?.remove();
-  if (isHoldCapable(id) && allKeys.length) {
+  if ((isHoldCapable(id) || deck) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "hold-mode-toggle";
@@ -834,13 +1565,14 @@ function controls(kind) {
     syncModeBtn();
     modeBtn.onclick = () => {
       cancelHold();
+      cancelDeckHold();
       holdMode = setHoldMode(holdMode === "hold" ? "tap" : "hold");
       syncModeBtn();
       surface.focus({preventScroll:true});
     };
     $("keys").after(modeBtn);
   }
-  if (id==="window-tax") syncWindowTaxLevel(app.view());
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -967,12 +1699,12 @@ function controls(kind) {
   }
   if (game?.playhouse) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
-      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats."+(touchUI ? "" : " B auto is for practice in the terminal."));
+      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats.");
   }
   if (classic) {
     const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
-      id,pad:$("keys"),surface,encode,response:arena?.response,
+      id,pad:$("keys"),surface,encode,response:arena?.response,vertical:verticalFlight,
       begin(){
         if (!active()) return false;
         // Starting the first movement also starts a fresh round. A deliberate
@@ -1109,8 +1841,9 @@ async function newPacifismRun(event) {
   void persistLocalRun(false);
   surface.focus({preventScroll:true});
 }
-function input(text,repeating=false) {
+function input(text,repeating=false,computerSeat) {
   if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
     isNote: id === "obsidian" || id === "notebook" || id === "checklist",
@@ -1121,7 +1854,17 @@ function input(text,repeating=false) {
       if (["r","R","restart","reset"].includes(text)) {
         cancelHold();
         paused=awaitingStart=true;
+        document.body.removeAttribute("data-flight-over");
       }
+    }
+    if (id==="basalt-borough" && text==="undo") {
+      const prev=boroughUndo.pop();
+      if (prev) app.restore(prev);
+      return;
+    }
+    if (computerSeat===2 && table && table.mode()!=="shared") {
+      player=computerSeat;
+      $("seat").value=String(player);
     }
     join();
     if (game) {
@@ -1132,7 +1875,16 @@ function input(text,repeating=false) {
       // The practice shortcut for replay tests never drives a ranked human seat.
       if (key && !(game.playhouse && key==="b")) moveGuest(player,key);
     } else if (pad) {
-      for (const event of commands(id,text,app.records())) moveGuest(player,event);
+      const before = id==="basalt-borough" ? app.snapshot() : null;
+      const evs = commands(id,text,app.records());
+      for (const event of evs) moveGuest(player,event);
+      if (id==="basalt-borough" && evs.length) {
+        if (text==="retry" || text==="descend") boroughUndo.length=0;
+        else if (before && app.snapshot()!==before) {
+          boroughUndo.push(before);
+          if (boroughUndo.length>64) boroughUndo.shift();
+        }
+      }
     } else {
       moveGuest(player,text);
       if (calculators.has(id)) lastCalculation=text;
@@ -1149,7 +1901,7 @@ function input(text,repeating=false) {
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
-        location.assign(appLink(next));
+        navigatePlayer(appLink(next));
       }
     }
   },repeating);
@@ -1222,13 +1974,16 @@ function syncClocks() {
   syncComputer();
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
   if (id === "loomdeep" && !intervals.length) paused = false;
+  const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
-  $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
-  motion?.pause(paused || browsing || restoring || replayActive || document.hidden);
-  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
-  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest));
-  trail?.clock(paused || browsing || restoring || replayActive || document.hidden, awaitingStart);
-  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest ? [] : intervals;
+  $("pause").disabled = gameOver;
+  $("step").disabled = gameOver;
+  $("pause").textContent = gameOver ? "Game over" : paused ? (awaitingStart?"Start":"Resume") : "Pause";
+  motion?.pause(paused || browsing || restoring || replayActive || document.hidden || gameOver);
+  playerAudio?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest) || gameOver);
+  rhythmView?.syncPaused(paused || browsing || restoring || replayActive || document.hidden || Boolean(pair?.guest) || gameOver);
+  trail?.clock(paused || browsing || restoring || replayActive || document.hidden || gameOver, awaitingStart);
+  const wanted = paused || browsing || restoring || replayActive || document.hidden || pair?.guest || gameOver ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -1304,7 +2059,13 @@ function settle() {
   }
 }
 
+let wireDraft;
 function submit(payload) {
+  if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
+    wireDraft=payload.values;
+    input(wireEnvelope(wireDraft));
+    return;
+  }
   input(formInput(id,payload));
 }
 
@@ -1522,11 +2283,25 @@ function paint(preserve = false, steering = false) {
     $("records").textContent=app.recordsRaw();
     return "semantic";
   }
+  if (pilot && !illustrated) pilot.report(app.records());
   if ((id==="asteroids" || id==="pacifism") && illustrated) {
     // These games expose sub-cell positions in records. Reuse the canvas
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    // Asteroids records count incoming threats but only its snapshot
+    // has their exact positions. Leave scoring and replay records intact.
+    if (id==="asteroids" && (state.ufo_active || state.ufo_shots_count)) {
+      const {ufo,ufo_shots}=JSON.parse(app.snapshot());
+      state.ufo=ufo;
+      state.ufo_shots=ufo_shots;
+    }
+    pilot?.report(state);
+    const over=state.phase==="lost";
+    if (over!==document.body.hasAttribute("data-flight-over")) {
+      document.body.toggleAttribute("data-flight-over",over);
+      if (over) cancelHold();
+    }
     if (id==="pacifism") {
       // Only the 100 ms guest clock and pilot changes affect the portrait.
       // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
@@ -1564,7 +2339,13 @@ function paint(preserve = false, steering = false) {
   }
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
-  const kind = renderSurface(surface,parsed,{
+  if(id==="awg-wire-drop" && preserve && !wireDraft){
+    const form=surface.querySelector(".wire-form");
+    if(form)wireDraft=Object.fromEntries(new FormData(form));
+  }
+  // A game with a touch screen keeps its text one tap away, under Text.
+  if (touch) $("graphics").hidden = false;
+  const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
@@ -1580,12 +2361,21 @@ function paint(preserve = false, steering = false) {
     nestedMain.replaceWith(replacement);
   }
   surface.dataset.kind = kind;
-  if (id==="window-tax") syncWindowTaxLevel(view);
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  syncDeclaredDeck(view);
+  quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
     renderBorough(surface,state,input);
-    boroughTools($("keys"),state);
+    boroughTools($("keys"),state,boroughUndo.length>0);
+  }
+  if (id === "pacifism" || id === "asteroids") {
+    const over = app.records()?.phase === "lost";
+    if (over !== document.body.hasAttribute("data-flight-over")) {
+      document.body.toggleAttribute("data-flight-over", over);
+      if (over) cancelHold();
+    }
   }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
@@ -1616,6 +2406,10 @@ function paint(preserve = false, steering = false) {
       ? [restartBtn.textContent]
       : [];
     dedupeSemanticSurface(surface, id, { externalActionLabels });
+    if(id==="awg-wire-drop"){
+      wireCalculator(surface,wireDraft);
+      wireDraft=undefined;
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
@@ -1626,7 +2420,7 @@ function paint(preserve = false, steering = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game) {
+    if (game && id!=="river-crossing") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
@@ -1700,13 +2494,24 @@ function paint(preserve = false, steering = false) {
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
     } else if (gridCanvas) {
-      const preEl = surface.querySelector("pre.plain-pre, pre.screen-grid");
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated)) {
+      const preEl = id==="fifteen-puzzle" || usesPuzzleDeck(id) ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
+      if (id==="abyss-ledger") {
+        const stairs=$("keys").querySelector('[data-key="stairs"]');
+        if (stairs) stairs.textContent="To stairs";
+      }
+      const panel=id==="abyss-ledger" && illustrated && abyssPanel(surface,rawText,rec,input);
+      if (panel || preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
   }
   $("records").textContent = app.recordsRaw();
+  try {
+    const graphRecords = app.records()?.graph_records;
+    if (typeof graphRecords === "string" && graphRecords.length > 0) {
+      recordAppGraphSnapshot(id, recoveryOwner || "local", graphRecords);
+    }
+  } catch {}
   syncRetryEmphasis();
   syncClocks();
   motion?.paint(surface,parsed.text||view,id==="loomdeep"?app.records():null);
@@ -1803,7 +2608,7 @@ function gameShelf(instantiate) {
   const choose = target=>{
     if (target===id) return dialog.close();
     if (edition) location.hash = target;
-    else location.assign(appLink(target));
+    else navigatePlayer(appLink(target));
   };
   picker.onchange = ()=>choose(picker.value);
   dialog.onclose=()=>{
@@ -2101,21 +2906,22 @@ async function chooseStorage() {
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
   device=await deviceOwner(recoveryOwner);
+  if (device) deviceSession=await signedInDevice(recoveryOwner);
   scope=device || recoveryOwner===null ? "local" : recoveryOwner || "unverified";
   if (document.body.hasAttribute("data-private-saves") && !device) {
     manualPrefix="id-owner/v1/"+scope+"/";
     notebookScope="/"+scope;
   }
   if (document.body.hasAttribute("data-private-saves") && recoveryOwner) {
-    const note="Saves use this ID’s private backup settings. The local copy stays on this device.";
+    const note="Runs and saves sync automatically to Cloudflare; the local copy is a fast cache and offline queue.";
     const explain=(selector,text)=>{
       const target=document.querySelector(selector);
       if (target) target.textContent=text;
     };
     explain("#manage-slots p","Choose A, B or C. Saving replaces only that slot. "+note);
     explain("#progress small",note+" Each save replaces the last for this version.");
-    explain("#copies p",note+" Files may include earlier edits or deleted items. Public posts stay separate.");
-    explain("#recovery p","Your session reopens on this device."+(device ? " Link a second ID before clearing app data to keep access to private backups." : ""));
+    explain("#copies p",note+" Files may include earlier edits or deleted items.");
+    explain("#recovery p","Your session caches locally and syncs when online."+(device ? " Link a second ID before clearing app data to keep access to your account." : ""));
   }
 }
 function capture() {
@@ -2156,8 +2962,21 @@ function watchOwner() {
   let checking;
   const check = ()=>{
     if (locked || document.hidden || checking) return;
-    checking = progressOwner(true).then(owner=>{
-      if (owner!==undefined && owner!==recoveryOwner) lockSession();
+    checking = progressOwner(true).then(async owner=>{
+      if (owner!==undefined && owner!==recoveryOwner) { lockSession(); return; }
+      if (device) {
+        const previous=deviceSession;
+        deviceSession=owner===recoveryOwner && await signedInDevice(recoveryOwner);
+        if (deviceSession && !previous && !locked) {
+          void flushRunToServer();
+          void flushQueuedRuns();
+          void replayPanel?.refreshRunList?.();
+        }
+      } else if (!locked && verifiedRunSyncOwner()) {
+        void flushRunToServer();
+        void flushQueuedRuns();
+        void replayPanel?.refreshRunList?.();
+      }
     }).finally(()=>{ checking=null; });
   };
   document.addEventListener("visibilitychange",check);
@@ -2364,12 +3183,43 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
+  if (isSuperCabinet() && !edition) {
+    const back=document.createElement("button");
+    back.type="button";
+    back.id="leave-game";
+    back.setAttribute("aria-label","Back to Super");
+    back.textContent="←";
+    back.onclick=()=>window.parent.postMessage({ type: "id-cabinet-close" }, location.origin);
+    header.prepend(back);
+  } else if (document.body.dataset.directGame==="page") {
+    if (!edition) {
+      const back=document.createElement("a");
+      back.id="leave-game";
+      const toSuper=isReturnToSuper();
+      back.href=toSuper?"/try/super/":"/try/store/";
+      back.setAttribute("aria-label",toSuper?"Back to Super":"Back to Launchpad");
+      back.textContent="←";
+      header.prepend(back);
+    }
+    // Browsers require user activation. The viewport already fills the
+    // window and remains usable when a browser rejects immersive mode.
+    if (document.fullscreenEnabled && !/IDLaunchpadAndroid\//.test(navigator.userAgent)) {
+      function enter(event) {
+        if (!event.isTrusted || document.body.dataset.cabinet!=="play" ||
+            !event.target.closest("#surface,#keys,#pause")) return;
+        document.removeEventListener("click",enter,true);
+        if (!document.fullscreenElement)
+          document.documentElement.requestFullscreen({navigationUI:"hide"}).catch(()=>{});
+      }
+      document.addEventListener("click",enter,true);
+    }
+  }
   $("midway").before(header);
   if (cabinet) {
     const mark=document.createElement("span");
     mark.className="cabinet-offline";
     mark.textContent="* Offline";
-    mark.title="Temporary game on this device";
+    mark.title="Offline cached copy — syncs when online";
     header.append(mark);
   }
   function switchView(open) {
@@ -2398,6 +3248,9 @@ function cabinetTools() {
 }
 
 async function start() {
+  if (!edition && document.body.dataset.privateSaves==="device" && window===window.top && !hasOverride(new URL(location.href).searchParams)) {
+    await import(new URL("/try/store/device-id.mjs",location.href).href).then(m=>m.openDeviceSession()).catch(()=>false);
+  }
   if (id==="garden" && !edition) {
     const main=document.querySelector("main");
     await mountGarden(main);
@@ -2409,7 +3262,7 @@ async function start() {
     document.body.classList.add("arcade-library");
     const main=document.querySelector("main");
     main.classList.add("game-gallery");
-    await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    await gallery(main,{choose:key=>navigatePlayer(appLink(key)),download:true});
     identity(main.querySelector(".shelf-top"),id);
     document.body.dataset.state="library";
     return;
@@ -2425,6 +3278,16 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
+  const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
+    !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
+    (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
+    (playable || boardGames.has(id) || meta.category==="game") &&
+    !["irc","phpbb","launchpad"].includes(id) && !isNonGameUtility;
+  if (directGame) {
+    immersive=true;
+    document.body.dataset.directGame=window===window.top ? "page" : "store";
+    document.body.dataset.cabinet="play";
+  }
   if ($("command")) {
     $("command").setAttribute("autocapitalize", "off");
     $("command").setAttribute("autocorrect", "off");
@@ -2437,7 +3300,11 @@ async function start() {
   document.title = $("title").textContent = meta.title;
   checklistLocalization = id === "checklist"
     ? await loadChecklistLocalization({appVersion:meta.version}) : null;
-  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
+  // Abyss stores its run ledger in the snapshot. The hosted progress
+  // service packs each revision as a private graph under the active ID.
+  const privateLedger=id==="abyss-ledger" && !edition && document.body.hasAttribute("data-private-saves");
+  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]) &&
+    !(privateLedger && (cap==="graph" || cap==="graph.read")));
   const unsupportedLabels = [...new Set(unsupported.map(capName))];
   const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";
@@ -2601,7 +3468,7 @@ async function start() {
         seated.clear();
         join();
         const freshIntervals = parseTickIntervals(app.wants());
-        awaitingStart = paused = Boolean(classic && id !== "asteroids" && freshIntervals.length > 0);
+        awaitingStart = paused = Boolean(classic && (immersive || id !== "asteroids") && freshIntervals.length > 0);
         startFreshRunSession({
           seed: currentSeed,
           paused,
@@ -2694,7 +3561,7 @@ async function start() {
         trail?.restart();
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
-        location.assign(fresh.href);
+        navigatePlayer(fresh.href);
       };
     }
   }
@@ -2713,9 +3580,11 @@ async function start() {
   }
   const studio = createRhythmStudio(id, { send: input, audioPrefs: () => playerAudio?.getPrefs() });
   rhythmView = studio.supported ? studio : null;
-  gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
+  touch = createTouch(id, { send: sendCommands, active: ()=>!replayActive && !browsing && !restoring && !paused });
+  gridCanvas = (!classic && !table && !rhythmView && !touch && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
+  if (id==="tunnel-digger" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   // Timer requests from the first render need a recorder too.
   startFreshRunSession({
     seed: currentSeed,
@@ -2731,15 +3600,23 @@ async function start() {
     boroughTools($("keys"),app.records());
   }
   if (id==="asteroids") {
+    const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
+      document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
     pilot=installFlight({
-      surface,pad:$("keys"),pause:$("pause"),
-      running:()=>!replayActive && !paused && !browsing && !restoring && document.body.dataset.state==="ready",
+      surface,pad:$("keys"),pause:$("pause"),vertical:verticalFlight,
+      running:()=>flightReady() && !paused,
+      begin:()=>{
+        if (!flightReady()) return false;
+        if (awaitingStart) $("pause").click();
+        return !paused;
+      },
       send:key=>{
         if (replayActive) return;
         if (key==="restart") paused=awaitingStart=false;
         input(key);
       },
     });
+    pilot.report(app.records());
     cancelHold=pilot.cancel;
   } else if ((game || id === "sokoban") && id !== "cave-copter") {
     cancelHold = installHold($("keys"),id,input,()=>
@@ -2800,11 +3677,12 @@ async function start() {
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
-  if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
+  if (cabinet) $("status").textContent="* Offline · Cached copy · "+$("status").textContent;
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
     ownerId: () => verifiedRunSyncOwner(),
+    requireOwner: true,
   });
   replayPanel = mountReplayPanel({
     doc: document,
@@ -2817,6 +3695,7 @@ async function start() {
     runStore,
     syncClient: runSync,
     consentPrefix: manualPrefix,
+    defaultPrivate: automaticGameArchive(),
     hosted: isRunHosted(),
     canSync: () => isRunHosted() && Boolean(verifiedRunSyncOwner()),
     getActiveBundle: () => runSession?.exportBundle() ?? null,
@@ -2852,6 +3731,33 @@ async function start() {
       renderSurface(surface, parseView(state.view), { preserveFormState: false });
     },
   });
+  if (immersive && !isNonGameUtility) {
+    // Same-origin Super cabinets can request a bounded summary, never the
+    // participant list or raw inputs. Re-check identity after async reads.
+    const current=()=>locked || restoring || pair?.live ? null : recoveryOwner || "local";
+    window.idCabinetHistory={
+      review:scorebook && !edition ? (appId,owner)=>{
+        if (appId!==id || !owner || owner!==current() || replayActive) return false;
+        if (document.body.dataset.cabinet==="play") $("cabinet-tools")?.click();
+        return scorebook.openStandings();
+      } : null,
+      async recent(appId,owner) {
+        if (appId!==id || !owner || owner!==current()) return [];
+        const list=await runStore.listRuns({appId:id,limit:100});
+        if (owner!==current()) return [];
+        return list.map(row=>cabinetHistoryRow(row,id,owner)).filter(Boolean);
+      },
+      async watch(appId,owner,runId) {
+        if (appId!==id || !owner || owner!==current()) return false;
+        const record=await runStore.getRun(runId);
+        if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        replayPanel.details.open=true;
+        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        return replayPanel.isReplaying();
+      },
+    };
+    window.dispatchEvent(new Event("id-cabinet-ready"));
+  }
   if (isNonGameUtility && $("replay-panel")) $("replay-panel").hidden = true;
   void replayPanel?.refreshCacheMeter?.().then(m => {
     const statusEl = $("cache-status");
@@ -2881,6 +3787,17 @@ async function start() {
     })();
   }
   document.body.dataset.state = "ready";
+  if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
+    void flushQueuedRuns();
+    // Keep ongoing games backed up before a WebView is evicted. The
+    // existing owner, consent and sequence checks also cover this timer.
+    setInterval(()=>{
+      if (!document.hidden && !locked && !replayActive && !pair?.live && !restoring) {
+        if (runSession) void flushRunToServer();
+        void flushQueuedRuns();
+      }
+    },30000);
+  }
   if (playable) {
     trail=mountTrail({
       id,after:$("hint"),illustrate:atlas,
@@ -2944,17 +3861,26 @@ $("leave").onclick = () => {
   if (replayActive) return;
   update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
 };
-$("line").onsubmit = e=>{
-  e.preventDefault();
-  if (replayActive) return;
-  const text = $("command").value;
+// Send one typed command, whether from the command box or a tool's form.
+function typed(text) {
   if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
   } else input(text);
+}
+$("line").onsubmit = e=>{
+  e.preventDefault();
+  if (replayActive) return;
+  typed($("command").value);
   $("command").select();
 };
+const toolForm = createToolForm(id, list=>{
+  if (replayActive) return;
+  if (pad || list.length === 1) list.forEach(typed);
+  else sendCommands(list);
+});
+if (toolForm) surface.before(toolForm);
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();
@@ -2975,9 +3901,31 @@ $("step").onclick = () => {
   awaitingStart = false;
   intervals.forEach((ms) => tick(ms, "next_tick"));
 };
+if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
+  document.addEventListener("keydown",e=>{
+    if (e.target!==document.body || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
+        document.body.dataset.cabinet==="tools" || document.querySelector("dialog[open]") ||
+        !/^(Arrow(Left|Right|Up|Down)|[wasdvp. ]|Enter)$/i.test(e.key)) return;
+    e.preventDefault();
+    input(e.key);
+  });
+}
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
+    e.preventDefault();input("map");return;
+  }
+  // The shell focuses the surface on launch and after a move. Let the
+  // interactive board receive the first key without a preliminary click.
+  if (usesPuzzleDeck(id)) {
+    const deck = surface.querySelector(".puzzle-deck");
+    if (deck) {
+      deck.onkeydown?.(e);
+      return;
+    }
+  }
+  if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
@@ -2997,14 +3945,14 @@ window.addEventListener("resize",()=>{
 document.addEventListener("visibilitychange",()=>{
   if (document.hidden) {
     activity?.flush();
-    void persistLocalRun(false);
+    if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
     void flushRunToServer({ keepalive: true });
   }
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
   activity?.flush();
-  void persistLocalRun(false);
+  if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });

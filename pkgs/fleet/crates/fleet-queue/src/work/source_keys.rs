@@ -82,30 +82,67 @@ impl SourceRef {
                 return Err(SourceError::UnexpectedQualifier);
             }
         }
-        let display_owner = display_owner.into();
-        let display_repository = display_repository.into();
-        let display_number = display_number.into();
-        if !display_number.is_empty() && !display_number.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(SourceError::BadDisplayNumber);
-        }
-        if matches!(
-            resource_kind.as_str(),
-            "issue" | "pull_request" | "diff" | "timeline"
-        ) && display_number.is_empty()
-        {
-            return Err(SourceError::BadDisplayNumber);
-        }
-        Ok(SourceRef {
+        let source = SourceRef {
             provider,
             host,
             repository_id,
             resource_kind,
             remote_id,
             qualifier,
-            display_owner,
-            display_repository,
-            display_number,
-        })
+            display_owner: display_owner.into(),
+            display_repository: display_repository.into(),
+            display_number: display_number.into(),
+        };
+        source.validate()?;
+        Ok(source)
+    }
+
+    /// Re-validate all structural and identity invariants on a `SourceRef`
+    /// (including instances deserialized from untrusted offline replay bundles).
+    pub fn validate(&self) -> Result<(), SourceError> {
+        if self.provider != "github" {
+            return Err(SourceError::UnknownProvider(self.provider.clone()));
+        }
+        validate_host(&self.host)?;
+        validate_decimal_id(&self.repository_id, "repository_id")?;
+        validate_source_segment(&self.resource_kind, "resource_kind")?;
+        if !matches!(
+            self.resource_kind.as_str(),
+            "repository"
+                | "issue"
+                | "pull_request"
+                | "issue_comment"
+                | "review"
+                | "review_comment"
+                | "check_run"
+                | "commit"
+                | "diff"
+                | "timeline"
+        ) {
+            return Err(SourceError::UnknownKind(self.resource_kind.clone()));
+        }
+        if self.resource_kind == "diff" {
+            validate_decimal_id(&self.remote_id, "remote_id")?;
+            validate_sha(self.qualifier.as_deref().unwrap_or(""), "qualifier")?;
+        } else {
+            validate_remote_id(&self.remote_id, &self.resource_kind)?;
+            if self.qualifier.is_some() {
+                return Err(SourceError::UnexpectedQualifier);
+            }
+        }
+        if !self.display_number.is_empty()
+            && !self.display_number.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(SourceError::BadDisplayNumber);
+        }
+        if matches!(
+            self.resource_kind.as_str(),
+            "issue" | "pull_request" | "diff" | "timeline"
+        ) && self.display_number.is_empty()
+        {
+            return Err(SourceError::BadDisplayNumber);
+        }
+        Ok(())
     }
 
     /// Injective canonical tuple string. Locator fields are intentionally absent.
@@ -154,15 +191,16 @@ impl SourceRef {
 
 fn validate_host(host: &str) -> Result<(), SourceError> {
     if host.is_empty()
+        || host.len() > 253
         || host != host.to_ascii_lowercase()
         || !host
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
         || host.starts_with('.')
         || host.ends_with('.')
-        || host
-            .split('.')
-            .any(|part| part.is_empty() || part.starts_with('-') || part.ends_with('-'))
+        || host.split('.').any(|part| {
+            part.is_empty() || part.len() > 63 || part.starts_with('-') || part.ends_with('-')
+        })
     {
         return Err(SourceError::BadHost(host.to_string()));
     }
@@ -187,6 +225,7 @@ fn validate_sha(value: &str, field: &str) -> Result<(), SourceError> {
         || !value
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || value.bytes().all(|b| b == b'0')
     {
         return Err(SourceError::BadSha {
             field: field.to_string(),
@@ -241,6 +280,7 @@ pub fn artifact_key(
     kind: ArtifactKind,
     extension: &str,
 ) -> Result<String, SourceError> {
+    source.validate()?;
     validate_extension(extension)?;
     let expected_extension = match kind {
         ArtifactKind::Record => "json",
@@ -744,5 +784,76 @@ mod tests {
         // affected by source keys).
         let work = WorkRef::new("local", "842").unwrap();
         assert_eq!(work.qualified_uri(), "fleet://local/work/842");
+    }
+
+    #[test]
+    fn deserialized_source_ref_traversal_and_null_sha_are_rejected() {
+        // All-zero null Git OIDs are rejected for both commit remote_id and diff qualifier.
+        assert!(
+            SourceRef::new(
+                "github",
+                "github.com",
+                "123",
+                "commit",
+                "0".repeat(40),
+                None,
+                "owner",
+                "repo",
+                ""
+            )
+            .is_err()
+        );
+        assert!(
+            SourceRef::new(
+                "github",
+                "github.com",
+                "123",
+                "diff",
+                "99",
+                Some("0".repeat(64)),
+                "owner",
+                "repo",
+                "99"
+            )
+            .is_err()
+        );
+
+        // Oversized DNS host (> 253 bytes) and label (> 63 bytes) are rejected.
+        let long_label_host = format!("{}.com", "a".repeat(64));
+        assert!(
+            SourceRef::new(
+                "github",
+                long_label_host,
+                "123",
+                "issue",
+                "42",
+                None,
+                "owner",
+                "repo",
+                "42"
+            )
+            .is_err()
+        );
+
+        // A SourceRef deserialized directly from JSON with a traversal display_number
+        // must fail closed in artifact_key rather than emitting a path-escaping key.
+        let tampered: SourceRef = serde_json::from_str(
+            r#"{
+                "provider": "github",
+                "host": "github.com",
+                "repository_id": "123",
+                "resource_kind": "issue",
+                "remote_id": "42",
+                "qualifier": null,
+                "display_owner": "owner",
+                "display_repository": "repo",
+                "display_number": "../../escape"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            artifact_key(&tampered, ArtifactKind::Record, "json"),
+            Err(SourceError::BadDisplayNumber)
+        );
     }
 }

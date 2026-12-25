@@ -3,6 +3,8 @@ id = "asteroids"
 name = "Asteroids"
 version = "0.1.0"
 description = "Deterministic fixed-point integer Asteroids arcade simulation with toroidal wraparound, UFO saucers, and rock splitting."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

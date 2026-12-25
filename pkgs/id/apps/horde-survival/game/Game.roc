@@ -1,5 +1,7 @@
 import lib.RocCap
 import rng.Rng
+import lib.RocList
+import kit.Tape
 
 # Horde Survival: last 480 beats in an arena that fills with monsters.
 #
@@ -30,7 +32,7 @@ Model : {
     px : I64, py : I64, dx : I64, dy : I64,
     wand : U64, whip : U64, garlic : U64, magnet : U64,
     enemies : List(Foe), gems : List(Gem), offer : List(Str),
-    phase : Str, path : Str, event : Str,
+    phase : Str, path : Str, event : Str, laps : U64,
 }
 
 Game := {}.{
@@ -80,15 +82,6 @@ kind_pace = |kind| kind + 1
 kind_glyph : U64 -> Str
 kind_glyph = |kind| if kind == 2 { "B" } else if kind == 1 { "z" } else { "b" }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 clamp : I64, I64, I64 -> I64
 clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
@@ -127,7 +120,7 @@ start = |seed| {
     {
         seed: s, rng: Rng.initialize(s + 1), beat: 0, hp: 10, max_hp: 10, level: 1, xp: 0, kills: 0,
         px: 12, py: 6, dx: 0, dy: 0, wand: 1, whip: 0, garlic: 0, magnet: 2,
-        enemies: [], gems: [], offer: [], phase: "in_progress", path: "", event: "",
+        enemies: [], gems: [], offer: [], phase: "in_progress", path: "", event: "", laps: 0,
     }
 }
 
@@ -162,7 +155,7 @@ spawn_one = |m, beat| {
 }
 
 spawn : Model, U64 -> Model
-spawn = |m, beat| if beat % gap(beat) == 0 { List.fold(indices(swarm(beat)), m, |acc, _| spawn_one(acc, beat)) } else { m }
+spawn = |m, beat| if beat % gap(beat) == 0 { List.fold(RocList.indices(swarm(beat)), m, |acc, _| spawn_one(acc, beat)) } else { m }
 
 Stride : { foes : List(Foe), hp : U64 }
 
@@ -276,7 +269,7 @@ draw_offer = |m| {
     avail = List.keep_if(upgrades, |u| open_upgrade(m, u))
     n = List.len(avail)
     picks = if n < 3 { n } else { 3 }
-    drawn = List.fold(indices(picks), { rng: m.rng, items: avail }, |acc, i| {
+    drawn = List.fold(RocList.indices(picks), { rng: m.rng, items: avail }, |acc, i| {
         rng = Rng.step(acc.rng)
         j = i + (rng / 256) % (n - i)
         { rng, items: swap(acc.items, i, j) }
@@ -304,7 +297,7 @@ tick = |m| {
         { ..fought, phase: "lost", event: "The horde overran you." }
     } else {
         leveled = if fought.xp >= need { draw_offer({ ..fought, xp: fought.xp - need, level: fought.level + 1, event: "Level up!" }) } else { fought }
-        if beat >= goal { { ..leveled, phase: "won", event: "You outlasted the horde!" } } else { leveled }
+        if beat >= goal * (m.laps + 1) { { ..leveled, phase: "won", event: "You outlasted the horde!" } } else { leveled }
     }
 }
 
@@ -328,9 +321,22 @@ pick = |m, key| {
     }
 }
 
+canon : Str -> Str
+canon = |key|
+    if key == "up" { "w" }
+    else if key == "left" { "a" }
+    else if key == "down" { "s" }
+    else if key == "right" { "d" }
+    else if key == "stop" { "x" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = canon(raw)
     if key == "reset" { init(m.seed) }
+    else if key == "next" and m.phase == "won" {
+        capped({ ..m, phase: "in_progress", laps: m.laps + 1, path: "${m.path}n", event: "Lap ${(m.laps + 2).to_str()}: outlast another ${goal.to_str()} beats!" })
+    }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" or List.len(m.offer) > 0 { m } else { capped(tick(m)) } }
     else if key == "w" { walk(m, 0, -1, key) }
@@ -340,6 +346,7 @@ update = |m, _pid, key|
     else if key == "x" { walk(m, 0, 0, key) }
     else if key == "1" or key == "2" or key == "3" { pick(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0, 250)
@@ -358,7 +365,7 @@ square = |m, row, col|
     }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(12), |r| Str.join_with(List.map(indices(24), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
+board_rows = |m| List.map(RocList.indices(12), |r| Str.join_with(List.map(RocList.indices(24), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 offer_line : Model -> Str
 offer_line = |m| Str.join_with(List.map_with_index(m.offer, |name, i| "${(i + 1).to_str()} ${name}"), "  ")
@@ -366,7 +373,7 @@ offer_line = |m| Str.join_with(List.map_with_index(m.offer, |name, i| "${(i + 1)
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "You outlasted the horde! Reset to play again." }
+    if m.phase == "won" { "You outlasted the horde! Type 'next' for another lap, or reset." }
     else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "The horde overran you. Reset to retry." }
     else if List.len(m.offer) > 0 { "Level up! Pick: ${offer_line(m)}" }
@@ -376,9 +383,9 @@ notice = |m|
 
 view : Model -> Str
 view = |m| {
-    head = "HORDE SURVIVAL  Beat ${m.beat.to_str()} of ${goal.to_str()}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  Level ${m.level.to_str()}  XP ${m.xp.to_str()}/${(5 * m.level).to_str()}  Kills ${m.kills.to_str()}"
+    head = "HORDE SURVIVAL  Beat ${m.beat.to_str()} of ${(goal * (m.laps + 1)).to_str()}  Score ${points(m).to_str()}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  Level ${m.level.to_str()}  XP ${m.xp.to_str()}/${(5 * m.level).to_str()}  Kills ${m.kills.to_str()}"
     gear = "Wand ${m.wand.to_str()}  Whip ${m.whip.to_str()}  Garlic ${m.garlic.to_str()}  Magnet ${m.magnet.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${notice(m)}\nW A S D walk  X stop  1-3 pick"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${notice(m)}\n[^ up] [< left] [v down] [> right] [Stop stop] [Reset reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -388,7 +395,7 @@ quoted : Str -> Str
 quoted = |s| "\"${s}\""
 
 points : Model -> U64
-points = |m| m.kills * 10 + m.beat
+points = |m| m.kills * 10 + m.beat + m.laps * 1000
 
 records : Model -> Str
 records = |m| {
@@ -404,28 +411,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else if key == "n" { update(m, 1, "next") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
 snapshot : Model -> Str
-snapshot = |m| "HS1${(m.seed + 10).to_str()}${m.path}"
+snapshot = |m| Tape.write_seed("HS1", m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("HS1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count {
-            init(0)
-        } else {
-            replay = play(start(seed - 10), as_text(List.drop_first(bytes, 5)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay_seed(text, "HS1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -508,3 +506,12 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("HS1") == init(0) and restore("HS100d.") == init(0) and restore("bad") == init(0) and restore("HS199") == init(89)
 expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !Str.contains(wants(init(0)), "time.tick")
+
+expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "stop") == update(init(0), 1, "x")
+expect Str.contains(view(init(0)), "[Stop stop]") and Str.contains(view(init(0)), "Score 0")
+expect {
+    won = play(init(5), route_five)
+    again = update(won, 1, "next")
+    won.phase == "won" and again.phase == "in_progress" and again.laps == 1
+    and Str.contains(view(again), "of 960") and restore(snapshot(again)) == again
+}

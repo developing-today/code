@@ -23,6 +23,16 @@ public class HostedLinksTest {
         }
     }
 
+    @Test public void runKeysAreAnExactSameOriginResourceOnly() {
+        String path = "/.well-known/id-run-keys.json";
+        assertTrue(HostedLinks.resource(Catalog.ORIGIN + path));
+        assertFalse(HostedLinks.page(Catalog.ORIGIN + path));
+        for (String other : Arrays.asList(Catalog.ORIGIN + path + "/", Catalog.ORIGIN + path + ".js",
+                "https://example.org" + path, Catalog.ORIGIN + "/.well-known/keys.json")) {
+            assertFalse(other, HostedLinks.resource(other));
+        }
+    }
+
     @Test public void onlyTheExactOriginCanLoadResources() {
         // Oracle: a lookalike or encoded traversal cannot load code, a frame or a document.
         for (String url : Arrays.asList(ROOT + "../", ROOT + "%2e%2e/", ROOT + "/example.org/",
@@ -228,7 +238,8 @@ public class HostedLinksTest {
                 "https://use1-1.relay.n0.iroh.link/ping",
                 "https://usw1-1.relay.n0.iroh.link/ping",
                 "https://euc1-1.relay.n0.iroh.link/ping",
-                "https://aps1-1.relay.n0.iroh.link/ping"
+                "https://aps1-1.relay.n0.iroh.link/ping",
+                "https://relay.security.cab/ping"
         }) {
             assertTrue(relay, HostedLinks.irohRelayPing(hosted, relay));
             assertFalse(relay, HostedLinks.irohRelayPing("https://example.org/", relay));
@@ -457,6 +468,41 @@ public class HostedLinksTest {
         // Canonical Launchpad account page is permitted as a retry URL.
         String canonicalRetry = HostedLinks.safeHandoffRetryUrl(Catalog.ORIGIN + "/try/store/index.html?account=1");
         assertEquals(account, canonicalRetry);
+    }
+
+    @Test public void relayHostAllowlistSameOriginAndNoticePredicatesMatchContract() {
+        // Four public n0 relays plus the ID relay that hosts browser games (commit 9e09215ad7).
+        assertEquals(5, HostedLinks.irohRelayPingHosts().size());
+        assertTrue(HostedLinks.isIrohRelayHost("use1-1.relay.n0.iroh.link"));
+        assertTrue(HostedLinks.isIrohRelayHost("relay.security.cab"));
+        assertFalse(HostedLinks.isIrohRelayHost("evil.relay.security.cab"));
+        assertTrue(HostedLinks.isIrohRelayHost("aps1-1.relay.n0.iroh.link"));
+        assertFalse(HostedLinks.isIrohRelayHost(null));
+        assertFalse(HostedLinks.isIrohRelayHost("USE1-1.relay.n0.iroh.link"));
+        assertFalse(HostedLinks.isIrohRelayHost("evil.relay.n0.iroh.link"));
+
+        assertTrue(HostedLinks.isSameOrigin(Catalog.STORE));
+        assertFalse(HostedLinks.isSameOrigin(Catalog.ORIGIN + ":8080/try/"));
+        assertFalse(HostedLinks.isSameOrigin("https://example.org/try/"));
+        assertFalse(HostedLinks.isSameOrigin(null));
+
+        HostedLinks.LinkPreview ext = HostedLinks.previewLinkString("https://example.org/docs");
+        assertTrue(ext.isExternal());
+        assertFalse(ext.isHandoff());
+
+        HostedLinks.LinkPreview pair = HostedLinks.previewLinkString(Catalog.STORE + "?android=" + DIGEST);
+        assertTrue(pair.isHandoff());
+        assertFalse(pair.isExternal());
+
+        HostedLinks.HandoffNotice ok = HostedLinks.classifyHandoffReturnString(
+                Catalog.STORE + "?account=1&connected=1", Catalog.STORE + "?android=" + DIGEST);
+        assertTrue(ok.isSuccess());
+        assertFalse(ok.isFailure());
+
+        HostedLinks.HandoffNotice expired = HostedLinks.classifyHandoffReturnString(
+                Catalog.STORE + "?account=1&expired=1", Catalog.STORE + "?android=" + DIGEST);
+        assertFalse(expired.isSuccess());
+        assertTrue(expired.isFailure());
     }
 
     private static String repeat(String value, int count) {

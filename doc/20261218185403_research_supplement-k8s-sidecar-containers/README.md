@@ -32,3 +32,4 @@ Kubernetes native sidecar containers (beta in v1.29, GA in v1.33) are declared i
   2. Verify a `Job` Pod with `pod.spec.restartPolicy: Never` and a native sidecar (`initContainer.restartPolicy: Always`) reaches `Succeeded` automatically after the main container exits `0`.
   3. Verify during Pod deletion that `SIGTERM` is delivered to the main container BEFORE the native sidecar receives `SIGTERM`.
   4. Verify a failing `readinessProbe` on a native sidecar marks the Pod `Ready=False` and removes it from `EndpointSlice` traffic.
+- **Primary Source**: Kubernetes Documentation, *Sidecar Containers* -- https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/

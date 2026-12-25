@@ -18,18 +18,18 @@ fn ref_set<'a>(items: &[&'a str]) -> BTreeSet<&'a str> {
 }
 
 #[test]
-fn evaluate_connect_handles_first_connect_same_release_and_uncomputable() {
+fn evaluate_connect_handles_first_connect_same_release_and_uncomputable() -> Result<(), String> {
     let set = ref_set(&[CLASS_CHAT_READ]);
     match evaluate_connect(None, "rel-1", Some(&set)) {
         ConnectVerdict::FirstConnect { message_set } => {
             assert_eq!(message_set, vec![CLASS_CHAT_READ.to_owned()]);
         }
-        other => panic!("unexpected verdict: {other:?}"),
+        other => return Err(format!("unexpected verdict: {other:?}")),
     }
 
     match evaluate_connect(None, "rel-1", None) {
         ConnectVerdict::Hold(diff) => assert_eq!(diff.new_classes, vec![CLASS_UNKNOWN.to_owned()]),
-        other => panic!("expected fail-closed Hold, got {other:?}"),
+        other => return Err(format!("expected fail-closed Hold, got {other:?}")),
     }
 
     let baseline = CapBaseline::establish(
@@ -45,6 +45,8 @@ fn evaluate_connect_handles_first_connect_same_release_and_uncomputable() {
         evaluate_connect(Some(&baseline), "rel-1", None),
         ConnectVerdict::SameReleaseAndTable
     );
+
+    Ok(())
 }
 
 #[test]

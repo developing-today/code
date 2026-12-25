@@ -203,7 +203,10 @@ impl fmt::Display for DatalogError {
                 )
             }
             Self::BudgetExceeded { scanned } => {
-                write!(f, "datalog evaluation stopped after {scanned} steps, over budget")
+                write!(
+                    f,
+                    "datalog evaluation stopped after {scanned} steps, over budget"
+                )
             }
         }
     }
@@ -229,37 +232,77 @@ struct Relations {
 }
 
 impl Relations {
-    fn new() -> Self { Self { by_predicate: BTreeMap::new(), terms: HashMap::new() } }
-    fn intern(&mut self, term: &Term) { self.terms.entry(bytes(term)).or_insert_with(|| term.clone()); }
-    fn intern_pair(&mut self, b: &[u8], term: &Term) { self.terms.entry(b.to_vec()).or_insert_with(|| term.clone()); }
+    fn new() -> Self {
+        Self {
+            by_predicate: BTreeMap::new(),
+            terms: HashMap::new(),
+        }
+    }
+    fn intern(&mut self, term: &Term) {
+        self.terms
+            .entry(bytes(term))
+            .or_insert_with(|| term.clone());
+    }
+    fn intern_pair(&mut self, b: &[u8], term: &Term) {
+        self.terms.entry(b.to_vec()).or_insert_with(|| term.clone());
+    }
     fn intern_checked(&mut self, term: &Term) -> Result<Vec<u8>, DatalogError> {
         let raw = checked_bytes(term)?;
-        self.terms.entry(raw.clone()).or_insert_with(|| term.clone());
+        self.terms
+            .entry(raw.clone())
+            .or_insert_with(|| term.clone());
         Ok(raw)
     }
     fn insert(&mut self, predicate: &Term, subject: &Term, object: &Term) -> bool {
         self.intern(predicate);
         self.intern(subject);
         self.intern(object);
-        self.by_predicate.entry(bytes(predicate)).or_default().insert((bytes(subject), bytes(object)))
+        self.by_predicate
+            .entry(bytes(predicate))
+            .or_default()
+            .insert((bytes(subject), bytes(object)))
     }
-    fn insert_bytes(&mut self, pb: &[u8], pt: &Term, sb: &[u8], st: &Term, ob: &[u8], ot: &Term) -> bool {
+    fn insert_bytes(
+        &mut self,
+        pb: &[u8],
+        pt: &Term,
+        sb: &[u8],
+        st: &Term,
+        ob: &[u8],
+        ot: &Term,
+    ) -> bool {
         self.intern_pair(pb, pt);
         self.intern_pair(sb, st);
         self.intern_pair(ob, ot);
-        self.by_predicate.entry(pb.to_vec()).or_default().insert((sb.to_vec(), ob.to_vec()))
+        self.by_predicate
+            .entry(pb.to_vec())
+            .or_default()
+            .insert((sb.to_vec(), ob.to_vec()))
     }
     fn lookup(&self, pred: &[u8], sf: Option<&[u8]>, of: Option<&[u8]>) -> Vec<(Vec<u8>, Vec<u8>)> {
         self.by_predicate.get(pred).map_or_else(Vec::new, |set| {
-            set.iter().filter(|(s, o)| sf.is_none_or(|x| s == x) && of.is_none_or(|x| o == x)).cloned().collect()
+            set.iter()
+                .filter(|(s, o)| sf.is_none_or(|x| s == x) && of.is_none_or(|x| o == x))
+                .cloned()
+                .collect()
         })
     }
     fn contains(&self, pred: &[u8], s: &[u8], o: &[u8]) -> bool {
-        self.by_predicate.get(pred).is_some_and(|set| set.contains(&(s.to_vec(), o.to_vec())))
+        self.by_predicate
+            .get(pred)
+            .is_some_and(|set| set.contains(&(s.to_vec(), o.to_vec())))
     }
-    fn tuples(&self, predicate: &Term) -> TupleSet { self.by_predicate.get(&bytes(predicate)).cloned().unwrap_or_default() }
+    fn tuples(&self, predicate: &Term) -> TupleSet {
+        self.by_predicate
+            .get(&bytes(predicate))
+            .cloned()
+            .unwrap_or_default()
+    }
     fn term(&self, key: &[u8]) -> Term {
-        self.terms.get(key).cloned().unwrap_or(Term::Typed { type_tag: 0, bytes: key.to_vec() })
+        self.terms.get(key).cloned().unwrap_or(Term::Typed {
+            type_tag: 0,
+            bytes: key.to_vec(),
+        })
     }
 }
 
@@ -284,12 +327,16 @@ fn validate(program: &Program) -> Result<(), DatalogError> {
         }
         let _ = checked_bytes(&rule.head_predicate)?;
         for arg in [&rule.head_subject, &rule.head_object] {
-            if let Arg::Const(t) = arg { let _ = checked_bytes(t)?; }
+            if let Arg::Const(t) = arg {
+                let _ = checked_bytes(t)?;
+            }
         }
         for lit in &rule.body {
             let _ = checked_bytes(&lit.predicate)?;
             for arg in [&lit.subject, &lit.object] {
-                if let Arg::Const(t) = arg { let _ = checked_bytes(t)?; }
+                if let Arg::Const(t) = arg {
+                    let _ = checked_bytes(t)?;
+                }
             }
         }
         let mut positive_vars: BTreeSet<&str> = BTreeSet::new();
@@ -301,23 +348,21 @@ fn validate(program: &Program) -> Result<(), DatalogError> {
             }
         }
         for arg in [&rule.head_subject, &rule.head_object] {
-            if let Some(name) = arg_var(arg) {
-                if !positive_vars.contains(name) {
+            if let Some(name) = arg_var(arg)
+                && !positive_vars.contains(name) {
                     return Err(DatalogError::InvalidProgram(
                         "head variable not bound by a positive body literal",
                     ));
                 }
-            }
         }
         for literal in rule.body.iter().filter(|l| l.negated) {
             for arg in [&literal.subject, &literal.object] {
-                if let Some(name) = arg_var(arg) {
-                    if !positive_vars.contains(name) {
+                if let Some(name) = arg_var(arg)
+                    && !positive_vars.contains(name) {
                         return Err(DatalogError::InvalidProgram(
                             "negated variable not bound by a positive body literal",
                         ));
                     }
-                }
             }
         }
     }
@@ -336,8 +381,7 @@ fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
         .iter()
         .map(|r| bytes(&r.head_predicate))
         .collect();
-    let mut strata: BTreeMap<Vec<u8>, u32> =
-        heads.iter().map(|h| (h.clone(), 0)).collect();
+    let mut strata: BTreeMap<Vec<u8>, u32> = heads.iter().map(|h| (h.clone(), 0)).collect();
     for _ in 0..=heads.len() {
         let mut changed = false;
         for rule in &program.rules {
@@ -346,12 +390,11 @@ fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
                 let pred = bytes(&literal.predicate);
                 if let Some(&body_stratum) = strata.get(&pred) {
                     let need = body_stratum + u32::from(literal.negated);
-                    if let Some(entry) = strata.get_mut(&head) {
-                        if *entry < need {
+                    if let Some(entry) = strata.get_mut(&head)
+                        && *entry < need {
                             *entry = need;
                             changed = true;
                         }
-                    }
                 }
             }
         }
@@ -561,10 +604,7 @@ pub fn evaluate(
         derived,
         strata: used_strata,
         snapshot: snapshot.visible_frontier(policy),
-        cost: Cost {
-            scanned,
-            returned,
-        },
+        cost: Cost { scanned, returned },
     })
 }
 
@@ -586,11 +626,17 @@ impl CompiledArg {
     fn compile(arg: &Arg) -> Result<Self, DatalogError> {
         match arg {
             Arg::Var(v) => Ok(Self::Var(v.clone())),
-            Arg::Const(t) => Ok(Self::Const { term: t.clone(), bytes: checked_bytes(t)? }),
+            Arg::Const(t) => Ok(Self::Const {
+                term: t.clone(),
+                bytes: checked_bytes(t)?,
+            }),
         }
     }
     fn to_term_pattern(&self) -> TermPattern {
-        match self { Self::Var(v) => TermPattern::Var(v.clone()), Self::Const { term, .. } => TermPattern::Exact(term.clone()) }
+        match self {
+            Self::Var(v) => TermPattern::Var(v.clone()),
+            Self::Const { term, .. } => TermPattern::Exact(term.clone()),
+        }
     }
 }
 
@@ -636,17 +682,28 @@ impl CompiledRule {
     /// Positive body conjunction as a [`Query`], or `None` when empty.
     #[must_use]
     pub fn positive_query(&self) -> Option<Query> {
-        if self.positive.is_empty() { return None; }
+        if self.positive.is_empty() {
+            return None;
+        }
         let mut vars = BTreeSet::new();
         for arg in [&self.head_subject, &self.head_object] {
-            if let CompiledArg::Var(v) = arg { vars.insert(v.clone()); }
+            if let CompiledArg::Var(v) = arg {
+                vars.insert(v.clone());
+            }
         }
         for lit in &self.positive {
             for arg in [&lit.subject, &lit.object] {
-                if let CompiledArg::Var(v) = arg { vars.insert(v.clone()); }
+                if let CompiledArg::Var(v) = arg {
+                    vars.insert(v.clone());
+                }
             }
         }
-        Some(Query { patterns: self.positive.iter().map(|l| l.pattern.clone()).collect(), projection: vars.into_iter().collect(), limit: None, cursor: None })
+        Some(Query {
+            patterns: self.positive.iter().map(|l| l.pattern.clone()).collect(),
+            projection: vars.into_iter().collect(),
+            limit: None,
+            cursor: None,
+        })
     }
 }
 
@@ -686,106 +743,253 @@ pub fn compile(program: &Program) -> Result<CompiledProgram, DatalogError> {
     for rule in &program.rules {
         let hp = checked_bytes(&rule.head_predicate)?;
         let stratum = stratum_map[&hp];
-        let (hs, ho) = (CompiledArg::compile(&rule.head_subject)?, CompiledArg::compile(&rule.head_object)?);
+        let (hs, ho) = (
+            CompiledArg::compile(&rule.head_subject)?,
+            CompiledArg::compile(&rule.head_object)?,
+        );
         let (mut positive, mut negated, mut recursive_in_stratum) = (Vec::new(), Vec::new(), false);
         for lit in &rule.body {
             let pb = checked_bytes(&lit.predicate)?;
-            let (subject, object) = (CompiledArg::compile(&lit.subject)?, CompiledArg::compile(&lit.object)?);
+            let (subject, object) = (
+                CompiledArg::compile(&lit.subject)?,
+                CompiledArg::compile(&lit.object)?,
+            );
             let idb_stratum = stratum_map.get(&pb).copied();
-            if !lit.negated && idb_stratum == Some(stratum) { recursive_in_stratum = true; }
-            let pattern = TriplePattern { graph: None, subject: Some(subject.to_term_pattern()), predicate: Some(TermPattern::Exact(lit.predicate.clone())), object: Some(object.to_term_pattern()) };
-            let c = CompiledLiteral { predicate: lit.predicate.clone(), predicate_bytes: pb, subject, object, pattern, idb_stratum };
-            if lit.negated { negated.push(c); } else { positive.push(c); }
+            if !lit.negated && idb_stratum == Some(stratum) {
+                recursive_in_stratum = true;
+            }
+            let pattern = TriplePattern {
+                graph: None,
+                subject: Some(subject.to_term_pattern()),
+                predicate: Some(TermPattern::Exact(lit.predicate.clone())),
+                object: Some(object.to_term_pattern()),
+            };
+            let c = CompiledLiteral {
+                predicate: lit.predicate.clone(),
+                predicate_bytes: pb,
+                subject,
+                object,
+                pattern,
+                idb_stratum,
+            };
+            if lit.negated {
+                negated.push(c);
+            } else {
+                positive.push(c);
+            }
         }
-        grouped[stratum as usize].push(CompiledRule { head_predicate: rule.head_predicate.clone(), head_predicate_bytes: hp, head_subject: hs, head_object: ho, stratum, positive, negated, recursive_in_stratum });
+        grouped[stratum as usize].push(CompiledRule {
+            head_predicate: rule.head_predicate.clone(),
+            head_predicate_bytes: hp,
+            head_subject: hs,
+            head_object: ho,
+            stratum,
+            positive,
+            negated,
+            recursive_in_stratum,
+        });
     }
-    let strata = grouped.into_iter().enumerate().map(|(i, rules)| CompiledStratum { stratum: u32::try_from(i).unwrap_or(u32::MAX), rules }).collect();
-    Ok(CompiledProgram { strata, stratum_map, stratum_count, intensional_predicates })
+    let strata = grouped
+        .into_iter()
+        .enumerate()
+        .map(|(i, rules)| CompiledStratum {
+            stratum: u32::try_from(i).unwrap_or(u32::MAX),
+            rules,
+        })
+        .collect();
+    Ok(CompiledProgram {
+        strata,
+        stratum_map,
+        stratum_count,
+        intensional_predicates,
+    })
 }
 
 fn unify_compiled(arg: &CompiledArg, value: &[u8], b: &mut Bindings) -> bool {
     match arg {
         CompiledArg::Const { bytes, .. } => bytes.as_slice() == value,
-        CompiledArg::Var(v) => match b.get(v.name()) { Some(ex) => ex == value, None => { b.insert(v.name().to_owned(), value.to_vec()); true } },
+        CompiledArg::Var(v) => match b.get(v.name()) {
+            Some(ex) => ex == value,
+            None => {
+                b.insert(v.name().to_owned(), value.to_vec());
+                true
+            }
+        },
     }
 }
 
 fn resolve_compiled(arg: &CompiledArg, b: &Bindings) -> Option<Vec<u8>> {
-    match arg { CompiledArg::Const { bytes, .. } => Some(bytes.clone()), CompiledArg::Var(v) => b.get(v.name()).cloned() }
+    match arg {
+        CompiledArg::Const { bytes, .. } => Some(bytes.clone()),
+        CompiledArg::Var(v) => b.get(v.name()).cloned(),
+    }
 }
 
-fn extend_with_pair(lit: &CompiledLiteral, row: &Bindings, s: &[u8], o: &[u8], seen: &mut BTreeSet<(Vec<u8>, Vec<u8>)>, out: &mut Vec<Bindings>) {
+fn extend_with_pair(
+    lit: &CompiledLiteral,
+    row: &Bindings,
+    s: &[u8],
+    o: &[u8],
+    seen: &mut BTreeSet<(Vec<u8>, Vec<u8>)>,
+    out: &mut Vec<Bindings>,
+) {
     if seen.insert((s.to_vec(), o.to_vec())) {
         let mut trial = row.clone();
-        if unify_compiled(&lit.subject, s, &mut trial) && unify_compiled(&lit.object, o, &mut trial) { out.push(trial); }
+        if unify_compiled(&lit.subject, s, &mut trial) && unify_compiled(&lit.object, o, &mut trial)
+        {
+            out.push(trial);
+        }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn eval_rule_delta(
-    rule: &CompiledRule, delta_pos: Option<usize>, prev_delta: &Relations, idb: &mut Relations,
-    source: &(impl TriplePatternSource + ?Sized), policy: &dyn GraphReadPolicy, limits: &DatalogLimits,
-    scanned: &mut u64, derived_total: &mut u32, next_delta: &mut Relations,
+    rule: &CompiledRule,
+    delta_pos: Option<usize>,
+    prev_delta: &Relations,
+    idb: &mut Relations,
+    source: &(impl TriplePatternSource + ?Sized),
+    policy: &dyn GraphReadPolicy,
+    limits: &DatalogLimits,
+    scanned: &mut u64,
+    derived_total: &mut u32,
+    next_delta: &mut Relations,
 ) -> Result<bool, DatalogError> {
     let mut rows: Vec<Bindings> = vec![Bindings::new()];
     for (idx, lit) in rule.positive.iter().enumerate() {
         let mut next: Vec<Bindings> = Vec::new();
         for row in &rows {
-            let (sf, of) = (resolve_compiled(&lit.subject, row), resolve_compiled(&lit.object, row));
+            let (sf, of) = (
+                resolve_compiled(&lit.subject, row),
+                resolve_compiled(&lit.object, row),
+            );
             let mut seen = BTreeSet::new();
             if delta_pos == Some(idx) {
-                for (s, o) in prev_delta.lookup(&lit.predicate_bytes, sf.as_deref(), of.as_deref()) {
+                for (s, o) in prev_delta.lookup(&lit.predicate_bytes, sf.as_deref(), of.as_deref())
+                {
                     *scanned += 1;
-                    if *scanned > limits.max_steps { return Err(DatalogError::BudgetExceeded { scanned: *scanned }); }
+                    if *scanned > limits.max_steps {
+                        return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+                    }
                     extend_with_pair(lit, row, &s, &o, &mut seen, &mut next);
                 }
             } else {
                 let mut after: Option<Vec<u8>> = None;
-                let pat = ByteTriplePattern { graph: None, subject: sf.as_deref(), predicate: Some(&lit.predicate_bytes), object: of.as_deref() };
+                let pat = ByteTriplePattern {
+                    graph: None,
+                    subject: sf.as_deref(),
+                    predicate: Some(&lit.predicate_bytes),
+                    object: of.as_deref(),
+                };
                 loop {
-                    let lim = usize::try_from(limits.max_steps.saturating_sub(*scanned).saturating_add(1).clamp(1, 256)).unwrap_or(256);
-                    let page = source.scan_pattern(&pat, policy, after.as_deref(), lim).map_err(|_| DatalogError::InvalidProgram("scan failed"))?;
+                    let lim = usize::try_from(
+                        limits
+                            .max_steps
+                            .saturating_sub(*scanned)
+                            .saturating_add(1)
+                            .clamp(1, 256),
+                    )
+                    .unwrap_or(256);
+                    let page = source
+                        .scan_pattern(&pat, policy, after.as_deref(), lim)
+                        .map_err(|_| DatalogError::InvalidProgram("scan failed"))?;
                     *scanned = scanned.saturating_add(page.scanned_steps);
-                    if *scanned > limits.max_steps { return Err(DatalogError::BudgetExceeded { scanned: *scanned }); }
+                    if *scanned > limits.max_steps {
+                        return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+                    }
                     for a in page.rows {
-                        let (sb, ob) = (idb.intern_checked(&a.triple.subject)?, idb.intern_checked(&a.triple.object)?);
+                        let (sb, ob) = (
+                            idb.intern_checked(&a.triple.subject)?,
+                            idb.intern_checked(&a.triple.object)?,
+                        );
                         extend_with_pair(lit, row, &sb, &ob, &mut seen, &mut next);
                     }
-                    match page.next_after { Some(t) => after = Some(t), None => break }
+                    match page.next_after {
+                        Some(t) => after = Some(t),
+                        None => break,
+                    }
                 }
                 if lit.idb_stratum.is_some() {
                     for (s, o) in idb.lookup(&lit.predicate_bytes, sf.as_deref(), of.as_deref()) {
                         *scanned += 1;
-                        if *scanned > limits.max_steps { return Err(DatalogError::BudgetExceeded { scanned: *scanned }); }
+                        if *scanned > limits.max_steps {
+                            return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+                        }
                         extend_with_pair(lit, row, &s, &o, &mut seen, &mut next);
                     }
                 }
             }
         }
         rows = next;
-        if rows.is_empty() { return Ok(false); }
+        if rows.is_empty() {
+            return Ok(false);
+        }
     }
     for lit in &rule.negated {
         let mut surviving = Vec::with_capacity(rows.len());
         for row in rows {
-            let (sb, ob) = (resolve_compiled(&lit.subject, &row).unwrap_or_default(), resolve_compiled(&lit.object, &row).unwrap_or_default());
-            if lit.idb_stratum.is_some() && idb.contains(&lit.predicate_bytes, &sb, &ob) { continue; }
-            let (exists, steps) = source.contains_pattern(&ByteTriplePattern { graph: None, subject: Some(&sb), predicate: Some(&lit.predicate_bytes), object: Some(&ob) }, policy).map_err(|_| DatalogError::InvalidProgram("negation probe failed"))?;
+            let (sb, ob) = (
+                resolve_compiled(&lit.subject, &row).unwrap_or_default(),
+                resolve_compiled(&lit.object, &row).unwrap_or_default(),
+            );
+            if lit.idb_stratum.is_some() && idb.contains(&lit.predicate_bytes, &sb, &ob) {
+                continue;
+            }
+            let (exists, steps) = source
+                .contains_pattern(
+                    &ByteTriplePattern {
+                        graph: None,
+                        subject: Some(&sb),
+                        predicate: Some(&lit.predicate_bytes),
+                        object: Some(&ob),
+                    },
+                    policy,
+                )
+                .map_err(|_| DatalogError::InvalidProgram("negation probe failed"))?;
             *scanned = scanned.saturating_add(steps);
-            if *scanned > limits.max_steps { return Err(DatalogError::BudgetExceeded { scanned: *scanned }); }
-            if !exists { surviving.push(row); }
+            if *scanned > limits.max_steps {
+                return Err(DatalogError::BudgetExceeded { scanned: *scanned });
+            }
+            if !exists {
+                surviving.push(row);
+            }
         }
         rows = surviving;
-        if rows.is_empty() { return Ok(false); }
+        if rows.is_empty() {
+            return Ok(false);
+        }
     }
     let mut grew = false;
     for row in &rows {
-        let (Some(subj), Some(obj)) = (resolve_compiled(&rule.head_subject, row), resolve_compiled(&rule.head_object, row)) else { continue; };
+        let (Some(subj), Some(obj)) = (
+            resolve_compiled(&rule.head_subject, row),
+            resolve_compiled(&rule.head_object, row),
+        ) else {
+            continue;
+        };
         let (st, ot) = (idb.term(&subj), idb.term(&obj));
-        if idb.insert_bytes(&rule.head_predicate_bytes, &rule.head_predicate, &subj, &st, &obj, &ot) {
+        if idb.insert_bytes(
+            &rule.head_predicate_bytes,
+            &rule.head_predicate,
+            &subj,
+            &st,
+            &obj,
+            &ot,
+        ) {
             *derived_total += 1;
-            if *derived_total > limits.max_derived_tuples { return Err(DatalogError::DerivedExceeded { derived: *derived_total }); }
-            next_delta.insert_bytes(&rule.head_predicate_bytes, &rule.head_predicate, &subj, &st, &obj, &ot);
+            if *derived_total > limits.max_derived_tuples {
+                return Err(DatalogError::DerivedExceeded {
+                    derived: *derived_total,
+                });
+            }
+            next_delta.insert_bytes(
+                &rule.head_predicate_bytes,
+                &rule.head_predicate,
+                &subj,
+                &st,
+                &obj,
+                &ot,
+            );
             grew = true;
         }
     }
@@ -798,22 +1002,37 @@ fn eval_rule_delta(
 ///
 /// [`DatalogError`] for invalid limits, exceeded ceilings, or source errors.
 pub fn evaluate_with_source(
-    program: &CompiledProgram, source: &(impl TriplePatternSource + ?Sized), policy: &dyn GraphReadPolicy, limits: &DatalogLimits,
+    program: &CompiledProgram,
+    source: &(impl TriplePatternSource + ?Sized),
+    policy: &dyn GraphReadPolicy,
+    limits: &DatalogLimits,
 ) -> Result<Evaluation, DatalogError> {
     if limits.max_strata == 0 || limits.max_derived_tuples == 0 || limits.max_steps == 0 {
-        return Err(DatalogError::InvalidProgram("limits must all be at least 1"));
+        return Err(DatalogError::InvalidProgram(
+            "limits must all be at least 1",
+        ));
     }
     if program.stratum_count > limits.max_strata {
-        return Err(DatalogError::StrataExceeded { strata: program.stratum_count });
+        return Err(DatalogError::StrataExceeded {
+            strata: program.stratum_count,
+        });
     }
     let mut idb = Relations::new();
     for s in &program.strata {
         for r in &s.rules {
             idb.intern_pair(&r.head_predicate_bytes, &r.head_predicate);
-            for a in [&r.head_subject, &r.head_object] { if let CompiledArg::Const { term, bytes } = a { idb.intern_pair(bytes, term); } }
+            for a in [&r.head_subject, &r.head_object] {
+                if let CompiledArg::Const { term, bytes } = a {
+                    idb.intern_pair(bytes, term);
+                }
+            }
             for l in r.positive.iter().chain(r.negated.iter()) {
                 idb.intern_pair(&l.predicate_bytes, &l.predicate);
-                for a in [&l.subject, &l.object] { if let CompiledArg::Const { term, bytes } = a { idb.intern_pair(bytes, term); } }
+                for a in [&l.subject, &l.object] {
+                    if let CompiledArg::Const { term, bytes } = a {
+                        idb.intern_pair(bytes, term);
+                    }
+                }
             }
         }
     }
@@ -824,78 +1043,189 @@ pub fn evaluate_with_source(
             let (mut next_delta, mut grew) = (Relations::new(), false);
             for rule in &cs.rules {
                 if round == 0 {
-                    grew |= eval_rule_delta(rule, None, &prev_delta, &mut idb, source, policy, limits, &mut scanned, &mut derived_total, &mut next_delta)?;
+                    grew |= eval_rule_delta(
+                        rule,
+                        None,
+                        &prev_delta,
+                        &mut idb,
+                        source,
+                        policy,
+                        limits,
+                        &mut scanned,
+                        &mut derived_total,
+                        &mut next_delta,
+                    )?;
                 } else if rule.recursive_in_stratum {
                     for (pos, lit) in rule.positive.iter().enumerate() {
                         if lit.idb_stratum == Some(cs.stratum) {
-                            grew |= eval_rule_delta(rule, Some(pos), &prev_delta, &mut idb, source, policy, limits, &mut scanned, &mut derived_total, &mut next_delta)?;
+                            grew |= eval_rule_delta(
+                                rule,
+                                Some(pos),
+                                &prev_delta,
+                                &mut idb,
+                                source,
+                                policy,
+                                limits,
+                                &mut scanned,
+                                &mut derived_total,
+                                &mut next_delta,
+                            )?;
                         }
                     }
                 }
             }
-            if !grew || next_delta.by_predicate.is_empty() { break; }
+            if !grew || next_delta.by_predicate.is_empty() {
+                break;
+            }
             prev_delta = next_delta;
             round += 1;
         }
     }
-    let derived: Vec<DerivedTuple> = idb.by_predicate.iter().flat_map(|(pred, tuples)| {
-        tuples.iter().map(|(s, o)| DerivedTuple { predicate: idb.term(pred), subject: idb.term(s), object: idb.term(o), stratum: program.stratum_map[pred] })
-    }).collect();
-    let snapshot = source.visible_frontier(policy).map_err(|_| DatalogError::InvalidProgram("frontier failed"))?;
+    let derived: Vec<DerivedTuple> = idb
+        .by_predicate
+        .iter()
+        .flat_map(|(pred, tuples)| {
+            tuples.iter().map(|(s, o)| DerivedTuple {
+                predicate: idb.term(pred),
+                subject: idb.term(s),
+                object: idb.term(o),
+                stratum: program.stratum_map[pred],
+            })
+        })
+        .collect();
+    let snapshot = source
+        .visible_frontier(policy)
+        .map_err(|_| DatalogError::InvalidProgram("frontier failed"))?;
     let returned = u32::try_from(derived.len()).unwrap_or(u32::MAX);
-    Ok(Evaluation { derived, strata: program.stratum_count, snapshot, cost: Cost { scanned, returned } })
+    Ok(Evaluation {
+        derived,
+        strata: program.stratum_count,
+        snapshot,
+        cost: Cost { scanned, returned },
+    })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use std::collections::BTreeSet;
     use proptest::prelude::*;
+    use std::collections::BTreeSet;
 
-    use super::super::query::{DisclosureProfile, GraphReadPolicy, Snapshot, StoredAssertion, Variable};
+    use super::super::query::{
+        DisclosureProfile, GraphReadPolicy, Snapshot, StoredAssertion, Variable,
+    };
     use super::super::term::{MAX_TERM_BYTES, Term, Triple};
-    use super::{Arg, DatalogError, DatalogLimits, Literal, Program, Rule, compile, evaluate, evaluate_with_source};
+    use super::{
+        Arg, DatalogError, DatalogLimits, Literal, Program, Rule, compile, evaluate,
+        evaluate_with_source,
+    };
     use crate::id_shape::{ContentId, HashProfile};
     use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
 
-    struct SetPolicy { allowed: BTreeSet<[u8; 32]>, disclosure: DisclosureProfile }
+    struct SetPolicy {
+        allowed: BTreeSet<[u8; 32]>,
+        disclosure: DisclosureProfile,
+    }
     impl GraphReadPolicy for SetPolicy {
-        fn may_read(&self, g: &LogicalGraphId) -> bool { self.allowed.contains(g.as_bytes()) }
-        fn authority_generation(&self) -> u64 { 1 }
-        fn disclosure_profile(&self) -> DisclosureProfile { self.disclosure }
+        fn may_read(&self, g: &LogicalGraphId) -> bool {
+            self.allowed.contains(g.as_bytes())
+        }
+        fn authority_generation(&self) -> u64 {
+            1
+        }
+        fn disclosure_profile(&self) -> DisclosureProfile {
+            self.disclosure
+        }
     }
 
-    fn t(s: &str) -> Term { Term::typed(1, s.as_bytes().to_vec()) }
+    fn t(s: &str) -> Term {
+        Term::typed(1, s.as_bytes().to_vec())
+    }
     fn sa(rec: u8, g: [u8; 32], s: &str, p: &str, o: &str) -> StoredAssertion {
         StoredAssertion {
-            record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [rec; 32])),
-            index: 0, graph: LogicalGraphId::new(g), triple: Triple::new(t(s), t(p), t(o)), source_record: None,
+            record: EnvelopeId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [rec; 32],
+            )),
+            index: 0,
+            graph: LogicalGraphId::new(g),
+            triple: Triple::new(t(s), t(p), t(o)),
+            source_record: None,
         }
     }
 
     #[test]
     fn oversize_term_and_low_disclosure_fail_closed() {
         let big = Term::typed(1, vec![b'x'; MAX_TERM_BYTES + 1]);
-        let bad = Program { rules: vec![Rule {
-            head_predicate: big, head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("y").unwrap()),
-            body: vec![Literal { negated: false, predicate: t("e"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) }],
-        }] };
-        assert!(matches!(compile(&bad), Err(DatalogError::InvalidProgram(_))));
+        let bad = Program {
+            rules: vec![Rule {
+                head_predicate: big,
+                head_subject: Arg::Var(Variable::new("x").unwrap()),
+                head_object: Arg::Var(Variable::new("y").unwrap()),
+                body: vec![Literal {
+                    negated: false,
+                    predicate: t("e"),
+                    subject: Arg::Var(Variable::new("x").unwrap()),
+                    object: Arg::Var(Variable::new("y").unwrap()),
+                }],
+            }],
+        };
+        assert!(matches!(
+            compile(&bad),
+            Err(DatalogError::InvalidProgram(_))
+        ));
 
-        let prog = Program { rules: vec![
-            Rule { head_predicate: t("reach"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("y").unwrap()),
-                body: vec![Literal { negated: false, predicate: t("edge"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) }] },
-            Rule { head_predicate: t("reach"), head_subject: Arg::Var(Variable::new("x").unwrap()), head_object: Arg::Var(Variable::new("z").unwrap()),
-                body: vec![Literal { negated: false, predicate: t("edge"), subject: Arg::Var(Variable::new("x").unwrap()), object: Arg::Var(Variable::new("y").unwrap()) },
-                    Literal { negated: false, predicate: t("reach"), subject: Arg::Var(Variable::new("y").unwrap()), object: Arg::Var(Variable::new("z").unwrap()) }] },
-        ] };
+        let prog = Program {
+            rules: vec![
+                Rule {
+                    head_predicate: t("reach"),
+                    head_subject: Arg::Var(Variable::new("x").unwrap()),
+                    head_object: Arg::Var(Variable::new("y").unwrap()),
+                    body: vec![Literal {
+                        negated: false,
+                        predicate: t("edge"),
+                        subject: Arg::Var(Variable::new("x").unwrap()),
+                        object: Arg::Var(Variable::new("y").unwrap()),
+                    }],
+                },
+                Rule {
+                    head_predicate: t("reach"),
+                    head_subject: Arg::Var(Variable::new("x").unwrap()),
+                    head_object: Arg::Var(Variable::new("z").unwrap()),
+                    body: vec![
+                        Literal {
+                            negated: false,
+                            predicate: t("edge"),
+                            subject: Arg::Var(Variable::new("x").unwrap()),
+                            object: Arg::Var(Variable::new("y").unwrap()),
+                        },
+                        Literal {
+                            negated: false,
+                            predicate: t("reach"),
+                            subject: Arg::Var(Variable::new("y").unwrap()),
+                            object: Arg::Var(Variable::new("z").unwrap()),
+                        },
+                    ],
+                },
+            ],
+        };
         let compiled = compile(&prog).unwrap();
         assert!(compiled.strata[0].rules[0].positive_query().is_some());
         let (g1, g2) = ([1u8; 32], [2u8; 32]);
         let s_pub = Snapshot::new(vec![sa(1, g1, "a", "edge", "b")]);
-        let s_mix = Snapshot::new(vec![sa(1, g1, "a", "edge", "b"), sa(2, g2, "b", "edge", "c")]);
-        let pol = SetPolicy { allowed: BTreeSet::from([g1]), disclosure: DisclosureProfile::LowDisclosure };
-        let lim = DatalogLimits { max_strata: 4, max_derived_tuples: 64, max_steps: 512 };
+        let s_mix = Snapshot::new(vec![
+            sa(1, g1, "a", "edge", "b"),
+            sa(2, g2, "b", "edge", "c"),
+        ]);
+        let pol = SetPolicy {
+            allowed: BTreeSet::from([g1]),
+            disclosure: DisclosureProfile::LowDisclosure,
+        };
+        let lim = DatalogLimits {
+            max_strata: 4,
+            max_derived_tuples: 64,
+            max_steps: 512,
+        };
         let r_pub = evaluate_with_source(&compiled, &s_pub, &pol, &lim).unwrap();
         let r_mix = evaluate_with_source(&compiled, &s_mix, &pol, &lim).unwrap();
         assert_eq!(r_pub.derived, r_mix.derived);

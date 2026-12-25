@@ -833,3 +833,144 @@ impl HostedBackupSyncClient {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn policy_strategy() -> impl Strategy<Value = InstancePersistencePolicy> {
+        prop_oneof![
+            Just(InstancePersistencePolicy::default_ephemeral()),
+            (
+                1u64..=10_000,
+                100u64..=3_600_000,
+                1u32..=32,
+                any::<bool>(),
+                any::<bool>()
+            )
+                .prop_map(|(every, interval_ms, keep, keep_replay, backup)| {
+                    InstancePersistencePolicy::AutoSaved {
+                        autosave_every_ticks: every,
+                        autosave_interval_ms: interval_ms,
+                        keep_latest_checkpoints: keep,
+                        keep_replay,
+                        backup_to_hosted: backup,
+                        retention_grace_ms: 60_000,
+                    }
+                },),
+            ("[a-z0-9_-]{1,32}", prop::array::uniform32(1u8..=255u8)).prop_map(
+                |(reason, actor)| InstancePersistencePolicy::PinnedPermanent {
+                    pin_reason: reason,
+                    pinned_by: actor,
+                    preserve_full_replay: true,
+                    preserve_all_checkpoints: true,
+                    replicate_to_hosted: true,
+                },
+            ),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_policy_ownership_scope_and_pool_class_roundtrip_preserve_invariants(
+            policy in policy_strategy(),
+            instance_id in "[a-z0-9_-]{1,24}",
+            actor in prop::array::uniform32(any::<u8>()),
+        ) {
+            prop_assert!(assert_policy_ownership_invariant(&policy).is_ok());
+            let scope = policy_durability_ownership_scope(&policy);
+            match &policy {
+                InstancePersistencePolicy::Ephemeral { .. } => {
+                    prop_assert_eq!(scope, OwnershipScope::WorldSession);
+                }
+                InstancePersistencePolicy::AutoSaved { .. }
+                | InstancePersistencePolicy::PinnedPermanent { .. } => {
+                    prop_assert_eq!(scope, OwnershipScope::LocalOwner);
+                }
+            }
+
+            let pool_class = policy_to_pool_class(&policy, &instance_id);
+            if let InstancePersistenceClass::AutoSaved { checkpoint_interval_secs } = pool_class {
+                prop_assert!(checkpoint_interval_secs >= 1);
+            }
+            let roundtrip = pool_class_to_default_policy(&pool_class, actor);
+            prop_assert!(assert_policy_ownership_invariant(&roundtrip).is_ok());
+            if let InstancePersistencePolicy::PinnedPermanent { pin_reason, pinned_by, .. } = roundtrip {
+                prop_assert!(!pin_reason.trim().is_empty());
+                prop_assert_ne!(pinned_by, [0_u8; 32]);
+            }
+        }
+
+        #[test]
+        fn prop_autosave_scheduler_enforces_nonzero_monotonic_epochs(
+            instance_id in "[a-z0-9_-]{1,24}",
+            e1 in 1u64..1_000_000,
+            delta in 0u64..1_000_000,
+            tick in any::<u64>(),
+            now_ms in any::<u64>(),
+        ) {
+            let mut sched = AutoSaveScheduler::new();
+            prop_assert!(sched.set_write_lease_epoch(&instance_id, 0).is_err());
+            prop_assert!(sched.is_due(
+                &instance_id,
+                &InstancePersistencePolicy::default_autosaved(),
+                tick,
+                now_ms,
+            ));
+
+            let e2 = e1.saturating_add(delta);
+            prop_assert!(sched.set_write_lease_epoch(&instance_id, e1).is_ok());
+            prop_assert!(sched.set_write_lease_epoch(&instance_id, e2).is_ok());
+            if e2 > 1 {
+                prop_assert!(sched.set_write_lease_epoch(&instance_id, e2 - 1).is_err());
+            }
+        }
+
+        #[test]
+        fn prop_validate_hosted_backup_url_enforces_tls_and_loopback_policy(
+            host in r"[a-z]{1,12}\.[a-z]{2,6}",
+            path in "[a-z0-9/_-]{0,24}",
+            port in 1024u16..=65535u16,
+            loopback in prop_oneof![Just("localhost"), Just("127.0.0.1"), Just("[::1]")],
+        ) {
+            let clean_path = path.trim_matches('/');
+            let https_url = if clean_path.is_empty() {
+                format!("https://{host}/")
+            } else {
+                format!("https://{host}/{clean_path}/")
+            };
+            let normalized = validate_hosted_backup_url(&https_url).unwrap();
+            prop_assert!(!normalized.ends_with('/'));
+
+            let loopback_url = format!("http://{loopback}:{port}/backups");
+            prop_assert!(validate_hosted_backup_url(&loopback_url).is_ok());
+
+            let cleartext_remote = format!("http://{host}/backups");
+            prop_assert!(validate_hosted_backup_url(&cleartext_remote).is_err());
+            prop_assert!(validate_hosted_backup_url(&format!("https://user:pass@{host}")).is_err(), "backup URL with credentials must be rejected");
+            prop_assert!(validate_hosted_backup_url(&format!("https://{host}?k=v")).is_err(), "backup URL with query must be rejected");
+            prop_assert!(validate_hosted_backup_url(&format!("https://{host}#frag")).is_err(), "backup URL with fragment must be rejected");
+            prop_assert!(validate_hosted_backup_url(&format!("ftp://{host}/backups")).is_err(), "non-http(s) backup URL must be rejected");
+        }
+
+        #[test]
+        fn prop_validate_backup_id_enforces_charset_length_and_dot_rules(
+            head in "[A-Za-z0-9_-]{1,32}",
+            tail in "[A-Za-z0-9_-]{1,32}",
+            extra in 1usize..=32,
+        ) {
+            prop_assert!(validate_backup_id(&head).is_ok());
+            prop_assert!(validate_backup_id(&format!("{head}.{tail}")).is_ok(), "dotted backup id must be accepted");
+            prop_assert!(validate_backup_id("").is_err());
+            prop_assert!(validate_backup_id(".").is_err());
+            prop_assert!(validate_backup_id("..").is_err());
+            prop_assert!(validate_backup_id(&format!(".{head}")).is_err(), "leading-dot backup id must be rejected");
+            prop_assert!(validate_backup_id(&format!("{head}.")).is_err(), "trailing-dot backup id must be rejected");
+            prop_assert!(validate_backup_id(&format!("{head}..{tail}")).is_err(), "double-dot backup id must be rejected");
+            prop_assert!(validate_backup_id(&format!("{head}/{tail}")).is_err(), "slash in backup id must be rejected");
+            prop_assert!(validate_backup_id(&"a".repeat(128 + extra)).is_err());
+        }
+    }
+}

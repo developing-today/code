@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   IDENTITY_EXPIRY_WARNING_WINDOW_MS,
+  IDENTITY_REFRESH_INTERVAL_MS,
   IDENTITY_SESSION_TTL_MS,
+  isSessionExpired,
   isSessionExpiryWarningDue,
   sessionExpiryMs,
   sessionTimeToExpiryMs,
@@ -149,5 +151,98 @@ describe("session expiry warning window", () => {
     vi.stubGlobal("fetch", fetch);
     expect(await refreshSession()).toEqual({ token: "t2", clientId: "c1", name: "Lee" });
     expect(localStorage.getItem("id_identity_token")).toBe("t2");
+  });
+
+  it("rejects non-positive refreshed-at stamps and non-finite clocks", () => {
+    expect(IDENTITY_REFRESH_INTERVAL_MS).toBe(24 * 60 * 60 * 1000);
+    expect(sessionExpiryMs(0)).toBeNull();
+    expect(sessionExpiryMs(-1)).toBeNull();
+    expect(sessionExpiryMs(Number.NEGATIVE_INFINITY)).toBeNull();
+    expect(sessionTimeToExpiryMs(Number.NaN, refreshedAt)).toBeNull();
+    expect(sessionTimeToExpiryMs(Number.POSITIVE_INFINITY, refreshedAt)).toBeNull();
+    expect(isSessionExpired(expiry - 1, refreshedAt)).toBe(false);
+    expect(isSessionExpired(expiry, refreshedAt)).toBe(true);
+    expect(isSessionExpired(expiry + 1, refreshedAt)).toBe(true);
+    expect(isSessionExpired(expiry, null)).toBe(false);
+    expect(isSessionExpired(Number.NaN, refreshedAt)).toBe(false);
+  });
+
+  it("clearStoredIdentity clears both localStorage and restricted-WebView fallback state", async () => {
+    const { clearStoredIdentity, getStoredIdentity, isTemporaryIdentity, saveIdentity, storedRefreshedAtMs } =
+      await import("./identity-session");
+    saveIdentity("t1", "c1", "Lee");
+    expect(getStoredIdentity()).toEqual({ token: "t1", clientId: "c1", name: "Lee" });
+    clearStoredIdentity();
+    expect(getStoredIdentity()).toBeNull();
+    expect(storedRefreshedAtMs()).toBeNull();
+    expect(localStorage.getItem("id_identity_token")).toBeNull();
+    expect(localStorage.getItem("id_identity_client_id")).toBeNull();
+    expect(localStorage.getItem("id_identity_name")).toBeNull();
+    expect(localStorage.getItem("id_identity_refreshed_at")).toBeNull();
+
+    vi.stubGlobal("localStorage", {
+      getItem() {
+        throw new DOMException("Storage denied", "SecurityError");
+      },
+      setItem() {
+        throw new DOMException("Storage denied", "SecurityError");
+      },
+      removeItem() {
+        throw new DOMException("Storage denied", "SecurityError");
+      },
+    });
+    saveIdentity("t2", "c2", "Temp");
+    expect(isTemporaryIdentity()).toBe(true);
+    clearStoredIdentity();
+    expect(isTemporaryIdentity()).toBe(false);
+    expect(getStoredIdentity()).toBeNull();
+  });
+
+  it("retries /api/identity/me once on timeout and preserves stored identity", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ensureIdentity, saveIdentity } = await import("./identity-session");
+      saveIdentity("t1", "c1", "Lee");
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = ensureIdentity();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await pending).toEqual({ token: "t1", clientId: "c1", name: "Lee" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never retries POST /api/identity/register or /api/identity/name on timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ensureIdentity, saveIdentity, getStoredIdentity, updateDisplayName } = await import("./identity-session");
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const regPending = ensureIdentity();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await regPending).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      saveIdentity("t1", "c1", "Lee");
+      const namePending = updateDisplayName("t1", "Kim");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await namePending).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(getStoredIdentity()?.name).toBe("Lee");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

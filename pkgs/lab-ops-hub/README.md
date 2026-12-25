@@ -3,19 +3,19 @@
 One Worker that exercises the whole Workers Paid surface at personal scale,
 sized to stay inside the $5/mo plan's included amounts ($0 overage by design):
 
-| Primitive                                | How it's used here                                                                                                                                                                                             |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Workers**                              | API + routing, queue consumer, cron handler, assets host                                                                                                                                                       |
-| **D1** (`labops-db`)                     | machines / notes / tasks / files / crawls / usage ledger                                                                                                                                                       |
-| **R2** (`labops-files`)                  | uploaded files + full crawl extracts (zero egress fees)                                                                                                                                                        |
-| **KV** (`CACHE`)                         | machines-list cache, refreshed by cron                                                                                                                                                                         |
-| **Queues** (`labops-jobs`)               | async file indexing (SHA-256 + mark indexed in D1)                                                                                                                                                             |
-| **Durable Objects** (`LiveRoom`, SQLite) | live status board: WebSocket presence + broadcast, board persisted in DO SQLite                                                                                                                                |
-| **Containers** (`CrawlerContainer`)      | on-demand Python URL crawler; starts only when `/api/crawl` is called, `sleepAfter=2m` so idle minutes aren't burned. Worker-side fallback crawler with the same JSON contract if the container is unavailable |
-| **Workers AI**                           | one-click note summarisation (`@cf/meta/llama-3.2-3b-instruct`, free-neuron allowance)                                                                                                                         |
-| **Cron Triggers**                        | daily 04:23 UTC: trim usage ledger (90d), refresh KV snapshot                                                                                                                                                  |
-| **Workers Assets**                       | the dashboard in `public/`                                                                                                                                                                                     |
-| **Observability**                        | Workers Logs enabled in `wrangler.jsonc`                                                                                                                                                                       |
+| Primitive                                | How it's used here                                                                                                                                                                                                         |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Workers**                              | API + routing, queue consumer, cron handler, assets host                                                                                                                                                                   |
+| **D1** (`labops-db`)                     | machines / notes / tasks / files / crawls / usage ledger                                                                                                                                                                   |
+| **R2** (`labops-files`)                  | uploaded files + full crawl extracts (zero egress fees)                                                                                                                                                                    |
+| **KV** (`CACHE`)                         | machines-list cache, refreshed by cron                                                                                                                                                                                     |
+| **Queues** (`labops-jobs`)               | async file indexing (SHA-256 + mark indexed in D1)                                                                                                                                                                         |
+| **Durable Objects** (`LiveRoom`, SQLite) | live status board: WebSocket presence + broadcast, board persisted in DO SQLite                                                                                                                                            |
+| **Containers** (`CrawlerContainerV2`)    | on-demand Python URL crawler; starts only when `/api/crawl` is called, `sleepAfter=2m` so idle minutes aren't burned. Worker-side fallback crawler with the same JSON contract if the container is unavailable             |
+| **Workers AI**                           | one-click note summarisation (`@cf/meta/llama-3.2-3b-instruct`, free-neuron allowance)                                                                                                                                     |
+| **Cron Triggers**                        | `23 4 * * *` (daily 04:23 UTC in `wrangler.jsonc`, `src/index.ts` `scheduled`): trim usage ledger (90d), refresh KV `machines:all` snapshot (`expirationTtl: 3600`); tracked in `doc/fleet-schedule-registry.md` Surface 7 |
+| **Workers Assets**                       | the dashboard in `public/`                                                                                                                                                                                                 |
+| **Observability**                        | Workers Logs enabled in `wrangler.jsonc`                                                                                                                                                                                   |
 
 ## The budget endpoint is the point
 
@@ -52,7 +52,8 @@ targets in both crawlers. Known residual: validation is on the literal
 host — a public hostname that _resolves_ to a private address (DNS
 rebinding) is not re-checked.
 
-- `GET /api/health` — binding check + row counts (the only public route)
+- `GET /version` — unauthenticated deployed commit stamp (`env.VERSION`, `#15793`, polled by `pm-console-edge`)
+- `GET /api/health` — binding check + row counts (the only public `/api/*` route)
 - `GET /api/budget` — self-counted usage vs included amounts
 - `GET|POST /api/machines` — cluster inventory (GET is KV-cached)
 - `GET|POST /api/notes`, `POST /api/notes/:id/summarize` — notes + AI summary
@@ -69,15 +70,20 @@ python3 -m pip install -r container/requirements.txt
 npm test   # from pkgs/lab-ops-hub — runs BOTH suites, fails if either fails
 ```
 
-That one command runs the TypeScript suite (`test/lib.test.ts`, the
-Worker copy of the crawl validator) and the Python suite
-(`test/test_container_validate.py`, the container copy) — the two
-implementations share one SSRF policy, so both are pinned together.
-The Python suite needs the pinned `idna` dependency installed first:
-`python3 -m pip install -r container/requirements.txt`. Neither suite
-needs `npm install`. CI installs that Python dependency and runs the same
-test command on every pull request touching
-`pkgs/lab-ops-hub/**` (`.github/workflows/lab-ops-hub.yml`).
+That one command runs the TypeScript suites (`test/**/*.test.ts`,
+including `test/lib.test.ts`, the Worker copy of the crawl validator)
+and the Python suites (`test/test_*.py`, including
+`test/test_container_validate.py`, the container copy) — the two
+validator implementations share one SSRF policy, so both are pinned
+together. The Python suite needs the pinned `idna` dependency installed
+first: `python3 -m pip install -r container/requirements.txt`. Neither
+suite needs `npm install`. CI installs that Python dependency and runs
+the same `npm test` command nightly at 07:17 UTC (`17 7 * * *`) and on
+`workflow_dispatch` (`.github/workflows/lab-ops-hub.yml`, tracked in
+`doc/fleet-schedule-registry.md` Surface 4; no `pull_request` trigger).
+Worker-code pushes to `main` (excluding `container/**`,
+`container-image.nix`, and `wrangler.jsonc`) also run `npm test` before
+release via `.github/workflows/lab-ops-hub-deploy.yml`.
 
 ## Develop / deploy
 

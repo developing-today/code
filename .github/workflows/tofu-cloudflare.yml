@@ -324,11 +324,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$USE_REMOTE" == "true" ]]; then
-            cat > infra/cloudflare/backend_override.tf <<'EOF'
-          terraform {
-            backend "s3" {}
-          }
-          EOF
+            rm -f infra/cloudflare/backend_override.tf
             umask 077
             cat > "$RUNNER_TEMP/backend-r2.hcl" <<EOF
           bucket                      = "${TFSTATE_BUCKET}"
@@ -343,9 +339,13 @@ jobs:
           use_path_style              = true
           EOF
             tofu -chdir=infra/cloudflare init -reconfigure -input=false -backend-config="$RUNNER_TEMP/backend-r2.hcl"
-            echo "Backend initialized: R2 remote state"
+            echo "Backend initialized: R2 remote state (${TFSTATE_BUCKET})"
           else
-            rm -f infra/cloudflare/backend_override.tf
+            cat > infra/cloudflare/backend_override.tf <<'EOF'
+          terraform {
+            backend "local" {}
+          }
+          EOF
             tofu -chdir=infra/cloudflare init -reconfigure -input=false
             echo "Backend initialized: local state (non-remote dry mode)"
           fi
@@ -487,6 +487,13 @@ jobs:
                           d.setdefault("bucket_name", bname)
                           r2_custom_domains.append(d)
 
+          workers_custom_domains = probe_list(
+              f"/accounts/{account_id}/workers/domains", allow_404=True
+          )
+          for d in workers_custom_domains:
+              if isinstance(d, dict):
+                  d.setdefault("account_id", account_id)
+
           # Probe additional account-level read-only endpoints for full permission matrix
           probe_list(f"/accounts/{account_id}/d1/database", allow_404=True)
           probe_list(f"/accounts/{account_id}/storage/kv/namespaces", allow_404=True)
@@ -500,6 +507,7 @@ jobs:
               "zone_settings": zone_settings,
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
+              "workers_custom_domains": workers_custom_domains,
               "certificate_packs": cert_packs,
               "permission_denied": permission_denied,
           }
@@ -564,6 +572,36 @@ jobs:
           fi
           exit "$rc"
 
+      - name: Check live Cloudflare Workers drift against deploy/units.json
+        if: steps.guards.outputs.mode == 'import-check'
+        run: |
+          set -euo pipefail
+          set +e
+          python3 -I scripts/check_live_workers_drift.py \
+            --registry deploy/units.json \
+            --live-workers \
+            --fail-on-unaccounted \
+            --out "$RUNNER_TEMP/live-workers-drift.json"
+          rc=$?
+          set -e
+          if [[ -f "$RUNNER_TEMP/live-workers-drift.json" ]]; then
+            python3 -I - "$RUNNER_TEMP/live-workers-drift.json" <<'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          c = data["counts"]
+          print("")
+          print("## Live Cloudflare Workers Drift Check")
+          print("")
+          print(f"- **live_total**: `{c['live_total']}`")
+          print(f"- **accounted**: `{c['accounted']}` (`unit`: `{c['unit']}`, `live_resource`: `{c['live_resource']}`, `exclusion`: `{c['exclusion']}`)")
+          print(f"- **unaccounted**: `{c['unaccounted']}`")
+          if data["unaccounted"]:
+              print(f"- **unaccounted_ids**: `{', '.join(data['unaccounted'])}`")
+          sys.stderr.write(f"Live Workers drift: {c['live_total']} live, {c['accounted']} accounted, {c['unaccounted']} unaccounted\n")
+          PYEOF
+          fi
+          exit "$rc"
+
       - name: Upload import inventory artifacts
         if: always() && steps.guards.outputs.mode == 'import-check'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -575,6 +613,7 @@ jobs:
             ${{ runner.temp }}/import-report.json
             ${{ runner.temp }}/imports.tf
             ${{ runner.temp }}/permission-boundary.json
+            ${{ runner.temp }}/live-workers-drift.json
 
       - name: Generate plan and enforce zero-destroy guard
         if: steps.guards.outputs.mode == 'plan' || steps.guards.outputs.mode == 'apply'

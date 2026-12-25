@@ -30,3 +30,6 @@ Running multiple identical `prometheusreceiver` replicas without coordination ca
 - OpenTelemetry Documentation, _Target Allocator_: https://opentelemetry.io/docs/platforms/kubernetes/operator/target-allocator/
 - OpenTelemetry Blog, _Prometheus and OpenTelemetry -- Better Together_: https://opentelemetry.io/blog/2024/prom-and-otel/
 - Dash0 Guide, _Collecting Prometheus Metrics with the OpenTelemetry Collector_: https://www.dash0.com/guides/opentelemetry-prometheus-receiver
+- OpenTelemetry Documentation, *Target Allocator*: https://opentelemetry.io/docs/platforms/kubernetes/operator/target-allocator/
+- OpenTelemetry Blog, *Prometheus and OpenTelemetry -- Better Together*: https://opentelemetry.io/blog/2024/prom-and-otel/
+- Dash0 Guide, *Collecting Prometheus Metrics with the OpenTelemetry Collector*: https://www.dash0.com/guides/opentelemetry-prometheus-receiver

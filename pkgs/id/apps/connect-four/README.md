@@ -20,12 +20,27 @@ the board and can replicate it peer-to-peer. A snapshot is the 42-character
 board; one that play could not reach (a floating piece, or the wrong count of
 X and O) restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+Declared in `app.toml` (`id = "connect-four"`, `name = "Connect Four"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`):
+
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/connect-four"` (`wasm_bundle = "web/connect-four-web.wasm"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc` (`40` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `47` total)
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc, and stdio/main.roc)
+roc test game/main.roc
+roc test stdio/main.roc
+
+# roc-world module (program/connect-four.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/connect-four-web.wasm)
+bash web/build.sh
+
+# native roc-stdio binary (stdio/connect-four-stdio)
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

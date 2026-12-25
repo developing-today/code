@@ -9,6 +9,8 @@
 # - Invalid commands are rejected idempotently without mutating the model.
 # - `restore(snapshot(m)) == m` holds for all reachable states, and legacy
 #   `B1s...` / `B1c...` snapshots continue to restore cleanly.
+import lib.RocText
+
 
 ModeSpec : {
     name : Str,
@@ -49,6 +51,7 @@ Model : {
     rounds_played : U64,
     total_score : U64,
     last_score : U64,
+    undos : U64,
 }
 
 Game := {}.{
@@ -56,7 +59,7 @@ Game := {}.{
 
     program : {
         init : U64 -> Model,
-        update : Model, U64, Str -> Model,
+update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
         records : Model -> Str,
@@ -80,6 +83,9 @@ Game := {}.{
 
 hint_cost : U64
 hint_cost = 150
+
+undo_cost : U64
+undo_cost = 75
 
 par_bonus_per_guess : U64
 par_bonus_per_guess = 120
@@ -130,7 +136,7 @@ pad_right = |s, width, ch| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 slice_from : Str, U64 -> Str
 slice_from = |text, count| Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), count))
@@ -178,7 +184,7 @@ mode_spec = |mode, allow_repeats| {
             name: "hard",
             code: "h",
             code_len: 5,
-            max_guesses: 14 + rep_guess,
+            max_guesses: 11 + rep_guess,
             par: 8 + rep_guess,
             max_hints: 3,
             base_score: if allow_repeats { 1750 } else { 1500 },
@@ -188,7 +194,7 @@ mode_spec = |mode, allow_repeats| {
             name: "master",
             code: "m",
             code_len: 6,
-            max_guesses: 16 + rep_guess,
+            max_guesses: 13 + rep_guess,
             par: 10 + rep_guess,
             max_hints: 4,
             base_score: if allow_repeats { 2500 } else { 2200 },
@@ -198,7 +204,7 @@ mode_spec = |mode, allow_repeats| {
             name: "classic",
             code: "c",
             code_len: 4,
-            max_guesses: 12 + rep_guess,
+            max_guesses: 9 + rep_guess,
             par: 6 + rep_guess,
             max_hints: 2,
             base_score: if allow_repeats { 1200 } else { 1000 },
@@ -280,8 +286,15 @@ parse_daily_day = |raw| {
     }
 }
 
+## A real date in 2026 for a seed: the day of the year is split into a month
+## and a day, so the date can be shown, shared and saved.
 default_daily_day : U64 -> U64
-default_daily_day = |seed| 20260101 + (seed % 365)
+default_daily_day = |seed| {
+    split = List.fold([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], { month: 1, left: seed % 365, found: Bool.False }, |acc, days|
+        if acc.found or acc.left < days { { ..acc, found: Bool.True } }
+        else { { month: acc.month + 1, left: acc.left - days, found: Bool.False } })
+    20260000 + split.month * 100 + split.left + 1
+}
 
 format_day : U64 -> Str
 format_day = |day_num| {
@@ -466,7 +479,7 @@ round_score = |m, guesses_used, streak_after| {
         } else {
             sat_sub(spec.base_score, (guesses_used - spec.par) * par_penalty_per_guess)
         }
-    hint_pen = List.len(m.hint_positions) * hint_cost
+    hint_pen = List.len(m.hint_positions) * hint_cost + m.undos * undo_cost
     streak_bonus =
         if streak_after <= 1 {
             0
@@ -506,6 +519,7 @@ init = |seed| {
     rounds_played: 0,
     total_score: 0,
     last_score: 0,
+    undos: 0,
 }
 
 start_fresh_round : Model, U64, U64, Str, Bool -> Model
@@ -530,6 +544,7 @@ start_fresh_round = |m, next_round_num, next_daily, next_mode, next_repeats| {
         custom: Bool.False,
         is_replay: Bool.False,
         last_score: 0,
+        undos: 0,
     }
 }
 
@@ -538,7 +553,7 @@ apply_guess = |m, guess| {
     spec = mode_spec(m.mode, m.allow_repeats)
     guesses = List.append(m.guesses, guess)
     if guess == m.secret {
-        if m.is_replay {
+        if m.is_replay or m.custom {
             { ..m, guesses, phase: "won", last_score: 0 }
         } else {
             new_streak = m.streak + 1
@@ -556,7 +571,7 @@ apply_guess = |m, guess| {
             }
         }
     } else if List.len(guesses) >= spec.max_guesses {
-        if m.is_replay {
+        if m.is_replay or m.custom {
             { ..m, guesses, phase: "lost", last_score: 0 }
         } else {
             {
@@ -573,6 +588,17 @@ apply_guess = |m, guess| {
     }
 }
 
+## Leaving a scored round mid-play forfeits it: streak resets and the round
+## counts as played. Every round-abandoning command routes through here so
+## mode/daily/repeats/set cannot evade a loss or preserve a streak.
+abandon : Model -> Model
+abandon = |m|
+    if m.phase == "in_progress" and List.len(m.guesses) > 0 and !m.is_replay and !m.custom {
+        { ..m, streak: 0, rounds_played: m.rounds_played + 1 }
+    } else {
+        m
+    }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = trim_spaces(raw)
@@ -580,16 +606,19 @@ update = |m, _pid, raw| {
     spec = mode_spec(m.mode, m.allow_repeats)
     if lower == "reset" {
         if m.custom {
-            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or m.phase != "in_progress", last_score: 0 }
+            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or m.phase != "in_progress", last_score: 0, undos: 0 }
         } else {
             was_finished = m.phase != "in_progress"
-            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or was_finished, last_score: 0 }
+            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or was_finished, last_score: 0, undos: 0 }
         }
     } else if lower == "next" or lower == "new" {
-        forfeited = m.phase == "in_progress" and List.len(m.guesses) > 0 and !m.is_replay
-        next_streak = if forfeited { 0 } else { m.streak }
-        next_played = if forfeited { m.rounds_played + 1 } else { m.rounds_played }
-        start_fresh_round({ ..m, streak: next_streak, rounds_played: next_played }, m.round_num + 1, 0, m.mode, m.allow_repeats)
+        start_fresh_round(abandon(m), m.round_num + 1, 0, m.mode, m.allow_repeats)
+    } else if lower == "undo" {
+        if m.phase != "in_progress" or List.is_empty(m.guesses) {
+            m
+        } else {
+            { ..m, guesses: List.drop_last(m.guesses, 1), undos: m.undos + 1 }
+        }
     } else if lower == "hint" {
         if m.phase != "in_progress" {
             m
@@ -600,32 +629,36 @@ update = |m, _pid, raw| {
             }
         }
     } else if lower == "classic" or lower == "hard" or lower == "master" {
-        start_fresh_round(m, m.round_num, 0, lower, m.allow_repeats)
+        start_fresh_round(abandon(m), m.round_num + 1, 0, lower, m.allow_repeats)
     } else if Str.starts_with(lower, "mode ") {
         arg = trim_spaces(slice_from(lower, 5))
         match parse_mode_name(arg) {
-            Ok(next_mode) => start_fresh_round(m, m.round_num, 0, next_mode, m.allow_repeats)
+            Ok(next_mode) => start_fresh_round(abandon(m), m.round_num + 1, 0, next_mode, m.allow_repeats)
             Err(_) => m
         }
     } else if lower == "repeats on" or lower == "allow-repeats on" {
-        start_fresh_round(m, m.round_num, 0, m.mode, Bool.True)
+        start_fresh_round(abandon(m), m.round_num + 1, 0, m.mode, Bool.True)
     } else if lower == "repeats off" or lower == "allow-repeats off" {
-        start_fresh_round(m, m.round_num, 0, m.mode, Bool.False)
+        start_fresh_round(abandon(m), m.round_num + 1, 0, m.mode, Bool.False)
     } else if lower == "allow-repeats" or lower == "repeats" {
-        start_fresh_round(m, m.round_num, 0, m.mode, !m.allow_repeats)
+        start_fresh_round(abandon(m), m.round_num + 1, 0, m.mode, !m.allow_repeats)
     } else if lower == "daily" {
         day = default_daily_day(m.seed)
-        start_fresh_round(m, m.round_num, day, m.mode, m.allow_repeats)
+        fresh = start_fresh_round(abandon(m), m.round_num, day, m.mode, m.allow_repeats)
+        if m.daily_day == day and m.phase != "in_progress" { { ..fresh, is_replay: Bool.True } } else { fresh }
     } else if Str.starts_with(lower, "daily ") {
         arg = trim_spaces(slice_from(lower, 6))
         match parse_daily_day(arg) {
-            Ok(day) => start_fresh_round(m, m.round_num, day, m.mode, m.allow_repeats)
+            Ok(day) => {
+                fresh = start_fresh_round(abandon(m), m.round_num, day, m.mode, m.allow_repeats)
+                if m.daily_day == day and m.phase != "in_progress" { { ..fresh, is_replay: Bool.True } } else { fresh }
+            }
             Err(_) => m
         }
     } else if Str.starts_with(lower, "set ") {
         code = trim_spaces(slice_from(cmd, 4))
         if valid_code_for(code, spec.code_len, m.allow_repeats) {
-            { ..m, secret: code, guesses: [], hint_positions: [], phase: "in_progress", custom: Bool.True, daily_day: 0, is_replay: Bool.False, last_score: 0 }
+            { ..abandon(m), secret: code, guesses: [], hint_positions: [], phase: "in_progress", custom: Bool.True, daily_day: 0, is_replay: Bool.False, last_score: 0, undos: 0 }
         } else {
             m
         }
@@ -719,7 +752,7 @@ status_line = |m| {
         "Out of guesses (${used.to_str()}/${spec.max_guesses.to_str()}). The code was ${m.secret}"
     } else {
         hint_note = if hints_used >= spec.max_hints { " (max)" } else { "" }
-        "Guesses ${used.to_str()}/${spec.max_guesses.to_str()} (Par ${spec.par.to_str()}) | Hints ${hints_used.to_str()}/${spec.max_hints.to_str()}${hint_note} | Streak ${m.streak.to_str()} (Best ${m.best_streak.to_str()}) | Score ${m.total_score.to_str()}"
+        "Guesses ${used.to_str()}/${spec.max_guesses.to_str()} (Par ${spec.par.to_str()}) | Hints ${hints_used.to_str()}/${spec.max_hints.to_str()}${hint_note} | Streak ${m.streak.to_str()} (Best ${m.best_streak.to_str()}) | Score ${m.total_score.to_str()} | Win next: ${round_score(m, used + 1, m.streak + 1).to_str()} pts"
     }
 }
 
@@ -733,7 +766,7 @@ view = |m| {
         } else {
             ""
         }
-    "BULLS AND COWS ${mode_badge(m)}\n${mask_line}${history_table(m)}${ledger_section(m)}${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} to guess. Commands: hint, next, reset, set <code>, mode classic|hard|master, repeats on|off, daily [YYYY-MM-DD]."
+    "BULLS AND COWS ${mode_badge(m)}\n${mask_line}${history_table(m)}${ledger_section(m)}${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} to guess. Commands: hint, undo, next, reset, set <code>, mode classic|hard|master, repeats on|off, daily [YYYY-MM-DD]. Type 'hint' to reveal a digit, Type 'undo' to take a guess back (-75 pts), Type 'next' for a fresh code."
 }
 
 layout : Model, U64, U64 -> Str
@@ -785,7 +818,7 @@ snapshot = |m| {
     spec = mode_spec(m.mode, m.allow_repeats)
     guesses = join_with_dot(m.guesses)
     hints = join_u64_dot(m.hint_positions)
-    "B2|${spec.code}|${bool_bit(m.allow_repeats)}|${bool_bit(m.custom)}|${bool_bit(m.is_replay)}|${m.seed.to_str()}|${m.round_num.to_str()}|${m.daily_day.to_str()}|${m.secret}|${guesses}|${hints}|${m.streak.to_str()}|${m.best_streak.to_str()}|${m.rounds_won.to_str()}|${m.rounds_played.to_str()}|${m.total_score.to_str()}|${m.last_score.to_str()}"
+    "B2|${spec.code}|${bool_bit(m.allow_repeats)}|${bool_bit(m.custom)}|${bool_bit(m.is_replay)}|${m.seed.to_str()}|${m.round_num.to_str()}|${m.daily_day.to_str()}|${m.secret}|${guesses}|${hints}|${m.streak.to_str()}|${m.best_streak.to_str()}|${m.rounds_won.to_str()}|${m.rounds_played.to_str()}|${m.total_score.to_str()}|${m.last_score.to_str()}|${m.undos.to_str()}"
 }
 
 play : Model, List(Str) -> Model
@@ -844,7 +877,7 @@ parse_hint_positions = |text, code_len, max_hints|
 restore_v2 : Str -> Model
 restore_v2 = |text| {
     parts = Str.split_on(text, "|")
-    if List.len(parts) != 17 {
+    if List.len(parts) != 17 and List.len(parts) != 18 {
         init(0)
     } else {
         get_p = |idx| List.get(parts, idx) |> with_default("")
@@ -864,8 +897,9 @@ restore_v2 = |text| {
         played_res = U64.from_str(get_p(14))
         total_res = U64.from_str(get_p(15))
         last_res = U64.from_str(get_p(16))
-        match (mode_res, rep_res, custom_res, replay_res, seed_res, round_res, daily_res, streak_res, best_res, won_res, played_res, total_res, last_res) {
-            (Ok(mode), Ok(allow_repeats), Ok(custom), Ok(is_replay), Ok(seed), Ok(round_num), Ok(daily_day), Ok(streak), Ok(best_streak), Ok(rounds_won), Ok(rounds_played), Ok(total_score), Ok(last_score)) => {
+        undos_res = if List.len(parts) == 18 { U64.from_str(get_p(17)) } else { Ok(0) }
+        match (mode_res, rep_res, custom_res, replay_res, seed_res, round_res, daily_res, streak_res, best_res, won_res, played_res, total_res, last_res, undos_res) {
+            (Ok(mode), Ok(allow_repeats), Ok(custom), Ok(is_replay), Ok(seed), Ok(round_num), Ok(daily_day), Ok(streak), Ok(best_streak), Ok(rounds_won), Ok(rounds_played), Ok(total_score), Ok(last_score), Ok(undos)) => {
                 spec = mode_spec(mode, allow_repeats)
                 guesses = if guesses_raw == "" { [] } else { Str.split_on(guesses_raw, ".") }
                 guesses_ok = List.len(guesses) <= spec.max_guesses and List.all(guesses, |g| valid_code_for(g, spec.code_len, allow_repeats))
@@ -905,8 +939,9 @@ restore_v2 = |text| {
                                 rounds_played,
                                 total_score,
                                 last_score,
+                                undos,
                             }
-                            if snapshot(rebuilt) == text { rebuilt } else { init(0) }
+                            if snapshot(rebuilt) == text or (List.len(parts) == 17 and undos == 0) { rebuilt } else { init(0) }
                         } else {
                             init(0)
                         }
@@ -961,7 +996,7 @@ expect {
     hard = update(init(7), 1, "mode hard")
     master = update(init(7), 1, "mode master")
     rep = update(init(7), 1, "allow-repeats on")
-    hard.mode == "hard" and List.len(Str.to_utf8(hard.secret)) == 5 and mode_spec("hard", Bool.False).max_guesses == 14
+    hard.mode == "hard" and List.len(Str.to_utf8(hard.secret)) == 5 and mode_spec("hard", Bool.False).max_guesses == 11
     and master.mode == "master" and List.len(Str.to_utf8(master.secret)) == 6 and mode_spec("master", Bool.False).par == 10
     and rep.allow_repeats and valid_code_for(rep.secret, 4, Bool.True)
 }
@@ -973,12 +1008,12 @@ expect {
 }
 expect play(init(0), ["1123", "123", "abcd", "12345", "mode bogus", "daily bad"]) == init(0)
 expect {
-    lost = play(init(0), List.repeat("0123", 12))
-    lost.phase == "lost" and List.len(lost.guesses) == 12 and update(lost, 1, "4567") == lost and restore(snapshot(lost)) == lost
+    lost = play(init(0), List.repeat("0123", 9))
+    lost.phase == "lost" and List.len(lost.guesses) == 9 and update(lost, 1, "4567") == lost and restore(snapshot(lost)) == lost
 }
 expect {
     hotseat = play(init(0), ["set 9876", "9876"])
-    hotseat.phase == "won" and hotseat.custom and restore(snapshot(hotseat)) == hotseat
+    hotseat.phase == "won" and hotseat.custom and hotseat.last_score == 0 and hotseat.streak == 0 and hotseat.rounds_won == 0 and restore(snapshot(hotseat)) == hotseat
 }
 expect update(play(init(0), ["set 9876"]), 1, "reset").secret == "9876"
 expect restore("B1s0:.0123") == play(init(0), ["0123"]) and restore("junk") == init(0)
@@ -1024,7 +1059,7 @@ expect {
     r2_start = update(r1, 1, "next")
     r2 = update(r2_start, 1, r2_start.secret)
     r3_start = update(r2, 1, "next")
-    r3_lost = play(r3_start, List.repeat(if r3_start.secret == "0123" { "4567" } else { "0123" }, 12))
+    r3_lost = play(r3_start, List.repeat(if r3_start.secret == "0123" { "4567" } else { "0123" }, 9))
     r1.streak == 1 and r1.last_score == 1600
     and r2.streak == 2 and r2.best_streak == 2 and r2.rounds_won == 2 and r2.last_score == 1675
     and r3_lost.streak == 0 and r3_lost.best_streak == 2 and r3_lost.rounds_played == 3
@@ -1081,11 +1116,18 @@ expect {
     Str.contains(v1, "Mask:") and Str.contains(v1, "_") and !Str.contains(v1, "3572")
 }
 
+## Every seed's daily date is a real date, so its save loads again.
+expect default_daily_day(0) == 20260101 and default_daily_day(31) == 20260201 and default_daily_day(58) == 20260228 and default_daily_day(59) == 20260301 and default_daily_day(364) == 20261231
+expect {
+    d = update(init(239), 1, "daily")
+    d.daily_day == 20260828 and restore(snapshot(d)) == d
+}
+
 ## Bare daily is deterministic per seed, and forfeiting mid-round resets streak
 expect {
     d1 = update(init(42), 1, "daily")
     d2 = update(init(42), 1, "daily")
-    d1.daily_day == 20260143 and d1 == d2
+    d1.daily_day == 20260212 and d1 == d2
 }
 expect {
     r1 = update(init(0), 1, init(0).secret)
@@ -1100,3 +1142,32 @@ expect restore("B2|c|0|0|0|0|0|0|3572||0.0|0|0|0|0|0|0") == init(0)
 expect restore("B2|c|0|0|0|0|0|0|3572|||2|1|0|0|0|0") == init(0)
 expect restore("B2|c|0|0|0|0|0|99999999|3572|||0|0|0|0|0|0") == init(0)
 expect restore("B2|z|0|0|0|0|0|0|3572|||0|0|0|0|0|0") == init(0)
+
+## Score integrity: custom codes cannot farm, abandoning forfeits, no secret reuse
+expect {
+    farmed = play(init(0), ["set 1234", "1234", "set 1234", "1234"])
+    farmed.total_score == 0 and farmed.streak == 0 and farmed.rounds_won == 0
+}
+expect {
+    won = update(init(0), 1, init(0).secret)
+    fled = play(won, ["next", "0123", "hard", "classic"])
+    fled.streak == 0 and fled.rounds_played == 2 and fled.secret != won.secret
+}
+expect {
+    daily = update(init(1), 1, "daily 2026-12-19")
+    daily_won = update(daily, 1, daily.secret)
+    daily_again = update(daily_won, 1, "daily 2026-12-19")
+    daily_again.is_replay
+}
+
+## Undo takes a guess back at a score cost, is snapshot-safe, and the
+## status line quotes the win-next potential.
+expect {
+    m = play(init(0), ["0123", "undo"])
+    List.is_empty(m.guesses) and m.undos == 1
+    and update(init(0), 1, "undo") == init(0)
+    and restore(snapshot(m)) == m
+    and Str.contains(view(m), "Win next:")
+    and Str.contains(view(m), "Type 'undo'")
+    and round_score(m, 1, 1) == round_score(init(0), 1, 1) - 75
+}

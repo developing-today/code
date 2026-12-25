@@ -39,3 +39,7 @@ This supplement synthesizes the semantic split between Rust's `std::time::Instan
 
 - [Instant in `std::time` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/time/struct.Instant.html)
 - [SystemTime in `std::time` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/time/struct.SystemTime.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent zero-duration bug from swapped `Instant` operands | Relying on implicit saturation in `a.duration_since(b)` or `a - b` | Use `checked_duration_since` in invariants/tests and `saturating_duration_since` only where zero clamping is intentional |
+| Unhandled panic on backwards clock jump | Calling `.duration_since(UNIX_EPOCH).unwrap()` or `start.elapsed().unwrap()` on `SystemTime` | Handle `Err(SystemTimeError)` gracefully (e.g., clamp or log skew) whenever subtracting `SystemTime` values |

@@ -3,6 +3,8 @@ id = "orbit-sweep"
 name = "Orbit Sweep"
 version = "0.1.0"
 description = "Catch eight stars before the storm ends. Move a lane or hold still each beat. Pulse to clear debris."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

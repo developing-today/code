@@ -16,7 +16,7 @@ fn make_ad(subject: String, issued_at: u64, expires_at: u64) -> TransportAdverti
         subject,
         transports: vec![TransportEntry {
             kind: TransportKind::Tcp,
-            endpoint: "203.0.113.1:443".to_string(),
+            endpoint: "203.0.113.1:443".to_owned(),
             priority: 10,
             broker: None,
         }],
@@ -36,11 +36,11 @@ fn verify_returns_specific_errors_for_all_invalid_inputs() {
     let signed = make_ad(subject.clone(), 1000, 4600).sign(&key);
     assert_eq!(signed.verify(&other_subject), Err(AdError::SubjectMismatch));
 
-    let bad_subj_ad = make_ad("not-hex".to_string(), 1000, 4600).sign(&key);
+    let bad_subj_ad = make_ad("not-hex".to_owned(), 1000, 4600).sign(&key);
     assert_eq!(bad_subj_ad.verify("not-hex"), Err(AdError::BadSubjectKey));
 
     let mut bad_sig = signed.clone();
-    bad_sig.signature = "zz".to_string();
+    bad_sig.signature = "zz".to_owned();
     assert_eq!(bad_sig.verify(&subject), Err(AdError::BadSignatureEncoding));
 
     let mut tampered = signed;

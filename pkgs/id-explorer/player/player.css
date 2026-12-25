@@ -72,8 +72,10 @@ button {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-button:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  button:hover {
+    border-color: var(--accent);
+  }
 }
 button.primary {
   background: var(--accent);
@@ -156,6 +158,50 @@ summary,
   gap: 8px;
   margin-top: 10px;
 }
+/* Directional control positions stay fixed across all three grid games. */
+#controls #keys.grid-direction-pad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(46px, auto));
+  width: min(100%, 450px);
+  margin: auto;
+  gap: 5px;
+}
+#keys.grid-direction-pad [data-key="w"] {
+  grid-area: 1 / 2;
+}
+#keys.grid-direction-pad [data-key="a"] {
+  grid-area: 2 / 1;
+}
+#keys.grid-direction-pad [data-key="d"] {
+  grid-area: 2 / 3;
+}
+#keys.grid-direction-pad [data-key="s"] {
+  grid-area: 3 / 2;
+}
+#keys.grid-direction-pad :is([data-key="pump"], [data-key="wait"], [data-key="v"]) {
+  grid-area: 2 / 2;
+  color: #ffde85;
+}
+#keys.grid-direction-pad:has([data-key="pump"]) [data-key="wait"] {
+  grid-area: 1 / 1;
+}
+#keys.grid-direction-pad :is([data-key="restart"], [data-key="reset"], [data-key="retry"]) {
+  grid-area: 3 / 3;
+}
+#controls #keys.grid-direction-pad button {
+  min-width: 0;
+  touch-action: manipulation;
+  user-select: none;
+  font-size: 0.86rem;
+}
+#controls #keys.grid-direction-pad :is([data-key="w"], [data-key="a"], [data-key="s"], [data-key="d"]) {
+  background: #18394d;
+  color: #92f4db;
+  border-color: #378276;
+  font-size: 1.1rem;
+}
+
 #keys:empty,
 #hint:empty {
   display: none;
@@ -590,7 +636,7 @@ main:has(.keypad) #surface .screen-grid {
   overflow: hidden;
 }
 .ld-cell small {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: -0.5px;
 }
 .ld .ld-pc {
@@ -629,6 +675,7 @@ main:has(.keypad) #surface .screen-grid {
 /* Midway game library. All covers are fixed-size previews, with no timers. */
 .arcade-library {
   min-height: 100vh;
+  min-height: 100dvh;
   background: radial-gradient(ellipse at 20% 0, #193450, transparent 45rem), #0b111e;
 }
 .game-gallery {
@@ -776,10 +823,15 @@ body:has(#game-dialog[open]) {
 .shelf-card[data-family="puzzles"] {
   --cover: #ffbf89;
 }
-.shelf-card:hover,
 .shelf-card[aria-current="true"] {
   border-color: var(--cover);
   background: #213653;
+}
+@media (hover: hover) {
+  .shelf-card:hover {
+    border-color: var(--cover);
+    background: #213653;
+  }
 }
 .shelf-cover {
   background: #0d1727;
@@ -869,7 +921,7 @@ body:has(#game-dialog[open]) {
   }
   .shelf-mark {
     letter-spacing: 0;
-    font-size: 0.68rem;
+    font-size: 0.6875rem;
   }
   #midway {
     gap: 5px;
@@ -1009,7 +1061,7 @@ body:has(#game-dialog[open]) {
 }
 @media (max-width: 660px) {
   #scorebook form {
-    grid-template-columns: 36px minmax(60px, 1fr) auto auto;
+    grid-template-columns: minmax(44px, auto) minmax(60px, 1fr) auto auto;
   }
   #scorebook form select:first-of-type {
     grid-column: 2 / -1;
@@ -1234,14 +1286,17 @@ body:has(#game-dialog[open]) {
 [data-borough] #keys [data-key="descend"] {
   grid-column: 1 / -1;
 }
-[data-borough] #keys [data-key="retry"] {
-  grid-column: 9 / -1;
-}
 [data-borough] #keys [data-key="harvest"] {
-  grid-column: 1 / 5;
+  grid-column: 1 / 4;
 }
 [data-borough] #keys [data-key="light"] {
-  grid-column: 5 / 9;
+  grid-column: 4 / 7;
+}
+[data-borough] #keys [data-key="undo"] {
+  grid-column: 7 / 10;
+}
+[data-borough] #keys [data-key="retry"] {
+  grid-column: 10 / -1;
 }
 @media (max-height: 430px) and (min-width: 600px) {
   [data-focus] .corridor .chamber {
@@ -1317,7 +1372,8 @@ body:has(#game-dialog[open]) {
 /* Keep one playfield above the controls. The same guest text is still
    available to assistive tech and becomes visible in Text mode. Native
    buttons, focus targets, seat controls and semantic forms stay intact. */
-[data-midway] #surface:has(.atlas-art) :is(.plain-pre, .screen-grid):not(:focus-within) {
+[data-midway] #surface:has(.atlas-art) :is(.plain-pre, .screen-grid):not(:focus-within),
+[data-midway="basalt-borough"] #surface:has(.atlas-art) .district:not(:focus-within) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1357,6 +1413,10 @@ body:has(#game-dialog[open]) {
 }
 [data-midway="territory"] .atlas-art {
   touch-action: manipulation;
+}
+[data-midway="connect-four"] #keys {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 [data-midway="asteroids"] #keys,
 [data-midway="paddle-ball"] #keys {
@@ -1477,10 +1537,15 @@ body:has(#game-dialog[open]) {
   border-color: transparent;
   font-size: 0.86rem;
 }
-#restart:focus-visible,
-#restart:hover {
+#restart:focus-visible {
   color: var(--text);
   border-color: var(--border);
+}
+@media (hover: hover) {
+  #restart:hover {
+    color: var(--text);
+    border-color: var(--border);
+  }
 }
 
 /* A notebook scrolls with the page. The shared player supplies theme tokens. */
@@ -2175,11 +2240,12 @@ body:has(#game-dialog[open]) {
    the larger targets: rows wrap instead of stretching. */
 @media (max-width: 600px) {
   button,
-  input,
+  input:not([type="checkbox"]):not([type="radio"]),
   textarea,
   select,
   summary {
     min-height: 44px;
+    min-inline-size: 44px;
   }
 
   /* The text/graphics toggle can be one pixel narrower than its height. */
@@ -2402,6 +2468,43 @@ body[data-embed="cabinet"] #surface {
   margin: 0.5rem auto;
   object-fit: contain;
 }
+
+#controls #keys.abyss-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: min(100%, 510px);
+  margin: 0 auto;
+}
+#keys.abyss-controls button {
+  min-width: 0;
+  padding: 4px;
+  touch-action: manipulation;
+  user-select: none;
+  font-size: 0.84rem;
+}
+#controls #keys.abyss-controls :is([data-key="w"], [data-key="a"], [data-key="s"], [data-key="d"]) {
+  background: #19465c;
+  color: #91ffe1;
+  font-size: 1.38rem;
+}
+#surface.abyss-surface .plain-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-size: 0.82rem;
+}
+#surface.abyss-surface .grid-footer {
+  color: #ffde85;
+  font: 0.92rem / 1.35 system-ui;
+}
+#surface.abyss-surface button {
+  margin: 3px;
+  min-height: 44px;
+}
+#surface.abyss-surface .grid-canvas-art {
+  touch-action: manipulation;
+}
 #surface .grid-footer,
 #surface .grid-heading {
   display: block;
@@ -2481,15 +2584,42 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   color: #edf4ff;
   font-size: 14px;
 }
-.vault-ac button[aria-selected="true"],
-.vault-ac button:hover {
+.vault-ac button[aria-selected="true"] {
   background: #332f56;
   border-color: #968ace;
+}
+@media (hover: hover) {
+  .vault-ac button:hover {
+    background: #332f56;
+    border-color: #968ace;
+  }
 }
 .vault-ac small {
   color: #b4c1d6;
   flex: none;
   font-size: 12px;
+}
+
+/* Narrow-viewport specificity overrides (#26274): keep high-specificity
+   controls and #midway links at >= 44px touch targets while preserving the
+   base desktop rules (e.g. .vault-ac button stays 40px above 600px). */
+@media (max-width: 600px) {
+  #hold-mode-toggle {
+    min-height: 44px;
+    min-inline-size: 44px;
+  }
+
+  .vault-ac button,
+  .vault-shell .vault-ac button {
+    min-height: 44px;
+  }
+
+  #midway a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 44px;
+  }
 }
 
 /* Moved from player/run-trail.mjs for strict style-src 'self'. */
@@ -2545,4 +2675,494 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* Keep the arena undistorted and the two thumb zones within reach. */
+body[data-midway="asteroids"] #controls #keys.flight-controls {
+  grid-template-areas: "meter meter meter" "stick fire fire" "stick thrust jump" "left right right" "guide guide guide";
+  grid-template-columns: minmax(0, 1.9fr) repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto repeat(2, clamp(48px, 11dvh, 96px)) auto auto;
+  gap: 6px;
+  margin: auto;
+  width: min(100%, 600px);
+  padding-bottom: env(safe-area-inset-bottom);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.flight-stick {
+  grid-area: stick;
+  place-self: center;
+  width: min(100%, 22dvh, 186px);
+}
+.flight-meter,
+.flight-guide {
+  text-align: center;
+  font: 600 clamp(12px, 3.2vw, 15px) / 1.4 system-ui;
+}
+.flight-meter {
+  grid-area: meter;
+  color: #91ffe1;
+  font-variant-numeric: tabular-nums;
+}
+.flight-guide {
+  grid-area: guide;
+  color: #b4c9e7;
+}
+.flight-controls [data-key="ArrowLeft"] {
+  grid-area: left;
+}
+.flight-controls [data-key="ArrowRight"] {
+  grid-area: right;
+}
+.flight-controls [data-key="ArrowUp"] {
+  grid-area: thrust;
+}
+.flight-controls [data-key="h"] {
+  grid-area: jump;
+}
+.flight-controls [data-key=" "] {
+  grid-area: fire;
+}
+body[data-midway="asteroids"] #controls #keys.flight-controls [data-key=" "] {
+  border-radius: 24px;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #step {
+  display: none;
+}
+body[data-cabinet="tools"][data-midway="asteroids"] #step:not([hidden]) {
+  display: inline-block;
+}
+body[data-cabinet="play"][data-midway="asteroids"] main > #controls {
+  max-height: 52dvh;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #surface > .atlas-art {
+  object-fit: contain;
+  margin: auto;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-midway="asteroids"] #controls #keys.flight-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "meter meter" "stick fire" "stick jump" "thrust thrust" "left right" "guide guide";
+    grid-template-rows: auto repeat(2, clamp(46px, 14dvh, 76px)) auto auto auto;
+  }
+  body[data-cabinet="play"][data-midway="asteroids"] main > #controls {
+    max-height: none;
+  }
+}
+
+/* Direct games share the cabinet's stage without the surrounding hotel.
+   Keep session tools one tap away without competing with the play field. */
+body[data-direct-game][data-cabinet="play"][data-state="ready"] {
+  margin: 0;
+  overflow: hidden;
+}
+body[data-direct-game][data-cabinet="play"][data-state="ready"] main:not(.bc) {
+  padding: max(4px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom))
+    max(5px, env(safe-area-inset-left));
+}
+body[data-direct-game][data-cabinet="play"] main > header #leave-game,
+body[data-direct-game][data-cabinet="play"] main > header #title {
+  display: block;
+}
+#leave-game {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
+  font-size: 24px;
+  line-height: 44px;
+  text-align: center;
+  text-decoration: none;
+}
+body[data-direct-game][data-cabinet="play"] header #title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1rem;
+}
+body[data-direct-game][data-cabinet="play"] #step {
+  display: none;
+}
+body[data-direct-game][data-cabinet="tools"] #step:not([hidden]),
+body[data-direct-game][data-cabinet="tools"] :is(#browse, #games, #offline, #midway a) {
+  display: inline-block;
+}
+body[data-direct-game][data-cabinet="tools"] header {
+  flex-wrap: wrap;
+}
+body[data-cabinet="play"] #surface .tabletop.midway-scene {
+  display: grid;
+  max-height: none;
+  margin: 9px auto;
+}
+body[data-cabinet="play"][data-table] #surface:has(.board-session) {
+  display: flex;
+}
+body[data-cabinet="play"][data-table] #surface .board-session {
+  flex-shrink: 0;
+  width: min(100%, max(210px, calc(100cqh - 125px)), 48rem);
+}
+body[data-cabinet="play"][data-table]:has(.board-session) #controls #line,
+body[data-cabinet="play"]:is([data-table="chess"], [data-table="checkers"]):has(.board-session) #controls {
+  display: none;
+}
+body[data-cabinet="play"][data-state="ready"]:is([data-table="chess"], [data-table="checkers"]):has(.board-session)
+  main:not(.bc) {
+  grid-template-areas: "bar" "field";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-cabinet="play"]:is([data-table="chess"], [data-table="checkers"]) #surface .board-session {
+    display: grid;
+    grid-template-columns: min(100cqh - 12px, 62%) minmax(0, 1fr);
+    grid-template-rows: 1fr auto 1fr;
+    align-items: center;
+    column-gap: 14px;
+    width: min(100%, 100cqh + 18rem);
+  }
+  body[data-cabinet="play"] #surface :is(.chess, .checkers).tabletop {
+    grid-area: 1 / 1 / -1 / 2;
+    margin: 4px auto;
+  }
+  body[data-cabinet="play"] #surface .board-heading {
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
+  }
+}
+body[data-direct-game="store"][data-cabinet="play"][data-state="ready"] main:not(.bc) {
+  padding-left: max(34px, env(safe-area-inset-left));
+}
+
+/* Live flight controls. Keep Fire and both steering zones visible without
+   scrolling the pad. Tabbing still exposes the separate turn buttons. */
+body[data-midway="asteroids"] #keys.flight-controls [data-key="restart"] {
+  display: none;
+}
+body[data-cabinet="play"][data-flight-over] #controls #keys [data-key="restart"] {
+  display: block;
+  grid-area: fire;
+  background: var(--accent);
+  color: #102337;
+  font-weight: 800;
+  min-height: 48px;
+}
+body[data-cabinet="play"][data-flight-over] #controls #keys.flight-controls [data-key=" "],
+body[data-cabinet="play"][data-flight-over][data-midway="pacifism"] #controls #keys .flight-deck {
+  display: none;
+}
+body[data-cabinet="play"][data-flight-over][data-midway="pacifism"] #controls #keys [data-key="restart"] {
+  grid-area: auto / 1 / auto / -1;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls {
+  grid-template-areas: "meter meter meter" "stick fire fire" "stick thrust jump" "guide guide guide";
+  grid-template-rows: auto repeat(2, clamp(48px, 9dvh, 82px)) auto;
+  gap: 4px 6px;
+}
+body[data-cabinet="play"][data-midway="asteroids"] .flight-stick {
+  width: min(98%, 18dvh, 164px);
+}
+body[data-cabinet="play"][data-midway="asteroids"]
+  #keys.flight-controls
+  :is([data-key="ArrowLeft"], [data-key="ArrowRight"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+body[data-cabinet="play"][data-midway="asteroids"]
+  #keys.flight-controls
+  :is([data-key="ArrowLeft"], [data-key="ArrowRight"]):focus-visible {
+  position: fixed;
+  bottom: 12px;
+  left: 12px;
+  height: 48px;
+  width: 120px;
+  z-index: 5;
+  clip-path: none;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls [data-key=" "] {
+  background: #ffcc6e;
+  color: #341c27;
+  box-shadow: inset 0 -4px #cc7543;
+  border: none;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls [data-key=" "][data-held] {
+  background: #76ffdc;
+  box-shadow: inset 0 3px #329b9b;
+}
+body[data-cabinet="play"][data-midway="pacifism"] #keys .flight-deck {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 420px);
+  justify-self: center;
+}
+body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pad) {
+  width: min(96%, 21dvh, 162px);
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "meter meter" "stick fire" "stick jump" "thrust thrust" "guide guide";
+    grid-template-rows: auto repeat(2, clamp(46px, 15dvh, 76px)) auto auto;
+  }
+  body[data-cabinet="play"][data-midway="asteroids"] .flight-stick {
+    width: min(98%, 30dvh, 156px);
+  }
+  body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pad) {
+    width: min(96%, 38dvh, 160px);
+  }
+}
+
+/* Abyss shows the guest's current equipment and turn state above the controls. */
+#surface.abyss-surface .grid-canvas-art {
+  touch-action: none;
+  image-rendering: pixelated;
+}
+.abyss-panel,
+.abyss-hud {
+  display: grid;
+  gap: 6px;
+  margin: auto;
+  width: min(100%, 520px);
+  text-align: left;
+  white-space: normal;
+  font:
+    500 0.9rem / 1.25 system-ui,
+    sans-serif;
+  color: #e2eeff;
+  font-variant-numeric: tabular-nums;
+}
+.abyss-panel {
+  align-content: start;
+  max-height: min(46dvh, 34rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 5px 6px;
+  box-sizing: border-box;
+}
+.abyss-hero,
+.abyss-health,
+.abyss-entry,
+.abyss-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.abyss-hero {
+  color: #ffda88;
+  flex-wrap: wrap;
+}
+.abyss-panel .abyss-hero {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #0b1a2f;
+}
+.abyss-class {
+  min-height: 42px;
+  min-width: 0;
+  max-width: 100%;
+  color: #82edd6;
+  padding: 4px;
+  font-size: 0.82rem;
+}
+.abyss-health progress {
+  min-width: 0;
+  flex: 1;
+  accent-color: #78e8be;
+}
+.abyss-stats {
+  color: #a5e5ff;
+  font-size: clamp(0.72rem, 3.5vw, 0.89rem);
+  flex-wrap: wrap;
+}
+.abyss-panel p,
+.abyss-panel small,
+.abyss-rating {
+  margin: 2px 0;
+  font-size: 0.8rem;
+  color: #a8c0e4;
+}
+.abyss-panel .abyss-notice {
+  color: #82edd6;
+}
+.abyss-entry {
+  background: #152b45;
+  border-radius: 10px;
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+}
+.abyss-entry > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+#surface .abyss-panel button {
+  padding: 6px 9px;
+  margin: 0;
+  font-size: 0.84rem;
+}
+#surface .abyss-panel button[data-armed] {
+  background: #7d3440;
+}
+.abyss-section {
+  color: #ffda88;
+  padding-top: 4px;
+}
+
+#surface .wire-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 42rem;
+}
+#surface .wire-form :is(label, input, select) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+#surface .wire-form label {
+  display: grid;
+  gap: 5px;
+  align-content: end;
+}
+#surface .wire-form :is(input, select) {
+  min-height: 46px;
+  padding: 6px;
+  font-size: 1rem;
+}
+#surface .wire-length {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.6rem;
+  align-items: end;
+  gap: 4px;
+  min-width: 0;
+}
+#surface .wire-form :is(button, output) {
+  grid-column: 1 / -1;
+}
+#surface .wire-form button {
+  min-height: 46px;
+  background: var(--accent);
+  color: var(--bg);
+}
+#surface .wire-result {
+  font-weight: 650;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+#surface .wire-error {
+  color: var(--text);
+}
+@media (max-width: 340px) {
+  #surface .wire-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Narrow visual viewport (#26274): player.mjs sets .narrow-viewport from
+   visualViewport.width (<=480px, incl. the 390px phone case). Keep the
+   page itself from scrolling sideways and every control tappable. */
+html.narrow-viewport,
+html.narrow-viewport body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+html.narrow-viewport :is(button, input, select, textarea, a) {
+  min-height: 44px;
+}
+html.narrow-viewport #keys button {
+  min-width: 44px;
+}
+html.narrow-viewport :is(header, .row, #surface, #keys, #line) {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* Default button deck (default-controls.mjs): nav + core + declared actions
+   below the playfield by default; body.deck-top moves it above. */
+#keys.default-deck { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; }
+#keys.default-deck .default-deck-key { min-width:48px; min-height:48px; font-size:1rem; }
+body.deck-top main { display:flex; flex-direction:column; }
+body.deck-top #controls { order:-1; }
+/* Quake-style pop-out terminal: draggable, position remembered. */
+.quake-terminal {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  width: min(420px, 92vw);
+  max-width: 100vw;
+  max-height: 100vh;
+  max-height: 100dvh;
+  background: var(--id-panel, var(--surface, #0b111c));
+  color: var(--id-text, var(--text, #d7e6f5));
+  border: 1px solid var(--id-border, var(--border, #378276));
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / .35);
+  overflow: hidden;
+}
+.quake-terminal:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.quake-terminal[hidden] { display: none; }
+.quake-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  color: var(--id-text, var(--text, #d7e6f5));
+  border-bottom: 1px solid var(--id-border, var(--border, #378276));
+}
+.quake-log {
+  margin: 0;
+  padding: 8px 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--id-text, var(--text, #d7e6f5));
+  background: var(--id-bg, var(--bg, #0b111c));
+  font: 12px / 1.45 var(--id-code-font, ui-monospace), monospace;
+}
+.quake-form {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.quake-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--id-text, var(--text, #edf4ff));
+  background: var(--id-bg, var(--bg, #0b111c));
+  border: 1px solid var(--id-border, var(--border, #314054));
+}
+.quake-form input::placeholder {
+  color: var(--id-muted, var(--muted, #abbbd2));
+}
+.quake-bar button,
+.quake-form button {
+  color: var(--id-text, var(--text, #edf4ff));
+  background: var(--id-raised, var(--surface-2, #1b293c));
+  border: 1px solid var(--id-border, var(--border, #314054));
+}
+.quake-terminal :is(button, input):focus-visible {
+  outline: 2px solid var(--id-warm, var(--id-accent, var(--accent, #80f1c6)));
+  outline-offset: 2px;
 }

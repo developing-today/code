@@ -113,3 +113,23 @@ expect {
     List.all([0.U64, 10, 56, 146, 341, 511], |pattern|
         List.all(points, |start| List.all(points, |finish| prefix_oracle(start, finish, pattern))))
 }
+
+## At the same interior step, a two-shoulder pinch takes precedence.
+## Opening one shoulder exposes the opaque interior cell as the blocker.
+expect {
+    blocked_step = |cell| (cell.x == 1 and cell.y == 2) or (cell.x == 2 and cell.y == 2)
+    pinched_step = |cell| blocked_step(cell) or (cell.x == 2 and cell.y == 1)
+    origin = at(0, 0)
+    finish = at(3, 3)
+    match (
+        Visibility.visible_prefix(bounds, origin, finish, 4, pinched_step),
+        Visibility.visible_prefix(bounds, origin, finish, 4, blocked_step),
+    ) {
+        (Ok(pinched), Ok(interior)) =>
+            prefix_hit_key(pinched.hit) == (2, 1, 2, 2, 1)
+            and prefix_hit_key(interior.hit) == (1, 2, 2, 0, 0)
+            and List.map(pinched.cells, |cell| (cell.x, cell.y)) == [(0, 0), (1, 1)]
+            and List.map(interior.cells, |cell| (cell.x, cell.y)) == [(0, 0), (1, 1)]
+        _ => Bool.False
+    }
+}

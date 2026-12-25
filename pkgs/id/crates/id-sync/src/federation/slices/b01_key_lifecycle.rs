@@ -63,7 +63,7 @@ impl KeyGeneration {
     pub fn fingerprint(&self) -> String {
         let mut out = String::with_capacity(64);
         for b in self.verifying_key {
-            out.push_str(&format!("{b:02x}"));
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
         }
         out
     }
@@ -263,5 +263,196 @@ impl KeyLineage {
             generation: record.generation,
             fingerprint: record.fingerprint(),
         })
+    }
+}
+
+/// Point-in-time observability snapshot of a [`KeyLineage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyLineageSnapshot {
+    /// Total number of enrolled generations in the lineage.
+    pub total_generations: usize,
+    /// The newest enrolled generation number, if any.
+    pub current_generation: Option<Generation>,
+    /// Number of generations whose validity window covers `at`.
+    pub active_at_count: usize,
+    /// Number of superseded generations still covering `at` (overlap window).
+    pub overlapping_count: usize,
+    /// Number of generations whose validity window has ended at or before `at`.
+    pub expired_count: usize,
+    /// Whether at least one superseded generation is still active at `at`.
+    pub in_overlap_window: bool,
+    /// Earliest upcoming expiry (`valid_until > at`) across all generations.
+    pub next_expiry: Option<LogicalTime>,
+}
+
+impl KeyGeneration {
+    /// Whether this generation is unbounded (the current active generation).
+    #[must_use]
+    pub const fn is_current(&self) -> bool {
+        self.valid_until.is_none()
+    }
+
+    /// Whether this generation's signing window has closed at or before `at`.
+    #[must_use]
+    pub fn is_expired_at(&self, at: LogicalTime) -> bool {
+        self.valid_until.is_some_and(|until| at >= until)
+    }
+
+    /// Logical seconds remaining before `valid_until` at `at`, saturating at 0.
+    /// Returns `None` while this generation has no scheduled expiry.
+    #[must_use]
+    pub fn remaining_validity_at(&self, at: LogicalTime) -> Option<LogicalTime> {
+        self.valid_until.map(|until| until.saturating_sub(at))
+    }
+}
+
+impl KeyLineage {
+    /// Total number of enrolled generations in this lineage.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.generations.len()
+    }
+
+    /// Whether no generation has been enrolled yet.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.generations.is_empty()
+    }
+
+    /// Look up a specific generation record by its 1-based generation number.
+    #[must_use]
+    pub fn generation(&self, generation: Generation) -> Option<&KeyGeneration> {
+        let index = usize::try_from(generation.checked_sub(1)?).ok()?;
+        self.generations.get(index)
+    }
+
+    /// Return the generation numbers whose signing window covers `at`, oldest first.
+    #[must_use]
+    pub fn active_generations_at(&self, at: LogicalTime) -> Vec<Generation> {
+        self.generations
+            .iter()
+            .filter(|g| g.covers(at))
+            .map(|g| g.generation)
+            .collect()
+    }
+
+    /// Build a point-in-time observability snapshot of this lineage at `at`.
+    #[must_use]
+    pub fn snapshot_at(&self, at: LogicalTime) -> KeyLineageSnapshot {
+        let mut active_at_count = 0usize;
+        let mut overlapping_count = 0usize;
+        let mut expired_count = 0usize;
+        let mut next_expiry: Option<LogicalTime> = None;
+
+        for g in &self.generations {
+            if g.covers(at) {
+                active_at_count += 1;
+                if g.superseded_by.is_some() {
+                    overlapping_count += 1;
+                }
+            }
+            if g.is_expired_at(at) {
+                expired_count += 1;
+            }
+            if let Some(until) = g.valid_until {
+                if until > at {
+                    next_expiry = Some(next_expiry.map_or(until, |cur| cur.min(until)));
+                }
+            }
+        }
+
+        KeyLineageSnapshot {
+            total_generations: self.generations.len(),
+            current_generation: self.current().map(|g| g.generation),
+            active_at_count,
+            overlapping_count,
+            expired_count,
+            in_overlap_window: overlapping_count > 0,
+            next_expiry,
+        }
+    }
+}
+
+#[cfg(test)]
+mod observability_tests {
+    use super::*;
+
+    #[test]
+    fn empty_lineage_snapshot_reports_zeros() {
+        let lineage = KeyLineage::new();
+        assert!(lineage.is_empty());
+        assert_eq!(lineage.len(), 0);
+        assert_eq!(lineage.generation(0), None);
+        assert_eq!(lineage.generation(1), None);
+        assert!(lineage.active_generations_at(100).is_empty());
+        assert_eq!(
+            lineage.snapshot_at(100),
+            KeyLineageSnapshot {
+                total_generations: 0,
+                current_generation: None,
+                active_at_count: 0,
+                overlapping_count: 0,
+                expired_count: 0,
+                in_overlap_window: false,
+                next_expiry: None,
+            }
+        );
+    }
+
+    #[test]
+    fn rotation_overlap_and_expiry_are_observable() {
+        let mut lineage = KeyLineage::new();
+        let k1 = [1u8; 32];
+        let k2 = [2u8; 32];
+        assert_eq!(lineage.enroll(k1, 100), Ok(1));
+        assert_eq!(lineage.rotate(k2, 200, 50), Ok(2));
+        assert_eq!(lineage.len(), 2);
+        assert!(!lineage.is_empty());
+
+        let g1 = lineage.generation(1);
+        assert!(g1.is_some());
+        if let Some(g1) = g1 {
+            assert!(!g1.is_current());
+            assert!(!g1.is_expired_at(220));
+            assert_eq!(g1.remaining_validity_at(220), Some(30));
+            assert!(g1.is_expired_at(250));
+            assert_eq!(g1.remaining_validity_at(260), Some(0));
+        }
+        let g2 = lineage.generation(2);
+        assert!(g2.is_some());
+        if let Some(g2) = g2 {
+            assert!(g2.is_current());
+            assert_eq!(g2.remaining_validity_at(220), None);
+        }
+
+        // During overlap window [200, 250)
+        assert_eq!(lineage.active_generations_at(220), vec![1, 2]);
+        assert_eq!(
+            lineage.snapshot_at(220),
+            KeyLineageSnapshot {
+                total_generations: 2,
+                current_generation: Some(2),
+                active_at_count: 2,
+                overlapping_count: 1,
+                expired_count: 0,
+                in_overlap_window: true,
+                next_expiry: Some(250),
+            }
+        );
+
+        // After overlap closes at 250
+        assert_eq!(lineage.active_generations_at(250), vec![2]);
+        assert_eq!(
+            lineage.snapshot_at(250),
+            KeyLineageSnapshot {
+                total_generations: 2,
+                current_generation: Some(2),
+                active_at_count: 1,
+                overlapping_count: 0,
+                expired_count: 1,
+                in_overlap_window: false,
+                next_expiry: None,
+            }
+        );
     }
 }

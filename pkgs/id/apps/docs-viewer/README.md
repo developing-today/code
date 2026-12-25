@@ -3,8 +3,10 @@
 Pure multi-platform document viewer built on `pkgs/id/packages/id-pdf` (`Pdf`),
 `Ui`, `Line`, and `RocJson`. Compiles to `roc-world` (`program/docs-viewer.wasm`),
 `roc-web-wasm` (`web/docs-viewer-web.wasm`), and `roc-stdio`
-(`stdio/docs-viewer-stdio`) with zero WASM host imports and zero `0x1B` escape
-bytes on stdio.
+(`stdio/docs-viewer-stdio`) and declares all eight platforms in `app.toml`
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, `roc-ssh`; `default_surface = "semantic"` via `Ui.render_json`),
+with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 
 ## Features
 
@@ -31,3 +33,22 @@ bytes on stdio.
 - `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
 - `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
 - `status` / `quit` — inspect state or exit session
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "docs-viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, web adapter route `/docs-viewer`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/docs-viewer-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`, verified in `core/App.roc`)
+
+## Checks
+
+Run these commands in the pinned ID build environment on a Fleet runner, starting in `pkgs/id/apps/docs-viewer`:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

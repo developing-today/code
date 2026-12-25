@@ -12,7 +12,6 @@ export const SPRINT_HOLD_SEC = 1.1
 export const SPRINT_ACCEL = 220
 export const SPRINT_DECEL = 420
 export const SPRINT_TURN_RATE = 2.6
-export const WALL_STUN_SPEED = 290
 
 export function avatarRadiusPx(scaleClass = 'medium') {
   const ratio = Object.hasOwn(AVATAR_RADIUS_RATIO, scaleClass)
@@ -122,7 +121,7 @@ export function chairAt(actor, objects, requested) {
 }
 
 export function movement(p, api = {}) {
-  let air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
+  let stride = 0, air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
   let vx = 0, vy = 0, coasting = false
   let simTimeSec = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : 0
   let lastApiSim = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : null
@@ -276,8 +275,6 @@ export function movement(p, api = {}) {
         vx = stepVx; vy = stepVy
       }
     }
-    const moveSpeed = Math.hypot(stepVx, stepVy)
-    const impactStun = moveSpeed > WALL_STUN_SPEED
     air = Math.max(0, air - safeDt)
     p.jump = air ? Math.sin(air / .54 * Math.PI) * 58 : 0
     const oldX = p.x, oldY = p.y
@@ -298,14 +295,14 @@ export function movement(p, api = {}) {
           (q.y < 220 && (q.x < -WAREHOUSE_HALF_W + 20 || q.x > WAREHOUSE_W * 2147483647 || q.y < -WAREHOUSE_H * 2147483647 || (q.y > 195 && Math.abs(q.x) > 49))) ||
           (q.y >= 220 && (
             (q.x <= -60 && q.y <= 1852 && readState('arcade', false) && !(p.x > -72 && q.x > p.x)) ||
-            (q.x >= 1888 && q.y <= 1312 && readState('den', false) && !(p.x < 1900 && q.x < p.x))
+            (q.x >= 828 && q.y <= 1312 && readState('den', false) && !(p.x < 840 && q.x < p.x))
           )) ||
           (q.y >= 220 && (q.x < -1440 || q.x > 3052 || q.y > 5316))
+        // Cancel only the blocked component so a held stick slides along
+        // walls and furniture without storing momentum or disabling controls.
         if (hitBounds) {
-          if (impactStun) {
-            p.x = stepStartX; p.y = stepStartY
-            trip(); tripped = true; break
-          }
+          if (axis === 'x') vx = 0
+          else vy = 0
           continue
         }
         let blocked = false
@@ -313,6 +310,7 @@ export function movement(p, api = {}) {
           if (!o || !o.solid || gap(q, o) >= r) continue
           const inside = gap(p, o) < r
           if (o.kind === 'chair' && (inside || p.jump > 18)) continue
+          if (o.surfaceHeight && (inside || p.jump >= o.surfaceHeight)) continue
           if (o.kind === 'rail' || o.kind === 'gate') {
             if (inside || p.jump > 32) continue
             // Low rail/gate impact while running or sprinting trips.
@@ -325,27 +323,32 @@ export function movement(p, api = {}) {
             }
           }
           if (!inside || gap(q, o) <= gap(p, o)) {
-            if (impactStun && !inside) {
-              p.x = stepStartX
-              p.y = stepStartY
-              trip()
-              tripped = true
-              break
-            }
             blocked = true
             break
           }
         }
         if (tripped) break
         if (!blocked) p[axis] = q[axis]
+        else if (axis === 'x') vx = 0
+        else vy = 0
       }
       if (tripped) break
     }
     if (tripped) return
-    p.moving = safeDt > 0 && Math.hypot(p.x - oldX, p.y - oldY) > safeDt
+    // Advance the local walk cycle from distance actually travelled. A
+    // blocked stick or a dropped render frame must not skate the feet.
+    const travelled = Math.hypot(p.x - oldX, p.y - oldY)
+    p.moving = safeDt > 0 && travelled > safeDt
+    if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
     if (p.moving) {
       const faceDir = Math.hypot(vx, vy) > RUN_SPEED + 1 ? vx / Math.hypot(vx, vy) : x
       if (Math.abs(faceDir) > .15) p.face = Math.sign(faceDir)
+    }
+    // Feet can land on a low tabletop, then walk off either edge. A
+    // grounded approach still collides with the base, even at full sprint.
+    for (const o of list) {
+      if (o?.surfaceHeight && o.solid && gap(p, o) < r)
+        p.jump = Math.max(p.jump, o.surfaceHeight)
     }
     // Resolve balance once per landing, on the first actual movement.
     // A held direction or drink-induced sway can be moving on touchdown.
@@ -361,6 +364,7 @@ export function movement(p, api = {}) {
     sit,
     stand,
     seat: () => seated,
+    stride: () => stride,
     speed: () => Math.hypot(vx, vy),
     sprinting: () => Math.hypot(vx, vy) > RUN_SPEED + 1,
     rngSeed: () => rngSeed,
@@ -402,7 +406,7 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
+const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
 const CATEGORY_PRIMARY_GENRE = Object.freeze({
   game: 'arcade',
   tool: 'productivity',

@@ -14,6 +14,23 @@ public class GoogleSignInTest {
                 GoogleSignIn.normalizeFailureReason("   \t\n ", "fallback"));
         assertEquals("Google sign-in failed.",
                 GoogleSignIn.normalizeFailureReason(null, null));
+        assertEquals("Google sign-in failed.",
+                GoogleSignIn.normalizeFailureReason("  ", "   \t "));
+        assertEquals("trimmed fallback",
+                GoogleSignIn.normalizeFailureReason(null, "  trimmed fallback  "));
+    }
+
+    @Test public void sessionUnchangedAndDialogMessageHelpersHandleNulls() {
+        assertTrue(GoogleSignIn.isSessionUnchanged(null, null));
+        assertTrue(GoogleSignIn.isSessionUnchanged(null, ""));
+        assertTrue(GoogleSignIn.isSessionUnchanged("tok-1", "tok-1"));
+        assertFalse(GoogleSignIn.isSessionUnchanged("tok-1", "tok-2"));
+        assertFalse(GoogleSignIn.isSessionUnchanged("", "tok-1"));
+
+        assertEquals("Network down\n\nYour device ID and saves are still here.",
+                GoogleSignIn.formatFailureDialogMessage("  Network down ", "fallback"));
+        assertEquals("Google sign-in failed.\n\nYour device ID and saves are still here.",
+                GoogleSignIn.formatFailureDialogMessage(" ", " "));
     }
 
     @Test public void nullActivityAndCloseLifecycleAreSafeNoOps() {

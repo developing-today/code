@@ -2,15 +2,22 @@
 id = "hnefatafl"
 name = "Hnefatafl"
 version = "0.1.0"
-description = "A deterministic Hnefatafl rules core for id-worlds."
+description = "Viking tafl siege on the 11 by 11 board: the attackers close in with custodial captures while the defenders guide their king to a corner."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"
 source = "program/"
 
+[interfaces.web]
+mode = "adapter"
+route = "/hnefatafl"
+
 [platforms]
-supported = ["roc-world"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "screen"
 line_mode = true
+wasm_bundle = "web/hnefatafl-web.wasm"
 purity = "pure"
 permissions = []

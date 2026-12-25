@@ -8,6 +8,10 @@
 ## documents — in every program. This module keeps that in one place.
 ##
 ## Everything here is pure; the app owns its model and decides when to send.
+##
+## ABI boundary: pure Roc capability-protocol helper for the `plaza_wants` /
+## `roc_wants` JSON wire contract in ./ABI.md (`plaza_*`, v1) and ./platform.roc;
+## defines no raw Wasm exports or FFI symbols directly.
 import RocJson
 RocCap := {
 	next : U64,
@@ -219,6 +223,71 @@ RocCap := {
 	is_empty : RocCap -> Bool
 	is_empty = |session| List.is_empty(session.pending)
 
+	## Number of outstanding requests in the session.
+	pending_count : RocCap -> U64
+	pending_count = |session| List.len(session.pending)
+
+	## Whether a specific request `id` is currently outstanding.
+	is_pending : RocCap, Str -> Bool
+	is_pending = |session, id| List.any(session.pending, |entry| entry.id == id)
+
+	## Whether any outstanding request targets capability `cap`.
+	has_pending_cap : RocCap, Str -> Bool
+	has_pending_cap = |session, cap| List.any(session.pending, |entry| entry.cap == cap)
+
+	## Retire all pending requests for capability `cap`, preserving `next`.
+	cancel_cap : RocCap, Str -> RocCap
+	cancel_cap = |session, cap|
+		{ next: session.next, pending: List.keep_if(session.pending, |entry| entry.cap != cap) }
+
+	## Build the `{"v":1,"subscribe":[...],"requests":[...]}` wants document
+	## combining subscriptions and outstanding session requests.
+	wants_document : List(Str), RocCap -> RocJson
+	wants_document = |subscriptions, session|
+		RocJson.Object([
+			{ key: "v", value: RocJson.Number("1") },
+			{ key: "subscribe", value: RocJson.Array(List.map(subscriptions, |sub| RocJson.String(sub))) },
+			{ key: "requests", value: RocJson.Array(requests(session)) },
+		])
+
+	## Encode `wants_document` to JSON text, falling back to an empty wants
+	## envelope if encoding exceeds the output budget.
+	wants_json : List(Str), RocCap -> Str
+	wants_json = |subscriptions, session| match RocJson.encode(wants_document(subscriptions, session)) {
+		Ok(text) => text
+		Err(_) => "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+	}
+
+	## Placeholder returned by `parse_result` when an event is not a capability
+	## result envelope.
+	no_result : { is_result : Bool, id : Str, ok : Bool, value : RocJson, error : Str }
+	no_result = { is_result: Bool.False, id: "", ok: Bool.False, value: RocJson.Null, error: "" }
+
+	## Decode a server capability result envelope
+	## `{"cap":"result","id":...,"ok":true,"value":...}` or
+	## `{"cap":"result","id":...,"ok":false,"error":...}`. Any other event text
+	## returns `no_result`.
+	parse_result : Str -> { is_result : Bool, id : Str, ok : Bool, value : RocJson, error : Str }
+	parse_result = |text| match RocJson.decode(text) {
+		Ok(doc) =>
+			if string_field(doc, "cap") == "result" {
+				value = match RocJson.get(doc, "value") {
+					Ok(found) => found
+					Err(_) => RocJson.Null
+				}
+				{
+					is_result: Bool.True,
+					id: string_field(doc, "id"),
+					ok: bool_field(doc, "ok"),
+					value: value,
+					error: string_field(doc, "error"),
+				}
+			} else {
+				no_result
+			}
+		Err(_) => no_result
+	}
+
 	route : List({ id : Str, cap : Str, document : RocJson }), Str -> Str
 	route = |pending, id|
 		List.fold(pending, "", |found, entry| if found == "" and entry.id == id { entry.cap } else { found })
@@ -305,3 +374,40 @@ expect !RocCap.cap_state("{\"kind\":\"tick\",\"version\":1,\"granted\":{\"x\":{}
 expect !RocCap.cap_state("{\"kind\":\"cap_state\",\"version\":2,\"granted\":{},\"optional\":{}}").known
 expect !RocCap.cap_state("not json").known
 expect !RocCap.optional_granted(RocCap.no_grants, "forecast-cache")
+
+# --- Inline expect tests: pending bookkeeping, wants_json, and parse_result ---
+
+expect {
+	s1 = RocCap.issue(RocCap.empty, "time.now")
+	s2 = RocCap.issue(RocCap.attach(s1.session, s1.id, RocCap.now_request(s1.id)), "world.info")
+	session = RocCap.attach(s2.session, s2.id, RocCap.world_request(s2.id))
+	RocCap.pending_count(session) == 2
+		and RocCap.is_pending(session, "r0")
+		and RocCap.has_pending_cap(session, "world.info")
+		and !RocCap.has_pending_cap(session, "players.list")
+		and RocCap.pending_count(RocCap.cancel_cap(session, "time.now")) == 1
+		and !RocCap.is_pending(RocCap.cancel_cap(session, "time.now"), "r0")
+}
+
+expect {
+	issued = RocCap.issue(RocCap.empty, "time.now")
+	session = RocCap.attach(issued.session, issued.id, RocCap.now_request(issued.id))
+	encoded = RocCap.wants_json(["time.tick:500"], session)
+	match RocJson.decode(encoded) {
+		Ok(doc) => List.len(RocCap.list_field(doc, "subscribe")) == 1 and List.len(RocCap.list_field(doc, "requests")) == 1
+		Err(_) => Bool.False
+	}
+}
+
+expect {
+	res = RocCap.parse_result("{\"cap\":\"result\",\"id\":\"r0\",\"ok\":true,\"value\":{\"ms\":42}}")
+	res.is_result and res.ok and res.id == "r0" and RocCap.number_text(res.value, "ms") == "42"
+}
+
+expect {
+	res = RocCap.parse_result("{\"cap\":\"result\",\"id\":\"r1\",\"ok\":false,\"error\":\"denied\"}")
+	res.is_result and !res.ok and res.id == "r1" and res.error == "denied"
+}
+
+expect !RocCap.parse_result("{\"cap\":\"time.tick\"}").is_result
+expect !RocCap.parse_result("not json").is_result

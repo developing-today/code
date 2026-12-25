@@ -21,7 +21,8 @@ Commands are for the seat whose turn it is.
 - `new` starts the next game; `reset` returns to the seed's first game.
 
 Cards are a rank then a suit: `AC`, `7D`, `10H` or `TH`, `KS`, and `JK` for a
-joker. Commands are not case sensitive.
+joker. Commands are not case sensitive. `stdio/main.roc` exposes
+`Game.stdio_program` directly.
 
 ## Rules
 
@@ -41,18 +42,36 @@ joker. Commands are not case sensitive.
 - At the end of a hand, cards left in both partners' hands count against the
   team. The hand also ends when the stock runs out.
 
-## State and records
+## State, Wants, Records, and Snapshots
 
-`records()` reports the hand, dealer, seat to move, phase, scores, red threes,
-each team's melds, hand sizes, stock, pile size and top card, whether the pile
-is frozen, the last hand's result, the winner and a hash. No card held in a
-hand appears in the records; the view shows one seat's hand at a time.
+- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host
+  clock or capability requests).
+- **`records`**: Emits JSON with `app_id` (`"canasta"`), `seed`, `game`
+  (string), `hand`, `dealer`, `turn`, `phase` (`"draw"`, `"play"`, `"over"`,
+  `"done"`), `viewer`, `scores`, `red_threes`, `melds`, `hand_sizes`, `stock`,
+  `pile_size`, `pile_top`, `frozen`, `last_hand`, `winner` (string or `null`),
+  `message`, `hash` (string), `history_length`, and `app_result`
+  (`app_id: "canasta"`, `result_kind: "score"`,
+  `players: ["p1", "p2", "p3", "p4"]`,
+  `outcome` in `"finished" | "in_progress"`, `summary`). No card held in a hand
+  appears in `records`; the view shows one seat's hand at a time.
+- **`snapshot` / `restore`**: Encodes JSON
+  `{"version": 1, "seed": <u64>, "history": [<canonical commands>], "hash": "<u64>"}`.
+  `restore` validates all four required keys and `version == 1`, replays
+  `history` (requiring every step to change state), verifies
+  `rebuilt.history == history` and the replay `hash`, and falls back to
+  `init(0)` on any parse, validation, replay, or hash failure.
 
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+## Platforms, Build, and Test
 
-## Build and test
+Declared in `app.toml`:
+
+- **App ID / Route**: `canasta` (`version = "0.1.0"`, `[program] kind = "roc-world"`,
+  `source = "program/"`, web adapter route `/canasta`,
+  `wasm_bundle = "web/canasta-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+  (`default_surface = "text"`, `line_mode = true`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 From the repository root (remote CI is the supported verification path):
 
@@ -64,7 +83,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/program/build.sh
 node pkgs/id/apps/canasta/test-web.mjs
 ```
 
-`test-web.mjs` plays whole games to 5000 on five seeds with a simple test-only
-player, mixing in viewer switches and illegal input, and compares the browser
-build with an independent JavaScript port after every command, including a
-check that no hand leaks into the records.
+- `roc test pkgs/id/apps/canasta/game/main.roc` runs the 13 inline `expect`
+  tests in `game/Game.roc`.
+- `program/build.sh` produces `program/canasta.wasm` and `web/build.sh`
+  produces `web/canasta-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `stdio/build.sh` produces `stdio/canasta-stdio` (`--target=x64musl`).
+- `test-web.mjs` plays whole games to 5000 on five seeds with a simple test-only
+  player, mixing in viewer switches and illegal input, and compares the browser
+  build with an independent JavaScript port after every command, including a
+  check that no hand leaks into the records.

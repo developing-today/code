@@ -14,3 +14,5 @@ mv freecell-web.wasm.opt freecell-web.wasm
 $WASM_TOOLS strip freecell-web.wasm -o freecell-web.wasm.stripped
 mv freecell-web.wasm.stripped freecell-web.wasm
 $WASM_TOOLS validate freecell-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget freecell freecell-web.wasm

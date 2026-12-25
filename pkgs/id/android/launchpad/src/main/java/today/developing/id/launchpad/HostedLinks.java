@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -25,7 +26,7 @@ final class HostedLinks {
             "/try/(?:[a-z0-9][a-z0-9_-]*+/)*+(?:[a-z0-9][a-z0-9_-]*+\\.html)?");
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final Pattern DIR_ALIAS = Pattern.compile(
-            "/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
+            "/try(?:/(?:live|live/races|super|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
             + "community|graph|player|tables|realms|platforms))?");
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
@@ -86,7 +87,9 @@ final class HostedLinks {
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return false;
         String path = uri.getRawPath();
         if (path == null) return false;
+        // The leaderboard and replay player verify receipts from this exact origin.
         return path.equals("/version") || path.equals("/.well-known/id-graph")
+                || path.equals("/.well-known/id-run-keys.json")
                 || (path.startsWith("/try/") && !path.contains("%")
                 && !path.contains("//") && !path.contains("/.") && !path.equals("/try/store/google.mjs"));
     }
@@ -95,6 +98,11 @@ final class HostedLinks {
         if (!resourceUri(uri)) return false;
         String path = uri.getRawPath();
         return PAGE.matcher(path).matches() || path.equals("/try/realms/hollow") || path.equals("/try/realms/expedition");
+    }
+
+    static boolean isSameOrigin(String value) {
+        URI uri = https(value);
+        return uri != null && Catalog.ORIGIN.equals("https://" + uri.getRawAuthority());
     }
 
     static boolean resource(String value) {
@@ -169,17 +177,145 @@ final class HostedLinks {
         return url != null && url.startsWith(prefix) && HEX_64.matcher(url.substring(prefix.length())).matches();
     }
 
+    static String handoffTicket(String url) {
+        if (!handoff(url)) return null;
+        return url.substring((Catalog.STORE + "?android=").length());
+    }
+
+    static boolean hasApproveLinkParam(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String rawQuery = queryOfRaw(url);
+        if (rawQuery == null || rawQuery.isEmpty()) return false;
+        for (String item : rawQuery.split("&", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (key != null && "approve-link".equalsIgnoreCase(key)) return true;
+            try {
+                String fallback = URLDecoder.decode(pair[0], "UTF-8");
+                if ("approve-link".equalsIgnoreCase(fallback)) return true;
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Ignore malformed sibling keys while continuing to scan the rest of the query.
+            }
+        }
+        return false;
+    }
+
+    static boolean hasStoreAuthParam(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String rawQuery = queryOfRaw(url);
+        if (rawQuery == null || rawQuery.isEmpty()) return false;
+        for (String item : rawQuery.split("[&;]", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (isStoreAuthKey(key)) return true;
+            try {
+                String fallback = URLDecoder.decode(pair[0], "UTF-8");
+                if (isStoreAuthKey(fallback)) return true;
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Ignore malformed sibling keys while scanning the rest of the query.
+            }
+        }
+        return false;
+    }
+
+    private static boolean isStoreAuthKey(String key) {
+        if (key == null) return false;
+        String trimmed = key.trim();
+        return "android".equalsIgnoreCase(trimmed)
+                || "pair".equalsIgnoreCase(trimmed)
+                || "native-google".equalsIgnoreCase(trimmed);
+    }
+
+    static String sameDeviceApproveTicket(String url) {
+        if (url == null || url.isEmpty() || CONTROL_OR_UNSAFE_URL.matcher(url).find()) return null;
+        String canon = canonical(url);
+        if (canon == null) return null;
+        URI uri = URI.create(canon);
+        if (!"/try/store/".equals(uri.getRawPath())) return null;
+        String rawQuery = uri.getRawQuery();
+        if (rawQuery == null || rawQuery.isEmpty()) return null;
+        String ticket = null;
+        for (String item : rawQuery.split("&", -1)) {
+            if (item.isEmpty()) continue;
+            String[] pair = item.split("=", 2);
+            String key = decodeQueryComponentStrict(pair[0]);
+            if (key == null || key.isEmpty()) return null;
+            String value = pair.length == 2 ? decodeQueryComponentStrict(pair[1]) : "";
+            if (value == null) return null;
+            String lowerKey = key.toLowerCase(Locale.ROOT);
+            if ("android".equals(lowerKey) || "pair".equals(lowerKey) || "native-google".equals(lowerKey)) {
+                return null;
+            }
+            if ("approve-link".equalsIgnoreCase(key)) {
+                if (ticket != null || !"approve-link".equals(key) || !HEX_64.matcher(value).matches()) {
+                    return null;
+                }
+                ticket = value;
+            }
+        }
+        return ticket;
+    }
+
+    private static String decodeQueryComponentStrict(String raw) {
+        if (raw == null) return null;
+        int len = raw.length();
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(len);
+        for (int i = 0; i < len; ) {
+            char c = raw.charAt(i);
+            if (c == '+') {
+                return null;
+            }
+            if (c == '%') {
+                if (i + 2 >= len) return null;
+                int hi = Character.digit(raw.charAt(i + 1), 16);
+                int lo = Character.digit(raw.charAt(i + 2), 16);
+                if (hi < 0 || lo < 0) return null;
+                bytes.write((hi << 4) | lo);
+                i += 3;
+            } else if (c < 0x80) {
+                bytes.write(c);
+                i++;
+            } else {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                bytes.write(utf8, 0, utf8.length);
+                i++;
+            }
+        }
+        try {
+            java.nio.charset.CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+            return decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString();
+        } catch (java.nio.charset.CharacterCodingException invalidUtf8) {
+            return null;
+        }
+    }
+
+    static boolean isApproveSourcePage(String url) {
+        String canon = canonical(url);
+        if (canon == null || handoff(url) || handoff(canon) || hasApproveLinkParam(url)) return false;
+        String path = URI.create(canon).getRawPath();
+        return "/try/store/".equals(path) || "/try/community/".equals(path);
+    }
+
+    static boolean isSameDeviceApproveUrl(String url) {
+        return sameDeviceApproveTicket(url) != null;
+    }
+
     // A caller can launch an exported activity explicitly, bypassing its manifest filter.
     // Always rebuild from public coordinates before giving the app session a destination.
     static String incoming(String value) {
         if (value != null && value.startsWith("id:")) return compact(value);
+        String raw = value;
         value = canonical(value);
-        if (value == null) return null;
+        if (value == null || hasApproveLinkParam(value) || hasApproveLinkParam(raw)) return null;
         URI uri = URI.create(value);
         try {
             Map<String, String> query = Catalog.parameters(uri);
             if (query == null || query.containsKey("android") || query.containsKey("native-google")
-                    || query.containsKey("pair")) return null;
+                    || query.containsKey("pair") || query.containsKey("approve-link")) return null;
             String safe = share(value);
             // A mistyped profile or page ID should never open the viewer’s own profile or list.
             if (query.containsKey("id") && (PROFILE.equals(safe) || PAGES.equals(safe))) return null;
@@ -221,6 +357,8 @@ final class HostedLinks {
         String origin() { return origin; }
         String targetLabel() { return summary; }
         boolean canOpen() { return kind != LinkKind.INVALID && canonicalUrl != null; }
+        boolean isExternal() { return kind == LinkKind.EXTERNAL; }
+        boolean isHandoff() { return kind == LinkKind.HANDOFF; }
 
         @Override public boolean equals(Object other) {
             if (this == other) return true;
@@ -265,6 +403,14 @@ final class HostedLinks {
             this.message = message == null ? "" : message;
             this.retryUrl = retryUrl;
             this.canRetry = canRetry && retryUrl != null;
+        }
+
+        boolean isSuccess() { return outcome == HandoffOutcome.SUCCESS; }
+
+        boolean isFailure() {
+            return outcome == HandoffOutcome.EXPIRED
+                    || outcome == HandoffOutcome.CANCELLED
+                    || outcome == HandoffOutcome.FAILED;
         }
 
         @Override public boolean equals(Object other) {
@@ -485,6 +631,9 @@ final class HostedLinks {
         if (canon == null) {
             return invalidPreview(raw, "Unsupported Launchpad destination");
         }
+        if (hasApproveLinkParam(canon) || hasApproveLinkParam(raw)) {
+            return invalidPreview(raw, "Open approval links directly from your Launchpad account or profile");
+        }
         URI canonUri = URI.create(canon);
         String path = canonUri.getRawPath();
         Map<String, String> query = null;
@@ -569,12 +718,13 @@ final class HostedLinks {
      */
     static String safeHandoffRetryUrl(String candidate) {
         if (candidate == null || candidate.trim().isEmpty()
-                || CONTROL_OR_UNSAFE_URL.matcher(candidate).find()) {
+                || CONTROL_OR_UNSAFE_URL.matcher(candidate).find()
+                || hasApproveLinkParam(candidate)) {
             return null;
         }
         if (handoff(candidate)) return candidate;
         String canon = canonical(candidate);
-        if (canon == null) return null;
+        if (canon == null || hasApproveLinkParam(canon)) return null;
         URI uri = URI.create(canon);
         String rawQuery = uri.getRawQuery();
         if (hasNonGetMarker(rawQuery) || hasCrossOriginRedirect(rawQuery)) return null;
@@ -718,6 +868,8 @@ final class HostedLinks {
                 if (!player && out.length() == base.length() && "1".equals(query.get("appearance"))) {
                     return APPEARANCE;
                 }
+            } else if (path.equals("/try/live/races/") && CatalogRouting.isCourse(query.get("game"))) {
+                out.append("?game=").append(query.get("game"));
             } else if (base.equals(PAGES) || base.equals(PROFILE)) {
                 String id = query.get("id");
                 if (id != null && (base.equals(PAGES) ? HEX_32 : USER_ID).matcher(id).matches()) {
@@ -743,7 +895,25 @@ final class HostedLinks {
         "usw1-1.relay.n0.iroh.link",
         "euc1-1.relay.n0.iroh.link",
         "aps1-1.relay.n0.iroh.link",
+        "relay.security.cab",
     };
+
+    private static final List<String> IROH_RELAY_PING_HOST_LIST =
+            Collections.unmodifiableList(Arrays.asList(IROH_RELAY_PING_HOSTS));
+
+    /** Immutable view of the public Iroh relay hosts allowed for latency pings. */
+    static List<String> irohRelayPingHosts() {
+        return IROH_RELAY_PING_HOST_LIST;
+    }
+
+    /** True when {@code host} exactly matches a canonical public Iroh relay host. */
+    static boolean isIrohRelayHost(String host) {
+        if (host == null) return false;
+        for (String relayHost : IROH_RELAY_PING_HOSTS) {
+            if (relayHost.equals(host)) return true;
+        }
+        return false;
+    }
 
     /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
     static boolean irohRelayPing(String currentUrl, String requestUrl) {
@@ -764,14 +934,7 @@ final class HostedLinks {
         String authority = uri.getRawAuthority();
         String host = uri.getHost();
         if (authority == null || host == null || !host.equals(authority)) return false;
-        boolean allowed = false;
-        for (String relayHost : IROH_RELAY_PING_HOSTS) {
-            if (relayHost.equals(host)) {
-                allowed = true;
-                break;
-            }
-        }
-        if (!allowed) return false;
+        if (!isIrohRelayHost(host)) return false;
         return "/ping".equals(uri.getRawPath());
     }
 }

@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
 
 ## Tunnel Digger: dig through soil, pump up the burrowers, drop apples.
 ##
@@ -104,16 +107,16 @@ soil_solid = |soil, x, y| List.get(soil, cell(x, y)) ?? Bool.True
 
 level_layout : U64, U64 -> Level
 level_layout = |seed, lv| {
-    soil = List.map(range(0, width * height), |i| i >= width)
-    caves = List.fold(range(0, lv + 1), { soil, enemies: [] }, |acc, e| {
+    soil = List.map(RocList.range(0, width * height), |i| i >= width)
+    caves = List.fold(RocList.range(0, lv + 1), { soil, enemies: [] }, |acc, e| {
         r = roll(seed, lv, e)
         y = List.get([9.U64, 5, 7, 3], e) ?? 0
         x0 = r % (width - 5)
         x = x0 + 1 + (r / 128) % 2
-        tunnel = List.fold(range(x0, x0 + 4), acc.soil, |current, tx| set_bool(current, cell(tx, y), Bool.False))
+        tunnel = List.fold(RocList.range(x0, x0 + 4), acc.soil, |current, tx| set_bool(current, cell(tx, y), Bool.False))
         { soil: tunnel, enemies: List.append(acc.enemies, { id: e, x, y, home_x: x, home_y: y, inflate: 0 }) }
     })
-    apples = List.fold(range(0, 200), [], |acc, k| {
+    apples = List.fold(RocList.range(0, 200), [], |acc, k| {
         r = roll(seed, lv, 100 + k)
         x = r % width
         y = 2 + (r / 16) % 7
@@ -214,9 +217,9 @@ apple_tick = |m, a| {
 
 apples_stage : Model -> { model : Model, killed : Bool }
 apples_stage = |m| {
-    order = List.fold(range(0, height), [], |all, row| {
+    order = List.fold(RocList.range(0, height), [], |all, row| {
         y = height - 1 - row
-        List.fold(range(0, width), all, |acc, x|
+        List.fold(RocList.range(0, width), all, |acc, x|
             List.concat(acc, List.keep_if(m.apples, |a| a.x == x and a.y == y)))
     })
     List.fold(order, { model: m, killed: Bool.False }, |acc, a| if acc.killed { acc } else { apple_tick(acc.model, a) })
@@ -226,7 +229,7 @@ Dist : { values : List(U64), queue : List(Point) }
 distances : Model -> List(U64)
 distances = |m| {
     start = point(m.px, m.py)
-    values = set_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
+    values = RocList.replace_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
     walk(m, { values, queue: [start] }, 0)
 }
 
@@ -240,7 +243,7 @@ walk = |m, search, cursor| match List.get(search.queue, cursor) {
             Ok(n) => {
                 idx = cell(n.x, n.y)
                 if (List.get(acc.values, idx) ?? 999) == 999 and !soil_solid(m.soil, n.x, n.y) and !apple_at(m, n.x, n.y) {
-                    { values: set_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
+                    { values: RocList.replace_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
                 } else { acc }
             }
         })
@@ -305,10 +308,10 @@ act = |m, action| {
 
 pointer : Model, RocJson -> Model
 pointer = |m, value| {
-    x = number_field(value, "x")
-    y = number_field(value, "y")
-    button = string_field(value, "button")
-    if string_field(value, "event") != "release" or !has_numeric_field(value, "x") or !has_numeric_field(value, "y") or x >= width or y >= height {
+    x = RocJson.get_number_u64_or(value, "x", 0)
+    y = RocJson.get_number_u64_or(value, "y", 0)
+    button = RocJson.get_string_or(value, "button", "")
+    if RocJson.get_string_or(value, "event", "") != "release" or !RocJson.has_number_u64(value, "x") or !RocJson.has_number_u64(value, "y") or x >= width or y >= height {
         m
     } else if button == "secondary" or (button == "primary" and x == m.px and y == m.py) { act(m, 4) }
     else if button == "primary" {
@@ -323,7 +326,7 @@ update = |m, _seat, raw| {
     if raw == " " {
         act(m, 4)
     } else {
-        text = lower(Str.trim(raw))
+        text = RocText.lowercase(Str.trim(raw))
         match text {
             "w" | "up" | "\u(1b)[a" => act(m, 0)
             "a" | "left" | "\u(1b)[d" => act(m, 1)
@@ -331,15 +334,16 @@ update = |m, _seat, raw| {
             "d" | "right" | "\u(1b)[c" => act(m, 3)
             "p" | "pump" => act(m, 4)
             "." | "wait" => act(m, 5)
-            "restart" | "reset" => init(m.seed)
+            "restart" | "reset" | "r" => init(m.seed)
+            "next" => if m.phase == "play" { m } else { init((m.seed + 1) % 1000000) }
             _ => match Str.split_on(text, " ") {
                 ["new", seed_text] => match U64.from_str(seed_text) {
                     Ok(seed) => if seed < 1000000 { init(seed) } else { m }
                     Err(_) => m
                 }
                 _ => match RocJson.decode(text) {
-                    Ok(value) => if string_field(value, "type") == "pointer" { pointer(m, value) }
-                        else if string_field(value, "cap") == "time.tick" { act(m, 5) } else { m }
+                    Ok(value) => if RocJson.get_string_or(value, "type", "") == "pointer" { pointer(m, value) }
+                        else if RocJson.get_string_or(value, "cap", "") == "time.tick" { act(m, 5) } else { m }
                     Err(_) => m
                 }
             }
@@ -353,12 +357,18 @@ rows_text = |m| {
     fruit = List.fold(m.apples, dirt, |grid, a| set_str(grid, cell(a.x, a.y), if a.state == 0 { "a" } else { "A" }))
     monsters = List.fold(m.enemies, fruit, |grid, e| set_str(grid, cell(e.x, e.y), if e.inflate == 0 { "e" } else { e.inflate.to_str() }))
     grid = set_str(monsters, cell(m.px, m.py), "@")
-    List.map(range(0, height), |y| Str.join_with(List.sublist(grid, { start: y * width, len: width }), ""))
+    List.map(RocList.range(0, height), |y| Str.join_with(List.sublist(grid, { start: y * width, len: width }), ""))
 }
 
 view : Model -> Str
-view = |m| Str.join_with(List.concat(
-    ["TUNNEL DIGGER · level ${m.level.to_str()} · score ${m.score.to_str()} · lives ${m.lives.to_str()}"], rows_text(m)), "\n")
+view = |m| {
+    banner = if m.phase == "won" { "YOU WIN! All 3 levels cleared. [Next] new field  [Reset] replay" }
+        else if m.phase == "over" { "GAME OVER. [Next] new field  [Reset] retry" }
+        else { "Pop every burrower: pump x4, or drop an apple on them." }
+    Str.join_with(List.concat(
+        ["TUNNEL DIGGER · level ${m.level.to_str()}/3 · score ${m.score.to_str()} · lives ${m.lives.to_str()} · burrowers ${List.len(m.enemies).to_str()}"],
+        List.concat(rows_text(m), [banner, "[<][^][v][>] dig  [Pump] P/space  [Wait] .  [Reset] R"])), "\n")
+}
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
@@ -367,14 +377,14 @@ numbers : List(U64) -> RocJson
 numbers = |vals| RocJson.Array(List.map(vals, |v| RocJson.Number(v.to_str())))
 
 records : Model -> Str
-records = |m| encode(RocJson.Object([
+records = |m| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("tunnel-digger") },
     { key: "tick", value: RocJson.Number(m.tick.to_str()) },
     { key: "level", value: RocJson.Number(m.level.to_str()) },
     { key: "score", value: RocJson.Number(m.score.to_str()) },
     { key: "lives", value: RocJson.Number(m.lives.to_str()) },
     { key: "phase", value: RocJson.String(m.phase) },
-    { key: "rows", value: RocJson.Array(List.map(rows_text(m), |row| RocJson.String(row))) },
+    { key: "rows", value: RocJson.from_strings(rows_text(m)) },
     { key: "digger", value: numbers([m.px, m.py, m.face]) },
     { key: "enemies", value: RocJson.Array(List.map(m.enemies, |e| numbers([e.id, e.x, e.y, e.inflate]))) },
     { key: "apples", value: RocJson.Array(List.map(m.apples, |a| numbers([a.id, a.x, a.y, a.state, a.wob, a.fell, a.crushed]))) },
@@ -386,28 +396,28 @@ records = |m| encode(RocJson.Object([
         { key: "outcome", value: RocJson.String(if m.phase == "play" { "in_progress" } else if m.phase == "won" { "won" } else { "lost" }) },
         { key: "summary", value: RocJson.String("level ${m.level.to_str()} · tick ${m.tick.to_str()}") },
     ]) },
-]))
+]), "{}")
 
 wants : Model -> Str
 wants = |m| if m.phase == "play" { "{\"subscribe\":[\"time.tick:400\"]}" } else { "{\"subscribe\":[]}" }
 
 snapshot : Model -> Str
-snapshot = |m| encode(RocJson.Object([
+snapshot = |m| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(m.seed.to_str()) },
     { key: "tick", value: RocJson.Number(m.tick.to_str()) },
     { key: "score", value: RocJson.Number(m.score.to_str()) },
     { key: "actions", value: RocJson.String(Str.join_with(List.map(m.log, |a| a.to_str()), "")) },
-]))
+]), "{}")
 
 restore : Str -> Model
 
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
-        replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
+        ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.get_number_u64_or(doc, "seed", 0) < 1000000
+        replayed = if ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
         match replayed {
-            Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
+            Ok(m) => if m.tick == RocJson.get_number_u64_or(doc, "tick", 0) and m.score == RocJson.get_number_u64_or(doc, "score", 0) { m } else { init(0) }
             Err(_) => init(0)
         }
     }
@@ -426,17 +436,8 @@ replay = |seed, digits| List.fold(Str.to_utf8(digits), Ok(init(seed)), |acc, b| 
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
@@ -447,22 +448,6 @@ set_str = |list, i, v| match List.set(list, i, v) {
     Err(_) => list
 }
 
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -474,9 +459,6 @@ run = |seed, digits| match replay(seed, digits) {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 winning_runs : List({ seed : U64, actions : Str, score : U64, lives : U64 })
 winning_runs = [
@@ -503,7 +485,7 @@ expect rows_text(init(0)) == [
 
 ## Every level of the first 20 seeds has its burrowers on open cells and four
 ## apples resting on soil with soil above and below.
-expect List.all(range(0, 20), |seed| List.all(range(1, 4), |level| {
+expect List.all(RocList.range(0, 20), |seed| List.all(RocList.range(1, 4), |level| {
     lay = level_layout(seed, level)
     solid = |x, y| List.get(lay.soil, y * width + x) ?? Bool.False
     List.len(lay.enemies) == level + 1 and List.len(lay.apples) == 4 and List.all(lay.enemies, |e| !(solid(e.x, e.y))) and List.all(lay.apples, |a| solid(a.x, a.y) and solid(a.x, a.y - 1) and solid(a.x, a.y + 1))
@@ -577,7 +559,7 @@ expect {
     arrows.log == [2, 1, 3, 0, 4] and arrows.px == 8 and arrows.py == 0
 }
 expect {
-    m = play(init(0), [click("primary", 8, 5), click("primary", 2, 2), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 30, 2)])
+    m = play(init(0), [Pointer.click("primary", 8, 5), Pointer.click("primary", 2, 2), Pointer.click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", Pointer.click("primary", 30, 2)])
     m.log == [2, 1, 4, 5] and m.px == 7 and m.py == 1
 }
 expect {
@@ -587,3 +569,6 @@ expect {
     gone.phase == "over" and update(gone, 0, "s") == gone and Str.contains(wants(gone), "[]") and Str.contains(wants(init(0)), "time.tick")
 }
 expect play(init(0), ["new 5"]) == init(5) and play(run(5, "22"), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000"]) == init(0)
+# Quarter fixes: goal/buttons in view, R restarts, next only after the run ends.
+expect Str.contains(view(init(0)), "burrowers 2") and Str.contains(view(init(0)), "[Pump]") and play(run(5, "22"), ["r"]) == init(5)
+expect play(init(0), ["next"]) == init(0) and play({ ..init(0), phase: "won" }, ["next"]) == init(1) and Str.contains(view({ ..init(0), phase: "over" }), "GAME OVER")

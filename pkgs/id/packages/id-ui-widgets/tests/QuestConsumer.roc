@@ -190,3 +190,18 @@ expect match (
             and prev.selected.id == "c" and prev.offset == 0 and ids(prev.page) == ["b", "c"]
     _ => Bool.False
 }
+
+## Progress is descriptive; the supplied status controls the ready count.
+expect {
+    all_checked : QuestLog.Entry
+    all_checked = { id: "active", title: "Active", status: QuestLog.Status.Active,
+        pinned: Bool.False, objectives_done: 2, objectives_total: 2 }
+    no_objectives : QuestLog.Entry
+    no_objectives = { id: "ready", title: "Ready", status: QuestLog.Status.Ready,
+        pinned: Bool.False, objectives_done: 0, objectives_total: 0 }
+    match QuestLog.project([all_checked, no_objectives], QuestLog.Filter.All, 0, 2) {
+        Ok(page) => page.ready == 1 and page.current == 2
+            and QuestLog.objectives_complete(all_checked) and !QuestLog.objectives_complete(no_objectives)
+        _ => Bool.False
+    }
+}

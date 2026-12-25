@@ -1,5 +1,8 @@
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocList
+import hash.Sha256
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -94,7 +97,7 @@ word_bank = [
 init : U64 -> Model
 init = |seed| {
     actual_seed = if seed == 0 { 1 } else { seed }
-    board_words = List.map(seq(25), |i| List.get(word_bank, (i + actual_seed) % List.len(word_bank)) ?? "WORD")
+    board_words = List.map(RocList.indices(25), |i| List.get(word_bank, (i + actual_seed) % List.len(word_bank)) ?? "WORD")
     base_key = List.concat(
         List.concat(List.concat(repeat_role(0, 9), repeat_role(1, 8)), repeat_role(2, 7)),
         [3],
@@ -127,11 +130,18 @@ init = |seed| {
 wants : Model -> Str
 wants = |_model| "{}"
 
+help_text : Str
+help_text = "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal | reset | help | usage | quit"
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = Line.parse_line(raw)
-    n = apply(m, cmd.command, cmd.args)
-    if cmd.command == "" { n } else { { ..n, history: List.append(n.history, raw), steps: m.steps + 1 } }
+    if cmd.command == "reset" {
+        init(m.seed)
+    } else {
+        n = apply(m, cmd.command, cmd.args)
+        if cmd.command == "" { n } else { { ..n, history: List.append(n.history, raw), steps: m.steps + 1 } }
+    }
 }
 
 apply : Model, Str, List(Str) -> Model
@@ -160,7 +170,8 @@ apply = |m, command, args| match command {
         integrity = if board_commitment(m.seed, m.key) == m.commitment { "ok" } else { "mismatch" }
         { ..m, revealed: Bool.True, journal: add(m.journal, "key revealed ${key_text} commitment=${integrity}"), last_msg: "REVEALED ${key_text} commitment=${integrity}" }
     } else { err(m, "not_over") }
-    "help" => { ..m, last_msg: "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal" }
+    "help" => { ..m, last_msg: help_text }
+    "usage" => { ..m, last_msg: help_text }
     "quit" => { ..m, last_msg: "BYE codenames" }
     "" => m
     _ => err(m, "unknown_command")
@@ -210,7 +221,7 @@ header : Model -> Str
 header = |m| "CODENAMES team=${m.team} phase=${m.phase} clue=${m.clue} ${U64.to_str(m.clue_count)} commit=${short(m.commitment)}"
 
 projection : Model -> List(Str)
-projection = |m| List.map(seq(25), |i| {
+projection = |m| List.map(RocList.indices(25), |i| {
     word = List.get(m.words, i) ?? "WORD"
     role = List.get(m.key, i) ?? 2
     shown = contains_u64(m.opened, i)
@@ -248,7 +259,7 @@ records = |m| json(RocJson.Object([
     { key: "team", value: RocJson.String(m.team) },
     { key: "commitment", value: RocJson.String(m.commitment) },
     { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
-    { key: "journal", value: RocJson.Array(List.map(m.journal, |s| RocJson.String(s))) },
+    { key: "journal", value: RocJson.from_strings(m.journal) },
     { key: "winner", value: RocJson.String(m.winner) },
     { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
 ]))
@@ -257,7 +268,7 @@ snapshot : Model -> Str
 snapshot = |m| json(RocJson.Object([
     { key: "version", value: RocJson.String("CODENAMES1") },
     { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "history", value: RocJson.Array(List.map(m.history, |s| RocJson.String(s))) },
+    { key: "history", value: RocJson.from_strings(m.history) },
 ]))
 
 restore : Str -> Model
@@ -290,12 +301,12 @@ err : Model, Str -> Model
 err = |m, code| { ..m, last_msg: "ERROR: ${code}" }
 
 repeat_role : U64, U64 -> List(U64)
-repeat_role = |role, count| List.map(seq(count), |_i| role)
+repeat_role = |role, count| List.map(RocList.indices(count), |_i| role)
 
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |input, seed| {
-    List.fold(seq(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
-        r = xorshift(s.rng)
+    List.fold(RocList.indices(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
+        r = Rng.step(s.rng)
         n = List.len(s.left)
         pick = (r / 1024) % n
         item = List.get(s.left, pick) ?? 2
@@ -315,23 +326,6 @@ ascii_equal_fold = |a, b| {
     upper(a) == upper(b)
 }
 
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 add : List(Str), Str -> List(Str)
 add = |xs, x| List.append(xs, x)
 
@@ -345,7 +339,7 @@ parse_num = |s| {
 }
 
 board_commitment : U64, List(U64) -> Str
-board_commitment = |seed, key| sha256_hex(Str.to_utf8("codenames-v1|${U64.to_str(seed)}|${Str.join_with(List.map(key, U64.to_str), ",")}"))
+board_commitment = |seed, key| Sha256.hash_bytes(Str.to_utf8("codenames-v1|${U64.to_str(seed)}|${Str.join_with(List.map(key, U64.to_str), ",")}"))
 
 short : Str -> Str
 short = |s| bytes_str(List.take_first(Str.to_utf8(s), 12))
@@ -370,7 +364,7 @@ json_array = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_
 
 # Oracle: the Codenames setup rules require 25 unique positions split 9/8/7/1.
 # Sweep seeds to exercise the deterministic shuffle invariant over many boards.
-expect List.all(seq(64), |seed| {
+expect List.all(RocList.indices(64), |seed| {
     m = init(seed)
     List.len(m.key) == 25
     and List.len(m.words) == 25
@@ -392,7 +386,7 @@ expect {
 }
 # Oracle: the projection contract hides every unrevealed role from operatives
 # and spectators, while either spymaster gets all 25 key labels.
-expect List.all(seq(64), |seed| {
+expect List.all(RocList.indices(64), |seed| {
     m = init(seed)
     agent = { ..m, viewer: "red-agent" }
     spectator = { ..m, viewer: "spectator" }
@@ -456,120 +450,28 @@ expect {
 mask32 : U64
 mask32 = 4294967295
 
-sha_k : List(U64)
-sha_k = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
-]
-
-sha_h0 : List(U64)
-sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-rotr : U64, U8 -> U64
-rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
-
-add32 : U64, U64 -> U64
-add32 = |a, b| U64.bitwise_and(a + b, mask32)
-
 xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-sha_pad : List(U8) -> List(U8)
-sha_pad = |bytes| {
-    len = List.len(bytes)
-    r = (len + 1) % 64
-    zeros = if r <= 56 { 56 - r } else { 120 - r }
-    bits = len * 8
-    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
-    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
-}
-
-word_at : List(U8), U64 -> U64
-word_at = |bytes, i| {
-    b = |k| (List.get(bytes, i * 4 + k) ?? 0).to_u64()
-    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
-}
-
-sha_schedule : List(U64) -> List(U64)
-sha_schedule = |w| {
-    n = List.len(w)
-    if n >= 64 {
-        w
-    } else {
-        g = |k| List.get(w, n - k) ?? 0
-        w15 = g(15)
-        w2 = g(2)
-        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
-        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
-        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
-    }
-}
-
-ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
-
-sha_round : ShaState, List(U64), U64 -> ShaState
-sha_round = |st, w, i| {
-    if i >= 64 {
-        st
-    } else {
-        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
-        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
-        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
-        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
-        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
-        t2 = add32(big_s0, maj)
-        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
-        sha_round(next, w, i + 1)
-    }
-}
-
-sha_block : List(U64), List(U8) -> List(U64)
-sha_block = |hs, block| {
-    w = sha_schedule(List.map(seq(16), |i| word_at(block, i)))
-    hv = |k| List.get(hs, k) ?? 0
-    start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
-    out = sha_round(start, w, 0)
-    [
-        add32(hv(0), out.a),
-        add32(hv(1), out.b),
-        add32(hv(2), out.c),
-        add32(hv(3), out.d),
-        add32(hv(4), out.e),
-        add32(hv(5), out.f),
-        add32(hv(6), out.g),
-        add32(hv(7), out.h),
-    ]
-}
-
-sha_blocks : List(U64), List(U8), U64 -> List(U64)
-sha_blocks = |hs, padded, offset| {
-    if offset >= List.len(padded) {
-        hs
-    } else {
-        sha_blocks(sha_block(hs, List.sublist(padded, { start: offset, len: 64 })), padded, offset + 64)
-    }
-}
-
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    sha_bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
-}
 
 sha_bytes_to_str : List(U8) -> Str
 sha_bytes_to_str = |bytes| match Str.from_utf8(bytes) { Ok(s) => s Err(_) => "" }
 
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+# Interactive help/usage enumerate real commands, reset returns init(seed), invalid command reports error.
+expect {
+    m0 = init(7)
+    m1 = update(m0, 1, "as red-spymaster")
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad = update(m1, 1, "bogus")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "clue <word> <count>")
+    and Str.contains(helped.last_msg, "reset")
+    and used.last_msg == helped.last_msg
+    and helped.viewer == m1.viewer
+    and update(m1, 1, "reset") == m0
+    and Str.contains(bad.last_msg, "unknown_command")
+}

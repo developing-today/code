@@ -1,6 +1,10 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocList
+import lib.RocText
+import kit.Panel
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -159,7 +163,7 @@ make_tile = |a, b| if a >= b { a * 13 + b } else { b * 13 + a }
 
 ## The 91 tiles of a double-twelve set.
 all_tiles : List(U64)
-all_tiles = List.fold(seq(13), [], |acc, h| List.concat(acc, List.map(seq(h + 1), |l| h * 13 + l)))
+all_tiles = List.fold(RocList.indices(13), [], |acc, h| List.concat(acc, List.map(RocList.indices(h + 1), |l| h * 13 + l)))
 
 tile_name : U64 -> Str
 tile_name = |tile| "${U64.to_str(high(tile))}-${U64.to_str(low(tile))}"
@@ -171,8 +175,8 @@ parse_tile = |text| {
     if List.len(parts) != 2 {
         none
     } else {
-        a = parse_u64_or(arg(parts, 0), none)
-        b = parse_u64_or(arg(parts, 1), none)
+        a = RocText.digits_u64_or(arg(parts, 0), 12, none)
+        b = RocText.digits_u64_or(arg(parts, 1), 12, none)
         if a <= 12 and b <= 12 { make_tile(a, b) } else { none }
     }
 }
@@ -194,9 +198,9 @@ other_end = |tile, end| if high(tile) == end { low(tile) } else { high(tile) }
 shuffled : U64, U64, U64 -> List(U64)
 shuffled = |seed, round, centre| {
     pool = List.keep_if(all_tiles, |t| t != centre)
-    start = { left: pool, out: [], rng: xorshift(seed * 2654435761 + round * 40503 + 707) }
+    start = { left: pool, out: [], rng: Rng.step(seed * 2654435761 + round * 40503 + 707) }
     done_shuffle = List.fold(pool, start, |acc, _| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         n = List.len(acc.left)
         pick = (next / 1024) % n
         tile = List.get(acc.left, pick) ?? 0
@@ -223,7 +227,7 @@ deal = |model| {
     deck = shuffled(model.seed, round, make_tile(c, c))
     n = model.players
     lead = leader_of(n, round)
-    hands = List.map(seq(n), |s| sort_tiles(List.sublist(deck, { start: s * hand_size, len: hand_size })))
+    hands = List.map(RocList.indices(n), |s| sort_tiles(List.sublist(deck, { start: s * hand_size, len: hand_size })))
     base = {
         ..model,
         round: round,
@@ -274,9 +278,9 @@ handle_as = |model, who| {
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = parse_u64_or(arg(args, 0), 0)
-    players = if arg(args, 1) == "" { 2 } else { parse_u64_or(arg(args, 1), 0) }
-    rounds = if arg(args, 2) == "" { max_rounds } else { parse_u64_or(arg(args, 2), 0) }
+    seed = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    players = if arg(args, 1) == "" { 2 } else { RocText.digits_u64_or(arg(args, 1), 12, 0) }
+    rounds = if arg(args, 2) == "" { max_rounds } else { RocText.digits_u64_or(arg(args, 2), 12, 0) }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if players < 2 or players > max_seats {
@@ -360,7 +364,7 @@ legal : Model, U64, U64, U64 -> Bool
 legal = |model, seat, tile, idx| idx <= model.players and may_use(model, seat, idx) and fits(tile, at(model.ends, idx))
 
 has_play : Model, U64 -> Bool
-has_play = |model, seat| List.any(hand_of(model, seat), |t| List.any(seq(model.players + 1), |idx| legal(model, seat, t, idx)))
+has_play = |model, seat| List.any(hand_of(model, seat), |t| List.any(RocList.indices(model.players + 1), |idx| legal(model, seat, t, idx)))
 
 next_seat : Model, U64 -> U64
 next_seat = |model, seat| (seat + 1) % model.players
@@ -384,13 +388,13 @@ do_play = |model, seat, tile_text, train_text| {
         end = at(model.ends, idx)
         out = other_end(tile, end)
         left = List.keep_if(hand, |t| t != tile)
-        opened = if idx == seat { put_at(model.open, seat, Bool.False) } else { model.open }
+        opened = if idx == seat { RocList.replace_at(model.open, seat, Bool.False) } else { model.open }
         waiting = if is_double(tile) { idx } else { none }
         placed = {
             ..model,
-            hands: put_at(model.hands, seat, left),
-            trains: put_at(model.trains, idx, List.append(train_at(model.trains, idx), "${U64.to_str(end)}-${U64.to_str(out)}")),
-            ends: put_at(model.ends, idx, out),
+            hands: RocList.replace_at(model.hands, seat, left),
+            trains: RocList.replace_at(model.trains, idx, List.append(train_at(model.trains, idx), "${U64.to_str(end)}-${U64.to_str(out)}")),
+            ends: RocList.replace_at(model.ends, idx, out),
             open: opened,
             pending: waiting,
             drew: Bool.False,
@@ -421,7 +425,7 @@ do_draw = |model, seat| {
                 drawn = {
                     ..model,
                     boneyard: List.drop_first(model.boneyard, 1),
-                    hands: put_at(model.hands, seat, sort_tiles(List.append(hand_of(model, seat), tile))),
+                    hands: RocList.replace_at(model.hands, seat, sort_tiles(List.append(hand_of(model, seat), tile))),
                     drew: Bool.True,
                 }
                 logged = log(drawn, "${seat_name(seat)} draws")
@@ -439,9 +443,9 @@ do_pass = |model, seat| {
         fail(model, "draw_first")
     } else {
         nxt = next_seat(model, seat)
-        passed = { ..model, open: put_at(model.open, seat, Bool.True), drew: Bool.False, turn: nxt }
+        passed = { ..model, open: RocList.replace_at(model.open, seat, Bool.True), drew: Bool.False, turn: nxt }
         logged = log(passed, "${seat_name(seat)} passes and opens its train")
-        stuck = List.is_empty(model.boneyard) and List.all(seq(model.players), |s| !(has_play(logged, s)))
+        stuck = List.is_empty(model.boneyard) and List.all(RocList.indices(model.players), |s| !(has_play(logged, s)))
         if stuck {
             end_round(logged, "nobody can play")
         } else {
@@ -455,11 +459,11 @@ do_pass = |model, seat| {
 end_round : Model, Str -> Model
 end_round = |model, why| {
     scores = List.map_with_index(model.scores, |s, i| s + hand_pips(hand_of(model, i)))
-    shown = List.map(seq(model.players), |s| "${seat_name(s)}+${U64.to_str(hand_pips(hand_of(model, s)))}")
+    shown = List.map(RocList.indices(model.players), |s| "${seat_name(s)}+${U64.to_str(hand_pips(hand_of(model, s)))}")
     scored = log({ ..model, scores: scores }, "round ${U64.to_str(model.round)}: ${why}, ${Str.join_with(shown, " ")}")
     if model.round >= model.rounds {
         best = List.fold(scores, none, |b, s| if s < b { s } else { b })
-        lowest = List.keep_if(seq(model.players), |s| at(scores, s) == best)
+        lowest = List.keep_if(RocList.indices(model.players), |s| at(scores, s) == best)
         winner = if List.len(lowest) == 1 { List.first(lowest) ?? none } else { none }
         result = if winner < none { "${seat_name(winner)} wins" } else { "tie between ${Str.join_with(List.map(lowest, seat_name), " ")}" }
         done = log({ ..scored, phase: "done", winner: winner, pending: none }, "game over: ${result}")
@@ -491,7 +495,7 @@ train_line = |model, idx| {
 }
 
 held_text : Model -> Str
-held_text = |model| Str.join_with(List.map(seq(model.players), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
+held_text = |model| Str.join_with(List.map(RocList.indices(model.players), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
 
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
@@ -504,7 +508,7 @@ projection = |model, viewer| {
             "boneyard: ${U64.to_str(List.len(model.boneyard))} tiles",
             "tiles held: ${held_text(model)}",
         ],
-        List.map(seq(model.players + 1), |t| train_line(model, t)),
+        List.map(RocList.indices(model.players + 1), |t| train_line(model, t)),
     )
     if idx >= model.players {
         public
@@ -561,17 +565,14 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
 ## Records carry only public facts: the trains, markers, counts, scores and
 ## the journal. No hand and no boneyard tile appears.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("mexican-train") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "players", value: num(model.players) },
@@ -580,10 +581,10 @@ records = |model| encode_json_safe(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "turn", value: RocJson.String(seat_name(model.turn)) },
     { key: "boneyard_size", value: num(List.len(model.boneyard)) },
-    { key: "trains", value: RocJson.Array(List.map(seq(model.players + 1), |t| RocJson.String(train_line(model, t)))) },
-    { key: "tiles_held", value: RocJson.Array(List.map(seq(model.players), |s| num(List.len(hand_of(model, s))))) },
+    { key: "trains", value: RocJson.Array(List.map(RocList.indices(model.players + 1), |t| RocJson.String(train_line(model, t)))) },
+    { key: "tiles_held", value: RocJson.Array(List.map(RocList.indices(model.players), |s| num(List.len(hand_of(model, s))))) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -591,11 +592,11 @@ records = |model| encode_json_safe(RocJson.Object([
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("mexican-train") },
             { key: "result_kind", value: RocJson.String("match") },
-            { key: "players", value: RocJson.Array(List.map(seq(model.players), |s| RocJson.String(seat_name(s)))) },
+            { key: "players", value: RocJson.Array(List.map(RocList.indices(model.players), |s| RocJson.String(seat_name(s)))) },
             { key: "outcome", value: RocJson.String(outcome(model)) },
         ]),
     },
-]))
+]), "{}")
 
 outcome : Model -> Str
 outcome = |model| if model.phase != "done" { "in_progress" } else if model.winner < none { seat_name(model.winner) } else { "tie" }
@@ -607,16 +608,16 @@ num = |n| RocJson.Number(U64.to_str(n))
 ## replays them, so every hand is always the one the seed dealt and no
 ## snapshot can move a tile. A move list that does not replay is refused.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("MEXTRAIN-1") },
     { key: "seed", value: num(model.seed) },
     { key: "players", value: num(model.players) },
     { key: "rounds", value: num(model.rounds) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 replay : Model, Str -> Model
 replay = |model, line| {
@@ -633,15 +634,15 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "MEXTRAIN-1" {
+        if RocJson.get_string_or(obj, "v", "") != "MEXTRAIN-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            players = json_u64_or(obj, "players", 0)
-            rounds = json_u64_or(obj, "rounds", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
-            moves = List.map(json_array(obj, "moves"), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            players = RocJson.get_u64_or(obj, "players", 0)
+            rounds = RocJson.get_u64_or(obj, "rounds", 0)
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            moves = RocJson.get_strings_or(obj, "moves", [])
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
                 init(0)
             } else {
@@ -649,7 +650,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -658,7 +659,7 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Seats and small helpers ---------------------------------------------------
 
 seat_index : Str -> U64
-seat_index = |name| List.fold(seq(max_seats), max_seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+seat_index = |name| List.fold(RocList.indices(max_seats), max_seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
 
 seat_name : U64 -> Str
 seat_name = |idx| List.get(seat_names, idx) ?? "?"
@@ -670,8 +671,6 @@ train_at : List(List(Str)), U64 -> List(Str)
 train_at = |trains, idx| List.get(trains, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -683,94 +682,10 @@ holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
-
-json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -798,7 +713,7 @@ first_play = |m| {
         if acc != "" {
             acc
         } else {
-            List.fold(seq(m.players + 1), "", |inner, idx| if inner == "" and legal(m, s, t, idx) { "play ${tile_name(t)} ${train_name(m, idx)}" } else { inner })
+            List.fold(RocList.indices(m.players + 1), "", |inner, idx| if inner == "" and legal(m, s, t, idx) { "play ${tile_name(t)} ${train_name(m, idx)}" } else { inner })
         }
     })
     found
@@ -824,7 +739,7 @@ bot_step = |m| {
 }
 
 bot_steps : Model, U64 -> Model
-bot_steps = |model, count| List.fold(seq(count), model, |m, _| bot_step(m))
+bot_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| bot_step(m))
 
 ## A tile name standing alone in a text, either way round.
 names_tile : Str, U64 -> Bool
@@ -970,7 +885,7 @@ expect {
 # the records, and snapshot and restore keep the game at every step.
 expect {
     start = run(init(1), ["new 42 3 2"])
-    first = List.fold(seq(60), [start], |acc, _| List.append(acc, bot_step(List.last(acc) ?? start)))
+    first = List.fold(RocList.indices(60), [start], |acc, _| List.append(acc, bot_step(List.last(acc) ?? start)))
     last = bot_steps(start, 3000)
     List.all(first, |s| snapshot(restore(snapshot(s))) == snapshot(s) and records(restore(snapshot(s))) == records(s))
     and List.all(first, hides_hands)
@@ -987,7 +902,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p2 pass") })
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p2 pass") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)

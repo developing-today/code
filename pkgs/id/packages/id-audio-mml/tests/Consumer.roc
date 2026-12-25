@@ -531,3 +531,15 @@ expect {
     List.all(partition_maps, |changes| List.all(edges, |lo| List.all(edges, |hi|
         if lo > hi { Bool.True } else { tempo_preview_partitions(changes, lo, hi) })))
 }
+
+## The rational BPM clock and the integer MIDI clock can differ by a microsecond.
+expect {
+    midi_clock = [change(0, 137)]
+    match (Tempo.at(137, 80), TempoMap.at(midi_clock, 80),
+        Tempo.span(137, 64, 80), TempoMap.span(midi_clock, 64, 80),
+        TempoMap.tick_at(midi_clock, 2_189_779, 80),
+        TempoMap.tick_at(midi_clock, 2_189_780, 80)) {
+        (Ok(2_189_781), Ok(2_189_780), Ok(437_957), Ok(437_956), Ok(79), Ok(80)) => Bool.True
+        _ => Bool.False
+    }
+}

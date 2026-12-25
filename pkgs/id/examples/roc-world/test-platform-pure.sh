@@ -15,12 +15,17 @@
 #      `Layout`, `Qr`, and `Pdf` end-to-end (proving zero wasm32 memory corruption)
 # 2. Negative test 1: importing `pf.RocCap` fails `roc check` (`pf.RocCap`, `does not exist`)
 # 3. Negative test 2: adding `wants` to `program` fails `roc check` (closed-record mismatch)
+#
+# ABI reference: `./ABI.md` (reduced 7-callback pure Plaza ABI v1 omitting
+# `plaza_wants`, paired `plaza_abi_version`/`plaza_compiler_dialect_version`/
+# `plaza_state_codec_version` getters, and `plaza_out_len` shared output slot),
+# `./platform-pure.roc`, and `./build-host.sh`.
 
 set -euo pipefail
 if [ "$#" -gt 0 ]; then
-    echo "usage: test-platform-pure.sh (takes no arguments)" >&2
-    printf 'test-platform-pure.sh: usage error: unexpected argument: %q\n' "$1" >&2
-    exit 2
+  echo "usage: test-platform-pure.sh (takes no arguments)" >&2
+  printf 'test-platform-pure.sh: usage error: unexpected argument: %q\n' "$1" >&2
+  exit 2
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,27 +37,27 @@ WASM_TOOLS="${WASM_TOOLS:-wasm-tools}"
 NODE="${NODE:-node}"
 
 for tool in "$ROC" "$WASM_OPT" "$WASM_TOOLS" "$NODE" realpath; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        printf 'test-platform-pure.sh: required tool not found: %q\n' "$tool" >&2
-        exit 1
-    fi
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    printf 'test-platform-pure.sh: required tool not found: %q\n' "$tool" >&2
+    exit 1
+  fi
 done
-for req_file in     "$SCRIPT_DIR/platform-pure.roc"     "$PKGS_DIR/id-layout/package.roc"     "$PKGS_DIR/id-qr/package.roc"     "$PKGS_DIR/id-pdf/package.roc"     "$SCRIPT_DIR/../roc-web-wasm/web/renderer.mjs"     "$SCRIPT_DIR/../roc-web-wasm/web/runtime.mjs"; do
-    if [ ! -f "$req_file" ]; then
-        printf 'test-platform-pure.sh: missing required input file: %s\n' "$req_file" >&2
-        exit 1
-    fi
+for req_file in "$SCRIPT_DIR/platform-pure.roc" "$PKGS_DIR/id-layout/package.roc" "$PKGS_DIR/id-qr/package.roc" "$PKGS_DIR/id-pdf/package.roc" "$SCRIPT_DIR/../roc-web-wasm/web/renderer.mjs" "$SCRIPT_DIR/../roc-web-wasm/web/runtime.mjs"; do
+  if [ ! -f "$req_file" ]; then
+    printf 'test-platform-pure.sh: missing required input file: %s\n' "$req_file" >&2
+    exit 1
+  fi
 done
 
 if [ ! -f "$SCRIPT_DIR/targets/wasm32/host.wasm" ]; then
-    echo "Building targets/wasm32/host.wasm..."
-    bash "$SCRIPT_DIR/build-host.sh"
+  echo "Building targets/wasm32/host.wasm..."
+  bash "$SCRIPT_DIR/build-host.sh"
 fi
 
 SCRATCH="$(mktemp -d)"
 if [ -z "$SCRATCH" ] || [ ! -d "$SCRATCH" ]; then
-    echo "test-platform-pure.sh: mktemp -d failed" >&2
-    exit 1
+  echo "test-platform-pure.sh: mktemp -d failed" >&2
+  exit 1
 fi
 trap 'rm -rf "$SCRATCH"' EXIT
 
@@ -66,7 +71,7 @@ REL_PDF="$(realpath --relative-to="$SCRATCH/pos" "$PKGS_DIR/id-pdf/package.roc")
 # ---------------------------------------------------------------------------
 # 1. Positive pure app
 # ---------------------------------------------------------------------------
-cat > "$SCRATCH/pos/main.roc" <<ROC
+cat >"$SCRATCH/pos/main.roc" <<ROC
 app [program] {
     pf: platform "$REL_PF_POS",
     layout: "$REL_LAYOUT",
@@ -236,12 +241,12 @@ echo "[2/4] Positive: roc build --target=wasm32 + wasm-opt + wasm-tools strip/va
 
 WAT="$("$WASM_TOOLS" print "$SCRATCH/pos/pure.wasm")"
 if printf '%s\n' "$WAT" | grep -q '(import '; then
-    echo "FAIL: pure wasm module unexpectedly has host imports!" >&2
-    exit 1
+  echo "FAIL: pure wasm module unexpectedly has host imports!" >&2
+  exit 1
 fi
 if printf '%s\n' "$WAT" | grep -q '"plaza_wants"'; then
-    echo "FAIL: pure wasm module unexpectedly exports plaza_wants!" >&2
-    exit 1
+  echo "FAIL: pure wasm module unexpectedly exports plaza_wants!" >&2
+  exit 1
 fi
 echo "  Verified: ZERO imports, NO plaza_wants export, valid wasm32."
 
@@ -423,7 +428,7 @@ JS
 # ---------------------------------------------------------------------------
 echo "[4/4] Negative compile-time tests (pf.RocCap import & wants field)..."
 REL_PF_NEG1="$(realpath --relative-to="$SCRATCH/neg_cap" "$SCRIPT_DIR/platform-pure.roc")"
-cat > "$SCRATCH/neg_cap/main.roc" <<ROC
+cat >"$SCRATCH/neg_cap/main.roc" <<ROC
 app [program] { pf: platform "$REL_PF_NEG1" }
 
 import pf.RocCap
@@ -443,19 +448,19 @@ restore = |_s| { n: 0 }
 ROC
 
 if "$ROC" check "$SCRATCH/neg_cap/main.roc" >"$SCRATCH/neg1.out" 2>"$SCRATCH/neg1.err"; then
-    echo "FAIL: app importing pf.RocCap unexpectedly passed roc check!" >&2
-    exit 1
+  echo "FAIL: app importing pf.RocCap unexpectedly passed roc check!" >&2
+  exit 1
 fi
 NEG1_ALL="$(cat "$SCRATCH/neg1.out" "$SCRATCH/neg1.err")"
 if ! printf '%s\n' "$NEG1_ALL" | grep -q "pf.RocCap"; then
-    echo "FAIL: negative test 1 diagnostic did not mention pf.RocCap:" >&2
-    printf '%s\n' "$NEG1_ALL" >&2
-    exit 1
+  echo "FAIL: negative test 1 diagnostic did not mention pf.RocCap:" >&2
+  printf '%s\n' "$NEG1_ALL" >&2
+  exit 1
 fi
 if ! printf '%s\n' "$NEG1_ALL" | grep -q "does not exist"; then
-    echo "FAIL: negative test 1 diagnostic did not mention 'does not exist':" >&2
-    printf '%s\n' "$NEG1_ALL" >&2
-    exit 1
+  echo "FAIL: negative test 1 diagnostic did not mention 'does not exist':" >&2
+  printf '%s\n' "$NEG1_ALL" >&2
+  exit 1
 fi
 echo "  Verified: importing pf.RocCap fails compile-time with expected diagnostic."
 
@@ -463,7 +468,7 @@ echo "  Verified: importing pf.RocCap fails compile-time with expected diagnosti
 # 3. Negative Test 2: adding `wants` field to `program` must fail compile-time
 # ---------------------------------------------------------------------------
 REL_PF_NEG2="$(realpath --relative-to="$SCRATCH/neg_wants" "$SCRIPT_DIR/platform-pure.roc")"
-cat > "$SCRATCH/neg_wants/main.roc" <<ROC
+cat >"$SCRATCH/neg_wants/main.roc" <<ROC
 app [program] { pf: platform "$REL_PF_NEG2" }
 
 Model := { n : U64 }
@@ -479,14 +484,14 @@ restore = |_s| { n: 0 }
 ROC
 
 if "$ROC" check "$SCRATCH/neg_wants/main.roc" >"$SCRATCH/neg2.out" 2>"$SCRATCH/neg2.err"; then
-    echo "FAIL: app supplying wants field unexpectedly passed roc check!" >&2
-    exit 1
+  echo "FAIL: app supplying wants field unexpectedly passed roc check!" >&2
+  exit 1
 fi
 NEG2_ALL="$(cat "$SCRATCH/neg2.out" "$SCRATCH/neg2.err")"
 if ! printf '%s\n' "$NEG2_ALL" | grep -qi "type mismatch"; then
-    echo "FAIL: negative test 2 diagnostic did not report closed-record type mismatch:" >&2
-    printf '%s\n' "$NEG2_ALL" >&2
-    exit 1
+  echo "FAIL: negative test 2 diagnostic did not report closed-record type mismatch:" >&2
+  printf '%s\n' "$NEG2_ALL" >&2
+  exit 1
 fi
 echo "  Verified: adding wants field to program fails compile-time with closed-record type mismatch."
 

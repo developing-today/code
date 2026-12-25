@@ -47,18 +47,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 400) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 400 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use paper, photo or ring to look up a size. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use paper, photo or ring to look up a size. ${help}", { reset: init, example, apply })
 
 Model : { words : List(Str), message : Str, ok : Bool }
 
@@ -74,11 +64,11 @@ example = |model| apply(model, ["paper", "A4"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) == "paper" {
-        apply_lookup(model, words, paper_w(arg(words, 1)))
-    } else if arg(words, 0) == "photo" {
-        apply_lookup(model, words, photo_w(arg(words, 1)))
-    } else if arg(words, 0) == "ring" {
+    if Commands.arg(words, 0) == "paper" {
+        apply_lookup(model, words, paper_w(Commands.arg(words, 1)))
+    } else if Commands.arg(words, 0) == "photo" {
+        apply_lookup(model, words, photo_w(Commands.arg(words, 1)))
+    } else if Commands.arg(words, 0) == "ring" {
         apply_ring(model, words)
     } else {
         { ..model, ok: Bool.False, message: "Try paper A4, photo 4x6 or ring 7." }
@@ -98,7 +88,7 @@ apply_lookup = |model, words, width| {
 
 apply_ring : Model, List(Str) -> Model
 apply_ring = |model, words| {
-    us = Portions.amount(arg(words, 1), 1)
+    us = Portions.amount(Commands.arg(words, 1), 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Enter ring, then the US ring size, like ring 7." }
     } else if us == Portions.invalid or us % 5 != 0 or us < 30 or us > 130 {
@@ -161,9 +151,9 @@ lines : Model -> List(Str)
 lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "paper" {
+    } else if Commands.arg(model.words, 0) == "paper" {
         paper_lines(model.words)
-    } else if arg(model.words, 0) == "photo" {
+    } else if Commands.arg(model.words, 0) == "photo" {
         photo_lines(model.words)
     } else {
         ring_lines(model.words)
@@ -172,7 +162,7 @@ lines = |model| {
 
 paper_lines : List(Str) -> List(Str)
 paper_lines = |words| {
-    name = arg(words, 1)
+    name = Commands.arg(words, 1)
     w = paper_w(name)
     h = paper_h(name)
     [
@@ -183,7 +173,7 @@ paper_lines = |words| {
 
 photo_lines : List(Str) -> List(Str)
 photo_lines = |words| {
-    name = arg(words, 1)
+    name = Commands.arg(words, 1)
     w_in = photo_w(name)
     h_in = photo_h(name)
     [
@@ -194,7 +184,7 @@ photo_lines = |words| {
 
 ring_lines : List(Str) -> List(Str)
 ring_lines = |words| {
-    us = Portions.amount(arg(words, 1), 1)
+    us = Portions.amount(Commands.arg(words, 1), 1)
     circ = (us * 255 + 36550) / 100
     diameter = (circ * 10000 + 15708) / 31416
     eu = (circ + 5) / 10

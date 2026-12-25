@@ -28,3 +28,4 @@
   2. Verify invoking `rustc -Z time-passes` on nightly emits pass timing rows culminating in a `total` entry without altering the compiled artifact bytes or exit status.
   3. Verify `rustc -Z time-passes -Z time-passes-format=json` emits valid line-delimited JSON objects with pass name and timing fields that parse cleanly in CI telemetry pipelines.
   4. Verify build-time parsers tolerate overlapping parallel codegen timings where the sum of individual pass rows exceeds `total`.
+- **Primary Source**: The Rust Unstable Book, *`time_passes` (`-Z time-passes`)* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/time-passes.html

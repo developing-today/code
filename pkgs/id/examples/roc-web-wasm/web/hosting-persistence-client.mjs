@@ -1,6 +1,8 @@
 // Pure-ESM browser & Node client for `id-web` LAN hosting, online pool scaling,
 // custody sync, instance lifecycle/pinning, epoch-fenced auto-saves,
-// deterministic replays, and `IDBUNDLE/2` online backups.
+// deterministic replays, and `IDBUNDLE/2` online backups. Persisted snapshots
+// and replay frames remain opaque guest payloads per `../ABI.md` and
+// `../../roc-world/ABI.md`.
 //
 // Zero DOM imports and zero Node-only imports: relies solely on standard
 // Web/ES2020 APIs (`fetch`, `TextEncoder`, `Uint8Array`, `Uint32Array`,

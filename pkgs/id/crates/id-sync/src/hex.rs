@@ -82,5 +82,37 @@ mod proptests_012112 {
             let padded_upper = format!("  {}  ", lower.to_ascii_uppercase());
             prop_assert_eq!(normalize_key(&padded_upper).expect("valid key"), lower);
         }
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_encode_and_hex_to_array_round_trip() {
+        let bytes = [0x00, 0x0a, 0x7f, 0xff];
+        let encoded = hex_encode(&bytes);
+        assert_eq!(encoded, "000a7fff");
+        assert_eq!(hex_to_array::<4>(&encoded), Some(bytes));
+        assert_eq!(hex_to_array::<4>("000A7FFF"), Some(bytes));
+    }
+
+    #[test]
+    fn hex_to_array_rejects_non_canonical_plus_and_bad_lengths() {
+        assert_eq!(hex_to_array::<2>("+102"), None);
+        assert_eq!(hex_to_array::<2>("01+2"), None);
+        assert_eq!(hex_to_array::<2>("012"), None);
+        assert_eq!(hex_to_array::<2>("01234"), None);
+        assert_eq!(hex_to_array::<2>("01zz"), None);
+    }
+
+    #[test]
+    fn normalize_key_trims_lowercases_and_rejects_invalid_inputs() {
+        let key_bytes = ed25519_dalek::SigningKey::from_bytes(&[7_u8; 32])
+            .verifying_key()
+            .to_bytes();
+        let lower = hex_encode(&key_bytes);
+        let messy = format!("  {}  \n", lower.to_ascii_uppercase());
+        assert_eq!(normalize_key(&messy).unwrap(), lower);
+        assert!(normalize_key("not-a-key").is_err());
+        assert!(normalize_key(&lower[..62]).is_err());
     }
 }

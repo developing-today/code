@@ -27,7 +27,9 @@ use id_core::graph::datalog::{
     Arg, DatalogLimits, Literal, Program, Rule, evaluate as eval_datalog,
 };
 use id_core::graph::live_query::{QueryFeed, decode_row_key};
-use id_core::graph::live_sub::{DeltaOp, GapReason, HostConfig, LiveSubHost, Registration, SubEvent};
+use id_core::graph::live_sub::{
+    DeltaOp, GapReason, HostConfig, LiveSubHost, Registration, SubEvent,
+};
 use id_core::graph::query::{
     DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern,
     TriplePattern, Variable,
@@ -35,7 +37,9 @@ use id_core::graph::query::{
 use id_core::graph::term::{Term as GraphTerm, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::portable_graph::cid;
-use id_core::signed_envelope::{Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519,
+};
 use id_store::admission::{
     AdmissionPipeline, FileOperationLedger, FileOutboxJournal, OperationId, Reauthorizer,
 };
@@ -104,8 +108,11 @@ fn make_indexed_triple(graph: u8, rec: u8, idx: u32, s: &str, p: &str, o: &str) 
 fn make_stored_assertion(g: u8, idx: u32, s: &str, p: &str, o: &str) -> StoredAssertion {
     StoredAssertion {
         record: EnvelopeId::from_content_id(
-            ContentId::of_bytes(HashProfile::RawBlake3_256, &[&[g][..], &idx.to_be_bytes()].concat())
-                .unwrap(),
+            ContentId::of_bytes(
+                HashProfile::RawBlake3_256,
+                &[&[g][..], &idx.to_be_bytes()].concat(),
+            )
+            .unwrap(),
         ),
         index: idx,
         graph: LogicalGraphId::new([g; 32]),
@@ -246,7 +253,10 @@ fn blob_object_store_dedup_and_tamper_rejection_ora_bao_stream() {
     let second = store.put_with_bytes(&opened2, &payload).unwrap();
     assert_eq!(second.metadata, PutOutcome::Inserted);
     assert!(!second.newly_stored_bytes);
-    assert_eq!(store.get_verified_bytes(&content_id).unwrap().unwrap(), payload);
+    assert_eq!(
+        store.get_verified_bytes(&content_id).unwrap().unwrap(),
+        payload
+    );
     tracker.record_assertion();
     tracker.finish();
 }
@@ -336,10 +346,7 @@ fn graph_index_join_cursor_and_disclosure_ora_graph_query() {
         .chain(jp2.rows)
         .map(|b| b["topic"].clone())
         .collect();
-    assert_eq!(
-        topics,
-        BTreeSet::from([b"rust".to_vec(), b"wasm".to_vec()])
-    );
+    assert_eq!(topics, BTreeSet::from([b"rust".to_vec(), b"wasm".to_vec()]));
 
     // JoinQuery touching unreadable graph 2 under LowDisclosure returns empty zero-cost page
     let denied_join = JoinQuery::new(vec![Clause {
@@ -391,7 +398,12 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
             let decoded = decode_row_triple(&rows[0]).unwrap();
             assert_eq!(
                 decoded,
-                ([1; 32], b"ada".to_vec(), b"status".to_vec(), b"online".to_vec())
+                (
+                    [1; 32],
+                    b"ada".to_vec(),
+                    b"status".to_vec(),
+                    b"online".to_vec()
+                )
             );
         }
         other => panic!("expected complete SnapshotPage, got {other:?}"),
@@ -409,7 +421,12 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
                         postcard::from_bytes(key).unwrap();
                     assert_eq!(
                         decoded,
-                        ([1; 32], b"grace".to_vec(), b"status".to_vec(), b"ready".to_vec())
+                        (
+                            [1; 32],
+                            b"grace".to_vec(),
+                            b"status".to_vec(),
+                            b"ready".to_vec()
+                        )
                     );
                 }
                 other => panic!("expected DeltaOp::Insert, got {other:?}"),
@@ -427,7 +444,12 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
                         postcard::from_bytes(key).unwrap();
                     assert_eq!(
                         decoded,
-                        ([1; 32], b"ada".to_vec(), b"status".to_vec(), b"online".to_vec())
+                        (
+                            [1; 32],
+                            b"ada".to_vec(),
+                            b"status".to_vec(),
+                            b"online".to_vec()
+                        )
                     );
                 }
                 other => panic!("expected DeltaOp::Retract, got {other:?}"),
@@ -474,10 +496,14 @@ fn graph_live_sub_bridge_and_query_feed_ora_graph_query() {
         make_stored_assertion(1, 1, "ada", "likes", "id"),
         make_stored_assertion(1, 2, "bob", "likes", "id"),
     ]);
-    let o1 = feed.refresh(&s1, &policy, &Profile::INITIAL, &mut host).unwrap();
+    let o1 = feed
+        .refresh(&s1, &policy, &Profile::INITIAL, &mut host)
+        .unwrap();
     assert_eq!(o1.asserted, 2);
     let s2 = Snapshot::new(vec![make_stored_assertion(1, 1, "ada", "likes", "id")]);
-    let o2 = feed.refresh(&s2, &policy, &Profile::INITIAL, &mut host).unwrap();
+    let o2 = feed
+        .refresh(&s2, &policy, &Profile::INITIAL, &mut host)
+        .unwrap();
     assert_eq!(o2.withdrawn, 1);
     let surviving = feed.rows();
     assert_eq!(surviving.len(), 1);
@@ -600,7 +626,10 @@ fn datalog_and_masked_accelerator_ora_port_cap() {
         })
         .collect();
     assert_eq!(neg_eval.derived.len(), 1);
-    assert_eq!(neg_set, BTreeSet::from([(enc("unblocked"), enc("b"), enc("c"))]));
+    assert_eq!(
+        neg_set,
+        BTreeSet::from([(enc("unblocked"), enc("b"), enc("c"))])
+    );
     tracker.record_assertion();
 
     let scope = VisibilityScope::new([LogicalGraphId::new([1; 32]), LogicalGraphId::new([2; 32])]);
@@ -697,16 +726,26 @@ fn file_journal_admission_replay_idempotency_ora_world_auth() {
         let res = mk_adm()
             .admit_append(&mut j, OperationId::new("op-1").unwrap(), &env, &ctx)
             .unwrap();
-        assert!(matches!(res, WorldJournalAdmissionOutcome::Committed { .. }));
+        assert!(matches!(
+            res,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
     }
     let (mut j2, entries1) = FileJournal::open(&jpath, "super-e2e-world").unwrap();
     let replay = mk_adm()
         .admit_append(&mut j2, OperationId::new("op-1").unwrap(), &env, &ctx)
         .unwrap();
-    assert!(matches!(replay, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        replay,
+        WorldJournalAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     drop(j2);
     let (_, entries2) = FileJournal::open(&jpath, "super-e2e-world").unwrap();
-    assert_eq!(entries1.len(), 2, "journal must contain Created header + 1 admitted entry");
+    assert_eq!(
+        entries1.len(),
+        2,
+        "journal must contain Created header + 1 admitted entry"
+    );
     assert_eq!(entries2, entries1);
     assert!(matches!(
         &entries1[0],
@@ -759,10 +798,17 @@ fn cli_portable_graph_eval_apply_and_tamper_pack_ora_graph_query() {
         Some(plan.to_string().as_bytes()),
     );
     assert_eq!(apply_out.exit_code, 0, "apply failed: {}", apply_out.stderr);
-    let match_q = "MATCH (a)-[e:mentors]->(b) WHERE e.weight=42 RETURN a.label AS src, b.label AS dst";
+    let match_q =
+        "MATCH (a)-[e:mentors]->(b) WHERE e.weight=42 RETURN a.label AS src, b.label AS dst";
     let match_out = run_id_cli(
         tmp.path(),
-        &["graph", "--store", store.to_str().unwrap(), "match", match_q],
+        &[
+            "graph",
+            "--store",
+            store.to_str().unwrap(),
+            "match",
+            match_q,
+        ],
         None,
     );
     assert_eq!(match_out.exit_code, 0, "match failed: {}", match_out.stderr);
@@ -803,13 +849,27 @@ fn cli_portable_graph_eval_apply_and_tamper_pack_ora_graph_query() {
         ],
         None,
     );
-    assert_eq!(unpack_ok.exit_code, 0, "valid unpack failed: {}", unpack_ok.stderr);
+    assert_eq!(
+        unpack_ok.exit_code, 0,
+        "valid unpack failed: {}",
+        unpack_ok.stderr
+    );
     let ok_match = run_id_cli(
         tmp.path(),
-        &["graph", "--store", clean_ok.to_str().unwrap(), "match", match_q],
+        &[
+            "graph",
+            "--store",
+            clean_ok.to_str().unwrap(),
+            "match",
+            match_q,
+        ],
         None,
     );
-    assert_eq!(ok_match.exit_code, 0, "post-unpack match failed: {}", ok_match.stderr);
+    assert_eq!(
+        ok_match.exit_code, 0,
+        "post-unpack match failed: {}",
+        ok_match.stderr
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&ok_match.stdout).unwrap(),
         json!([{"src": "Alice", "dst": "Bob"}])

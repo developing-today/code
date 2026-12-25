@@ -30,3 +30,6 @@ Still-developing or buggy passes are isolated behind `-Z experimental-mir-optimi
 
 - Never rely on `-Z mir-opt-level` in production release profiles; treat it strictly as a compiler diagnostic and bisection tool alongside Miri (`-Zmiri-tree-borrows`) and `--emit mir`.
 - When investigating a suspected misoptimization, bisect between `-Z mir-opt-level=0` and `-Z mir-opt-level=2` and isolate the specific pass with `-Z mir-enable-passes`.
+  - The Rust Unstable Book, *mir-opt-level*: https://doc.rust-lang.org/beta/unstable-book/compiler-flags/mir-opt-level.html
+  - Rust Compiler Development Guide, *The MIR (Mid-level IR)*: https://rustc-dev-guide.rust-lang.org/mir/index.html
+  - Rust Compiler Team Major Change Proposal `#319`, *`-Zmir-opt-level` Reform*: https://github.com/rust-lang/compiler-team/issues/319

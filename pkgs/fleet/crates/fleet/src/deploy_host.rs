@@ -2424,6 +2424,10 @@ fn validate_exec_commands(
 
 mod json;
 pub use json::parse_json_no_duplicates;
+use json::{
+    expect_opt_exec_cmds, expect_opt_nullable_string, expect_opt_ports, expect_opt_string,
+    expect_opt_string_map, expect_opt_string_vec, expect_opt_timer, expect_opt_u32, expect_string,
+};
 
 #[cfg(test)]
 mod tests {

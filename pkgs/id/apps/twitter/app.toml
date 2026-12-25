@@ -3,6 +3,8 @@ id = "twitter"
 name = "Microblog"
 version = "0.1.0"
 description = "Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

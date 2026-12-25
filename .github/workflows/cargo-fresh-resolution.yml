@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal
@@ -74,7 +74,7 @@ jobs:
     name: "basic: fresh cargo resolution matches committed locks"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Re-resolve each locked workspace and diff against its committed lock
         run: |
           set -euo pipefail

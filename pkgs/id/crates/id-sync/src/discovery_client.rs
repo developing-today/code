@@ -229,5 +229,106 @@ mod tests {
         assert!(!strict.allows_direct_connections());
         assert!(strict.facts_required);
         assert_eq!(strict.relay_disclosure(), Some(RELAY_REQUIRED_DISCLOSURE));
+    use proptest::prelude::*;
+
+    #[derive(Clone, Copy, Debug)]
+    enum SubOp {
+        Subscribe(u8),
+        Unsubscribe(u8),
+    }
+
+    fn sub_op_strategy() -> impl Strategy<Value = SubOp> {
+        prop_oneof![
+            (0u8..8).prop_map(SubOp::Subscribe),
+            (0u8..8).prop_map(SubOp::Unsubscribe),
+        ]
+    }
+
+    fn visibility_strategy() -> impl Strategy<Value = Option<Visibility>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(Visibility::Unlisted)),
+            Just(Some(Visibility::Listed)),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+        /// Arbitrary subscribe/unsubscribe sequences preserve insertion order,
+        /// uniqueness, idempotence, and exact membership against an ordered-set
+        /// reference model.
+        #[test]
+        fn subscribe_unsubscribe_matches_ordered_set_model(
+            initial_curated in prop::option::of(0u8..8),
+            ops in prop::collection::vec(sub_op_strategy(), 0..=48),
+        ) {
+            let mut config = match initial_curated {
+                Some(k) => ClientDiscoveryConfig::hosted_with_curated([k; 32]),
+                None => ClientDiscoveryConfig::fresh_self_host(),
+            };
+            let mut model: Vec<[u8; 32]> = match initial_curated {
+                Some(k) => vec![[k; 32]],
+                None => Vec::new(),
+            };
+
+            for op in ops {
+                match op {
+                    SubOp::Subscribe(byte) => {
+                        let key = [byte; 32];
+                        config.subscribe(key);
+                        // Idempotence: subscribing twice has no extra effect.
+                        config.subscribe(key);
+                        if !model.contains(&key) {
+                            model.push(key);
+                        }
+                    }
+                    SubOp::Unsubscribe(byte) => {
+                        let key = [byte; 32];
+                        config.unsubscribe(&key);
+                        // Idempotence: unsubscribing twice has no extra effect.
+                        config.unsubscribe(&key);
+                        model.retain(|k| k != &key);
+                    }
+                }
+
+                prop_assert_eq!(&config.subscribed_registries, &model);
+                for probe in 0u8..8 {
+                    let key = [probe; 32];
+                    prop_assert_eq!(config.is_subscribed(&key), model.contains(&key));
+                }
+            }
+        }
+
+        /// Visibility policy invariants: registry-listable implies
+        /// pkarr-publishable, private (`None`) is undiscoverable, and
+        /// `Unlisted` never enters a registry.
+        #[test]
+        fn visibility_invariants_hold_for_all_states(vis in visibility_strategy()) {
+            if registry_listable(vis) {
+                prop_assert!(pkarr_publishable(vis));
+            }
+            match vis {
+                None => {
+                    prop_assert!(!pkarr_publishable(vis));
+                    prop_assert!(!registry_listable(vis));
+                }
+                Some(Visibility::Unlisted) => {
+                    prop_assert!(pkarr_publishable(vis));
+                    prop_assert!(!registry_listable(vis));
+                }
+                Some(Visibility::Listed) => {
+                    prop_assert!(pkarr_publishable(vis));
+                    prop_assert!(registry_listable(vis));
+                }
+            }
+        }
+
+        /// `direct_connections_allowed` is the exact boolean negation of
+        /// `relay_required`.
+        #[test]
+        fn direct_connections_allowed_is_exact_negation(relay_required in any::<bool>()) {
+            prop_assert_eq!(direct_connections_allowed(relay_required), !relay_required);
+        }
     }
 }

@@ -58,3 +58,9 @@ Graceful shutdown requires separating "stop accepting new work" from "drain in-f
 3. [Tokio Macro Documentation: tokio::select!](https://docs.rs/tokio/latest/tokio/macro.select.html)
 4. [tokio_util::sync::CancellationToken Documentation](https://docs.rs/tokio-util/latest/tokio_util/sync/struct.CancellationToken.html)
 5. [Cancelling Async Rust (Rain / sunshowers.io)](https://sunshowers.io/posts/cancelling-async-rust/)
+| Pattern | Prevents Orphan Tasks | Cancel-Safe in `select!` | Backpressure Behavior | Recommended Role in ID |
+| --- | --- | --- | --- | --- |
+| Detached `tokio::spawn` | No | N/A | None unless channel-bounded | Avoid for subsystem lifecycles |
+| `JoinSet` + `CancellationToken` | Yes (explicit join) | Token wait is cancel-safe | Controlled via bounded channels | Space, relay, and sync supervisors |
+| Inline `read_exact` in `select!` | N/A | No (loses partial bytes) | Blocks loop | Replace with persistent framed codec |
+| `mpsc::Sender::reserve` | N/A | Yes (permit held until send) | Propagates sink pressure | Actor and pipeline handoffs |

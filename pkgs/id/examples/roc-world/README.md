@@ -1,6 +1,12 @@
 # Roc world platform
 
 The platform (`platform.roc` + the freestanding Zig host adapter) that turns a
+pure Roc program into an `id` world module, alongside its capability-free
+sibling (`platform-pure.roc`, omitting `RocCap`/`wants`/`plaza_wants`), the
+platform-agnostic shared module package (`package.roc`, exposing 10 modules
+including `Viewer`), the negative-test fixture (`platform-no-caps.roc`), and
+native host build support (`build-native.sh`). Roc world apps reference this
+directory:
 pure Roc program into a `id` world module. Roc world apps reference this one
 copy:
 
@@ -18,13 +24,14 @@ The host/guest boundary is specified in [ABI v1](ABI.md), including the
 A world program provides these functions:
 
 ```
-init    : U64 -> model                    # seed from the host
-update  : model, U64, Str -> model        # second argument is the participant id
-view    : model -> Str                    # legacy text or a portable screen document
-records : model -> Str                    # optional JSON object projection
-wants : model -> Str                      # optional: subscriptions and requests
+init     : U64 -> model                   # seed from the host
+update   : model, U64, Str -> model       # second argument is the participant id
+view     : model -> Str                   # legacy text or a portable screen document
+layout   : model, U64, U64 -> Str         # viewport-sized rendering
+records  : model -> Str                   # optional JSON object projection
+wants    : model -> Str                   # optional: subscriptions and requests
 snapshot : model -> Str                   # state as text, for journal checkpoints
-restore : Str -> model                    # inverse of snapshot
+restore  : Str -> model                   # inverse of snapshot
 ```
 
 `update` and `view` are pure: they read the model and their arguments and
@@ -52,6 +59,11 @@ and cropping remains the fallback for programs that return `view(model)`.
 
 `Key.parse` helper. Keyboard events are journaled exactly like other world
 input. Resize remains presentation-local and is not sent to shared game state.
+When a session has no viewport or a module does not implement `layout`, the host
+falls back to `view(model)` and crops a structured screen to each participant's
+connection-local viewport; modules implementing `layout : model, U64, U64 -> Str`
+receive the connection-local `(width, height)` dimensions during rendering
+without journaling a shared state transition.
 The host crops a structured screen to each participant's connection-local
 viewport; Roc apps still render at their declared dimensions and do not receive
 viewport metadata.
@@ -59,16 +71,24 @@ viewport metadata.
 `wants` is the capability protocol: a JSON document of the subscriptions the
 program holds and the one-shot requests it has outstanding
 (`{"v":1,"subscribe":["players","time.tick:5000"],"requests":[{"id":"r1","cap":"time.now"}]}`).
-The host answers each new request with a host event (participant 0) carrying
-`{"cap":"result","id":"r1","ok":true,"value":...}` or `"ok":false` with an
-error code, and delivers subscription events (`time.tick`, `players`) as host
-events too. Every host event is journaled once the program accepts it, so
-replay is exact. A request to a capability the world has not granted is
-answered with `cap_denied` — never silently. See the design doc for the catalog
-(`time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
-`chat.say`, `chat.history`, `records.read`, `schedule.at`, `schedule.cancel`,
-`world.info`, and the platform modules `Key`, `Screen`, `RocJson`, `RocGrid`,
-`RocCap`, `RocText`).
+The host parses wants JSON with duplicate-key rejection
+(`parse_json_without_duplicate_keys`), requires each request's `args` to be a
+JSON object or `null`, caps `loc.watch` subscriptions at `MAX_LOC_WATCHES = 4`
+(minimum interval `MIN_LOC_WATCH_INTERVAL_MS = 5000` ms), and caps host-to-guest
+result events at `MAX_EVENT_BYTES = 65536` (`result_too_large`). The host answers
+each new request with a host event (participant 0) carrying
+`{"cap":"result","id":"r1","ok":true,"value":...}` or `"ok":false` with a
+stable error code (and an optional advisory `"reason"` string on refusals), and
+delivers subscription events (`time.tick`, `players`) as host events too. Every
+host event is journaled once the program accepts it, so replay is exact. A
+request to a capability the world has not granted is answered with `cap_denied`
+— never silently. See [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)
+for the wire contract and catalog (`time.now`, `time.tick`, `random.u64`,
+`players`, `players.list`, `chat.say`, `chat.history`, `records.read`,
+`schedule.at`, `schedule.cancel`, `world.info`, plus the nine exposed platform
+modules `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`,
+`Ui`, and `Line`; the sibling pure `package.roc` exposes all 13 shared modules
+by adding `RocList`, `RocApart`, `Viewer`, and `Pointer`).
 
 `schedule.at` asks for one fire of a named schedule at a unix-millisecond time
 (a time already past fires on the next wakeup; one more than 30 days ahead is refused).
@@ -85,7 +105,13 @@ floating-point conversion. Decode accepts at most 65,536 UTF-8 bytes and 64
 nested arrays/objects; exceeding either bound is an explicit error. Encoding
 also validates number lexemes and returns an error rather than emitting
 malformed JSON. Duplicate object keys are preserved, and `get` returns the
-first matching key.
+first matching key. `get_digits_u64_or(value, key, max_digits, fallback)`
+reads a numeric field as 1 to `max_digits` ASCII digits (capped at 19 so
+the result always fits in `U64`), returning `fallback` for missing keys,
+non-numbers, signs, fractions, exponents, or overlong digit runs.
+`get_strings_or(value, key, fallback)` looks up a JSON array field and
+maps each item via `as_string_or(item, "")`, returning `fallback` when
+the key is missing or the member is not an array.
 
 The platform also exposes `RocGrid.roc` as `pf.RocGrid` for row-major byte
 grids. `new`, `in_bounds`, `index`, `get`, `set`, `count`, `neighbors4`, and
@@ -122,6 +148,13 @@ as trimmed plain lines and a transition as only the changed lines.
 The currency underneath all three is `Screen.diff_cells`, the minimal
 set of cells a transition must write, so a game never changes when
 the mode does.
+
+`Ui.roc` is exposed as `pf.Ui`: the pure semantic UI builder emitting
+`semantic/1` and `semantic/2` JSON documents for `plaza_view`.
+
+`Line.roc` is exposed as `pf.Line`: the pure line-oriented stdio command parser
+and escape-free text formatter (guaranteeing zero `0x1B` ESC and C0/C1 control
+characters).
 
 One nightly caveat: with
 nightly-2026-10-04-130536d's wasm backend, `List.get` past the second
@@ -181,11 +214,27 @@ ROC=/path/to/roc ZIG=zig ./build-host.sh      # rebuilds targets/wasm32/host.was
 roc glue /path/to/roc/src/glue/src/ZigGlue.roc ./out platform.roc
 cp ./out/roc_platform_abi.zig host/src/roc_platform_abi.zig
 ```
+layout   : model, U64, U64 -> Str         # viewport-aware render (width, height); required by platform.roc
+wants    : model -> Str                   # optional: subscriptions and requests (omitted in platform-pure.roc)
+examples/roc-world/       platform (`platform.roc`, `platform-pure.roc`, `package.roc`) + host adapter
+layout   : model, U64, U64 -> Str         # viewport-sized rendering (width, height)
+records  : model -> Str                   # JSON object projection (stub "{}" if unused)
+wants    : model -> Str                   # subscriptions and requests (stub "{}" if unused)
 
 Keep the Roc compiler pinned to the nightly the bindings were generated with
 (see the top of `host/src/roc_platform_abi.zig`); the ABI is pre-1.0 and
 changes between nightlies.
 
+`Ui.roc` and `Line.roc` are also exposed by `platform.roc` (`pf.Ui` for
+semantic `WorldSurface::Semantic` UI trees and `pf.Line` for line-oriented
+render helpers).
+## Native `x64musl` worker (`host/src/native_worker.zig`)
+In addition to the `wasm32` host (`host/src/host.zig`), `platform.roc` supports
+the `x64musl` target using `host/src/native_worker.zig`. The worker speaks a
+length-prefixed binary frame protocol over stdin/stdout (big-endian `u32`
+length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
+`update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
+prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 After regenerating, `./build-host.sh` checks every symbol in the bindings
 against `host/src/host.zig` at compile time. A signature that no longer
 matches stops the build with one message per symbol, naming it, the
@@ -194,3 +243,14 @@ the ownership rule that symbol carries, instead of a bare linker or loader
 error later. Update the host function, or the `HostCalls` entry for an
 entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
 mis-signing `roc_dbg` and `roc_init` in a copy of the host.
+`world.info`, plus the wider 65-entry `id_caps::world_caps` catalog — 50 runtime
+host providers, 13 `PlatformModule` entries, and 2 client providers — and the
+nine modules exposed by `platform.roc`: `Screen`, `Key`, `RocJson`, `RocGrid`,
+`RocCap`, `RocText`, `Term`, `Ui`, and `Line`).
+answered with `cap_denied` — never silently. See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
+`CLIENT_CATALOG_ENTRIES`) for the full catalog of 50 host providers and 2 client
+providers (`client.file.read`, `client.notify`) — including core capabilities
+such as `time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
+and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
+`RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`), and
+`package.roc` exposes all 10 shared modules (adding `Viewer`).
