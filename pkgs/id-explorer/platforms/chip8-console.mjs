@@ -13,7 +13,7 @@
 // - Reset reboots the exact pinned ROM bytes; Eject is separate and returns to an empty console.
 // - Pause stops execution completely (zero auto ticks/steps while paused).
 // - Step (instructions) and Tick (60Hz timers) operate independently.
-// - Super-CHIP and XO-CHIP remain explicitly unsupported until #31680 conformance passes.
+// - Super-CHIP and XO-CHIP profiles are active (#31680) inside the same Game.roc VM with strict profile_mismatch isolation.
 
 import {
   createCartridgeCatalog,
@@ -45,30 +45,42 @@ export const CHIP8_PROFILES = deepFreeze([
     memoryBytes: 4096,
     width: 64,
     height: 32,
+    planes: 1,
+    audioPatternBytes: 0,
+    displayFormat: "1bpp-mono",
+    audio: "beep",
     defaultTickrate: 10,
     reason: null,
   },
   {
     id: "superchip",
     label: "Super-CHIP",
-    supported: false,
+    supported: true,
     maxRomBytes: 3584,
     memoryBytes: 4096,
     width: 128,
     height: 64,
+    planes: 1,
+    audioPatternBytes: 0,
+    displayFormat: "1bpp-mono",
+    audio: "beep",
     defaultTickrate: 20,
-    reason: "Pending #31680 conformance",
+    reason: null,
   },
   {
     id: "xochip",
     label: "XO-CHIP",
-    supported: false,
+    supported: true,
     maxRomBytes: 65024,
     memoryBytes: 65536,
     width: 128,
     height: 64,
+    planes: 2,
+    audioPatternBytes: 16,
+    displayFormat: "2bpp-4color",
+    audio: "pattern",
     defaultTickrate: 30,
-    reason: "Pending #31680 conformance",
+    reason: null,
   },
 ]);
 
@@ -212,9 +224,17 @@ export function createChip8Console({
     if (!insertedCart) {
       return { ok: false, code: "no_cartridge", reason: "No cartridge inserted" };
     }
+    if (insertedCart.profileId !== activeProfileId) {
+      lastError = "profile_mismatch";
+      return {
+        ok: false,
+        code: "profile_mismatch",
+        reason: `Active profile '${activeProfileId}' does not match inserted cartridge profile '${insertedCart.profileId}'`,
+      };
+    }
     const expected = {
       systemId: CHIP8_SYSTEM_ID,
-      profileId: insertedCart.profileId,
+      profileId: activeProfileId,
       sha256: insertedCart.sha256,
       cartId: insertedCart.cartridgeId,
     };
@@ -292,12 +312,12 @@ export function createChip8Console({
         reason: `Unknown cartridge '${String(cartridgeId)}'`,
       };
     }
-    if (entry.profileId !== CHIP8_PROFILE_ID) {
-      lastError = "unsupported_profile";
+    if (entry.profileId !== activeProfileId) {
+      lastError = "profile_mismatch";
       return {
         ok: false,
-        code: "unsupported_profile",
-        reason: `Cartridge '${entry.cartridgeId}' requires unsupported profile '${entry.profileId}' (pending #31680 conformance)`,
+        code: "profile_mismatch",
+        reason: `Cartridge '${entry.cartridgeId}' requires profile '${entry.profileId}', active profile is '${activeProfileId}'`,
       };
     }
     if (!(romBytes instanceof Uint8Array)) {
@@ -312,12 +332,12 @@ export function createChip8Console({
       lastError = "empty_rom";
       return { ok: false, code: "empty_rom", reason: "ROM must not be empty" };
     }
-    if (romBytes.byteLength > CHIP8_MAX_ROM_BYTES) {
+    if (romBytes.byteLength > profile.maxRomBytes) {
       lastError = "rom_too_large";
       return {
         ok: false,
         code: "rom_too_large",
-        reason: `ROM is ${romBytes.byteLength} bytes; max base CHIP-8 size is ${CHIP8_MAX_ROM_BYTES}`,
+        reason: `ROM is ${romBytes.byteLength} bytes; max ${profile.label} size is ${profile.maxRomBytes}`,
       };
     }
     if (romBytes.byteLength !== entry.sizeBytes) {
@@ -458,6 +478,14 @@ export function createChip8Console({
       lastError = "no_cartridge";
       return { ok: false, code: "no_cartridge", reason: "No cartridge inserted" };
     }
+    if (insertedCart.profileId !== activeProfileId) {
+      lastError = "profile_mismatch";
+      return {
+        ok: false,
+        code: "profile_mismatch",
+        reason: `Cannot resume '${insertedCart.cartridgeId}' (${insertedCart.profileId}) while active profile is '${activeProfileId}'`,
+      };
+    }
     const res = vm.resume();
     lastError = res.ok ? null : res.code;
     return res;
@@ -492,6 +520,14 @@ export function createChip8Console({
         ok: false,
         code: "unsupported_profile",
         reason: profile?.reason ?? `Profile '${activeProfileId}' is unsupported`,
+      };
+    }
+    if (insertedCart.profileId !== activeProfileId) {
+      lastError = "profile_mismatch";
+      return {
+        ok: false,
+        code: "profile_mismatch",
+        reason: `Cannot run '${insertedCart.cartridgeId}' (${insertedCart.profileId}) while active profile is '${activeProfileId}'`,
       };
     }
     return vm.runFrame(opts);
