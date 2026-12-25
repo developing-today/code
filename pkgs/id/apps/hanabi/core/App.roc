@@ -27,6 +27,15 @@ import lib.RocList
 ##   their own hint marks for their own hand. `next` starts the next game
 ##   (seed + 1, same seats and CPU setting) once a game is over, and the
 ##   final score carries a grade (25 legendary, 20+ great, and so on).
+##   `suggest` names a move for the seat on turn (the CPU judgement:
+##   play what your marks prove, hint a playable or critical card, else
+##   discard the useless or oldest unknown) and `auto` makes it, so the
+##   [Auto] button plays a whole game. `rematch` starts seed + 1 with
+##   the same seats and CPU setting at any time, `play1`..`play5` and
+##   `discard1`..`discard5` are slot aliases, and the view warns about
+##   the last fuse, empty/full clues, a low deck and the best score
+##   still reachable after critical discards. CPU partners also hint to
+##   save a critical card (a 5, or the last copy of a needed card).
 ## - Every view is a projection for one viewer (`as p1`, `as spectator`). A
 ##   seat sees every hand except its own; its own cards show only what hints
 ##   told it. Records carry the fireworks, discards, tokens and journal, never
@@ -177,7 +186,7 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 help_text : Str
-help_text = "COMMANDS: as p1..p5|spectator | seats <2-5> | solo | cpu on|off | hint <seat> <red|yellow|green|blue|white|1-5> | play <slot> | discard <slot> | next | reset | help | quit"
+help_text = "COMMANDS: [Solo] cpu partners | [Suggest] name a move | [Auto] make it | hint <seat> <colour|1-5> | play <slot> (or play1..play5) | discard <slot> (or discard1..discard5) | seats <2-5> | cpu on|off | as p1..p5|spectator | [Next] after game over | [Rematch] seed+1 any time | [Reset] same deal | help | quit. Build all fireworks to 5 (25); 3 burnt fuses ends it"
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -191,7 +200,20 @@ update = |model, _pid, raw_ev| {
         "hint" => handle_hint(model, arg(cmd.args, 0), arg(cmd.args, 1))
         "clue" => handle_hint(model, arg(cmd.args, 0), arg(cmd.args, 1))
         "play" => handle_play(model, arg(cmd.args, 0))
+        "play1" => handle_play(model, "1")
+        "play2" => handle_play(model, "2")
+        "play3" => handle_play(model, "3")
+        "play4" => handle_play(model, "4")
+        "play5" => handle_play(model, "5")
         "discard" => handle_discard(model, arg(cmd.args, 0))
+        "discard1" => handle_discard(model, "1")
+        "discard2" => handle_discard(model, "2")
+        "discard3" => handle_discard(model, "3")
+        "discard4" => handle_discard(model, "4")
+        "discard5" => handle_discard(model, "5")
+        "suggest" => handle_suggest(model)
+        "auto" => handle_auto(model)
+        "rematch" => handle_rematch(model)
         "reset" => {
             fresh = new_game(model.seed, List.len(model.hands))
             { ..fresh, cpu: model.cpu, viewer: if model.cpu { "p1" } else { model.viewer }, last_msg: "RESET hanabi" }
@@ -206,7 +228,7 @@ update = |model, _pid, raw_ev| {
     # In solo mode the CPU seats answer inside the same update: after p1
     # acts (or solo is switched on mid-game) they take their turns until
     # it is p1 again or the game is over.
-    stepped = if next.cpu and next.phase == "play" and next.turn != 0 and (cmd.command == "hint" or cmd.command == "clue" or cmd.command == "play" or cmd.command == "discard" or cmd.command == "solo" or cmd.command == "cpu") {
+    stepped = if next.cpu and next.phase == "play" and next.turn != 0 and List.any(["hint", "clue", "play", "play1", "play2", "play3", "play4", "play5", "discard", "discard1", "discard2", "discard3", "discard4", "discard5", "auto", "solo", "cpu"], |c| c == cmd.command) {
         run_cpu(next, 10)
     } else {
         next
@@ -422,7 +444,7 @@ finish = |model, msg, why| {
         ..model,
         phase: "over",
         journal: List.append(model.journal, "game over, ${why}: score ${U64.to_str(total)}"),
-        last_msg: "${msg} OVER score=${U64.to_str(total)} grade=${grade(total)}",
+        last_msg: "${msg} OVER score=${U64.to_str(total)} grade=${grade(total)} [Next] next game [Rematch] seed+1",
     }
 }
 
@@ -472,6 +494,50 @@ handle_cpu = |model, arg_text| {
     } else {
         fail(model, "cpu_must_be_on_or_off")
     }
+}
+
+## The suggested move for the seat on turn, in words. Uses the CPU
+## judgement, so it reads only that seat's hint marks for its own hand.
+handle_suggest : Model -> Model
+handle_suggest = |model| {
+    match acting(model) {
+        Err(Refused(reason)) => fail(model, reason)
+        Ok(me) => {
+            choice = cpu_choose(model, me)
+            text = match choice.kind {
+                "play" => "play ${U64.to_str(choice.slot)} (your marks prove it scores)"
+                "hint" => "hint ${seat_name(choice.target)} ${choice.value}"
+                "discard" => "discard ${U64.to_str(choice.slot)} (useless or oldest unknown)"
+                _ => "no move available"
+            }
+            { ..model, last_msg: "SUGGEST ${text} - [Auto] makes it" }
+        }
+    }
+}
+
+## Make the suggested move for the seat on turn.
+handle_auto : Model -> Model
+handle_auto = |model| {
+    match acting(model) {
+        Err(Refused(reason)) => fail(model, reason)
+        Ok(me) => {
+            choice = cpu_choose(model, me)
+            moved = match choice.kind {
+                "play" => handle_play(model, U64.to_str(choice.slot))
+                "hint" => handle_hint(model, seat_name(choice.target), choice.value)
+                "discard" => handle_discard(model, U64.to_str(choice.slot))
+                _ => fail(model, "no_move_available")
+            }
+            { ..moved, last_msg: "AUTO ${moved.last_msg}" }
+        }
+    }
+}
+
+## A fresh game at seed + 1, same seats and CPU setting, at any time.
+handle_rematch : Model -> Model
+handle_rematch = |model| {
+    fresh = new_game(model.seed + 1, List.len(model.hands))
+    { ..fresh, cpu: model.cpu, viewer: if model.cpu { "p1" } else { model.viewer }, steps: model.steps, last_msg: "REMATCH hanabi seed=${U64.to_str(model.seed + 1)}" }
 }
 
 # --- CPU partners ----------------------------------------------------------
@@ -545,32 +611,66 @@ hint_value = |c| {
     }
 }
 
-## Finds a hint for another seat, p1 first, then the following seats. With
-## `playable_only`, the hint points at a card that would score now and is
-## not already fully known; otherwise any card will do.
-hint_search : Model, U64, Bool, U64 -> { found : Bool, target : U64, value : Str }
-hint_search = |model, me, playable_only, tries| {
+## Copies of one number in a colour: three 1s, two each of 2-4, one 5.
+copies_total : U64 -> U64
+copies_total = |number| if number == 1 { 3 } else if number == 5 { 1 } else { 2 }
+
+discarded_count : Model, U64, U64 -> U64
+discarded_count = |model, colour, number| List.count_if(model.discards, |c| card_colour(c) == colour and card_number(c) == number)
+
+## A card another seat holds whose loss caps its firework: still needed
+## (above the stack) and either a 5 or the last surviving copy.
+critical_actual : Model, U64 -> Bool
+critical_actual = |model, card| {
+    number = card_number(card)
+    number > stack_at(model, card_colour(card))
+    and (number == 5 or discarded_count(model, card_colour(card), number) + 1 >= copies_total(number))
+}
+
+## Whether a card is worth a hint of the given kind: it would score now
+## ("playable"), losing it caps a firework ("save"), or anything ("any").
+## Already fully known cards are never worth hinting.
+hint_worthy : Model, HandCard, Str -> Bool
+hint_worthy = |model, c, mode| {
+    if mode == "any" {
+        Bool.True
+    } else if c.color_known and c.number_known {
+        Bool.False
+    } else if mode == "playable" {
+        playable_actual(model, c.card)
+    } else if mode == "save" {
+        critical_actual(model, c.card)
+    } else {
+        Bool.True
+    }
+}
+
+## Finds a hint for another seat, p1 first, then the following seats.
+hint_search : Model, U64, Str, U64 -> { found : Bool, target : U64, value : Str }
+hint_search = |model, me, mode, tries| {
     n = List.len(model.hands)
     if tries > n {
         { found: Bool.False, target: me, value: "" }
     } else {
         target = if tries == 0 { 0 } else { (me + tries) % n }
-        pick = List.find_first(hand_at(model, target), |c| if playable_only { playable_actual(model, c.card) and !(c.color_known and c.number_known) } else { Bool.True })
+        pick = List.find_first(hand_at(model, target), |c| hint_worthy(model, c, mode))
         if target == me {
-            hint_search(model, me, playable_only, tries + 1)
+            hint_search(model, me, mode, tries + 1)
         } else {
             match pick {
                 Ok(c) => { found: Bool.True, target: target, value: hint_value(c) }
-                Err(_) => hint_search(model, me, playable_only, tries + 1)
+                Err(_) => hint_search(model, me, mode, tries + 1)
             }
         }
     }
 }
 
 ## The CPU move, in order: play a card known playable; hint p1 (or the
-## next seat) about a playable card; discard a known-useless card, else
-## the oldest unknown card; hint anything. The last branches keep a legal
-## move available at full clue tokens (hint) and at none (discard).
+## next seat) about a playable card, then about a critical card worth
+## saving; discard a known-useless card, else the oldest unknown card
+## (never a known 5 while anything else can go); hint anything. The
+## last branches keep a legal move available at full clue tokens
+## (hint) and at none (discard).
 cpu_choose : Model, U64 -> { kind : Str, slot : U64, target : U64, value : Str }
 cpu_choose = |model, me| {
     hand = hand_at(model, me)
@@ -578,9 +678,12 @@ cpu_choose = |model, me| {
     if play_slot > 0 {
         { kind: "play", slot: play_slot, target: me, value: "" }
     } else {
-        hint = hint_search(model, me, Bool.True, 0)
+        hint = hint_search(model, me, "playable", 0)
+        save = hint_search(model, me, "save", 0)
         if model.clues > 0 and hint.found {
             { kind: "hint", slot: 0, target: hint.target, value: hint.value }
+        } else if model.clues > 0 and save.found {
+            { kind: "hint", slot: 0, target: save.target, value: save.value }
         } else {
             useless = first_slot(hand, |c| known_useless(model, hand, c))
             unknown = first_slot(hand, |c| !c.color_known and !c.number_known)
@@ -588,11 +691,12 @@ cpu_choose = |model, me| {
             if model.clues < max_clues and discard_slot > 0 {
                 { kind: "discard", slot: discard_slot, target: me, value: "" }
             } else {
-                any_hint = hint_search(model, me, Bool.False, 0)
+                any_hint = hint_search(model, me, "any", 0)
+                safe = first_slot(hand, |c| !(c.number_known and card_number(c.card) == 5))
                 if model.clues > 0 and any_hint.found {
                     { kind: "hint", slot: 0, target: any_hint.target, value: any_hint.value }
                 } else if !(List.is_empty(hand)) {
-                    { kind: "discard", slot: 1, target: me, value: "" }
+                    { kind: "discard", slot: if safe > 0 { safe } else { 1 }, target: me, value: "" }
                 } else {
                     { kind: "pass", slot: 0, target: me, value: "" }
                 }
@@ -631,6 +735,45 @@ run_cpu = |model, fuel| {
             run_cpu(stepped, fuel - 1)
         }
     }
+}
+
+## The best final score still reachable: a colour caps below 5 once
+## every copy of a needed number has been discarded.
+colour_cap : Model, U64, U64 -> U64
+colour_cap = |model, colour, number| {
+    if number > 5 {
+        5
+    } else if number > stack_at(model, colour) and discarded_count(model, colour, number) >= copies_total(number) {
+        number - 1
+    } else {
+        colour_cap(model, colour, number + 1)
+    }
+}
+
+max_score : Model -> U64
+max_score = |model| List.fold(RocList.indices(5), 0, |acc, colour| acc + colour_cap(model, colour, 1))
+
+goal_line : Model -> Str
+goal_line = |model| "goal: build all five fireworks to 5 (25); 3 burnt fuses ends it; ending now scores ${U64.to_str(score(model))} (${grade(score(model))})"
+
+buttons_line : Str
+buttons_line = "buttons: [Solo] [Suggest] [Auto] [Next] [Rematch] [Reset] [Help]"
+
+## Live warnings: the table states a player must not blunder into.
+warning_line : Model -> Str
+warning_line = |model| {
+    best = max_score(model)
+    parts = List.concat(
+        List.concat(
+            if model.fuses == 2 and model.phase == "play" { ["WARNING one fuse left: a misplay ends the game"] } else { [] },
+            if model.clues == 0 and model.phase == "play" { ["no clue tokens: play or discard to earn one"] } else if model.clues >= max_clues and model.phase == "play" { ["clue tokens full: discard is refused, hint or play"] } else { [] },
+        ),
+        List.concat(
+            if model.last_round and model.phase == "play" { ["last round: ${U64.to_str(model.turns_left)} turns left"] } else if List.len(model.deck) <= 5 and model.phase == "play" { ["deck low: ${U64.to_str(List.len(model.deck))} cards left"] } else { [] },
+            if best < 25 { ["max score now ${U64.to_str(best)}/25: a needed card is gone"] } else { [] },
+        ),
+    )
+    if List.is_empty(parts) { "table: score ${U64.to_str(score(model))}/25, max still 25" } else { Str.join_with(parts, " | ") }
 }
 
 # --- Projection ------------------------------------------------------------
@@ -689,7 +832,7 @@ layout = |model, width, height| {
             Ui.heading(1, "Hanabi as seen by ${model.viewer}"),
             Ui.alert("info", model.last_msg),
             Ui.panel("Hands", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
-            Ui.panel("Table", [Ui.list("unordered", [Ui.item_text(score_line), Ui.item_text("Fireworks: ${fireworks_line(model)}"), Ui.item_text("Discards: ${discards}")])]),
+            Ui.panel("Table", [Ui.list("unordered", [Ui.item_text(score_line), Ui.item_text("Fireworks: ${fireworks_line(model)}"), Ui.item_text("Discards: ${discards}"), Ui.item_text(goal_line(model)), Ui.item_text(warning_line(model)), Ui.item_text(buttons_line)])]),
             Ui.panel("Journal", [Ui.list("ordered", journal)]),
             Ui.status_bar_text("hanabi", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
@@ -699,6 +842,9 @@ layout = |model, width, height| {
         Ui.action("play", "play 1", "Play slot 1"),
         Ui.action("discard", "discard 1", "Discard slot 1"),
         Ui.action("solo", "solo", "Solo (CPU partners)"),
+        Ui.action("suggest", "suggest", "Suggest a move"),
+        Ui.action("auto", "auto", "Auto move"),
+        Ui.action("rematch", "rematch", "Rematch (seed + 1)"),
         Ui.action("next", "next", "Next game"),
         Ui.action("reset", "reset", "New game"),
         Ui.action("help", "help", "Help"),
@@ -710,8 +856,10 @@ stdio_view = |model| {
     body = List.map(projection(model, model.viewer), |l| "  ${l}")
     n = List.len(model.journal)
     recent = List.map(List.drop_first(model.journal, if n > 4 { n - 4 } else { 0 }), |e| "  | ${e}")
-    table = "  fireworks ${fireworks_line(model)}"
-    Line.format_lines(List.append(List.concat(List.concat(List.prepend(body, status_line(model)), [table]), recent), model.last_msg))
+    table = "  fireworks ${fireworks_line(model)} score=${U64.to_str(score(model))}/25 clues=${U64.to_str(model.clues)} fuses=${U64.to_str(model.fuses)}/3 deck=${U64.to_str(List.len(model.deck))}"
+    banner = if model.phase == "over" { ["  *** GAME OVER score=${U64.to_str(score(model))}/25 grade=${grade(score(model))} - [Next] next game [Rematch] seed+1 ***"] } else { [] }
+    extra = List.concat(banner, ["  ${goal_line(model)}", "  ${warning_line(model)}", "  ${buttons_line}"])
+    Line.format_lines(List.append(List.concat(List.concat(List.concat(List.prepend(body, status_line(model)), [table]), extra), recent), model.last_msg))
 }
 
 # --- Records, snapshot, restore --------------------------------------------
@@ -725,6 +873,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "score", value: RocJson.Number(U64.to_str(score(model))) },
     { key: "grade", value: RocJson.String(if model.phase == "over" { grade(score(model)) } else { "in_progress" }) },
+    { key: "max_score", value: RocJson.Number(U64.to_str(max_score(model))) },
     { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "fireworks", value: RocJson.String(fireworks_line(model)) },
     { key: "clues", value: RocJson.Number(U64.to_str(model.clues)) },
@@ -1141,4 +1290,49 @@ expect {
 expect {
     m = run(start, ["solo"])
     restore(snapshot(m)) == m
+}
+
+# Suggest names a move without making it; Auto makes it and, in solo,
+# the CPU partner answers inside the same update.
+expect {
+    suggested = run(start, ["solo", "suggest"])
+    m = run(suggested, ["auto"])
+    Str.contains(suggested.last_msg, "SUGGEST ")
+    and List.is_empty(suggested.journal) and suggested.turn == 0
+    and List.len(m.journal) == 2 and m.turn == 0 and m.phase == "play"
+}
+expect {
+    m = run(start, ["auto"])
+    List.len(m.journal) == 1 and m.turn == 1
+}
+
+# Critical discards cap the best reachable score, and the view warns.
+expect {
+    no_red_five = { ..start, discards: [9] }
+    no_red_ones = { ..start, discards: [0, 1, 2] }
+    max_score(start) == 25 and max_score(no_red_five) == 24 and max_score(no_red_ones) == 20
+    and Str.contains(stdio_view(no_red_five), "max score now 24/25")
+    and Str.contains(stdio_view(start), "[Auto]")
+    and Str.contains(stdio_view(start), "goal: build all five fireworks")
+    and Str.contains(stdio_view({ ..start, fuses: 2 }), "one fuse left")
+    and Str.contains(stdio_view({ ..start, phase: "over" }), "GAME OVER")
+}
+
+# The CPU hints to save a critical card: p1 holds an unknown red 5 and
+# nothing playable, so the save hint names the 5s.
+expect {
+    unknown = { card: 13, color_known: Bool.False, number_known: Bool.False }
+    m = { ..start, cpu: Bool.True, turn: 1, clues: 8, hands: [[{ card: 9, color_known: Bool.False, number_known: Bool.False }, unknown], [unknown, unknown]] }
+    choice = cpu_choose(m, 1)
+    choice.kind == "hint" and choice.target == 0 and choice.value == "5"
+    and critical_actual(m, 9) and !critical_actual(m, 13)
+}
+
+# Rematch starts seed + 1 keeping seats and CPU at any time; slot
+# aliases are the same move as the spaced commands.
+expect {
+    m = run(start, ["seats 3", "solo", "rematch"])
+    m.seed == 1 and List.len(m.hands) == 3 and m.cpu and m.turn == 0 and m.clues == 8
+    and run(start, ["play1"]) == run(start, ["play 1"])
+    and run(start, ["discard1"]).last_msg == run(start, ["discard 1"]).last_msg
 }

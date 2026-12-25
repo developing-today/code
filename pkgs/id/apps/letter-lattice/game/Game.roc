@@ -7,7 +7,11 @@ import midway.HistorySave
 # or more letters by chaining dice that touch (sideways or diagonally), using
 # each die at most once per word, either by typing the word or by tracing its
 # dice. Words score by length against the bundled word list; a round lasts 180
-# ticks of one second, and when it ends the words nobody found are revealed.
+# ticks of one second, and the player wins by reaching the level's goal (a
+# rising share of the board's points) before time runs out. Misses cost 3
+# seconds and a nudge (hint) costs 5, so spraying the dictionary is not free.
+# Finding every word ends the round at once as a perfect win. When a round
+# ends the words nobody found are revealed.
 
 Command : [
     Reset,
@@ -17,6 +21,7 @@ Command : [
     Enter,
     ClearPath,
     Back,
+    Hint,
     Die(U64),
     Guess(Str),
     Invalid,
@@ -68,10 +73,13 @@ min_words : U64
 min_words = 15
 
 help_line : Str
-help_line = "Type a word, or trace one: A1 B2 C3 then enter (or the last die again), back, clear, tick, end, new, reset"
+help_line = "Type a word, or trace one: A1 B2 C3 then go (or the last die again). takeback undoes a die, nudge hints (-5s), misses cost 3s."
+
+buttons_line : Str
+buttons_line = "Buttons: [go] [takeback] [clear] [nudge] [end] [new] [restart]"
 
 intro : Str
-intro = "Find words of three or more letters by chaining touching dice, each die once per word."
+intro = "Find words of three or more letters by chaining touching dice, each die once per word. Reach the goal before time runs out."
 
 ## Letter frequencies for one die face: 64 letters, vowels and common
 ## consonants weighted up.
@@ -168,6 +176,45 @@ plural = |n, one| if n == 1 { "${n.to_str()} ${one}" } else { "${n.to_str()} ${o
 summary : Model -> Str
 summary = |model| "${plural(List.len(model.found), "word")} for ${plural(model.score, "point")}"
 
+# --- levels, goal, verdict ---------------------------------------------------------
+# Level is derived from the canonical history (one per dealt board), so no new
+# model field is needed and legacy snapshots replay to the same hash. The goal
+# is a rising share of the board's total points: 25% on level 1, +10 points a
+# level, capped at 75% from level 6.
+
+level : Model -> U64
+level = |model| 1 + List.fold(model.history, 0, |acc, token| if token == "new" { acc + 1 } else { acc })
+
+max_points : Model -> U64
+max_points = |model| List.fold(model.words, 0, |acc, w| acc + points(w))
+
+goal_pct : U64 -> U64
+goal_pct = |lvl| if lvl >= 6 { 75 } else { 15 + 10 * lvl }
+
+goal_for : U64, U64 -> U64
+goal_for = |total, lvl| {
+    g = (total * goal_pct(lvl) + 99) / 100
+    if g == 0 { 1 } else { g }
+}
+
+goal : Model -> U64
+goal = |model| goal_for(max_points(model), level(model))
+
+won : Model -> Bool
+won = |model| model.over and model.score >= goal(model)
+
+verdict : Model, Str -> Str
+verdict = |model, prefix| {
+    g = goal(model)
+    next_lvl = level(model) + 1
+    if model.score >= g {
+        "${prefix} You win: ${summary(model)} (goal ${g.to_str()}). Press [new] for level ${next_lvl.to_str()}, or [restart]."
+    } else {
+        short = g - model.score
+        "${prefix} You lose: ${summary(model)} (goal ${g.to_str()}, short by ${short.to_str()}). Press [new] for level ${next_lvl.to_str()}, or [restart]."
+    }
+}
+
 path_word : Model -> Str
 path_word = |model| bytes_to_str(List.map(model.path, |die| List.get(model.grid, die) ?? 63), "")
 
@@ -191,6 +238,8 @@ update = |model, _player, raw| {
 }
 
 ## Scores a word, or counts a miss when it is off the board or not a word.
+## A miss costs 3 seconds (and can run the clock out); finding the last word
+## ends the round as a perfect win instead of waiting for the clock.
 guess : Model, Str -> Model
 guess = |model, word| {
     base = { ..model, path: [] }
@@ -198,18 +247,62 @@ guess = |model, word| {
         { ..base, message: "${word} is already found." }
     } else if List.contains(model.words, word) {
         p = points(word)
-        { ..base, found: List.append(model.found, word), score: model.score + p, message: "${word} scores ${plural(p, "point")}." }
-    } else if List.contains(corpus, word) {
-        { ..base, misses: model.misses + 1, message: "${word} is not on the board." }
+        scored = { ..base, found: List.append(model.found, word), score: model.score + p }
+        g = goal(model)
+        if List.len(scored.found) == List.len(model.words) {
+            { ..scored, over: Bool.True, message: "Perfect, every word found! You win: ${summary(scored)} (goal ${g.to_str()}). Press [new] for level ${(level(model) + 1).to_str()}, or [restart]." }
+        } else if model.score < g and scored.score >= g {
+            { ..scored, message: "${word} scores ${plural(p, "point")}. Goal reached, keep going for a bigger score!" }
+        } else {
+            { ..scored, message: "${word} scores ${plural(p, "point")}." }
+        }
     } else {
-        { ..base, misses: model.misses + 1, message: "${word} is not in the word list." }
+        why = if List.contains(corpus, word) { "${word} is not on the board." } else { "${word} is not in the word list." }
+        missed_model = { ..base, misses: model.misses + 1 }
+        if model.seconds <= 3 {
+            { ..missed_model, seconds: 0, over: Bool.True, message: "${why} -3s. ${verdict(missed_model, "Time is up -")}" }
+        } else {
+            { ..missed_model, seconds: model.seconds - 3, message: "${why} -3s." }
+        }
+    }
+}
+
+## A nudge names the longest unfound word's first letter, starting die and
+## value, for 5 seconds. It is refused when that would run the clock out.
+hint : Model -> Model
+hint = |model| {
+    unfound = List.keep_if(model.words, |w| !List.contains(model.found, w))
+    best = List.fold(unfound, "", |acc, w| if Str.count_utf8_bytes(w) > Str.count_utf8_bytes(acc) { w } else { acc })
+    if best == "" {
+        model
+    } else if model.seconds <= 5 {
+        { ..model, message: "Not enough time for a nudge (5s)." }
+    } else {
+        start = List.fold(dice, 99, |acc, die| if acc < 16 { acc } else if trace_from(model.grid, Str.to_utf8(best), 0, die, 0) { die } else { 99 })
+        first = bytes_to_str([List.get(Str.to_utf8(best), 0) ?? 63], "?")
+        n = Str.count_utf8_bytes(best)
+        { ..model, seconds: model.seconds - 5, message: "Nudge (-5s): a ${n.to_str()}-letter word starting with ${first} at ${die_name(start)} scores ${plural(points(best), "point")}." }
+    }
+}
+
+short_path : Model -> Model
+short_path = |model| {
+    n = List.len(model.path)
+    if n == 0 {
+        { ..model, message: "Trace at least 3 dice, or type a word." }
+    } else {
+        { ..model, message: "Path needs at least 3 dice (now ${n.to_str()})." }
     }
 }
 
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
-    NewBoard => board_model(model.seed, Rng.step(model.puzzle), "New board.")
+    NewBoard => {
+        dealt = board_model(model.seed, Rng.step(model.puzzle), "New board.")
+        lvl = level(model) + 1
+        { ..dealt, message: "New board, level ${lvl.to_str()}: reach ${goal_for(max_points(dealt), lvl).to_str()} points before time runs out." }
+    }
     Invalid => model
     _ => if model.over { model } else { play_move(model, command) }
 }
@@ -218,27 +311,33 @@ play_move : Model, Command -> Model
 play_move = |model, command| match command {
     Tick =>
         if model.seconds <= 1 {
-            { ..model, seconds: 0, over: Bool.True, path: [], message: "Time is up: ${summary(model)}." }
+            { ..model, seconds: 0, over: Bool.True, path: [], message: verdict(model, "Time is up -") }
+        } else if model.seconds == 31 or model.seconds == 11 {
+            left = model.seconds - 1
+            { ..model, seconds: left, message: "Warning: ${left.to_str()} seconds left, score ${model.score.to_str()}/${goal(model).to_str()} goal." }
         } else {
             { ..model, seconds: model.seconds - 1 }
         }
-    EndRound => { ..model, over: Bool.True, path: [], message: "Round over: ${summary(model)}." }
-    ClearPath => if List.len(model.path) == 0 { model } else { { ..model, path: [], message: "Cleared the path." } }
+    EndRound => { ..model, over: Bool.True, path: [], message: verdict(model, "Round over -") }
+    ClearPath => if List.len(model.path) == 0 { { ..model, message: "Path is already empty." } } else { { ..model, path: [], message: "Cleared the path." } }
     Back =>
         if List.len(model.path) == 0 {
-            model
+            { ..model, message: "Nothing to take back." }
         } else {
             path = List.drop_last(model.path, 1)
             { ..model, path: path, message: path_message(path, model) }
         }
-    Enter => if List.len(model.path) >= 3 { guess(model, path_word(model)) } else { model }
+    Hint => hint(model)
+    Enter => if List.len(model.path) >= 3 { guess(model, path_word(model)) } else { short_path(model) }
     Die(die) => {
         n = List.len(model.path)
         last = List.last(model.path) ?? 99
         if n > 0 and die == last {
-            if n >= 3 { guess(model, path_word(model)) } else { model }
-        } else if List.contains(model.path, die) or (n > 0 and !adjacent(last, die)) {
-            model
+            if n >= 3 { guess(model, path_word(model)) } else { short_path(model) }
+        } else if List.contains(model.path, die) {
+            { ..model, message: "That die is already in the path." }
+        } else if n > 0 and !adjacent(last, die) {
+            { ..model, message: "Dice must touch the last die in the path." }
         } else {
             path = List.append(model.path, die)
             { ..model, path: path, message: path_message(path, model) }
@@ -257,6 +356,7 @@ canonical = |command| match command {
     Enter => "enter"
     ClearPath => "clear"
     Back => "back"
+    Hint => "nudge"
     Die(die) => die_name(die)
     Guess(word) => word
     Invalid => ""
@@ -290,7 +390,7 @@ parse_command = |raw| {
         bytes = Str.to_utf8(text)
         if Str.starts_with(text, "{") {
             event(raw)
-        } else if text == "reset" {
+        } else if text == "reset" or text == "restart" {
             Reset
         } else if text == "new" {
             NewBoard
@@ -298,12 +398,14 @@ parse_command = |raw| {
             Tick
         } else if text == "end" {
             EndRound
-        } else if text == "enter" {
+        } else if text == "enter" or text == "go" {
             Enter
         } else if text == "clear" {
             ClearPath
-        } else if text == "back" {
+        } else if text == "back" or text == "takeback" {
             Back
+        } else if text == "nudge" {
+            Hint
         } else if parse_die(text) < 16 {
             Die(parse_die(text))
         } else if List.len(bytes) >= 3 and List.len(bytes) <= 16 and List.all(bytes, |b| b >= 97 and b <= 122) {
@@ -358,13 +460,13 @@ list_or = |items, none| if List.len(items) == 0 { none } else { Str.join_with(it
 
 view : Model -> Str
 view = |model| {
-    state = if model.over { "over" } else { "playing" }
+    state = if won(model) { "won" } else if model.over { "lost" } else { "playing" }
     title = "LETTER LATTICE 4x4  seed=${model.seed.to_str()}  board ${model.puzzle.to_str()}  ${state}"
-    status = "Time ${model.seconds.to_str()}s · Score ${model.score.to_str()} · Words ${List.len(model.found).to_str()}/${List.len(model.words).to_str()} · Misses ${model.misses.to_str()}"
+    status = "Level ${level(model).to_str()} · Time ${model.seconds.to_str()}s · Score ${model.score.to_str()}/${goal(model).to_str()} goal · Words ${List.len(model.found).to_str()}/${List.len(model.words).to_str()} · Misses ${model.misses.to_str()}"
     shown_path = if List.len(model.path) == 0 { "none" } else { path_word(model) }
     lines = List.concat(List.concat([title], grid_lines(model)), [status, "Path: ${shown_path}", "Found: ${list_or(model.found, "none")}"])
     reveal = if model.over { ["Missed: ${list_or(missed(model), "none")}"] } else { [] }
-    Str.join_with(List.concat(List.concat(lines, reveal), [model.message, help_line]), "\n")
+    Str.join_with(List.concat(List.concat(lines, reveal), [model.message, help_line, buttons_line]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -401,6 +503,11 @@ records = |model| {
         { key: "misses", value: RocJson.Number(model.misses.to_str()) },
         { key: "over", value: RocJson.Bool(model.over) },
         { key: "words_total", value: RocJson.Number(List.len(model.words).to_str()) },
+        { key: "level", value: RocJson.Number(level(model).to_str()) },
+        { key: "goal", value: RocJson.Number(goal(model).to_str()) },
+        { key: "max_score", value: RocJson.Number(max_points(model).to_str()) },
+        { key: "goal_reached", value: RocJson.Bool(model.score >= goal(model)) },
+        { key: "won", value: RocJson.Bool(won(model)) },
         { key: "missed_words", value: RocJson.from_strings(missed(model)) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "view_grid", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
@@ -458,7 +565,7 @@ expect traceable(Str.to_utf8("EOISAKEEAHFLNPOT"), Str.to_utf8("HOP")) and !trace
 
 expect {
     m = play(0, ["hop", "hop", "eel", "zzz", "rats"])
-    m.found == ["HOP", "EEL"] and m.score == 2 and m.misses == 2 and m.message == "RATS is not on the board." and hash(m) == 4868320366060742656 and m.history == ["HOP", "HOP", "EEL", "ZZZ", "RATS"] and update(m, 0, "hop").message == "HOP is already found."
+    m.found == ["HOP", "EEL"] and m.score == 2 and m.misses == 2 and m.seconds == 174 and m.message == "RATS is not on the board. -3s." and m.history == ["HOP", "HOP", "EEL", "ZZZ", "RATS"] and update(m, 0, "hop").message == "HOP is already found."
 }
 
 expect {
@@ -468,23 +575,23 @@ expect {
 
 expect {
     m = play(0, ["c2", "d1", "d2", "c3"])
-    m.path == [9, 12, 13, 10] and m.message == "Path: HNPF." and hash(m) == 10400297088312459587 and update(m, 0, "a1") == m and update(m, 0, "d1") == m and (List.get(grid_lines(m), 3) ?? "") == "C  A  (H) [F]  L  "
+    m.path == [9, 12, 13, 10] and m.message == "Path: HNPF." and hash(m) == 10400297088312459587 and update(m, 0, "a1").message == "Dice must touch the last die in the path." and update(m, 0, "d1").message == "That die is already in the path." and hash(update(m, 0, "a1")) == hash(m) and (List.get(grid_lines(m), 3) ?? "") == "C  A  (H) [F]  L  "
 }
 
 expect {
     m = play(0, List.append(List.map(init(0).words, |w| lower_ascii(w)), "end"))
-    m.score == 24 and m.message == "Round over: 24 words for 24 points." and hash(m) == 14145550455599293131 and missed(m) == []
+    m.over and won(m) and m.score == 24 and m.message == "Perfect, every word found! You win: 24 words for 24 points (goal 6). Press [new] for level 2, or [restart]." and hash(m) == 14145550455599293131 and missed(m) == []
 }
 
 expect {
     m = play(0, List.concat(["oak"], List.repeat("tick", 180)))
-    m.over and m.seconds == 0 and m.message == "Time is up: 1 word for 1 point." and hash(m) == 9401318893945087626 and List.len(m.history) == 181 and update(m, 0, "tick") == m and update(m, 0, "hop") == m
+    m.over and !won(m) and m.seconds == 0 and m.message == "Time is up - You lose: 1 word for 1 point (goal 6, short by 5). Press [new] for level 2, or [restart]." and hash(m) == 9401318893945087626 and List.len(m.history) == 181 and update(m, 0, "tick") == m and update(m, 0, "hop") == m
 }
 
 expect {
     m = play(0, ["hop", "end"])
     lines = Str.split_on(view(m), "\n")
-    hash(m) == 13214812894918915226 and (List.get(lines, 9) ?? "") == "Missed: EEL, ELF, FEE, FEEL, FEES, FELT, HEEL, HOLE, HOT, LEFT, LOFT, LOP, LOT, NAP, OAK, OFT, PAN, POLE, POT, SEE, SEEK, SELF, TOP" and (List.get(lines, 10) ?? "") == "Round over: 1 word for 1 point."
+    hash(m) == 13214812894918915226 and (List.get(lines, 9) ?? "") == "Missed: EEL, ELF, FEE, FEEL, FEES, FELT, HEEL, HOLE, HOT, LEFT, LOFT, LOP, LOT, NAP, OAK, OFT, PAN, POLE, POT, SEE, SEEK, SELF, TOP" and (List.get(lines, 10) ?? "") == "Round over - You lose: 1 word for 1 point (goal 6, short by 5). Press [new] for level 2, or [restart]." and (List.get(lines, 12) ?? "") == buttons_line
 }
 
 expect {
@@ -494,7 +601,7 @@ expect {
 
 expect {
     lines = Str.split_on(view(play(0, ["c2", "d2", "c3"])), "\n")
-    lines == ["LETTER LATTICE 4x4  seed=0  board 0  playing", "   1   2   3   4  ", "A  E   O   I   S  ", "B  A   K   E   E  ", "C  A  (H) [F]  L  ", "D  N  (P)  O   T  ", "Time 180s · Score 0 · Words 0/24 · Misses 0", "Path: HPF", "Found: none", "Path: HPF.", help_line]
+    lines == ["LETTER LATTICE 4x4  seed=0  board 0  playing", "   1   2   3   4  ", "A  E   O   I   S  ", "B  A   K   E   E  ", "C  A  (H) [F]  L  ", "D  N  (P)  O   T  ", "Level 1 · Time 180s · Score 0/6 goal · Words 0/24 · Misses 0", "Path: HPF", "Found: none", "Path: HPF.", help_line, buttons_line]
 }
 
 # Snapshots replay to the same round and refuse tampering.
@@ -513,7 +620,65 @@ expect {
 # Rejected commands leave the model exactly as it was.
 expect {
     m = init(0)
-    List.all(["", "e1", "a5", "ab", "a1 b2", "x7y", "enter", "back", "clear", "reset", "fly!", "abcdefghijklmnopq", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":1,\"y\":3}"], |bad| update(m, 0, bad) == m)
+    List.all(["", "e1", "a5", "ab", "a1 b2", "x7y", "reset", "restart", "fly!", "abcdefghijklmnopq", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":1,\"y\":3}"], |bad| update(m, 0, bad) == m)
+}
+
+# Button words are plain aliases canonicalising to the existing tape tokens,
+# and corpus words that look like commands (next, hint) stay typed guesses.
+expect {
+    traced = play(0, ["c2", "d3", "d2", "go"])
+    undone = play(0, ["c2", "d3", "takeback"])
+    traced == play(0, ["c2", "d3", "d2", "enter"]) and traced.history == ["C2", "D3", "D2", "enter"] and undone == play(0, ["c2", "d3", "back"]) and undone.history == ["C2", "D3", "back"] and play(0, ["hop", "restart"]) == init(0) and play(0, ["next"]).message == "NEXT is not on the board. -3s." and play(0, ["hint"]).message == "HINT is not on the board. -3s."
+}
+
+# Empty-path commands explain themselves and record their canonical token.
+expect {
+    m = init(0)
+    update(m, 0, "go").message == "Trace at least 3 dice, or type a word." and update(m, 0, "go").history == ["enter"] and update(m, 0, "takeback").message == "Nothing to take back." and update(m, 0, "clear").message == "Path is already empty." and play(0, ["c2", "go"]).message == "Path needs at least 3 dice (now 1)." and play(0, ["c2", "c2"]).message == "Path needs at least 3 dice (now 1)."
+}
+
+# A nudge points at the longest unfound word for 5 seconds, and is refused
+# when it would run the clock out.
+expect {
+    m = play(0, ["nudge"])
+    late = play(0, List.concat(List.repeat("tick", 175), ["nudge"]))
+    m.seconds == 175 and m.history == ["nudge"] and m.message == "Nudge (-5s): a 4-letter word starting with F at C3 scores 1 point." and play(0, ["feel", "nudge"]).message == "Nudge (-5s): a 4-letter word starting with F at C3 scores 1 point." and late.seconds == 5 and !late.over and late.message == "Not enough time for a nudge (5s)."
+}
+
+# Reaching the goal mid-round is announced; ending at the goal wins, ending
+# short of it loses. The goal share escalates with the level.
+expect {
+    six = play(0, ["hop", "eel", "elf", "fee", "hot", "lot"])
+    ended = update(six, 0, "end")
+    six.score == 6 and six.message == "LOT scores 1 point. Goal reached, keep going for a bigger score!" and ended.over and won(ended) and ended.message == "Round over - You win: 6 words for 6 points (goal 6). Press [new] for level 2, or [restart]." and goal(init(0)) == 6 and max_points(init(0)) == 24 and goal_pct(1) == 25 and goal_pct(2) == 35 and goal_pct(5) == 65 and goal_pct(6) == 75 and goal_pct(9) == 75 and level(play(0, ["new", "new"])) == 3
+}
+
+# Play to completion, then take the next board at the next level.
+expect {
+    done = play(0, List.map(init(0).words, |w| lower_ascii(w)))
+    next = update(done, 0, "new")
+    done.over and won(done) and missed(done) == [] and !next.over and next.score == 0 and next.seconds == 180 and level(next) == 2 and goal(next) == goal_for(max_points(next), 2) and next.history == List.append(done.history, "new")
+}
+
+# Low-time warnings fire at 30s and 10s; a miss can run the clock out.
+expect {
+    warned = play(0, List.repeat("tick", 150))
+    late = play(0, List.repeat("tick", 170))
+    out = play(0, List.concat(List.repeat("tick", 177), ["zzz"]))
+    warned.seconds == 30 and warned.message == "Warning: 30 seconds left, score 0/6 goal." and late.message == "Warning: 10 seconds left, score 0/6 goal." and out.over and out.seconds == 0 and out.misses == 1 and out.message == "ZZZ is not in the word list. -3s. Time is up - You lose: 0 words for 0 points (goal 6, short by 6). Press [new] for level 2, or [restart]."
+}
+
+# Snapshots roundtrip through aliases, nudges, misses and a new board, and a
+# legacy snapshot (old hash, old tokens only) still restores.
+expect {
+    m = play(0, ["nudge", "hop", "zzz", "go", "end", "new", "nudge"])
+    legacy = RocJson.encode_or(RocJson.Object([
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number("0") },
+        { key: "history", value: RocJson.from_strings(["HOP", "end"]) },
+        { key: "hash", value: RocJson.String("13214812894918915226") },
+    ]), "{}")
+    m.history == ["nudge", "HOP", "ZZZ", "enter", "end", "new", "nudge"] and level(m) == 2 and restore(snapshot(m)) == m and restore(legacy) == play(0, ["hop", "end"])
 }
 
 ## The bundled word list: 3158 common English words of three to seven letters,

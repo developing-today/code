@@ -34,6 +34,7 @@ Model : {
     seed : U64,
     difficulty : U64,
     floor : U64,
+    depth : U64,
     ticks : U64,
     seq : U64,
     rng : Seed.State,
@@ -96,8 +97,10 @@ max_floors = 5
 fov_radius : U64
 fov_radius = 5
 
+## Tape budget across depths; 1900 + RFD1 header stays under the 2047-byte
+## restore limit. Old snapshots (tape <= 1200) replay byte-identically.
 max_tape : U64
-max_tape = 1200
+max_tape = 1900
 
 tile_wall : U8
 tile_wall = 0
@@ -352,8 +355,8 @@ choose_monster_kind = |floor, roll|
         if r == 0 { 1 } else if r == 1 { 2 } else { 3 }
     }
 
-populate_floor : U64, U64, U64, List(Room), U64, U64, U64, U64, Seed.State -> { seed : Seed.State, monsters : List(Monster), pickups : List(Pickup) }
-populate_floor = |floor, difficulty, far_idx, rooms, px, py, sx, sy, rng0| {
+populate_floor : U64, U64, U64, List(Room), U64, U64, U64, U64, Seed.State, U64 -> { seed : Seed.State, monsters : List(Monster), pickups : List(Pickup) }
+populate_floor = |floor, difficulty, far_idx, rooms, px, py, sx, sy, rng0, depth| {
     # Place Floor 5 Depth Warden boss adjacent to or inside the Amulet room
     boss_init = if floor == max_floors {
         boss_room = List.get(rooms, far_idx) ?? make_room(2, 2, 3, 3)
@@ -405,7 +408,23 @@ populate_floor = |floor, difficulty, far_idx, rooms, px, py, sx, sy, rng0| {
         }
     })
 
-    { seed: with_pickups.seed, monsters: sort_monsters(with_monsters.monsters), pickups: with_pickups.pickups }
+    # Next-depth escalation: tougher, richer foes (identity at depth 0, so
+    # pre-existing tapes/snapshots replay exactly as before).
+    scaled = List.map(sort_monsters(with_monsters.monsters), |mon|
+        if depth == 0 {
+            mon
+        } else {
+            {
+                ..mon,
+                hp: mon.hp + depth,
+                max_hp: mon.max_hp + depth,
+                atk: mon.atk + depth / 2,
+                gold: mon.gold + depth * 10,
+                xp: mon.xp + depth * 5,
+            }
+        },
+    )
+    { seed: with_pickups.seed, monsters: scaled, pickups: with_pickups.pickups }
 }
 
 # --- pure integer symmetric shadowcast FOV (radius 5) ----------------------
@@ -542,8 +561,23 @@ setup_floor : U64, U64, U64 -> {
     monsters : List(Monster),
     pickups : List(Pickup),
 }
-setup_floor = |seed, floor, difficulty| {
-    floor_rng = Seed.split(Seed.from_u64(seed), floor * 131 + 17)
+setup_floor = |seed, floor, difficulty| setup_floor_depth(seed, floor, difficulty, 0)
+
+setup_floor_depth : U64, U64, U64, U64 -> {
+    rng : Seed.State,
+    tiles : List(U8),
+    visible : List(U8),
+    explored : List(U8),
+    rooms : List(Room),
+    px : U64,
+    py : U64,
+    stairs_x : U64,
+    stairs_y : U64,
+    monsters : List(Monster),
+    pickups : List(Pickup),
+}
+setup_floor_depth = |seed, floor, difficulty, depth| {
+    floor_rng = Seed.split(Seed.from_u64(seed + depth * 1000003), floor * 131 + 17)
     room_res = generate_rooms(floor_rng)
     base_tiles = build_floor_tiles(room_res.rooms)
     start_room = List.get(room_res.rooms, 0) ?? make_room(2, 2, 3, 3)
@@ -555,7 +589,7 @@ setup_floor = |seed, floor, difficulty| {
     sy = far_room.cy
     goal_tile = if floor == max_floors { tile_amulet } else { tile_stairs }
     tiles = set_u8(base_tiles, cell_idx(sx, sy), goal_tile)
-    pop = populate_floor(floor, difficulty, far_idx, room_res.rooms, px, py, sx, sy, room_res.seed)
+    pop = populate_floor(floor, difficulty, far_idx, room_res.rooms, px, py, sx, sy, room_res.seed, depth)
     visible = compute_fov(tiles, px, py)
     {
         rng: pop.seed,
@@ -584,6 +618,7 @@ start = |seed, difficulty| {
         seed,
         difficulty: diff,
         floor: 1,
+        depth: 0,
         ticks: 0,
         seq: 0,
         rng: f.rng,
@@ -622,7 +657,7 @@ init = |seed| start(seed, 2)
 compute_score : Model -> U64
 compute_score = |m| {
     win_bonus = if m.phase == "won" { 1000 + m.hp * 25 } else { 0 }
-    raw = m.gold + (m.floor - 1) * 250 + m.kills * 30 + win_bonus
+    raw = m.gold + (m.floor - 1) * 250 + m.depth * 1000 + m.kills * 30 + win_bonus
     penalty = if m.ticks > 500 { 500 } else { m.ticks }
     if raw > penalty { raw - penalty } else { 0 }
 }
@@ -824,12 +859,12 @@ try_move = |m, dx, dy, key_byte| {
     nx_i = m.px.to_i64_wrap() + dx
     ny_i = m.py.to_i64_wrap() + dy
     if nx_i < 0 or nx_i >= map_w.to_i64_wrap() or ny_i < 0 or ny_i >= map_h.to_i64_wrap() {
-        m
+        { ..m, notice: "Blocked by the dungeon edge - no turn spent. Try another direction." }
     } else {
         nx = nx_i.to_u64_wrap()
         ny = ny_i.to_u64_wrap()
         if !is_walkable(tile_at(m.tiles, nx, ny)) {
-            m
+            { ..m, notice: "Blocked by a wall (#) - no turn spent. Try another direction." }
         } else {
             m_clean = { ..m, milestone: Bool.False }
             match monster_at(m_clean.monsters, nx, ny) {
@@ -866,7 +901,7 @@ try_wait_or_descend = |m| {
     if m.px == m.stairs_x and m.py == m.stairs_y {
         if m.floor < max_floors {
             next_floor = m.floor + 1
-            f = setup_floor(m.seed, next_floor, m.difficulty)
+            f = setup_floor_depth(m.seed, next_floor, m.difficulty, m.depth)
             descended = {
                 ..m,
                 floor: next_floor,
@@ -884,7 +919,7 @@ try_wait_or_descend = |m| {
                 monsters: f.monsters,
                 pickups: f.pickups,
                 milestone: Bool.True,
-                notice: "Descended to Floor ${next_floor.to_str()}/${max_floors.to_str()}! Checkpoint pinned.",
+                notice: "Descended to Floor ${next_floor.to_str()}/${max_floors.to_str()} of Depth ${(m.depth + 1).to_str()}! Checkpoint pinned.",
                 tape: if List.len(m.tape) < max_tape { List.append(m.tape, 120) } else { m.tape },
             }
             descended
@@ -909,7 +944,7 @@ try_wait_or_descend = |m| {
 try_potion : Model -> Model
 try_potion = |m|
     if m.potions == 0 {
-        m
+        { ..m, notice: "No potions left! Find a ! potion, or press F to scroll-escape." }
     } else {
         healed = if m.hp + 8 > m.max_hp { m.max_hp } else { m.hp + 8 }
         finish_turn({ ..m, hp: healed, potions: m.potions - 1, milestone: Bool.False, notice: "Drank potion (!): HP ${healed.to_str()}/${m.max_hp.to_str()}." }, 122)
@@ -943,15 +978,20 @@ safe_blink_spot = |m| {
 try_scroll : Model -> Model
 try_scroll = |m|
     if m.scrolls == 0 {
-        m
+        { ..m, notice: "No scrolls left! Find a ? scroll to reveal/blink." }
     } else {
         full_explored = List.repeat(1, map_cells)
         revealed_pickups = List.map(m.pickups, |p| { ..p, revealed: Bool.True })
         revealed_monsters = List.map(m.monsters, |mon| { ..mon, revealed: Bool.True })
         surrounded = count_adjacent_monsters(m) >= 2
         blink = if surrounded { safe_blink_spot(m) } else { { x: m.px, y: m.py, blinked: Bool.False } }
+        landed = if blink.blinked and blink.x == m.stairs_x and blink.y == m.stairs_y {
+            if m.floor < max_floors { " You stand on the stairs (>) - press X to descend!" } else { " You stand on the Amulet (*) - press X to claim it!" }
+        } else {
+            ""
+        }
         msg = if blink.blinked {
-            "Read scroll (?): Floor revealed and blinked to safety!"
+            "Read scroll (?): Floor revealed and blinked to safety!${landed}"
         } else {
             "Read scroll (?): Entire floor, traps, and mimics revealed!"
         }
@@ -989,37 +1029,106 @@ trim_end = |bs| match List.last(bs) {
     Err(_) => []
 }
 
+## After claiming the Amulet: bank the win bonus into gold (so the live score
+## does not drop), heal fully, restock, and start a fresh, harder Depth.
+## Recorded as tape byte 'n' (110) - unreachable in pre-existing tapes, which
+## froze at "won", so old snapshots still verify and replay identically.
+next_depth : Model -> Model
+next_depth = |m| {
+    nd = m.depth + 1
+    f = setup_floor_depth(m.seed, 1, m.difficulty, nd)
+    banked = 1000 + m.hp * 25
+    {
+        ..m,
+        depth: nd,
+        floor: 1,
+        ticks: m.ticks + 1,
+        seq: m.seq + 1,
+        rng: f.rng,
+        tiles: f.tiles,
+        visible: f.visible,
+        explored: f.explored,
+        rooms: f.rooms,
+        px: f.px,
+        py: f.py,
+        stairs_x: f.stairs_x,
+        stairs_y: f.stairs_y,
+        hp: m.max_hp,
+        gold: m.gold + banked,
+        potions: m.potions + 1,
+        scrolls: m.scrolls + 1,
+        monsters: f.monsters,
+        pickups: f.pickups,
+        phase: "in_progress",
+        milestone: Bool.True,
+        notice: "Depth ${(nd + 1).to_str()}! Win bonus banked (+${banked.to_str()}g), fully healed, +1 potion/scroll. Foes gain +${nd.to_str()} HP.",
+        tape: List.append(m.tape, 110),
+    }
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text|
+    bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+is_next_cmd : Str -> Bool
+is_next_cmd = |cmd|
+    cmd == "n" or cmd == "next" or cmd == "next depth" or cmd == "deeper" or cmd == "continue"
+
+is_diff_cmd : Str -> Bool
+is_diff_cmd = |cmd|
+    cmd == "v" or cmd == "difficulty" or cmd == "easy" or cmd == "normal" or cmd == "hard"
+    or cmd == "difficulty 1" or cmd == "difficulty 2" or cmd == "difficulty 3"
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = trim_ascii(raw)
-    if cmd == "reset" {
-        init(m.seed)
-    } else if m.phase != "in_progress" or List.len(m.tape) >= max_tape {
-        m
-    } else if cmd == "v" and m.ticks == 0 {
+    # Case-insensitive; every alias funnels into the same canonical tape byte
+    # (w/a/s/d/x/z/f, plus n for next depth), so snapshots stay compatible.
+    cmd = lower_ascii(trim_ascii(raw))
+    if cmd == "reset" or cmd == "restart" or cmd == "again" {
+        # Restart keeps the chosen difficulty (was: silently back to Normal).
+        start(m.seed, m.difficulty)
+    } else if cmd == "new" or cmd == "new game" or cmd == "fresh" {
+        start(if m.seed == 18446744073709551615 { 0 } else { m.seed + 1 }, m.difficulty)
+    } else if is_next_cmd(cmd) and m.phase == "won" {
+        if List.len(m.tape) >= max_tape {
+            { ..m, notice: "Tape full - this run cannot record a next Depth. Press reset or new." }
+        } else {
+            next_depth(m)
+        }
+    } else if m.phase == "won" {
+        { ..m, notice: "Amulet claimed! Press N for the next Depth, reset to replay, or new for a fresh seed." }
+    } else if m.phase == "lost" {
+        { ..m, notice: "Permadeath. Press reset to retry this dungeon, or new for a fresh seed." }
+    } else if List.len(m.tape) >= max_tape {
+        { ..m, notice: "Tape full (${max_tape.to_str()} actions) - run ended. Press reset or new." }
+    } else if is_next_cmd(cmd) {
+        { ..m, notice: "Next Depth unlocks after claiming the Amulet (*) on Floor 5." }
+    } else if is_diff_cmd(cmd) and m.ticks > 0 {
+        { ..m, notice: "Difficulty is locked once you move - reset to change it." }
+    } else if cmd == "v" or cmd == "difficulty" {
         start(m.seed, 1 + m.difficulty % 3)
-    } else if cmd == "difficulty 1" and m.ticks == 0 {
+    } else if cmd == "difficulty 1" or cmd == "easy" {
         start(m.seed, 1)
-    } else if cmd == "difficulty 2" and m.ticks == 0 {
+    } else if cmd == "difficulty 2" or cmd == "normal" {
         start(m.seed, 2)
-    } else if cmd == "difficulty 3" and m.ticks == 0 {
+    } else if cmd == "difficulty 3" or cmd == "hard" {
         start(m.seed, 3)
-    } else if cmd == "w" or cmd == "move n" or cmd == "up" {
+    } else if cmd == "w" or cmd == "k" or cmd == "move n" or cmd == "up" or cmd == "arrowup" or cmd == "north" {
         try_move(m, 0, -1, 119)
-    } else if cmd == "s" or cmd == "move s" or cmd == "down" {
+    } else if cmd == "s" or cmd == "j" or cmd == "move s" or cmd == "down" or cmd == "arrowdown" or cmd == "south" {
         try_move(m, 0, 1, 115)
-    } else if cmd == "a" or cmd == "move w" or cmd == "left" {
+    } else if cmd == "a" or cmd == "h" or cmd == "move w" or cmd == "left" or cmd == "arrowleft" or cmd == "west" {
         try_move(m, -1, 0, 97)
-    } else if cmd == "d" or cmd == "move e" or cmd == "right" {
+    } else if cmd == "d" or cmd == "l" or cmd == "move e" or cmd == "right" or cmd == "arrowright" or cmd == "east" {
         try_move(m, 1, 0, 100)
-    } else if cmd == "x" or cmd == "wait" or cmd == "descend" {
+    } else if cmd == "x" or cmd == "." or cmd == ">" or cmd == "wait" or cmd == "descend" or cmd == "stairs" or cmd == "enter" {
         try_wait_or_descend(m)
-    } else if cmd == "z" or cmd == "potion" or cmd == "use potion" {
+    } else if cmd == "z" or cmd == "potion" or cmd == "use potion" or cmd == "heal" or cmd == "drink" {
         try_potion(m)
-    } else if cmd == "f" or cmd == "scroll" or cmd == "use scroll" {
+    } else if cmd == "f" or cmd == "scroll" or cmd == "use scroll" or cmd == "read" or cmd == "reveal" or cmd == "blink" {
         try_scroll(m)
     } else {
-        m
+        { ..m, notice: "Unknown command '${cmd}'. Use the buttons below - no turn spent." }
     }
 }
 
@@ -1075,20 +1184,95 @@ render_cell = |m, x, y| {
     }
 }
 
+goal_line : Model -> Str
+goal_line = |m|
+    if m.phase == "won" {
+        "*** VICTORY - Amulet claimed on Depth ${(m.depth + 1).to_str()}! Final score ${compute_score(m).to_str()} ***"
+    } else if m.phase == "lost" {
+        "*** PERMADEATH on Floor ${m.floor.to_str()}/${max_floors.to_str()}, Depth ${(m.depth + 1).to_str()} - score ${compute_score(m).to_str()} ***"
+    } else if m.floor < max_floors {
+        "Goal: reach the stairs (>) - descending banks +250 score. Foes left here: ${List.len(m.monsters).to_str()}"
+    } else if has_living_warden(m.monsters) {
+        "Goal: slay the Depth Warden (W), then claim the Amulet (*). Foes left here: ${List.len(m.monsters).to_str()}"
+    } else {
+        "Goal: claim the Amulet (*) to win Depth ${(m.depth + 1).to_str()}!"
+    }
+
+warning_line : Model -> Str
+warning_line = |m| {
+    if m.phase != "in_progress" {
+        ""
+    } else {
+        low_hp = if m.hp * 4 <= m.max_hp {
+            if m.potions > 0 { "!! LOW HP - press Z to drink a potion !!" }
+            else if m.scrolls > 0 { "!! LOW HP, no potions - F scroll to escape !!" }
+            else { "!! LOW HP - find a ! potion !!" }
+        } else {
+            ""
+        }
+        surrounded = if count_adjacent_monsters(m) >= 2 {
+            if m.scrolls > 0 { "!! SURROUNDED - F scroll blinks to safety !!" } else { "!! SURROUNDED - break away !!" }
+        } else {
+            ""
+        }
+        archer = if List.any(m.monsters, |mon| mon.kind == 2 and archer_can_shoot(m.tiles, mon, m.px, m.py)) {
+            "!! Archer has a shot - break line of sight !!"
+        } else {
+            ""
+        }
+        on_goal = if m.px == m.stairs_x and m.py == m.stairs_y {
+            if m.floor < max_floors { "On the stairs (>) - press X to descend!" }
+            else if has_living_warden(m.monsters) { "On the Amulet (*) - defeat the Warden (W) first!" }
+            else { "On the Amulet (*) - press X to claim it!" }
+        } else {
+            ""
+        }
+        tape_warn = if List.len(m.tape) >= 1700 {
+            "Tape ${List.len(m.tape).to_str()}/${max_tape.to_str()} - run ends at the cap; reset/new after."
+        } else {
+            ""
+        }
+        parts = List.keep_if([low_hp, surrounded, archer, on_goal, tape_warn], |part| part != "")
+        Str.join_with(parts, "  ")
+    }
+}
+
+## Declared actions for this state, as a button row in the view text.
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "won" {
+        if List.len(m.tape) >= max_tape {
+            "[reset Replay] [new Fresh Seed]"
+        } else {
+            "[N Next Depth] [reset Replay] [new Fresh Seed]"
+        }
+    } else if m.phase == "lost" {
+        "[reset Retry Same Dungeon] [new Fresh Seed]"
+    } else if List.len(m.tape) >= max_tape {
+        "[reset Replay] [new Fresh Seed]"
+    } else if m.ticks == 0 {
+        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [V Difficulty: ${diff_label(m.difficulty)}]"
+    } else {
+        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [reset]"
+    }
+
 view : Model -> Str
 view = |m| {
     score = compute_score(m)
-    hdr = "ROGUE FOV  F${m.floor.to_str()}/${max_floors.to_str()}  ${diff_label(m.difficulty)}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  ATK ${m.atk.to_str()}  DEF ${m.def.to_str()}"
-    sub = "LVL ${m.level.to_str()}  XP ${m.xp.to_str()}  GOLD ${m.gold.to_str()}  POT ${m.potions.to_str()}  SCR ${m.scrolls.to_str()}  SCORE ${score.to_str()}  T${m.ticks.to_str()}"
+    hdr = "ROGUE FOV  F${m.floor.to_str()}/${max_floors.to_str()}  ${diff_label(m.difficulty)}  DEPTH ${(m.depth + 1).to_str()}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  ATK ${m.atk.to_str()}  DEF ${m.def.to_str()}"
+    sub = "LVL ${m.level.to_str()}  XP ${m.xp.to_str()}/${(m.level * 40).to_str()}  GOLD ${m.gold.to_str()}  POT ${m.potions.to_str()}  SCR ${m.scrolls.to_str()}  KILLS ${m.kills.to_str()}  FOES ${List.len(m.monsters).to_str()}  SCORE ${score.to_str()}  T${m.ticks.to_str()}"
     rows = List.map(RocList.indices(map_h), |y|
         Str.join_with(List.map(RocList.indices(map_w), |x| render_cell(m, x, y)), ""),
     )
-    hint = if m.ticks == 0 {
-        "WASD move/atk  X wait/stairs  Z potion  F scroll  V diff"
+    warn = warning_line(m)
+    tail0 = [m.notice, goal_line(m)]
+    tail1 = if warn == "" { tail0 } else { List.append(tail0, warn) }
+    tail2 = if m.ticks == 0 and m.phase == "in_progress" {
+        List.append(tail1, "WASD/hjkl/arrows move/atk  X wait/stairs  Z potion  F scroll  V difficulty (easy/normal/hard)")
     } else {
-        "WASD move/atk  X wait/stairs  Z potion  F scroll"
+        tail1
     }
-    Str.join_with(List.concat([hdr, sub], List.concat(rows, [m.notice, hint])), "\n")
+    Str.join_with(List.concat([hdr, sub], List.concat(rows, List.append(tail2, button_row(m)))), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -1169,6 +1353,8 @@ records = |m| {
         "\"ranked\":true",
         "\"difficulty\":${m.difficulty.to_str()}",
         "\"floor\":${m.floor.to_str()}",
+        "\"depth\":${(m.depth + 1).to_str()}",
+        "\"tape\":${List.len(m.tape).to_str()}",
         "\"floors\":${max_floors.to_str()}",
         "\"hp\":${m.hp.to_str()}",
         "\"max_hp\":${m.max_hp.to_str()}",
@@ -1242,7 +1428,7 @@ is_lower_hex = |bs| List.all(bs, |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 
 
 is_valid_tape_byte : U8 -> Bool
 is_valid_tape_byte = |b|
-    b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 122 or b == 102
+    b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 122 or b == 102 or b == 110
 
 restore : Str -> Model
 restore = |raw| {
@@ -1400,12 +1586,15 @@ expect {
     List.map(ordered, |mon| mon.kind) == [0, 1, 2, 3]
 }
 
-# 11: 1-tick-per-action invariant (wait consumes 1 tick; invalid command consumes 0)
+# 11: 1-tick-per-action invariant (wait consumes 1 tick; invalid command
+# consumes 0 and only changes the notice - same ticks, tape, and hash)
 expect {
     m0 = init(0)
     m1 = update(m0, 1, "x")
     m2 = update(m1, 1, "unknown_cmd")
-    m1.ticks == 1 and m2.ticks == 1 and m2 == m1
+    m1.ticks == 1 and m2.ticks == 1 and m2.tape == m1.tape
+    and state_hash(m2) == state_hash(m1)
+    and Str.contains(m2.notice, "Unknown command")
 }
 
 # 12: Difficulty toggle `v` works pre-play (2 -> 3 -> 1 -> 2) and locks after tick 1
@@ -1544,7 +1733,10 @@ expect {
     dead = update(dying, 1, "x")
     after_move = update(dead, 1, "w")
     restarted = update(dead, 1, "reset")
-    dead.phase == "lost" and dead.hp == 0 and after_move == dead and restarted == init(0)
+    dead.phase == "lost" and dead.hp == 0
+    and after_move.phase == "lost" and after_move.ticks == dead.ticks and after_move.tape == dead.tape
+    and Str.contains(after_move.notice, "reset")
+    and restarted == init(0)
 }
 
 # 24: Line commands (`move e`, `wait`, `potion`, `scroll`, `difficulty 1`) match single-key actions
@@ -1586,10 +1778,130 @@ expect {
     and Str.contains(rec, "id.run/v1:rogue-fov-dungeon")
 }
 
-# 28: view() renders header, player @, and controls
+# 28: view() renders header, player @, goal, live score, and declared buttons
 expect {
     v = view(init(0))
-    Str.contains(v, "ROGUE FOV  F1/5  Normal")
+    Str.contains(v, "ROGUE FOV  F1/5  Normal  DEPTH 1")
     and Str.contains(v, "@")
-    and Str.contains(v, "WASD move/atk")
+    and Str.contains(v, "SCORE 0")
+    and Str.contains(v, "Goal: reach the stairs")
+    and Str.contains(v, "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll]")
+}
+
+# 29: Aliases (hjkl, arrows, words, uppercase) are the same canonical actions/tape
+expect {
+    m0 = init(3)
+    play_keys(m0, "hjkl") == play_keys(m0, "aswd")
+    and play_keys(m0, "WASD") == play_keys(m0, "wasd")
+    and update(m0, 1, "north") == update(m0, 1, "w")
+    and update(m0, 1, "ArrowDown") == update(m0, 1, "s")
+    and update(m0, 1, "west") == update(m0, 1, "a")
+    and update(m0, 1, "east") == update(m0, 1, "d")
+    and update(m0, 1, ".") == update(m0, 1, "x")
+    and update(m0, 1, "heal") == update(m0, 1, "z")
+    and update(m0, 1, "read") == update(m0, 1, "f")
+    and update(m0, 1, "easy") == start(3, 1)
+    and update(m0, 1, "hard") == start(3, 3)
+}
+
+# 30: No-op feedback spends no turn: wall bump, empty potion/scroll, locked difficulty
+expect {
+    m0 = init(0)
+    walled = { ..m0, tiles: set_u8(m0.tiles, cell_idx(m0.px + 1, m0.py), tile_wall), monsters: [] }
+    bumped = update(walled, 1, "d")
+    dry = update({ ..m0, potions: 0, scrolls: 0 }, 1, "z")
+    dry2 = update({ ..m0, potions: 0, scrolls: 0 }, 1, "f")
+    played = update(m0, 1, "x")
+    locked = update(played, 1, "v")
+    bumped.ticks == 0 and List.is_empty(bumped.tape) and Str.contains(bumped.notice, "Blocked by a wall")
+    and dry.ticks == 0 and Str.contains(dry.notice, "No potions")
+    and dry2.ticks == 0 and Str.contains(dry2.notice, "No scrolls")
+    and locked.difficulty == 2 and locked.ticks == 1 and Str.contains(locked.notice, "locked")
+}
+
+# 31: Warnings: low HP, surrounded, on-stairs, archer shot
+expect {
+    m0 = init(0)
+    low = { ..m0, hp: 3, monsters: [] }
+    r1 = spawn_monster(80, 0, m0.px + 1, m0.py, 1, 2)
+    r2 = spawn_monster(81, 0, m0.px - 1, m0.py, 1, 2)
+    surrounded = { ..m0, monsters: [r1, r2] }
+    on_stairs = { ..m0, px: m0.stairs_x, py: m0.stairs_y, monsters: [] }
+    t1 = set_u8(set_u8(set_u8(m0.tiles, cell_idx(m0.px + 1, m0.py), tile_floor), cell_idx(m0.px + 2, m0.py), tile_floor), cell_idx(m0.px + 3, m0.py), tile_floor)
+    aimed = { ..m0, tiles: t1, monsters: [spawn_monster(70, 2, m0.px + 3, m0.py, 2, 2)] }
+    Str.contains(view(low), "LOW HP")
+    and Str.contains(view(surrounded), "SURROUNDED")
+    and Str.contains(view(on_stairs), "press X to descend")
+    and Str.contains(view(aimed), "Archer has a shot")
+    and warning_line(m0) == ""
+}
+
+# 32: Deepest-reachable oracle - won state (as in #22) continues into Depth 2:
+# score banked (no drop past the 1-tick penalty), healed, restocked, foes scaled.
+# A scripted full clear is not asserted: layouts are seed-generated and no
+# solver route is verified here, so this pins the win -> next-depth route.
+expect {
+    f5 = setup_floor(7, 5, 2)
+    base = {
+        ..init(7),
+        floor: 5,
+        ticks: 600,
+        hp: 9,
+        gold: 120,
+        kills: 11,
+        tiles: f5.tiles,
+        px: f5.stairs_x,
+        py: f5.stairs_y,
+        stairs_x: f5.stairs_x,
+        stairs_y: f5.stairs_y,
+        monsters: [],
+    }
+    won = update(base, 1, "x")
+    deeper = update(won, 1, "n")
+    deeper_alias = update(won, 1, "next depth")
+    won.phase == "won"
+    and Str.contains(view(won), "[N Next Depth]")
+    and deeper == deeper_alias
+    and deeper.phase == "in_progress"
+    and deeper.depth == 1 and deeper.floor == 1
+    and deeper.hp == deeper.max_hp
+    and deeper.potions == won.potions + 1 and deeper.scrolls == won.scrolls + 1
+    and deeper.gold == won.gold + 1000 + won.hp * 25
+    and compute_score(deeper) == compute_score(won)
+    and List.all(deeper.monsters, |mon| mon.max_hp >= 3)
+    and List.last(deeper.tape) == Ok(110)
+    and Str.contains(view(deeper), "DEPTH 2")
+    and Str.contains(records(deeper), "\"depth\":2")
+}
+
+# 33: Next depth is gated before the win; end-state buttons offer reset/new
+expect {
+    m0 = init(0)
+    early = update(m0, 1, "n")
+    lost = { ..m0, phase: "lost", hp: 0 }
+    early.ticks == 0 and Str.contains(early.notice, "unlocks after claiming")
+    and Str.contains(view(lost), "[reset Retry Same Dungeon] [new Fresh Seed]")
+    and Str.contains(view(lost), "PERMADEATH")
+}
+
+# 34: Restart preserves difficulty; new advances the seed at same difficulty
+expect {
+    hard = start(5, 3)
+    played = update(hard, 1, "x")
+    update(played, 1, "reset") == hard
+    and update(played, 1, "restart") == hard
+    and update(played, 1, "new") == start(6, 3)
+}
+
+# 35: Tape cap is an explicit end (not a silent freeze) with reset/new escapes,
+# and old-length tapes (<= 1200) still snapshot/restore identically
+expect {
+    m0 = init(0)
+    capped = { ..m0, tape: List.repeat(120, max_tape) }
+    stuck = update(capped, 1, "x")
+    Str.contains(view(capped), "[reset Replay] [new Fresh Seed]")
+    and stuck.ticks == capped.ticks and Str.contains(stuck.notice, "Tape full")
+    and update(capped, 1, "reset") == init(0)
+    and max_tape == 1900
+    and restore(snapshot(play_keys(init(7), "xxdaws"))) == play_keys(init(7), "xxdaws")
 }

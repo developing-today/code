@@ -40,7 +40,7 @@ with that database's token in TURSO_QUEUE_TOKEN.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (§6, #15793):
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 7, #15793):
 
 - **Worker cron triggers:** none (`wrangler.jsonc` declares no `triggers.crons`); this Worker is purely request-driven over its 6 D1 database bindings (`DB_FLEET_QUEUE`, `DB_FLEET_PLATFORM`, `DB_FLEET_DISPATCH_JOBS`, `DB_FLEET_MIRROR`, `DB_VOICE_LINE_LEDGER`, `DB_BEDSIDE_AND_AWAY`).
 - **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `D1_GATEWAY` service binding (`pm-stack/console/edge/wrangler.jsonc`).

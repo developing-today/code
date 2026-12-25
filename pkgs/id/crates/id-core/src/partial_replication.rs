@@ -100,7 +100,9 @@ impl Grant {
         closure: bool,
     ) -> Result<Self, ReplicationError> {
         if !operations.read {
-            return Err(ReplicationError::InvalidGrant("a replication grant needs read"));
+            return Err(ReplicationError::InvalidGrant(
+                "a replication grant needs read",
+            ));
         }
         if operations.subscribe && lifetime == Lifetime::SnapshotOnce {
             return Err(ReplicationError::InvalidGrant(
@@ -739,7 +741,8 @@ impl ChunkReceiver {
     /// [`ReplicationError::Mismatch`] for another transfer's chunk or one
     /// ahead of the resume position.
     pub fn accept(&mut self, chunk: Chunk) -> Result<(GrantId, u64, u64), ReplicationError> {
-        if chunk.grant != self.grant || chunk.epoch != self.epoch || chunk.index > self.next {
+        let foreign = chunk.grant != self.grant || chunk.epoch != self.epoch;
+        if foreign || chunk.index > self.next {
             return Err(ReplicationError::Mismatch);
         }
         let ack = (chunk.grant, chunk.epoch, chunk.index);
@@ -906,7 +909,9 @@ mod tests {
         assert_eq!(update.kind, UpdateKind::ScopeExit(oid(3)));
         // An object entering scope arrives as an upsert.
         let widened = |id: &ObjectId| id[0] <= 4;
-        let update = stream.emit(Change::Upsert(&objects[3]), 3, &widened).unwrap();
+        let update = stream
+            .emit(Change::Upsert(&objects[3]), 3, &widened)
+            .unwrap();
         assert!(matches!(update.kind, UpdateKind::Upsert(ref slice) if slice.id == oid(4)));
         assert_eq!(stream.epoch(), 3);
     }
@@ -923,8 +928,7 @@ mod tests {
             stream.snapshot(1, &objects, &covers, &lookup),
             Err(ReplicationError::GrantEnded)
         );
-        let expiring =
-            Grant::new([9; 32], SUBSCRIBE, Lifetime::ExpiresAt(10), false).unwrap();
+        let expiring = Grant::new([9; 32], SUBSCRIBE, Lifetime::ExpiresAt(10), false).unwrap();
         let mut stream = IssuerStream::new(expiring, key(9));
         stream.snapshot(5, &objects, &covers, &lookup).unwrap();
         assert_eq!(stream.emit(Change::Delete(oid(1)), 10, &covers), None);
@@ -957,8 +961,12 @@ mod tests {
         let mut replica = Replica::load(snapshot, 3);
         let widened = |id: &ObjectId| id[0] <= 4;
         let delete = stream.emit(Change::Delete(oid(2)), 1, &covers).unwrap();
-        let add = stream.emit(Change::Upsert(&objects[3]), 1, &widened).unwrap();
-        let add_more = stream.emit(Change::Upsert(&objects[4]), 1, &|_| true).unwrap();
+        let add = stream
+            .emit(Change::Upsert(&objects[3]), 1, &widened)
+            .unwrap();
+        let add_more = stream
+            .emit(Change::Upsert(&objects[4]), 1, &|_| true)
+            .unwrap();
         assert_eq!(replica.apply(delete.clone()).unwrap(), Applied::Applied);
         assert_eq!(replica.apply(delete).unwrap(), Applied::Duplicate);
         assert_eq!(replica.apply(add).unwrap(), Applied::Applied);

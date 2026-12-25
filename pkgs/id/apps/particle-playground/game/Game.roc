@@ -20,11 +20,16 @@ import lib.RocList
 # drag, before or during the run. Catch enough particles to fill the cup.
 # Easy has a 4-wide cup, 4 rocks and needs 20; Normal 3 wide, 8 rocks and
 # 25; Hard 2 wide, 12 rocks and 30. A beat is 150 ms, and P starts or
-# pauses the clock.
+# pauses the clock. Plain words and the button row in the view drive the
+# same canonical tape keys as the single letters. After the cup fills or
+# the emitter runs dry, Next moves to the next seed (a level harder after
+# a fill, when there is one) with the score banked and carried over;
+# Reset replays the same seed at the same level with the bank cleared.
 Mote : { x : I64, y : I64, vx : I64, vy : I64, age : U64, tx : I64, ty : I64 }
 Model : {
     seed : U64, difficulty : U64, field : List(U64), emitter : U64, cup : U64, aim : U64, drag : I64, cursor : U64,
     motes : List(Mote), rng : U64, clock : U64, supply : U64, caught : U64, running : Bool, phase : Str, path : Str,
+    banked : U64, home_seed : U64, home_difficulty : U64,
 }
 
 Game := {}.{
@@ -131,7 +136,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, field: strewn.field, emitter, cup: columns - 2 - cup_width(difficulty) - cx.index, aim: 0, drag: 1,
         cursor: (rows / 2) * columns + columns / 2, motes: [], rng: strewn.rng, clock: 0, supply: full_supply, caught: 0,
-        running: Bool.False, phase: "in_progress", path: "",
+        running: Bool.False, phase: "in_progress", path: "", banked: 0, home_seed: s, home_difficulty: difficulty,
     }
 }
 
@@ -254,14 +259,94 @@ place = |m, kind, key| {
     } else { m }
 }
 
+## Plain words, button labels, capitals and arrow names canonicalise to
+## the tape keys, so the button row, the text box, the terminal and old
+## tapes all drive the same inputs and a snapshot stays canonical. Run
+## and pause stay distinct words: each only acts in its own direction,
+## while P and the [Run/Pause] button toggle. Next is the tape key x.
+canonical : Str -> Str
+canonical = |key|
+    if key == "run" or key == "Run" or key == "[Run]" or key == "play" or key == "go" { "run" }
+    else if key == "pause" or key == "Pause" or key == "[Pause]" or key == "stop" { "pause" }
+    else if key == "Run/Pause" or key == "run/pause" or key == "[Run/Pause]" or key == "P" { "p" }
+    else if key == "step" or key == "Step" or key == "[Step]" or key == "N" { "n" }
+    else if key == "well" or key == "Well" or key == "[Well]" or key == "Q" { "q" }
+    else if key == "bumper" or key == "Bumper" or key == "[Bumper]" or key == "B" { "b" }
+    else if key == "aim" or key == "Aim" or key == "[Aim]" or key == "E" { "e" }
+    else if key == "drag" or key == "Drag" or key == "[Drag]" or key == "R" { "r" }
+    else if key == "next" or key == "Next" or key == "[Next]" or key == "continue" { "x" }
+    else if key == "reset" or key == "Reset" or key == "[Reset]" or key == "retry" or key == "again" or key == "restart" { "reset" }
+    else if key == "undo" or key == "Undo" or key == "[Undo]" { "undo" }
+    else if key == "level" or key == "Level" or key == "[Level]" or key == "V" { "v" }
+    else if key == "up" or key == "ArrowUp" or key == "W" { "w" }
+    else if key == "down" or key == "ArrowDown" or key == "S" { "s" }
+    else if key == "left" or key == "ArrowLeft" or key == "A" { "a" }
+    else if key == "right" or key == "ArrowRight" or key == "D" { "d" }
+    else { key }
+
+## No input on this course yet: a fresh tape, or one ending in the next
+## or level key that opened the course. Only then may V change the level.
+fresh_course : Model -> Bool
+fresh_course = |m| {
+    bytes = Str.to_utf8(m.path)
+    if List.is_empty(bytes) { Bool.True } else {
+        last = List.get(bytes, List.len(bytes) - 1) ?? 0
+        last == 120 or last == 118
+    }
+}
+
+## V cycles the level before play, keeping the banked score and the
+## snapshot origin; the v joins the tape so restore replays the cycle.
+cycle_level : Model -> Model
+cycle_level = |m| {
+    fresh = start(m.seed, 1 + m.difficulty % 3)
+    { ..fresh, banked: m.banked, home_seed: m.home_seed, home_difficulty: m.home_difficulty, path: "${m.path}v" }
+}
+
+## After a fill or a dry emitter, Next opens the next seed: a level
+## harder after a fill when there is one, the same level after a dry
+## run. The finished score banks and carries over, and the x joins the
+## tape so the whole run replays from the snapshot origin.
+next_course : Model -> Model
+next_course = |m|
+    if m.phase == "in_progress" { m } else {
+        harder = if m.phase == "filled" and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
+        fresh = start(m.seed + 1, harder)
+        { ..fresh, banked: points(m), home_seed: m.home_seed, home_difficulty: m.home_difficulty, path: "${m.path}x" }
+    }
+
+## Undo rewinds to just before the last well or bumper placement on
+## this course, dropping that placement and everything after it, by
+## replaying the shortened tape. It never crosses into an earlier
+## course, and with no placement to undo it does nothing.
+undo : Model -> Model
+undo = |m| {
+    bytes = Str.to_utf8(m.path)
+    at = List.fold(RocList.indices(List.len(bytes)), missing, |acc, i| {
+        byte = List.get(bytes, i) ?? 0
+        if byte == 120 { missing } else if byte == 113 or byte == 98 { i } else { acc }
+    })
+    if at == missing { m } else { play(start(m.home_seed, m.home_difficulty), Str.from_utf8(List.take_first(bytes, at)) ?? "") }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, key| act(m, canonical(key))
+
+## Reset replays the same seed at the chosen level, bank cleared. Next
+## and undo stay live after the cup fills or the emitter runs dry and
+## at the tape cap, so a finished or over-long run is never a dead end.
+act : Model, Str -> Model
+act = |m, key|
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "x" { next_course(m) }
+    else if key == "undo" { undo(m) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: "${m.path}." }) } else { m } }
+    else if key == "run" { if m.running { m } else { { ..m, running: Bool.True, path: "${m.path}p" } } }
+    else if key == "pause" { if m.running { { ..m, running: Bool.False, path: "${m.path}p" } } else { m } }
     else if key == "n" { if m.running { m } else { tick({ ..m, path: "${m.path}n" }) } }
     else if key == "p" { { ..m, running: !m.running, path: "${m.path}p" } }
-    else if key == "v" { if m.path == "" { start(m.seed, 1 + m.difficulty % 3) } else { m } }
+    else if key == "v" { if fresh_course(m) { cycle_level(m) } else { m } }
     else if key == "e" { { ..m, aim: (m.aim + 1) % 8, path: "${m.path}e" } }
     else if key == "r" { { ..m, drag: (m.drag + 1) % 4, path: "${m.path}r" } }
     else if key == "b" { place(m, bumper, key) }
@@ -272,9 +357,10 @@ update = |m, _pid, key|
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)
 
-## Each catch scores 40; a full cup adds 1000 and 10 for every particle left.
+## Each catch scores 40; a full cup adds 1000 and 10 for every particle
+## left, on top of the score banked from earlier courses.
 points : Model -> U64
-points = |m| 40 * m.caught + (if m.phase == "filled" { 1000 + 10 * m.supply } else { 0 })
+points = |m| m.banked + 40 * m.caught + (if m.phase == "filled" { 1000 + 10 * m.supply } else { 0 })
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -313,23 +399,44 @@ heading = |aim|
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "filled" { "The cup is full!" }
-    else if m.phase == "empty" { "The emitter ran dry. Reset to try again." }
-    else if m.running { "Running. P pauses." }
-    else if m.clock == 0 { "Aim with E, place wells (Q) and bumpers (B), then P runs the clock." }
-    else { "Paused. P runs, N steps a tick." }
+    if m.phase == "filled" { "Cup full! [Next] seed+1, harder if possible, score carries; [Reset] replays." }
+    else if m.phase == "empty" { "Emitter dry. [Next] seed+1, same level; [Reset] replays this course." }
+    else if m.running { "Running. Pause with [Run/Pause] or type pause." }
+    else if m.clock == 0 { "Aim, place wells and bumpers, then [Run/Pause] runs the clock." }
+    else { "Paused. [Run/Pause] runs, [Step] steps a tick." }
+
+## Particles that can still be caught: the supply plus those in flight.
+## DANGER is exact: fewer remain than the cup still needs, so the course
+## cannot be filled. CLOSE means every remaining particle must land.
+warning : Model -> Str
+warning = |m| {
+    still = if m.caught >= needed(m.difficulty) { 0 } else { needed(m.difficulty) - m.caught }
+    remain = m.supply + List.len(m.motes)
+    if m.phase != "in_progress" or m.caught >= needed(m.difficulty) { "" }
+    else if remain < still { "DANGER: unwinnable, ${still.to_str()} needed but only ${remain.to_str()} particles left. [Reset] retries." }
+    else if remain == still { "CLOSE: every remaining particle must land in the cup." }
+    else if still <= 3 { "Cup nearly full: ${still.to_str()} to go." }
+    else if m.supply > 0 and m.supply <= 10 { "Supply low: ${m.supply.to_str()} particles left, ${still.to_str()} still needed." }
+    else { "" }
+}
+
+## The button row is declared in the view text for the host
+## default-controls deck, text box and terminal; every label is a word
+## update accepts, and the typed words below it work too.
+buttons : Str
+buttons = "Buttons: [Run/Pause] [Step] [Well] [Bumper] [Aim] [Drag] [Undo] [Next] [Reset]"
 
 view : Model -> Str
 view = |m| {
     wells = List.count_if(m.field, |f| f == well)
     bumpers = List.count_if(m.field, |f| f == bumper)
+    still = if m.caught >= needed(m.difficulty) { 0 } else { needed(m.difficulty) - m.caught }
     knobs = "Emitter aims ${heading(m.aim)}  Drag ${m.drag.to_str()}  Wells ${wells.to_str()} of 3  Bumpers ${bumpers.to_str()} of 8"
-    status = "Caught ${m.caught.to_str()} of ${needed(m.difficulty).to_str()}  Supply ${m.supply.to_str()}  In flight ${List.len(m.motes).to_str()}"
-    hint =
-        if m.phase != "in_progress" { "Reset to try again" }
-        else if m.path == "" { "WASD move  Q well  B bumper  E aim  R drag  P run  N step  V level" }
-        else { "WASD move  Q well  B bumper  E aim  R drag  P run  N step" }
-    "PARTICLE PLAYGROUND  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    status = "Caught ${m.caught.to_str()} of ${needed(m.difficulty).to_str()} (${still.to_str()} to go)  Supply ${m.supply.to_str()}  In flight ${List.len(m.motes).to_str()}"
+    warn = warning(m)
+    warn_line = if warn == "" { "" } else { "\n${warn}" }
+    hint = "Type run/pause/step/well/bumper/aim/drag/undo/next/reset, arrows move, V level"
+    "PARTICLE PLAYGROUND  ${level(m)}  goal catch ${needed(m.difficulty).to_str()}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${status}${warn_line}\n${notice(m)}\n${buttons}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -351,10 +458,13 @@ play = |m, keys| Tape.play(m, keys, tape_key)
 tape_key : Model, Str -> Model
 tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
-# The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the course, the placements and the stream.
+# The header holds the seed and level the run started at; the tape holds
+# every accepted input, level cycles and next-course keys included, so
+# restore rebuilds each course, the placements, the stream and the bank.
+# Saves from before Next existed hold the same header and tape and
+# restore exactly as they did.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("PP1", m.seed, m.difficulty, m.path)
+snapshot = |m| Tape.write("PP1", m.home_seed, m.home_difficulty, m.path)
 
 restore : Str -> Model
 restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
@@ -406,7 +516,79 @@ expect play(init(0), "dv").difficulty == 2 and update(init(0), 1, "v").difficult
 expect restore("PP1") == init(0) and restore("PP1994") == init(0) and restore("PP1992") == init(89) and restore("XX1102") == init(0)
 expect {
     out = play(init(0), route_zero)
-    update(out, 1, "x") == out and update(out, 1, "tick") == out and wants(out) == wants(init(0))
+    update(out, 1, "z") == out and update(out, 1, "tick") == out and wants(out) == wants(init(0))
 }
 expect Str.contains(view(init(0)), "Caught 0 of 25") and Str.contains(view(init(0)), "Emitter aims east")
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":2670")
+
+## Button labels, plain words, capitals and arrows canonicalise to the
+## tape keys: same model, same snapshot. Run and pause each act only in
+## their own direction.
+expect {
+    update(init(0), 1, "Well") == update(init(0), 1, "q")
+    and update(init(0), 1, "[Bumper]") == update(init(0), 1, "b")
+    and update(init(0), 1, "right") == update(init(0), 1, "d")
+    and update(init(0), 1, "ArrowUp") == update(init(0), 1, "w")
+    and update(init(0), 1, "Step") == update(init(0), 1, "n")
+    and update(init(0), 1, "aim") == update(init(0), 1, "e")
+    and update(init(0), 1, "drag") == update(init(0), 1, "r")
+    and update(init(0), 1, "run") == update(init(0), 1, "p")
+    and snapshot(update(init(0), 1, "Well")) == snapshot(update(init(0), 1, "q"))
+}
+expect {
+    running = play(init(0), "p")
+    update(running, 1, "run") == running and update(init(0), 1, "pause") == init(0)
+    and update(running, 1, "pause") == play(init(0), "pp")
+}
+
+## The view declares the button row and the live goal, and warns exactly
+## when the remaining particles cannot fill the cup.
+expect Str.contains(view(init(0)), "Buttons: [Run/Pause] [Step] [Well] [Bumper] [Aim] [Drag] [Undo] [Next] [Reset]")
+expect Str.contains(view(init(0)), "goal catch 25") and Str.contains(view(init(0)), "(25 to go)")
+expect Str.contains(view({ ..init(0), supply: 2 }), "DANGER: unwinnable, 25 needed but only 2 particles left")
+expect Str.contains(view({ ..init(0), supply: 25 }), "CLOSE: every remaining particle must land in the cup")
+expect Str.contains(view({ ..init(0), caught: 23 }), "Cup nearly full: 2 to go")
+
+## Next after a fill: next seed, a level harder, score banked and
+## carried, and the whole run restores from its snapshot. Next during
+## play does nothing.
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    nxt.phase == "in_progress" and nxt.seed == 1 and nxt.difficulty == 3
+    and nxt.caught == 0 and nxt.supply == full_supply and nxt.banked == 2670
+    and points(nxt) == 2670 and restore(snapshot(nxt)) == nxt
+    and update(init(0), 1, "next") == init(0)
+    and play(init(0), "${route_zero}x") == nxt
+}
+
+## Next after a dry emitter retries the next seed at the same level,
+## and V can still cycle the level before the new course is played.
+expect {
+    dry = play(init(0), "p${dots(400)}")
+    nxt = update(dry, 1, "Next")
+    cycled = update(nxt, 1, "level")
+    nxt.phase == "in_progress" and nxt.seed == 1 and nxt.difficulty == 2 and nxt.banked == 0
+    and restore(snapshot(nxt)) == nxt
+    and cycled.difficulty == 3 and restore(snapshot(cycled)) == cycled
+}
+
+## Reset replays the same seed at the chosen level, from any level.
+expect update(start(0, 3), 1, "reset") == start(0, 3) and update(play(start(0, 1), "q"), 1, "Reset") == start(0, 1)
+
+## Undo rewinds to just before the last placement on this course,
+## ticks after it included; with no placement it does nothing.
+expect {
+    update(play(init(0), "q"), 1, "undo") == init(0)
+    and update(play(init(0), "qdq"), 1, "Undo") == play(init(0), "qd")
+    and update(play(init(0), "qp.."), 1, "undo") == init(0)
+    and update(init(0), 1, "undo") == init(0)
+}
+
+## A legacy save (header plus tape, from before Next) restores to the
+## same finished run, and a scripted alias-driven run still ends.
+expect restore("PP1102${route_zero}") == play(init(0), route_zero)
+expect {
+    out = update(update(init(0), 1, "run"), 1, "tick")
+    out.clock == 1 and out.running
+}

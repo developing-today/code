@@ -1826,7 +1826,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   min-height: 46px;
 }
 body[data-cabinet="play"] .tool-form {
-  display: none;
+  margin: 0;
 }
 
 /* Break a table's words only where a word cannot fit at all. */

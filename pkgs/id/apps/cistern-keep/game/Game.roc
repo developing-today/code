@@ -15,6 +15,7 @@ Model : {
     phase : Str,
     dry : Str,
     journal : Str,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -37,7 +38,7 @@ init : U64 -> Model
 init = |seed| {
     shift: seed % 4, pos: 0, gates: 0, tanks: [4, 4, 4, 4],
     basin: 0, night: 0, rain: 0, spilled: 0, drawn: 0,
-    phase: "in_progress", dry: "", journal: "",
+    phase: "in_progress", dry: "", journal: "", show_help: Bool.False,
 }
 
 sites : List(U64)
@@ -138,17 +139,18 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = normalize(raw_key)
     if key == "reset" { init(m.shift) }
+    else if key == "help" or key == "?" { { ..m, show_help: !m.show_help } }
     else if key == "next" and m.phase == "survived" { init(m.shift + 1) }
     else if m.phase != "in_progress" { m }
-    else if key == "w" and m.pos >= 2 { { ..m, pos: m.pos - 2 } }
-    else if key == "s" and m.pos < 2 { { ..m, pos: m.pos + 2 } }
-    else if key == "a" and m.pos % 2 == 1 { { ..m, pos: m.pos - 1 } }
-    else if key == "d" and m.pos % 2 == 0 { { ..m, pos: m.pos + 1 } }
+    else if key == "w" and m.pos >= 2 { { ..m, pos: m.pos - 2, show_help: Bool.False } }
+    else if key == "s" and m.pos < 2 { { ..m, pos: m.pos + 2, show_help: Bool.False } }
+    else if key == "a" and m.pos % 2 == 1 { { ..m, pos: m.pos - 1, show_help: Bool.False } }
+    else if key == "d" and m.pos % 2 == 0 { { ..m, pos: m.pos + 1, show_help: Bool.False } }
     else if key == "x" {
         gates = if opened(m.gates, m.pos) { m.gates - bit(m.pos) } else { m.gates + bit(m.pos) }
-        { ..m, gates: gates }
+        { ..m, gates: gates, show_help: Bool.False }
     }
-    else if key == "z" { advance(m) }
+    else if key == "z" { { ..advance(m), show_help: Bool.False } }
     else { m }
 }
 
@@ -182,7 +184,8 @@ view = |m| {
         if first == "" and amount(m.tanks, p) + amount(flow, p) < need(m, p) { name(p) } else { first }
     )
     report =
-        if m.phase == "dry" { "${m.dry} went dry!  [reset] to retry" }
+        if m.show_help { "Help: turn-based puzzle. Rain enters, open gates split up to 6 evenly, basin holds 2. Send ? to close." }
+        else if m.phase == "dry" { "${m.dry} went dry!  [reset] to retry" }
         else if m.phase == "survived" { "Keep saved!  [next] new schedule  [reset] replay" }
         else if danger != "" { "DANGER: ${danger} goes dry tonight - open its gate!" }
         else if m.night == 11 { "Final night! Pay all four draws." }
@@ -191,7 +194,8 @@ view = |m| {
             "Next double draw at ${next}"
         }
     rules = "+in -draw   v open   - shut\nSplit up to 6 evenly. Tanks hold 9.\nStock 5 each for nights 9-12."
-    "${title}\n${header}\n${row(0)}\n${row(2)}\n${report}\n${rules}\n[^][<][v][>] select   [X gate]   [Z next night]   [reset]"
+    controls = "Controls: WASD/arrows select  X gate  Z next night  ? help  reset"
+    "${title}\n${header}\n${row(0)}\n${row(2)}\n${report}\n${rules}\n${controls}\n[^][<][v][>] select   [X gate]   [Z next night]   [Help]   [reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -276,7 +280,7 @@ expect {
     high = { ..start, basin: 8, gates: 3, tanks: [9, 7, 3, 2] }
     route(high) == [0, 2, 0, 0]
 }
-expect play(init(0), "awxx?") == init(0)
+expect play(init(0), "awxxq") == init(0)
 expect update(init(0), 0, "{\"cap\":\"time.tick\"}") == init(0)
 expect play(init(0), "ddss").pos == 3
 expect List.all([0, 1, 2, 3], |seed| {
@@ -324,4 +328,20 @@ expect restore("${snapshot(saved)}00") == init(0)
 expect {
     lost = play(init(0), "zzzz")
     restore("${snapshot(lost)}00") == init(0)
+}
+
+# Oracle: help toggles without mutating puzzle state, clears on next action,
+# and view exposes Controls: legend and [Help] button.
+expect {
+    helped = update(init(0), 1, "help")
+    closed = update(helped, 1, "?")
+    moved = update(helped, 1, "d")
+    helped.show_help
+        and helped.gates == 0
+        and closed == init(0)
+        and !moved.show_help
+        and moved.pos == 1
+        and Str.contains(view(helped), "Help: turn-based puzzle")
+        and Str.contains(view(init(0)), "Controls: WASD/arrows select")
+        and Str.contains(view(init(0)), "[Help]")
 }

@@ -16,7 +16,9 @@ The app is pure: the deck is shuffled from the world seed, so the same commands 
 
 ## Solo play (CPU partners)
 
-`solo` (or `cpu on`) makes every seat except p1 a CPU partner and puts the viewer at p1; `cpu off` returns to hotseat. After p1 acts, the CPU seats take their turns inside the same update until it is p1 again or the game is over, so one human can play a full 2–5 seat game. The CPU plays fair: for its own hand it uses only its hint marks, and it sees other hands in full, exactly as a human seat does. In order, a CPU seat plays a card its marks prove playable (colour and number known and next on that stack, or the number known and every stack waiting for that number); otherwise, with a clue token to spend, hints p1 (or the next seat) about a card that would score now, number first; otherwise discards a card its marks prove useless (already past on its stack, a duplicate, or a finished colour), else its oldest unknown card; otherwise hints anything. CPU moves go through the ordinary hint/play/discard rules, so clue tokens, fuses and the last round behave as usual, and the CPU never misplays a card it could not know was playable.
+`solo` (or `cpu on`) makes every seat except p1 a CPU partner and puts the viewer at p1; `cpu off` returns to hotseat. After p1 acts, the CPU seats take their turns inside the same update until it is p1 again or the game is over, so one human can play a full 2–5 seat game. The CPU plays fair: for its own hand it uses only its hint marks, and it sees other hands in full, exactly as a human seat does. In order, a CPU seat plays a card its marks prove playable (colour and number known and next on that stack, or the number known and every stack waiting for that number); otherwise, with a clue token to spend, hints p1 (or the next seat) about a card that would score now, number first, then about a critical card worth saving (a 5, or the last surviving copy of a needed card); otherwise discards a card its marks prove useless (already past on its stack, a duplicate, or a finished colour), else its oldest unknown card (never a known 5 while anything else can go); otherwise hints anything.
+
+`suggest` names a move for the seat on turn using the same judgement (from that seat's hint marks only) and `auto` makes it, so the `[Auto]` button plays a whole game; the view carries a `[Solo] [Suggest] [Auto] [Next] [Rematch] [Reset] [Help]` button row, the goal, and live warnings (one fuse left, clue tokens empty or full, a low deck or the last round, and the best score still reachable once a critical card has been discarded). `rematch` starts seed + 1 with the same seats and CPU setting at any time, and `play1`..`play5` / `discard1`..`discard5` are slot aliases. CPU moves go through the ordinary hint/play/discard rules, so clue tokens, fuses and the last round behave as usual, and the CPU never misplays a card it could not know was playable.
 
 ## Hidden information
 
@@ -37,7 +39,10 @@ Hanabi inverts the usual projection. Every view is for one viewer, picked with `
 | `hint\|clue <seat> <red\|yellow\|green\|blue\|white\|1-5>` | Give a hint (a colour's first letter works too) |
 | `play <slot>`                                              | Play the card in a slot, counted from 1         |
 | `discard <slot>`                                           | Discard the card in a slot                      |
+| `suggest` \| `auto`                                        | Name a move for the seat on turn, or make it        |
+| `play1`..`play5`, `discard1`..`discard5`                   | Slot aliases for `play <slot>` / `discard <slot>`   |
 | `next`                                                     | After game over: new game, seed + 1, same seats/CPU |
+| `rematch`                                                  | Any time: new game, seed + 1, same seats/CPU        |
 | `reset`                                                    | Start a new game with the same seats (and CPU setting) |
 | `help`, `quit`                                             | Show the commands, or end the session           |
 
@@ -47,12 +52,12 @@ Declared in `app.toml` and implemented in `core/App.roc`:
 
 - **Manifest:** `id = "hanabi"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/hanabi` (`mode = "adapter"`, `wasm_bundle = "web/hanabi-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
 - **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
-- **`records`**: emits JSON with `app_id` (`"hanabi"`), `viewer`, `phase`, `score`, `grade` (the rating band once the game is over, else `"in_progress"`), `cpu`, `fireworks`, `clues`, `fuses`, `deck_left`, `discards`, `journal`, `steps`, and `app_result` (`app_id`, `result_kind: "score"`, `players`, `outcome`: final score string when `phase == "over"`, else `"in_progress"`).
+- **`records`**: emits JSON with `app_id` (`"hanabi"`), `viewer`, `phase`, `score`, `grade` (the rating band once the game is over, else `"in_progress"`), `max_score` (best score still reachable), `cpu`, `fireworks`, `clues`, `fuses`, `deck_left`, `discards`, `journal`, `steps`, and `app_result` (`app_id`, `result_kind: "score"`, `players`, `outcome`: final score string when `phase == "over"`, else `"in_progress"`).
 - **`snapshot` / `restore`**: encodes JSON tagged `"v": "HANABI1"` with `viewer`, `phase`, `turn`, `clues`, `fuses`, `last_round`, `turns_left`, `seed`, `steps`, `cpu`, `last_msg`, `deck`, `stacks`, `discards`, `journal`, and `hands` (`card`, `c`, `n`). The `cpu` field is additive and optional on restore, so a HANABI1 snapshot from before solo play (no `cpu` field) still restores, with CPU partners off. `restore` validates `"HANABI1"`, 2 to 5 hands within `hand_size`, exact 50-card partition across deck/hands/discards/fireworks, `turn`, `clues <= 8`, `fuses <= 3`, and `phase` (`"play"` | `"over"`), falling back to `init(0)` on decode/version failure or `init(seed)` on invariant failure.
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 44 inline `expect` tests):
+From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 49 inline `expect` tests):
 
 ```sh
 roc test apps/hanabi/core/main.roc

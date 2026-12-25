@@ -6,8 +6,11 @@ import kit.Tape
 # Missile Command: defend six cities with three silos.
 #
 # Warheads fall from the sky toward the cities and silos on the ground row.
-# Move the crosshair with W A S D and launch an interceptor from the left,
-# middle or right silo with J K L, or from the nearest silo with stock with F.
+# Move the crosshair with W A S D (or the arrow keys / [Up] [Down] [Left]
+# [Right] buttons) and launch an interceptor from the left, middle or right
+# silo with J K L, or from the nearest silo with stock with F ([Fire]).
+# Capitals and words canonicalise to the same tape tokens, so snapshots and
+# replays are unchanged. [Restart] replays the seed; [Next] starts seed + 1.
 # An interceptor flies two cells a beat and bursts where the crosshair stood;
 # its cloud grows from radius 1 to 2 and back over four beats. Every warhead
 # caught in a cloud is destroyed for 25 points and bursts in a smaller cloud
@@ -186,12 +189,19 @@ nearest = |m| {
 
 ## ---- a beat ------------------------------------------------------------------------
 
+## A landing warhead announces what it took; rubble hit again stays silent.
 strike : Model, I64 -> Model
 strike = |m, tx| {
     c = index_of(city_xs, tx)
     s = index_of(silo_xs, tx)
-    hit = if c < 99 { { ..m, cities: RocList.replace_at(m.cities, c, Bool.False) } } else { m }
-    if s < 99 { { ..hit, silos: RocList.replace_at(hit.silos, s, Bool.False), ammo: RocList.replace_at(hit.ammo, s, 0) } } else { hit }
+    if c < 99 and (List.get(m.cities, c) ?? Bool.False) {
+        hit = { ..m, cities: RocList.replace_at(m.cities, c, Bool.False) }
+        { ..hit, event: "A city has fallen — ${count_true(hit.cities).to_str()} left!" }
+    } else if s < 99 and (List.get(m.silos, s) ?? Bool.False) {
+        { ..m, silos: RocList.replace_at(m.silos, s, Bool.False), ammo: RocList.replace_at(m.ammo, s, 0), event: "Silo destroyed — its stock is lost!" }
+    } else {
+        m
+    }
 }
 
 fly_shots : Model -> Model
@@ -318,25 +328,51 @@ launch = |m, i, key| {
     if fired == m { m } else { keyed(fired, key) }
 }
 
+## Word, arrow and capital aliases canonicalise to the existing tape tokens,
+## so a button press, a capital and the plain key all record identically and
+## old snapshots replay exactly as before.
+canon : Str -> Str
+canon = |key|
+    if key == "W" or key == "up" or key == "Up" or key == "UP" or key == "ArrowUp" or key == "arrowup" or key == "↑" { "w" }
+    else if key == "S" or key == "down" or key == "Down" or key == "DOWN" or key == "ArrowDown" or key == "arrowdown" or key == "↓" { "s" }
+    else if key == "A" or key == "left" or key == "Left" or key == "LEFT" or key == "ArrowLeft" or key == "arrowleft" or key == "←" { "a" }
+    else if key == "D" or key == "right" or key == "Right" or key == "RIGHT" or key == "ArrowRight" or key == "arrowright" or key == "→" { "d" }
+    else if key == "Q" or key == "up-left" or key == "UpLeft" { "q" }
+    else if key == "E" or key == "up-right" or key == "UpRight" { "e" }
+    else if key == "Z" or key == "down-left" or key == "DownLeft" { "z" }
+    else if key == "C" or key == "down-right" or key == "DownRight" { "c" }
+    else if key == "J" or key == "fire-left" or key == "FireLeft" { "j" }
+    else if key == "K" or key == "fire-middle" or key == "FireMiddle" or key == "fire-center" { "k" }
+    else if key == "L" or key == "fire-right" or key == "FireRight" { "l" }
+    else if key == "F" or key == "fire" or key == "Fire" or key == "FIRE" or key == "shoot" or key == "Shoot" or key == "space" or key == "Space" or key == " " or key == "enter" or key == "Enter" { "f" }
+    else if key == "G" or key == "track" or key == "Track" or key == "TRACK" { "g" }
+    else if key == "restart" or key == "Restart" or key == "RESTART" or key == "r" or key == "R" { "reset" }
+    else if key == "next" or key == "Next" or key == "NEXT" or key == "n" or key == "N" or key == "new" or key == "New" { "next" }
+    else if key == "Tick" or key == "TICK" { "tick" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, key| {
+    k = canon(key)
+    if k == "reset" { init(m.seed) }
+    else if k == "next" { init(m.seed + 1) }
     else if m.phase != "in_progress" { m }
-    else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "w" { keyed(aim(m, 0, -1), key) }
-    else if key == "s" { keyed(aim(m, 0, 1), key) }
-    else if key == "a" { keyed(aim(m, -1, 0), key) }
-    else if key == "d" { keyed(aim(m, 1, 0), key) }
-    else if key == "j" { launch(m, 0, key) }
-    else if key == "k" { launch(m, 1, key) }
-    else if key == "l" { launch(m, 2, key) }
-    else if key == "f" { launch(m, nearest(m), key) }
-    else if key == "g" { if track(m) == m { m } else { keyed(track(m), key) } }
-    else if key == "q" { keyed(aim(m, -5, -5), key) }
-    else if key == "e" { keyed(aim(m, 5, -5), key) }
-    else if key == "z" { keyed(aim(m, -5, 5), key) }
-    else if key == "c" { keyed(aim(m, 5, 5), key) }
+    else if RocCap.is_beat(k) { if m.path == "" { m } else { capped(tick(m)) } }
+    else if k == "w" { keyed(aim(m, 0, -1), k) }
+    else if k == "s" { keyed(aim(m, 0, 1), k) }
+    else if k == "a" { keyed(aim(m, -1, 0), k) }
+    else if k == "d" { keyed(aim(m, 1, 0), k) }
+    else if k == "j" { launch(m, 0, k) }
+    else if k == "k" { launch(m, 1, k) }
+    else if k == "l" { launch(m, 2, k) }
+    else if k == "f" { launch(m, nearest(m), k) }
+    else if k == "g" { if track(m) == m { m } else { keyed(track(m), k) } }
+    else if k == "q" { keyed(aim(m, -5, -5), k) }
+    else if k == "e" { keyed(aim(m, 5, -5), k) }
+    else if k == "z" { keyed(aim(m, -5, 5), k) }
+    else if k == "c" { keyed(aim(m, 5, 5), k) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)
@@ -373,17 +409,22 @@ board_rows = |m| List.map(RocList.indices(14), |r| Str.join_with(List.map(RocLis
 notice : Model -> Str
 notice = |m| {
     low = List.count_if(m.warheads, |w| warhead_at(w).y >= ground - 3)
-    if m.event != "" { m.event }
+    mirv = List.any(m.warheads, |w| w.mirv)
+    bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
+    if m.phase != "in_progress" { "${m.event} [Next] for a new seed, [Restart] to replay this one." }
+    else if m.event != "" { m.event }
     else if low > 0 { "DANGER: ${low.to_str()} warhead(s) about to land — G tracks the lowest!" }
-    else if m.path == "" { "Press a key to start the first wave." }
-    else { "Wave ${m.wave.to_str()}: ${(quota(m.wave) - m.spawned).to_str()} warheads still to launch." }
+    else if total(m.ammo) == 0 { "No interceptors left in the silos — ride out the wave!" }
+    else if mirv { "MIRV (V) in the sky — burst it before row 5 or it splits into three!" }
+    else if m.path == "" { "Press a key to start the first wave. Hint: lead each warhead — burst where it will be, and clouds chain." }
+    else { "Wave ${m.wave.to_str()}: ${(quota(m.wave) - m.spawned).to_str()} warheads still to launch. Bonus if the sky clears now: ${bonus.to_str()}." }
 }
 
 view : Model -> Str
 view = |m| {
     stocks = Str.join_with(List.map(m.ammo, |a| a.to_str()), " ")
     head = "MISSILE COMMAND  Wave ${m.wave.to_str()} of 5  Beat ${m.beat.to_str()}  Cities ${count_true(m.cities).to_str()}  Silos ${stocks}  Kills ${m.kills.to_str()}  Score ${m.score.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${notice(m)}\nW A S D aim  Q E Z C leap  G track lowest  J K L fire silo  F fire nearest"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${notice(m)}\nGoal: keep a city alive through wave 5 — 25 per warhead, 100 per city and 5 per spare interceptor each wave.\n[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]\nW A S D / arrows aim  Q E Z C leap  G track lowest  J K L fire silo  F fire nearest  R restart  N next seed"
 }
 
 layout : Model, U64, U64 -> Str
@@ -533,7 +574,16 @@ expect restore("MC1") == init(0) and restore("MC100s.") == init(0) and restore("
 expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(records(init(0)), "\"players\":[\"p1\"]") and Str.contains(records(init(0)), "\"ammo\":[10,10,10]")
 expect Str.contains(wants(play(init(0), "s")), "time.tick:200") and !Str.contains(wants(init(0)), "time.tick")
-expect update(init(0), 1, "W") == init(0)
+## Capitals, words and arrows canonicalise to the plain tape tokens.
+expect {
+    up = update(init(0), 1, "w")
+    update(init(0), 1, "W") == up and update(init(0), 1, "Up") == up
+    and update(init(0), 1, "up") == up and update(init(0), 1, "ArrowUp") == up and up.path == "w"
+    and update(init(0), 1, "Down").path == "s" and update(init(0), 1, "ArrowLeft").path == "a"
+    and update(init(0), 1, "Right").path == "d" and update(init(0), 1, "Fire") == update(init(0), 1, "f")
+    and update(init(0), 1, " ").path == "f" and update(init(0), 1, "fire-left") == update(init(0), 1, "j")
+    and restore(snapshot(update(init(0), 1, "ArrowUp"))) == up
+}
 ## G tracks the lowest warhead with a one-row lead; Q E Z C leap the sky.
 expect {
     m = { ..play(init(0), "s"), warheads: [falling(3, 4), falling(20, 9)] }
@@ -542,4 +592,39 @@ expect {
     and play(init(0), "e").cx == 17 and play(init(0), "e").cy == 1
     and play(init(0), "z").cx == 7 and play(init(0), "z").cy == 11
     and Str.contains(view({ ..m, warheads: [falling(5, 11)] }), "DANGER")
+}
+
+## Playing to completion, then Next starts seed + 1 and Restart replays the seed.
+expect {
+    out = play(init(5), route_five)
+    out.phase == "won" and update(out, 1, "next") == init(6) and update(out, 1, "Next") == init(6)
+    and update(out, 1, "n") == init(6) and update(out, 1, "restart") == init(5) and update(out, 1, "R") == init(5)
+    and update(play(init(89), "s"), 1, "next") == init(0)
+    and Str.contains(view(out), "[Next] for a new seed")
+}
+
+## A landing warhead announces the loss; rubble hit again stays silent.
+expect {
+    base = { ..play(init(0), "s"), beat: 3 }
+    city = update({ ..base, warheads: [{ sx: 5, sy: 0, tx: 5, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
+    silo = update({ ..base, warheads: [{ sx: 12, sy: 0, tx: 12, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
+    rubble = update({ ..base, cities: [Bool.False, Bool.True, Bool.True, Bool.True, Bool.True, Bool.True], warheads: [{ sx: 5, sy: 0, tx: 5, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
+    Str.contains(view(city), "A city has fallen — 5 left!")
+    and Str.contains(view(silo), "Silo destroyed — its stock is lost!")
+    and rubble.event == ""
+}
+
+## Empty silos and an incoming MIRV both warn; the bonus preview is live.
+expect {
+    dry = { ..play(init(0), "s"), ammo: [0, 0, 0] }
+    mirv = { ..play(init(0), "s"), warheads: [{ sx: 4, sy: 0, tx: 7, k: 2, n: 13, mirv: Bool.True }] }
+    Str.contains(view(dry), "No interceptors left in the silos")
+    and Str.contains(view(mirv), "MIRV (V) in the sky")
+    and Str.contains(view(play(init(0), "s")), "Bonus if the sky clears now: 750")
+}
+
+## The view states the goal and declares the on-screen button row.
+expect {
+    Str.contains(view(init(0)), "Goal: keep a city alive through wave 5")
+    and Str.contains(view(init(0)), "[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]")
 }

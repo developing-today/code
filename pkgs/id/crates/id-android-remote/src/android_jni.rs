@@ -30,6 +30,7 @@ use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
+use crate::records::{RecordsPage, records_page};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
@@ -62,6 +63,9 @@ struct SessionSnapshot {
     /// The world's recent chat, oldest first (#30232); empty until the
     /// join's snapshot or a chat event names some.
     chat: Vec<ChatLine>,
+    /// The last page of records the app asked for (#30665), or `None`
+    /// before the first reply.
+    records: Option<RecordsPage>,
 }
 
 struct SessionControl {
@@ -78,6 +82,10 @@ struct SessionControl {
     /// The session's monotonic clock origin: `Down` and `Up` samples
     /// and the long-press timer are stamped against it.
     started: Instant,
+    /// The records page the app asked for (`nativeRecords`, #30665): a
+    /// key prefix and a page cursor, sent by the worker with the
+    /// in-memory join capability.
+    records_request: Mutex<Option<(Option<String>, Option<String>)>>,
 }
 
 impl SessionControl {
@@ -165,11 +173,13 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             styled: None,
             form: None,
             chat: Vec::new(),
+            records: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
         outgoing: Mutex::new(VecDeque::new()),
         started: Instant::now(),
+        records_request: Mutex::new(None),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -214,13 +224,17 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                     // still ends it: joining again would meet the same
                     // answer.
                     let result = loop {
-                        let error =
-                            match drive_session(&mut session, &session_control, &mut cancel_rx)
-                                .await
-                            {
-                                Ok(()) => break Ok(()),
-                                Err(error) => error,
-                            };
+                        let error = match drive_session(
+                            &mut session,
+                            &session_control,
+                            &mut cancel_rx,
+                            capability.as_str(),
+                        )
+                        .await
+                        {
+                            Ok(()) => break Ok(()),
+                            Err(error) => error,
+                        };
                         if !is_session_drop(&error) || *cancel_rx.borrow() {
                             break Err(error);
                         }
@@ -301,6 +315,7 @@ async fn drive_session(
     session: &mut RemoteWorldSession,
     control: &SessionControl,
     cancel_rx: &mut watch::Receiver<bool>,
+    capability: &str,
 ) -> anyhow::Result<()> {
     if *cancel_rx.borrow() {
         return Ok(());
@@ -316,6 +331,8 @@ async fn drive_session(
     let mut forms = FormTracker::default();
     // The join's snapshot seeds the chat; events add to it (#30232).
     let mut chat = ChatLog::default();
+    // The prefix of the records page last asked for (#30665).
+    let mut records_prefix: Option<String> = None;
     for entry in session.recorded_frames() {
         if entry["from"] == "server" {
             chat.fold(&entry["frame"]);
@@ -355,6 +372,25 @@ async fn drive_session(
                     .lock()
                     .map(|mut frames| frames.drain(..).collect())
                     .unwrap_or_default();
+                let asked = control
+                    .records_request
+                    .lock()
+                    .ok()
+                    .and_then(|mut request| request.take());
+                if let Some((prefix, after)) = asked {
+                    match session
+                        .send_records_query(capability, prefix.as_deref(), after.as_deref())
+                        .await
+                    {
+                        Ok(()) => records_prefix = prefix,
+                        Err(error) if is_session_drop(&error) => return Err(error),
+                        Err(error) => {
+                            if let Ok(mut snapshot) = control.snapshot.lock() {
+                                snapshot.notice = Some(format!("records not asked: {error:#}"));
+                            }
+                        }
+                    }
+                }
                 for frame in &typed {
                     if session.send_queued_frame(frame).await? == "form_result"
                         && let Ok(mut snapshot) = control.snapshot.lock()
@@ -372,6 +408,17 @@ async fn drive_session(
                     update(control, "connected", Some(view), None);
                     if let Ok(mut snapshot) = control.snapshot.lock() {
                         snapshot.form = form;
+                    }
+                }
+                RemoteSessionUpdate::Records(frame) => {
+                    let page = records_page(&frame, records_prefix.as_deref());
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        match page {
+                            Ok(page) => snapshot.records = Some(page),
+                            Err(error) => {
+                                snapshot.notice = Some(format!("records unreadable: {error:#}"));
+                            }
+                        }
                     }
                 }
                 RemoteSessionUpdate::Event(frame) => {
@@ -454,6 +501,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 styled: None,
                 form: None,
                 chat: Vec::new(),
+                records: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -719,4 +767,49 @@ mod tests {
         assert_eq!(touch_sample(TOUCH_UP, -2, 0, 0, 100), None);
         assert_eq!(touch_sample(99, 0, 0, 0, 100), None);
     }
+}
+
+/// Ask the joined world for a page of its records (#30665): keys that
+/// start with `prefix`, after the cursor `after` (a reply's
+/// `next_after`); blank means none. The worker sends the query with the
+/// in-memory join capability; the reply lands in the snapshot's
+/// `records`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeRecords<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    prefix: JString<'local>,
+    after: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(prefix) = java_string(&mut env, &prefix) else {
+            return 0;
+        };
+        let Some(after) = java_string(&mut env, &after) else {
+            return 0;
+        };
+        let Some(control) = SESSIONS
+            .lock()
+            .ok()
+            .and_then(|sessions| sessions.get(&id).cloned())
+        else {
+            return 0;
+        };
+        // Check the page locally first, so a bad prefix shows its reason
+        // instead of reaching the worker.
+        if let Err(error) = crate::records::records_frame("check", Some(&prefix), Some(&after)) {
+            if let Ok(mut snapshot) = control.snapshot.lock() {
+                snapshot.notice = Some(format!("not sent: {error:#}"));
+            }
+            return 0;
+        }
+        let blank = |text: String| (!text.trim().is_empty()).then_some(text);
+        let Ok(mut request) = control.records_request.lock() else {
+            return 0;
+        };
+        *request = Some((blank(prefix), blank(after)));
+        1
+    }))
+    .unwrap_or(0)
 }

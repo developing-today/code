@@ -142,6 +142,7 @@ pub fn configured_max_identities() -> Option<usize> {
 
 /// A client's identity information.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClientIdentity {
     /// Unique client identifier (hex-encoded random bytes, 32 chars).
     pub client_id: String,
@@ -155,6 +156,7 @@ pub struct ClientIdentity {
 
 /// The raw payload embedded in a signed token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TokenPayload {
     /// The client's unique identifier.
     client_id: String,
@@ -1731,6 +1733,37 @@ mod tests {
         let signature = store.signing_key.sign(payload.as_bytes());
         let token = token_of(payload.as_bytes(), &signature.to_bytes());
         assert!(store.decode_token(&token).is_none());
+    }
+
+    #[test]
+    fn a_signed_token_with_an_unknown_field_is_refused() {
+        let store = IdentityStore::new_ephemeral();
+        let payload = format!(
+            "{{\"client_id\":\"abc\",\"created_at\":{},\"scope\":\"admin\"}}",
+            unix_timestamp()
+        );
+        let signature = store.signing_key.sign(payload.as_bytes());
+        let token = token_of(payload.as_bytes(), &signature.to_bytes());
+        assert!(store.decode_token(&token).is_none());
+    }
+
+    #[test]
+    fn client_identity_and_token_payload_reject_unknown_fields() {
+        let valid_identity = r#"{"client_id":"0123456789abcdef0123456789abcdef","name":"Alice","created_at":100,"updated_at":100}"#;
+        let parsed: ClientIdentity = serde_json::from_str(valid_identity).unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("Alice"));
+
+        let injected_identity = r#"{"client_id":"0123456789abcdef0123456789abcdef","name":"Alice","created_at":100,"updated_at":100,"role":"admin"}"#;
+        let id_err = serde_json::from_str::<ClientIdentity>(injected_identity).unwrap_err();
+        assert!(id_err.to_string().contains("unknown field"), "{id_err}");
+
+        let injected_payload = r#"{"client_id":"abc","created_at":100,"scope":"admin"}"#;
+        let tok_err =
+            id_core::json_unique::from_slice_without_duplicate_keys::<TokenPayload>(
+                injected_payload.as_bytes(),
+            )
+            .unwrap_err();
+        assert!(tok_err.to_string().contains("unknown field"), "{tok_err}");
     }
 
     // -------------------------------------------------------------------------
