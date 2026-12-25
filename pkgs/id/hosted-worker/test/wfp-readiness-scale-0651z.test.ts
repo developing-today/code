@@ -70,7 +70,7 @@ describe("wfp-readiness scale and rollup edge cases", () => {
     // Total = $25.32
     const fractional = wfpReadiness("2026-12-25", {
       tenants: 1_001,
-      active: 30,
+      active: 1_001,
       firstSeen: 1,
       dailyRequests: 700_000,
     });
