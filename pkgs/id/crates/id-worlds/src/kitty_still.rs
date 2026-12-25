@@ -1,5 +1,5 @@
 //! The front half of the kitty graphics stills pipeline (#13623, third
-//! slice): turn a bounded PNG or PPM asset into a still that fits the cell area
+//! slice): turn a bounded PNG, PPM, or BMP asset into a still that fits the cell area
 //! the presenter can give it.
 //!
 //! Research §6.2 of `doc/2026-11-23T18-32-12Z_research_id5971_image_video_conversion_tooling/`
@@ -8,7 +8,7 @@
 //! half:
 //!
 //! - **Bounded input.** The asset is at most [`MAX_ASSET_BYTES`], must be
-//!   a PNG or PPM, and its header must describe at most [`MAX_SOURCE_PIXELS`]
+//!   a PNG, PPM, or BMP, and its header must describe at most [`MAX_SOURCE_PIXELS`]
 //!   pixels. The header is read before anything is decoded, and the
 //!   decoder runs under [`MAX_DECODE_ALLOC`], so a hostile asset cannot
 //!   make the presenter allocate without bound.
@@ -30,8 +30,8 @@
 //!   over the cap or bytes that do not hash to that ID, so a store that
 //!   returns the wrong thing never reaches the decoder.
 //!
-//! PPM (plain P3 or binary P6) is an input format only. It never goes
-//! straight to the terminal as PNG. Other Netpbm subtypes, animation, and
+//! PPM (plain P3 or binary P6) and BMP are input formats only. Neither
+//! goes straight to the terminal as PNG. Other Netpbm subtypes, animation, and
 //! golden fixtures against icat and chafa remain outside this converter.
 
 use std::borrow::Cow;
@@ -70,8 +70,8 @@ pub enum StillPrepError {
     /// The asset is over [`MAX_ASSET_BYTES`].
     #[error("the image asset is {0} bytes, over the {MAX_ASSET_BYTES}-byte cap")]
     AssetTooLarge(usize),
-    /// The asset is neither PNG nor PPM. The variant name is kept for compatibility.
-    #[error("the image asset is not a PNG or PPM")]
+    /// Unsupported still input format. The variant name is kept for compatibility.
+    #[error("the image asset is not a PNG, PPM, or BMP")]
     NotPng,
     /// The header describes a zero width or height.
     #[error("the image has a zero dimension")]
@@ -217,7 +217,7 @@ impl PreparedStill<'_> {
 ///
 /// # Errors
 ///
-/// [`StillPrepError`] when the asset is empty, too large, not a PNG or PPM, over
+/// [`StillPrepError`] when the asset is empty, too large, not a PNG, PPM, or BMP, over
 /// the source cap, undecodable, or the budget has no room.
 pub fn prepare_still<'a>(
     asset: &'a [u8],
@@ -278,6 +278,7 @@ fn read_header(asset: &[u8]) -> Result<(ImageFormat, u32, u32), StillPrepError> 
     }
     let format = match image::guess_format(asset).ok() {
         Some(ImageFormat::Png) => ImageFormat::Png,
+        Some(ImageFormat::Bmp) => ImageFormat::Bmp,
         Some(ImageFormat::Pnm) if asset.starts_with(b"P3") || asset.starts_with(b"P6") => {
             ImageFormat::Pnm
         }
@@ -511,6 +512,43 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn bmp_is_converted_to_png_or_rgba_without_passthrough() {
+        let mut asset = Vec::new();
+        let rgb = [255, 0, 0, 0, 64, 255];
+        image::codecs::bmp::BmpEncoder::new(&mut asset)
+            .encode(&rgb, 2, 1, ExtendedColorType::Rgb8)
+            .unwrap();
+        let expected = [255, 0, 0, 255, 0, 64, 255, 255];
+        let cells = budget(2, 1, Some((1, 1)));
+
+        let png = prepare_still(&asset, cells, &gate(&[PayloadClass::Png]))
+            .unwrap()
+            .unwrap();
+        assert!(!png.is_passthrough());
+        let StillPayload::Png(bytes) = png.payload() else {
+            panic!("expected converted PNG");
+        };
+        let pixels = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw();
+        assert_eq!(pixels, expected);
+
+        let raw = prepare_still(&asset, cells, &gate(&[PayloadClass::RgbaZlib]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            raw.payload(),
+            StillPayload::Rgba {
+                data: &expected,
+                width: 2,
+                height: 1,
+                compress: true,
+            }
+        );
     }
 
     #[test]
