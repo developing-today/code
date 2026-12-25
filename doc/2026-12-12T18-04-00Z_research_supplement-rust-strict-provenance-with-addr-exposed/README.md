@@ -61,3 +61,9 @@ Provenance APIs in `std::ptr` to make pointer manipulation explicit.
   https://doc.rust-lang.org/std/ptr/fn.with_exposed_provenance.html
 - Rust Standard Library -- Primitive Type `pointer` (`with_addr`, `map_addr`, `mask`):
   https://doc.rust-lang.org/std/primitive.pointer.html
+it also carries *provenance* -- metadata tracking which allocation it is
+| Method (Stabilized Rust 1.84.0) | Semantics | Primary Use Case |
+| --- | --- | --- |
+| **`ptr.addr() -> usize`** | Extracts only the integer address portion without exposing provenance | Alignment checks, hashing, logging, bit-tag inspection |
+| **`ptr.with_addr(addr: usize)`** | Constructs a new pointer with address `addr` while **copying `self`'s provenance** (equivalent to `wrapping_offset`) | Tagged pointers, intrusive containers, aligned-down base pointers |
+  abstract machine to guess *some* previously exposed provenance that justifies

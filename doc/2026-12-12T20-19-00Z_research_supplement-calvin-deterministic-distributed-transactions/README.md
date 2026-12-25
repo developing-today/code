@@ -61,3 +61,10 @@ and running a deterministic lock manager across replicas.
   https://cs.yale.edu/homes/thomson/publications/calvin-sigmod12.pdf
 - Adrian Colyer (the morning paper) -- Calvin: Fast Distributed Transactions for Partitioned Database Systems (March 2019):
   https://blog.acolyer.org/2019/03/29/calvin-fast-distributed-transactions-for-partitioned-database-systems/
+altogether by agreeing on a global transaction input order *before* execution
+| Layer | Responsibility | Key Mechanism |
+| --- | --- | --- |
+| **Sequencing Layer** | Globally orders transaction inputs before execution | Collects requests into short epochs (e.g., 10 ms), replicates transaction *inputs* (asynchronously or via Paxos) rather than physical write effects |
+| **Scheduling Layer** | Executes ordered transactions deterministically | Strict 2PL with one ordering invariant: if `T_A` precedes `T_B` in the global sequence and both access record `R`, `T_A` MUST request and acquire its lock on `R` before `T_B` |
+| **Storage Layer** | Pluggable CRUD key-value/record store | Replicas apply identical deterministic execution plans, reaching identical states without distributed commit coordination |
+  reads), Calvin runs an unreplicated *reconnaissance query* first to discover

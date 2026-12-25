@@ -78,8 +78,7 @@ class TimerEvidence(unittest.TestCase):
             self.db.execute("UPDATE events SET detail=? WHERE id=3", (bad,))
             self.assertFalse(self.series(), bad)
 
-    def test_oracle_missed_tick_and_recent_legacy_writes(self):
-        self.assertEqual(self.read(check.LEGACY)[0]["count(*)"], 4)
+    def test_oracle_missed_tick(self):
         self.db.execute("DELETE FROM events WHERE id=3")
         self.assertFalse(self.series())
 
@@ -93,19 +92,70 @@ class TimerEvidence(unittest.TestCase):
         call.assert_not_called()
 
 
-class MissingCredential(unittest.TestCase):
-    def test_missing_credential_names_the_secret(self):
-        # #30093: the failure must name which credential is absent.
-        with patch.dict(os.environ, {}, clear=True):
+    def test_live_lease_mirror_and_orphan_oracle(self):
+        self.db.executescript("""
+            CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error, ready_condition);
+            CREATE TABLE leases(task_id, worker_id, lease_until);
+            INSERT INTO tasks VALUES (1, 'claimed', 'a', 1, 15, NULL, NULL);
+        """)
+        self.assertFalse(check.live_checks(self.read)["consistent"])
+        self.db.execute("INSERT INTO leases VALUES (1, 'a', 1)")
+        self.assertTrue(check.live_checks(self.read)["consistent"])
+        self.db.execute("UPDATE leases SET worker_id='b'")
+        self.assertFalse(check.live_checks(self.read)["consistent"])
+        self.db.execute("UPDATE tasks SET status='done'")
+        self.assertEqual(check.live_checks(self.read)["leases"]["orphaned"], 1)
+        self.db.execute("DELETE FROM leases")
+        self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("0"*40,))
+        self.assertFalse(check.live_checks(self.read)["consistent"])
+
+    def test_sparse_marker_under_bounded_like_limit(self):
+        # Oracle: only in-range priorities blocked by the retired claim validator.
+        self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)
+        self.db.execute("CREATE TABLE tasks(priority,status,last_error,ready_condition)")
+        reason = "quarantined by claim path: packet.priority: 15 is not on the design scale"
+        self.db.executemany("INSERT INTO tasks VALUES (?,?,?,?)", [
+            (15, "blocked", reason, None), (1000, "blocked", reason, None),
+            (15, "done", reason, None), (15, "blocked", "other reason", None),
+            (15, "blocked", reason, '{"kind":"external"}'),
+            (15, "blocked", reason, "malformed"),
+        ])
+        self.assertEqual(self.read(check.QUARANTINES), [
+            {"priority": 15, "blocked": 3, "external_waits": 1}
+        ])
+
+    def test_release_remains_visible_until_a_new_claim(self):
+        # Oracle: a pre-quarantine claim cannot demonstrate post-release service.
+        self.db.executescript("""
+            ALTER TABLE events ADD COLUMN task_id INTEGER;
+            CREATE TABLE leases(task_id);
+            CREATE TABLE tasks(id,priority,status,last_error,ready_condition);
+            INSERT INTO tasks VALUES (28822,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (28850,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (28851,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (99,60,'queued',NULL,NULL);
+            INSERT INTO events(task_id,kind,created_at) VALUES
+              (28822,'claimed','2026-12-24'), (28822,'blocked','2026-12-24'),
+              (28822,'unblocked','2026-12-25');
+        """)
+        rows = self.read(check.TASKS)
+        self.assertEqual([r["id"] for r in rows], [28822, 28850, 28851])
+        self.assertLess(rows[0]["last_claim"], rows[0]["last_block"])
+        self.assertLess(rows[0]["last_block"], rows[0]["last_release"])
+        self.assertEqual(self.read(check.TRANSITIONS)[0]["kind"], "unblocked")
+        self.db.execute("INSERT INTO events(task_id,kind,created_at) VALUES (28822,'claimed','2026-12-25')")
+        row = self.read(check.TASKS)[0]
+        self.assertGreater(row["last_claim"], row["last_release"])
+
+    def test_legacy_rejected_before_network_and_d1_needs_only_cf(self):
+        with patch.object(check.parity, "_read_d1") as read:
             with self.assertRaises(SystemExit) as err:
                 check.main(["legacy"])
-        self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
-        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
-        with patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "x"}, clear=True):
-            with self.assertRaises(SystemExit) as err:
-                check.main(["legacy"])
-        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
-        self.assertNotIn("CLOUDFLARE_API_TOKEN,", str(err.exception))
+            self.assertEqual(err.exception.code, 2)
+            with patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit) as err:
+                check.main(["d1"])
+            self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
+            read.assert_not_called()
 
 
 class FailureSummary(unittest.TestCase):

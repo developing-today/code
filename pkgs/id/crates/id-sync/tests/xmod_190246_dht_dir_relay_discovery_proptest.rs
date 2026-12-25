@@ -57,8 +57,10 @@ proptest! {
         prop_assert!(Directory::new(Vec::new()).is_err());
 
         // Unknown kind or illegal characters are rejected fail-closed.
-        prop_assert!(validate_selector(&format!("unknown:{name}")).is_err());
-        prop_assert!(validate_selector(&format!("{kind}:{name}{bad_suffix}")).is_err());
+        let unknown_selector = format!("unknown:{name}");
+        prop_assert!(validate_selector(&unknown_selector).is_err());
+        let suffixed_selector = format!("{kind}:{name}{bad_suffix}");
+        prop_assert!(validate_selector(&suffixed_selector).is_err());
         prop_assert!(validate_selector(&name).is_err());
     }
 
@@ -85,10 +87,14 @@ proptest! {
         prop_assert!(RelaySinks::new([url_a, url_a_dup]).is_err());
 
         // Non-http(s), query, fragment, and whitespace URLs are rejected.
-        prop_assert!(RelaySinks::new([format!("ftp://{host_a}.example.test")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host_a}.example.test?x=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host_a}.example.test#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host_a}.example.test /pkarr")]).is_err());
+        let ftp_url = format!("ftp://{host_a}.example.test");
+        prop_assert!(RelaySinks::new([ftp_url]).is_err());
+        let query_url = format!("https://{host_a}.example.test?x=1");
+        prop_assert!(RelaySinks::new([query_url]).is_err());
+        let fragment_url = format!("https://{host_a}.example.test#frag");
+        prop_assert!(RelaySinks::new([fragment_url]).is_err());
+        let whitespace_url = format!("https://{host_a}.example.test /pkarr");
+        prop_assert!(RelaySinks::new([whitespace_url]).is_err());
 
         let mut outcomes = vec![(
             "r0".to_owned(),
@@ -129,7 +135,7 @@ proptest! {
         cfg.subscribe(curated);
         cfg.subscribe(extra);
         cfg.subscribe(extra);
-        prop_assert_eq!(cfg.subscribed_registries, vec![curated, extra]);
+        prop_assert_eq!(cfg.subscribed_registries.clone(), vec![curated, extra]);
 
         cfg.unsubscribe(&curated);
         prop_assert!(!cfg.is_subscribed(&curated));

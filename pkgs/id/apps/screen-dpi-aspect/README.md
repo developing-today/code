@@ -20,12 +20,12 @@ Plain legacy snapshots (for example `screen 1920 1080 24.00 50`) remain accepted
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`):
+Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Web route**: `/screen-dpi-aspect` (WASM bundle `web/screen-dpi-aspect-web.wasm`)
-- **Surface**: `semantic` (`line_mode = true`)
-- **Capabilities**: `purity = "pure"`, `permissions = []`
+- **Web interface**: `mode = "adapter"`, `route = "/screen-dpi-aspect"`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`
+- **Surface**: `default_surface = "semantic"`, `line_mode = true`
+- **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 23 inline `expect` checks in `core/App.roc`
 
 Build and test commands:
 

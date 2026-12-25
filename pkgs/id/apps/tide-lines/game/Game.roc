@@ -125,6 +125,53 @@ place = |m, code| {
     }
 }
 
+## Solo arcade mode: f (drift) / g (anchor) place for X in hotseat and
+## the CPU answers for O at once. The CPU takes an immediate win, else
+## blocks X's immediate win, else maximises its own line potential after
+## the drift. Its move enters `moves` like any human move, so snapshots
+## and replays are unchanged.
+potential : List(Str), Str -> U64
+potential = |board, mark|
+    List.fold(List.map_with_index(board, |_v, i| i), 0, |acc, i|
+        if at(board, i) == mark {
+            acc + List.fold([1, 5, 6, 4], 0, |a, step|
+                if i + 3 * step < 25 and at(board, i + step) == mark { a + 1 } else { a })
+        } else {
+            acc
+        })
+
+cpu_score : Model, U64 -> U64
+cpu_score = |m, code| {
+    next = place(m, code)
+    if List.len(next.moves) == List.len(m.moves) {
+        0
+    } else if next.outcome == "O" {
+        10000
+    } else if next.outcome == "draw" {
+        5000
+    } else {
+        replies = List.map_with_index(List.repeat(0, 50), |_v, c| c)
+        x_wins = List.any(replies, |c| place(next, c).outcome == "X")
+        base = potential(next.board, "O") * 10 + 1
+        if x_wins { base } else { base + 1000 }
+    }
+}
+
+cpu_code : Model -> U64
+cpu_code = |m|
+    List.fold(List.map_with_index(List.repeat(0, 50), |_v, c| c), 0, |best, code|
+        if cpu_score(m, code) > cpu_score(m, best) { code } else { best })
+
+solo_place : Model, U64 -> Model
+solo_place = |m, code| {
+    next = place(m, code)
+    if List.len(next.moves) == List.len(m.moves) or next.outcome != "in_progress" {
+        next
+    } else {
+        place(next, cpu_code(next))
+    }
+}
+
 ## Local hotseat is the default. A pair is an explicit agreement before
 ## the first move. The world supplies the participant ID, never the key.
 update : Model, U64, Str -> Model
@@ -155,6 +202,10 @@ update = |m, pid, ev| {
         place(m, m.cursor)
     } else if ev == "z" {
         place(m, m.cursor + 25)
+    } else if ev == "f" and !paired {
+        solo_place(m, m.cursor)
+    } else if ev == "g" and !paired {
+        solo_place(m, m.cursor + 25)
     } else if ev == "a" and m.cursor % 5 > 0 {
         { ..m, cursor: m.cursor - 1 }
     } else if ev == "d" and m.cursor % 5 < 4 {
@@ -198,7 +249,7 @@ view = |m| {
     } else {
         "Paired"
     }
-    "TIDE LINES   ${summary(m)}\n${mode}\nFour in line AFTER the drift${grid}\nAnchors  X:${ax}  O:${ao}\nWASD move  x drift  z anchor"
+    "TIDE LINES   ${summary(m)}\n${mode}\nFour in line AFTER the drift${grid}\nAnchors  X:${ax}  O:${ao}\nWASD move  x drift  z anchor  f/g solo vs CPU"
 }
 
 layout : Model, U64, U64 -> Str
@@ -314,3 +365,14 @@ expect restore("garbage") == init(0)
 expect restore(snapshot({ ..victory, cursor: 25 })) == init(0)
 expect restore(snapshot({ ..victory, moves: [25, 0] })) == init(0)
 expect restore(snapshot({ ..victory, moves: [0, 1, 2, 3, 4, 5, 6], first: 3, second: 3 })) == init(0)
+
+# Solo CPU oracles: f answers with an O move, the CPU takes an immediate
+# win, and a solo game replays canonically.
+solo_tide : Model
+solo_tide = run_keys(["f", "s", "f"])
+expect List.len(solo_tide.moves) == 4 and restore(snapshot(solo_tide)) == solo_tide
+expect {
+    threat = { ..init(0), board: List.concat(["O", "O", "O", ".", "."], List.repeat(".", 20)), moves: [0] }
+    place(threat, cpu_code(threat)).outcome == "O"
+}
+expect Str.contains(view(init(0)), "solo vs CPU")

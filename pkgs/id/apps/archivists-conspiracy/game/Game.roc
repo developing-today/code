@@ -87,7 +87,7 @@ max_seed : U64
 max_seed = 1000000
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_undo : U64
 max_undo = 32
@@ -630,10 +630,13 @@ update = |m, _pid, raw| {
                     Err(_) => { ..m, notice: "Usage: seed <0..999999>." }
                 }
             }
-            _ => {
-                next = dispatch(m, cmd, parts)
-                record_cmd(next, cmd)
-            }
+            _ =>
+                if List.len(m.command_log) >= max_command_log {
+                    { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+                } else {
+                    next = dispatch(m, cmd, parts)
+                    record_cmd(next, cmd)
+                }
         }
     }
 }
@@ -1197,7 +1200,6 @@ do_hint = |m| {
             Ok(clue_id) => {
                 {
                     ..m1,
-                    inspected: add_inspected(m1.inspected, "${case_slug(cid)}:${clue_id}"),
                     notice: "Hint: Re-check clue [${clue_id}]; a current entry conflicts with it.",
                 }
             }
@@ -1362,7 +1364,9 @@ score_of = |m| {
     solved = cases_solved_count(m)
     clue_pts = List.len(m.inspected) * 10
     base = solved * 1000 + clue_pts
-    penalty = m.hints_used * 25
+    # Brute force is not free: one clean submit per case, then -50 each.
+    extra_attempts = if m.attempts > 3 { m.attempts - 3 } else { 0 }
+    penalty = m.hints_used * 25 + extra_attempts * 50
     if base > penalty { base - penalty } else { 0 }
 }
 
@@ -1609,21 +1613,21 @@ view_options = |m| {
             "  People : Mara, Orin, Rhea",
             "  Rooms  : Dock, Loft, Gallery",
             "  Objects: Key, Note, Ribbon",
-            "  Example: set Mara Loft Note",
+            "  Example: set <person> <room> <object>",
         ]
         CaseId.Bell => [
             "CAST & ITEMS (Case 2: The Bell at Midnight):",
             "  People : Edda, Faris, Lio, Uma",
             "  Watches: Dawn -> Midday -> Dusk -> Midnight (ordered)",
             "  Objects: Compass, Quill, BellClapper (clapper), Ledger",
-            "  Example: set Lio Dusk clapper",
+            "  Example: set <person> <watch> <object>",
         ]
         CaseId.Seal => [
             "CAST & ITEMS (Case 3: The Misplaced Seal):",
             "  People : Ivo, Nera, Sol, Tavi",
             "  Rooms  : Vault, Roof, Archive, Cellar",
             "  Objects: Lens, SealStamp (stamp), Map, Chalk",
-            "  Example: set Nera Roof stamp",
+            "  Example: set <person> <room> <object>",
         ]
     }
     clamp_lines(List.concat(header_lines(m), List.concat(body, footer_lines(m))))
@@ -2240,4 +2244,19 @@ expect {
     List.len(m.folio_rows) == 1 and
         List.len(m.bell_rows) == 1 and
         m.inspect == ""
+}
+
+# 35. Quarter-test regressions: options view spoils no solution row, and
+# repeated submits cost score (brute force is not free).
+expect {
+    v1 = view(update(init(0), 1, "options"))
+    v2 = view(play(init(0), ["case 2", "options"]))
+    v3 = view(play(init(0), ["case 3", "options"]))
+    !Str.contains(v1, "Mara Loft") and !Str.contains(v2, "Lio Dusk") and
+        !Str.contains(v3, "Nera Roof")
+}
+expect {
+    s0 = { ..init(0), folio_solved: Bool.True }
+    s1 = play(s0, List.repeat("submit", 8))
+    score_of(s1) < score_of(play(s0, List.repeat("submit", 3)))
 }

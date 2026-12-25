@@ -43,3 +43,5 @@ RFC 9608 updates Section 6.1.3, Step (a)(3) of RFC 5280 (_Basic Certificate Proc
 
 - [RFC 9608: No Revocation Available for X.509 Public Key Certificates](https://www.rfc-editor.org/info/rfc9608/)
 - [IETF LAMPS Working Group Draft: draft-ietf-lamps-norevavail](https://datatracker.ietf.org/doc/html/draft-ietf-lamps-norevavail-00)
+RFC 9608 (*No Revocation Available for X.509 Public Key Certificates*, Standards Track, June 2024, R. Housley) updates RFC 5280 to define the `id-ce-noRevAvail` X.509 v3 certificate extension. Originally specified in ITU-T X.509 for attribute certificates, RFC 9608 formally profiles `noRevAvail` for end-entity public key certificates where the issuing Certification Authority (CA) will never publish revocation status information.
+RFC 9608 updates Section 6.1.3, Step (a)(3) of RFC 5280 (*Basic Certificate Processing*):

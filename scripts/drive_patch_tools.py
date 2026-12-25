@@ -4,6 +4,11 @@ formula protection helpers for Google Drive patch-series exchange.
 
 Pure standard-library CLI (zero network fetches). Implements guardrails from
 Epic #27621 (#27624, #27625, #27626, #27627 foundation, #27628).
+
+Argument contract (#3352):
+  Every argument is declared and parsed strictly (allow_abbrev=False) on the
+  root parser and every subparser before any file read, write, or subprocess.
+  Unknown/abbreviated flags or invalid flag combinations exit 2.
 """
 
 from __future__ import annotations
@@ -826,13 +831,18 @@ def cmd_archive(args: argparse.Namespace) -> int:
     )
 
     sheet_ops_checked = 0
-    if bool(args.formulas_json) != bool(args.ops_json):
+    if (args.formulas_json is not None) != (args.ops_json is not None):
         errors.append("both --formulas-json and --ops-json must be supplied together")
-    elif args.formulas_json and args.ops_json:
-        formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
-        ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
-        sheet_ops_checked = len(ops)
-        errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
+    elif args.formulas_json is not None and args.ops_json is not None:
+        if not args.formulas_json.strip() or not args.ops_json.strip():
+            errors.append(
+                "--formulas-json and --ops-json must be non-empty file paths"
+            )
+        else:
+            formulas_map = _load_formulas_map(Path(args.formulas_json), args.sheet_name)
+            ops = json.loads(Path(args.ops_json).read_text(encoding="utf-8"))
+            sheet_ops_checked = len(ops)
+            errors.extend(check_sheet_ops_against_formulas(formulas_map, ops))
 
     executed = 0
     if args.execute and not errors:
@@ -889,12 +899,15 @@ def cmd_check_sheet_ops(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Drive patch-series exchange audit, dedupe, and landing guardrails."
+        description="Drive patch-series exchange audit, dedupe, and landing guardrails.",
+        allow_abbrev=False,
     )
     sub = p.add_subparsers(dest="command", required=True)
 
     pa = sub.add_parser(
-        "audit-patch", help="Audit .patch files and optional MANIFEST.json/SHA256SUMS."
+        "audit-patch",
+        help="Audit .patch files and optional MANIFEST.json/SHA256SUMS.",
+        allow_abbrev=False,
     )
     pa.add_argument("paths", nargs="+")
     pa.add_argument(
@@ -906,7 +919,9 @@ def build_parser() -> argparse.ArgumentParser:
     pa.set_defaults(func=cmd_audit_patch)
 
     pd = sub.add_parser(
-        "dedupe", help="Check candidates for slug, doc/ dir, and URL collisions."
+        "dedupe",
+        help="Check candidates for slug, doc/ dir, and URL collisions.",
+        allow_abbrev=False,
     )
     pd.add_argument("--repo-root", default=".")
     pd.add_argument(
@@ -920,6 +935,7 @@ def build_parser() -> argparse.ArgumentParser:
     pv = sub.add_parser(
         "verify-batch",
         help="Verify disjoint patches, SHA256SUMS, and cargo test targets (>0 tests).",
+        allow_abbrev=False,
     )
     pv.add_argument("--repo-root", default=".")
     pv.add_argument("--cargo-cwd")
@@ -931,6 +947,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps = sub.add_parser(
         "check-sheet-ops",
         help="Ensure gsheets mutate batch ops never overwrite formula cells.",
+        allow_abbrev=False,
     )
     ps.add_argument("--formulas-json", required=True)
     ps.add_argument("--ops-json", required=True)
@@ -941,6 +958,7 @@ def build_parser() -> argparse.ArgumentParser:
     par = sub.add_parser(
         "archive",
         help="Verify landed merge SHAs and move Drive published/ folders to landed/ or superseded/ (dry-run by default).",
+        allow_abbrev=False,
     )
     par.add_argument("--disposition-json", required=True)
     par.add_argument("--repo-root", default=".")
@@ -961,7 +979,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "archive":
+        if not args.disposition_json.strip():
+            parser.error("--disposition-json must be a non-empty file path")
+        if args.formulas_json is not None and not args.formulas_json.strip():
+            parser.error("--formulas-json must be a non-empty file path")
+        if args.ops_json is not None and not args.ops_json.strip():
+            parser.error("--ops-json must be a non-empty file path")
+        if (args.formulas_json is not None) != (args.ops_json is not None):
+            parser.error(
+                "both --formulas-json and --ops-json must be supplied together"
+            )
     return int(args.func(args))
 
 

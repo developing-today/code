@@ -142,6 +142,9 @@ init = |_seed| {
 wants : Model -> Str
 wants = |_model| "{}"
 
+help_text : Str
+help_text = "COMMANDS: open <path> | follow <1..9> | back | links | embed | sanitize <html> | validate <markup> | reset | clear | help | usage | quit"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
@@ -156,6 +159,10 @@ update = |model, _pid, raw_ev| {
             "embed" => cmd_embed(model)
             "sanitize" => cmd_sanitize(model, split.rest)
             "validate" => cmd_validate(model, split.rest)
+            "reset" => init(0)
+            "clear" => init(0)
+            "help" => with_msg(model, help_text)
+            "usage" => with_msg(model, help_text)
             "quit" => with_msg(model, "BYE")
             _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
         }
@@ -1202,6 +1209,8 @@ layout = |model, _width, _height| {
             Ui.action("follow_1", "follow 1", "Follow [1]"),
             Ui.action("back", "back", "Back"),
             Ui.action("embed", "embed", "Embed"),
+            Ui.action("reset", "reset", "Reset"),
+            Ui.action("help", "help", "Help"),
         ],
     )
     Ui.render_json(doc)
@@ -1624,4 +1633,25 @@ expect {
     and records(rt) == records(m1)
     and view(rt) == view(m1)
     and bad.current_path == "/sample"
+}
+
+# 7. Interactive help/usage enumerate real commands, reset/clear return init(0), invalid inputs report error safely
+expect {
+    m1 = update(update(init(0), 1, "open /sample"), 1, "follow 1")
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad_follow = update(m1, 1, "follow 99")
+    bad_url = update(m1, 1, "open javascript:alert(1)")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "open <path>")
+    and Str.contains(helped.last_msg, "reset")
+    and Str.contains(helped.last_msg, "clear")
+    and used.last_msg == helped.last_msg
+    and helped.current_path == m1.current_path
+    and update(m1, 1, "reset") == init(0)
+    and update(m1, 1, "clear") == init(0)
+    and Str.starts_with(bad_follow.last_msg, "ERR ")
+    and Str.starts_with(bad_url.last_msg, "ERR ")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
 }

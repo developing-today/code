@@ -7,8 +7,11 @@ if (($#)); then
 fi
 cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?Android SDK required}"
+[[ -d $ANDROID_HOME ]] || { echo 'Android SDK directory (ANDROID_HOME) does not exist.' >&2; exit 1; }
 if [[ -n ${JAVA_HOME_17_X64:-} ]]; then export JAVA_HOME="$JAVA_HOME_17_X64"; fi
-command -v java >/dev/null
+for tool in java curl sha256sum unzip git python3 tar; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "Missing required build tool: $tool" >&2; exit 1; }
+done
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
 url=https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
@@ -21,6 +24,7 @@ unzip -qo "$stage/gradle.zip" -d "$stage"
   :launchpad:testReleaseUnitTest :launchpad:testDebugUnitTest
 
 out=launchpad/build/release-input
+rm -rf -- "$out"
 mkdir -p "$out"
 cp launchpad/build/outputs/apk/release/launchpad-release-unsigned.apk "$out/release-unsigned.apk"
 git rev-parse HEAD >"$out/REVISION"

@@ -311,6 +311,22 @@ tick = |m| {
     }
 }
 
+## Sell the tower under the cursor for half its invested gold (5/10/20),
+## reopening its square. A mistaken build is no longer permanent.
+sell : Model -> Model
+sell = |m| {
+    slot = tower_slot(m, m.cursor)
+    if slot == missing {
+        { ..m, notice: "No tower here to sell." }
+    } else {
+        t = List.get(m.towers, slot) ?? { cell: m.cursor, level: 1 }
+        refund = if t.level == 1 { 5 } else if t.level == 2 { 10 } else { 20 }
+        towers = List.keep_if(m.towers, |other| other.cell != m.cursor)
+        sold = { ..m, towers, gold: m.gold + refund, notice: "Tower sold for ${refund.to_str()} gold." }
+        { ..sold, dist: field(blockers(sold)) }
+    }
+}
+
 launch : Model -> Model
 launch = |m|
     if m.running {
@@ -339,13 +355,18 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.running { capped(tick(m)) } else { m } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
-    else if key == "x" { capped(build({ ..m, path: "${m.path}x" })) }
-    else if key == "f" { capped(launch(m)) }
+    else if key == "w" or key == "up" { capped(steer(m, "w")) }
+    else if key == "a" or key == "left" { capped(steer(m, "a")) }
+    else if key == "s" or key == "down" { capped(steer(m, "s")) }
+    else if key == "d" or key == "right" { capped(steer(m, "d")) }
+    else if key == "x" or key == "build" { capped(build({ ..m, path: "${m.path}x" })) }
+    else if key == "z" or key == "sell" { capped(sell({ ..m, path: "${m.path}z" })) }
+    else if key == "f" or key == "wave" { capped(launch(m)) }
     else { m }
 
 wants : Model -> Str
@@ -380,7 +401,7 @@ under_cursor = |m| {
     else if List.any(m.rocks, |r| r == c) { "a rock" }
     else if slot != missing {
         t = List.get(m.towers, slot) ?? { cell: c, level: 3 }
-        if t.level >= 3 { "a level 3 tower" } else { "a level ${t.level.to_str()} tower, X raises it for ${upgrade_cost(t.level).to_str()} gold" }
+        if t.level >= 3 { "a level 3 tower, Z sells it for 20 gold" } else { "a level ${t.level.to_str()} tower, X raises it for ${upgrade_cost(t.level).to_str()} gold, Z sells it" }
     }
     else { "open ground, X builds for 10 gold" }
 }
@@ -388,7 +409,9 @@ under_cursor = |m| {
 view : Model -> Str
 view = |m| {
     head = "TOWER DEFENSE  ${level_name(m)}  ${points(m).to_str()} pts\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
-    hint = if m.path == "" { "WASD cursor  X build  F wave  V level before play" } else { "WASD cursor  X build  F wave" }
+    hint = if m.phase != "in_progress" { "[Next] new field  [Reset] retry" }
+        else if m.path == "" { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  V level before play" }
+        else { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F" }
     "${head}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${m.notice}\n${hint}"
 }
 
@@ -465,3 +488,13 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(
 expect restore(snapshot(play(init(5), "v"))) == play(init(5), "v") and restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("TD1104") == init(0) and restore("TD1002") == init(0) and restore("TD1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and wants(init(0)) == RocCap.beat_subscription(Bool.False, 500)
+
+# Quarter fixes: sell refunds half and reopens the square (tape replays),
+# arrow words steer canonically, next deals a new field after the run ends.
+expect {
+    sold = play(init(0), "xz")
+    sold.gold == 25 and List.is_empty(sold.towers) and sold.notice == "Tower sold for 5 gold." and restore(snapshot(sold)) == sold
+}
+expect play(init(0), "xxz").gold == 20 and play(init(0), "z").notice == "No tower here to sell."
+expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "build") == update(init(0), 1, "x")
+expect update(play(init(0), route_zero), 1, "next") == start(1, 2) and update(init(0), 1, "next") == init(0)

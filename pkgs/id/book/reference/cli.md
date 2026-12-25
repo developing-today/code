@@ -45,13 +45,11 @@ Worked example (toy data):
 
 ```
 $ id --new demo-node put notes.txt
-$ id --new demo-node list
-notes.txt
 $ id --data-dir .iroh/demo-node list
 notes.txt
 ```
 
-The first command creates `.iroh/demo-node/`, stores `notes.txt` there, and the second lists it back through the same named instance. The third reaches the same store by naming the directory directly.
+The first command creates `.iroh/demo-node/` and stores `notes.txt` there. Because `--new` refuses to reuse an existing directory, subsequent commands reach that instance with `--data-dir .iroh/demo-node`.
 
 ## Log-level resolution
 

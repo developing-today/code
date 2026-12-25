@@ -43,3 +43,8 @@ Replicas move through numbered **views** where one replica serves as the **prima
 
 - [Practical Byzantine Fault Tolerance (OSDI 1999 PDF) -- Castro & Liskov, MIT CSAIL](https://css.csail.mit.edu/6.824/2014/papers/castro-practicalbft.pdf)
 - [Practical Byzantine Fault Tolerance -- ISTIC / Univ. Rennes Lecture Slides](https://istic.univ-rennes.fr/sites/istic.univ-rennes.fr/files/medias/files/elabbadi-istic-2023_10-4_byzantine_2_0.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Quadratic `O(N^2)` message amplification | All-to-all `PREPARE` and `COMMIT` broadcasts scale poorly with large validator sets | Keep PBFT committee sizes compact or evaluate threshold-signature / linear-view-change BFT variants (e.g., HotStuff) for large `N` |
+| Safety breakdown under correlated failures | `> f` replicas share identical OS/software vulnerabilities and fail within one window | Diversify replica implementations/deployments and combine with proactive recovery and signed checkpoints |
+| Client replay or equivocation | Faulty client sends inconsistent requests or reuses timestamps | Authenticate client requests and enforce monotonic per-client request timestamps with reply caching |

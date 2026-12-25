@@ -127,6 +127,29 @@ History := {}.{
             { ..state, capacity: new_capacity, past: next_past, future: next_future }
         }
     }
+
+    ## Rewind all the way to the oldest retained snapshot in the undo stack.
+    undo_all : State -> State
+    undo_all = |state| undo_steps(state, List.len(state.past))
+
+    ## Fast-forward all the way to the newest retained snapshot in the redo stack.
+    redo_all : State -> State
+    redo_all = |state| redo_steps(state, List.len(state.future))
+
+    ## True when the undo stack has reached or exceeded configured capacity.
+    is_at_capacity : State -> Bool
+    is_at_capacity = |state| List.len(state.past) >= state.capacity
+
+    ## Number of additional undo entries that fit before oldest snapshots evict.
+    remaining_undo_capacity : State -> U64
+    remaining_undo_capacity = |state| {
+        used = List.len(state.past)
+        if state.capacity > used { state.capacity - used } else { 0 }
+    }
+
+    ## Drop the undo stack while keeping the current snapshot and pending redo stack.
+    clear_undo : State -> State
+    clear_undo = |state| { ..state, past: [] }
 }
 
 expect {
@@ -194,4 +217,22 @@ expect {
         disabled.capacity == 0 and
         History.is_empty(disabled) and
         disabled.current == "v4"
+}
+
+expect {
+    s1 = History.start("v0", 3) |> History.push("v1") |> History.push("v2") |> History.push("v3")
+    rewound = History.undo_all(s1)
+    restored = History.redo_all(rewound)
+    trimmed = History.clear_undo(History.undo(s1))
+    History.is_at_capacity(s1) and
+        History.remaining_undo_capacity(s1) == 0 and
+        rewound.current == "v0" and
+        !History.can_undo(rewound) and
+        History.redo_depth(rewound) == 3 and
+        History.remaining_undo_capacity(rewound) == 3 and
+        restored.current == "v3" and
+        !History.can_redo(restored) and
+        !History.can_undo(trimmed) and
+        History.can_redo(trimmed) and
+        trimmed.current == "v2"
 }

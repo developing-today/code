@@ -458,7 +458,7 @@ passive_name = |p| match p {
 passive_desc : PassiveId -> Str
 passive_desc = |p| match p {
     Might => "+20% weapon dmg"
-    Haste => "faster cooldowns"
+    Haste => "faster cooldowns, +1 dmg per level"
     Magnet => "+1 pickup radius"
     Armor => "-1 dmg taken, +10 shield"
     Luck => "+10% crit & better drops"
@@ -546,11 +546,13 @@ effective_dmg : Model, WeaponSlot -> U64
 effective_dmg = |m, slot| {
     base = weapon_base_dmg(slot.id) + sat_sub(slot.level, 1) * 2
     evo_mult = if slot.evolved { 16500 } else { 10000 }
+    # Haste levels that do not cut cooldown (2, 4) still pay +1 damage each,
+    # so no draft pick is dead.
     might_bonus = passive_level(m, Might) * 2000
     perk_bonus = if has_perk(m.meta, "might_core") { 1500 } else { 0 }
     draft_bonus = m.bonus_dmg_pct * 100
     scaled_evo = (base * evo_mult) / 10000
-    raw = (scaled_evo * (10000 + might_bonus + perk_bonus + draft_bonus)) / 10000
+    raw = (scaled_evo * (10000 + might_bonus + perk_bonus + draft_bonus)) / 10000 + passive_level(m, Haste)
     if raw == 0 { 1 } else { raw }
 }
 
@@ -1117,6 +1119,10 @@ run_wave_director = |m| {
     m_fb = if m_mb.wave >= 10 and !m_mb.final_boss_spawned {
         sp = spawn_one(m_mb, FinalBoss)
         { ..sp, final_boss_spawned: Bool.True, notice: "FINAL BOSS: Warden of Ash appears!" }
+    } else if m_mb.endless and m_mb.wave > 10 and m_mb.wave % 5 == 0 and next_wave > m.wave and !List.any(m_mb.enemies, |e| e.kind == FinalBoss or e.kind == MiniBoss) {
+        # Endless keeps its teeth: a fresh boss every 5 waves, HP-scaled by wave.
+        sp = spawn_one(m_mb, FinalBoss)
+        { ..sp, notice: "ENDLESS BOSS: Warden of Ash returns (Wave ${U64.to_str(m_mb.wave)})!" }
     } else {
         m_mb
     }
@@ -1747,7 +1753,7 @@ update = |m, _actor, raw| {
 
 dispatch_cmd : Model, Str, List(Str) -> Model
 dispatch_cmd = |m, cmd, parts| match cmd {
-    "w" | "a" | "s" | "d" | "h" | "j" | "k" | "l" | "up" | "down" | "left" | "right" =>
+    "w" | "a" | "s" | "d" | "h" | "j" | "k" | "l" | "n" | "e" | "up" | "down" | "left" | "right" =>
         match parse_dir_word(cmd) {
             Ok(dir) =>
                 if m.phase == "playing" {
@@ -1839,7 +1845,11 @@ dispatch_cmd = |m, cmd, parts| match cmd {
                     Err(EmptyUnlockId) => m
                     Ok(next_meta) => {
                         tok = "B${U64.to_str(perk.idx)}"
-                        push_path({ ..m, meta: next_meta, notice: "Unlocked ${perk.name} (${perk.desc})!" }, tok)
+                        # Vitality applies now, not only on the next run.
+                        next_health = if perk.id == "vitality" {
+                            { ..m.health, max_hp: m.health.max_hp + 20, hp: m.health.hp + 20 }
+                        } else { m.health }
+                        push_path({ ..m, meta: next_meta, health: next_health, notice: "Unlocked ${perk.name} (${perk.desc})!" }, tok)
                     }
                 }
             }
@@ -2494,4 +2504,24 @@ expect {
         Str.contains(view(run), "HORDE VANGUARD") and
         Str.contains(wants(run), "subscribe") and
         run == play_cmds(init(0), ["d", "d", "dash d", "step 4"])
+}
+
+# 38. Quarter fixes: every Haste level pays (damage), Vitality applies on buy,
+# endless mode spawns a boss every 5 waves.
+expect {
+    slot = { id: Nova, level: 1, cd: 0, evolved: Bool.False }
+    h1 = { ..init(0), passives: [{ id: Haste, level: 1 }] }
+    h2 = { ..init(0), passives: [{ id: Haste, level: 2 }] }
+    effective_dmg(h2, slot) > effective_dmg(h1, slot) and effective_cd(h2, slot) <= effective_cd(h1, slot)
+}
+expect {
+    rich = { ..init(0), meta: Progression.earn_currency(init(0).meta, 50) }
+    bought = update(rich, 1, "buy vitality")
+    bought.health.max_hp == rich.health.max_hp + 20 and bought.health.hp == rich.health.hp + 20 and
+        update(bought, 1, "reset").health.max_hp == bought.health.max_hp
+}
+expect {
+    m0 = { ..init(0), endless: Bool.True, wave: 14, ticks: 15 * wave_len, phase: "playing", enemies: [], mini_boss_spawned: Bool.True, final_boss_spawned: Bool.True }
+    m1 = run_wave_director(m0)
+    m1.wave == 15 and List.any(m1.enemies, |e| e.kind == FinalBoss)
 }

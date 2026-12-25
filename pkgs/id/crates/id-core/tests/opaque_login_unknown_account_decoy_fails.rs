@@ -33,7 +33,7 @@ fn unknown_account_uses_decoy_and_fails_with_same_protocol_error() {
 
     let (login_req, pending_client) = client_login_start(password).unwrap();
     let (login_resp, _pending_server) = server.login_response(&ghost, None, &login_req).unwrap();
-    assert!(!login_resp.is_empty());
+    assert_ne!(login_resp, [] as [u8; 0]);
 
     let err = pending_client.finish(password, &login_resp).unwrap_err();
     assert_eq!(err, OpaqueError::Protocol);

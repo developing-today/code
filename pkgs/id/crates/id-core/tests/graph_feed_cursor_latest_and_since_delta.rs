@@ -27,7 +27,7 @@ fn latest_and_since_deliver_deltas_within_pinned_cutoff() {
 
     // No new entries yet -> empty delta, identical cursor.
     let (c_same, empty) = ledger.since(&key, wrapped.as_bytes(), 500).unwrap();
-    assert!(empty.is_empty());
+    assert_eq!(empty, [] as [id_core::graph::feed_cursor::FeedEntry; 0]);
     assert_eq!(c_same, cursor);
 
     // Append one entry within cutoff (seq 3) and one beyond cutoff (seq 9).
@@ -42,5 +42,5 @@ fn latest_and_since_deliver_deltas_within_pinned_cutoff() {
     assert_eq!(delta, vec![e2]);
 
     let (_, tail) = ledger.since(&key, c_next.as_bytes(), 500).unwrap();
-    assert!(tail.is_empty());
+    assert_eq!(tail, [] as [id_core::graph::feed_cursor::FeedEntry; 0]);
 }

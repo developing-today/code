@@ -190,9 +190,11 @@ button:disabled {
   border-color: var(--rule);
   cursor: default;
 }
-button:not(.tile):enabled:hover {
-  border-color: var(--mint);
-  filter: brightness(1.13);
+@media (hover: hover) {
+  button:not(.tile):enabled:hover {
+    border-color: var(--mint);
+    filter: brightness(1.13);
+  }
 }
 :focus-visible {
   outline: 3px solid var(--amber);
@@ -242,8 +244,10 @@ button:not(.tile):enabled:hover {
   outline-offset: -4px;
   outline-color: white;
 }
-.tile:not([aria-disabled="true"]):hover {
-  filter: brightness(1.24);
+@media (hover: hover) {
+  .tile:not([aria-disabled="true"]):hover {
+    filter: brightness(1.24);
+  }
 }
 .tile[aria-disabled="true"] {
   cursor: default;
@@ -400,4 +404,34 @@ details.panel[open] {
   .tile svg {
     animation: none !important;
   }
+}
+
+/* Keep Signal Loom's dark space chrome and links readable when community/appearance.css
+   is injected after style.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  --ice: #f4f9ff;
+  --mint: #77f5d7;
+  --amber: #ffce7e;
+  --muted: #b5c5df;
+  --rule: #334b6b;
+  background-color: #071426;
+  color: #f4f9ff;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #071426;
+  color: #f4f9ff;
+}
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #77f5d7;
+}
+html[data-id-theme][data-id-theme] body button.primary,
+html[data-id-theme][data-id-theme] body button.primary:hover {
+  background: #77f5d7;
+  border-color: transparent;
+  color: #052435;
+}
+html[data-id-theme][data-id-theme] body :focus-visible {
+  outline: 3px solid #ffce7e;
+  outline-offset: 3px;
 }

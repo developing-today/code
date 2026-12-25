@@ -20,3 +20,4 @@ Generic PLEG (Pod Lifecycle Event Generator) detects unsolicited container state
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the KEP-3386 URLs resolve.
+  - Kubernetes Enhancements Issue #3386, *Kubelet Evented PLEG for Better Performance*: <https://github.com/kubernetes/enhancements/issues/3386>

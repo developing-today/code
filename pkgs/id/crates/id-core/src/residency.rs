@@ -714,7 +714,7 @@ pub fn evaluate_transport_hops(
 ) -> AssuredDecision {
     let mut transport_declaration = declaration.clone();
     if let Scope::Scoped(policy) = &mut transport_declaration.scope {
-        policy.required = [Plane::Transport].into_iter().collect();
+        policy.required = std::iter::once(Plane::Transport).collect();
     }
     let transport_evidence: Vec<_> = evidence
         .iter()

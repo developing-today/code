@@ -189,7 +189,7 @@ view = |m| {
         else if rank + at(m.cards, m.choice) / 4 == 13 { "x pair" }
         else { "Need sum 13" }
     pin = face(at(m.cards, m.choice))
-    "${title}\n${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\na/d move  x pair to 13  K alone\nz use first sun   w rotate\nA=1 J=11 Q=12   Open from below"
+    "${title}\n${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\nControls: a/d move  x pin/pair/K  z use sun  w rotate  reset\nLegend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty"
 }
 
 records : Model -> Str
@@ -262,3 +262,22 @@ expect {
     pin = play(init(0), "xdxdx")
     restore(snapshot(pin)) == pin and pin.choice == 8
 }
+
+# Oracle: controls legend names every accepted command and glyph without ANSI escapes.
+expect {
+    v = view(init(0))
+    Str.contains(v, "Controls: a/d move  x pin/pair/K  z use sun  w rotate  reset")
+    and Str.contains(v, "Legend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty")
+    and !Str.contains(v, "\u(001b)")
+}
+
+# Oracle: invalid commands are safe no-ops and reset matches init across seeds.
+expect List.all([0, 7, 39, 63], |seed| {
+    fresh = init(seed)
+    mid = play(fresh, "dxwd")
+    update(fresh, 1, "?") == fresh
+    and update(fresh, 1, "bad") == fresh
+    and update(fresh, 1, "") == fresh
+    and update(fresh, 1, "p") == fresh
+    and update(mid, 1, "reset") == fresh
+})

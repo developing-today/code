@@ -21,12 +21,12 @@ The `D1` save holds both pending commands and a bounded history of paired inputs
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `dockyard-dash` (web adapter route `/dockyard-dash`):
+`app.toml` declares the runtime contract for `dockyard-dash` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/dockyard-dash`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/dockyard-dash-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:600"],"requests":[]}` while racing, and `{}` while moored (`m.a.helm == 64`) or after the race ends (`over(m)`).
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:600"],"requests":[]}` while racing, and `{}` while moored (`m.a.helm == 64`) or after the race ends (`over(m)`) (19 inline `expect` checks).
 
-Build each target from `pkgs/id` using `bash apps/dockyard-dash/program/build.sh`, `bash apps/dockyard-dash/web/build.sh`, and `bash apps/dockyard-dash/stdio/build.sh`.
+Test and build each target from `pkgs/id` using `roc test apps/dockyard-dash/game/main.roc`, `bash apps/dockyard-dash/program/build.sh`, `bash apps/dockyard-dash/web/build.sh`, and `bash apps/dockyard-dash/stdio/build.sh`.

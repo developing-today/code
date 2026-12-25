@@ -38,3 +38,4 @@ This supplement synthesizes the [Hessian 2.0 Serialization Protocol Specificatio
 
 - [Hessian 2.0 Serialization Protocol Specification (Caucho)](http://hessian.caucho.com/doc/hessian-serialization.html)
 - [Apache `dubbo-go-hessian2` Repository](https://github.com/apache/dubbo-go-hessian2)
+- **Pre-registration requirement**: Because `ref` can point to an *incompletely read* ancestor (such as a circular linked list referencing its head before the tail finishes decoding), decoders must allocate and insert each map, list, or object into the object reference array *immediately upon reading its header*, before populating its elements or fields.

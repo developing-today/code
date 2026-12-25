@@ -73,3 +73,21 @@ Roblox enforces a strict client-server replication boundary (source S5) paired w
 - **S8:** Minecraft Wiki, _Anvil File Format_ — <https://minecraft.wiki/w/Anvil_file_format>
 - **S9:** VRChat Creator Documentation, _Udon Overview_ — <https://creators.vrchat.com/worlds/udon/>
 - **S10:** VRChat Creator Documentation, _Avatar Performance Ranking System_ — <https://creators.vrchat.com/avatars/avatar-performance-ranking-system/>
+In *The Lessons of Lucasfilm's Habitat* (source S1), Morningstar and Farmer documented three architectural realities that still bind shared worlds:
+| Platform | Mechanism | Adopt / Adapt / Reject for ID | Concrete ID Mapping |
+|---|---|---|---|
+| Habitat (S1) | Compact object-verb protocol + local asset cache | **Adopt** | Typed journal/graph commands + content-addressed blob cache |
+| Second Life (S3–S4) | Per-script memory caps & per-region throttles | **Adopt** | Explicit host fuel/memory/rate quotas in `app.toml` and hub admission |
+| Second Life (S4) | Opaque live VM heap migration across regions | **Reject** | Journal-replayed deterministic state instead of live heap serialization |
+| Roblox / Luau (S5–S7) | Server-validated RPCs + frozen-global sandbox | **Adopt** | Capability-only host imports; zero ambient globals; server/host validation |
+| Minecraft Anvil (S8) | Spatial chunk-grouped region snapshots | **Adapt** | Chunk-keyed snapshot blobs alongside append-only event journals |
+| VRChat (S9–S10) | Client-selectable performance rank cutoffs | **Adopt** | Declarative asset/shader cost metadata + shell-side fallback slots |
+- **S1:** Chip Morningstar & F. Randall Farmer, *The Lessons of Lucasfilm's Habitat* (1990) — <https://www.fudco.com/chip/lessons.html>
+- **S3:** Linden Lab, *LSL Portal (Linden Scripting Language)* — <https://wiki.secondlife.com/wiki/LSL_Portal>
+- **S4:** Linden Lab, *Second Life Limits* (script memory, prim, and throttle ceilings) — <https://wiki.secondlife.com/wiki/Limits>
+- **S5:** Roblox Creator Documentation, *Client-Server Runtime* — <https://create.roblox.com/docs/projects/client-server>
+- **S6:** Roblox, *Luau Language Overview* — <https://luau.org/>
+- **S7:** Roblox, *Luau Sandboxing* — <https://luau.org/sandbox/>
+- **S8:** Minecraft Wiki, *Anvil File Format* — <https://minecraft.wiki/w/Anvil_file_format>
+- **S9:** VRChat Creator Documentation, *Udon Overview* — <https://creators.vrchat.com/worlds/udon/>
+- **S10:** VRChat Creator Documentation, *Avatar Performance Ranking System* — <https://creators.vrchat.com/avatars/avatar-performance-ranking-system/>

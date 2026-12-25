@@ -27,3 +27,4 @@ A block expression (`{ InnerAttribute* Statement* ExpressionWithoutBlock? }`) in
   2. Verify `const { core::mem::size_of::<T>() + 1 }` compiles inside a generic function `fn f<T>()` where a free `const` item referencing `T` would fail.
   3. Verify `return` and `?` inside an `async` block resolve the future's `Output` without exiting the enclosing synchronous function, and `break` across an `async` block boundary fails to compile (`E0267`).
   4. Verify a labeled block `'b: { if cond { break 'b 1; } 2 }` unifies the type of all `break 'b` operands with the final operand.
+- **Primary Source**: The Rust Reference, *Block expressions* -- https://doc.rust-lang.org/reference/expressions/block-expr.html

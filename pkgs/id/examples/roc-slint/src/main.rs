@@ -1,4 +1,7 @@
 //! A declarative Slint window over the unchanged Study Cards Wasm guest.
+//! Drives the guest through `id_study_slint::Study` on the 14-export wasm32
+//! `web_*` ABI (`../../roc-web-wasm/ABI.md`, `web_abi_version() -> 1`;
+//! distinct from the 16-export Plaza `plaza_*` ABI in `../../roc-world/ABI.md`).
 use std::{cell::RefCell, rc::Rc};
 
 use anyhow::{Context, Result, ensure};

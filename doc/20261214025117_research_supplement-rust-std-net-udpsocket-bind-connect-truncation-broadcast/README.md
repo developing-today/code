@@ -39,3 +39,8 @@ This supplement synthesizes UDP socket binding, connected vs. unconnected datagr
 ## 5. Sources
 
 - [`std::net::UdpSocket` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/net/struct.UdpSocket.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent message corruption on large datagrams | Sizing `recv_from(&mut buf)` smaller than the protocol's maximum datagram payload | Size receive buffers to at least the protocol's maximum datagram size (or 65,535 bytes / MTU + framing margin) and validate payload length fields |
+| Spoofed peer packets accepted on a point-to-point UDP client | Using `recv_from` without verifying `src` (or without calling `connect`) | Call `connect(peer_addr)` for 1-to-1 protocols or explicitly validate the `SocketAddr` returned by `recv_from` |
+| `EACCES` errors when sending LAN discovery packets | Attempting to `send_to` a broadcast address with `SO_BROADCAST` disabled | Call `socket.set_broadcast(true)?` before transmitting broadcast datagrams |

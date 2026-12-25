@@ -116,6 +116,24 @@ Page := {}.{
         target = if current.page > delta { current.page - delta } else { 0 }
         Page.window(total, size, target)
     }
+
+    ## Number of pages strictly following this window.
+    remaining_pages : Window -> U64
+    remaining_pages = |w| {
+        if w.pages > 0 and w.page + 1 < w.pages { w.pages - 1 - w.page } else { 0 }
+    }
+
+    ## Number of rows in `total` strictly after this window's exclusive `end`.
+    rows_after : U64, Window -> U64
+    rows_after = |total, w| if total > w.end { total - w.end } else { 0 }
+
+    ## True when this window is non-empty and positioned on the first page.
+    is_first : Window -> Bool
+    is_first = |w| w.pages > 0 and w.page == 0
+
+    ## True when this window is non-empty and positioned on the final page.
+    is_last : Window -> Bool
+    is_last = |w| w.pages > 0 and w.page + 1 == w.pages
 }
 
 expect match Page.window(0, 10, 0) {
@@ -182,4 +200,13 @@ expect match Page.window(55, 10, 2) {
         _ => Bool.False
     }
     Err(_) => Bool.False
+}
+
+expect match (Page.window(0, 10, 0), Page.window(25, 10, 0), Page.window(25, 10, 1), Page.window(25, 10, 2)) {
+    (Ok(e), Ok(p0), Ok(p1), Ok(p2)) =>
+        Page.remaining_pages(e) == 0 and Page.rows_after(0, e) == 0 and !Page.is_first(e) and !Page.is_last(e)
+            and Page.remaining_pages(p0) == 2 and Page.rows_after(25, p0) == 15 and Page.is_first(p0) and !Page.is_last(p0)
+            and Page.remaining_pages(p1) == 1 and Page.rows_after(25, p1) == 5 and !Page.is_first(p1) and !Page.is_last(p1)
+            and Page.remaining_pages(p2) == 0 and Page.rows_after(25, p2) == 0 and !Page.is_first(p2) and Page.is_last(p2)
+    _ => Bool.False
 }

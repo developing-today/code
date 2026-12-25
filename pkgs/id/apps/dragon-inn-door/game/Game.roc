@@ -117,7 +117,7 @@ tonic_heal_amount : U64
 tonic_heal_amount = 25
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 24
@@ -493,8 +493,8 @@ initial_quest_defs = [
             { id: "beat_master", kind: Defeat("master"), required: 1, progress: 0, optional: Bool.False },
         ],
         reward: {
-            xp: 40,
-            gold: 60,
+            xp: 0,
+            gold: 0,
             items: [],
             reputation: [{ npc_id: "master", delta: 15 }],
             unlock_flags: ["master_beaten"],
@@ -511,8 +511,8 @@ initial_quest_defs = [
             { id: "slay_dragon", kind: Defeat("red_dragon"), required: 1, progress: 0, optional: Bool.False },
         ],
         reward: {
-            xp: 200,
-            gold: 500,
+            xp: 0,
+            gold: 0,
             items: [],
             reputation: [{ npc_id: "bartender", delta: 50 }],
             unlock_flags: ["dragon_slayer"],
@@ -775,7 +775,7 @@ encounter_pool = |level| {
         { id: "troll", name: "Mossbridge Troll", min_level: 2, hp: 42, max_hp: 42, attack: 14, defense: 4, xp: 55, gold: 70, quest_tag: "troll" },
         { id: "wyvern", name: "Cinder Wyvern", min_level: 3, hp: 56, max_hp: 56, attack: 18, defense: 6, xp: 75, gold: 95, quest_tag: "wyvern" },
     ]
-    List.keep_if(all, |e| e.min_level <= level + 1)
+    List.keep_if(all, |e| e.min_level <= level)
 }
 
 pick_encounter : Model -> { encounter : Encounter, rng : U64 }
@@ -942,6 +942,8 @@ update = |m, _pid, raw| {
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "New adventure started at the Red Dragon Inn (seed ${m.seed.to_str()})." }
+    } else if List.len(m.command_log) >= max_command_log {
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' for a new run." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
@@ -1414,6 +1416,9 @@ cmd_buy = |m, raw_item| {
 
 cmd_equip : Model, Str -> Model
 cmd_equip = |m, raw_item| {
+    if m.mode != Explore {
+        { ..m, notice: "No time to swap gear mid-fight! Finish or flee first." }
+    } else {
     key = normalize_item_key(raw_item)
     found = List.fold_until(m.inv.bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
         if stack.def.id == key {
@@ -1434,6 +1439,7 @@ cmd_equip = |m, raw_item| {
             Err(BrokenItem) => { ..m, notice: "'${raw_item}' is broken." }
             Err(_) => { ..m, notice: "Could not equip '${raw_item}'." }
         }
+    }
     }
 }
 
@@ -1615,6 +1621,8 @@ cmd_dragon : Model -> Model
 cmd_dragon = |m| {
     if m.mode != Explore {
         { ..m, notice: "Finish your current fight first." }
+    } else if m.dragon_slain > 0 {
+        { ..m, notice: "Vermithrax is already slain. Type 'reset' for a new run." }
     } else if !Health.is_alive(m.hero_hp) {
         { ..m, notice: "You must be alive to face the Red Dragon." }
     } else {
@@ -1639,14 +1647,20 @@ cmd_nextday = |m| {
             Err(_) => { ..m, notice: "Cannot advance to the next day right now." }
             Ok(next_inn) => {
                 restored_hp = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2).state
+                deadline_hit = next_inn.day > 30 and m.dragon_slain == 0
                 {
                     ..m,
                     location: Inn,
                     inn_state: next_inn,
                     fights_left: m.max_fights,
                     hero_hp: restored_hp,
+                    phase: if deadline_hit { "lost" } else { m.phase },
                     events: append_event(m.events, "Dawn of Day ${next_inn.day.to_str()}: fights & tavern turns refreshed."),
-                    notice: "Day ${next_inn.day.to_str()} dawns! ${m.max_fights.to_str()} forest fights and ${next_inn.turns.to_str()} tavern turns ready.",
+                    notice: if deadline_hit {
+                        "Day ${next_inn.day.to_str()}: the dragon burned Redbrook while you tarried. Game over — type 'reset'."
+                    } else {
+                        "Day ${next_inn.day.to_str()} dawns! ${m.max_fights.to_str()} forest fights and ${next_inn.turns.to_str()} tavern turns ready. Dragon due by day 30."
+                    },
                 }
             }
         }
@@ -1686,7 +1700,13 @@ cmd_inn_order = |m, kind| {
         Err(_) => { ..m, location: Inn, notice: "Usage: order <provisions|preserves|crates> (requires renown >= 4)." }
         Ok(order) => match Inn.dispatch_order(m.inn_state, order) {
             Ok(next_inn) => {
-                { ..m, location: Inn, inn_state: next_inn, notice: "Dispatched ${kind} order! Inn coins: ${next_inn.coins.to_str()}." }
+                pay = match kind {
+                    "provisions" => 10.U64
+                    "preserves" => 15.U64
+                    _ => 20.U64
+                }
+                next_bank = treasury_transfer_to_hero(m.bank, pay, "inn ${kind} order")
+                { ..m, location: Inn, inn_state: next_inn, bank: next_bank, notice: "Dispatched ${kind} order! +${pay.to_str()}g wages. Inn coins: ${next_inn.coins.to_str()}." }
             }
             Err(CellarLocked) => { ..m, location: Inn, notice: "Cellar locked! Reach renown 4 via 'repair' and 'story' first." }
             Err(NoTurns) => { ..m, location: Inn, notice: "No tavern turns left today." }
@@ -2261,4 +2281,20 @@ expect {
         vault_gold(s4) == 40 and
         Currency.conserved(s4.bank) and
         Str.contains(rec, "\"gold\":105,\"bank\":40,\"conserved\":true,\"fights_left\":9,\"kills\":1,\"dragon_slain\":0")
+}
+
+# 34. Quarter-test regressions: level-1 pool has no troll/wyvern, nextday
+# spam hits the day-30 dragon deadline, dragon cannot be re-farmed.
+expect {
+    pool1 = encounter_pool(1)
+    List.all(pool1, |e| e.id != "troll" and e.id != "wyvern") and List.len(pool1) == 3
+}
+expect {
+    s = play(init(0), List.repeat("nextday", 31))
+    s.phase == "lost"
+}
+expect {
+    s0 = { ..init(0), dragon_slain: 1, phase: "won" }
+    s1 = update(s0, 1, "dragon")
+    Str.contains(s1.notice, "already slain")
 }

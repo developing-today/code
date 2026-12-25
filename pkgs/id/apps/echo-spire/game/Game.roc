@@ -343,7 +343,7 @@ rooms = [
     {
         id: 12,
         name: "Apex Echo",
-        par: 28,
+        par: 14,
         rows: [
             "#################",
             "#....#..E..#....#",
@@ -361,7 +361,9 @@ rooms = [
         ],
         lasers: [
             { x: 4, y1: 2, y2: 6, period: 5, on_len: 2, phase: 2 },
-            { x: 8, y1: 2, y2: 6, period: 4, on_len: 2, phase: 0 },
+            # on_len 1 (was 2): with 2 the exit shaft had only 2 safe ticks for a
+            # >=3-tick traverse, making Room 12 (and the game) unwinnable.
+            { x: 8, y1: 2, y2: 6, period: 4, on_len: 1, phase: 0 },
             { x: 12, y1: 2, y2: 6, period: 5, on_len: 2, phase: 4 },
         ],
     },
@@ -914,8 +916,11 @@ cmd_retry = |m| {
 
 cmd_room : Model, U64 -> Model
 cmd_room = |m, target_id| {
+    unlocked = List.fold(m.cleared_rooms, 1, |acc, rid| if rid + 1 > acc { rid + 1 } else { acc })
     if target_id < 1 or target_id > total_rooms {
         { ..m, notice: "Choose a room from 1 to 12." }
+    } else if target_id > unlocked {
+        { ..m, notice: "Room ${U64.to_str(target_id)} is locked. Clear Room ${U64.to_str(unlocked)} first (cleared ${U64.to_str(List.len(m.cleared_rooms))}/12)." }
     } else {
         committed =
             if m.phase == "in_progress" and m.attempt_tick > 0 {
@@ -1177,6 +1182,8 @@ update = |m, _pid, raw| {
                 step_dash(m)
             } else if cmd == "wait" or cmd == "." {
                 step_move(m, 0, 0, "wait", "wait")
+            } else if cmd == "wipe" or cmd == "reset" {
+                init(m.seed)
             } else if cmd == "retry" {
                 cmd_retry(m)
             } else if cmd == "next" {
@@ -1349,12 +1356,12 @@ view_play = |m, room| {
     dash_str = if m.dashes > 0 { "READY" } else { "EMPTY" }
     ghost_count = List.len(active_timeline(m).attempts)
     header = "ECHO SPIRE  Room ${U64.to_str(room.id)}/12: ${room.name}  par ${U64.to_str(room.par)}  best ${best_str}"
-    stats = "Tick ${U64.to_str(m.attempt_tick)}  Dash:${dash_str}  Cleared:${U64.to_str(List.len(m.cleared_rooms))}/12  Att:${U64.to_str(m.attempts)}  Deaths:${U64.to_str(m.deaths)}  Ghosts:${U64.to_str(ghost_count)}"
+    stats = "Score ${U64.to_str(score(m))}  Tick ${U64.to_str(m.attempt_tick)}  Dash:${dash_str}  Cleared:${U64.to_str(List.len(m.cleared_rooms))}/12  Att:${U64.to_str(m.attempts)}  Deaths:${U64.to_str(m.deaths)}  Ghosts:${U64.to_str(ghost_count)}${if m.phase == "won" { "  APEX CLEARED - wipe to play again" } else { "" }}"
     grid = Str.join_with(
         List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |y| render_play_row(m, room, y)),
         "\n",
     )
-    hint = "WASD/l/r/u/d/jump  dash/space  wait/. | room <1-12>  retry  next  overlay"
+    hint = "WASD/l/r/u/d  dash/space  wait/. | room <unlocked>  retry  next  overlay  wipe"
     "${header}\n${stats}\n${grid}\n${m.notice}\n${hint}"
 }
 
@@ -1379,13 +1386,16 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # ---------------------------------------------------------------------------
 
 score : Model -> U64
-score = |m|
-    List.fold(m.cleared_rooms, 0, |acc, rid| {
+score = |m| {
+    base = List.fold(m.cleared_rooms, 0, |acc, rid| {
         room = get_room(rid)
         best = best_for_room(m, rid)
         par_bonus = if best > 0 and best <= room.par { 50 } else { 0 }
         acc + 100 + par_bonus
     })
+    # Deaths cost 10 points each: the ghost overlay is not free.
+    if base > m.deaths * 10 { base - m.deaths * 10 } else { 0 }
+}
 
 quote_json : Str -> Str
 quote_json = |text| {
@@ -1601,7 +1611,7 @@ expect {
     no_dash = update(dashed, 1, "dash")
     recharged = run_cmds(dashed, ["r", "r", "r", "r"])
     dashed_again = update(recharged, 1, "dash")
-    vaulted = run_cmds(init(0), ["room 4", "right"])
+    vaulted = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3] }, ["room 4", "right"])
     dashed.px == 4 and dashed.py == 4 and dashed.dashes == 0 and dashed.attempt_tick == 5 and
         no_dash.attempt_tick == 5 and
         recharged.px == 8 and recharged.py == 4 and recharged.dashes == 1 and
@@ -1611,9 +1621,8 @@ expect {
 
 # Oracle: snapshot/restore round-trips full game state, overlay timelines, and playback settings; rejects invalid data.
 expect {
-    played = run_cmds(init(1337), [
-        "r", "r", "r",
-        "room 4", "r", "u", "u", "u",
+    played = run_cmds(run_cmds(init(1337), room1_clear_cmds), [
+        "room 2", "r", "u", "u",
         "room 1", "overlay", "speed 200", "loop on", "scrub 2",
     ])
     snap = snapshot(played)
@@ -1626,14 +1635,14 @@ expect {
 
 # Oracle: dynamic saws and lasers oscillate deterministically and timed laser kills on active tick in Room 5.
 expect {
-    saw_room = run_cmds(init(0), ["room 3"])
+    saw_room = run_cmds({ ..init(0), cleared_rooms: [1, 2] }, ["room 3"])
     saw_start = saw_pos_at({ x0: 5, y0: 1, dx: 0, dy: 1, span: 6, period: 1, phase: 0 }, 0)
     saw_mid = saw_pos_at({ x0: 5, y0: 1, dx: 0, dy: 1, span: 6, period: 1, phase: 0 }, 6)
     saw_ret = saw_pos_at({ x0: 5, y0: 1, dx: 0, dy: 1, span: 6, period: 1, phase: 0 }, 12)
     laser_on = laser_active_at({ x: 4, y1: 1, y2: 7, period: 4, on_len: 2, phase: 0 }, 1)
     laser_off = laser_active_at({ x: 4, y1: 1, y2: 7, period: 4, on_len: 2, phase: 0 }, 2)
     # In Room 5, start=(1,4); waiting 2 ticks then walking right 3 hits laser at x=4 on tick 5 (5%4=1 < 2 -> ON).
-    zapped = run_cmds(init(0), ["room 5", "wait", "wait", "r", "r", "r"])
+    zapped = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3, 4] }, ["room 5", "wait", "wait", "r", "r", "r"])
     z_markers = Overlay.failure_markers(active_timeline(zapped), 10)
     zapped_ok = match List.get(z_markers, 0) {
         Ok(mk) => mk.tick == 5 and mk.x == 4 and mk.y == 4 and mk.cause == "laser"
@@ -1648,14 +1657,27 @@ expect {
 # Oracle: room 4 clears cleanly via bounce pad vault, and advancing via `next` increments room ID without erasing room 1 timeline.
 expect {
     r1 = run_cmds(init(5), ["r", "r", "r"])
-    r4_won = run_cmds(r1, [
+    r4_won = run_cmds({ ..r1, cleared_rooms: [1, 2, 3] }, [
         "room 4", "r", "u", "u", "u",
         "r", "r", "r", "r", "r", "r", "r", "r", "r", "r", "r", "r", "r",
     ])
     back_r1 = update(r4_won, 1, "room 1")
     r4_won.phase == "room_cleared" and
-        r4_won.cleared_rooms == [4] and
+        r4_won.cleared_rooms == [1, 2, 3, 4] and
         List.len(active_timeline(back_r1).attempts) == 1 and
         Str.contains(wants(back_r1), "subscribe") and
         layout(back_r1, 80, 24) == view(back_r1)
+}
+
+# Quarter fixes: Room 12 is actually clearable (was unwinnable), rooms unlock
+# in order, score is visible and deaths cost points.
+expect {
+    m = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+        ["room 12", "right", "up", "up", "right", "right", "dash", "down", "right", "right", "up", "dash"])
+    m.phase == "won" and List.len(m.cleared_rooms) == 12
+}
+expect {
+    update(init(0), 1, "room 12").room_id == 1 and
+        Str.contains(view(init(0)), "Score 0") and
+        score({ ..init(0), cleared_rooms: [1], deaths: 3 }) < score({ ..init(0), cleared_rooms: [1] })
 }

@@ -97,7 +97,7 @@ max_forges : U64
 max_forges = 1
 
 max_command_log : U64
-max_command_log = 400
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 16
@@ -368,10 +368,13 @@ update = |m, _pid, raw| {
                 }
                 Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
             }
-            _ => {
-                next = dispatch(m, cmd, parts)
-                record_cmd(sync_phase(next), cmd)
-            }
+            _ =>
+                if List.len(m.command_log) >= max_command_log {
+                    { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+                } else {
+                    next = dispatch(m, cmd, parts)
+                    record_cmd(sync_phase(next), cmd)
+                }
         }
     }
 }
@@ -463,23 +466,30 @@ dispatch = |m, cmd, parts| {
 
 do_stoke : Model -> Model
 do_stoke = |m| {
-    p_bonus = add_cap(m.prestige, 0, 10) * 2
-    gain_w = (if m.eng.fuel > 0 { 22 } else { 16 }) + p_bonus
-    gain_e = (if m.eng.fuel > 0 { 6 } else { 4 }) + m.prestige
-    next_w = add_cap(m.warmth, gain_w, m.max_warmth)
-    next_e = add_cap(m.embers, gain_e, resource_cap)
-    msg = if m.warmth == 0 {
-        "You fan the cold ash. Embers catch! Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}."
-    } else if m.eng.fuel > 0 {
-        "The fueled hearth roars! Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}, embers +${gain_e.to_str()}."
+    if m.warmth == 0 {
+        # Cold restart only: fan ash back to a bare 10 warmth, no embers.
+        { ..m, warmth: 10, notice: "You fan the cold ash. Embers catch! Warmth 10/${m.max_warmth.to_str()}. Gather wood, then stoke." }
+    } else if m.eng.fuel == 0 and m.eng.wood == 0 {
+        { ..m, notice: "Nothing to burn! Gather wood (g), split fuel (f), then stoke." }
     } else {
-        "You stoke the embers. Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}, embers +${gain_e.to_str()}."
-    }
-    m1 = { ..m, warmth: next_w, embers: next_e, notice: msg }
-    if m.warmth < 40 and next_w >= 40 and !m.eng.kiln {
-        push_event(m1, "Heat steadies. Gather 6 ore & 4 wood to build a kiln.")
-    } else {
-        m1
+        p_bonus = add_cap(m.prestige, 0, 10) * 2
+        gain_w = 22 + p_bonus
+        gain_e = 6 + m.prestige
+        next_w = add_cap(m.warmth, gain_w, m.max_warmth)
+        next_e = add_cap(m.embers, gain_e, resource_cap)
+        eng2 = if m.eng.fuel > 0 {
+            { ..m.eng, fuel: m.eng.fuel - 1 }
+        } else {
+            { ..m.eng, wood: m.eng.wood - 1 }
+        }
+        burned = if m.eng.fuel > 0 { "1 fuel" } else { "1 wood" }
+        msg = "The hearth roars (-${burned})! Warmth ${next_w.to_str()}/${m.max_warmth.to_str()}, embers +${gain_e.to_str()}."
+        m1 = { ..m, eng: eng2, warmth: next_w, embers: next_e, notice: msg }
+        if m.warmth < 40 and next_w >= 40 and !m.eng.kiln {
+            push_event(m1, "Heat steadies. Gather 6 ore & 4 wood to build a kiln.")
+        } else {
+            m1
+        }
     }
 }
 
@@ -546,13 +556,13 @@ do_advance = |m, ticks| {
 
                 # Gather workers call Engine.gather on every 5th tick crossing (capped)
                 gather_cycles = sub_clamp(next_ticks / 5, prev_ticks / 5)
-                gather_runs = if m.w_gather * gather_cycles > 4 { 4 } else { m.w_gather * gather_cycles }
+                gather_runs = m.w_gather * gather_cycles
                 eng1 = List.fold(List.repeat(0.U8, gather_runs), eng_raw, |e, _| Engine.gather(e))
                 bank2 = grant_res(bank1, "SCR", gather_runs, "worker gather")
 
                 # Fuel workers call Engine.fuel on every 6th tick crossing (capped)
                 fuel_cycles = sub_clamp(next_ticks / 6, prev_ticks / 6)
-                fuel_runs = if m.w_fuel * fuel_cycles > 4 { 4 } else { m.w_fuel * fuel_cycles }
+                fuel_runs = m.w_fuel * fuel_cycles
                 eng2 = List.fold(List.repeat(0.U8, fuel_runs), eng1, |e, _| {
                     match Engine.fuel(e) {
                         Ok(ne) => ne
@@ -567,7 +577,7 @@ do_advance = |m, ticks| {
 
                 # Warmth cooling minus buffers from smelters and fuel workers
                 cool_raw = ticks
-                buffer = m.smelters * (ticks / 2) + m.w_fuel * fuel_cycles * 4
+                buffer = m.smelters * sub_clamp(next_ticks / 2, prev_ticks / 2) + m.w_fuel * fuel_cycles * 4
                 net_cool = sub_clamp(cool_raw, buffer)
                 warm_boost = sub_clamp(buffer, cool_raw)
                 w2 = add_cap(sub_clamp(m.warmth, net_cool), warm_boost, m.max_warmth)
@@ -576,7 +586,7 @@ do_advance = |m, ticks| {
                 # from 2 available ingots + 2 SCR (strictly conserved)
                 smith_cycles = sub_clamp(next_ticks / 4, prev_ticks / 4)
                 smith_cap = (m.w_smith + m.smelters) * smith_cycles
-                smith_runs = if smith_cap > 4 { 4 } else { smith_cap }
+                smith_runs = smith_cap
                 refined = List.fold(
                     List.repeat(0.U8, smith_runs),
                     { bank: bank3, spent: m.ingots_spent, made: 0.U64 },
@@ -912,9 +922,10 @@ do_expedition = |m, depth| {
                     r1 = step_rng(m.rng)
                     r2 = step_rng(r1)
                     site = site_name(r1)
-                    rel_gain = 1 + (if (r2 % 5) == 0 { 1 } else { 0 })
+                    driven_home = (r2 % 4) == 0
+                    rel_gain = if driven_home { 0 } else { 1 + (if (r2 % 5) == 0 { 1 } else { 0 }) }
                     scr_gain = 3 + (r1 % 3) + m.w_scout
-                    gls_gain = 1 + (if (r2 % 3) == 0 { 1 } else { 0 })
+                    gls_gain = if driven_home { 0 } else { 1 + (if (r2 % 3) == 0 { 1 } else { 0 }) }
                     chill = if (r2 % 4) == 0 { 16 } else { 12 }
                     w2 = sub_clamp(m.warmth, chill)
                     b1 = grant_res(b0, "REL", rel_gain, "scout relic")
@@ -922,7 +933,7 @@ do_expedition = |m, depth| {
                     b3 = grant_res(b2, "GLS", gls_gain, "scout glass")
                     exp2 = m.expeditions + 1
                     rf2 = add_cap(m.relics_found, rel_gain, resource_cap)
-                    hazard = if chill > 12 { " Ash squall chilled the crew!" } else { "" }
+                    hazard = if driven_home { " Ash squall drove the crew home empty!" } else { "" }
                     m1 = {
                         ..m,
                         rng: r2,
@@ -1366,7 +1377,7 @@ engine_snapshot_str = |m| match Engine.snapshot(m.eng) {
 
 score_of : Model -> U64
 score_of = |m| {
-    base = m.eng.total * 10 + m.embers + m.expeditions * 50 + m.relics_found * 40
+    base = m.eng.total * 10 + m.expeditions * 50 + m.relics_found * 40
     parts = (if m.beacon_frame { 150 } else { 0 }) + (if m.beacon_lens { 150 } else { 0 }) + (if m.beacon_core { 150 } else { 0 })
     win_bonus = (if m.beacon_lit { 1000 } else { 0 }) + m.victory_count * 500 + m.prestige * 250
     base + parts + win_bonus
@@ -1555,12 +1566,16 @@ expect {
     s.seed == 5 and Str.contains(s.notice, "Usage:")
 }
 
-# 5. Stoking (`stoke` and `s`) increases warmth and embers, capped at max_warmth.
+# 5. Stoking burns 1 wood/fuel for warmth+embers; with nothing to burn it
+# is refused, and cold ash fans back to exactly 10 with no ember gain.
 expect {
-    s1 = update(init(0), 1, "stoke")
-    s2 = update(s1, 1, "s")
-    s_cap = play(init(0), ["s", "s", "s", "s", "s", "s", "s", "s"])
-    s1.warmth == 36 and s1.embers == 14 and s2.warmth == 52 and s_cap.warmth == 100
+    refused = update(init(0), 1, "stoke")
+    s1 = play(init(0), ["gather", "stoke"])
+    cold = play(init(0), ["gather", "gather", "gather", "gather", "gather"])
+    relit = update(cold, 1, "stoke")
+    Str.contains(refused.notice, "Nothing to burn") and
+        s1.warmth == 38 and s1.embers == 16 and s1.eng.wood == 1 and
+        relit.warmth == 10 and relit.embers == cold.embers
 }
 
 # 6. Gathering calls Engine.gather, transfers conserved SCR, and chills warmth.
@@ -1742,12 +1757,14 @@ expect {
         "s", "g", "g", "g", "g", "fuel", "advance 4",
         "craft iron", "craft iron", "craft iron", "craft iron",
         "build forge",
-        "s", "g", "g", "fuel", "advance 4",
-        "craft iron", "craft iron",
-        "s", "scout short",
-        "s", "scout short",
+        "g", "g", "fuel", "s", "advance 4",
+        "g", "g", "fuel", "s", "advance 4",
+        "craft iron", "craft iron", "craft iron",
+        "g", "fuel", "s", "scout short",
+        "g", "fuel", "s", "scout short",
+        "g", "fuel", "s", "scout short",
     ])
-    s.expeditions == 2 and s.relics_found >= 2 and s.phase == 4 and Currency.conserved(s.bank)
+    s.expeditions >= 2 and s.relics_found >= 2 and s.phase == 4 and Currency.conserved(s.bank)
 }
 
 # 28. Different seeds produce deterministic yet distinct expedition outcomes.
@@ -1876,4 +1893,18 @@ expect {
         escape_free_and_narrow(view(update(s2, 1, "legend"))) and
         escape_free_and_narrow(layout(s2, 80, 24)) and
         stdio_view(sr) == records(s2)
+}
+
+# 36. Quarter-test regressions: stoke spam cannot farm warmth/embers/score,
+# and advance chunking does not change worker output.
+expect {
+    s = play(init(0), List.repeat("stoke", 20))
+    s.warmth == 20 and s.embers == 10 and score_of(s) == score_of(init(0))
+}
+expect {
+    base = play(init(0), ["g", "g", "build kiln", "assign gather 1", "fuel", "fuel"])
+    bulk = update(base, 1, "advance 20")
+    drip = play(base, List.repeat("advance 1", 20))
+    bulk.eng.ore == drip.eng.ore and bulk.eng.wood == drip.eng.wood and
+        hearth_bal(bulk.bank, "SCR") == hearth_bal(drip.bank, "SCR")
 }

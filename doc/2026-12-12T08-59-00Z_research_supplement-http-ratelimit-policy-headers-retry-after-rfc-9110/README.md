@@ -55,3 +55,9 @@ Primary references:
 3. **Allow Gateways Only to Tighten, Never Loosen, Downstream Limits**: If an
    edge proxy enforces a stricter quota than an origin, it may advertise the
    more restrictive policy in `RateLimit`.
+(RFC 9110 Section 10.2.3) only signals backoff *after* a client has already hit
+| Header | Spec / Format | Semantics |
+| --- | --- | --- |
+| **`RateLimit-Policy`** | `draft-ietf-httpapi-ratelimit-headers` (Structured Field List of Quota Policy Items) | Advertises the server's named quota policies (e.g., `"default";q=100;w=60`); SHOULD remain stable across responses and supports multiple concurrent windows |
+| **`RateLimit`** | `draft-ietf-httpapi-ratelimit-headers` (Structured Field List of Service Limit Items) | Reports remaining quota units (`r`) and effective window seconds (`t`) for a named policy (e.g., `RateLimit: "default";r=50;t=30`) on both `2xx` and error responses |
+| **`Retry-After`** | RFC 9110 Section 10.2.3 (non-negative integer delta-seconds OR GMT HTTP-date) | Signals minimum wait duration on `429`, `503`, `413`, or `3xx` responses; clients MUST handle both integer seconds and HTTP-date formats |

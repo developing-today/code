@@ -325,23 +325,52 @@ mark = |m, key| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## H shutters one true room for you, at a cost of three presses of par.
+hint_mark : Model -> Model
+hint_mark = |m| match List.find_first(RocList.indices(m.side * m.side), |i| (List.get(m.truth, i) ?? 0) == 1 and (List.get(m.board, i) ?? 0) != 1) {
+    Ok(i) => {
+        board = List.set(m.board, i, 1) ?? m.board
+        marked = { ..m, board, marks: m.marks + 3, cx: i % m.side, cy: i / m.side, path: "${m.path}h" }
+        if shut(marked) == m.truth { { ..marked, phase: "won" } } else { marked }
+    }
+    Err(_) => m
+}
+
+arrow : Str -> Str
+arrow = |key|
+    if key == "up" { "w" } else if key == "down" { "s" }
+    else if key == "left" { "a" } else if key == "right" { "d" } else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = arrow(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase == "won" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
     else if key == "x" or key == "z" { capped(mark(m, key)) }
+    else if key == "h" { capped(hint_mark(m)) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-## 500 for a solve, plus 25 for every shutter press under twice the shutter count.
+## Rows and columns whose shutter count already matches the clue.
+satisfied : Model -> U64
+satisfied = |m| {
+    clues = clues_of(m.side, shut(m))
+    List.count_if(RocList.indices(m.side), |r| (List.get(clues.rows, r) ?? 0) == (List.get(m.row_clues, r) ?? 0))
+    + List.count_if(RocList.indices(m.side), |c| (List.get(clues.cols, c) ?? 0) == (List.get(m.col_clues, c) ?? 0))
+}
+
+## Live: 25 a satisfied row or column. A solve pays 500, plus 25 for every
+## shutter press under twice the shutter count (hints cost three presses).
 points : Model -> U64
 points = |m| {
     par = 2 * shutters(m)
-    if m.phase != "won" { 0 } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
+    if m.phase != "won" { 25 * satisfied(m) } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -389,8 +418,9 @@ notice = |m| {
 view : Model -> Str
 view = |m| {
     closed = total(shut(m))
-    hint = if m.path == "" { "WASD move  X shutter  Z dot  V level before play" } else { "WASD move  X shutter  Z dot" }
-    "WINDOW TAX  ${level_name(m)}  ${points(m).to_str()} pts\n${grid_text(m)}\nShutters ${closed.to_str()} of ${shutters(m).to_str()}  Presses ${m.marks.to_str()}\n${notice(m)}\n${hint}"
+    hint = if m.phase == "won" { "Next for a new facade  Reset to retry" } else if m.path == "" { "WASD/arrows move  X shutter  Z dot  H hint  V level before play" } else { "WASD/arrows move  X shutter  Z dot  H hint" }
+    buttons = "[^] [<] [v] [>]  [X shutter]  [Z dot]  [H hint]  [Reset]"
+    "WINDOW TAX  ${level_name(m)}  ${points(m).to_str()} pts\n${grid_text(m)}\nShutters ${closed.to_str()} of ${shutters(m).to_str()}  Presses ${m.marks.to_str()}  Lines right ${satisfied(m).to_str()}/${(2 * m.side).to_str()}\n${notice(m)}\n${buttons}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -491,3 +521,15 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdz"))) == play(
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("WT1104") == init(0) and restore("WT1002") == init(0) and restore("WT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":700") and Str.contains(view(play(init(0), route_zero)), "Assessed!")
+# Buttons/arrows, hint cost, next facade, live line score.
+expect update(init(0), 1, "right").path == "d" and update(init(0), 1, "down").path == "s"
+expect {
+    hinted = play(init(0), "h")
+    total(shut(hinted)) == 1 and hinted.marks == 3 and restore(snapshot(hinted)) == hinted
+}
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    nxt.seed == 1 and nxt.phase == "in_progress" and update(init(0), 1, "next") == init(0)
+}
+expect points(init(0)) > 0 and satisfied(play(init(0), route_zero)) == 12

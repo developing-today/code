@@ -20,3 +20,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Click/tap a tile to rotate it (the cursor walks there), U undoes a rotation, and [Pour] [Level] [Reset] buttons sit under the board. WASD/X/F/V keyboard and text input still work.

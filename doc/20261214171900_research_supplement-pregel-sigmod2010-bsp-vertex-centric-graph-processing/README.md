@@ -35,3 +35,4 @@ This supplement synthesizes [Pregel: A System for Large-Scale Graph Processing](
 ## 6. References
 
 - [Malewicz et al., "Pregel: A System for Large-Scale Graph Processing" (ACM SIGMOD 2010 PDF)](https://15799.courses.cs.cmu.edu/fall2013/static/papers/p135-malewicz.pdf)
+- **Directed graph & superstep execution**: Input is a directed graph whose vertices have unique string identifiers and user-defined modifiable values (edges carry values but have no associated computation). Inspired by Valiant's Bulk Synchronous Parallel (BSP) model, execution proceeds as a sequence of barrier-synchronized *supersteps*.

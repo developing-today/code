@@ -53,3 +53,10 @@ Primary references:
 3. **Prefer Short `Max-Age` Lifetimes Over `Expires`**: Bound session cookie
    validity with relative `Max-Age` so skewed client clocks never extend or
    prematurely drop sessions.
+| Prefix / Attribute | Browser-Enforced Requirements | Security Guarantee |
+| --- | --- | --- |
+| **`__Secure-`** | Must include `Secure` attribute and be set by an HTTPS origin | Prevents plain HTTP network attackers from overwriting the cookie |
+| **`__Host-`** | Must include `Secure`, be set over HTTPS, have **no `Domain` attribute**, and set `Path=/` | Locks the cookie strictly to the exact host; blocks subdomain cookie tossing |
+| **`__Host-Http-`** | All `__Host-` rules plus mandatory `HttpOnly` attribute | Proves the cookie was set via `Set-Cookie` (not `document.cookie`), closely approximating an origin boundary |
+| **`HttpOnly`** | Blocks `document.cookie` JavaScript access | Limits session-identifier theft during XSS |
+| **`Max-Age` vs. `Expires`** | Relative seconds (`Max-Age`) vs. absolute client-clock timestamp (`Expires`) | `Max-Age` takes precedence when both are set and avoids client clock-skew bugs |

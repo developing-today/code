@@ -276,25 +276,51 @@ tick = |m| {
     lems = if List.len(moved.lems) < total and beats % 4 == 1 { List.append(moved.lems, fresh) } else { moved.lems }
     after = { ..m, beats: beats, grid: moved.grid, lems: lems, saved: moved.saved, lost: moved.lost, path: "${m.path}." }
     done = List.len(lems) == total and !(List.any(lems, active))
-    if done or beats >= max_beats {
+    # The run ends as soon as the quota is out of reach, not at beat 300:
+    # saved + still out + still in the hatch is the best possible finish.
+    reachable = moved.saved + List.len(List.keep_if(lems, active)) + (total - List.len(lems))
+    if done or beats >= max_beats or reachable < quota(m.difficulty) {
         { ..after, phase: if moved.saved >= quota(m.difficulty) { "won" } else { "lost" } }
-    } else { after }
+    } else { reselect(after) }
 }
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
-## Picks the next (d) or previous (a) lemming still on the field.
+## Picks the next (d) or previous (a) lemming still on the field,
+## wrapping around the ends so the pick never dead-ends.
 select : Model, Str -> Model
 select = |m, key| {
     live = List.keep_if(RocList.indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
-    found = if key == "d" { List.first(List.keep_if(live, |i| i > m.sel)) } else { List.last(List.keep_if(live, |i| i < m.sel)) }
-    match found {
+    forward = if key == "d" { List.first(List.keep_if(live, |i| i > m.sel)) } else { List.last(List.keep_if(live, |i| i < m.sel)) }
+    wrapped = if key == "d" { List.first(live) } else { List.last(live) }
+    match forward {
         Ok(i) => { ..m, sel: i }
-        Err(_) => m
+        Err(_) => match wrapped {
+            Ok(i) => { ..m, sel: i }
+            Err(_) => m
+        }
     }
 }
+
+## When the picked lemming is saved or lost, move the pick to the next
+## lemming still out instead of leaving skills aimed at a ghost.
+reselect : Model -> Model
+reselect = |m|
+    if m.sel < List.len(m.lems) and active(lem_at(m.lems, m.sel)) {
+        m
+    } else {
+        live = List.keep_if(RocList.indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
+        next = List.first(List.keep_if(live, |i| i > m.sel))
+        match next {
+            Ok(i) => { ..m, sel: i }
+            Err(_) => match List.first(live) {
+                Ok(i) => { ..m, sel: i }
+                Err(_) => m
+            }
+        }
+    }
 
 skill_slot : Str -> U64
 skill_slot = |key| if key == "b" { 0 } else if key == "u" { 1 } else if key == "g" { 2 } else { 3 }
@@ -352,9 +378,11 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 
 level_name : Model -> Str
 level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
 
-## Each lemming home is worth 100, and a win adds 20 for every unused skill.
+## Each lemming home is worth 100. A win adds 20 for every unused skill
+## and a point for every beat left on the clock, so a fast clean rescue
+## outscores a slow one.
 score : Model -> U64
-score = |m| m.saved * 100 + (if m.phase == "won" { 20 * List.sum(m.skills) } else { 0 })
+score = |m| m.saved * 100 + (if m.phase == "won" { 20 * List.sum(m.skills) + (max_beats - m.beats) } else { 0 })
 
 glyph : Model, Lem, U64 -> U8
 glyph = |m, l, k|
@@ -446,15 +474,15 @@ route_two = "x.....u....u.........g..........................................."
 
 expect {
     won = play(init(0), route_zero)
-    won.phase == "won" and won.saved == 10 and won.lost == 0 and won.beats == 61 and won.skills == [2, 0, 0, 0] and score(won) == 1040 and restore(snapshot(won)) == won
+    won.phase == "won" and won.saved == 10 and won.lost == 0 and won.beats == 61 and won.skills == [2, 0, 0, 0] and score(won) == 1279 and restore(snapshot(won)) == won
 }
 expect {
     won = play(init(2), route_two)
-    won.phase == "won" and won.saved == 10 and won.lost == 0 and won.beats == 61 and won.skills == [2, 0, 1, 2] and score(won) == 1100
+    won.phase == "won" and won.saved == 10 and won.lost == 0 and won.beats == 61 and won.skills == [2, 0, 1, 2] and score(won) == 1339
 }
 expect {
-    won = play(init(1), "x...........u...........f.ddu....af..dg...................dddg.........")
-    won.phase == "won" and won.saved == 9 and won.lost == 1 and won.beats == 57 and score(won) == 940
+    won = play(init(1), "x...........u...........f.ddu....af..dg...................dddg............")
+    won.phase == "won" and won.saved == 9 and won.lost == 1 and won.beats == 60 and score(won) == 1180
 }
 expect board(init(2)) == "====================\n=..................=\n=H.................=\n=#####.............=\n=....#.............=\n=....#.....######..=\n=....#.....#....#..=\n=....#.....#.E..#..=\n=....#~~~~~######..=\n===================="
 expect {
@@ -485,5 +513,21 @@ expect init(93) == init(3) and restore(snapshot(play(init(5), "v"))) == play(ini
 expect play(init(0), "....").beats == 0 and play(init(0), "uq").path == ""
 expect restore("${snapshot(play(init(0), "x."))}q") == init(0)
 expect restore("LR1104") == init(0) and restore("LR1002") == init(0) and restore("LR1") == init(0) and restore("bad") == init(0)
-expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1040")
+expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1279")
+# Selection wraps, the pick follows the living, and a hopeless run ends
+# at once instead of dragging to beat 300.
+expect {
+    two = play(init(2), "x.....")
+    play(two, "d").sel == 1 and play(play(two, "d"), "d").sel == 0 and play(two, "a").sel == 1
+}
+expect {
+    # First lemming drowns on level 3 while picked; the pick moves on.
+    drowned = play(init(2), "x.............")
+    drowned.lost == 1 and drowned.sel != 0 and active(lem_at(drowned.lems, drowned.sel))
+}
+expect {
+    # Hard needs 9 of 10: the second loss ends the run immediately.
+    hard = play(init(2), "vx..............................")
+    hard.phase == "lost" and hard.lost == 2 and hard.beats < 100
+}
 expect Str.contains(wants(play(init(0), "x")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))

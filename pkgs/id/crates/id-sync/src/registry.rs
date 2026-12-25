@@ -367,7 +367,10 @@ impl Registry {
                 .announcement
                 .accepts_after(Some(&existing.announcement.announcement))?;
         }
-        self.seq += 1;
+        let Some(next_seq) = self.seq.checked_add(1) else {
+            bail!("registry sequence counter overflow");
+        };
+        self.seq = next_seq;
         self.tombstones.remove(&world);
         self.entries.insert(
             world,
@@ -391,7 +394,10 @@ impl Registry {
         if reason.chars().count() > MAX_REASON_CHARS {
             bail!("tombstone reason exceeds {MAX_REASON_CHARS} chars");
         }
-        self.seq += 1;
+        let Some(next_seq) = self.seq.checked_add(1) else {
+            bail!("registry sequence counter overflow");
+        };
+        self.seq = next_seq;
         self.entries.remove(&world_id);
         self.tombstones.insert(
             world_id,

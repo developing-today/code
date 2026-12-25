@@ -36,3 +36,11 @@ Adding new resource attributes to metrics is safe, whereas deleting or overwriti
 
 - Never `delete` or normalize high-cardinality identifying resource attributes (`k8s.pod.name`, `host.id`, `service.instance.id`) on cumulative metric pipelines without explicit pre-aggregation.
 - For new deployments or complex conditional rules, migrate `resourceprocessor` rules to `transformprocessor` OTTL statements while preserving the same metric-identity invariants.
+| Action | Behavior |
+|---|---|
+| `insert` | Inserts `key`/`value` only when `key` does not already exist on the resource. |
+| `update` | Overwrites an existing `key` with a new value; no-op if `key` is absent. |
+| `upsert` | Inserts if missing or updates if present. |
+| `delete` | Removes the specified attribute key from the resource. |
+| `hash` | Replaces an existing attribute value with its SHA-256 hash. |
+| `extract` | Extracts capture groups from an existing value using a regular expression. |

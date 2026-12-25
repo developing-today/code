@@ -1,4 +1,7 @@
 //! Synthetic comparison only. Neither ticket encoding is a wire format.
+//! ABI boundary: standalone pure-Rust simulation benchmark in `id-netsim`;
+//! invokes no Wasm guest exports from `../roc-world/ABI.md` (`plaza_*`, v1)
+//! or `../roc-web-wasm/ABI.md` (`web_*`, v1).
 use std::collections::BTreeMap;
 
 type Stream = (u32, u32); // shard, verified history

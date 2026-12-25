@@ -6,6 +6,8 @@ import spatial.Fog
 import path.GridPath
 import json.JsonText
 import lib.RocText
+import lib.Pointer
+import lib.RocJson
 import midway.CommandLog
 
 ## Vaultbreak — Dual-phase cyber-heist & counter-hack over deterministic security vault graphs.
@@ -145,7 +147,7 @@ max_cloak_charges : U64
 max_cloak_charges = 2
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 24
@@ -451,6 +453,7 @@ load_vault_into_model = |m, idx, bp| {
         ..m,
         mode: Breach,
         run_state: Active,
+        phase: "in_progress",
         vault_index: idx,
         vault_name: bp.name,
         vault_slug: bp.slug,
@@ -780,9 +783,45 @@ advance_breach_turn = |m, trace_cost, fov_radius, frame_state, base_notice| {
 # Command Execution
 # ---------------------------------------------------------------------------
 
+## On-screen buttons (breach/build footer rows) mapped to the same
+## commands the keyboard sends, so nav/hack/pulse/cloak need no typing.
+button_cmd : Model, U64, U64 -> Str
+button_cmd = |m, x, y| match m.mode {
+    Breach => {
+        button_y = if m.overlay_on { 14 } else { 13 }
+        if y != button_y and y != button_y + 1 { "" }
+        else if x < 4 { "a" }
+        else if x < 8 { "w" }
+        else if x < 12 { "s" }
+        else if x < 16 { "d" }
+        else if x < 25 { "hack" }
+        else if x < 35 { "pulse" }
+        else if x < 45 { "cloak" }
+        else if x < 52 { "wait" }
+        else if x < 60 { "retry" }
+        else if x < 67 { "next" }
+        else { "" }
+    }
+    Build =>
+        if y != 14 and y != 15 { "" }
+        else if x < 12 { "validate" }
+        else if x < 22 { "publish" }
+        else if x < 31 { "mode breach" }
+        else { "" }
+}
+
+pointer_cmd : Model, Str -> Str
+pointer_cmd = |m, raw| match RocJson.decode(raw) {
+    Ok(doc) => {
+        tap = Pointer.read(doc)
+        if tap.release and tap.is_click and tap.button == "primary" { button_cmd(m, tap.x, tap.y) } else { "" }
+    }
+    Err(_) => ""
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
+    cmd = if Str.contains(raw, "{") { pointer_cmd(m, raw) } else { RocText.lowercase(Str.trim(raw)) }
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -797,6 +836,10 @@ update = |m, _pid, raw| {
             }
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
         }
+    } else if List.len(m.command_log) >= max_command_log {
+        # Never execute a command the snapshot tape cannot record: replay
+        # would silently restore an earlier state.
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
@@ -843,11 +886,15 @@ dispatch = |m, cmd| {
             "a" => cmd_move(base, -1, 0)
             "left" => cmd_move(base, -1, 0)
             "d" => cmd_move(base, 1, 0)
+            "e" => cmd_move(base, 1, 0)
             "right" => cmd_move(base, 1, 0)
             "move" => cmd_move_dir(base, arg1)
             "pulse" => cmd_pulse(base)
+            "f" => cmd_pulse(base)
             "hack" => cmd_hack(base)
+            "x" => cmd_hack(base)
             "cloak" => cmd_cloak(base)
+            "z" => cmd_cloak(base)
             "wait" => cmd_wait(base)
             "." => cmd_wait(base)
             "overlay" => cmd_overlay(base, arg1)
@@ -968,7 +1015,6 @@ cmd_pulse = |m| {
         if m2.run_state == Active {
             {
                 ..m2,
-                score: m2.score + 5,
                 events: append_event(m2.events, "Pulse FOV r=6 (${m2.last_fov_cost.to_str()} rays)."),
                 notice: "Pulse r=6: ${m2.visible_count.to_str()} visible, ${m2.last_fov_cost.to_str()} rays.",
             }
@@ -1050,10 +1096,12 @@ cmd_hack = |m| {
         # Priority 1: Core Vault (V)
         match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Core) {
             Ok((cx, cy)) => {
-                bonus = 100 + m.trace_left * 10
+                already_cleared = List.any(m.cleared_slugs, |cs| cs == m.vault_slug)
+                bonus = if already_cleared { 0 } else { 100 + m.trace_left * 10 }
                 next_turn = m.turn + 1
                 next_cleared_slugs = mark_vault_cleared(m.cleared_slugs, m.vault_slug)
-                next_cleared_count = List.len(next_cleared_slugs)
+                next_cleared_count = List.len(List.keep_if(next_cleared_slugs, |cs|
+                    List.any(["cold-node", "mirror-gate", "ghost-ring", "citadel-core"], |ps| ps == cs)))
                 preset_cleared_all = List.all(["cold-node", "mirror-gate", "ghost-ring", "citadel-core"], |s|
                     List.any(next_cleared_slugs, |cs| cs == s))
                 next_phase = if preset_cleared_all { "won" } else { "in_progress" }
@@ -1357,17 +1405,22 @@ cmd_build_publish = |m| {
                 tiles: m.build_tiles,
                 ices: m.build_ices,
             }
+            changed = !m.custom_published or bp.tiles != m.custom_vault.tiles or bp.ices != m.custom_vault.ices or bp.max_trace != m.custom_vault.max_trace
             {
                 ..m,
                 custom_vault: bp,
                 custom_published: Bool.True,
-                vaults_published: m.vaults_published + 1,
+                vaults_published: if changed { m.vaults_published + 1 } else { m.vaults_published },
                 valid_vault: Bool.True,
                 valid_path_len: check.path_len,
                 valid_reason: check.reason,
-                score: m.score + 40,
+                score: if changed { m.score + 40 } else { m.score },
                 events: append_event(m.events, "Published custom vault (${check.path_len.to_str()} steps)."),
-                notice: "PUBLISHED! ${check.reason}. Type 'custom' to breach.",
+                notice: if changed {
+                    "PUBLISHED! ${check.reason}. Type 'custom' to breach."
+                } else {
+                    "Already published unchanged (no bonus). Edit tiles, then publish."
+                },
             }
         }
     }
@@ -1564,7 +1617,8 @@ view_breach = |m| {
     }
     footer = [
         "Msg: ${m.notice}",
-        "Keys: w/a/s/d pulse hack cloak wait overlay retry next mode build help",
+        "Keys: w/a/s/d/e move  x hack  f pulse  z cloak  wait overlay retry next help",
+        "[<] [^] [v] [>] [Hack X] [Pulse F] [Cloak Z] [Wait] [Retry] [Next]",
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), List.concat(overlay_line, footer)))
 }
@@ -1591,6 +1645,7 @@ view_build = |m| {
         "Check: ${m.valid_reason} | Published:${m.vaults_published.to_str()}",
         "Msg: ${m.notice}",
         "Cmds: set <x> <y> <tile> | validate | publish | preset <1-4> | breach",
+        "[Validate] [Publish] [Breach]",
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), footer))
 }
@@ -1599,8 +1654,8 @@ view_help : Model -> Str
 view_help = |m| {
     clamp_lines(List.concat(status_header(m), [
         "--- VAULTBREAK COMMANDS ---",
-        "Breach: w/a/s/d | move <n|s|e|w> | wait | pulse (FOV r=6)",
-        "        hack (V core / I ice / S sensor / R relay) | cloak (2 turns)",
+        "Breach: w/a/s/d/e | move <n|s|e|w> | wait | f pulse (FOV r=6)",
+        "        x hack (V core / I ice / S sensor / R relay) | z cloak (2 turns)",
         "        overlay [on|off|<tick>] | retry | next | vault <1-4|custom>",
         "Build:  mode build | set <x> <y> <wall|floor|sensor|ice|relay|core|e>",
         "        validate | publish | preset <1-4> | mode breach | custom",
@@ -2056,3 +2111,38 @@ expect {
         layout(s0, 80, 24) == view(s0) and
         Str.contains(wants(s0), "\"v\":1")
 }
+
+# 35. Quarter-test regressions: publish/re-clear cannot farm score, phase
+# resets on vault load, cleared count is preset-only, tape-full refuses.
+expect {
+    s0 = init(0)
+    pub1 = play(s0, ["mode build", "publish"])
+    pub2 = update(pub1, 1, "publish")
+    pub1.score == 40 and pub2.score == 40 and pub2.vaults_published == 1
+}
+expect {
+    s0 = init(0)
+    busted = play(s0, List.repeat("wait", 25))
+    nxt = update(busted, 1, "next")
+    busted.phase == "busted" and nxt.phase == "in_progress" and nxt.run_state == Active
+}
+expect {
+    s0 = init(0)
+    full = { ..s0, command_log: List.repeat("wait", max_command_log) }
+    refused = update(full, 1, "d")
+    refused.player_x == full.player_x and Str.contains(refused.notice, "tape full") and
+        same_model(restore(snapshot(full)), restore(snapshot(refused)))
+}
+
+# Lane QY oracles: single-key aliases and footer buttons drive the
+# same commands as typing them; button clicks record canonically.
+expect {
+    east = update(init(0), 1, "e")
+    dee = update(init(0), 1, "d")
+    east.player_x == dee.player_x and east.player_y == dee.player_y and east.trace_left == dee.trace_left and east.notice == dee.notice
+}
+expect update(init(0), 1, "x").notice == update(init(0), 1, "hack").notice and update(init(0), 1, "x").score == update(init(0), 1, "hack").score
+expect update(init(0), 1, "z").cloak_charges == update(init(0), 1, "cloak").cloak_charges and update(init(0), 1, "z").cloak_turns == update(init(0), 1, "cloak").cloak_turns
+expect same_model(update(init(0), 1, Pointer.click("primary", 18, 13)), update(init(0), 1, "hack"))
+expect same_model(update(init(0), 1, Pointer.click("primary", 1, 13)), update(init(0), 1, "a"))
+expect Str.contains(view(init(0)), "[Hack X]") and same_model(restore(snapshot(update(init(0), 1, Pointer.click("primary", 18, 13)))), update(init(0), 1, "hack"))

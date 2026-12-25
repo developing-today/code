@@ -26,16 +26,6 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-# Park-Miller has 2147483646 nonzero states. Subtract one and
-# reject the incomplete final group before reducing to a range.
-Draw : { rng : U64, index : U64 }
-
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 text_at : List(Str), U64 -> Str
 text_at = |items, i| match List.get(items, i) {
     Ok(s) => s
@@ -46,19 +36,13 @@ text_at = |items, i| match List.get(items, i) {
 # shrinking pool for each card and reserve the same count every hand.
 Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 shoe : U64, U64 -> Shoe
 shoe = |rng, count| {
     pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
     initial = { pool: pool, cards: [], rng: rng }
     List.fold(List.repeat("", count), initial, |s, _v| {
-        pick = sample(s.rng, List.len(s.pool))
-        card = at(s.pool, pick.index)
+        pick = Rng.park_miller_sample(s.rng, List.len(s.pool))
+        card = (List.get(s.pool, pick.index) ?? 0)
         {
             rng: pick.rng,
             cards: List.append(s.cards, card),
@@ -97,12 +81,12 @@ rank = |cards| {
     ranks = List.map_with_index(List.repeat("", 13), |_v, i| i)
     counts = List.map(ranks, |r| List.len(List.keep_if(cards, |c| c % 13 == r)))
     pairs = List.len(List.keep_if(counts, |n| n == 2))
-    high = List.any([0, 10, 11, 12], |i| at(counts, i) == 2)
+    high = List.any([0, 10, 11, 12], |i| (List.get(counts, i) ?? 0) == 2)
     trips = List.any(counts, |n| n == 3)
-    flush = List.all(cards, |c| c / 13 == at(cards, 0) / 13)
-    top = List.all([0, 9, 10, 11, 12], |i| at(counts, i) == 1)
+    flush = List.all(cards, |c| c / 13 == (List.get(cards, 0) ?? 0) / 13)
+    top = List.all([0, 9, 10, 11, 12], |i| (List.get(counts, i) ?? 0) == 1)
     straight = top or List.any([0, 1, 2, 3, 4, 5, 6, 7, 8], |start|
-        List.all([0, 1, 2, 3, 4], |i| at(counts, start + i) == 1))
+        List.all([0, 1, 2, 3, 4], |i| (List.get(counts, start + i) ?? 0) == 1))
     if top and flush { 10 }
     else if straight and flush { 9 }
     else if List.any(counts, |n| n == 4) { 8 }
@@ -123,7 +107,7 @@ label = |r| text_at([
 ], r)
 
 award : U64 -> U64
-award = |r| at([0, 0, 1, 2, 3, 4, 6, 9, 25, 50, 250], r)
+award = |r| (List.get([0, 0, 1, 2, 3, 4, 6, 9, 25, 50, 250], r) ?? 0)
 
 select_at : Model, U64, U64 -> Model
 select_at = |m, choice, pick|
@@ -144,7 +128,7 @@ draw : Model -> Model
 draw = |m| {
     result = List.fold(weights, { cards: [], used: 0 }, |acc, bit| {
         keep = held(m.pick, bit)
-        card = if keep { at(m.cards, List.len(acc.cards)) } else { at(m.reserve, acc.used) }
+        card = if keep { (List.get(m.cards, List.len(acc.cards)) ?? 0) } else { (List.get(m.reserve, acc.used) ?? 0) }
         { cards: List.append(acc.cards, card), used: if keep { acc.used } else { acc.used + 1 } }
     })
     paid = award(rank(result.cards))
@@ -164,7 +148,7 @@ update = |m, _pid, ev|
     else if ev == "a" { select_at(m, (m.choice + 4) % 5, m.pick) }
     else if ev == "d" { select_at(m, (m.choice + 1) % 5, m.pick) }
     else if ev == "z" {
-        bit = at(weights, m.choice)
+        bit = (List.get(weights, m.choice) ?? 0)
         mask = if held(m.pick, bit) { m.pick - bit } else { m.pick + bit }
         select_at(m, m.choice, mask)
     } else { m }

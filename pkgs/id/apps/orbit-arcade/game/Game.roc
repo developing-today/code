@@ -1,4 +1,5 @@
 import lib.RocCap
+import lib.RocJson
 import kit.Tape
 import rng.Rng
 import kit.Record
@@ -176,7 +177,7 @@ substep = |m, step| {
     meets = |d| crosses(ship_before, ship_after, earlier(d, step), d)
     bumps = List.count_if(remaining, meets)
     hull = if bumps >= m.hull { 0 } else { m.hull - bumps }
-    notice = if bumps > 0 { "Debris hit the hull." } else if struck != missing { "Satellite down." } else if wreck != missing { "Debris cleared." } else { m.notice }
+    notice = if bumps > 0 { "Debris hit the hull." } else if struck != missing { "Satellite down. +1 fuel salvaged." } else if wreck != missing { "Debris cleared." } else { m.notice }
     {
         ..m,
         sector: ship_after.sector,
@@ -185,6 +186,7 @@ substep = |m, step| {
         shot,
         hull,
         kills: if struck == missing { m.kills } else { m.kills + 1 },
+        fuel: if struck == missing or m.fuel >= full_fuel { m.fuel } else { m.fuel + 1 },
         wrecks: if wreck == missing { m.wrecks } else { m.wrecks + 1 },
         notice,
     }
@@ -228,7 +230,7 @@ fire = |m|
         if hit == missing {
             settle({ ..fired, shot: here, life: shot_life, notice: "Shot away on ring ${m.ring.to_str()}." })
         } else {
-            settle({ ..fired, satellites: drop_at(m.satellites, hit), kills: m.kills + 1, notice: "Satellite down." })
+            settle({ ..fired, satellites: drop_at(m.satellites, hit), kills: m.kills + 1, fuel: if m.fuel >= full_fuel { m.fuel } else { m.fuel + 1 }, notice: "Satellite down. +1 fuel salvaged." })
         }
     }
 
@@ -238,13 +240,36 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if Str.starts_with(key, "{") { button(m, key) }
+    else if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "s" { capped(burn(m, key)) }
     else if key == "x" { capped(fire(m)) }
     else { m }
+
+# On-screen buttons (bottom row of the view): a click/tap sends the
+# same key the keyboard would, so button play replays identically.
+button : Model, Str -> Model
+button = |m, raw| {
+    match RocJson.decode(raw) {
+        Ok(doc) => {
+            is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+            x = RocJson.get_number_u64_or(doc, "x", 255)
+            y = RocJson.get_number_u64_or(doc, "y", 255)
+            key = if !is_click or y != 8 { "" }
+                else if x < 12 { "w" }
+                else if x < 23 { "s" }
+                else if x < 32 { "x" }
+                else if x < 41 { "v" }
+                else if x < 50 { "reset" }
+                else { "" }
+            if key == "" { m } else { update(m, 1, key) }
+        }
+        Err(_) => m
+    }
+}
 
 score : Model -> U64
 score = |m| {
@@ -276,7 +301,11 @@ view = |m| {
     rings = Str.join_with(List.map([3, 2, 1], |r| orbit_line(m, r)), "\n")
     status = "Satellites ${List.len(m.satellites).to_str()}  Hull ${m.hull.to_str()}  Fuel ${m.fuel.to_str()}  Beat ${m.beats.to_str()} of ${beat_limit.to_str()}"
     hint = if m.path == "" { "W burn out  S burn in  X fire  V level before play" } else { "W burn out  S burn in  X fire" }
-    "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts\n${rings}\n${status}\n${m.notice}\n${hint}"
+    nearest = match List.first(m.satellites) {
+        Ok(t) => "Next satellite: ring ${t.ring.to_str()} sector ${t.sector.to_str()} (you: ring ${m.ring.to_str()} sector ${m.sector.to_str()})${if m.fuel <= 2 and m.phase == "in_progress" { "  LOW FUEL - kills salvage +1" } else { "" }}"
+        Err(_) => "Sky clear."
+    }
+    "GRAVITY GUNNER  ${level(m)}  ${score(m).to_str()} pts\n${rings}\n${status}\n${nearest}\n${m.notice}\n${hint}\n[burn out]  [burn in]  [FIRE]  [level]  [reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -308,17 +337,18 @@ restore = |text| Tape.replay(text, "OA1", { seeds: seed_count, levels: 3, budget
 
 ## ---- tests -------------------------------------------------------------------
 
-## Seed 0 on Normal: six satellites in 26 beats with ten burns and no damage.
+## Seed 0 on Normal: six satellites in 26 beats with ten burns, no
+# damage, and +1 fuel salvaged per kill (12 - 10 + 6 = 8 left).
 route_zero : Str
 route_zero = "w..sx.sx.w...sx.wwx...ssx...........wx...."
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.beats == 26 and out.fuel == 2 and out.hull == 3 and out.kills == 6 and score(out) == 1118 and restore(snapshot(out)) == out
+    out.phase == "won" and out.beats == 26 and out.fuel == 8 and out.hull == 3 and out.kills == 6 and score(out) == 1178 and restore(snapshot(out)) == out
 }
 expect {
     out = play(start(0, 3), "x..sx.wwx.x..s.x.sx..w....sx.ww....x.....sx")
-    out.phase == "won" and out.wrecks == 3 and score(out) == 1182
+    out.phase == "won" and out.wrecks == 3 and out.fuel == 8 and score(out) == 1242
 }
 expect {
     sky = field_for(0)
@@ -366,3 +396,12 @@ expect restore("${snapshot(play(init(0), "x."))}x") == init(0)
 expect restore("OA1104") == init(0) and restore("OA1002") == init(0) and restore("OA1") == init(0) and restore("bad") == init(0)
 expect Str.contains(view(init(0)), "Ring 2 (2/beat) A") and Str.contains(view(init(0)), "V level before play")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
+
+# Buttons: the bottom row burns/fires/resets exactly like the keys.
+click_at : Str, Str -> Str
+click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+expect update(init(0), 1, click_at("3", "8")) == play(init(0), "w")
+expect update(init(0), 1, click_at("25", "8")) == play(init(0), "x")
+expect update(play(init(0), "w"), 1, click_at("43", "8")) == init(0)
+expect update(init(0), 1, click_at("3", "0")) == init(0)
+expect Str.contains(view(init(0)), "[FIRE]") and Str.contains(view(init(0)), "Next satellite: ring 1 sector 17")
