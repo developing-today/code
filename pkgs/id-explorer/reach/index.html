@@ -635,62 +635,73 @@
                 aria-label="Chart of this sector. Tap to steer."
               ></canvas>
             </div>
-            <div class="pad" role="group" aria-label="Hold to sail">
+            <div class="helm-controls" id="sailingHelmControls" data-pad-style="stick">
+              <div id="sailingStick" class="sailing-stick-slot"></div>
+              <div class="pad" role="group" aria-label="Hold to sail">
+                <button
+                  type="button"
+                  data-key="w"
+                  aria-label="North"
+                  aria-keyshortcuts="W"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m12 4 10 15-10-4-10 4z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-key="a"
+                  aria-label="West"
+                  aria-keyshortcuts="A"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m4 12 15-10-4 10 4 10z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-key="s"
+                  aria-label="South"
+                  aria-keyshortcuts="S"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 20 2 5l10 4 10-4z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-key="d"
+                  aria-label="East"
+                  aria-keyshortcuts="D"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M20 12 5 22l4-10L5 2z" />
+                  </svg>
+                </button>
+                <svg class="rose" viewBox="0 0 52 52" aria-hidden="true">
+                  <circle cx="26" cy="26" r="16" fill="none" stroke="#9c83a0" />
+                  <path
+                    fill="#938799"
+                    d="M12 12 26 20l14-8-8 14 8 14-14-8-14 8 8-14z"
+                  />
+                  <path
+                    fill="#ffe298"
+                    d="m26 2 5 19 19 5-19 5-5 19-5-19-19-5 19-5z"
+                  />
+                  <path
+                    fill="#bb7758"
+                    d="m26 2 5 19-5 5zm0 24h24l-19 5zm0 0v24l-5-19zM2 26l19-5 5 5z"
+                  />
+                </svg>
+              </div>
               <button
                 type="button"
-                data-key="w"
-                aria-label="North"
-                aria-keyshortcuts="W"
+                id="sailingPadToggle"
+                class="sailing-pad-toggle"
+                aria-pressed="true"
               >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m12 4 10 15-10-4-10 4z" />
-                </svg>
+                Pad: Stick
               </button>
-              <button
-                type="button"
-                data-key="a"
-                aria-label="West"
-                aria-keyshortcuts="A"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m4 12 15-10-4 10 4 10z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-key="s"
-                aria-label="South"
-                aria-keyshortcuts="S"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 20 2 5l10 4 10-4z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                data-key="d"
-                aria-label="East"
-                aria-keyshortcuts="D"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M20 12 5 22l4-10L5 2z" />
-                </svg>
-              </button>
-              <svg class="rose" viewBox="0 0 52 52" aria-hidden="true">
-                <circle cx="26" cy="26" r="16" fill="none" stroke="#9c83a0" />
-                <path
-                  fill="#938799"
-                  d="M12 12 26 20l14-8-8 14 8 14-14-8-14 8 8-14z"
-                />
-                <path
-                  fill="#ffe298"
-                  d="m26 2 5 19 19 5-19 5-5 19-5-19-19-5 19-5z"
-                />
-                <path
-                  fill="#bb7758"
-                  d="m26 2 5 19-5 5zm0 24h24l-19 5zm0 0v24l-5-19zM2 26l19-5 5 5z"
-                />
-              </svg>
             </div>
           </section>
           <div class="advice">

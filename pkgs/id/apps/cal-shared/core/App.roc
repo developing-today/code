@@ -38,11 +38,18 @@ import lib.RocText
 ##   rounds over grant levels, sync union, Lamport order, conflict heads,
 ##   free/busy merging and revocation. Prompts are fixed hypotheticals and
 ##   never name a live event, uid or title, so a campaign leaks nothing a
-##   `freebusy`/`none` viewer could not already see. While the challenge is
-##   inactive every legacy command, view, record and snapshot is
-##   byte-identical to the pre-challenge app; the HUD, button row and
-##   `challenge` records/snapshot key appear only during or after a
-##   campaign, and legacy snapshots restore with the challenge off.
+##   `freebusy`/`none` viewer could not already see. A nonzero init seed
+##   rotates each round's options (seed 0 keeps the canonical order), a
+##   win followed by `next` raises the level (fewer lives/tries, awards
+##   scaled by level), wrong answers give no too-low/too-high oracle, and
+##   undo never refunds a hint, try, life or point already spent. Junk
+##   input is a loud `ERROR:` that changes nothing but `last_msg` (not
+##   even `steps` or the free/busy flag). The view always carries a
+##   state-aware `Buttons:` row whose labels are exactly the typed
+##   commands; the HUD and `challenge` records/snapshot key appear only
+##   during or after a campaign, legacy snapshots restore challenge-off,
+##   and a challenge snapshot is accepted only inside the reachable
+##   score/lives/tries/streak envelope for its level.
 
 Op : {
     writer : Str,
@@ -77,6 +84,7 @@ ChallengeState : {
     prev_hints : U64,
     prev_streak : U64,
     has_prev : Bool,
+    level : U64,
 }
 
 Model : {
@@ -90,6 +98,7 @@ Model : {
     steps : U64,
     last_msg : Str,
     challenge : ChallengeState,
+    seed : U64,
 }
 
 challenge_off : ChallengeState
@@ -109,6 +118,7 @@ challenge_off = {
     prev_hints: 0,
     prev_streak: 0,
     has_prev: Bool.False,
+    level: 1,
 }
 
 Register : { value : Op, heads : List(Op) }
@@ -169,7 +179,7 @@ default_writer : Str
 default_writer = "alice"
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     oversized: "",
     replicas: [{ name: default_writer, ops: [], seq: 1 }],
     current: default_writer,
@@ -180,6 +190,7 @@ init = |_seed| {
     steps: 0,
     last_msg: "READY cal-shared replica=alice",
     challenge: challenge_off,
+    seed: seed,
 }
 
 wants : Model -> Str
@@ -209,19 +220,24 @@ dispatch = |model, raw_ev| {
         "range" => handle_range(model, cmd.args)
         "freebusy" => handle_freebusy(model, cmd.args)
         "conflicts" => { ..model, last_msg: conflict_report(current_ops(model), model.viewer) }
-        "play" => handle_challenge_start(model)
-        "challenge" => handle_challenge_start(model)
-        "again" => handle_challenge_start(model)
-        "next" => handle_challenge_start(model)
-        "restart" => handle_challenge_start(model)
+        "play" => handle_challenge_start(model, cmd.args, 0)
+        "challenge" => handle_challenge_start(model, cmd.args, 0)
+        "again" => handle_challenge_start(model, cmd.args, 1)
+        "next" => handle_challenge_start(model, cmd.args, 1)
+        "restart" => handle_challenge_start(model, cmd.args, 0)
         "answer" => handle_challenge_answer(model, cmd.args)
         "guess" => handle_challenge_answer(model, cmd.args)
-        "hint" => handle_challenge_hint(model)
-        "clue" => handle_challenge_hint(model)
-        "undo" => handle_challenge_undo(model)
-        "score" => handle_challenge_score(model)
-        "help" => { ..model, last_msg: if model.challenge.phase == 0 { help_text } else { challenge_help_text } }
-        "quit" => handle_quit(model)
+        "hint" => handle_challenge_hint(model, cmd.args)
+        "clue" => handle_challenge_hint(model, cmd.args)
+        "undo" => handle_challenge_undo(model, cmd.args)
+        "score" => handle_challenge_score(model, cmd.args)
+        "help" =>
+            if List.is_empty(cmd.args) {
+                { ..model, last_msg: if model.challenge.phase == 0 { help_text } else { challenge_help_text } }
+            } else {
+                { ..model, last_msg: "ERROR: help takes no arguments" }
+            }
+        "quit" => handle_quit(model, cmd.args)
         "1" => handle_bare_answer(model, 1)
         "2" => handle_bare_answer(model, 2)
         "3" => handle_bare_answer(model, 3)
@@ -230,6 +246,10 @@ dispatch = |model, raw_ev| {
     }
     if cmd.command == "" {
         next
+    } else if Str.starts_with(next.last_msg, "ERROR:") {
+        # Junk / refused input: loud ERROR, and nothing else moves - not
+        # steps, not the free/busy flag, not the campaign, not the log.
+        { ..next, steps: model.steps, show_freebusy: model.show_freebusy }
     } else if cmd.command == "freebusy" {
         { ..next, steps: next.steps + 1 }
     } else {
@@ -241,7 +261,7 @@ help_text : Str
 help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge | answer <n> or bare 1-4 | hint | undo | next | score | quit (exits challenge)"
+challenge_help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | play/challenge/restart (level 1) | answer <n> or bare 1-4 | hint | undo (never refunds hints/tries/lives/points) | next (after a win: level up; after a loss: retry level) | score | quit (exits challenge)"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -437,17 +457,74 @@ handle_freebusy = |model, args| {
 # live replicas, grants and viewers never move the answers, and no prompt,
 # option, hint or banner ever names a live event, uid or title: a campaign
 # run by a freebusy/none viewer therefore leaks nothing the projection
-# would not show. Three lives, three tries per round, staged hints shave
-# 15 points each off the round award, a miss costs 10 points and the
-# streak, one-step undo, next/play/restart restarts after a win or loss,
-# quit exits to the legacy surface. Legacy calendar commands keep working
-# (still grant-filtered) during a campaign and never touch this state.
+# would not show. Lives/tries shrink as the level rises, staged hints
+# shave 15 points each off the round award, a miss costs 10 points and the
+# streak, one-step undo that never refunds spent hints/tries/lives/
+# points, next levels up after a win (fewer lives/tries, awards scaled
+# by level, cap 5) and retries the level after a loss, play/restart
+# returns to level 1, quit exits to the legacy surface. A nonzero seed
+# rotates the options so memorised positions do not transfer. Legacy
+# calendar commands keep working (still grant-filtered) during a
+# campaign and never touch this state; starting/restarting a campaign
+# likewise never touches replicas, viewer or range.
 
-challenge_button_row : Str
-challenge_button_row = "[Play] [Hint] [Next] [Quit] [Help]"
+## State-aware button commands: every label is exactly a typed command,
+## and dead buttons (play/next mid-round, hint with none left, undo with
+## nothing to undo, answers after the campaign) are simply absent.
+challenge_button_commands : Model -> List(Str)
+challenge_button_commands = |model| {
+    ch = model.challenge
+    if ch.phase == 1 {
+        hint_btn = if ch.hints < 3 { ["hint"] } else { [] }
+        undo_btn = if ch.has_prev { ["undo"] } else { [] }
+        List.concat(List.concat(["1", "2", "3", "4"], hint_btn), List.concat(undo_btn, ["score", "quit", "help"]))
+    } else if ch.phase == 2 or ch.phase == 3 {
+        ["next", "restart", "score", "quit", "help"]
+    } else {
+        ["play", "syncall", "freebusy", "conflicts", "help", "quit"]
+    }
+}
+
+challenge_buttons : Model -> Str
+challenge_buttons = |model| "Buttons: ${Str.join_with(challenge_button_commands(model), " | ")}"
 
 challenge_goal : Str
-challenge_goal = "Goal: clear 6 shared-calendar rounds - grants, sync union, Lamport order, conflict heads, free/busy merging, revocation."
+challenge_goal = "Goal: clear 6 shared-calendar rounds - grants, sync union, Lamport order, conflict heads, free/busy merging, revocation. Win, then next raises the level."
+
+## Escalation by level (1-5): fewer lives, then fewer tries, awards and
+## penalties scaled by the level in settle_challenge_answer.
+challenge_lives_for : U64 -> U64
+challenge_lives_for = |level| if level >= 4 { 1 } else if level >= 2 { 2 } else { 3 }
+
+challenge_tries_for : U64 -> U64
+challenge_tries_for = |level| if level >= 3 { 2 } else { 3 }
+
+## Best score reachable after clearing `completed` rounds at `level`:
+## sum over rounds of (50 + 50*round + 10*streak) = 40n + 30n(n+1).
+challenge_max_score : U64, U64 -> U64
+challenge_max_score = |level, completed| (40 * completed + 30 * completed * (completed + 1)) * level
+
+## A nonzero seed rotates each round's options; seed 0 is canonical.
+challenge_rotation : U64, U64, U64 -> U64
+challenge_rotation = |seed, level, round_no|
+    if seed == 0 { 0 } else { (seed % 4 + round_no + level) % 4 }
+
+challenge_options_for : U64, U64, U64 -> List(Str)
+challenge_options_for = |seed, level, round_no| {
+    opts = challenge_options(round_no)
+    rot = challenge_rotation(seed, level, round_no)
+    List.concat(List.drop_first(opts, rot), List.take_first(opts, rot))
+}
+
+challenge_correct_for : U64, U64, U64 -> U64
+challenge_correct_for = |seed, level, round_no| {
+    base = challenge_correct(round_no)
+    if base == 0 {
+        0
+    } else {
+        (base - 1 + 4 - challenge_rotation(seed, level, round_no)) % 4 + 1
+    }
+}
 
 challenge_question : U64 -> Str
 challenge_question = |round_no|
@@ -565,8 +642,10 @@ challenge_grade = |score|
         "B"
     } else if score >= 500 {
         "C"
-    } else {
+    } else if score >= 200 {
         "D"
+    } else {
+        "F"
     }
 
 challenge_phase_name : U64 -> Str
@@ -584,7 +663,7 @@ challenge_phase_name = |phase|
 challenge_hud : Model -> Str
 challenge_hud = |model| {
     ch = model.challenge
-    "CHALLENGE ${challenge_phase_name(ch.phase)} Round ${U64.to_str(ch.round_no)}/6 Score=${U64.to_str(ch.score)} Lives=${U64.to_str(ch.lives)} Tries=${U64.to_str(ch.tries)} Streak=${U64.to_str(ch.streak)} Hints=${U64.to_str(ch.hints)}/3 ${challenge_goal}"
+    "CHALLENGE ${challenge_phase_name(ch.phase)} Round ${U64.to_str(ch.round_no)}/6 Level=${U64.to_str(ch.level)} Score=${U64.to_str(ch.score)} Lives=${U64.to_str(ch.lives)} Tries=${U64.to_str(ch.tries)} Streak=${U64.to_str(ch.streak)} Hints=${U64.to_str(ch.hints)}/3 ${challenge_goal}"
 }
 
 challenge_danger_line : ChallengeState -> Str
@@ -594,7 +673,7 @@ challenge_danger_line = |ch|
     } else if ch.phase == 1 and ch.tries == 1 {
         "DANGER: last try on this round - a miss costs a life."
     } else if ch.phase == 1 and ch.lives == 1 {
-        "DANGER: last life - three misses end the campaign."
+        "DANGER: last life - running out of tries ends the campaign."
     } else {
         ""
     }
@@ -609,7 +688,7 @@ challenge_prompt_lines : Model -> List(Str)
 challenge_prompt_lines = |model| {
     ch = model.challenge
     if ch.phase == 1 {
-        opts = challenge_options(ch.round_no)
+        opts = challenge_options_for(model.seed, ch.level, ch.round_no)
         opt_lines = List.map_with_index(opts, |opt, idx| "${U64.to_str(idx + 1)}) ${opt}")
         head = [
             challenge_hud(model),
@@ -618,21 +697,19 @@ challenge_prompt_lines = |model| {
         danger = challenge_danger_line(ch)
         with_opts = List.concat(head, opt_lines)
         if danger == "" {
-            List.append(with_opts, challenge_button_row)
+            with_opts
         } else {
-            List.append(List.append(with_opts, danger), challenge_button_row)
+            List.append(with_opts, danger)
         }
     } else if ch.phase == 2 {
         [
             challenge_hud(model),
-            "YOU WIN! Cleared 6/6 rounds. Final score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)}. Type next to play again or quit to exit.",
-            challenge_button_row,
+            "YOU WIN! Cleared 6/6 rounds at level ${U64.to_str(ch.level)}. Final score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score / ch.level)}. Type next for level ${U64.to_str(RocNum.min_u64(ch.level + 1, 5))}, restart for level 1, or quit to exit.",
         ]
     } else if ch.phase == 3 {
         [
             challenge_hud(model),
-            "GAME OVER on round ${U64.to_str(ch.round_no)}/6. Final score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score)}. Type next to retry or quit to exit.",
-            challenge_button_row,
+            "GAME OVER on round ${U64.to_str(ch.round_no)}/6 at level ${U64.to_str(ch.level)}. Final score=${U64.to_str(ch.score)} grade=${challenge_grade(ch.score / ch.level)}. Type next to retry this level, restart for level 1, or quit to exit.",
         ]
     } else {
         []
@@ -652,74 +729,107 @@ challenge_save_prev = |ch| {
     has_prev: Bool.True,
 }
 
-handle_challenge_start : Model -> Model
-handle_challenge_start = |model| {
-    if model.challenge.phase == 1 {
+## mode 0 = play/challenge/restart (fresh level 1); mode 1 = next/again
+## (level up after a win, retry the level after a loss, start at level 1
+## when inactive). Mid-round both are refused: no reset farming, and the
+## calendar setup (replicas/viewer/range) is never touched either way.
+handle_challenge_start : Model, List(Str), U64 -> Model
+handle_challenge_start = |model, args, mode| {
+    ch = model.challenge
+    if !List.is_empty(args) {
+        { ..model, last_msg: "ERROR: play/next/restart take no arguments" }
+    } else if ch.phase == 1 {
         {
             ..model,
-            last_msg: "ERROR: finish round ${U64.to_str(model.challenge.round_no)}/6 first: answer <n>, hint, undo, or quit. Next restarts after a win or loss.",
+            last_msg: "ERROR: finish round ${U64.to_str(ch.round_no)}/6 first: answer <n>, hint, undo, or quit. Next levels up after a win and retries after a loss.",
         }
     } else {
-        started = { ..challenge_off, phase: 1, round_no: 1 }
+        level =
+            if mode == 1 and ch.phase == 2 {
+                RocNum.min_u64(ch.level + 1, 5)
+            } else if mode == 1 and ch.phase == 3 {
+                ch.level
+            } else {
+                1
+            }
+        started = {
+            ..challenge_off,
+            phase: 1,
+            round_no: 1,
+            level: level,
+            lives: challenge_lives_for(level),
+            tries: challenge_tries_for(level),
+        }
         {
             ..model,
             challenge: started,
-            last_msg: "CHALLENGE Round 1/6 Score=0 Lives=3 Tries=3 Streak=0 ${challenge_goal} ${challenge_question(1)} Answer with answer <n> or bare 1-4.",
+            last_msg: "CHALLENGE Round 1/6 Level=${U64.to_str(level)} Score=0 Lives=${U64.to_str(started.lives)} Tries=${U64.to_str(started.tries)} Streak=0 ${challenge_goal} ${challenge_question(1)} Answer with answer <n> or bare 1-4.",
         }
     }
 }
 
-handle_challenge_score : Model -> Model
-handle_challenge_score = |model| {
-    if model.challenge.phase == 0 {
-        { ..model, last_msg: "No challenge running. Type play to start the 6-round challenge." }
+handle_challenge_score : Model, List(Str) -> Model
+handle_challenge_score = |model, args| {
+    if !List.is_empty(args) {
+        { ..model, last_msg: "ERROR: score takes no arguments" }
+    } else if model.challenge.phase == 0 {
+        { ..model, last_msg: "ERROR: no challenge running. Type play to start the 6-round challenge." }
     } else {
         { ..model, last_msg: challenge_hud(model) }
     }
 }
 
-handle_challenge_hint : Model -> Model
-handle_challenge_hint = |model| {
+handle_challenge_hint : Model, List(Str) -> Model
+handle_challenge_hint = |model, args| {
     ch = model.challenge
-    if ch.phase != 1 {
-        { ..model, last_msg: "Type play first; hints belong to a running round." }
+    if !List.is_empty(args) {
+        { ..model, last_msg: "ERROR: hint takes no arguments" }
+    } else if ch.phase != 1 {
+        { ..model, last_msg: "ERROR: type play first; hints belong to a running round." }
     } else if ch.hints >= 3 {
-        {
-            ..model,
-            last_msg: "HINT 3/3: ${challenge_hint_text(ch.round_no, 3)} No hints left on this round.",
-        }
+        { ..model, last_msg: "ERROR: No hints left on this round." }
     } else {
         hints = ch.hints + 1
         next_ch = { ..challenge_save_prev(ch), hints: hints }
         {
             ..model,
             challenge: next_ch,
-            last_msg: "HINT ${U64.to_str(hints)}/3 (-15 off this round award): ${challenge_hint_text(ch.round_no, hints)}",
+            last_msg: "HINT ${U64.to_str(hints)}/3 (-${U64.to_str(15 * ch.level)} off this round award): ${challenge_hint_text(ch.round_no, hints)}",
         }
     }
 }
 
-handle_challenge_undo : Model -> Model
-handle_challenge_undo = |model| {
+## One-step undo of position only: it rewinds round/phase/streak/score
+## gains, but never refunds what was spent to learn something - hints
+## stay bought (max), tries and lives stay spent (min), points lost to a
+## miss stay lost (min score), and a won/lost campaign cannot be undone
+## back to life. Probing with undo therefore costs exactly as much as
+## probing without it.
+handle_challenge_undo : Model, List(Str) -> Model
+handle_challenge_undo = |model, args| {
     ch = model.challenge
-    if ch.phase == 0 or !ch.has_prev {
-        { ..model, last_msg: "Nothing to undo." }
+    if !List.is_empty(args) {
+        { ..model, last_msg: "ERROR: undo takes no arguments" }
+    } else if ch.phase != 1 {
+        { ..model, last_msg: "ERROR: nothing to undo outside a running round." }
+    } else if !ch.has_prev {
+        { ..model, last_msg: "ERROR: nothing to undo." }
     } else {
         restored = {
             ..ch,
             phase: ch.prev_phase,
             round_no: ch.prev_round_no,
-            score: ch.prev_score,
-            lives: ch.prev_lives,
-            tries: ch.prev_tries,
-            hints: ch.prev_hints,
-            streak: ch.prev_streak,
+            score: RocNum.min_u64(ch.score, ch.prev_score),
+            lives: RocNum.min_u64(ch.lives, ch.prev_lives),
+            tries: RocNum.min_u64(ch.tries, ch.prev_tries),
+            hints: RocNum.max_u64(ch.hints, ch.prev_hints),
+            streak: RocNum.min_u64(ch.streak, ch.prev_streak),
             has_prev: Bool.False,
         }
         {
             ..model,
             challenge: restored,
-            last_msg: "UNDO Round ${U64.to_str(restored.round_no)}/6 Score=${U64.to_str(restored.score)} Lives=${U64.to_str(restored.lives)} Tries=${U64.to_str(restored.tries)}",
+            last_msg: "UNDO Round ${U64.to_str(restored.round_no)}/6 Score=${U64.to_str(restored.score)} Lives=${U64.to_str(restored.lives)} Tries=${U64.to_str(restored.tries)} Hints=${U64.to_str(restored.hints)}/3 (spent hints/tries/lives/points are not refunded)",
         }
     }
 }
@@ -727,7 +837,9 @@ handle_challenge_undo = |model| {
 handle_challenge_answer : Model, List(Str) -> Model
 handle_challenge_answer = |model, args| {
     if model.challenge.phase != 1 {
-        { ..model, last_msg: "Type play to start a round, then answer <n> or bare 1-4." }
+        { ..model, last_msg: "ERROR: type play to start a round, then answer <n> or bare 1-4." }
+    } else if List.len(args) != 1 {
+        { ..model, last_msg: "ERROR: answer takes exactly one argument, 1-4. That try was not used." }
     } else {
         pick = RocText.digits_u64_or(arg(args, 0), 12, 999)
         if pick < 1 or pick > 4 {
@@ -751,9 +863,11 @@ handle_bare_answer = |model, pick| {
 
 ## Legacy quit is byte-identical while inactive; during/after a campaign
 ## quit leaves the challenge and restores the legacy surface.
-handle_quit : Model -> Model
-handle_quit = |model| {
-    if model.challenge.phase == 0 {
+handle_quit : Model, List(Str) -> Model
+handle_quit = |model, args| {
+    if !List.is_empty(args) {
+        { ..model, last_msg: "ERROR: quit takes no arguments" }
+    } else if model.challenge.phase == 0 {
         { ..model, last_msg: "BYE cal-shared" }
     } else {
         {
@@ -767,16 +881,16 @@ handle_quit = |model| {
 settle_challenge_answer : Model, U64 -> Model
 settle_challenge_answer = |model, pick| {
     ch = challenge_save_prev(model.challenge)
-    correct = challenge_correct(ch.round_no)
+    correct = challenge_correct_for(model.seed, ch.level, ch.round_no)
     if pick == correct {
-        award = 50 + 50 * ch.round_no + 10 * ch.streak - 15 * ch.hints
+        award = (50 + 50 * ch.round_no + 10 * ch.streak - 15 * ch.hints) * ch.level
         score = ch.score + award
         if ch.round_no >= 6 {
             next_ch = { ..ch, phase: 2, score: score, streak: ch.streak + 1 }
             {
                 ..model,
                 challenge: next_ch,
-                last_msg: "RIGHT! +${U64.to_str(award)} points. YOU WIN! Final score=${U64.to_str(score)} grade=${challenge_grade(score)}. Type next to play again or quit to exit.",
+                last_msg: "RIGHT! +${U64.to_str(award)} points. YOU WIN! Final score=${U64.to_str(score)} grade=${challenge_grade(score / ch.level)}. Type next for level ${U64.to_str(RocNum.min_u64(ch.level + 1, 5))}, restart for level 1, or quit to exit.",
             }
         } else {
             next_round = ch.round_no + 1
@@ -784,7 +898,7 @@ settle_challenge_answer = |model, pick| {
                 ..ch,
                 round_no: next_round,
                 score: score,
-                tries: 3,
+                tries: challenge_tries_for(ch.level),
                 hints: 0,
                 streak: ch.streak + 1,
             }
@@ -795,22 +909,24 @@ settle_challenge_answer = |model, pick| {
             }
         }
     } else {
-        direction = if pick < correct { "too low" } else { "too high" }
-        score = if ch.score >= 10 { ch.score - 10 } else { 0 }
+        # No too-low/too-high oracle: a miss says only that it missed, so
+        # elimination costs a try per option exactly as priced.
+        penalty = 10 * ch.level
+        score = if ch.score >= penalty { ch.score - penalty } else { 0 }
         tries = ch.tries - 1
         if tries > 0 {
             next_ch = { ..ch, score: score, tries: tries, streak: 0 }
             {
                 ..model,
                 challenge: next_ch,
-                last_msg: "WRONG: option ${U64.to_str(pick)} is ${direction}. -10 points. Tries left=${U64.to_str(tries)} Lives=${U64.to_str(ch.lives)} Score=${U64.to_str(score)}.${challenge_danger(next_ch)}",
+                last_msg: "WRONG: option ${U64.to_str(pick)} is not correct. -${U64.to_str(penalty)} points. Tries left=${U64.to_str(tries)} Lives=${U64.to_str(ch.lives)} Score=${U64.to_str(score)}.${challenge_danger(next_ch)}",
             }
         } else if ch.lives > 1 {
             lives = ch.lives - 1
             next_ch = {
                 ..ch,
                 score: score,
-                tries: 3,
+                tries: challenge_tries_for(ch.level),
                 hints: 0,
                 streak: 0,
                 lives: lives,
@@ -818,7 +934,7 @@ settle_challenge_answer = |model, pick| {
             {
                 ..model,
                 challenge: next_ch,
-                last_msg: "WRONG: option ${U64.to_str(pick)} is ${direction}. Out of tries - that costs a life. Lives left=${U64.to_str(lives)} Score=${U64.to_str(score)}. Retry round ${U64.to_str(ch.round_no)}/6: ${challenge_question(ch.round_no)}${challenge_danger(next_ch)}",
+                last_msg: "WRONG: option ${U64.to_str(pick)} is not correct. Out of tries - that costs a life. Lives left=${U64.to_str(lives)} Score=${U64.to_str(score)}. Retry round ${U64.to_str(ch.round_no)}/6: ${challenge_question(ch.round_no)}${challenge_danger(next_ch)}",
             }
         } else {
             next_ch = {
@@ -832,7 +948,7 @@ settle_challenge_answer = |model, pick| {
             {
                 ..model,
                 challenge: next_ch,
-                last_msg: "WRONG: option ${U64.to_str(pick)} is ${direction}. Out of tries and out of lives. GAME OVER Final score=${U64.to_str(score)} grade=${challenge_grade(score)}. Type next to retry or quit to exit.",
+                last_msg: "WRONG: option ${U64.to_str(pick)} is not correct. Out of tries and out of lives. GAME OVER Final score=${U64.to_str(score)} grade=${challenge_grade(score / ch.level)}. Type next to retry this level, restart for level 1, or quit to exit.",
             }
         }
     }
@@ -1115,6 +1231,7 @@ layout = |model, width, height| {
                     Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
                 ],
                 List.concat(challenge_nodes, [
+                    Ui.text(challenge_buttons(model)),
                     Ui.status_bar_text(
                         "cal-shared",
                         "replica=${model.current} viewer=${model.viewer} visible=${U64.to_str(List.len(seen))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
@@ -1123,22 +1240,9 @@ layout = |model, width, height| {
             ),
         ),
     ])
-    legacy_actions = [
-        Ui.action("syncall", "syncall", "Sync all replicas"),
-        Ui.action("freebusy", "freebusy", "Free/busy"),
-        Ui.action("conflicts", "conflicts", "Conflicts"),
-    ]
-    actions = if model.challenge.phase == 0 {
-        legacy_actions
-    } else {
-        List.concat(legacy_actions, [
-            Ui.action("challenge_play", "play", "Play"),
-            Ui.action("challenge_hint", "hint", "Hint"),
-            Ui.action("challenge_next", "next", "Next"),
-            Ui.action("challenge_quit", "quit", "Quit"),
-            Ui.action("challenge_help", "help", "Help"),
-        ])
-    }
+    # Deck/text-box/terminal actions mirror the Buttons row exactly:
+    # id, command and label are all the typed command, state-aware.
+    actions = List.map(challenge_button_commands(model), |cmd| Ui.action("cmd_${cmd}", cmd, cmd))
     Ui.render_json(Ui.doc("Shared calendar", root, actions))
 }
 
@@ -1153,11 +1257,12 @@ stdio_view = |model| {
         []
     }
     base_lines = List.concat(List.concat(List.prepend(lines, header), [model.last_msg]), extra)
-    if model.challenge.phase == 0 {
-        Line.format_lines(base_lines)
+    with_challenge = if model.challenge.phase == 0 {
+        base_lines
     } else {
-        Line.format_lines(List.concat(base_lines, challenge_prompt_lines(model)))
+        List.concat(base_lines, challenge_prompt_lines(model))
     }
+    Line.format_lines(List.append(with_challenge, challenge_buttons(model)))
 }
 
 # --- Records, snapshot, restore --------------------------------------------
@@ -1169,6 +1274,7 @@ encode_challenge_json = |model| {
         { key: "status", value: RocJson.String(challenge_phase_name(ch.phase)) },
         { key: "goal", value: RocJson.String(challenge_goal) },
         { key: "round", value: RocJson.Number(U64.to_str(ch.round_no)) },
+        { key: "level", value: RocJson.Number(U64.to_str(ch.level)) },
         { key: "rounds", value: RocJson.Number("6") },
         { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
         { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
@@ -1177,9 +1283,9 @@ encode_challenge_json = |model| {
         { key: "hints", value: RocJson.Number(U64.to_str(ch.hints)) },
         {
             key: "grade",
-            value: RocJson.String(if ch.phase == 2 or ch.phase == 3 { challenge_grade(ch.score) } else { "" }),
+            value: RocJson.String(if ch.phase == 2 or ch.phase == 3 { challenge_grade(ch.score / ch.level) } else { "" }),
         },
-        { key: "buttons", value: RocJson.String(challenge_button_row) },
+        { key: "buttons", value: RocJson.String(challenge_buttons(model)) },
     ])
 }
 
@@ -1197,6 +1303,7 @@ records = |model| {
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "freebusy", value: RocJson.String(freebusy_ics(model, model.viewer)) },
+        { key: "buttons", value: RocJson.String(challenge_buttons(model)) },
     ]
     all_fields = if model.challenge.phase == 0 {
         fields
@@ -1278,10 +1385,15 @@ save_model = |model| {
             ]))),
         },
     ]
-    all_fields = if model.challenge.phase == 0 {
+    with_seed = if model.seed == 0 {
         fields
     } else {
-        List.append(fields, { key: "challenge", value: encode_challenge_state_json(model) })
+        List.append(fields, { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) })
+    }
+    all_fields = if model.challenge.phase == 0 {
+        with_seed
+    } else {
+        List.append(with_seed, { key: "challenge", value: encode_challenge_state_json(model) })
     }
     encode_snapshot(RocJson.Object(all_fields))
 }
@@ -1305,12 +1417,20 @@ encode_challenge_state_json = |model| {
         { key: "prev_hints", value: RocJson.Number(U64.to_str(ch.prev_hints)) },
         { key: "prev_streak", value: RocJson.Number(U64.to_str(ch.prev_streak)) },
         { key: "has_prev", value: RocJson.Bool(ch.has_prev) },
+        { key: "level", value: RocJson.Number(U64.to_str(ch.level)) },
     ])
 }
 
-## Legacy snapshots carry no challenge key and restore challenge-off.
-## A present-but-out-of-range challenge object also restores off rather
-## than inventing a campaign.
+## Legacy snapshots carry no challenge key and restore challenge-off;
+## pre-level challenge snapshots default to level 1. A present challenge
+## object is accepted only inside the reachable envelope for its level
+## (score no more than clearing the completed rounds could have banked,
+## lives/tries within the level caps, streak no longer than the rounds
+## cleared, terminal phases in their only reachable shapes, and a live
+## undo state that is itself a reachable playing state); anything else
+## restores off rather than inventing a campaign. (A snapshot has no
+## secret, so a state inside the envelope is indistinguishable from a
+## played one - the envelope is what stops invented scores/lives.)
 decode_challenge : RocJson -> ChallengeState
 decode_challenge = |obj| match RocJson.get(obj, "challenge") {
     Err(_) => challenge_off
@@ -1329,18 +1449,29 @@ decode_challenge = |obj| match RocJson.get(obj, "challenge") {
         prev_tries = RocJson.get_u64_or(c, "prev_tries", 99)
         prev_hints = RocJson.get_u64_or(c, "prev_hints", 99)
         prev_streak = RocJson.get_u64_or(c, "prev_streak", 99)
+        has_prev = RocJson.get_bool_or(c, "has_prev", Bool.False)
+        level = RocJson.get_u64_or(c, "level", 1)
+        completed = if phase == 2 { 6 } else if round_no >= 1 and round_no <= 6 { round_no - 1 } else { 0 }
+        prev_completed = if prev_round_no >= 1 and prev_round_no <= 6 { prev_round_no - 1 } else { 0 }
         valid = (
             phase >= 1 and phase <= 3
                 and round_no >= 1 and round_no <= 6
-                and score <= 100000 and lives <= 3 and tries <= 3
-                and hints <= 3 and streak <= 6
-                and prev_phase <= 3 and prev_round_no <= 6
-                and prev_score <= 100000 and prev_lives <= 3
-                and prev_tries <= 3 and prev_hints <= 3 and prev_streak <= 6
-                and (phase != 1 or (lives >= 1 and tries >= 1))
-                and (prev_phase != 1 or (prev_lives >= 1 and prev_tries >= 1))
-                and (phase != 2 or round_no == 6)
-                and (phase != 3 or lives == 0)
+                and level >= 1 and level <= 5
+                and score <= challenge_max_score(level, completed)
+                and lives <= challenge_lives_for(level)
+                and tries <= challenge_tries_for(level)
+                and hints <= 3
+                and (phase != 1 or (lives >= 1 and tries >= 1 and streak <= completed))
+                and (phase != 2 or (round_no == 6 and lives >= 1 and tries >= 1 and streak >= 1 and streak <= 6))
+                and (phase != 3 or (lives == 0 and tries == 0 and streak == 0))
+                and (!has_prev or (
+                    prev_phase == 1
+                        and prev_round_no >= 1 and prev_round_no <= 6
+                        and prev_score <= challenge_max_score(level, prev_completed)
+                        and prev_lives >= 1 and prev_lives <= challenge_lives_for(level)
+                        and prev_tries >= 1 and prev_tries <= challenge_tries_for(level)
+                        and prev_hints <= 3 and prev_streak <= prev_completed
+                ))
         )
         if valid {
             {
@@ -1358,7 +1489,8 @@ decode_challenge = |obj| match RocJson.get(obj, "challenge") {
                 prev_tries: prev_tries,
                 prev_hints: prev_hints,
                 prev_streak: prev_streak,
-                has_prev: RocJson.get_bool_or(c, "has_prev", Bool.False),
+                has_prev: has_prev,
+                level: level,
             }
         } else {
             challenge_off
@@ -1401,6 +1533,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-shared")),
                     challenge: decode_challenge(obj),
+                    seed: RocJson.get_u64_or(obj, "seed", 0),
                 }
             }
         }
@@ -1793,16 +1926,18 @@ expect {
 }
 
 # Challenge win to completion: exact options (answer <n> and bare 1-4)
-# clear all 6 rounds for a perfect 1500 / grade S, HUD and the button row
-# appear in the semantic view and stdio, records carry the challenge, and
-# next restarts. The campaign never touches the operation log.
+# clear all 6 rounds for a perfect 1500 / grade S, HUD and the verbatim
+# state-aware Buttons row appear in the semantic view and stdio, records
+# carry the challenge, and next levels up. The campaign never touches
+# the operation log.
 expect {
     m1 = update(init(0), 1, "play")
     won = run(m1, ["answer 2", "3", "answer 1", "4", "answer 3", "2"])
     m1.challenge.phase == 1
-    and Str.contains(view(m1), "[Play] [Hint] [Next] [Quit] [Help]")
+    and Str.contains(view(m1), "Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help")
     and Str.contains(view(m1), "CHALLENGE playing Round 1/6")
-    and Str.contains(stdio_view(m1), "[Play] [Hint] [Next] [Quit] [Help]")
+    and Str.contains(stdio_view(m1), "Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help")
+    and Str.contains(stdio_view(won), "Buttons: next | restart | score | quit | help")
     and Str.contains(records(m1), "\"challenge\":{\"status\":\"playing\"")
     and won.challenge.phase == 2
     and won.challenge.score == 1500
@@ -1815,11 +1950,15 @@ expect {
     and update(won, 1, "next").challenge.phase == 1
     and update(won, 1, "next").challenge.round_no == 1
     and update(won, 1, "next").challenge.score == 0
+    and update(won, 1, "next").challenge.level == 2
+    and update(won, 1, "next").challenge.lives == 2
+    and update(won, 1, "restart").challenge.level == 1
+    and update(won, 1, "restart").challenge.lives == 3
 }
 
 # Challenge lose to completion: wrong options cost tries, then lives;
 # DANGER shows on the last try and on the last try of the last life;
-# game-over banner and grade D, then next restarts with 3 lives.
+# game-over banner and grade F, then next retries the level with 3 lives.
 expect {
     m1 = update(init(0), 1, "challenge")
     m3 = run(m1, ["answer 1", "answer 1"])
@@ -1838,13 +1977,17 @@ expect {
     and lost.challenge.phase == 3
     and lost.challenge.lives == 0
     and Str.contains(lost.last_msg, "GAME OVER")
-    and Str.contains(lost.last_msg, "grade=D")
+    and Str.contains(lost.last_msg, "grade=F")
     and Str.contains(stdio_view(lost), "GAME OVER")
     and update(lost, 1, "next").challenge.phase == 1
     and update(lost, 1, "next").challenge.lives == 3
+    and update(lost, 1, "next").challenge.level == 1
+    and challenge_grade(0) == "F"
+    and challenge_grade(200) == "D"
 }
 
-# Hint cost and cap, one-step undo, snapshot round-trip mid-campaign
+# Hint cost and cap, one-step undo (hints stay bought), snapshot
+# round-trip mid-campaign
 # (including undo state), quit back to the legacy surface, and legacy
 # snapshots (no challenge key) restoring challenge-off with the legacy
 # help, quit and bare-digit replies byte-identical.
@@ -1863,7 +2006,7 @@ expect {
     and hinted_win_round.challenge.score == 85
     and capped.challenge.hints == 3
     and Str.contains(capped.last_msg, "No hints left")
-    and undone.challenge.hints == 0
+    and undone.challenge.hints == 1
     and m2.challenge.round_no == 2
     and m2.challenge.score == 100
     and snapshot(rt) == snapshot(m2)
@@ -1874,13 +2017,14 @@ expect {
     and quit_m.challenge.phase == 0
     and !Str.contains(snapshot(quit_m), "\"challenge\"")
     and !Str.contains(records(quit_m), "\"challenge\"")
-    and !Str.contains(view(quit_m), "[Play]")
-    and !Str.contains(stdio_view(quit_m), "[Play]")
+    and Str.contains(view(quit_m), "Buttons: play | syncall | freebusy | conflicts | help | quit")
+    and Str.contains(stdio_view(quit_m), "Buttons: play | syncall | freebusy | conflicts | help | quit")
     and legacy.challenge.phase == 0
     and legacy.current == "alice"
     and !Str.contains(snapshot(init(0)), "\"challenge\"")
     and !Str.contains(records(init(0)), "\"challenge\"")
-    and !Str.contains(view(init(0)), "[Play]")
+    and Str.contains(view(init(0)), "Buttons: play | syncall | freebusy | conflicts | help | quit")
+    and !Str.contains(snapshot(init(0)), "\"seed\"")
     and !Str.contains(stdio_view(init(0)), "CHALLENGE")
     and update(init(0), 1, "help").last_msg == help_text
     and update(init(0), 1, "quit").last_msg == "BYE cal-shared"
@@ -1908,4 +2052,106 @@ expect {
     and m3.challenge.round_no == 1
     and Str.contains(m3.last_msg, "SYNCED all")
     and replica_digest(m3, "alice") == replica_digest(granted, "alice")
+}
+
+# No oracle, no undo refund: a miss never says too low/high, undoing a
+# hint/wrong answer keeps the hint bought, the try spent and the points
+# lost, a won campaign cannot be undone back to life, and junk input is
+# a loud ERROR that moves nothing but last_msg (steps and the free/busy
+# flag included).
+expect {
+    m1 = update(init(0), 1, "play")
+    wrong = update(m1, 1, "answer 1")
+    probed = run(wrong, ["undo", "answer 1"])
+    hinted = run(m1, ["hint", "undo"])
+    m2 = update(m1, 1, "answer 2")
+    missed2 = update(m2, 1, "answer 1")
+    undone2 = update(missed2, 1, "undo")
+    recovered = update(undone2, 1, "answer 3")
+    won = run(m1, ["answer 2", "3", "answer 1", "4", "answer 3", "2"])
+    fb = run(granted, ["freebusy bob"])
+    junk = update(fb, 1, "frobnicate x")
+    junk2 = run(m1, ["answer 2 junk", "hint junk", "next", "play"])
+    Str.contains(wrong.last_msg, "is not correct")
+    and !Str.contains(wrong.last_msg, "too low")
+    and !Str.contains(wrong.last_msg, "too high")
+    and wrong.challenge.tries == 2
+    and update(wrong, 1, "undo").challenge.tries == 2
+    and probed.challenge.tries == 1
+    and hinted.challenge.hints == 1
+    and update(hinted, 1, "hint").challenge.hints == 2
+    and missed2.challenge.score == 90
+    and undone2.challenge.round_no == 2
+    and undone2.challenge.score == 90
+    and undone2.challenge.tries == 2
+    and recovered.challenge.score == 240
+    and Str.starts_with(update(won, 1, "undo").last_msg, "ERROR:")
+    and update(won, 1, "undo").challenge.phase == 2
+    and Str.starts_with(junk.last_msg, "ERROR:")
+    and junk.steps == fb.steps
+    and junk.show_freebusy == fb.show_freebusy
+    and junk.challenge.phase == 0
+    and replica_digest(junk, "alice") == replica_digest(fb, "alice")
+    and junk2.challenge.round_no == 1
+    and junk2.challenge.tries == 3
+    and junk2.challenge.hints == 0
+    and junk2.steps == m1.steps
+    and Str.starts_with(junk2.last_msg, "ERROR:")
+}
+
+# Escalating next and a live seed: winning level 1 then next starts
+# level 2 (2 lives, doubled awards, grade scaled), winning that then
+# next starts level 3 (2 tries); a nonzero seed rotates the options so
+# the canonical answer position is wrong, and the seed round-trips in
+# the snapshot while seed 0 stays byte-legacy. Restarting preserves
+# the calendar setup (replicas, viewer) exactly.
+expect {
+    answers = ["answer 2", "3", "answer 1", "4", "answer 3", "2"]
+    setup = run(granted, ["viewer bob", "play"])
+    won1 = run(setup, answers)
+    level2 = update(won1, 1, "next")
+    won2 = run(level2, answers)
+    level3 = update(won2, 1, "next")
+    seeded = run(init(1), ["play"])
+    seeded_right = update(seeded, 1, "answer 3")
+    seeded_wrong = update(seeded, 1, "answer 2")
+    won1.challenge.level == 1
+    and won1.challenge.score == 1500
+    and level2.challenge.level == 2
+    and level2.challenge.lives == 2
+    and level2.challenge.tries == 3
+    and level2.viewer == "bob"
+    and replica_digest(level2, "alice") == replica_digest(granted, "alice")
+    and won2.challenge.score == 3000
+    and Str.contains(won2.last_msg, "grade=S")
+    and level3.challenge.level == 3
+    and level3.challenge.lives == 2
+    and level3.challenge.tries == 2
+    and challenge_correct_for(1, 1, 1) == 3
+    and challenge_correct_for(0, 1, 1) == 2
+    and seeded_right.challenge.round_no == 2
+    and seeded_right.challenge.score == 100
+    and seeded_wrong.challenge.round_no == 1
+    and seeded_wrong.challenge.tries == 2
+    and Str.contains(snapshot(init(1)), "\"seed\":1")
+    and restore(snapshot(init(1))).seed == 1
+    and snapshot(restore(snapshot(seeded_right))) == snapshot(seeded_right)
+}
+
+# Forged challenge snapshots outside the reachable envelope restore
+# challenge-off (invented score, invented lives for the level, a live
+# undo state that could not have been reached); a snapshot at the exact
+# reachable ceiling for its level is accepted.
+expect {
+    base = "\"v\":\"CALS1\",\"current\":\"alice\",\"viewer\":\"alice\",\"from\":740000,\"days\":7,\"show_freebusy\":false,\"steps\":0,\"last_msg\":\"READY\",\"replicas\":[{\"name\":\"alice\",\"seq\":1,\"ops\":[]}]"
+    forged_score = restore("{${base},\"challenge\":{\"phase\":2,\"round_no\":6,\"score\":99999,\"lives\":3,\"tries\":3,\"hints\":0,\"streak\":6,\"has_prev\":false,\"level\":1}}")
+    forged_lives = restore("{${base},\"challenge\":{\"phase\":1,\"round_no\":1,\"score\":0,\"lives\":3,\"tries\":3,\"hints\":0,\"streak\":0,\"has_prev\":false,\"level\":4}}")
+    forged_prev = restore("{${base},\"challenge\":{\"phase\":1,\"round_no\":2,\"score\":100,\"lives\":3,\"tries\":3,\"hints\":0,\"streak\":1,\"prev_phase\":1,\"prev_round_no\":1,\"prev_score\":999,\"prev_lives\":3,\"prev_tries\":3,\"prev_hints\":0,\"prev_streak\":0,\"has_prev\":true,\"level\":1}}")
+    ceiling = restore("{${base},\"challenge\":{\"phase\":2,\"round_no\":6,\"score\":3000,\"lives\":2,\"tries\":3,\"hints\":0,\"streak\":6,\"has_prev\":false,\"level\":2}}")
+    forged_score.challenge.phase == 0
+    and forged_lives.challenge.phase == 0
+    and forged_prev.challenge.phase == 0
+    and ceiling.challenge.phase == 2
+    and ceiling.challenge.level == 2
+    and ceiling.challenge.score == 3000
 }
