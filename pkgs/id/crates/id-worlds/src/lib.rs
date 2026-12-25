@@ -78,10 +78,53 @@
 //!   a MAC-chained local ring whose frames seal into compressed
 //!   `id.blob/v1` segments, each committed by one signed journal entry
 //!   and replayed with exact equivalence (#21503).
+//! - Hosted-world operations & persistence: [`host_snapshots`],
+//!   [`host_drill`], [`host_drill_schedule`], [`instance_persistence`],
+//!   [`instance_pool`], [`world_export`], [`world_template`],
+//!   [`world_storage`], [`world_owner_report`], [`world_doctor`],
+//!   [`release_preflight`], plus `#[cfg(unix)]` `host_control` and
+//!   `node_control`.
+//! - Transport, terminal & presentation surfaces: [`multi_transport`],
+//!   [`multi_node_session`], [`world_replication_net`], [`world_profile`],
+//!   [`world_line`], [`world_terminal`], [`world_telnet`],
+//!   [`input_framing`], [`chat_anchor_render`], [`kitty_graphics`],
+//!   [`kitty_still`], [`kitty_fastpath`], [`shell_listing`], plus
+//!   `#[cfg(feature = "ssh")]` `world_ssh` and
+//!   `#[cfg(feature = "sandbox-exec")]` `world_dev`.
+//! - Program gallery & registry: [`program_registry`],
+//!   [`program_registry_net`], [`program_registry_pkarr`],
+//!   [`program_gallery`], [`program_gallery_admission`],
+//!   [`program_gallery_operator`].
+//! - Metering, memoization, attachments & authorization:
+//!   [`account_charge`], [`guest_burn`], [`attachment_dispatch`],
+//!   [`runtime_memo`], [`world_memo`], [`world_memo_shared`],
+//!   [`world_blob_authorization`], [`world_caller_context`].
 //! - The directory cluster — [`directory`], [`directory_auth`],
 //!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
 //!   This crate re-exports those modules for compatibility; `WorldCore`
 //!   persists directory state as part of the world runtime.
+//! - Runtime, multi-node, and transport plumbing: [`attachment_dispatch`]
+//!   (#12640), [`instance_persistence`], [`instance_pool`] (#6285),
+//!   [`multi_node_session`] (#20629), [`multi_transport`],
+//!   [`world_blob_authorization`], [`world_caller_context`],
+//!   [`world_profile`], and [`world_replication_net`].
+//! - Hosted-world operations, drills, and custody: [`host_snapshots`]
+//!   (#13739), [`host_drill`] (#13744), [`host_drill_schedule`] (#22982),
+//!   [`release_preflight`], [`world_export`] (#10695), [`world_template`],
+//!   [`world_storage`] (#11776), [`world_owner_report`] (#11774),
+//!   [`world_doctor`], and (`#[cfg(unix)]`) `host_control` (#10696) and
+//!   `node_control` (#10697), plus (`sandbox-exec` feature) `world_dev`.
+//! - Billing and deterministic memoisation: [`account_charge`] (#1067),
+//!   [`guest_burn`] (#1067), [`runtime_memo`], [`world_memo`] (#18747),
+//!   and [`world_memo_shared`].
+//! - Program registry and gallery: [`program_registry`] (#8281),
+//!   [`program_registry_net`], [`program_registry_pkarr`],
+//!   [`program_gallery`] (#10003), [`program_gallery_admission`] (#10005),
+//!   [`program_gallery_operator`] (#10004), and [`shell_listing`].
+//! - Terminal, graphics, and line-mode surfaces: [`chat_anchor_render`]
+//!   (#5873), [`input_framing`], [`kitty_graphics`] (#13623),
+//!   [`kitty_still`] (#13623), [`kitty_fastpath`] (#21541), [`world_line`],
+//!   [`world_terminal`], [`world_telnet`], and (`ssh` feature) `world_ssh`.
 //!
 //! The facade re-exports each module at its historical `id::` path,
 //! so no call site outside the moved modules changed. The module
