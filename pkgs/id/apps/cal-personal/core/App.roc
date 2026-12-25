@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -26,6 +27,9 @@ import lib.RocText
 ##   common years are skipped and not counted, as RFC 5545 section 3.3.10
 ##   says, and `DTSTART` is always the first instance.
 ## - Month grid and agenda views.
+## - Date Quest: an optional arcade challenge (`challenge`) of six
+##   calendar-maths rounds with lives, tries, streaks and hints; it never
+##   touches the calendar itself.
 ##
 ## Times are kept to the minute. A floating time is read as UTC. An event
 ## whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and
@@ -82,6 +86,8 @@ Model : {
     scheduled : List(Alarm),
     fired : U64,
     refused : U64,
+    game : Str,
+    seed : U64,
 }
 
 Draft : {
@@ -156,7 +162,7 @@ default_month : U64
 default_month = 2026 * 12 + 11
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     events: [],
     next_id: 1,
     month: default_month,
@@ -173,6 +179,8 @@ init = |_seed| {
     scheduled: [],
     fired: 0,
     refused: 0,
+    game: "",
+    seed: seed % 100000,
 }
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
@@ -196,54 +204,455 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     raw_bytes = Str.to_utf8(raw_ev)
     head = first_word_upper(raw_bytes)
-    if byte_at(trim_bytes(raw_bytes), 0) == 123 {
+    if RocText.byte_at(trim_bytes(raw_bytes), 0) == 123 {
         handle_host_event(model, raw_ev)
+    } else if ch_locked(model) and (head == "IMPORT" or head == "ICS") {
+        done({ ..model, last_msg: ch_locked_msg(model) })
     } else if head == "IMPORT" {
         body = after_first_word(raw_bytes)
         want_now(done(import_ics(model, body)))
     } else if head == "ICS" {
         want_now(done(handle_ics_line(model, RocText.text_of(ics_payload(raw_bytes)))))
     } else {
-        cmd = Line.parse_line(RocText.text_of(raw_bytes))
-        next = match cmd.command {
-            "" => model
-            "add" => handle_add(model, cmd.args)
-            "allday" => handle_allday(model, cmd.args)
-            "repeat" => handle_repeat(model, cmd.args)
-            "skip" => handle_skip(model, cmd.args)
-            "remove" => handle_remove(model, cmd.args)
-            "alarm" => handle_alarm(model, cmd.args)
-            "zone" => handle_zone(model, cmd.args)
-            "month" => handle_month(model, cmd.args)
-            "next" => show_month(model, model.month + 1)
-            "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
-            "agenda" => handle_agenda(model, cmd.args)
-            "export" => {
-                text = export_ics(model.events)
-                {
-                    ..model,
-                    exported: Bool.True,
-                    last_msg: "EXPORTED events=${U64.to_str(List.len(model.events))} bytes=${U64.to_str(Str.count_utf8_bytes(text))}",
-                }
-            }
-            "help" => { ..model, last_msg: help_text }
-            "quit" => { ..model, last_msg: "BYE cal-personal" }
-            _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
-        }
+        parsed = Line.parse_line(RocText.text_of(ch_unbracket(raw_bytes)))
+        cmd = { command: ch_canon(parsed.command), args: parsed.args }
         if cmd.command == "" {
-            next
-        } else if cmd.command == "export" {
-            { ..next, steps: next.steps + 1 }
-        } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
-            want_now(done(next))
+            { ..model, last_msg: "ERROR: empty_command | ${ch_buttons(model)}" }
+        } else if ch_intercepts(model, cmd.command) {
+            done(ch_handle(model, cmd.command, cmd.args))
+        } else if ch_locked(model) and List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone", "month", "next", "prev", "agenda", "export", "import", "ics"], |c| c == cmd.command) {
+            done({ ..model, last_msg: ch_locked_msg(model) })
+        } else if ch_extra_words(cmd.command, cmd.args) {
+            done({ ..model, last_msg: "ERROR: extra_words ${cmd.command} | ${ch_buttons(model)}" })
+        } else if cmd.command == "answer" or cmd.command == "hint" {
+            done({ ..model, last_msg: "ERROR: date_quest_not_running; type challenge to start | ${ch_buttons(model)}" })
         } else {
-            done(next)
+            next = match cmd.command {
+                "" => model
+                "add" => handle_add(model, cmd.args)
+                "allday" => handle_allday(model, cmd.args)
+                "repeat" => handle_repeat(model, cmd.args)
+                "skip" => handle_skip(model, cmd.args)
+                "remove" => handle_remove(model, cmd.args)
+                "alarm" => handle_alarm(model, cmd.args)
+                "zone" => handle_zone(model, cmd.args)
+                "month" => handle_month(model, cmd.args)
+                "next" => show_month(model, model.month + 1)
+                "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
+                "agenda" => handle_agenda(model, cmd.args)
+                "export" => {
+                    text = export_ics(model.events)
+                    {
+                        ..model,
+                        exported: Bool.True,
+                        last_msg: "EXPORTED events=${U64.to_str(List.len(model.events))} bytes=${U64.to_str(Str.count_utf8_bytes(text))}",
+                    }
+                }
+                "help" => { ..model, last_msg: help_text }
+                "quit" => { ..model, last_msg: "BYE cal-personal" }
+                _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command} | ${ch_buttons(model)}" }
+            }
+            if cmd.command == "" {
+                next
+            } else if cmd.command == "export" {
+                { ..next, steps: next.steps + 1 }
+            } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
+                want_now(done(next))
+            } else {
+                done(next)
+            }
         }
     }
 }
 
 help_text : Str
-help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
+help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points) | Buttons: [challenge] [help]"
+
+# --- Date Quest challenge mode ---------------------------------------------
+#
+# An additive arcade mode over the calendar: it reads no events and writes
+# none. `model.game` is "" when idle, otherwise the challenge state as
+# "level,round,score,lives,streak,hinted,tries,seed,check" (round 7 = all
+# six rounds survived, lives 0 = lost); a legacy seven-field state without
+# seed/check still restores untouched and is upgraded on its next move.
+# Three tries per round; exhausting them costs one of three lives and
+# reveals the answer. A hint costs 30 points, once per round, and is
+# refused when the score cannot pay, so it is never free. Questions are
+# seeded (init's seed, kept in the snapshot) and escalate with the level;
+# answers are computed with the calendar arithmetic above, so they are
+# exact by construction. While a round is unfinished the calendar tool is
+# locked (commands, grid, agenda and export) so it cannot be used as an
+# oracle; it unlocks the moment the run finishes or exits.
+
+ChState : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hinted : U64, tries : U64, seed : U64 }
+
+ChQuestion : { text : Str, answer : U64, hint : Str }
+
+ch_goal : Str
+ch_goal = "GOAL: clear 6 calendar-maths rounds before your 3 lives run out; calendar locked mid-round."
+
+## State-aware button rows: every label is an exact command the app
+## accepts right now (no dead buttons), for the default-controls deck.
+ch_buttons_state : ChState -> Str
+ch_buttons_state = |s|
+    if ch_finished(s) {
+        "Buttons: [next] [challenge] [challenge off] [help]"
+    } else {
+        "Buttons: [hint] [help] [challenge off]"
+    }
+
+ch_buttons : Model -> Str
+ch_buttons = |model| if ch_active(model) { ch_buttons_state(ch_decode(model.game)) } else { "Buttons: [challenge] [help]" }
+
+ch_help : Model -> Str
+ch_help = |model| "DATE QUEST: answer <n> (or a bare number; aliases guess/ans) | hint (alias clue) costs 30, once per round, refused if you cannot pay | 3 tries per round, running out costs a life | next after the finish starts a harder level | challenge restarts, challenge off or quit exits | calendar commands are locked mid-round | ${ch_buttons(model)}"
+
+## Canonicalise a command word before dispatch (and therefore before any
+## snapshot): case-insensitive, with play/quest, guess/ans, clue and
+## restart folded to their canonical commands.
+ch_canon : Str -> Str
+ch_canon = |command| match lower_str(command) {
+    "play" | "quest" | "restart" => "challenge"
+    "guess" | "ans" => "answer"
+    "clue" => "hint"
+    other => other
+}
+
+## A bracketed button label such as `[challenge off]` drives the same
+## command as typing it: when the line opens with `[`, brackets are
+## dropped before parsing. Ordinary lines (event titles included) pass
+## through byte-identically.
+ch_unbracket : List(U8) -> List(U8)
+ch_unbracket = |bytes| {
+    trimmed = trim_bytes(bytes)
+    if RocText.byte_at(trimmed, 0) == 91 {
+        List.keep_if(trimmed, |b| b != 91 and b != 93)
+    } else {
+        bytes
+    }
+}
+
+## Extra words after a fixed-arity calendar command are rejected, never
+## silently ignored (`next junk` must not turn the month).
+ch_extra_words : Str, List(Str) -> Bool
+ch_extra_words = |command, args| {
+    limit = match command {
+        "next" | "prev" | "export" | "help" | "quit" => 0
+        "month" | "remove" => 1
+        "agenda" | "skip" | "alarm" | "zone" => 2
+        _ => 999
+    }
+    List.len(args) > limit
+}
+
+ch_locked_msg : Model -> Str
+ch_locked_msg = |model| "ERROR: calendar_locked_during_date_quest; finish or challenge off first | ${ch_prompt(ch_decode(model.game))}"
+
+## Tamper-evidence for the stored state: a checksum over every field, so
+## hand-editing score/round/lives in a snapshot is rejected on restore.
+ch_check : ChState -> U64
+ch_check = |s| (s.level * 1000003 + s.round * 100003 + s.score * 101 + s.lives * 1009 + s.streak * 10007 + s.hinted * 13 + s.tries * 17 + s.seed * 31 + 7919) % 999983
+
+ch_encode : ChState -> Str
+ch_encode = |s| "${U64.to_str(s.level)},${U64.to_str(s.round)},${U64.to_str(s.score)},${U64.to_str(s.lives)},${U64.to_str(s.streak)},${U64.to_str(s.hinted)},${U64.to_str(s.tries)},${U64.to_str(s.seed)},${U64.to_str(ch_check(s))}"
+
+ch_num_at : List(Str), U64 -> U64
+ch_num_at = |parts, idx| parse_wide_or(arg(parts, idx), 999999)
+
+ch_valid : Str -> Bool
+ch_valid = |game| {
+    parts = Str.split_on(game, ",")
+    fields = List.len(parts)
+    if fields != 7 and fields != 9 {
+        Bool.False
+    } else {
+        state = {
+            level: ch_num_at(parts, 0),
+            round: ch_num_at(parts, 1),
+            score: ch_num_at(parts, 2),
+            lives: ch_num_at(parts, 3),
+            streak: ch_num_at(parts, 4),
+            hinted: ch_num_at(parts, 5),
+            tries: ch_num_at(parts, 6),
+            seed: if fields == 9 { ch_num_at(parts, 7) } else { 0 },
+        }
+        # Plausibility: 1125 is a perfect run's score, a streak cannot
+        # outrun the rounds played, lives only fall as rounds complete,
+        # and a finished run always sits at full tries with no hint spent.
+        plausible = state.level >= 1 and state.level <= 50 and state.round >= 1 and state.round <= 7
+            and state.score <= 1125 and state.lives <= 3 and state.streak <= state.round - 1
+            and state.hinted <= 1 and state.tries <= 3 and state.seed <= 99999
+            and (state.round >= 4 or state.lives >= 4 - state.round)
+            and (!ch_finished(state) or (state.tries == 3 and state.hinted == 0))
+        plausible and (fields == 7 or ch_num_at(parts, 8) == ch_check(state))
+    }
+}
+
+## The decoded state, or a fresh level 1 state for anything malformed.
+ch_decode : Str -> ChState
+ch_decode = |game| {
+    if ch_valid(game) {
+        parts = Str.split_on(game, ",")
+        {
+            level: ch_num_at(parts, 0),
+            round: ch_num_at(parts, 1),
+            score: ch_num_at(parts, 2),
+            lives: ch_num_at(parts, 3),
+            streak: ch_num_at(parts, 4),
+            hinted: ch_num_at(parts, 5),
+            tries: ch_num_at(parts, 6),
+            seed: if List.len(parts) == 9 { ch_num_at(parts, 7) } else { 0 },
+        }
+    } else {
+        { level: 1, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: 0 }
+    }
+}
+
+ch_active : Model -> Bool
+ch_active = |model| model.game != "" and ch_valid(model.game)
+
+ch_finished : ChState -> Bool
+ch_finished = |s| s.round > 6 or s.lives == 0
+
+## A run with an unfinished round locks the calendar tool (oracle guard).
+ch_locked : Model -> Bool
+ch_locked = |model| ch_active(model) and !ch_finished(ch_decode(model.game))
+
+ch_sanitized : Str -> Str
+ch_sanitized = |game| if ch_valid(game) { game } else { "" }
+
+ch_parse_num : Str -> { ok : Bool, value : U64 }
+ch_parse_num = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 12 {
+        { ok: Bool.False, value: 0 }
+    } else {
+        digits(bytes, 0, len)
+    }
+}
+
+## The fixed question table. Round topics escalate: month length, weeks
+## and days, weekday offset, recurrence count, a span of months, and a
+## span of years.
+ch_question : U64, U64, U64 -> ChQuestion
+ch_question = |seed, level, round| match round {
+    1 => {
+        year = 2022 + level + seed % 7
+        {
+            text: "How many days are in February ${U64.to_str(year)}?",
+            answer: days_in_month(year, 2),
+            hint: "February has 29 days only in a leap year: divisible by 4, except centuries not divisible by 400.",
+        }
+    }
+    2 => {
+        weeks = 4 + 3 * level + seed % 5
+        extra = 1 + (level + seed) % 6
+        {
+            text: "A trip lasts ${U64.to_str(weeks)} weeks and ${U64.to_str(extra)} days. How many days is that in total?",
+            answer: weeks * 7 + extra,
+            hint: "Multiply the weeks by 7, then add the extra days.",
+        }
+    }
+    3 => {
+        today = (level + 2 + seed) % 7
+        jump = 10 + 5 * level + seed % 9
+        name = List.get(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], today) ?? "Monday"
+        {
+            text: "Weekdays are numbered Monday=0 to Sunday=6. Today is ${name} (${U64.to_str(today)}). What weekday number is ${U64.to_str(jump)} days later?",
+            answer: (today + jump) % 7,
+            hint: "Only the remainder of the jump divided by 7 moves the weekday.",
+        }
+    }
+    4 => {
+        every = 2 + level + seed % 3
+        span = 30 + 10 * level + (seed % 4) * 5
+        {
+            text: "An event repeats every ${U64.to_str(every)} days starting on day 1. How many occurrences fall in days 1 to ${U64.to_str(span)} inclusive?",
+            answer: (span - 1) / every + 1,
+            hint: "Count day 1 itself, then one occurrence per full interval after it.",
+        }
+    }
+    5 => {
+        year = 2024 + level + seed % 7
+        {
+            text: "How many days are in February, March and April ${U64.to_str(year)} combined?",
+            answer: days_in_month(year, 2) + days_in_month(year, 3) + days_in_month(year, 4),
+            hint: "March has 31 days and April 30; February depends on whether the year leaps.",
+        }
+    }
+    _ => {
+        year = 2024 + level + seed % 5
+        years = 2 + level + seed % 3
+        {
+            text: "How many days are there from 1 January ${U64.to_str(year)} to 1 January ${U64.to_str(year + years)}?",
+            answer: day_number(year + years, 1, 1) - day_number(year, 1, 1),
+            hint: "Each year adds 365 days, plus one for every 29 February in between.",
+        }
+    }
+}
+
+ch_grade : U64 -> Str
+ch_grade = |score| {
+    if score >= 1000 {
+        "S"
+    } else if score >= 800 {
+        "A"
+    } else if score >= 600 {
+        "B"
+    } else if score >= 400 {
+        "C"
+    } else if score >= 200 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+ch_hud : ChState -> Str
+ch_hud = |s| {
+    if ch_finished(s) {
+        "DATE QUEST level=${U64.to_str(s.level)} finished score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} grade=${ch_grade(s.score)}"
+    } else {
+        "DATE QUEST level=${U64.to_str(s.level)} round=${U64.to_str(s.round)}/6 score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} tries=${U64.to_str(s.tries)}"
+    }
+}
+
+## The current question, or the win/lose banner once finished.
+ch_prompt : ChState -> Str
+ch_prompt = |s| {
+    if s.lives == 0 {
+        "DATE QUEST LOSE! score=${U64.to_str(s.score)} grade=${ch_grade(s.score)} | Type next for level ${U64.to_str(if s.level >= 50 { 50 } else { s.level + 1 })}, challenge to restart, or challenge off to exit. | ${ch_buttons_state(s)}"
+    } else if s.round > 6 {
+        "DATE QUEST WIN! score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} grade=${ch_grade(s.score)} | Type next for level ${U64.to_str(if s.level >= 50 { 50 } else { s.level + 1 })}, challenge to restart, or challenge off to exit. | ${ch_buttons_state(s)}"
+    } else {
+        danger = if s.lives == 1 or s.tries == 1 { " DANGER: last try/life!" } else { "" }
+        "Q${U64.to_str(s.round)}: ${ch_question(s.seed, s.level, s.round).text} (answer <n>)${danger} | ${ch_buttons_state(s)}"
+    }
+}
+
+ch_start : Model, U64 -> Model
+ch_start = |model, level| {
+    capped = if level < 1 { 1 } else if level > 50 { 50 } else { level }
+    state = { level: capped, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: model.seed }
+    {
+        ..model,
+        game: ch_encode(state),
+        last_msg: "DATE QUEST START ${ch_hud(state)} | ${ch_goal} | ${ch_prompt(state)}",
+    }
+}
+
+ch_exit : Model -> Model
+ch_exit = |model| {
+    state = ch_decode(model.game)
+    {
+        ..model,
+        game: "",
+        last_msg: "DATE QUEST OFF score=${U64.to_str(state.score)} | The calendar continues; type challenge to play again. | Buttons: [challenge] [help]",
+    }
+}
+
+ch_hint : Model, ChState -> Model
+ch_hint = |model, s| {
+    question = ch_question(s.seed, s.level, s.round)
+    if ch_finished(s) {
+        { ..model, last_msg: ch_prompt(s) }
+    } else if s.hinted == 1 {
+        { ..model, last_msg: "HINT already used this round: ${question.hint} | ${ch_prompt(s)}" }
+    } else if s.score < 30 {
+        { ..model, last_msg: "ERROR: hint_costs_30 score=${U64.to_str(s.score)}; earn points first, hints are never free | ${ch_prompt(s)}" }
+    } else {
+        score = s.score - 30
+        next = { ..s, score: score, hinted: 1 }
+        { ..model, game: ch_encode(next), last_msg: "HINT (-30) score=${U64.to_str(score)}: ${question.hint} | ${ch_prompt(next)}" }
+    }
+}
+
+ch_answer : Model, ChState, Str -> Model
+ch_answer = |model, s, text| {
+    parsed = ch_parse_num(text)
+    question = ch_question(s.seed, s.level, s.round)
+    if ch_finished(s) {
+        { ..model, last_msg: ch_prompt(s) }
+    } else if !parsed.ok {
+        { ..model, last_msg: "ERROR: answer_needs_number | ${ch_prompt(s)}" }
+    } else if parsed.value == question.answer {
+        gain = 100 + 25 * (s.round - 1) + 10 * s.streak
+        next = { ..s, round: s.round + 1, score: s.score + gain, streak: s.streak + 1, hinted: 0, tries: 3 }
+        { ..model, game: ch_encode(next), last_msg: "CORRECT +${U64.to_str(gain)} score=${U64.to_str(next.score)} streak=${U64.to_str(next.streak)} | ${ch_prompt(next)}" }
+    } else {
+        direction = if parsed.value > question.answer { "TOO HIGH" } else { "TOO LOW" }
+        tries_left = if s.tries > 0 { s.tries - 1 } else { 0 }
+        if tries_left > 0 {
+            next = { ..s, tries: tries_left, streak: 0 }
+            danger = if tries_left == 1 or s.lives == 1 { " DANGER: last try/life!" } else { "" }
+            { ..model, game: ch_encode(next), last_msg: "${direction}${danger} tries_left=${U64.to_str(tries_left)} lives=${U64.to_str(s.lives)} streak=0 | ${ch_prompt(next)}" }
+        } else {
+            lives = if s.lives > 0 { s.lives - 1 } else { 0 }
+            next = { ..s, round: s.round + 1, lives: lives, streak: 0, hinted: 0, tries: 3 }
+            danger = if lives == 1 and !ch_finished(next) { " DANGER: last life!" } else { "" }
+            { ..model, game: ch_encode(next), last_msg: "${direction} OUT OF TRIES answer was ${U64.to_str(question.answer)} lives=${U64.to_str(lives)}${danger} | ${ch_prompt(next)}" }
+        }
+    }
+}
+
+## Challenge commands are intercepted before the calendar dispatch. When
+## idle only `challenge`/`play` are claimed, so every calendar command
+## (including `next`, `help` and `quit`) keeps its old meaning; while a
+## run is active `quit`/`help` belong to the game, and `next` is claimed
+## only once the run has finished, as the harder-level button.
+ch_intercepts : Model, Str -> Bool
+ch_intercepts = |model, command| {
+    if command == "challenge" {
+        Bool.True
+    } else if !ch_active(model) {
+        Bool.False
+    } else if command == "answer" or command == "hint" or command == "quit" or command == "help" {
+        Bool.True
+    } else if command == "next" {
+        ch_finished(ch_decode(model.game))
+    } else {
+        ch_parse_num(command).ok
+    }
+}
+
+ch_handle : Model, Str, List(Str) -> Model
+ch_handle = |model, command, args| {
+    extra = { ..model, last_msg: "ERROR: extra_words ${command} | ${ch_buttons(model)}" }
+    if command == "challenge" {
+        option = lower_str(arg(args, 0))
+        if List.is_empty(args) {
+            ch_start(model, 1)
+        } else if List.len(args) > 1 {
+            extra
+        } else if option == "off" {
+            if ch_active(model) {
+                ch_exit(model)
+            } else {
+                { ..model, last_msg: "DATE QUEST is not running; type challenge to start. | ${ch_buttons(model)}" }
+            }
+        } else if option == "help" {
+            { ..model, last_msg: ch_help(model) }
+        } else {
+            { ..model, last_msg: "ERROR: unknown_challenge_option ${option}; use challenge, challenge off or challenge help | ${ch_buttons(model)}" }
+        }
+    } else {
+        state = ch_decode(model.game)
+        match command {
+            "quit" => if List.is_empty(args) { ch_exit(model) } else { extra }
+            "help" => if List.is_empty(args) { { ..model, last_msg: ch_help(model) } } else { extra }
+            "hint" => if List.is_empty(args) { ch_hint(model, state) } else { extra }
+            "next" => if List.is_empty(args) { ch_start(model, state.level + 1) } else { extra }
+            "answer" =>
+                if List.len(args) > 1 {
+                    extra
+                } else {
+                    ch_answer(model, state, arg(args, 0))
+                }
+            _ => if List.is_empty(args) { ch_answer(model, state, command) } else { extra }
+        }
+    }
+}
 
 ## Count a step and drop the export listing from the next view.
 done : Model -> Model
@@ -400,7 +809,7 @@ handle_remove = |model, args| {
 handle_month : Model, List(Str) -> Model
 handle_month = |model, args| {
     bytes = Str.to_utf8(arg(args, 0))
-    if List.len(bytes) != 7 or byte_at(bytes, 4) != 45 {
+    if List.len(bytes) != 7 or RocText.byte_at(bytes, 4) != 45 {
         { ..model, last_msg: "ERROR: invalid_month" }
     } else {
         year = digits(bytes, 0, 4)
@@ -467,7 +876,7 @@ handle_alarm = |model, args| {
     lead = RocText.digits_u64_or(value, 12, max_lead + 1)
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
-    } else if value == "off" {
+    } else if lower_str(value) == "off" {
         events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.False, lead: 0 } } else { e })
         { ..model, events: events, last_msg: "ALARM_OFF ${uid}" }
     } else if lead > max_lead {
@@ -515,7 +924,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                     Err(_) => 0
                 }
                 if ok and now > 0 {
-                    reschedule({ ..after, has_now: Bool.True, now_ms: max_u64(now, model.now_ms) })
+                    reschedule({ ..after, has_now: Bool.True, now_ms: RocNum.max_u64(now, model.now_ms) })
                 } else {
                     after
                 }
@@ -540,7 +949,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                         ..model,
                         scheduled: rest,
                         has_now: Bool.True,
-                        now_ms: max_u64(model.now_ms, alarm.at),
+                        now_ms: RocNum.max_u64(model.now_ms, alarm.at),
                         fired: model.fired + 1,
                         last_msg: alarm_message(model, alarm),
                     }
@@ -958,24 +1367,24 @@ parse_ixdtf = |text| {
     d = digits(b, 8, 2)
     h = digits(b, 11, 2)
     mi = digits(b, 14, 2)
-    seps = byte_at(b, 4) == 45 and byte_at(b, 7) == 45 and byte_at(b, 10) == 84 and byte_at(b, 13) == 58
-    has_secs = byte_at(b, 16) == 58
+    seps = RocText.byte_at(b, 4) == 45 and RocText.byte_at(b, 7) == 45 and RocText.byte_at(b, 10) == 84 and RocText.byte_at(b, 13) == 58
+    has_secs = RocText.byte_at(b, 16) == 58
     sec = if has_secs { digits(b, 17, 2) } else { { ok: Bool.True, value: 0 } }
     off_at = if has_secs { 19 } else { 16 }
-    sign = byte_at(b, off_at)
+    sign = RocText.byte_at(b, off_at)
     off_h = digits(b, off_at + 1, 2)
     off_m = digits(b, off_at + 4, 2)
     zulu = sign == 90
-    numeric = (sign == 43 or sign == 45) and off_h.ok and off_m.ok and byte_at(b, off_at + 3) == 58 and off_h.value <= 23 and off_m.value <= 59
+    numeric = (sign == 43 or sign == 45) and off_h.ok and off_m.ok and RocText.byte_at(b, off_at + 3) == 58 and off_h.value <= 23 and off_m.value <= 59
     zone_at = if zulu { off_at + 1 } else { off_at + 6 }
-    name_at = if byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
+    name_at = if RocText.byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
     len = List.len(b)
     fields_ok = y.ok and mo.ok and d.ok and h.ok and mi.ok and sec.ok and seps
     if !fields_ok or mo.value < 1 or mo.value > 12 or d.value < 1 or h.value > 23 or mi.value > 59 or sec.value > 59 {
         Err("SYNTAX")
     } else if d.value > days_in_month(y.value, mo.value) {
         Err("SYNTAX")
-    } else if !(zulu or numeric) or byte_at(b, zone_at) != 91 or len < name_at + 2 or byte_at(b, len - 1) != 93 {
+    } else if !(zulu or numeric) or RocText.byte_at(b, zone_at) != 91 or len < name_at + 2 or RocText.byte_at(b, len - 1) != 93 {
         Err("SYNTAX")
     } else if sec.value != 0 {
         Err("SECONDS")
@@ -1128,7 +1537,7 @@ split_lines = |bytes, idx, len, current, acc| {
     if idx >= len {
         if List.is_empty(current) { acc } else { List.append(acc, strip_cr(current)) }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 10 {
             split_lines(bytes, idx + 1, len, [], List.append(acc, strip_cr(current)))
         } else {
@@ -1140,7 +1549,7 @@ split_lines = |bytes, idx, len, current, acc| {
 strip_cr : List(U8) -> List(U8)
 strip_cr = |line| {
     len = List.len(line)
-    if len > 0 and byte_at(line, len - 1) == 13 { List.drop_last(line, 1) } else { line }
+    if len > 0 and RocText.byte_at(line, len - 1) == 13 { List.drop_last(line, 1) } else { line }
 }
 
 ## RFC 5545 section 3.1: a line that starts with a space or a tab continues
@@ -1150,7 +1559,7 @@ unfold = |lines, acc| match List.first(lines) {
     Err(_) => acc
     Ok(line) => {
         rest = List.drop_first(lines, 1)
-        first = byte_at(line, 0)
+        first = RocText.byte_at(line, 0)
         continues = !List.is_empty(line) and (first == 32 or first == 9)
         if continues and !List.is_empty(acc) {
             previous = List.last(acc) ?? []
@@ -1224,7 +1633,7 @@ find_unquoted_colon = |line, idx, len, quoted| {
     if idx >= len {
         len
     } else {
-        b = byte_at(line, idx)
+        b = RocText.byte_at(line, idx)
         if b == 34 {
             find_unquoted_colon(line, idx + 1, len, !quoted)
         } else if b == 58 and !quoted {
@@ -1238,7 +1647,7 @@ find_unquoted_colon = |line, idx, len, quoted| {
 unquote : List(U8) -> List(U8)
 unquote = |bytes| {
     len = List.len(bytes)
-    if len >= 2 and byte_at(bytes, 0) == 34 and byte_at(bytes, len - 1) == 34 {
+    if len >= 2 and RocText.byte_at(bytes, 0) == 34 and RocText.byte_at(bytes, len - 1) == 34 {
         List.sublist(bytes, { start: 1, len: len - 2 })
     } else {
         bytes
@@ -1319,7 +1728,7 @@ apply_alarm_property = |draft, prop| {
         draft
     } else {
         bytes = Str.to_utf8(prop.value)
-        before = byte_at(bytes, 0) == 45
+        before = RocText.byte_at(bytes, 0) == 45
         parsed = parse_duration(if before { List.drop_first(bytes, 1) } else { bytes })
         if parsed.ok and parsed.value <= max_lead and (before or parsed.value == 0) {
             { ..draft, has_alarm: Bool.True, lead: parsed.value }
@@ -1345,8 +1754,8 @@ parse_stamp = |prop| {
         { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date", zone: "" }
     } else if len == 8 {
         { ok: Bool.True, all_day: Bool.True, minute: date.value * minutes_per_day, problem: "", zone: "" }
-    } else if (len == 15 or len == 16) and byte_at(bytes, 8) == 84 {
-        utc = len == 16 and byte_at(bytes, 15) == 90
+    } else if (len == 15 or len == 16) and RocText.byte_at(bytes, 8) == 84 {
+        utc = len == 16 and RocText.byte_at(bytes, 15) == 90
         hour = digits(bytes, 9, 2)
         minute = digits(bytes, 11, 2)
         second = digits(bytes, 13, 2)
@@ -1375,8 +1784,8 @@ utc_zone = |tzid| {
 parse_duration : List(U8) -> { ok : Bool, value : U64 }
 parse_duration = |bytes| {
     len = List.len(bytes)
-    start = if byte_at(bytes, 0) == 43 { 1 } else { 0 }
-    if len < start + 2 or byte_at(bytes, start) != 80 {
+    start = if RocText.byte_at(bytes, 0) == 43 { 1 } else { 0 }
+    if len < start + 2 or RocText.byte_at(bytes, start) != 80 {
         { ok: Bool.False, value: 0 }
     } else {
         duration_loop(bytes, start + 1, len, 0, 0, Bool.False, Bool.False)
@@ -1388,7 +1797,7 @@ duration_loop = |bytes, idx, len, number, total, in_time, any| {
     if idx >= len {
         { ok: any and number == 0, value: total }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             if number > max_duration_number {
                 { ok: Bool.False, value: 0 }
@@ -1598,9 +2007,9 @@ unescape_loop = |bytes, idx, acc| {
     if idx >= List.len(bytes) {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 92 and idx + 1 < List.len(bytes) {
-            next = byte_at(bytes, idx + 1)
+            next = RocText.byte_at(bytes, idx + 1)
             out = if next == 110 or next == 78 { 32 } else { next }
             unescape_loop(bytes, idx + 2, List.append(acc, out))
         } else {
@@ -1718,7 +2127,7 @@ escape_loop = |bytes, idx, acc| {
     if idx >= List.len(bytes) {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         next = if b == 92 or b == 59 or b == 44 { List.concat(acc, [92, b]) } else { List.append(acc, b) }
         escape_loop(bytes, idx + 1, next)
     }
@@ -1743,7 +2152,7 @@ fold_loop = |bytes, start, limit, acc| {
 
 char_boundary : List(U8), U64, U64 -> U64
 char_boundary = |bytes, idx, floor| {
-    b = byte_at(bytes, idx)
+    b = RocText.byte_at(bytes, idx)
     if idx > floor + 1 and b >= 128 and b < 192 { char_boundary(bytes, idx - 1, floor) } else { idx }
 }
 
@@ -1885,8 +2294,8 @@ bytes_lt = |a, b, idx| {
     } else if idx >= List.len(a) {
         Bool.True
     } else {
-        x = byte_at(a, idx)
-        y = byte_at(b, idx)
+        x = RocText.byte_at(a, idx)
+        y = RocText.byte_at(b, idx)
         if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
     }
 }
@@ -1961,25 +2370,72 @@ layout = |model, width, height| {
     } else {
         List.map(agenda, |o| Ui.item_text(agenda_line(o)))
     }
-    root = Ui.document([
-        Ui.page("Calendar", [
-            Ui.heading(1, "Calendar ${fmt_month(model.month)}"),
-            Ui.alert("info", model.last_msg),
+    quest_state = ch_decode(model.game)
+    locked = ch_locked(model)
+    quest = if ch_active(model) {
+        [Ui.panel("Date Quest", [
+            Ui.list("unordered", [
+                Ui.item_text(ch_goal),
+                Ui.item_text(ch_hud(quest_state)),
+                Ui.item_text(ch_prompt(quest_state)),
+                Ui.item_text(ch_buttons(model)),
+            ]),
+        ])]
+    } else {
+        [Ui.item_text(ch_buttons(model))]
+    }
+    quest_actions = if locked {
+        [
+            Ui.action("hint", "hint", "hint"),
+            Ui.action("challenge-help", "help", "help"),
+            Ui.action("challenge-off", "challenge off", "challenge off"),
+        ]
+    } else if ch_active(model) {
+        [
+            Ui.action("next-level", "next", "next"),
+            Ui.action("challenge", "challenge", "challenge"),
+            Ui.action("challenge-off", "challenge off", "challenge off"),
+            Ui.action("challenge-help", "help", "help"),
+        ]
+    } else {
+        [
+            Ui.action("challenge", "challenge", "challenge"),
+            Ui.action("challenge-help", "help", "help"),
+        ]
+    }
+    # Mid-round the grid and agenda are hidden: they would answer the
+    # question (month lengths, weekdays, recurrence counts) for free.
+    calendar_panels = if locked {
+        [Ui.item_text("Calendar locked during Date Quest.")]
+    } else {
+        [
             Ui.table(fmt_month(model.month), grid),
             Ui.panel("Agenda from ${fmt_date(model.agenda_from)} (${U64.to_str(model.agenda_days)} days)", [
                 Ui.list("unordered", agenda_items),
             ]),
+        ]
+    }
+    root = Ui.document([
+        Ui.page("Calendar", List.concat(List.concat(List.concat([
+            Ui.heading(1, if locked { "Calendar locked" } else { "Calendar ${fmt_month(model.month)}" }),
+            Ui.alert("info", model.last_msg),
+        ], calendar_panels), quest), [
             Ui.status_bar_text(
                 "cal-personal",
-                "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} alarms=${U64.to_str(List.len(model.scheduled))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+                "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(if locked { 0 } else { List.len(in_month) })} alarms=${U64.to_str(List.len(model.scheduled))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
             ),
-        ]),
+        ])),
     ])
-    Ui.render_json(Ui.doc("Calendar", root, [
-        Ui.action("prev", "prev", "Previous month"),
-        Ui.action("next", "next", "Next month"),
-        Ui.action("export", "export", "Export .ics"),
-    ]))
+    tool_actions = if locked {
+        []
+    } else {
+        [
+            Ui.action("prev", "prev", "prev"),
+            Ui.action("next", "next", "next"),
+            Ui.action("export", "export", "export"),
+        ]
+    }
+    Ui.render_json(Ui.doc("Calendar", root, List.concat(tool_actions, quest_actions)))
 }
 
 ## Week rows, Monday first, padded with empty cells outside the month.
@@ -2033,8 +2489,16 @@ stdio_view = |model| {
     occs = month_occurrences(model.events, model.month)
     header = "CAL month=${fmt_month(model.month)} events=${U64.to_str(List.len(model.events))} occurrences=${U64.to_str(List.len(occs))}"
     agenda = List.map(List.take_first(occs, 40), |o| "  ${agenda_line(o)}")
-    lines = Line.format_lines(List.concat(List.prepend(agenda, header), [model.last_msg]))
-    if model.exported {
+    quest_state = ch_decode(model.game)
+    locked = ch_locked(model)
+    quest = if ch_active(model) {
+        [ch_goal, ch_hud(quest_state), ch_prompt(quest_state), ch_buttons(model)]
+    } else {
+        [ch_buttons(model)]
+    }
+    body = if locked { quest } else { List.concat(List.prepend(agenda, header), quest) }
+    lines = Line.format_lines(List.concat(body, [model.last_msg]))
+    if model.exported and !locked {
         # Folded export lines keep their trailing spaces: a fold can split
         # right after one, and trimming it would change the unfolded value.
         export_lines = List.keep_if(Str.split_on(export_ics(model.events), "\r\n"), |line| line != "")
@@ -2049,23 +2513,37 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     occs = month_occurrences(model.events, model.month)
-    RocJson.encode_or(RocJson.Object([
+    quest_state = ch_decode(model.game)
+    quest = if ch_active(model) {
+        [
+            { key: "game", value: RocJson.String(model.game) },
+            { key: "challenge_hud", value: RocJson.String(ch_hud(quest_state)) },
+            { key: "challenge_goal", value: RocJson.String(ch_goal) },
+            { key: "challenge_prompt", value: RocJson.String(ch_prompt(quest_state)) },
+            { key: "challenge_buttons", value: RocJson.String(ch_buttons(model)) },
+        ]
+    } else {
+        []
+    }
+    locked = ch_locked(model)
+    RocJson.encode_or(RocJson.Object(List.concat([
         { key: "app_id", value: RocJson.String("cal-personal") },
-        { key: "month", value: RocJson.String(fmt_month(model.month)) },
+        { key: "buttons", value: RocJson.String(ch_buttons(model)) },
+        { key: "month", value: RocJson.String(if locked { "locked" } else { fmt_month(model.month) }) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
-        { key: "month_occurrences", value: RocJson.Number(U64.to_str(List.len(occs))) },
+        { key: "month_occurrences", value: RocJson.Number(U64.to_str(if locked { 0 } else { List.len(occs) })) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "alarms_scheduled", value: RocJson.Number(U64.to_str(List.len(model.scheduled))) },
         { key: "alarms_fired", value: RocJson.Number(U64.to_str(model.fired)) },
         { key: "alarms_refused", value: RocJson.Number(U64.to_str(model.refused)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
-        { key: "ics", value: RocJson.String(export_ics(model.events)) },
-    ]), "{}")
+        { key: "ics", value: RocJson.String(if locked { "locked" } else { export_ics(model.events) }) },
+    ], quest)), "{}")
 }
 
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
     { key: "v", value: RocJson.String("CAL1") },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
@@ -2084,7 +2562,10 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
     { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
     { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
-]), "{}")
+], List.concat(
+    if model.game == "" { [] } else { [{ key: "game", value: RocJson.String(model.game) }] },
+    if model.seed == 0 { [] } else { [{ key: "seed", value: RocJson.Number(U64.to_str(model.seed)) }] },
+))), "{}")
 
 alarm_json : Alarm -> RocJson
 alarm_json = |a| RocJson.Object([
@@ -2144,11 +2625,13 @@ restore = |raw| match RocJson.decode(raw) {
                 }
                 Err(_) => []
             }
+            game_text = ch_sanitized(RocJson.get_string_or(obj, "game", ""))
+            stored_seed = json_u64_or(obj, "seed", 0) % 100000
             {
                 events: imported.events,
-                next_id: max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
+                next_id: RocNum.max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
                 month: if month < 12 { default_month } else { month },
-                agenda_from: max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
+                agenda_from: RocNum.max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
                 agenda_days: if days == 0 or days > 366 { 7 } else { days },
                 pending: pending,
                 exported: RocJson.get_bool_or(obj, "exported", Bool.False),
@@ -2157,10 +2640,12 @@ restore = |raw| match RocJson.decode(raw) {
                 cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
                 has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
-                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 scheduled: scheduled,
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
+                game: game_text,
+                seed: if stored_seed != 0 { stored_seed } else { ch_decode(game_text).seed },
             }
         }
 }
@@ -2225,7 +2710,7 @@ valid_ymd = |year, month, day| year >= 1 and month >= 1 and month <= 12 and day 
 parse_dash_date : Str -> { ok : Bool, value : U64 }
 parse_dash_date = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) != 10 or byte_at(bytes, 4) != 45 or byte_at(bytes, 7) != 45 {
+    if List.len(bytes) != 10 or RocText.byte_at(bytes, 4) != 45 or RocText.byte_at(bytes, 7) != 45 {
         { ok: Bool.False, value: 0 }
     } else {
         ymd(digits(bytes, 0, 4), digits(bytes, 5, 2), digits(bytes, 8, 2))
@@ -2250,7 +2735,7 @@ parse_hhmm = |text| {
     bytes = Str.to_utf8(text)
     hour = digits(bytes, 0, 2)
     minute = digits(bytes, 3, 2)
-    if List.len(bytes) == 5 and byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
+    if List.len(bytes) == 5 and RocText.byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
         { ok: Bool.True, value: hour.value * 60 + minute.value }
     } else {
         { ok: Bool.False, value: 0 }
@@ -2266,9 +2751,6 @@ insert_sorted_unique = |list, value| {
         List.concat(List.append(before, value), List.drop_first(list, List.len(before)))
     }
 }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -2296,7 +2778,7 @@ ics_payload = |bytes| {
 
 trim_newlines : List(U8), U64, U64 -> U64
 trim_newlines = |bytes, end, floor| {
-    if end > floor and (byte_at(bytes, end - 1) == 10 or byte_at(bytes, end - 1) == 13) { trim_newlines(bytes, end - 1, floor) } else { end }
+    if end > floor and (RocText.byte_at(bytes, end - 1) == 10 or RocText.byte_at(bytes, end - 1) == 13) { trim_newlines(bytes, end - 1, floor) } else { end }
 }
 
 ## Everything after the first word, with its line breaks kept.
@@ -2310,11 +2792,11 @@ after_first_word = |bytes| {
 
 find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, needle, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
 
 find_blank : List(U8), U64, U64 -> U64
 find_blank = |bytes, idx, len|
-    if idx >= len { len } else if is_blank(byte_at(bytes, idx)) { idx } else { find_blank(bytes, idx + 1, len) }
+    if idx >= len { len } else if RocText.is_space(RocText.byte_at(bytes, idx)) { idx } else { find_blank(bytes, idx + 1, len) }
 
 ## Trim spaces, tabs, CR and LF from both ends.
 trim_bytes : List(U8) -> List(U8)
@@ -2325,14 +2807,11 @@ trim_bytes = |bytes| {
     List.sublist(bytes, { start: start, len: end - start })
 }
 
-is_blank : U8 -> Bool
-is_blank = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 trim_start : List(U8), U64, U64 -> U64
-trim_start = |bytes, idx, len| if idx < len and is_blank(byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
+trim_start = |bytes, idx, len| if idx < len and RocText.is_space(RocText.byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
 
 trim_end : List(U8), U64, U64 -> U64
-trim_end = |bytes, end, floor| if end > floor and is_blank(byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
+trim_end = |bytes, end, floor| if end > floor and RocText.is_space(RocText.byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
 
 split_bytes : List(U8), U8 -> List(List(U8))
 split_bytes = |bytes, sep| {
@@ -2359,8 +2838,8 @@ upper_bytes = |bytes| List.map(bytes, |b| if b >= 97 and b <= 122 { b - 32 } els
 upper_str : Str -> Str
 upper_str = |text| RocText.text_of(upper_bytes(Str.to_utf8(text)))
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+lower_str : Str -> Str
+lower_str = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
@@ -2924,4 +3403,167 @@ expect {
     m1 = update(update(update(init(0), 1, "add 2026-12-10 09:00 30 Call"), 1, "zone ev1 America/New_York"), 1, "alarm ev1 10")
     m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
     List.map(m2.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 10), 13, 50, 0)]
+}
+
+# Date Quest: a clean level 1 run wins with the full streak score, and
+# `next` then starts the harder level 2.
+ch_run : Model, List(Str) -> Model
+ch_run = |model, cmds| List.fold(cmds, model, |m, c| update(m, 1, c))
+
+expect {
+    won = ch_run(init(0), ["challenge", "answer 28", "51", "answer 4", "answer 14", "answer 89", "answer 1095"])
+    Str.contains(won.last_msg, "DATE QUEST WIN!")
+    and Str.contains(won.last_msg, "score=1125")
+    and Str.contains(won.last_msg, "grade=S")
+    and ch_decode(won.game).round == 7
+    and ch_decode(won.game).lives == 3
+    and ch_decode(update(won, 1, "next").game).level == 2
+    and ch_decode(ch_run(won, ["next", "answer 29"]).game).round == 2
+}
+
+# Date Quest: three exhausted rounds spend all three lives and lose, with
+# too-high/too-low feedback and a DANGER warning on the last life.
+expect {
+    started = update(init(0), 1, "play")
+    high = update(started, 1, "answer 99")
+    low = update(high, 1, "answer 1")
+    danger = ch_run(low, ["answer 28", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"])
+    lost = update(danger, 1, "answer 1")
+    Str.contains(started.last_msg, "DATE QUEST START")
+    and Str.contains(high.last_msg, "TOO HIGH")
+    and Str.contains(low.last_msg, "TOO LOW")
+    and Str.contains(danger.last_msg, "DANGER")
+    and Str.contains(lost.last_msg, "DATE QUEST LOSE!")
+    and ch_decode(lost.game).lives == 0
+    and ch_decode(update(lost, 1, "next").game).level == 2
+}
+
+# Date Quest: a hint costs 30 once per round, and asking again is free.
+expect {
+    scored = ch_run(init(0), ["challenge", "answer 28"])
+    hinted = update(scored, 1, "hint")
+    again = update(hinted, 1, "hint")
+    ch_decode(scored.game).score == 100
+    and Str.contains(hinted.last_msg, "HINT (-30)")
+    and ch_decode(hinted.game).score == 70
+    and ch_decode(hinted.game).hinted == 1
+    and Str.contains(again.last_msg, "HINT already used")
+    and ch_decode(again.game).score == 70
+}
+
+# Date Quest: mid-challenge snapshots round-trip, idle snapshots carry no
+# game, and a legacy snapshot without one restores idle. Exiting returns
+# `quit` to the calendar, and the calendar tool is locked mid-run.
+expect {
+    mid = ch_run(init(0), ["challenge", "answer 28"])
+    restored = restore(snapshot(mid))
+    legacy = restore("{\"v\":\"CAL1\",\"ics\":\"\"}")
+    Str.contains(snapshot(mid), "\"game\"")
+    and !Str.contains(snapshot(init(0)), "\"game\"")
+    and restored.game == mid.game
+    and ch_decode(restored.game).round == 2
+    and ch_decode(update(restored, 1, "answer 51").game).round == 3
+    and legacy.game == ""
+    and update(mid, 1, "quit").game == ""
+    and update(mid, 1, "challenge off").game == ""
+    and update(init(0), 1, "quit").last_msg == "BYE cal-personal"
+    and update(mid, 1, "next").month == mid.month
+    and Str.contains(update(mid, 1, "next").last_msg, "calendar_locked")
+    and update(mid, 1, "next").game == mid.game
+    and Str.contains(records(mid), "challenge_hud")
+    and !Str.contains(records(init(0)), "challenge_hud")
+    and Str.contains(stdio_view(mid), "Buttons: [hint] [help] [challenge off]")
+}
+
+# Date Quest: the init seed varies the questions (a seeded run still wins
+# end to end), travels in the snapshot, and survives a restore.
+expect {
+    won = ch_run(init(5), ["challenge", "answer 29", "answer 50", "answer 0", "answer 9", "answer 89", "answer 1826"])
+    restored = restore(snapshot(won))
+    Str.contains(won.last_msg, "DATE QUEST WIN!")
+    and Str.contains(snapshot(won), "\"seed\"")
+    and restored.seed == 5
+    and restored.game == won.game
+    and ch_decode(update(restored, 1, "next").game).seed == 5
+    and !Str.contains(snapshot(init(0)), "\"seed\"")
+}
+
+# Date Quest: button labels, bracketed labels, case and aliases all drive
+# the same canonical commands; the GOAL and state-aware Buttons rows show.
+expect {
+    started = update(init(0), 1, "[PLAY]")
+    answered = update(started, 1, "ANSWER 28")
+    guessed = update(answered, 1, "guess 51")
+    hinted = update(guessed, 1, "[clue]")
+    exited = update(hinted, 1, "[challenge off]")
+    ch_decode(started.game).round == 1
+    and Str.contains(stdio_view(started), "GOAL:")
+    and Str.contains(stdio_view(started), "Buttons: [hint] [help] [challenge off]")
+    and Str.contains(stdio_view(init(0)), "Buttons: [challenge] [help]")
+    and ch_decode(answered.game).round == 2
+    and ch_decode(guessed.game).round == 3
+    and ch_decode(hinted.game).hinted == 1
+    and exited.game == ""
+    and Str.contains(update(init(0), 1, "help").last_msg, "Buttons: [challenge] [help]")
+}
+
+# Date Quest: extra words and junk options are rejected with a notice and
+# change nothing; empty and idle game commands get feedback too.
+expect {
+    mid = ch_run(init(0), ["challenge", "answer 28"])
+    update(init(0), 1, "challenge junk").game == ""
+    and Str.contains(update(init(0), 1, "challenge junk").last_msg, "unknown_challenge_option")
+    and update(mid, 1, "answer 51 junk").game == mid.game
+    and update(mid, 1, "51 junk").game == mid.game
+    and update(mid, 1, "hint junk").game == mid.game
+    and update(mid, 1, "quit junk").game == mid.game
+    and update(mid, 1, "challenge off junk").game == mid.game
+    and Str.contains(update(mid, 1, "hint junk").last_msg, "extra_words")
+    and update(init(0), 1, "next junk").month == init(0).month
+    and !update(init(0), 1, "export junk").exported
+    and Str.contains(update(init(0), 1, "").last_msg, "empty_command")
+    and Str.contains(update(init(0), 1, "answer 1").last_msg, "date_quest_not_running")
+    and Str.contains(update(init(0), 1, "hint").last_msg, "date_quest_not_running")
+}
+
+# Date Quest: the calendar tool is locked mid-round (no oracle), in the
+# commands and in every view; events and month survive, and finishing or
+# exiting unlocks it. A hint is refused when the score cannot pay.
+expect {
+    setup = update(init(0), 1, "add 2026-12-10 09:00 30 Call")
+    mid = update(setup, 1, "challenge")
+    broke = update(mid, 1, "hint")
+    ch_decode(broke.game).hinted == 0
+    and Str.contains(broke.last_msg, "hint_costs_30")
+    and Str.contains(update(mid, 1, "month 2023-02").last_msg, "calendar_locked")
+    and update(mid, 1, "month 2023-02").month == mid.month
+    and List.len(update(mid, 1, "add 2023-02-01 09:00 30 Sneak").events) == 1
+    and Str.contains(update(mid, 1, "export").last_msg, "calendar_locked")
+    and Str.contains(update(mid, 1, "import BEGIN:VCALENDAR").last_msg, "calendar_locked")
+    and Str.contains(update(mid, 1, "ics BEGIN:VCALENDAR").last_msg, "calendar_locked")
+    and Str.contains(update(mid, 1, "agenda 2023-02-01 28").last_msg, "calendar_locked")
+    and !Str.contains(stdio_view(mid), "CAL month")
+    and Str.contains(records(mid), "locked")
+    and Str.contains(view(mid), "Calendar locked")
+    and List.len(update(mid, 1, "challenge off").events) == 1
+    and update(update(mid, 1, "challenge off"), 1, "next").month == mid.month + 1
+}
+
+# Date Quest: forged or implausible stored states are rejected, a legacy
+# seven-field state restores byte-identically and upgrades on its next
+# move, the level caps, and DANGER shows in the prompt on the last try.
+expect {
+    forged = restore("{\"v\":\"CAL1\",\"ics\":\"\",\"game\":\"1,7,1125,3,6,0,3,0,1\"}")
+    inflated = restore("{\"v\":\"CAL1\",\"ics\":\"\",\"game\":\"1,7,999999,3,6,0,3\"}")
+    legacy = restore("{\"v\":\"CAL1\",\"ics\":\"\",\"game\":\"1,2,100,3,1,0,3\"}")
+    upgraded = update(legacy, 1, "answer 51")
+    danger = ch_run(init(0), ["challenge", "answer 1", "answer 1"])
+    forged.game == ""
+    and inflated.game == ""
+    and Str.contains(snapshot(legacy), "\"game\":\"1,2,100,3,1,0,3\"")
+    and !Str.contains(snapshot(legacy), "\"seed\"")
+    and ch_decode(upgraded.game).round == 3
+    and ch_valid(upgraded.game)
+    and ch_decode(ch_start(init(0), 999).game).level == 50
+    and Str.contains(stdio_view(danger), "DANGER")
 }

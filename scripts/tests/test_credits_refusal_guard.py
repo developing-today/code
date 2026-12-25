@@ -11,14 +11,16 @@ class TestCreditsRefusalGuard(unittest.TestCase):
         self.assertEqual(classify("Here is the answer.", 42, "succeeded"), [])
 
     def test_credits_refusal_false_success(self):
-        got = classify("⚠ Your AI credits balance is too low to continue.",
-                       0, "succeeded")
+        got = classify(
+            "⚠ Your AI credits balance is too low to continue.", 0, "succeeded"
+        )
         self.assertEqual(got, ["credits-refusal", "false-success"])
         self.assertTrue(owner_action_required(got))
 
     def test_credits_refusal_failed_outcome_not_false_success(self):
-        self.assertEqual(classify("insufficient credits", 0, "failed"),
-                         ["credits-refusal"])
+        self.assertEqual(
+            classify("insufficient credits", 0, "failed"), ["credits-refusal"]
+        )
 
     def test_auth_refusal_distinct_from_credits(self):
         got = classify("Unauthorized: invalid API key", 0, "failed")
@@ -30,8 +32,7 @@ class TestCreditsRefusalGuard(unittest.TestCase):
         self.assertEqual(classify(None, 0, "failed"), ["empty-generation"])
 
     def test_unmetered_output(self):
-        self.assertEqual(classify("Some prose.", 0, "succeeded"),
-                         ["unmetered-output"])
+        self.assertEqual(classify("Some prose.", 0, "succeeded"), ["unmetered-output"])
 
     def test_refusal_with_tokens_still_refusal(self):
         got = classify("Your credits balance is too low.", 5, "succeeded")

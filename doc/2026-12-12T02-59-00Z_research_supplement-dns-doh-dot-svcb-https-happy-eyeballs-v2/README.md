@@ -54,3 +54,9 @@ parameters directly in DNS:
 3. **Publish `HTTPS` RRs for Hosted ID Endpoints**: Advertising `alpn="h3,h2"` via
    RFC 9460 `HTTPS` records lets modern clients connect over QUIC on the very first
    request.
+   | Standard | RFC | Transport / Record Type | Key Capability |
+   | --- | --- | --- | --- |
+   | **DNS over TLS (DoT)** | RFC 7858 | Dedicated TLS over TCP port 853 | Encrypts stub-to-recursive DNS queries against eavesdropping and MITM tampering |
+   | **DNS over HTTPS (DoH)** | RFC 8484 | DNS wire messages mapped onto HTTPS (port 443) | Traverses restrictive firewalls blocking port 853; shares HTTP/2 or HTTP/3 connection pooling |
+   | **SVCB / HTTPS RRs** | RFC 9460 | DNS RR types 64 (`SVCB`) and 65 (`HTTPS`) | Advertises alternative endpoints, ALPN (`h3`/`h2`), ports, apex aliasing (`SvcPriority=0`), and ECH keys before the first RTT |
+   | **Happy Eyeballs v2** | RFC 8305 | Dual-stack client connection algorithm | Interleaves IPv6 and IPv4 connection attempts concurrently with a short resolution/connection stagger |

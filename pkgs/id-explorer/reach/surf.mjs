@@ -23,7 +23,7 @@ function profile() {
 }
 function control(x,y) {
   const d=Math.hypot(x,y);
-  if(d<.09)return {x:0,y:0};
+  if(!Number.isFinite(d)||d<.09)return {x:0,y:0};
   return d>1?{x:x/d,y:y/d}:{x,y};
 }
 // Deliberately outside the private backup allowlist. Use the same owner
@@ -274,6 +274,7 @@ export function mountSurf(game,freshGuest) {
     const box=dialog.querySelector(".wakePaint");
     colors.forEach((name,i)=>{
       const b=document.createElement("button"),c=document.createElement("canvas");
+      b.type="button";
       b.setAttribute("aria-label",name);b.setAttribute("aria-pressed",String(i===paint));
       c.width=c.height=64;
       drawSprite(c.getContext("2d"),"boat",32,32,64,0,{c:i});
@@ -321,6 +322,7 @@ export function mountSurf(game,freshGuest) {
   }
   function steerPointer(e) {
     const rect=e.currentTarget.getBoundingClientRect();
+    if(!rect.width||!rect.height)return;
     if(e.currentTarget===board) {
       aim={x:(e.clientX-rect.left)*1100/rect.width,y:(e.clientY-rect.top)*900/rect.height};
     } else {
@@ -333,7 +335,8 @@ export function mountSurf(game,freshGuest) {
     el.onpointerdown=e=>{
       if(e.button!==0||pointer!==null||document.querySelector("dialog[open]")||mode==="result")return;
       source(e.pointerType==="touch"?"touch":"pointer");
-      e.preventDefault();el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      try{el.setPointerCapture(e.pointerId);}catch{}
       pointer=e.pointerId;steerPointer(e);
       if(mode==="ready")go();
     };
@@ -448,7 +451,7 @@ export function mountSurf(game,freshGuest) {
       audio.play(s.status==="won"?"complete":s.status==="lost"?"loss":"win");
       recording=log.practice?null:captureReplay(s,prefix);
       keepReplay();
-      window.dispatchEvent(new CustomEvent("wake-result",{detail:result()}));
+      window.dispatchEvent(new CustomEvent("wake-result",{detail:{...result(),replay:recording}}));
       finish();
     } else if(s.frame%60===0||s.events.length) save();
   }

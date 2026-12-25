@@ -44,3 +44,7 @@ This supplement synthesizes PostgreSQL's database-global event trigger architect
 - [Chapter 38: Event Triggers -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/event-triggers.html)
 - [Section 38.1: Overview of Event Trigger Behavior -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/event-trigger-definition.html)
 - [Section 9.31: Event Trigger Functions -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/functions-event-triggers.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Missing catalog rows inside `sql_drop` handlers | Querying `pg_class` or `pg_namespace` directly after drop instead of reading trigger metadata | Use `pg_event_trigger_dropped_objects()` exclusively to inspect dropped object identities |
+  | Silent audit gaps on cluster-wide DDL | Assuming `ddl_command_start`/`ddl_command_end` capture role, database, or tablespace changes | Pair database event triggers with `log_statement = 'ddl'` or `pgaudit` for shared-object and `ALTER SYSTEM` auditing |

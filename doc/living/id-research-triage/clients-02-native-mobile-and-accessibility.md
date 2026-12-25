@@ -66,3 +66,15 @@
 - **Problem statement**: Burrow's oracle needs explicit blocked-dig rock vs soil assertions, and Keybase Seitan vectors lack a real-client accept signature sample (`#194`).
 - **Acceptance criteria**:
   1. Add Burrow blocked-dig oracle tests and attach a captured real-client Seitan accept fixture.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0345` | 3 | **Clustered -> Packet C2-C** | Wire a bold font asset in the native shell renderer so bold UI spans are visually distinct. |
+     | `IDEA-0346` | 3 | **Clustered -> Packet C2-E** | Burrow blocked-dig semantics distinguishing attempted moves from successful excavations in the oracle. |
+     | `IDEA-0347` | 3 | **Clustered -> Packet C2-E** | Capture a real-client Keybase Seitan accept sample (`#194` capture blocker). |
+     | `IDEA-0352` | 3 | **Clustered -> Packet C2-D** | Give `id-render` a fixture-based preview consumer comparing native and web action IDs and a11y roles. |
+     | `IDEA-0354` | 3 | **Clustered -> Packet C2-C** | Native reference shell with a settled WIT/component-model boundary for hosted components. |
+     | `IDEA-0355` | 3 | **Clustered -> Packet C2-C** | One `id-shell` v1 contract across missing shells (Android, more-shells v2 completion rung, third-party). |
+     | `IDEA-0357` | 3 | **Clustered -> Packet C2-D** | Semantic presentation: one tagged state consumed by many renderers with portable theme format. |
+     | `IDEA-0546` | 3 | **Deduped -> open `#21481`** | VRChat-style static Performance Rank budgets and trust-tiered safety shields is verbatim `#21481`. |
+     | `IDEA-0640` | 2 | **Clustered -> Packet C2-A** | WCAG 2.2 AA lowering, UAX #9 BiDi isolation + Trojan-Source stripping, and UAX #29/#11 cell widths in `id-render` and `id-tui-shell`. |
+     | `IDEA-0642` | 2 | **Clustered -> Packet C2-B** | Declarative audio, music, spatial sound, and speech components (`audio-cue`, `music-score`, `ambient-loop`, `spatial-source`, `speech-utterance`). |

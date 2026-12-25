@@ -352,13 +352,17 @@ impl IntranetDeclaration {
         if self.ip_ranges.iter().any(|r| r.trim().is_empty()) {
             return Err(IntranetError::EmptyIdentity("ip range"));
         }
-        if self.overlay_peers.iter().any(|p| p.is_empty()) {
+        if self.overlay_peers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("overlay peer"));
         }
-        if self.mtls_identities.iter().any(|i| i.is_empty()) {
+        if self
+            .mtls_identities
+            .iter()
+            .any(std::string::String::is_empty)
+        {
             return Err(IntranetError::EmptyIdentity("mTLS identity"));
         }
-        if self.idp_issuers.iter().any(|i| i.is_empty()) {
+        if self.idp_issuers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("IdP issuer"));
         }
         if self
@@ -631,16 +635,17 @@ pub fn gate_generic_activity(
     }
 
     let predicate = evaluate_network(declaration, point, evidence);
-    let mut outcome = adapt(&predicate, declaration.failure, evidence.ip_only());
-    if matches!(predicate, PredicateResult::Satisfied { .. })
+    let outcome = if matches!(predicate, PredicateResult::Satisfied { .. })
         && !step_up_live
         && step_up_trigger.is_some_and(|e| declaration.step_up.events.contains(&e))
     {
-        outcome = FrameworkOutcome::StepUp {
+        FrameworkOutcome::StepUp {
             placement: Vec::new(),
             assurance: Vec::new(),
-        };
-    }
+        }
+    } else {
+        adapt(&predicate, declaration.failure, evidence.ip_only())
+    };
     let log_entry = if matches!(outcome, FrameworkOutcome::Allow) {
         None
     } else {
@@ -1024,7 +1029,7 @@ mod tests {
                 minimum_assurance: AssuranceLevel::SelfDeclared,
                 accepted_sources: BTreeSet::new(),
             },
-            enforcement: [EnforcementPoint::Login].into_iter().collect(),
+            enforcement: std::iter::once(EnforcementPoint::Login).collect(),
             failure: FailureBehaviour::Deny,
             data_ref: None,
             enabled: true,
@@ -1045,13 +1050,13 @@ mod tests {
             required_points: BTreeSet::new(),
             required: BTreeSet::new(),
             ip_ranges: vec!["10.0.0.0/8".to_owned()],
-            overlay_peers: ["peer-alice".to_owned()].into_iter().collect(),
+            overlay_peers: std::iter::once("peer-alice".to_owned()).collect(),
             mtls_identities: BTreeSet::new(),
-            idp_issuers: ["idp.example".to_owned()].into_iter().collect(),
+            idp_issuers: std::iter::once("idp.example".to_owned()).collect(),
             idp_min_assurance: AssuranceLevel::OrgAttested,
             failure: FailureBehaviour::Deny,
             step_up: StepUpPolicy {
-                events: [StepUpEvent::AdminAction].into_iter().collect(),
+                events: std::iter::once(StepUpEvent::AdminAction).collect(),
                 window_seconds: 600,
             },
             degraded: Some(DegradedOutcome::FailClosed),
@@ -1316,7 +1321,7 @@ mod tests {
     #[test]
     fn step_up_new_network_only_for_unseen_contexts() {
         let policy = StepUpPolicy {
-            events: [StepUpEvent::NewNetwork].into_iter().collect(),
+            events: std::iter::once(StepUpEvent::NewNetwork).collect(),
             window_seconds: 60,
         };
         let mut state = StepUpState::default();

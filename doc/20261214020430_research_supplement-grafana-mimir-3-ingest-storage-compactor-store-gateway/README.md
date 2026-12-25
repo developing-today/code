@@ -40,3 +40,8 @@ This supplement synthesizes Grafana Mimir 3.0's Kafka-backed ingest storage arch
 - [About Ingest Storage Architecture -- Grafana Mimir Documentation](https://grafana.com/docs/mimir/latest/get-started/about-grafana-mimir-architecture/about-ingest-storage-architecture/)
 - [Grafana Mimir Compactor -- Grafana Mimir Documentation](https://grafana.com/docs/mimir/latest/references/architecture/components/compactor/)
 - [Grafana Mimir Store-Gateway -- Grafana Mimir Documentation](https://grafana.com/docs/mimir/latest/references/architecture/components/store-gateway/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Ingester fails to map to its Kafka partition | Deploying ingesters with hostnames or `ring.instance-id` values not ending in `-<digits>` | Enforce StatefulSet pod naming or explicit `-([0-9]+)$` instance IDs per zone |
+  | Store-gateway cold-start readiness delays | Ephemeral local disks forcing full index-header re-downloads on every restart | Back store-gateways with persistent volumes so cached index headers survive restarts |
+  | Query stalls during Kafka lag spikes | Enabling strong read consistency globally without budgeting for the 20s wait window | Reserve strong read consistency for workloads that strictly require read-after-write visibility and monitor ingester consumer lag |

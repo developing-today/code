@@ -19,13 +19,17 @@ replays via `id-roguelike` (`RunHistory`) and `id-replay-overlay` (`Overlay`).
 | `b` / `block` / `parry`     | Guard + 1-tick parry window (negates hit, stuns foe, opens counter!)       |
 | `r` / `roll` / `dodge`      | Dodge roll (12 STM, up to 2 cols, 1 invulnerability frame)                 |
 | `t` / `throw` / `grapple`   | Throw (range 1, ignores guard, 3-col knockback bowling)                    |
-| `e` / `pickup`              | Equip weapon on current cell (`+` food and `$` tokens auto-collect)        |
+| `e` / `pickup` / `gear`     | Equip weapon on current cell (`+` food and `$` tokens auto-collect)        |
 | `p` / `wait`                | Catch breath (+15 STM, +5 meter)                                           |
-| `char kira\|brutus\|vex`    | Select fighter (preserves best score & history)                            |
+| `char kira\|brutus\|vex` (or bare name)    | Select fighter (preserves best score & history)                            |
 | `mode arcade\|duel`         | Switch between 3-stage Arcade and Best-of-3 Arena Duel                     |
 | `seed <0..999999>`          | Switch deterministic seed (preserves best score & history)                 |
-| `reset`                     | Restart current seed/mode/fighter (preserves best score & history)         |
+| `hint`                      | Free contextual advice (telegraphs, guard, gear, meter, goal)              |
+| `reset` / `restart`         | Restart current seed/mode/fighter (preserves best score & history)         |
+| `next`                      | After a run ends, start the next seed (mid-run it explains itself)         |
 | `help` / `legend`           | Show command reference or symbol legend                                    |
+
+The view declares its controls as `Buttons: [Left] [Up] [Down] [Right] [Jab] [Heavy] [Special] [Parry]` / `[Roll] [Throw] [Gear] [Wait] [Hint] [Help] [Reset]` rows (swapping to `[Next] [Reset] [Hint] [Help]` once a run ends); every label works typed as-is, any case. A `GOAL:` line states the win/lose terms and a `DANGER:` line names telegraphing foes, critical HP, or the approaching bell. Clearing the last foe on the final tick wins instead of timing out; out-of-range seeds are refused with usage text rather than wrapping.
 
 ## Fighters
 
@@ -87,7 +91,7 @@ Snapshot: `SB1:0:A:K:d,d,d,e,j,j,k` (strictly validated on `restore`; malformed 
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/street-brawler/game/main.roc   # 35 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/street-brawler/game/main.roc   # 45 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 ```
 
@@ -99,5 +103,5 @@ Declared in `app.toml` (`id = "street-brawler"`, `name = "Street Brawler"`, `ver
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/street-brawler-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` in `game/Game.roc`)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)

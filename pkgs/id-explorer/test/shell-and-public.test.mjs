@@ -7,6 +7,7 @@ import test from "node:test";
 import { build } from "esbuild";
 
 import { SHELL_APPS, isCurrentPath, mountShell, shouldMountShell, syncStateLabel } from "../community/shell.mjs";
+import { conversationURL, discussionURL } from "../community/discussion.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -631,4 +632,63 @@ export default worker;
   assert.equal(absent.saw, "<absent>");
   assert.equal(absent.status, 403);
   assert.equal(absent.json.error, "Same-origin approval required.");
+});
+
+test("oracle (R5-M6 i3): data-discuss-app omits target=_blank on non-localOnly routes, keeps it on localOnly /try/tables/, and same-tab discussion navigation uses valid conversationURL/location.assign", async (t) => {
+  const tablesHtml = read("tables/index.html");
+  const reachHtml =
+    '<!doctype html><html><head><meta charset="utf-8"><title>Reach</title></head><body><section id="crew"><div class="settings"></div></section></body></html>';
+  const mf = await makeWorker(
+    t,
+    new Map([
+      ["/try/reach/", { body: reachHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/tables/", { body: tablesHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+    ]),
+  );
+
+  // Non-localOnly route (/try/reach/): no target="_blank" or rel="noopener noreferrer" on data-discuss-app.
+  const reachRes = await mf.dispatchFetch(origin + "/try/reach/");
+  assert.equal(reachRes.status, 200);
+  const reachOut = await reachRes.text();
+  const reachAnchor = reachOut.match(/<a\b[^>]*data-discuss-app[^>]*>/);
+  assert.ok(reachAnchor, "expected data-discuss-app link on /try/reach/");
+  assert.match(reachAnchor[0], /href="\/try\/player\/\?app=irc&amp;room=links&amp;target=id%3Aapp%2Freach"/);
+  assert.doesNotMatch(reachAnchor[0], /target="_blank"|rel="noopener noreferrer"/);
+
+  // Strict localOnly route (/try/tables/, connect-src 'none'): keeps target="_blank" rel="noopener noreferrer".
+  const tablesRes = await mf.dispatchFetch(origin + "/try/tables/");
+  assert.equal(tablesRes.status, 200);
+  const tablesOut = await tablesRes.text();
+  const tablesAnchor = tablesOut.match(/<a\b[^>]*data-discuss-app[^>]*>/);
+  assert.ok(tablesAnchor, "expected data-discuss-app link on /try/tables/");
+  assert.match(tablesAnchor[0], /target="_blank"/);
+  assert.match(tablesAnchor[0], /rel="noopener noreferrer"/);
+  assert.match(tablesAnchor[0], /href="\/try\/player\/\?app=irc&amp;room=links&amp;target=id%3Aapp%2Ftables"/);
+
+  // graph/app.mjs conversationURL(room, id, forum) produces valid URLs while discussionURL(room, id, forum) throws.
+  const sampleId = "content/raw-blake3-256." + "a".repeat(64);
+  assert.throws(() => discussionURL("forum", sampleId, true));
+  assert.equal(
+    conversationURL("forum", sampleId, true),
+    "/try/player/?app=phpbb&room=forum&thread=" + encodeURIComponent(sampleId),
+  );
+  assert.equal(
+    conversationURL("general", sampleId, false),
+    "/try/player/?app=irc&room=general&thread=" + encodeURIComponent(sampleId),
+  );
+
+  // Verify the 3 same-origin navigation call sites use location.assign and never window.open(..., "_blank").
+  const linkedSrc = read("community/linked.mjs");
+  const followSrc = read("community/follow.mjs");
+  const graphAppSrc = read("graph/app.mjs");
+  for (const [name, src] of [
+    ["community/linked.mjs", linkedSrc],
+    ["community/follow.mjs", followSrc],
+    ["graph/app.mjs", graphAppSrc],
+  ]) {
+    assert.doesNotMatch(src, /window\.open\([^)]*_blank/, `${name} must not open same-origin links with _blank`);
+    assert.match(src, /location\.assign\(/, `${name} should navigate same-origin links via location.assign`);
+  }
+  assert.match(graphAppSrc, /import\s*\{[^}]*\bconversationURL\b[^}]*\}\s*from\s*"\.\.\/community\/discussion\.mjs"/);
+  assert.match(graphAppSrc, /location\.assign\(conversationURL\(hit\.room,\s*hit\.id,\s*hit\.room === "forum"\)\)/);
 });

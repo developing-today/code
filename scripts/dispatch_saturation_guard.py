@@ -23,7 +23,8 @@ def judge_sessions(count):
         return "saturated", (
             "opencode session list at %d cap; prompt calls time out "
             "and cleanup cannot verify liveness -- prune before "
-            "launching more" % SESSION_CAP)
+            "launching more" % SESSION_CAP
+        )
     return "ok", ""
 
 
@@ -34,7 +35,8 @@ def judge_enqueue(status):
     if status == 404:
         return "route-missing", (
             "broker /enqueue HTTP 404: route missing on the deployed "
-            "broker, not a transient failure")
+            "broker, not a transient failure"
+        )
     if status is None:
         return "unreachable", "broker /enqueue timed out"
     return "error", "broker /enqueue HTTP %r" % (status,)

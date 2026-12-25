@@ -10,8 +10,11 @@ tick and probe a cell to watch its signal timing.
 
 ## Controls
 
-The same text commands work on every surface (ASCII case-insensitive, trimmed,
-capped at 400 UTF-8 bytes):
+The same text commands work on every surface (ASCII case-insensitive, tabs
+count as spaces, trimmed, capped at 400 UTF-8 bytes). Every rejected command
+shows a `Notice:` explaining why and is free: no tick, no history entry, no
+score change. A non-click or off-board pointer release is not a command
+attempt and stays silent.
 
 - `step` or `step N` (1 to 100) advances the board.
 - `wire X Y`, `head X Y`, `tail X Y`, `erase X Y` set one cell.
@@ -20,16 +23,55 @@ capped at 400 UTF-8 bytes):
 - `line X1 Y1 X2 Y2` draws conductor along a horizontal, vertical or 45-degree
   line, both ends included.
 - `probe X Y` watches a cell; the last 48 ticks of its state are shown.
-- `load blank|wire|clock|diode` loads a preset, and `clear` loads the blank
-  board. `reset` returns to the seeded preset and clears command history.
+  Moving the probe resets the pulse count, and goal pulses only ever count
+  at the preset's target probe, so chasing an electron with the probe earns
+  nothing. Painting a head/tail (or cycling into one) within two cells of
+  the target probe is refused: electrons must travel there.
+- `load blank|wire|clock|diode` loads a preset as a fresh run (level 1,
+  banked score cleared), and `clear` loads the blank board the same way, so
+  the easiest preset cannot be replayed at a high level for banked points.
+  `hint` (or `help`) toggles a preset-specific hint; showing it during a
+  challenge costs 100 points once and caps the grade at B, and it does not
+  stay shown after a restart/load. `restart` retries the current challenge
+  at the same level, keeping banked score. `next` is locked until a win;
+  then it banks the score, raises the level (one more pulse demanded, five
+  more wire on blank, capped at 100 so the goal always fits the board) and
+  moves to the next preset. `reset` returns to the seeded preset at level 1
+  and clears command history.
+- The view's last line is the declared, state-aware button row for the
+  default-controls deck — in play
+  `Buttons: [step] [step 10] [hint] [restart] [load blank] [load wire] [load clock] [load diode]`,
+  after a win `[next]` replaces the step buttons, and after a loss only
+  `[restart]`, `[hint]` and the loads are offered, so no button is dead.
+  Every label is itself a text command, so buttons, text box and Quake
+  terminal accept exactly the same commands.
 - On the web or world board, a click-classified primary pointer release JSON
   event (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":X,"y":Y}`)
   cycles the cell under `(X, Y)`.
 
+Each preset is an arcade challenge with a tick budget (blank 30, wire/diode
+`10 + 20*level`, clock `30 + 20*level`): meet the goal (blank:
+`min(15 + 5*level, 100)` wire with an electron kept running for five ticks;
+clock: `2 + level` pulses past the target probe; wire/diode: `level`
+electrons delivered to the target probe) before the budget runs out to win,
+or lose when it expires. A big `step N` stops at the winning/losing tick,
+and after the verdict board commands are refused (with a notice) until
+`hint`/`load`/`next`/`restart`/`reset`. The header always shows the grade a
+win right now would earn (`S`/`A`/`B`/`C` by ticks to spare, capped by a
+paid hint or heavy repainting; `F` on a loss), the status line always shows
+`GOAL:` progress and ticks left, warns `DANGER:` when no electron is running
+or ten or fewer ticks remain, and names the way out on `WIN!`/`LOSE:`.
+Score is banked points from earlier levels plus 150 a goal pulse capped at
+the target (blank pulses never score; pulses are counted cumulatively, so
+they never age out of the 48-tick trace window), 2 a wire cell capped at
+the goal on blank or 32 elsewhere (filling the board farms nothing), and on
+a win 500 plus 10 a tick to spare, minus the 100-point hint if used.
+
 Coordinates start at 0 in the top-left corner. Out-of-range cells, lines that
-are not straight, step counts outside 1 to 100, unknown presets, inputs longer
-than 400 UTF-8 bytes, and commands that would change nothing are ignored without
-changing state.
+are not straight, step counts outside 1 to 100, unknown presets or commands,
+extra or missing words, inputs longer than 400 UTF-8 bytes, and commands that
+would change nothing are refused with a notice and change neither board, tick,
+history nor score.
 
 ## Presets and seed
 
@@ -50,17 +92,26 @@ The rules use no randomness, so the seed and the command list fix every later st
   bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`,
   `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`,
   `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns
-  `"{}"` (`game/Game.roc:344`).
-- **Snapshot & restore:** `snapshot` emits JSON with `version` (`1`), `seed`,
-  `history`, `tick`, `board`, and `hash`. `restore` replays `history` from
-  `init(seed)` and requires `version == 1`, every replayed step to change state,
-  and exact agreement on `history`, `tick`, `board`, and `hash`. Invalid
-  snapshots restore a fresh `init(0)` lab.
+  `"{}"`.
+- **Snapshot & restore:** `snapshot` emits JSON with `version` (`3`), `seed`,
+  `history`, `tick`, `board`, `hash`, `legacy`, and `notice` (a code from the
+  fixed notice list, never free text, since a rejected command leaves no
+  history to replay its feedback from). `restore` replays `history` from
+  `init(seed)`, requires every replayed command to be accepted, and requires
+  exact agreement on `history`, `tick`, `board`, and `hash`, so score, level
+  and banked points are re-derived and cannot be forged. Version-2 snapshots
+  restore with no notice. Legacy version-1 snapshots (no `legacy` field)
+  still restore: they replay unblocked as pre-arcade labs, so histories that
+  stepped past a goal or a budget reproduce exactly, and the restored lab
+  keeps stepping freely (including the old `load`/`next` freedoms).
+  Invalid snapshots restore a fresh `init(0)` lab.
 - **Records:** `records` emits `app_id`, `seed`, `preset`, `width` (`24`),
   `height` (`12`), `tick`, `board`, `heads`, `tails`, `conductors`, `probe`
-  (`null` or `{ "x", "y", "state" }`), `trace`, `hash`, `moves`, and `app_result`
-  (`result_kind: "sandbox"`, `players: ["player"]`, `outcome: "in_progress"`,
-  `summary`).
+  (`null` or `{ "x", "y", "state" }`), `trace`, `hash`, `moves`, `score`,
+  `pulses`, `level`, `banked`, `budget`, `ticks_left`, `goal_target`,
+  `danger` (`1`/`0`), `grade`, `edits`, `hint_used` (`1`/`0`), `notice`,
+  `notice_code`, and `app_result` (`result_kind: "sandbox"`,
+  `players: ["player"]`, `outcome: "in_progress"|"won"|"lost"`, `summary`).
 
 ## Build and test
 
@@ -78,7 +129,15 @@ node pkgs/id/apps/wireworld-lab/test-web.mjs
 - `web/build.sh` outputs `web/wireworld-lab-web.wasm` (exercised by `test-web.mjs`).
 - `stdio/build.sh` outputs `stdio/wireworld-lab-stdio`.
 
-All rules, transitions, and 23 inline `expect` tests live in `game/Game.roc`;
+All rules, transitions, and 43 inline `expect` tests live in `game/Game.roc`,
+including playing a win (and the escalated next level) and a loss to
+completion both by text commands and by button labels alone, the
+anti-farming rules, and restoring legacy version-1 and version-2 snapshots;
 the three platform entrypoints only expose that shared implementation. The app
 keeps its own small stepper rather than the `id-sim-sdk`, `id-scene` and
 `id-live` packages.
+
+`test-web.mjs` steps every preset against an independent oracle to its
+win/lose verdict, checks the terminal freeze with its refusal notice,
+button-only win/lose play, the locked `next`, fresh-run `load`, paid hint,
+probe-chase and near-probe refusals, and verifies replay and restores.

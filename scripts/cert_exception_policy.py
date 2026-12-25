@@ -9,6 +9,7 @@ Expired, revoked, over-broad (wildcard) or self-approved exceptions
 admit nothing, and every admission under an exception is audited.
 Pure policy core; host wiring remains on #22110.
 """
+
 import sys
 
 MAX_EXCEPTION_SECONDS = 90 * 86400
@@ -22,10 +23,18 @@ class ExceptionPolicy:
         self._records = {}
         self.audit = []
 
-    def grant(self, exc_id, provider, capability, reason, requester,
-              approver, granted_at, expires_at):
-        if not all([exc_id, provider, capability, reason, requester,
-                    approver]):
+    def grant(
+        self,
+        exc_id,
+        provider,
+        capability,
+        reason,
+        requester,
+        approver,
+        granted_at,
+        expires_at,
+    ):
+        if not all([exc_id, provider, capability, reason, requester, approver]):
             return False, "missing field"
         if "*" in provider or "*" in capability:
             return False, "wildcard exceptions are a bypass, refused"
@@ -38,10 +47,15 @@ class ExceptionPolicy:
         if exc_id in self._records and not self._records[exc_id]["revoked"]:
             return False, "exception id already live"
         self._records[exc_id] = {
-            "provider": provider, "capability": capability,
-            "reason": reason, "requester": requester,
-            "approver": approver, "granted_at": granted_at,
-            "expires_at": expires_at, "revoked": False}
+            "provider": provider,
+            "capability": capability,
+            "reason": reason,
+            "requester": requester,
+            "approver": approver,
+            "granted_at": granted_at,
+            "expires_at": expires_at,
+            "revoked": False,
+        }
         return True, "granted"
 
     def revoke(self, exc_id, now):
@@ -58,19 +72,29 @@ class ExceptionPolicy:
         if certified:
             return True, "certified"
         for exc_id, rec in self._records.items():
-            if (not rec["revoked"] and rec["provider"] == provider
-                    and rec["capability"] == capability
-                    and rec["granted_at"] <= now < rec["expires_at"]):
-                self.audit.append({"exception": exc_id,
-                                   "provider": provider,
-                                   "capability": capability, "at": now})
+            if (
+                not rec["revoked"]
+                and rec["provider"] == provider
+                and rec["capability"] == capability
+                and rec["granted_at"] <= now < rec["expires_at"]
+            ):
+                self.audit.append(
+                    {
+                        "exception": exc_id,
+                        "provider": provider,
+                        "capability": capability,
+                        "at": now,
+                    }
+                )
                 return True, "exception:" + exc_id
         return False, "uncertified and no live exception"
 
     def expiring(self, now, within):
-        return sorted(eid for eid, r in self._records.items()
-                      if not r["revoked"]
-                      and now < r["expires_at"] <= now + within)
+        return sorted(
+            eid
+            for eid, r in self._records.items()
+            if not r["revoked"] and now < r["expires_at"] <= now + within
+        )
 
 
 def _self_check():

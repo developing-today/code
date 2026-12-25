@@ -3,8 +3,13 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from pg_fsm_bloat import (HEAP_FSM_SQL, INDEX_FSM_SQL, assert_read_only,  # noqa: E402
-                          classify_heap, classify_index)
+from pg_fsm_bloat import (
+    HEAP_FSM_SQL,
+    INDEX_FSM_SQL,
+    assert_read_only,  # noqa: E402
+    classify_heap,
+    classify_index,
+)
 
 
 class TestPgFsm(unittest.TestCase):
@@ -31,7 +36,10 @@ class TestPgFsm(unittest.TestCase):
         self.assertEqual(r["verdict"], "normal-free-space")
 
     def test_healthy_and_empty(self):
-        self.assertEqual(classify_heap("t", 100_000_000, 400_000, 1000, 900, 1_000_000)["verdict"], "healthy")
+        self.assertEqual(
+            classify_heap("t", 100_000_000, 400_000, 1000, 900, 1_000_000)["verdict"],
+            "healthy",
+        )
         self.assertEqual(classify_heap("t", 0, 0, 0, 0, 0)["verdict"], "empty")
 
     def test_index_empty_pages_distinguished(self):

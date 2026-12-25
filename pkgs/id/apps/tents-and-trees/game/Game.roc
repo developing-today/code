@@ -11,6 +11,12 @@
 #
 # A tally shows = once its tents are all placed and ! once it has too many. A
 # tent that touches another tent, or has no tree beside it, shows as !.
+#
+# Presses are the budget: every tent/grass press and every hint costs one of
+# six presses per tree, and running out unsolved loses. Hints are capped at
+# three and cost 75 points each; undo restores the board but never refunds a
+# press or a hint. Reset retries the same seed at the same difficulty; Next
+# (after a win or a loss) moves to the next seed one difficulty harder.
 import kit.Record
 import kit.Tape
 import lib.RocText
@@ -18,7 +24,8 @@ import lib.RocList
 
 Model : {
     seed : U64, difficulty : U64, plan : List(U8), marks : List(U64),
-    cx : U64, cy : U64, presses : U64, phase : Str, path : Str,
+    cx : U64, cy : U64, presses : U64, hints : U64, phase : Str, path : Str,
+    hist : List(U64), msg : Str,
 }
 
 Game := {}.{
@@ -123,7 +130,7 @@ start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
     plan = deal(s, difficulty)
-    { seed: s, difficulty, plan, marks: List.repeat(0, List.len(plan)), cx: 0, cy: 0, presses: 0, phase: "in_progress", path: "" }
+    { seed: s, difficulty, plan, marks: List.repeat(0, List.len(plan)), cx: 0, cy: 0, presses: 0, hints: 0, phase: "in_progress", path: "", hist: [], msg: "" }
 }
 
 init : U64 -> Model
@@ -216,6 +223,26 @@ solved = |m| List.all(RocList.indices(List.len(m.plan)), |i| (mark_at(m, i) == 1
 trees : Model -> U64
 trees = |m| List.count_if(m.plan, |b| b == tree_byte)
 
+## Press budget: six tent/grass/hint presses per tree. Generous for honest
+## play (par is two per tree), finite enough that spam loses.
+press_budget : Model -> U64
+press_budget = |m| 6 * trees(m)
+
+hint_cap : U64
+hint_cap = 3
+
+hint_cost : U64
+hint_cost = 75
+
+## A junk or refused command: only the notice changes, never the game.
+refuse : Model, Str -> Model
+refuse = |m, text| { ..m, msg: text }
+
+## Remember how to undo one accepted action: the cursor before it, plus the
+## cell it changed and that cell's old mark (cell 100 means cursor only).
+push_hist : Model, U64, U64 -> List(U64)
+push_hist = |m, cell, old_mark| List.append(m.hist, (m.cy * 16 + m.cx) + 256 * (cell * 3 + old_mark))
+
 ## ---- play ----------------------------------------------------------------------
 
 step : Model, Str -> Model
@@ -223,11 +250,11 @@ step = |m, key| {
     n = side(m.difficulty)
     room = if key == "w" { m.cy > 0 } else if key == "s" { m.cy < n - 1 } else if key == "a" { m.cx > 0 } else { m.cx < n - 1 }
     if !room {
-        m
+        refuse(m, "Edge of the board: the cursor cannot move that way.")
     } else {
         cx = if key == "a" { m.cx - 1 } else if key == "d" { m.cx + 1 } else { m.cx }
         cy = if key == "w" { m.cy - 1 } else if key == "s" { m.cy + 1 } else { m.cy }
-        { ..m, cx, cy, path: "${m.path}${key}" }
+        { ..m, cx, cy, hist: push_hist(m, 100, 0), msg: "", path: "${m.path}${key}" }
     }
 }
 
@@ -236,13 +263,15 @@ toggle : Model, Str -> Model
 toggle = |m, key| {
     i = m.cy * side(m.difficulty) + m.cx
     if (List.get(m.plan, i) ?? 46) == tree_byte {
-        m
+        refuse(m, "Trees stay where they are: no tent or grass on a tree.")
     } else {
         wanted = if key == "x" { 1 } else { 2 }
         value = if mark_at(m, i) == wanted { 0 } else { wanted }
         marks = List.set(m.marks, i, value) ?? m.marks
-        marked = { ..m, marks, presses: m.presses + 1, path: "${m.path}${key}" }
-        if solved(marked) { { ..marked, phase: "won" } } else { marked }
+        marked = { ..m, marks, presses: m.presses + 1, hist: push_hist(m, i, mark_at(m, i)), msg: "", path: "${m.path}${key}" }
+        if solved(marked) { { ..marked, phase: "won" } }
+        else if marked.presses >= press_budget(marked) { { ..marked, phase: "lost" } }
+        else { marked }
     }
 }
 
@@ -250,23 +279,98 @@ toggle = |m, key| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## Hint: move the cursor onto the first solution tent not yet placed. A hint
+## is paid for, never free: one press, 75 points, at most three per puzzle,
+## and undo does not refund it.
+hint_step : Model -> Model
+hint_step = |m| {
+    n = side(m.difficulty)
+    missing = List.keep_if(RocList.indices(n * n), |i| (List.get(m.plan, i) ?? 46) == tent_byte and mark_at(m, i) != 1)
+    if m.hints >= hint_cap {
+        refuse(m, "No hints left: all ${hint_cap.to_str()} used. Undo, reset or solve it unaided.")
+    } else {
+        match List.first(missing) {
+            Ok(i) => {
+                hinted = { ..m, cx: i % n, cy: i / n, presses: m.presses + 1, hints: m.hints + 1, hist: push_hist(m, 100, 0), msg: "", path: "${m.path}h" }
+                if hinted.presses >= press_budget(hinted) { { ..hinted, phase: "lost" } } else { capped(hinted) }
+            }
+            Err(_) => refuse(m, "No hint needed: every solution tent is already placed.")
+        }
+    }
+}
+
+## Undo restores the cursor and cell from before the last accepted action.
+## Presses and hints already spent stay spent, and the u joins the tape, so a
+## snapshot replays to exactly this state.
+undo_step : Model -> Model
+undo_step = |m| {
+    if List.is_empty(m.hist) {
+        refuse(m, "Nothing to undo yet.")
+    } else {
+        code = List.get(m.hist, List.len(m.hist) - 1) ?? 0
+        cell = (code / 256) / 3
+        marks = if cell < 100 { List.set(m.marks, cell, (code / 256) % 3) ?? m.marks } else { m.marks }
+        capped({ ..m, marks, cx: (code % 256) % 16, cy: (code % 256) / 16, hist: List.take_first(m.hist, List.len(m.hist) - 1), msg: "", path: "${m.path}u" })
+    }
+}
+
+## Typed commands match the Buttons row verbatim; brackets and case are
+## forgiven ("[Hint]" is "hint"), and arrows plus h/u stay as aliases.
+command : Str -> Str
+command = |key| RocText.trim(RocText.drop_suffix(RocText.drop_prefix(RocText.lowercase(RocText.trim(key)), "["), "]"))
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
-    else if m.phase != "in_progress" { m }
+update = |m, _pid, raw_key| {
+    key = command(raw_key)
+    if key == "help" { refuse(m, "Commands: w/a/s/d or arrows move, x tent, f grass, hint (max ${hint_cap.to_str()}, -${hint_cost.to_str()} pts), undo, v level before play, reset retries this puzzle, next after a win or loss.") }
+    else if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, (if m.difficulty < 3 { m.difficulty + 1 } else { 3 })) }
+    else if key == "next" { refuse(m, "Next unlocks after a win or a loss: finish this puzzle first.") }
+    else if m.phase == "won" { refuse(m, "Puzzle won: next for a harder puzzle, reset to replay this one.") }
+    else if m.phase == "lost" { refuse(m, "Puzzle lost: reset to retry this puzzle, next for a harder one.") }
+    else if key == "undo" or key == "u" { undo_step(m) }
+    else if key == "hint" or key == "h" { hint_step(m) }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+    else if key == "v" { refuse(m, "Level is locked once play starts: reset, then v before moving.") }
+    else if key == "up" { capped(step(m, "w")) }
+    else if key == "down" { capped(step(m, "s")) }
+    else if key == "left" { capped(step(m, "a")) }
+    else if key == "right" { capped(step(m, "d")) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
     else if key == "x" or key == "f" { capped(toggle(m, key)) }
-    else { m }
+    else { refuse(m, "Unknown command: type help, or use the Buttons row exactly as shown.") }
+}
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
+## Score never leaks the solution: mid-game it counts only tents placed
+## (visible on the board), never whether they are right. Winning pays 500
+## plus 10 per press under par (two per tree); each hint costs 75.
 points : Model -> U64
 points = |m| {
     par = 2 * trees(m)
-    if m.phase != "won" { 0 } else if m.presses >= par { 500 } else { 500 + 10 * (par - m.presses) }
+    placed = List.count_if(m.marks, |v| v == 1)
+    capped_placed = if placed > trees(m) { trees(m) } else { placed }
+    gross = if m.phase == "won" {
+        if m.presses >= par { 500 } else { 500 + 10 * (par - m.presses) }
+    } else {
+        capped_placed * 25
+    }
+    net = if gross > hint_cost * m.hints { gross - hint_cost * m.hints } else { 0 }
+    if m.phase == "won" and net < 100 { 100 } else { net }
 }
+
+## Letter grade: presses and hints both count; a loss is an F.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "lost" { "F" }
+    else if m.phase != "won" { "-" }
+    else if m.hints == 0 and m.presses <= trees(m) + 2 { "S" }
+    else if m.hints <= 1 and m.presses <= 2 * trees(m) { "A" }
+    else if m.presses <= 3 * trees(m) { "B" }
+    else if m.presses <= 4 * trees(m) { "C" }
+    else { "D" }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -298,23 +402,50 @@ board = |m| {
     Str.join_with(List.append(lines, footer), "\n")
 }
 
+## The last accepted input, for notices a replay must reproduce.
+last_key : Model -> U8
+last_key = |m| {
+    keys = Str.to_utf8(m.path)
+    if List.is_empty(keys) { 0 } else { List.get(keys, List.len(keys) - 1) ?? 0 }
+}
+
 ## The message line is worked out from the state, so a replay shows the same.
+## A refused command's notice rides in msg and changes nothing else.
 notice : Model -> Str
 notice = |m| {
     i = m.cy * side(m.difficulty) + m.cx
-    if m.phase == "won" { "Every tree has its tent!" }
-    else if m.phase == "lost" { "Out of moves. Reset to retry." }
+    if m.msg != "" { m.msg }
+    else if m.phase == "won" { "Every tree has its tent! Grade ${grade(m)}." }
+    else if m.phase == "lost" { "Out of presses. Reset to retry this puzzle, next for a harder one." }
+    else if last_key(m) == 104 { "Hint ${m.hints.to_str()}/${hint_cap.to_str()} (-${hint_cost.to_str()} pts): the cursor sits on a square that needs a tent." }
+    else if last_key(m) == 117 { "Undone. Presses and hints already spent are not refunded." }
     else if any_wrong(m) { "A tally is over, or a tent marked ! breaks a rule." }
     else if m.path == "" { "Put one tent beside each tree. The numbers count tents in each row and column." }
     else if (List.get(m.plan, i) ?? 46) == tree_byte { "Trees stay where they are." }
     else { "Tents never touch, not even corner to corner." }
 }
 
+danger : Model -> Str
+danger = |m| {
+    left = if press_budget(m) > m.presses { press_budget(m) - m.presses } else { 0 }
+    if m.phase == "lost" { "DANGER: puzzle lost, grade F. Reset retries this seed and level; next escalates." }
+    else if m.phase == "won" { "DANGER: none, puzzle won. Next escalates one level; reset replays this one." }
+    else if left <= trees(m) { "DANGER: only ${left.to_str()} presses left of ${press_budget(m).to_str()}; running out unsolved loses." }
+    else if any_wrong(m) { "DANGER: a tally is over or a tent marked ! breaks a rule; ${left.to_str()} presses left." }
+    else { "DANGER: tents never touch, even corner to corner; ${left.to_str()} presses left before the puzzle is lost." }
+}
+
+## State-aware button row: every label is the exact command to type.
+buttons : Model -> Str
+buttons = |m|
+    if m.phase != "in_progress" { "Buttons: [next] [reset] [help]" }
+    else if m.path == "" { "Buttons: [w] [a] [s] [d] [x] [f] [hint] [v] [reset] [help]" }
+    else { "Buttons: [w] [a] [s] [d] [x] [f] [hint] [undo] [reset] [help]" }
+
 view : Model -> Str
 view = |m| {
     placed = List.count_if(m.marks, |v| v == 1)
-    hint = if m.path == "" { "WASD move  X tent  F grass  V level before play" } else { "WASD move  X tent  F grass" }
-    "TENTS AND TREES  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\nTents ${placed.to_str()} of ${trees(m).to_str()}\n${notice(m)}\n${hint}"
+    "TENTS AND TREES  ${level(m)}  ${points(m).to_str()} pts  Grade: ${grade(m)}\nGOAL: one tent beside each tree, tents never touching, row/column numbers exact; solve within ${press_budget(m).to_str()} presses (x, f and hint each cost one; hints max ${hint_cap.to_str()} at -${hint_cost.to_str()} pts).\n${board(m)}\nTents ${placed.to_str()} of ${trees(m).to_str()}  Presses ${m.presses.to_str()}/${press_budget(m).to_str()}  Hints ${m.hints.to_str()}/${hint_cap.to_str()}\n${danger(m)}\n${notice(m)}\n${buttons(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -323,7 +454,7 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| Record.completion({
     app_id: "tents-and-trees", title: "Tents and Trees", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "presses", value: m.presses }, { name: "trees", value: trees(m) }],
+    fields: [{ name: "presses", value: m.presses }, { name: "trees", value: trees(m) }, { name: "hints", value: m.hints }],
 })
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -332,7 +463,10 @@ play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the layout, the cursor and every mark.
+# input (undo joins it as u, refused commands never do), so restore rebuilds
+# the layout, cursor, marks, presses, hints and undo history. The TT1 format
+# is unchanged, so older snapshots still restore; replay must save back to
+# the same text, so edited or forged tapes are refused.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("TT1", m.seed, m.difficulty, m.path)
 
@@ -364,8 +498,46 @@ expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and List.len(harder.plan) == 100 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
+expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x").marks == play(init(0), route_zero).marks and update(play(init(0), route_zero), 1, "x").path == route_zero and Str.contains(view(update(play(init(0), route_zero), 1, "x")), "Puzzle won")
 expect init(95) == init(5) and restore(snapshot(play(init(5), "vxd"))) == play(init(5), "vxd")
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("TT1104") == init(0) and restore("TT1002") == init(0) and restore("TT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(view(play(init(0), route_zero)), "Every tree has its tent!")
+expect {
+    hinted = update(init(0), 1, "[Hint]")
+    placed = update(hinted, 1, "x")
+    undone = update(placed, 1, "undo")
+    hinted.cx == 0 and hinted.cy == 0 and hinted.hints == 1 and hinted.presses == 1 and points(placed) == 0 and undone.marks == hinted.marks and undone.presses == 2 and undone.hints == 1 and undone.path == "hxu" and restore(snapshot(undone)) == undone and update(init(0), 1, "down").cy == 1 and Str.contains(view(init(0)), "Buttons: [w] [a] [s] [d] [x] [f] [hint] [v] [reset] [help]") and Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER:")
+}
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    grade(won) == "S" and Str.contains(view(won), "Grade: S") and Str.contains(view(won), "Buttons: [next] [reset] [help]") and nxt.phase == "in_progress" and nxt.seed == 1 and nxt.difficulty == 3 and restore(snapshot(nxt)) == nxt and restore(snapshot(update(init(0), 1, "hint"))) == update(init(0), 1, "hint")
+}
+
+# Losing to completion: 72 presses (six per tree) unsolved loses, grade F;
+# undo cannot un-lose, reset preserves seed and level, next escalates.
+expect {
+    lost = play(init(0), Str.repeat("x", 72))
+    retried = update(lost, 1, "reset")
+    lost.phase == "lost" and lost.presses == 72 and grade(lost) == "F" and Str.contains(view(lost), "DANGER: puzzle lost") and Str.contains(view(lost), "Buttons: [next] [reset] [help]") and update(lost, 1, "undo").phase == "lost" and update(lost, 1, "undo").marks == lost.marks and retried == init(0) and update(lost, 1, "next").difficulty == 3 and update(lost, 1, "next").seed == 1 and restore(snapshot(lost)) == lost
+}
+
+# Reset preserves the chosen level; next and v refuse mid-game with a notice
+# and zero game-state change, as does junk input.
+expect {
+    hard = play(init(0), "vx")
+    junk = update(init(0), 1, "bogus")
+    update(hard, 1, "reset").difficulty == 3 and update(hard, 1, "reset").seed == 0 and update(hard, 1, "next").marks == hard.marks and Str.contains(view(update(hard, 1, "next")), "Next unlocks") and Str.contains(view(update(hard, 1, "v")), "Level is locked") and junk.marks == init(0).marks and junk.path == "" and junk.presses == 0 and snapshot(junk) == snapshot(init(0)) and Str.contains(view(junk), "Unknown command") and Str.contains(view(update(init(0), 1, "w")), "Edge of the board") and Str.contains(view(play(init(0), "sx")), "no tent or grass on a tree")
+}
+
+# Hints are capped and paid: three hint-and-place rounds spend six presses,
+# the fourth hint refuses, and mid-game score cannot tell right from wrong.
+expect {
+    hinted = play(init(0), "hxhxhx")
+    refused = update(hinted, 1, "hint")
+    hinted.hints == 3 and hinted.presses == 6 and refused.hints == 3 and refused.path == hinted.path and Str.contains(view(refused), "No hints left") and points(play(init(0), "x")) == points(play(init(0), "dx")) and restore("TT1102u") == init(0)
+}
+
+# Every seed at every level deals a full board with matching tree counts.
+expect List.all(RocList.indices(90), |seed| trees(start(seed, 1)) == 7 and trees(start(seed, 2)) == 12 and trees(start(seed, 3)) == 19)

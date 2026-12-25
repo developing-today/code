@@ -66,8 +66,11 @@ class Handoff:
     def preview(self) -> dict:
         """What the user is shown before transfer: destination, fields, expiry."""
         if self.handler is None:
-            return {"destination": "portable-file", "allowed_fields": [],
-                    "expires_in_seconds": self.ttl_seconds}
+            return {
+                "destination": "portable-file",
+                "allowed_fields": [],
+                "expires_in_seconds": self.ttl_seconds,
+            }
         return {
             "destination": self.handler.app,
             "allowed_fields": list(self.handler.allowed_fields),
@@ -144,11 +147,16 @@ class Handoff:
 
 
 def _self_check() -> None:
-    sel = Selection("id/date-selection", 1, "calendar.prefill",
-                    {"date": "2026-12-25", "note_body": "private"},
-                    source_draft="draft-1")
-    cal = Handler("h1", "calendar", "id/date-selection", 1,
-                  "calendar.prefill", ("date",))
+    sel = Selection(
+        "id/date-selection",
+        1,
+        "calendar.prefill",
+        {"date": "2026-12-25", "note_body": "private"},
+        source_draft="draft-1",
+    )
+    cal = Handler(
+        "h1", "calendar", "id/date-selection", 1, "calendar.prefill", ("date",)
+    )
     assert resolve(sel, []) == []
     assert resolve(sel, [cal]) == [cal]
     h = Handoff(sel, cal, ttl_seconds=300)

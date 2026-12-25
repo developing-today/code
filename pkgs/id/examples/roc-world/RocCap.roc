@@ -8,6 +8,10 @@
 ## documents — in every program. This module keeps that in one place.
 ##
 ## Everything here is pure; the app owns its model and decides when to send.
+##
+## ABI boundary: pure Roc capability-protocol helper for the `plaza_wants` /
+## `roc_wants` JSON wire contract in ./ABI.md (`plaza_*`, v1) and ./platform.roc;
+## defines no raw Wasm exports or FFI symbols directly.
 import RocJson
 RocCap := {
 	next : U64,
@@ -20,7 +24,7 @@ RocCap := {
 		if active {
 			"{\"v\":1,\"subscribe\":[\"time.tick:${interval.to_str()}\"],\"requests\":[]}"
 		} else {
-			"{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+			"{}"
 		}
 
 	## The line host uses a plain command. Browser and World deliver JSON.
@@ -227,6 +231,10 @@ RocCap := {
 	is_pending : RocCap, Str -> Bool
 	is_pending = |session, id| List.any(session.pending, |entry| entry.id == id)
 
+	## Whether request `id` is currently outstanding.
+	has_pending : RocCap, Str -> Bool
+	has_pending = |session, id| List.any(session.pending, |entry| entry.id == id)
+
 	## Whether any outstanding request targets capability `cap`.
 	has_pending_cap : RocCap, Str -> Bool
 	has_pending_cap = |session, cap| List.any(session.pending, |entry| entry.cap == cap)
@@ -246,12 +254,17 @@ RocCap := {
 			{ key: "requests", value: RocJson.Array(requests(session)) },
 		])
 
+	## All outstanding request ids targeting capability `cap`, in issue order.
+	pending_for_cap : RocCap, Str -> List(Str)
+	pending_for_cap = |session, cap|
+		List.map(List.keep_if(session.pending, |entry| entry.cap == cap), |entry| entry.id)
+
 	## Encode `wants_document` to JSON text, falling back to an empty wants
 	## envelope if encoding exceeds the output budget.
 	wants_json : List(Str), RocCap -> Str
 	wants_json = |subscriptions, session| match RocJson.encode(wants_document(subscriptions, session)) {
 		Ok(text) => text
-		Err(_) => "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+		Err(_) => "{}"
 	}
 
 	## Placeholder returned by `parse_result` when an event is not a capability
@@ -407,3 +420,42 @@ expect {
 
 expect !RocCap.parse_result("{\"cap\":\"time.tick\"}").is_result
 expect !RocCap.parse_result("not json").is_result
+# --- Inline expect tests: session bookkeeping, wants_document, and beats ---
+
+expect {
+	s0 = RocCap.empty
+	s1_res = RocCap.issue(s0, "time.now")
+	s1 = RocCap.attach(s1_res.session, s1_res.id, RocCap.now_request(s1_res.id))
+	s2_res = RocCap.issue(s1, "world.info")
+	s2 = RocCap.attach(s2_res.session, s2_res.id, RocCap.world_request(s2_res.id))
+	s3 = RocCap.done(s2, s1_res.id)
+	RocCap.is_empty(s0)
+		and RocCap.pending_count(s2) == 2
+		and RocCap.counter(s2) == 2
+		and RocCap.has_pending(s2, "r0")
+		and RocCap.has_pending_cap(s2, "time.now")
+		and RocCap.pending_for_cap(s2, "world.info") == ["r1"]
+		and RocCap.answered(s2, "r0") == "time.now"
+		and RocCap.answered(s2, "missing") == ""
+		and !RocCap.has_pending(s3, "r0")
+		and RocCap.pending_count(s3) == 1
+		and !RocCap.has_pending_cap(s3, "time.now")
+}
+
+expect {
+	s1_res = RocCap.issue(RocCap.empty, "chat.say")
+	s1 = RocCap.attach(s1_res.session, s1_res.id, RocCap.chat_request(s1_res.id, "hi"))
+	rebuilt = RocCap.from_pending(RocCap.counter(s1), RocCap.requests(s1))
+	envelope = RocCap.wants_document(["time.tick:500"], rebuilt)
+	RocCap.answered(rebuilt, "r0") == "chat.say"
+		and RocCap.number_text(envelope, "v") == "1"
+		and List.len(RocCap.list_field(envelope, "subscribe")) == 1
+		and List.len(RocCap.list_field(envelope, "requests")) == 1
+}
+
+expect RocCap.beat_subscription(Bool.True, 250) == "{\"v\":1,\"subscribe\":[\"time.tick:250\"],\"requests\":[]}"
+expect RocCap.beat_subscription(Bool.False, 250) == "{}"
+expect RocCap.is_beat("tick") and RocCap.is_beat("time.tick")
+expect RocCap.is_beat("{\"cap\":\"time.tick\"}") and !RocCap.is_beat("{\"cap\":\"chat.say\"}")
+expect !RocCap.is_beat("hello")
+

@@ -7,6 +7,7 @@ Internal crates must never be publishable to crates.io by accident:
 crates.io. Registry index URLs should use the sparse protocol
 (`sparse+https://...`); a bare git index is slow and a finding.
 """
+
 import re
 import sys
 
@@ -38,7 +39,9 @@ def check_manifest(manifest, internal=True):
                         f"{name}: publish registry {registry!r} not declared in [registries]"
                     )
         else:
-            findings.append(f"{name}: publish has invalid type {type(publish).__name__}")
+            findings.append(
+                f"{name}: publish has invalid type {type(publish).__name__}"
+            )
 
     for reg_name, reg in (manifest.get("registries") or {}).items():
         index = (reg or {}).get("index", "")
@@ -90,11 +93,16 @@ def parse_publish_line(toml_text):
 
 
 def self_check():
-    good = {"package": {"name": "x", "publish": ["internal"]},
-            "registries": {"internal": {"index": "sparse+https://example.invalid/index/"}}}
+    good = {
+        "package": {"name": "x", "publish": ["internal"]},
+        "registries": {"internal": {"index": "sparse+https://example.invalid/index/"}},
+    }
     assert check_manifest(good) == []
     assert check_manifest({"package": {"name": "x"}})
-    assert parse_publish_line('[package]\npublish = ["internal"]\n') == (True, ["internal"])
+    assert parse_publish_line('[package]\npublish = ["internal"]\n') == (
+        True,
+        ["internal"],
+    )
     return True
 
 

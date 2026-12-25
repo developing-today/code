@@ -11,6 +11,7 @@
 //!   produce partial imports.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +72,7 @@ pub enum IdBundleError {
 
 /// One content-addressed entry inside an [`IdBundleV1`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleEntry {
     /// Confined relative entry name (no leading `/`, no `..`).
     pub name: String,
@@ -84,6 +86,7 @@ pub struct IdBundleEntry {
 
 /// Complete, self-verifying `IDBUNDLE` v1 sneakernet archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleV1 {
     /// Magic format tag (`"IDBUNDLE/1"`).
     pub magic: String,
@@ -432,7 +435,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
 fn hex_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -860,7 +863,7 @@ where
     if actual != entry.blake3 {
         return Err(IdBundleError::EntryDigestMismatch {
             name: entry.name.clone(),
-            expected: entry.blake3.clone(),
+            expected: entry.blake3,
             actual,
         });
     }
@@ -1107,7 +1110,7 @@ mod tests {
             copy_verified_idbundle_v2_entry(Cursor::new(&encoded), "missing.txt", &mut restored,),
             Err(IdBundleError::EntryNotFound("missing.txt".into()))
         );
-        assert!(restored.is_empty());
+        assert_eq!(restored, [] as [u8; 0]);
     }
 
     #[test]
@@ -1281,5 +1284,25 @@ mod tests {
             ),
             Err(IdBundleError::DecodeError(_))
         ));
+    }
+
+    #[test]
+    fn from_bytes_verified_rejects_unknown_fields_in_envelope_and_entry() {
+        let bundle = IdBundleV1::pack(
+            "world-1",
+            "alice",
+            vec![("a.txt".into(), "text/plain".into(), b"hello".to_vec())],
+        )
+        .unwrap();
+        let encoded = bundle.to_bytes().unwrap();
+
+        let mut extra_envelope = br#"{"unhashed_extra":"smuggled","#.to_vec();
+        extra_envelope.extend_from_slice(&encoded[1..]);
+        let err = IdBundleV1::from_bytes_verified(&extra_envelope).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+
+        let bad_entry =
+            r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
+        assert!(serde_json::from_str::<IdBundleEntry>(bad_entry).is_err());
     }
 }

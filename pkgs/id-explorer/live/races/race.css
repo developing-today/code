@@ -64,7 +64,7 @@ strong {
   font-size: clamp(18px, 4vw, 26px);
 }
 button,
-a {
+a:not(.skip-link):not(#id-appearance *) {
   border: 1px solid #ffffff50;
   color: white;
   background: #132038df;
@@ -107,8 +107,55 @@ main > nav button {
   padding: 0;
   pointer-events: auto;
 }
-main > nav span {
+main > nav > span {
   flex: 1;
+}
+#steer-stick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+#steer-stick .virtual-stick {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(92px, 24vw, 132px);
+  height: clamp(56px, 11vh, 72px);
+  border-radius: 999px;
+  border: 2px solid #98cff788;
+  background: #0d1a33cc;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#steer-stick .virtual-stick[data-held] {
+  border-color: #68ffe6;
+}
+#steer-stick .virtual-stick-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #68ffe6;
+  border: 2px solid #102237;
+  pointer-events: none;
+}
+#steer-stick .virtual-stick-mark {
+  position: absolute;
+  font-size: 12px;
+  color: #cfe8ffaa;
+  pointer-events: none;
+}
+#steer-stick .virtual-stick-mark[data-mark="w"] {
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+#steer-stick .virtual-stick-mark[data-mark="e"] {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 #go,
 #action {
@@ -169,7 +216,7 @@ p {
   gap: 8px;
   flex-wrap: wrap;
 }
-a {
+a:not(.skip-link):not(#id-appearance *) {
   display: grid;
   align-items: center;
   color: #abffe6;
@@ -211,4 +258,34 @@ main dialog #id-save-status {
   p {
     margin: 6px 0;
   }
+}
+:is(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}
+
+/* Keep Summit Series' dark race HUD, dialog, and links readable when
+   community/appearance.css is injected after race.css with a light Launchpad theme. */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  background-color: #0c172b;
+  color: #ffffff;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #0c172b;
+  color: #ffffff;
+}
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #abffe6;
+}
+html[data-id-theme][data-id-theme] body .race-links a {
+  background: #132038df;
+  border-color: #ffffff50;
+  color: #abffe6;
+}
+html[data-id-theme][data-id-theme] body :is(button, a, input, select, summary):not(#id-appearance *):focus-visible {
+  outline: 2px solid #ffd58a;
+  outline-offset: 2px;
 }

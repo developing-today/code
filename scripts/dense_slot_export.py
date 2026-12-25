@@ -8,6 +8,7 @@ allocation is accounted, and a full checkpoint plus action tail
 restores at an off-boundary tick rejecting gaps while a repeated
 or interrupted action cannot cause a duplicate generation.
 """
+
 from __future__ import annotations
 
 ROW_BYTES = 40
@@ -27,7 +28,8 @@ def _validate(rows, live):
             raise ExportError(f"duplicate id {r['id']}")
         if live.get(r["id"]) != r["generation"]:
             raise ExportError(f"retired/missing generation for {r['id']}")
-        seen_slots.add(r["slot"]); seen_ids.add(r["id"])
+        seen_slots.add(r["slot"])
+        seen_ids.add(r["id"])
     missing = set(live) - seen_ids
     if missing:
         raise ExportError(f"missing live rows {sorted(missing)}")
@@ -50,9 +52,12 @@ def dense_export(rows, live, capacity, reuse_scratch=False):
     for r in rows:
         buf[r["slot"]] = dict(r)
     scratch = 0 if reuse_scratch else capacity * ROW_BYTES
-    return buf, {"scratch_bytes": scratch, "capacity": capacity,
-                 "live": len(rows),
-                 "wasted_slots": capacity - len(rows)}
+    return buf, {
+        "scratch_bytes": scratch,
+        "capacity": capacity,
+        "live": len(rows),
+        "wasted_slots": capacity - len(rows),
+    }
 
 
 def exports_agree(rows, live, capacity):
@@ -66,8 +71,7 @@ def cadence_plan(cadence, tick_ms):
         raise ExportError(f"cadence must be one of {CADENCES}")
     if tick_ms <= 0:
         raise ExportError("tick_ms must be positive")
-    return {"cadence": cadence,
-            "worst_stale_ms": (cadence - 1) * tick_ms}
+    return {"cadence": cadence, "worst_stale_ms": (cadence - 1) * tick_ms}
 
 
 class Replay:
@@ -95,8 +99,12 @@ class Replay:
             if action.get("generation", gen) != gen:
                 raise ExportError("replacement generation must advance by 1")
             self.live[old] = gen
-            self.rows[old] = {**self.rows[old], "generation": gen,
-                              "x": action["x"], "y": action["y"]}
+            self.rows[old] = {
+                **self.rows[old],
+                "generation": gen,
+                "x": action["x"],
+                "y": action["y"],
+            }
         elif kind == "move":
             if action["id"] not in self.live:
                 raise ExportError("move of non-live id")
@@ -116,8 +124,7 @@ def keep_existing_path(sorted_range, dense_range, replay_bounded=True):
     """Keep collect-and-sort if ranges overlap or replay unbounded."""
     if not replay_bounded:
         return True
-    return not (dense_range[1] < sorted_range[0]
-                or sorted_range[1] < dense_range[0])
+    return not (dense_range[1] < sorted_range[0] or sorted_range[1] < dense_range[0])
 
 
 def _self_check():

@@ -1,6 +1,7 @@
 // Usage: node pkgs/id/apps/hnefatafl/test-web.mjs after building the web target.
-// Oracle: the browser WASM must show the opening with coordinates, accept typed
-// and JSON moves alike, refuse illegal ones, round-trip its snapshot, capture
+// Oracle: the browser WASM must show the opening with coordinates, GOAL and a
+// declared Buttons row, accept typed and JSON moves alike, refuse illegal ones
+// with a notice (board unchanged), round-trip its snapshot, capture
 // custodially, and end the game when four attackers close on the king.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -20,12 +21,34 @@ assert.deepEqual(
 );
 assert.match(game.view(), /10 \.\.\.\.\.A\.\.\.\.\./);
 assert.match(game.view(), / {3}abcdefghijk/);
+assert.match(game.view(), /GOAL: attackers surround/);
+assert.match(game.view(), /DANGER: none/);
+assert.match(game.view(), /grade C/);
+assert.match(game.view(), /Buttons: \[cpu\] \[cpu attackers\] \[hint\] \[reset\] \[help\]/);
 
 for (const bad of ["q", "f10 f9 f8", "a1 a2", "f11 f10", "tick"]) {
-  const before = game.snapshot();
+  const before = game.records();
   game.update(1, bad);
-  assert.equal(game.snapshot(), before, `ignored input changed state: ${bad}`);
+  const after = game.records();
+  assert.deepEqual(
+    [after.board, after.turn, after.plies],
+    [before.board, before.turn, before.plies],
+    `rejected input changed the game: ${bad}`,
+  );
+  assert.match(game.view(), /Unknown command|Illegal move/, `no notice for: ${bad}`);
 }
+// A verbatim Buttons label works, brackets and case included; hint is capped.
+const hinted = await WebWasmApp.instantiate(bytes, 7n);
+hinted.update(1, "[Hint]");
+assert.match(hinted.view(), /Hint 1\/3 \(-15 grade pts\): try/);
+assert.equal(hinted.records().hints_used, 1);
+const canonical = await WebWasmApp.instantiate(bytes, 7n);
+canonical.update(1, "  CPU   Attackers ");
+assert.equal(canonical.records().cpu, "attackers");
+assert.equal(canonical.records().plies, 1, "CPU attackers opens at once");
+canonical.update(1, "cpu off");
+assert.equal(canonical.records().cpu, "attackers", "CPU side locked mid-game");
+assert.match(canonical.view(), /locked/);
 game.update(1, "f10 e10");
 rec = game.records();
 assert.deepEqual(
@@ -94,10 +117,12 @@ assert.equal(siege.records().king, "f8");
 siege.update(1, "i7 f7");
 rec = siege.records();
 assert.deepEqual([rec.phase, rec.winner], ["finished", "attackers"]);
-assert.match(siege.view(), /The attackers win\./);
+assert.match(siege.view(), /The attackers win \(capture\)\./);
+assert.match(siege.view(), /Buttons: \[next\]/);
 const over = siege.snapshot();
 siege.update(1, "f9 f10");
-assert.equal(siege.snapshot(), over, "moves after the end are ignored");
+assert.equal(siege.records().board, JSON.parse(over).board, "moves after the end do not move pieces");
+assert.match(siege.view(), /Game over/);
 const kept = await WebWasmApp.instantiate(bytes, 0n);
 kept.restore(over);
 assert.deepEqual(kept.records(), siege.records());

@@ -1,8 +1,18 @@
 # Aquarium Stocking & Water-Change Calculator
 
-Estimates replacement-water volume for nitrate reduction, source-water dilution, sequential partial water changes, and rule-of-thumb stocking density. Built on `id-utility-kit` for presets, undo/redo, bounded history, pinned A/B comparison, exports (`csv`, `md`, `json`, `graph`), and escape-free ASCII views (`<= 78` columns, no `0x1B` bytes).
+Estimates replacement-water volume for nitrate reduction, source-water dilution, sequential partial water changes, and rule-of-thumb stocking density. Also includes **Tank Rescue**, a scored game mode built on the same dilution maths. Built on `id-utility-kit` for presets, undo/redo, bounded history, pinned A/B comparison, exports (`csv`, `md`, `json`, `graph`), and escape-free ASCII views (`<= 78` columns, no `0x1B` bytes).
 
 The calculations assume complete mixing. They are calculation aids only, not veterinary advice or husbandry recommendations. Check source-water readings and consult an aquatic veterinarian or qualified aquarist for animal-care decisions.
+
+## Tank Rescue (game)
+
+GOAL: bring the tank's nitrate down to the target ppm before your moves or water budget run out. Each `pour <1-75>` changes that percent of the tank, moving nitrate toward the tap-water ppm. DANGER: waste raises nitrate after each non-winning pour at higher levels, so dithering loses. Finished levels are graded S-F (clean, hint-free wins grade highest; losses grade E/F).
+
+- `play [easy|normal|hard]` — start a new run at level 1 (easy: 4 moves, +25% water; normal: 3 moves; hard: 2 moves, -15% water, double score). Non-zero seeds rotate tank/start/tap parameters per level (seed 0 is the legacy set). `reset` clears the run but keeps difficulty, seed and outstanding debt.
+- `pour <1-75>` — change that percent of the tank (aliases `small`/`medium`/`large`, `pour10`/`pour25`/`pour50` canonicalise to `pour 10/25/50`; brackets and case canonicalise too, so `[POUR 50]` works). Live score: points per ppm removed, plus a win bonus for level, spare moves, and spare water; points pay outstanding debt first. Running out of moves/water above target loses the level.
+- `hint` — costed and capped: first hint 25 debt, second 50, max 2 per level. `undo` — one per level, 15 debt, no refund of hint debt (otherwise the calculator undo). Debt survives undo, retry, `play` and `reset`, so it cannot be farmed away. `retry` — replay the level at its starting score (debt kept). `next` — after a win, escalate to a harder level; after a loss, retry the same level eased (+1 move, +20% water, max 3 eases).
+- While a round is playing, the calculator/workspace verbs are locked (they would be an exact-pour oracle); refusals are loud `ERROR:` messages that consume no move, water, score or debt. They unlock when the round ends.
+- Text/terminal views end with a state-aware `Buttons:` row whose labels are verbatim typed commands (only currently-valid, affordable commands are shown). Calculator records lines are unchanged by the game; a game run appends one reachable-state-validated `game2 ...` line to the snapshot (legacy `game1 ...` lines still restore), and calculator-only snapshots stay byte-identical to before.
 
 ## Commands
 
@@ -16,11 +26,11 @@ The calculations assume complete mixing. They are calculation aids only, not vet
 - `pin [a|b|clear]` / `compare` — pin two calculations and compare volume deltas side by side.
 - `undo` / `redo` — step backward or forward across active snapshots.
 - `export csv|md|json|graph` — export workspace state.
-- `example`, `reset`, `help` — standard actions.
+- `example`, `reset`, `help` — standard actions (`wc`/`tap` alias `change`/`mix`; `start`/`game` alias `play`; `restart` aliases `retry`).
 
 ## Manifest, Build, and Test
 
 - **App ID & Route:** `aquarium-stocking` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/aquarium-stocking`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`).
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Tests & Build:** `roc test core/main.roc` (19 inline `expect` tests in `core/App.roc`) and `bash web/build.sh` (from `pkgs/id/apps/aquarium-stocking/`).
+- **Tests & Build:** `roc test core/main.roc` (34 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands) and `bash web/build.sh` (from `pkgs/id/apps/aquarium-stocking/`).

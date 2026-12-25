@@ -57,3 +57,8 @@ Primary references:
 3. **Never Perform Blocking I/O Inside Sync Initializers on Async Workers**:
    Keep sync `LazyLock`/`OnceLock` closures fast and CPU-only; use an async
    once-cell for asynchronous resource setup.
+   | Property | `std::sync::OnceLock<T>` | `std::sync::LazyLock<T, F>` |
+   | --- | --- | --- |
+   | **Initialization Trigger** | Explicit via `set(val)` or `get_or_init(\|\| ...)` at call sites | Automatic on first `Deref` (or explicit `LazyLock::force(&x)`) |
+   | **Runtime Arguments** | Supports passing dynamic arguments at the initialization call site | Closure `F` is fixed at `LazyLock::new(f)` construction time (no extra inputs later) |
+   | **Static `Drop` Behavior** | `static` items do not run `Drop` at program exit | `static` items do not run `Drop` at program exit |

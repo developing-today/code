@@ -5,6 +5,7 @@ Pure decisions: Opus bitrate ladder from loss/RTT, jitter-buffer sizing,
 FEC/redundancy enablement, and the mesh-to-SFU scaling threshold. The
 transport itself stays on the umbrella.
 """
+
 from __future__ import annotations
 
 import json
@@ -49,15 +50,23 @@ def topology(peer_count: int, uplink_kbps: int, per_peer_kbps: int) -> dict:
         raise ValueError("peer_count")
     mesh_cost = max(0, peer_count - 1) * per_peer_kbps
     use_sfu = peer_count > MESH_MAX_PEERS or mesh_cost > uplink_kbps
-    return {"mode": "sfu" if use_sfu else "mesh", "mesh_uplink_kbps": mesh_cost,
-            "sfu_uplink_kbps": per_peer_kbps}
+    return {
+        "mode": "sfu" if use_sfu else "mesh",
+        "mesh_uplink_kbps": mesh_cost,
+        "sfu_uplink_kbps": per_peer_kbps,
+    }
 
 
-def plan(loss_pct: float, rtt_ms: float, jitter_ms: float, peers: int,
-         uplink_kbps: int) -> dict:
+def plan(
+    loss_pct: float, rtt_ms: float, jitter_ms: float, peers: int, uplink_kbps: int
+) -> dict:
     br = bitrate_kbps(loss_pct, rtt_ms)
-    return {"bitrate_kbps": br, "jitter_buffer_ms": jitter_buffer_ms(rtt_ms, jitter_ms),
-            "fec": fec_enabled(loss_pct, br), **topology(peers, uplink_kbps, br)}
+    return {
+        "bitrate_kbps": br,
+        "jitter_buffer_ms": jitter_buffer_ms(rtt_ms, jitter_ms),
+        "fec": fec_enabled(loss_pct, br),
+        **topology(peers, uplink_kbps, br),
+    }
 
 
 def self_check() -> dict:

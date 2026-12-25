@@ -5,11 +5,21 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from worker_promotion_gate import (
-    PromotionError, apply_gate, check_manual_retirement,
-    decide_promotion, drift_census)
+    PromotionError,
+    apply_gate,
+    check_manual_retirement,
+    decide_promotion,
+    drift_census,
+)
 
-GOOD = {"name": "w", "builds_from_main": True, "deployed_commit": "abc",
-        "merge_commit": "abc", "health_ok": True, "prior_serving": "old"}
+GOOD = {
+    "name": "w",
+    "builds_from_main": True,
+    "deployed_commit": "abc",
+    "merge_commit": "abc",
+    "health_ok": True,
+    "prior_serving": "old",
+}
 
 
 class WorkerPromotionGateTest(unittest.TestCase):
@@ -24,8 +34,7 @@ class WorkerPromotionGateTest(unittest.TestCase):
         self.assertEqual(findings, ["pm-worker-out-of-scope"])
 
     def test_commit_mismatch_blocks(self):
-        promote, findings = decide_promotion(
-            dict(GOOD, deployed_commit="zzz"))
+        promote, findings = decide_promotion(dict(GOOD, deployed_commit="zzz"))
         self.assertFalse(promote)
         self.assertIn("deployed-commit-mismatch", findings)
 
@@ -46,16 +55,19 @@ class WorkerPromotionGateTest(unittest.TestCase):
     def test_manual_retirement_needs_proven_pipeline(self):
         with self.assertRaises(PromotionError):
             check_manual_retirement({"manual_deploy_retired": True})
-        self.assertTrue(check_manual_retirement(
-            {"manual_deploy_retired": True, "pipeline_proven": True}))
+        self.assertTrue(
+            check_manual_retirement(
+                {"manual_deploy_retired": True, "pipeline_proven": True}
+            )
+        )
 
     def test_drift_census(self):
-        workers = [dict(GOOD), dict(GOOD, name="x",
-                                     deployed_commit="old"),
-                   dict(GOOD, name="pm", pm_stack=True,
-                        deployed_commit="old")]
-        self.assertEqual(drift_census(workers, "abc"),
-                         {"x": "behind-main"})
+        workers = [
+            dict(GOOD),
+            dict(GOOD, name="x", deployed_commit="old"),
+            dict(GOOD, name="pm", pm_stack=True, deployed_commit="old"),
+        ]
+        self.assertEqual(drift_census(workers, "abc"), {"x": "behind-main"})
 
 
 if __name__ == "__main__":

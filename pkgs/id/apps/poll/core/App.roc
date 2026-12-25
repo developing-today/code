@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## poll: a standalone poll with plurality, approval and ranked-choice
 ## (instant runoff) counting, from the everyday utility gap suite (#21554).
@@ -20,6 +21,14 @@ import lib.RocJson
 ## - `unvote`                 withdraw your ballot
 ## - `close` / `reopen`       stop or resume voting
 ## - `reset`                  start a new, empty poll
+## - `challenge`              arcade mode: 5 escalating rounds of
+##                            deterministic questions about a built-in poll
+##                            described in each prompt; `answer <n>` (or a
+##                            bare number) guesses, 3 tries per round,
+##                            100/60/30 points plus a streak bonus,
+##                            `hint` costs 25, reach 300 to win, and
+##                            `next` banks a finished set and starts a
+##                            harder one
 ## - `help`                   list the commands
 ##
 ## The first participant to configure the poll owns it. Only the owner may
@@ -46,6 +55,14 @@ Model : {
     ballots : List(Ballot),
     steps : U64,
     last_msg : Str,
+    challenge_active : Bool,
+    challenge_set : U64,
+    challenge_round : U64,
+    challenge_score : I64,
+    challenge_banked : I64,
+    challenge_tries : U64,
+    challenge_streak : U64,
+    challenge_hint_used : Bool,
 }
 
 max_options : U64
@@ -58,7 +75,7 @@ max_ballots : U64
 max_ballots = 256
 
 help_text : Str
-help_text = "HELP ask <question> | option <text> | drop <n> | method plurality|approval|ranked | vote <n ...> | unvote | close | reopen | reset"
+help_text = "HELP ask <question> | option <text> | drop <n> | method plurality|approval|ranked | vote <n ...> | unvote | close | reopen | reset | challenge | answer <n> | hint | next"
 
 App := {}.{
     State : Model
@@ -98,6 +115,14 @@ init = |_seed| {
     ballots: [],
     steps: 0,
     last_msg: "READY poll",
+    challenge_active: Bool.False,
+    challenge_set: 0,
+    challenge_round: 0,
+    challenge_score: 0,
+    challenge_banked: 0,
+    challenge_tries: 3,
+    challenge_streak: 0,
+    challenge_hint_used: Bool.False,
 }
 
 update : Model, U64, Str -> Model
@@ -116,7 +141,16 @@ update = |model, pid, raw_ev| {
         "close" => owner_only(model, pid, |m| if m.is_open { { ..m, is_open: Bool.False, last_msg: "CLOSED" } } else { fail(m, "already closed") })
         "reopen" => owner_only(model, pid, |m| if m.is_open { fail(m, "already open") } else { { ..m, is_open: Bool.True, last_msg: "REOPENED" } })
         "reset" => owner_only(model, pid, |m| reset_poll(m))
-        _ => fail(model, "unknown command; try help")
+        "challenge" => start_challenge(model)
+        "answer" => handle_answer(model, cmd.args)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
+        _ =>
+            if model.challenge_active and List.is_empty(cmd.args) and cmd.command != "" and List.all(Str.to_utf8(cmd.command), is_digit) {
+                handle_answer(model, [cmd.command])
+            } else {
+                fail(model, "unknown command; try help")
+            }
     }
     if cmd.command == "" { next } else { bump(next) }
 }
@@ -298,7 +332,7 @@ rest_after_command = |raw| {
     bytes = Str.to_utf8(raw)
     len = List.len(bytes)
     stop = scan_while(bytes, 0, len, |b| b != 32)
-    if stop >= len { "" } else { Str.from_utf8_lossy(List.sublist(bytes, { start: stop + 1, len: len - stop - 1 })) }
+    if stop >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: stop + 1, len: len - stop - 1 })) }
 }
 
 ## ---- counting ----
@@ -387,6 +421,246 @@ runoff = |model, out, round, lines| {
     }
 }
 
+## ---- arcade challenge ----
+##
+## 5 escalating rounds per set. Each round describes a built-in poll in
+## the prompt (method, options and every ballot, numbered from 1 as in
+## the poll view); the answer is computed from those ballots with the
+## same counts_for/counts_in_round counting above, never stored as a
+## bare literal. Scoring is 100/60/30 by try plus a streak bonus of 10
+## per consecutive correct round already in the streak; hint costs 25
+## (once per round). Reaching the 300-point goal by the end of round 5
+## wins. Challenge state is presenter state only: it casts no ballot
+## and leaves the poll itself untouched.
+
+button_row : Str
+button_row = "[Challenge] [Hint] [Next] [Help]"
+
+challenge_goal : I64
+challenge_goal = 300
+
+challenge_help : Str
+challenge_help = "Arcade: challenge starts 5 rounds about a built-in poll, answer <n> (or a bare number) guesses a count (3 tries per round, 100/60/30 points plus streak bonus), hint costs 25 points, next banks a finished set and starts a harder one. Reach 300 points to win."
+
+hud_line : Model -> Str
+hud_line = |model| "Goal: ${I64.to_str(challenge_goal)} | Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Round: ${U64.to_str(model.challenge_round)}/5 | Tries: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}"
+
+## Ballots in a challenge prompt are 0-based pick lists here, exactly as
+## `cast` stores them; the prompt shows them 1-based.
+challenge_tally : Str, List(List(U64)), U64 -> U64
+challenge_tally = |method, all_picks, index| List.count_if(
+    List.map_with_index(all_picks, |picks, i| { voter: i + 1, picks }),
+    |b| counts_for(method, b, index),
+)
+
+challenge_runoff_tally : List(List(U64)), List(Bool), U64 -> U64
+challenge_runoff_tally = |all_picks, out, index| List.count_if(
+    List.map_with_index(all_picks, |picks, i| { voter: i + 1, picks }),
+    |b| counts_in_round(b, out, index),
+)
+
+challenge_live : List(List(U64)), List(Bool) -> U64
+challenge_live = |all_picks, out| List.count_if(
+    List.map_with_index(all_picks, |picks, i| { voter: i + 1, picks }),
+    |b| List.any(b.picks, |p| !(List.get(out, p) ?? Bool.True)),
+)
+
+challenge_approvals : List(List(U64)) -> U64
+challenge_approvals = |all_picks| List.fold(all_picks, 0, |acc, picks| acc + List.len(picks))
+
+challenge_question : U64, U64 -> { prompt : Str, answer : U64, step : Str }
+challenge_question = |set, round| {
+    if set == 1 and round == 1 {
+        { prompt: "Plurality poll, options 1 Apple, 2 Pear, 3 Plum. Ballots: 1, 2, 1, 3, 1, 2, 1. How many votes does option 1 (Apple) have?", answer: challenge_tally("plurality", [[0], [1], [0], [2], [0], [1], [0]], 0), step: "count only the ballots naming option 1" }
+    } else if set == 1 and round == 2 {
+        { prompt: "Approval poll, options 1 Tacos, 2 Soup, 3 Salad. Ballots: 1+3, 2+3, 1, 3. How many approvals does option 3 (Salad) have?", answer: challenge_tally("approval", [[0, 2], [1, 2], [0], [2]], 2), step: "count every ballot that includes option 3, wherever it appears" }
+    } else if set == 1 and round == 3 {
+        { prompt: "Ranked poll, options 1 Apple, 2 Pear, 3 Plum. Ballots: 1>2, 1>3, 2>1, 2>3, 3>2. Plum has the fewest first choices and is eliminated. How many votes does Pear have in round 2?", answer: challenge_runoff_tally([[0, 1], [0, 2], [1, 0], [1, 2], [2, 1]], [Bool.False, Bool.False, Bool.True], 1), step: "move the Plum ballot to its next choice, then recount Pear" }
+    } else if set == 1 and round == 4 {
+        { prompt: "Approval poll with 3 options. Ballots: 1+2, 1+3, 2+3, 1+2+3, 3. How many approvals are there in total, across all options?", answer: challenge_approvals([[0, 1], [0, 2], [1, 2], [0, 1, 2], [2]]), step: "add up how many options each ballot approves" }
+    } else if set == 1 {
+        { prompt: "Ranked poll with 4 options. Ballots: 1>2, 1>3, 2>1, 2>4, 3>2, 4>2, 3>1. Option 4 has the fewest first choices and is eliminated. How many ballots still count in round 2?", answer: challenge_live([[0, 1], [0, 2], [1, 0], [1, 3], [2, 1], [3, 1], [2, 0]], [Bool.False, Bool.False, Bool.False, Bool.True]), step: "a ballot still counts while any option it ranks is in the race" }
+    } else if set == 2 and round == 1 {
+        { prompt: "Plurality poll with 4 options. Ballots: 2, 1, 3, 2, 4, 2, 1, 3, 2, 1, 4, 2. How many votes does option 2 have?", answer: challenge_tally("plurality", [[1], [0], [2], [1], [3], [1], [0], [2], [1], [0], [3], [1]], 1), step: "count only the ballots naming option 2" }
+    } else if set == 2 and round == 2 {
+        { prompt: "Approval poll with 4 options. Ballots: 1+2+4, 2+3, 1+4, 3+4, 2+4, 1+2. How many approvals does option 4 have?", answer: challenge_tally("approval", [[0, 1, 3], [1, 2], [0, 3], [2, 3], [1, 3], [0, 1]], 3), step: "count every ballot that includes option 4" }
+    } else if set == 2 and round == 3 {
+        { prompt: "Ranked poll with 4 options. Ballots: 3>1, 1>2, 2>3, 3>2, 1>3, 2>1, 4>3, 4>2, 1>4. Options 2, 3 and 4 tie for fewest first choices and are eliminated together. How many votes does option 1 have in round 2?", answer: challenge_runoff_tally([[2, 0], [0, 1], [1, 2], [2, 1], [0, 2], [1, 0], [3, 2], [3, 1], [0, 3]], [Bool.False, Bool.True, Bool.True, Bool.True], 0), step: "only ballots ranking option 1 somewhere still count, and they count for option 1; the rest are exhausted" }
+    } else if set == 2 and round == 4 {
+        { prompt: "Approval poll with 5 options. Ballots: 1+2+3, 2+4, 1+4+5, 3+5, 1+2+4+5, 5. How many approvals are there in total, across all options?", answer: challenge_approvals([[0, 1, 2], [1, 3], [0, 3, 4], [2, 4], [0, 1, 3, 4], [4]]), step: "add up how many options each ballot approves" }
+    } else if set == 2 {
+        { prompt: "Ranked poll with 5 options. Ballots: 1>2, 1>3, 1>4, 2>1, 2>3, 2>5, 3>2, 3>1, 4>3, 4>2, 5>4. Simulate the instant runoff to the final round. How many votes does option 2 have in that final round?", answer: challenge_runoff_tally([[0, 1], [0, 2], [0, 3], [1, 0], [1, 2], [1, 4], [2, 1], [2, 0], [3, 2], [3, 1], [4, 3]], [Bool.False, Bool.False, Bool.True, Bool.True, Bool.True], 1), step: "eliminate the fewest-voted option each round (5, then 3, then 4) and move each ballot to its next live choice" }
+    } else if round == 1 {
+        { prompt: "Plurality poll with 5 options. Ballots: 3, 1, 2, 3, 5, 4, 3, 2, 1, 3, 4, 5, 2, 3, 1. How many votes does option 3 have?", answer: challenge_tally("plurality", [[2], [0], [1], [2], [4], [3], [2], [1], [0], [2], [3], [4], [1], [2], [0]], 2), step: "count only the ballots naming option 3" }
+    } else if round == 2 {
+        { prompt: "Approval poll with 5 options. Ballots: 1+5, 2+3+5, 4+5, 1+2, 3+5, 5, 2+4+5, 1+3. How many approvals does option 5 have?", answer: challenge_tally("approval", [[0, 4], [1, 2, 4], [3, 4], [0, 1], [2, 4], [4], [1, 3, 4], [0, 2]], 4), step: "count every ballot that includes option 5" }
+    } else if round == 3 {
+        { prompt: "Ranked poll with 4 options. Ballots: 1>2, 1>3, 2>1, 2>4, 3>2, 3>1, 4>3, 4>2, 1>4, 2>3. Options 3 and 4 tie for fewest first choices and are eliminated together. How many votes does option 2 have in round 2?", answer: challenge_runoff_tally([[0, 1], [0, 2], [1, 0], [1, 3], [2, 1], [2, 0], [3, 2], [3, 1], [0, 3], [1, 2]], [Bool.False, Bool.False, Bool.True, Bool.True], 1), step: "move each ballot to its highest-ranked option still in the race, then recount option 2" }
+    } else if round == 4 {
+        { prompt: "Approval poll with 6 options. Ballots: 1+2+3+4, 2+5, 1+3+5, 4+5+6, 1+6, 2+3+4+5+6, 3+6, 1+4. How many approvals are there in total, across all options?", answer: challenge_approvals([[0, 1, 2, 3], [1, 4], [0, 2, 4], [3, 4, 5], [0, 5], [1, 2, 3, 4, 5], [2, 5], [0, 3]]), step: "add up how many options each ballot approves" }
+    } else {
+        { prompt: "Ranked poll with 5 options. Ballots: 1>2, 1>3, 1>4, 1>5, 2>1, 2>3, 2>4, 3>1, 3>2, 3>5, 4>3, 4>2, 5>4, 5>3. Simulate the instant runoff to the final round. How many votes does option 3 have in that final round?", answer: challenge_runoff_tally([[0, 1], [0, 2], [0, 3], [0, 4], [1, 0], [1, 2], [1, 3], [2, 0], [2, 1], [2, 4], [3, 2], [3, 1], [4, 3], [4, 2]], [Bool.True, Bool.True, Bool.False, Bool.True, Bool.True], 2), step: "options 4 and 5 tie for fewest and go out together, then options 1 and 2 tie and go out together; count the ballots that still rank option 3" }
+    }
+}
+
+challenge_answer : U64, U64 -> U64
+challenge_answer = |set, round| (challenge_question(set, round)).answer
+
+challenge_hint_text : Model -> Str
+challenge_hint_text = |model| {
+    question = challenge_question(model.challenge_set, model.challenge_round)
+    margin = question.answer / 3 + 2
+    low = if question.answer > margin { question.answer - margin } else { 0 }
+    high = question.answer + margin
+    "the answer is between ${U64.to_str(low)} and ${U64.to_str(high)}; first step: ${question.step}."
+}
+
+try_points : U64 -> I64
+try_points = |tries| match tries {
+    3 => 100
+    2 => 60
+    _ => 30
+}
+
+streak_bonus : U64 -> I64
+streak_bonus = |streak| match streak {
+    0 => 0
+    1 => 10
+    2 => 20
+    3 => 30
+    _ => 40
+}
+
+challenge_grade : I64 -> Str
+challenge_grade = |score| if score >= 500 { "S" } else if score >= 400 { "A" } else if score >= 300 { "B" } else if score >= 200 { "C" } else { "D" }
+
+finish_banner : I64 -> Str
+finish_banner = |score| if score >= challenge_goal { "WIN! You reached the ${I64.to_str(challenge_goal)}-point goal!" } else { "LOSE - round 5 finished below the ${I64.to_str(challenge_goal)}-point goal." }
+
+start_challenge : Model -> Model
+start_challenge = |model| { ..model, challenge_active: Bool.True, challenge_set: 1, challenge_round: 1, challenge_score: 0, challenge_banked: 0, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Challenge started! Reach ${I64.to_str(challenge_goal)} points in 5 rounds about a built-in poll. Round 1/5 is below; answer with answer <n> or a bare number. ${challenge_help}" }
+
+correct_answer : Model -> Model
+correct_answer = |model| {
+    points = try_points(model.challenge_tries) + streak_bonus(model.challenge_streak)
+    score = model.challenge_score + points
+    streak = model.challenge_streak + 1
+    if model.challenge_round < 5 {
+        { ..model, challenge_score: score, challenge_streak: streak, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_hint_used: Bool.False, last_msg: "Correct! +${I64.to_str(points)} points (score ${I64.to_str(score)}). Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+    } else {
+        { ..model, challenge_active: Bool.False, challenge_score: score, challenge_streak: streak, last_msg: "Correct! +${I64.to_str(points)} points. ${finish_banner(score)} Final score ${I64.to_str(score)}, grade ${challenge_grade(score)}. Type next to bank it and start a harder set." }
+    }
+}
+
+wrong_answer : Model -> Model
+wrong_answer = |model| {
+    tries = if model.challenge_tries > 0 { model.challenge_tries - 1 } else { 0 }
+    answer = challenge_answer(model.challenge_set, model.challenge_round)
+    if tries > 0 {
+        message = if tries == 1 { "Wrong. DANGER: last try! One try left in round ${U64.to_str(model.challenge_round)}/5." } else { "Wrong. ${U64.to_str(tries)} tries left in round ${U64.to_str(model.challenge_round)}/5." }
+        { ..model, challenge_tries: tries, last_msg: message }
+    } else if model.challenge_round < 5 {
+        { ..model, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+    } else {
+        { ..model, challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. ${finish_banner(model.challenge_score)} Final score ${I64.to_str(model.challenge_score)}, grade ${challenge_grade(model.challenge_score)}. Type next to bank it and start a harder set." }
+    }
+}
+
+handle_answer : Model, List(Str) -> Model
+handle_answer = |model, args| {
+    text = List.first(args) ?? ""
+    bytes = Str.to_utf8(text)
+    parsed_ok = List.len(args) == 1 and !List.is_empty(bytes) and List.all(bytes, is_digit)
+    value = RocText.digits_u64_or(text, 9, 999999999)
+    if !model.challenge_active {
+        { ..model, last_msg: "No challenge round is active. Type challenge to start." }
+    } else if !parsed_ok {
+        { ..model, last_msg: "Answer with a whole number, like answer 7. No try used." }
+    } else if value == challenge_answer(model.challenge_set, model.challenge_round) {
+        correct_answer(model)
+    } else {
+        wrong_answer(model)
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if !model.challenge_active {
+        { ..model, last_msg: "No hint available - no challenge round is active. Type challenge to start." }
+    } else if model.challenge_hint_used {
+        { ..model, last_msg: "Hint already used this round: ${challenge_hint_text(model)}" }
+    } else {
+        score = model.challenge_score - 25
+        { ..model, challenge_score: score, challenge_hint_used: Bool.True, last_msg: "Hint (-25 points, score ${I64.to_str(score)}): ${challenge_hint_text(model)}" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.challenge_active {
+        { ..model, last_msg: "Finish this set first - round ${U64.to_str(model.challenge_round)}/5 is still in play." }
+    } else if model.challenge_set == 0 {
+        { ..model, last_msg: "No finished challenge to bank. Type challenge to start." }
+    } else {
+        banked = model.challenge_banked + model.challenge_score
+        set = model.challenge_set + 1
+        { ..model, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0, challenge_banked: banked, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Banked ${I64.to_str(model.challenge_score)} points (banked total ${I64.to_str(banked)}). Harder set ${U64.to_str(set)}: round 1/5, goal ${I64.to_str(challenge_goal)}." }
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if model.challenge_set == 0 {
+        []
+    } else if model.challenge_active {
+        question = challenge_question(model.challenge_set, model.challenge_round)
+        base = [
+            "Challenge set ${U64.to_str(model.challenge_set)} - round ${U64.to_str(model.challenge_round)}/5 - goal ${I64.to_str(challenge_goal)}",
+            question.prompt,
+            "Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Tries left: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}",
+        ]
+        with_danger = if model.challenge_tries == 1 { List.append(base, "DANGER: last try!") } else { base }
+        with_final = if model.challenge_round == 5 and model.challenge_score < challenge_goal { List.append(with_danger, "DANGER: final round - you need ${I64.to_str(challenge_goal - model.challenge_score)} more points to win!") } else { with_danger }
+        if model.challenge_hint_used { List.append(with_final, "Hint: ${challenge_hint_text(model)}") } else { with_final }
+    } else {
+        [
+            finish_banner(model.challenge_score),
+            "Final score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Grade: ${challenge_grade(model.challenge_score)}",
+            "Type next to bank ${I64.to_str(model.challenge_score)} points and start a harder set, or challenge to restart.",
+        ]
+    }
+}
+
+digit_i64 : U8 -> I64
+digit_i64 = |b| match b {
+    48 => 0
+    49 => 1
+    50 => 2
+    51 => 3
+    52 => 4
+    53 => 5
+    54 => 6
+    55 => 7
+    56 => 8
+    _ => 9
+}
+
+parse_i64_digits : List(U8) -> { value : I64, ok : Bool }
+parse_i64_digits = |bytes| {
+    parsed = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_i64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
+    { value: parsed.value, ok: parsed.ok and !List.is_empty(bytes) }
+}
+
+parse_i64 : Str -> { value : I64, ok : Bool }
+parse_i64 = |text| {
+    if Str.starts_with(text, "-") {
+        parsed = parse_i64_digits(List.drop_first(Str.to_utf8(text), 1))
+        { value: 0 - parsed.value, ok: parsed.ok }
+    } else {
+        parse_i64_digits(Str.to_utf8(text))
+    }
+}
+
 ## ---- presentation ----
 
 method_label : Str -> Str
@@ -414,23 +688,31 @@ layout = |model, _w, _h| {
         List.map(count.lines, |l| Ui.item_text(l))
     }
     ballots = List.len(model.ballots)
-    root = Ui.document([
-        Ui.page("Poll", [
+    page = List.concat(
+        [
             Ui.heading(1, question_or_placeholder(model)),
+            Ui.text(button_row),
+            Ui.text(hud_line(model)),
             Ui.text("Method: ${method_label(model.method)}"),
             Ui.text("Voting is ${status_label(model)}; ${U64.to_str(ballots)} ballots"),
             Ui.list("ordered", items),
             Ui.text("Result: ${count.summary}"),
-            Ui.text("Status: ${model.last_msg}"),
-        ]),
+        ],
+        List.concat(List.map(challenge_lines(model), Ui.text), [Ui.text("Status: ${model.last_msg}")]),
+    )
+    root = Ui.document([
+        Ui.page("Poll", page),
     ])
     Ui.render_json(
         Ui.doc("Poll", root, [
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("help", "help", "Help"),
             Ui.action("vote", "vote 1", "Vote for option 1 (ranked: vote 2 1 3)"),
             Ui.action("unvote", "unvote", "Withdraw your ballot"),
             Ui.action("close", "close", "Close voting (owner)"),
             Ui.action("reopen", "reopen", "Reopen voting (owner)"),
-            Ui.action("help", "help", "List the commands"),
         ]),
     )
 }
@@ -439,7 +721,8 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     count = count_votes(model)
     header = "POLL ${status_label(model)} method=${model.method} ballots=${U64.to_str(List.len(model.ballots))}"
-    lines = List.concat(List.concat([header, question_or_placeholder(model)], count.lines), [count.summary, model.last_msg])
+    arcade = List.concat([button_row, hud_line(model)], challenge_lines(model))
+    lines = List.concat(List.concat([header, question_or_placeholder(model)], List.concat(arcade, count.lines)), [count.summary, model.last_msg])
     Line.format_lines(lines)
 }
 
@@ -447,7 +730,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     count = count_votes(model)
-    encode_or_empty(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("poll") },
             { key: "question", value: RocJson.String(model.question) },
@@ -459,6 +742,7 @@ records = |model| {
             { key: "outcome", value: RocJson.String(count.outcome) },
             { key: "summary", value: RocJson.String(count.summary) },
         ]),
+        "{}",
     )
 }
 
@@ -466,9 +750,14 @@ records = |model| {
 wants : Model -> Str
 wants = |_model| "{}"
 
+## Snapshots are byte-identical to the legacy form until a challenge
+## starts; after that, additive challenge_* keys ride along (signed
+## scores as strings so negative hint scores round-trip through the
+## digits-only JSON reader). Legacy snapshots without those keys
+## restore with the challenge defaults.
 snapshot : Model -> Str
-snapshot = |model| encode_or_empty(
-    RocJson.Object([
+snapshot = |model| {
+    base = [
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "question", value: RocJson.String(model.question) },
         { key: "options", value: RocJson.from_strings(model.options) },
@@ -485,8 +774,23 @@ snapshot = |model| encode_or_empty(
                 ])),
             ),
         },
-    ]),
-)
+    ]
+    fields = if model.challenge_set == 0 {
+        base
+    } else {
+        List.concat(base, [
+            { key: "challenge_active", value: RocJson.Bool(model.challenge_active) },
+            { key: "challenge_set", value: RocJson.Number(U64.to_str(model.challenge_set)) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
+            { key: "challenge_score", value: RocJson.String(I64.to_str(model.challenge_score)) },
+            { key: "challenge_banked", value: RocJson.String(I64.to_str(model.challenge_banked)) },
+            { key: "challenge_tries", value: RocJson.Number(U64.to_str(model.challenge_tries)) },
+            { key: "challenge_streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
+            { key: "challenge_hint_used", value: RocJson.Bool(model.challenge_hint_used) },
+        ])
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
+}
 
 ## A snapshot is taken back field by field and re-checked against the same
 ## limits `update` enforces; a ballot that names a missing option, repeats an
@@ -496,13 +800,13 @@ restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
         options = List.take_first(List.keep_if(List.map(RocJson.get_array_or(doc, "options", []), as_text), |o| o != "" and Str.count_utf8_bytes(o) <= max_text), max_options)
-        method = match str_field(doc, "method") {
+        method = match Str.trim(Line.format_line(RocJson.get_string_or(doc, "method", ""))) {
             "approval" => "approval"
             "ranked" => "ranked"
             _ => "plurality"
         }
         count = List.len(options)
-        raw = List.map(RocJson.get_array_or(doc, "ballots", []), |v| { voter: RocJson.get_number_u64_or(v, "voter", 0), picks: List.map(RocJson.get_array_or(v, "picks", []), as_num) })
+        raw = List.map(RocJson.get_array_or(doc, "ballots", []), |v| { voter: RocJson.get_digits_u64_or(v, "voter", 19, 0), picks: List.map(RocJson.get_array_or(v, "picks", []), as_num) })
         ballots = List.fold(raw, [], |acc, b| {
             valid = !List.is_empty(b.picks)
                 and !List.any(b.picks, |p| p >= count)
@@ -511,17 +815,26 @@ restore = |text| match RocJson.decode(text) {
                 and !List.any(acc, |a| a.voter == b.voter)
             if valid and List.len(acc) < max_ballots { List.append(acc, b) } else { acc }
         })
-        question = str_field(doc, "question")
+        question = Str.trim(Line.format_line(RocJson.get_string_or(doc, "question", "")))
+        challenge = restored_challenge(doc)
         {
             question: if Str.count_utf8_bytes(question) > max_text { "" } else { question },
             options,
             method,
-            is_open: bool_field(doc, "open", Bool.True),
-            has_owner: bool_field(doc, "has_owner", Bool.False),
-            owner: RocJson.get_number_u64_or(doc, "owner", 0),
+            is_open: RocJson.get_bool_or(doc, "open", Bool.True),
+            has_owner: RocJson.get_bool_or(doc, "has_owner", Bool.False),
+            owner: RocJson.get_digits_u64_or(doc, "owner", 19, 0),
             ballots,
-            steps: RocJson.get_number_u64_or(doc, "steps", 0),
+            steps: RocJson.get_digits_u64_or(doc, "steps", 19, 0),
             last_msg: "RESTORED",
+            challenge_active: challenge.active,
+            challenge_set: challenge.set,
+            challenge_round: challenge.round,
+            challenge_score: challenge.score,
+            challenge_banked: challenge.banked,
+            challenge_tries: challenge.tries,
+            challenge_streak: challenge.streak,
+            challenge_hint_used: challenge.hint_used,
         }
     }
 }
@@ -534,28 +847,29 @@ as_text = |v| match RocJson.as_string(v) {
 
 as_num : RocJson -> U64
 as_num = |v| match RocJson.as_number(v) {
-    Ok(t) => U64.from_str(t) ?? 999
+    Ok(t) => RocText.digits_u64_or(t, 19, 999)
     Err(_) => 999
 }
 
-str_field : RocJson, Str -> Str
-str_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => as_text(v)
-    Err(_) => ""
-}
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |doc, key, fallback| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
+## Challenge state from a snapshot's challenge_* keys. Legacy snapshots
+## have no such keys and restore to the inactive defaults; an invalid
+## set of keys also falls back to defaults rather than rejecting the
+## poll.
+restored_challenge : RocJson -> { active : Bool, set : U64, round : U64, score : I64, banked : I64, tries : U64, streak : U64, hint_used : Bool }
+restored_challenge = |doc| {
+    set = RocJson.get_digits_u64_or(doc, "challenge_set", 19, 0)
+    round = RocJson.get_digits_u64_or(doc, "challenge_round", 19, 0)
+    score = parse_i64(RocJson.get_string_or(doc, "challenge_score", ""))
+    banked = parse_i64(RocJson.get_string_or(doc, "challenge_banked", ""))
+    tries = RocJson.get_digits_u64_or(doc, "challenge_tries", 19, 3)
+    streak = RocJson.get_digits_u64_or(doc, "challenge_streak", 19, 0)
+    active = RocJson.get_bool_or(doc, "challenge_active", Bool.False)
+    valid = set >= 1 and round >= 1 and round <= 5 and tries <= 3 and streak <= 5 and score.ok and banked.ok and (!active or tries >= 1)
+    if valid {
+        { active, set, round, score: score.value, banked: banked.value, tries, streak, hint_used: RocJson.get_bool_or(doc, "challenge_hint_used", Bool.False) }
+    } else {
+        { active: Bool.False, set: 0, round: 0, score: 0, banked: 0, tries: 3, streak: 0, hint_used: Bool.False }
     }
-    Err(_) => fallback
-}
-
-encode_or_empty = |value| match RocJson.encode(value) {
-    Ok(text) => text
-    Err(_) => "{}"
 }
 
 ## ---- tests ----
@@ -684,3 +998,126 @@ expect !Str.contains(records(with_votes("plurality", [ev(7, "vote 2")])), "voter
 expect Str.contains(records(with_votes("plurality", [ev(7, "vote 2")])), "\"outcome\":\"winner:Pear\"")
 expect !Line.has_escape(stdio_view(run(as_owner(["ask hi \u(001b)[31mthere"]))))
 expect Str.contains(stdio_view(with_votes("approval", [])), "POLL open method=approval ballots=0")
+
+## Challenge oracle: button row and goal/score/round HUD are in both the
+## view and the stdio view.
+expect Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(init(0)), "Goal: 300")
+    and Str.contains(view(init(0)), "Score: 0")
+    and Str.contains(view(init(0)), "Round: 0/5")
+    and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(init(0)), "Goal: 300")
+
+## Challenge oracle: set 1 answers counted by hand from the prompts
+## (Apple 4, Salad 3, Pear 3 after Plum is out, 10 approvals in total,
+## 7 ballots still counting after option 4 is out), all first-try, so
+## scoring is 100+110+120+130+140 with the streak bonus = 600, WIN,
+## grade S in stdio, and next banks the 600 and starts the harder
+## set 2. One answer is a bare number; the poll itself is untouched.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 4")
+    c3 = update(c2, 1, "3")
+    c4 = update(c3, 1, "answer 3")
+    c5 = update(c4, 1, "answer 10")
+    c6 = update(c5, 1, "answer 7")
+    n1 = update(c6, 1, "next")
+    c1.challenge_active and c1.challenge_round == 1
+        and c2.challenge_score == 100 and c3.challenge_score == 210
+        and c4.challenge_score == 330 and c5.challenge_score == 460
+        and c6.challenge_score == 600 and !c6.challenge_active
+        and Str.contains(stdio_view(c6), "WIN")
+        and Str.contains(stdio_view(c6), "Grade: S")
+        and List.is_empty(c6.ballots) and c6.question == ""
+        and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_round == 1
+        and n1.challenge_score == 0 and n1.challenge_banked == 600
+}
+
+## Challenge oracle: second-try scores 60, third-try scores 30 plus the
+## 10-point streak bonus, and the last try raises DANGER.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    w1 = update(c1, 1, "answer 999")
+    a1 = update(w1, 1, "answer 4")
+    w2 = update(a1, 1, "answer 999")
+    w3 = update(w2, 1, "answer 999")
+    a2 = update(w3, 1, "answer 3")
+    w1.challenge_tries == 2 and a1.challenge_score == 60 and a1.challenge_streak == 1
+        and w3.challenge_tries == 1
+        and Str.contains(stdio_view(w3), "DANGER")
+        and Str.contains(w3.last_msg, "DANGER")
+        and a2.challenge_score == 100 and a2.challenge_round == 3
+}
+
+## Challenge oracle: hint costs 25 once per round (even from zero),
+## gives a range and a first step rather than the answer, and uses
+## no try.
+expect {
+    s1 = update(init(0), 1, "challenge")
+    s2 = update(s1, 1, "hint")
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 4")
+    h1 = update(c2, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    a1 = update(h2, 1, "answer 3")
+    s2.challenge_score == -25 and s2.challenge_hint_used
+        and h1.challenge_score == 75 and h1.challenge_tries == 3
+        and Str.contains(h1.last_msg, "between 0 and 6")
+        and h2.challenge_score == 75
+        and a1.challenge_score == 185 and a1.challenge_round == 3
+}
+
+## Challenge oracle: losing every round (3 wrong answers each) ends
+## below the goal after round 5 with the LOSE banner and grade D in
+## stdio; next still banks the score and starts set 2.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    w1 = update(c1, 1, "answer 999")
+    w2 = update(w1, 1, "answer 999")
+    w3 = update(w2, 1, "answer 999")
+    w4 = update(w3, 1, "answer 999")
+    w5 = update(w4, 1, "answer 999")
+    w6 = update(w5, 1, "answer 999")
+    w7 = update(w6, 1, "answer 999")
+    w8 = update(w7, 1, "answer 999")
+    w9 = update(w8, 1, "answer 999")
+    w10 = update(w9, 1, "answer 999")
+    w11 = update(w10, 1, "answer 999")
+    w12 = update(w11, 1, "answer 999")
+    w13 = update(w12, 1, "answer 999")
+    w14 = update(w13, 1, "answer 999")
+    w15 = update(w14, 1, "answer 999")
+    n1 = update(w15, 1, "next")
+    Str.contains(stdio_view(w2), "DANGER")
+        and w3.challenge_round == 2 and w3.challenge_tries == 3
+        and !w15.challenge_active and w15.challenge_round == 5 and w15.challenge_score == 0
+        and Str.contains(stdio_view(w15), "LOSE")
+        and Str.contains(stdio_view(w15), "Grade: D")
+        and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_banked == 0
+}
+
+## Challenge oracle: a mid-challenge snapshot encodes the challenge
+## state alongside the poll and restores it; snapshots taken before a
+## challenge starts carry no challenge keys, and a legacy snapshot
+## restores with the challenge defaults.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "answer 4")
+    c3 = update(c2, 1, "hint")
+    c4 = update(c3, 1, "answer 999")
+    r = restore(snapshot(c4))
+    legacy = restore("{\"steps\":5,\"question\":\"Lunch?\",\"options\":[\"Tacos\",\"Soup\"],\"method\":\"plurality\",\"open\":true,\"has_owner\":true,\"owner\":1,\"ballots\":[{\"voter\":2,\"picks\":[0]}]}")
+    Str.contains(snapshot(c4), "\"challenge_set\":1")
+        and r.challenge_active == c4.challenge_active
+        and r.challenge_set == c4.challenge_set
+        and r.challenge_round == c4.challenge_round
+        and r.challenge_score == c4.challenge_score
+        and r.challenge_banked == c4.challenge_banked
+        and r.challenge_tries == c4.challenge_tries
+        and r.challenge_streak == c4.challenge_streak
+        and r.challenge_hint_used == c4.challenge_hint_used
+        and r.steps == c4.steps
+        and !Str.contains(snapshot(init(0)), "challenge_")
+        and legacy.question == "Lunch?" and legacy.ballots == [{ voter: 2, picks: [0] }]
+        and legacy.challenge_set == 0 and !legacy.challenge_active
+}

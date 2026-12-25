@@ -13,18 +13,14 @@
   --edge: var(--id-border, #36505a);
   --base: var(--id-bg, #10202b);
   --tile: var(--id-panel, #1a303e);
-  font:
-    16px / 1.4 var(--id-font, system-ui, sans-serif);
+  font: 16px / 1.4 var(--id-font, system-ui, sans-serif);
 }
 body {
   margin: 0;
   min-height: 100svh;
   min-height: 100dvh;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(0px, env(safe-area-inset-right, 0px))
-    max(0px, env(safe-area-inset-bottom, 0px))
-    max(0px, env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
   background: radial-gradient(ellipse at 28% -10%, #23433f 0, transparent 62%), #09151f;
   color: var(--ink);
 }
@@ -245,10 +241,15 @@ main {
   content: " !";
   color: #a8ffbe;
 }
-#village button:hover span,
 #village button:focus-visible span {
   background: #204850;
   border-color: var(--mint);
+}
+@media (hover: hover) {
+  #village button:hover span {
+    background: #204850;
+    border-color: var(--mint);
+  }
 }
 .stock {
   justify-content: space-evenly;
@@ -801,4 +802,60 @@ body:has(dialog[open]) {
   #vitals {
     flex-direction: row;
   }
+}
+
+/* Keep Bell Hollow's dark teal chrome and links readable when community/appearance.css
+   is injected after hollow.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  --ink: #fff0cf;
+  --gold: #fac267;
+  --mint: #8be1bd;
+  --muted: #b5cbd0;
+  --edge: #36505a;
+  --base: #10202b;
+  --tile: #1a303e;
+  background-color: #09151f;
+  color: #fff0cf;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #09151f;
+  color: #fff0cf;
+}
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #8be1bd;
+}
+html[data-id-theme][data-id-theme] body button.primary {
+  background: #8be1bd;
+  border-color: transparent;
+  color: #0d302b;
+}
+@media (hover: hover) {
+  html[data-id-theme][data-id-theme] body button.primary:hover {
+    background: #8be1bd;
+    border-color: transparent;
+    color: #0d302b;
+  }
+}
+html[data-id-theme][data-id-theme] body :focus-visible {
+  outline: 3px solid #f7dc90;
+  outline-offset: 2px;
+}
+
+/* The hosted site adds community/appearance.css. Offline and Android copies
+   do not, so keep the skip link off screen until it has keyboard focus. */
+.skip-link:not(:focus) {
+  position: fixed;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+.skip-link:focus {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 14px;
 }

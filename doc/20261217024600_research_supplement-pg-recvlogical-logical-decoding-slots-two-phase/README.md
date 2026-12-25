@@ -38,3 +38,9 @@ During `--start`, `pg_recvlogical` reconnects and retries automatically after tr
 ## 5. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It documents upstream PostgreSQL `pg_recvlogical` semantics for downstream design and integration review without modifying runtime code or claiming build execution.
+
+| Action Flag     | Required Companion Flags                            | Combinable?                      | Operational Role                                                                                  |
+| :-------------- | :-------------------------------------------------- | :------------------------------- | :------------------------------------------------------------------------------------------------ |
+| `--create-slot` | `--slot` (`-S`), `--dbname` (`-d`)                  | Can combine with `--start`       | Creates a logical replication slot using `--plugin` (`-P`, default `test_decoding`).              |
+| `--start`       | `--slot` (`-S`), `--dbname` (`-d`), `--file` (`-f`) | Can combine with `--create-slot` | Streams changes starting at `--startpos` (`-I`, default `0/0`) until signal or `--endpos` (`-E`). |
+| `--drop-slot`   | `--slot` (`-S`)                                     | Standalone only                  | Drops the named logical replication slot; cannot be combined with `--create-slot` or `--start`.   |

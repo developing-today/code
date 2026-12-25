@@ -7,6 +7,7 @@ object-storage decision recorded with evidence, replication quorum
 witnessed and node-loss tested, and no HashiCorp anything (program rule).
 Live deployment stays with the umbrella; this is the plan contract.
 """
+
 import sys
 
 REQUIRED_SERVICES = ("postgres", "object-storage", "nats", "fluxcd")
@@ -78,8 +79,11 @@ def demo_plan():
             "reasoning": "S3 surface parity measured against SeaweedFS buckets",
             "evidence": ["bench-2026-12: put/get p95 recorded"],
         },
-        "replication": {"engine": "drbd-linstor", "witness": "spare-pi",
-                        "node_loss_tested": True},
+        "replication": {
+            "engine": "drbd-linstor",
+            "witness": "spare-pi",
+            "node_loss_tested": True,
+        },
         "tunnels": list(REQUIRED_TUNNELS),
     }
 

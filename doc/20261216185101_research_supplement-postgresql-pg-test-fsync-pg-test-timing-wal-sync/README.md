@@ -55,3 +55,10 @@ Beyond single 8 kB writes, `pg_test_fsync` also compares two 8 kB writes in one 
 1. **Run off-peak on the real `pg_wal` mount**: `pg_test_fsync` saturates storage sync queues; never run it against a production `pg_wal` volume during peak OLTP traffic.
 2. **Beware volatile write-back cache illusions**: Unrealistically high `ops/sec` (e.g., `>50,000 ops/sec` on spinning disks or consumer SSDs without power-loss protection) signals a controller or drive ignoring cache-flush barriers, risking silent WAL loss on power failure.
 3. **Correlate `pg_test_timing` with `EXPLAIN (ANALYZE, TIMING OFF)`**: On hosts with elevated timing overhead, run `EXPLAIN (ANALYZE, TIMING OFF)` to capture exact row counts (`actual rows`) without per-node clock distortion.
+   | `wal_sync_method` | Kernel Mechanism | Operational Characteristics |
+   | --- | --- | --- |
+   | `open_datasync` | `open(..., O_DSYNC)` | Often maps to a single FUA write on NVMe/SCSI when supported; avoids separate flush syscall overhead, though slower on some filesystems/RAID stacks |
+   | `fdatasync` | `write()` + `fdatasync()` | Default on Linux; flushes data and size-critical metadata without forcing non-essential inode timestamps (`mtime`) |
+   | `fsync` | `write()` + `fsync()` | Flushes data plus all file metadata; frequently slower than `fdatasync` on pre-allocated WAL segments |
+   | `fsync_writethrough` | `fcntl(F_FULLFSYNC)` / write-through | Platform-specific (macOS/Windows); forces disk write cache flush when standard `fsync` only flushes OS buffers |
+   | `open_sync` | `open(..., O_SYNC)` | Synchronous data + metadata on every write; typically slower than `open_datasync` |

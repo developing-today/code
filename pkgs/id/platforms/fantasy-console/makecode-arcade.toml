@@ -1,0 +1,69 @@
+# Arcade Block Simulator platform declaration (Epic #31813, issue #31707).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room, self-contained compatible subset inspired by the public arcade
+# simulator model (upstream microsoft/pxt-arcade, MIT). Not affiliated with or
+# endorsed by Microsoft or MakeCode. Strictly offline: no cloud, no extensions,
+# no embedded URLs, no raw JS eval, and no ambient browser APIs.
+
+format_version = 1
+kind = "platform"
+name = "makecode-arcade"
+display_name = "Arcade Block Simulator (compatible subset)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.vm]
+kind = "structured-block-vm"
+instruction_step = false
+max_fuel_per_frame = 50000
+max_json_depth = 32
+max_sprites = 64
+
+[components.display]
+kind = "framebuffer"
+width = 160
+height = 120
+bits_per_pixel = 4
+palette_colors = 16
+frame_rate_hz = 30
+
+[components.cartridge]
+kind = "bundle"
+format = "mkcd"
+schema = "id.arcade-bundle/v1"
+max_bytes = 524288
+max_sprite_dimension = 64
+
+[components.input]
+kind = "gamepad"
+players = 1
+buttons_per_pad = 6
+button_names = ["up", "down", "left", "right", "a", "b"]
+
+[components.audio]
+kind = "tone"
+channels = 1
+mode = "muted-metadata-ring"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.bundle",
+  "step.frame",
+]
+optional = [
+  "audio.tone",
+]
+
+[specializations]
+optional = ["audio.tone"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 30
+iteration = "bounded-command-budget-per-frame"

@@ -1,6 +1,6 @@
 # Concrete & Gravel Volume
 
-Work out how much concrete a slab, a strip footing or a set of post holes needs, how many bags that is, and how much gravel covers an area. A 4 m by 3 m slab 100 mm deep holds 1.2 m³ (1200 L) of concrete, which is 60 bags if each bag makes 20 L.
+Work out how much concrete a slab, a strip footing or a set of post holes needs, how many bags that is, and how much gravel covers an area. A 5 m by 2 m slab 100 mm deep holds 1 m³ (1000 L) of concrete, which is 50 bags if each bag makes 20 L.
 
 ## Commands
 
@@ -28,16 +28,20 @@ The bag yield is optional on `slab`, `footing`, and `post`. Without it you get t
 
 All arithmetic uses whole numbers: volumes are computed in cubic millimetres (post-hole cylinders use π to six decimals, `3.141593`, rounded half-up to cubic millimetres), displayed volumes round half-up once to the litre, bag counts round up directly from exact cubic millimetres so you never run short, and gravel tonnes round half-up to `0.01` t. None of the figures include spare for spillage, spreading, uneven ground or settling, so order a little extra.
 
-`snapshot` saves the last valid command string; `restore` replays commands prefixed with `slab `, `footing `, `post `, or `gravel ` and falls back to a fresh session for anything else. Declared in `app.toml` (`id = "concrete-gravel-calc"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`): web adapter route `/concrete-gravel-calc`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/concrete-gravel-calc-web.wasm"`, supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; no network requests).
+`snapshot` saves the last valid command string; `restore` replays commands prefixed with `slab `, `footing `, `post `, or `gravel ` and falls back to a fresh session for anything else. Campaign snapshot words must be canonical numbers describing a reachable state (no zero-try jobs, no wins that did not order the final count, no unreachable normal-set scores); snapshots written by earlier versions still restore. The idle snapshot is empty, byte-identical to before. Declared in `app.toml` (`id = "concrete-gravel-calc"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`): web adapter route `/concrete-gravel-calc`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/concrete-gravel-calc-web.wasm"`, supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; no network requests).
 
 ## Build and test
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 38 inline expect checks in core/App.roc
+roc test core/main.roc        # 48 inline expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Challenge campaign
+
+Type `play` for an 8-pour arcade campaign: order the exact bag count for each slab, footing and post-hole job. The view shows a `GOAL:` line and a verbatim, state-aware `Buttons:` row whose every label works typed as-is (for example `Buttons: + | - | answer | hint | score | quit`, with `undo` appearing only when there is a pick or banking to take back; `Buttons: next | play | score | quit` after a win or loss). Input is canonicalised first — case and tabs do not matter — and extra words or unknown commands get an explanatory refusal that changes nothing and uses no try (`reset junk`, `enter junk` and `60 bags` included). Three tries per job, three lives, staged `hint`s (15 points each, at most 3 a job) charged off the job's award: hints and answers are final, so `undo` only takes back a `+`/`-` pick or banking after a win, never a probed miss or a hint, and hint charges stay on the job if a life is lost. `+`/`-` sets your pick and `answer` commits it (or `answer <n>`, or a bare number); a mistyped bare answer (`0`, `1000`, `60.5`) is refused without using a try. A `DANGER` line warns on the last try, the last life, or both. Clearing all 8 jobs grades the score S/A/B/C/D/F (a perfect set is 1980, grade S); `next` then banks the score into a harder set — 2 tries a job, 2 lives, 25-point hints, undoable banking — losing that set and typing `next` retries it from zero, while `play` always starts fresh. The calculator, `example` and `reset` are locked during a campaign (quit first) so none of them can answer or wipe a job; using the calculator after a campaign clears it and says so. Campaign state rides in the snapshot after the calculator command; legacy snapshots restore unchanged (the harder set is marked by the snapshot's capped streak of 8, so no format change).

@@ -32,13 +32,17 @@ cp super/avatars/actions.mjs "$dest/super/avatars/"
 cp super/expressions.mjs "$dest/super/"
 cp super/contacts.mjs "$dest/super/"
 cp super/places.mjs "$dest/super/"
+cp super/admin.mjs "$dest/super/"
 cp super/room-text.mjs "$dest/super/"
 node_modules/.bin/esbuild super/marks.mjs --bundle --minify --format=esm --outfile="$dest/super/marks.mjs"
-cp super/{index.html,hotel.css,fixtures.css,sw.mjs,main.mjs,camera.mjs,controls.mjs,touch.mjs,walk.mjs,cabinet.mjs,arcade-games.mjs,cabinet-registry.mjs,cards.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,graph-sync.mjs,history.mjs,labels.mjs,music-jukebox.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,sync.mjs,theme-dag.mjs,tube.mjs} "$dest/super/"
+cp super/{index.html,hotel.css,fixtures.css,sw.mjs,main.mjs,camera.mjs,controls.mjs,touch.mjs,walk.mjs,cabinet.mjs,arcade-games.mjs,cabinet-registry.mjs,cards.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,graph-sync.mjs,history.mjs,labels.mjs,music-jukebox.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,chat-log.mjs,forums.mjs,command-host.mjs,commands.mjs,command-config.mjs,sync.mjs,theme-dag.mjs,tube.mjs} "$dest/super/"
 mkdir -p "$dest/store"
 cp store/{index.html,store.mjs,collections.mjs,showcase.mjs,account.mjs,pairing-recovery.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css,sw.js,manifest.webmanifest,icon.svg,wasm-preview.mjs} "$dest/store/"
 if [[ -d store/cabinet-icons ]]; then
   cp -r store/cabinet-icons "$dest/store/cabinet-icons"
+fi
+if [[ -d store/screenshots ]]; then
+  cp -r store/screenshots "$dest/store/screenshots"
 fi
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
@@ -75,11 +79,11 @@ node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$des
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club" "$dest/player/touch"
 cp player/touch/*.mjs "$dest/player/touch/"
-cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,score-proof,competition,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,score-proof,competition,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,cli-sprites,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,run-replay.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,graph-sync,hold,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,graph-sync,hold,default-controls,virtual-stick,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
 cp player/{boards,checklist,vault,replay}.css "$dest/player/"
 mkdir -p "$dest/player/locales/checklist"
 cp ../id/apps/checklist/locales/{catalogue.json,en-US.ftl,ar.example.ftl} "$dest/player/locales/checklist/"

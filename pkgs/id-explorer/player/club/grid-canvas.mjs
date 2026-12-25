@@ -1,6 +1,7 @@
 // Universal HiDPI 2D canvas renderer for grid/track games not covered by clubBoard or tiles.
 // Handles `slipstream-sleds` with a bespoke track canvas and extracts rectangular ASCII/JSON grids
 // for other playable puzzle/strategy boards while preserving accessible text fallback.
+import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "./cli-sprites.mjs";
 
 const INK = "#0b1530";
 const SURFACE = "#122142";
@@ -116,8 +117,333 @@ function roundRect(ctx, x, y, w, h, r) {
   }
 }
 
+export function unwrapScreenText(text) {
+  const raw = typeof text === "string" ? text : String(text || "");
+  if (raw.trimStart().startsWith("{")) {
+    try {
+      const doc = JSON.parse(raw);
+      if (doc && doc.kind === "screen" && Array.isArray(doc.rows) &&
+          doc.rows.length > 0 && doc.rows.every(r => typeof r === "string")) {
+        return { text: doc.rows.join("\n"), rows: doc.rows, screen: doc };
+      }
+    } catch {
+      // Malformed JSON: fall back safely to raw string without throwing.
+    }
+  }
+  return { text: raw, rows: null, screen: null };
+}
+
+function extractDefenderGrid(lines) {
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0, curWidth = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\|([^|\n]{8,64})\|$/.exec(lines[i]);
+    if (m && (curLen === 0 || Math.abs(m[1].length - curWidth) <= 1)) {
+      if (curLen === 0) { curStart = i; curWidth = m[1].length; }
+      curLen++;
+    } else {
+      if (curLen >= 4 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = m ? i : -1;
+      curLen = m ? 1 : 0;
+      curWidth = m ? m[1].length : 0;
+    }
+  }
+  if (curLen >= 4 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 0 || bestLen < 4) return null;
+  const bodies = lines.slice(bestStart, bestStart + bestLen).map(l => l.slice(1, -1));
+  const width = Math.max(...bodies.map(b => b.length));
+  const rows = bodies.map(b => [...b.padEnd(width, " ")]);
+  const radarLine = bestStart > 0 ? lines[bestStart - 1] : "";
+  const radarMatch = /^\[([^\]]{8,64})\]$/.exec(radarLine);
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+    radar: radarMatch ? radarMatch[1] : null,
+  };
+}
+
+function extractSonarHuntGrid(lines) {
+  const rowRe = /^\s*(\d{1,2})\s+([^\s](?:\s+[^\s]){3,})\s*$/;
+  const tokenRe = /^[~^S+*!HWC.12D?]$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0, curCols = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = rowRe.exec(lines[i]);
+    const toks = m ? m[2].trim().split(/\s+/) : null;
+    const ok = Boolean(toks && toks.length >= 4 && toks.every(t => tokenRe.test(t)));
+    if (ok && (curLen === 0 || toks.length === curCols)) {
+      if (curLen === 0) { curStart = i; curCols = toks.length; }
+      curLen++;
+    } else {
+      if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = ok ? i : -1;
+      curLen = ok ? 1 : 0;
+      curCols = ok ? toks.length : 0;
+    }
+  }
+  if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 0 || bestLen < 3) return null;
+  let cursor = null;
+  const rows = lines.slice(bestStart, bestStart + bestLen).map((line, r) => {
+    const m = rowRe.exec(line);
+    const toks = m[2].trim().split(/\s+/);
+    const cIdx = toks.indexOf("+");
+    if (cIdx >= 0) cursor = [cIdx, r];
+    return toks;
+  });
+  const hasHeader = bestStart > 0 && /^\s*A\s+B\s+C\b/.test(lines[bestStart - 1]);
+  return {
+    startLine: hasHeader ? bestStart - 1 : bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor,
+  };
+}
+
+function extractLunarLanderGrid(displayText, lines, records) {
+  const stripIdx = lines.findIndex(l => /^\[([\^_=V]{11,35})\]$/.test(l.trim()));
+  if (stripIdx < 0) return null;
+  const strip = /^\[([\^_=V]{11,35})\]$/.exec(lines[stripIdx].trim())[1];
+  const cols = strip.length;
+  const rowCount = 10;
+
+  const aglMatch = /Altitude\s+(-?\d+)\s+m/i.exec(displayText);
+  const vyMatch = /Vertical\s+speed\s+(-?\d+)\s+m\/s/i.exec(displayText);
+  const driftMatch = /Drift\s+(-?\d+)\s+m/i.exec(displayText);
+  const tiltMatch = /Tilt\s+(-?\d+)/i.exec(displayText);
+  const fuelMatch = /Fuel\s+(\d+)/i.exec(displayText);
+  const agl = aglMatch ? Number(aglMatch[1]) : 60;
+  const vy = vyMatch ? Number(vyMatch[1]) : 0;
+  const angle = tiltMatch ? Number(tiltMatch[1]) : (records?.angle ?? 0);
+  const fuel = fuelMatch ? Number(fuelMatch[1]) : Math.floor((records?.fuel_raw ?? 0) / 65536);
+  const thrusting = /Main\s+engine\s+ON/i.test(displayText);
+  const crashed = /Crashed!?/i.test(displayText) || records?.outcome === "crashed";
+
+  const vIndex = strip.indexOf("V");
+  const rawCx = driftMatch
+    ? Number(driftMatch[1]) + Math.floor(cols / 2)
+    : (vIndex >= 0 ? vIndex : Math.floor(cols / 2));
+  const cx = Math.max(0, Math.min(cols - 1, rawCx));
+
+  const rows = Array.from({ length: rowCount }, (_, r) =>
+    Array.from({ length: cols }, (_, c) => (r < 8 && (r * 7 + c * 13) % 29 === 0 ? "." : " ")),
+  );
+  for (let c = 0; c < cols; c++) {
+    const ch = strip[c];
+    if (ch === "^") {
+      rows[8][c] = "^";
+      rows[9][c] = "#";
+    } else if (ch === "=") {
+      rows[9][c] = "=";
+    } else if (ch === "_") {
+      rows[9][c] = "_";
+    } else {
+      const prev = c > 0 ? strip[c - 1] : "";
+      const next = c + 1 < cols ? strip[c + 1] : "";
+      if (prev === "=" || next === "=") rows[9][c] = "=";
+      else if (prev === "_" || next === "_") rows[9][c] = "_";
+      else if (prev === "^" && next === "^") {
+        rows[8][c] = "^";
+        rows[9][c] = "#";
+      } else {
+        rows[9][c] = "_";
+      }
+    }
+  }
+
+  const maxY = rows[8][cx] === "^" ? 7 : 8;
+  const clampedAgl = Math.max(0, Math.min(140, Number.isFinite(agl) ? agl : 60));
+  const ly = Math.max(0, Math.min(maxY, Math.round((1 - clampedAgl / 140) * maxY)));
+  rows[ly][cx] = crashed ? "X" : "@";
+  if (thrusting && !crashed && ly + 1 <= maxY && (rows[ly + 1][cx] === " " || rows[ly + 1][cx] === ".")) {
+    rows[ly + 1][cx] = "!";
+  }
+
+  return {
+    startLine: stripIdx,
+    endLine: stripIdx,
+    rows,
+    cursor: null,
+    telemetry: { agl, vy, angle, fuel, thrusting, crashed },
+  };
+}
+
+function extractTempestGrid(lines) {
+  const rowRe = /^\s*(?:\d+|R):\s+(.+)$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0, curCols = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = rowRe.exec(lines[i]);
+    const toks = m ? m[1].trim().split(/\s+/) : null;
+    const ok = Boolean(toks && toks.length >= 3 && toks.every(t => t.length === 1));
+    if (ok && (curLen === 0 || toks.length === curCols)) {
+      if (curLen === 0) { curStart = i; curCols = toks.length; }
+      curLen++;
+    } else {
+      if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+      curStart = ok ? i : -1;
+      curLen = ok ? 1 : 0;
+      curCols = ok ? toks.length : 0;
+    }
+  }
+  if (curLen >= 3 && curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+  if (bestStart < 0 || bestLen < 3) return null;
+  const rows = lines.slice(bestStart, bestStart + bestLen).map(line =>
+    rowRe.exec(line)[1].trim().split(/\s+/),
+  );
+  const tokenSet = new Set(rows.flat());
+  if (tokenSet.size < 2) return null;
+  const hasHeader = bestStart > 0 && /^\s+\d(?:\s+\d)+$/.test(lines[bestStart - 1]);
+  return {
+    startLine: hasHeader ? bestStart - 1 : bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractCartRunnerGrid(lines) {
+  const groundIdx = lines.findIndex(l => /^={4,}$/.test(l.trim()));
+  if (groundIdx < 2) return null;
+  let playStart = 0;
+  while (playStart < groundIdx && /^(?:CART\b|HI\b|Controls:)/i.test(lines[playStart].trim())) {
+    playStart++;
+  }
+  if (groundIdx - playStart < 2) playStart = Math.max(0, groundIdx - 2);
+  let topContent = groundIdx;
+  for (let i = playStart; i < groundIdx; i++) {
+    if (lines[i].trim().length > 0) {
+      topContent = i;
+      break;
+    }
+  }
+  let sliceStart = Math.max(playStart, Math.min(topContent, groundIdx - 8));
+  if (groundIdx - sliceStart < 2) sliceStart = Math.max(0, groundIdx - 2);
+  const slice = lines.slice(sliceStart, groundIdx + 1);
+  if (slice.length < 3) return null;
+  const width = Math.max(3, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  return {
+    startLine: sliceStart,
+    endLine: groundIdx,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractRogueFovGrid(lines) {
+  const rowRe = /^[ #@.,>*$!?+^rgamW]{5,64}$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0;
+  const isCandidate = line => {
+    const clean = line.replace(/\r$/, "");
+    if (!rowRe.test(clean)) return false;
+    if (clean.trim().length > 0 && !/[#@.,>*$!?+^]/.test(clean) && /[a-z]{3,}/i.test(clean)) return false;
+    return true;
+  };
+  const commit = () => {
+    if (curLen >= 3 && curLen > bestLen) {
+      const joined = lines.slice(curStart, curStart + curLen).join("");
+      const nonSpace = new Set([...joined].filter(ch => ch !== " "));
+      if (joined.includes("#") && nonSpace.size >= 2) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (isCandidate(line)) {
+      if (curLen === 0) curStart = i;
+      curLen++;
+    } else {
+      commit();
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  commit();
+  if (bestStart < 0 || bestLen < 3) return null;
+  const slice = lines.slice(bestStart, bestStart + bestLen).map(r => r.replace(/\r$/, ""));
+  const width = Math.max(5, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  const tokenSet = new Set(rows.flat().map(t => t.trim()).filter(Boolean));
+  if (tokenSet.size < 2) return null;
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractSokobanGrid(lines) {
+  const rowRe = /^[ #@+$*.]{3,64}$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0;
+  const commit = () => {
+    if (curLen >= 3 && curLen > bestLen) {
+      const joined = lines.slice(curStart, curStart + curLen).join("");
+      const nonSpace = new Set([...joined].filter(ch => ch !== " "));
+      if (joined.includes("#") && nonSpace.size >= 2) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (rowRe.test(line) && line.trim().length >= 2) {
+      if (curLen === 0) curStart = i;
+      curLen++;
+    } else {
+      commit();
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  commit();
+  if (bestStart < 0 || bestLen < 3) return null;
+  const slice = lines.slice(bestStart, bestStart + bestLen).map(r => r.replace(/\r$/, ""));
+  const width = Math.max(3, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  const tokenSet = new Set(rows.flat().map(t => t.trim()).filter(Boolean));
+  if (tokenSet.size < 2) return null;
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+export function extractGameGrid(id, text, records) {
+  const unwrapped = unwrapScreenText(text);
+  const displayText = unwrapped.text;
+  const lines = displayText.replace(/\r/g, "").split("\n");
+  if (id === "sokoban") {
+    const hasRecGrid = records && typeof records === "object" &&
+      (Array.isArray(records.grid) || Array.isArray(records.cells) || Array.isArray(records.rows));
+    if (hasRecGrid) {
+      const fromRec = extractTextGrid(displayText, records);
+      if (fromRec) return fromRec;
+    }
+    return extractSokobanGrid(lines) ?? extractTextGrid(displayText, records);
+  }
+  if (id === "defender-scroll") return extractDefenderGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "sonar-hunt") return extractSonarHuntGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "lunar-lander") return extractLunarLanderGrid(displayText, lines, records);
+  if (id === "tempest-tunnel") return extractTempestGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "cart-runner") return extractCartRunnerGrid(lines) ?? extractTextGrid(displayText, records);
+  if (id === "rogue-fov-dungeon") return extractRogueFovGrid(lines) ?? extractTextGrid(displayText, records);
+  return extractTextGrid(displayText, records);
+}
+
 export function extractTextGrid(text, records) {
-  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const displayText = unwrapScreenText(text).text;
+  const lines = displayText.replace(/\r/g, "").split("\n");
   if (records && typeof records === "object") {
     const rawGrid = Array.isArray(records.grid) ? records.grid
       : Array.isArray(records.cells) ? records.cells
@@ -400,22 +726,117 @@ function drawSlipstreamSleds(ctx, state, zones) {
   });
 }
 
-function tilePalette(token, id) {
+export function computeGridLayout({
+  cols = 1,
+  rows = 1,
+  containerWidth = 480,
+  viewportWidth = 480,
+  viewportHeight = 768,
+  padding = 16,
+  headerHeight = 32,
+} = {}) {
+  const colCount = Math.max(1, Math.floor(Number.isFinite(cols) && cols > 0 ? cols : 1));
+  const rowCount = Math.max(1, Math.floor(Number.isFinite(rows) && rows > 0 ? rows : 1));
+  const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 480;
+  const vh = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 768;
+  const cw = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : vw;
+  // Reserve light horizontal margin on narrow screens so the frame never touches or clips off-screen.
+  const vwCap = vw < 480 ? Math.max(120, vw - 16) : vw;
+  const availW = Math.min(480, cw, vwCap);
+  // When mobile soft keyboard shrinks viewportHeight (e.g. 390x420), scale height down proportionally.
+  const vhCap = vh < 520 ? Math.max(120, Math.min(288, Math.floor(vh * 0.45))) : 288;
+  const baseFrameW = Math.max(120, Math.min(480, Math.floor(availW)));
+  const baseFrameH = Math.max(120, Math.min(288, Math.floor(vhCap)));
+  const safePad = Number.isFinite(padding) ? Math.max(0, padding) : 16;
+  const safeHdr = Number.isFinite(headerHeight) ? Math.max(0, headerHeight) : 32;
+  const pad = Math.min(safePad, Math.max(6, Math.floor(baseFrameW * 0.035)));
+  const hdr = Math.min(safeHdr, Math.max(22, Math.floor(baseFrameH * 0.14)));
+  const bottomPad = Math.max(8, Math.floor(pad * 0.75));
+  const maxW = Math.max(24, baseFrameW - pad * 2);
+  const maxH = Math.max(24, baseFrameH - hdr - bottomPad);
+  const fitCell = Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount));
+  // Never inflate cell size above maxW/maxH; only ensure at least 1px for extreme grids.
+  const cell = Math.max(1, fitCell);
+  const boardW = cell * colCount;
+  const boardH = cell * rowCount;
+  const overflowX = boardW > maxW;
+  const overflowY = boardH > maxH;
+  const overflow = overflowX || overflowY;
+  // When even 1px cells exceed maxW/maxH, expand the canvas frame instead of
+  // positioning the board at negative left/top coordinates.
+  const topPad = overflowY ? Math.max(hdr, bottomPad) : hdr;
+  const frameW = overflowX ? boardW + pad * 2 : baseFrameW;
+  const frameH = overflowY ? boardH + topPad + bottomPad : baseFrameH;
+  const left = overflowX ? pad : Math.round((frameW - boardW) / 2);
+  const top = overflowY ? topPad : Math.round(hdr + (frameH - hdr - bottomPad - boardH) / 2);
+  return { frameW, frameH, maxW, maxH, cell, boardW, boardH, left, top, padding: pad, headerHeight: hdr, overflow, overflowX, overflowY };
+}
+
+export function computeExteriorVoid(rows) {
+  const h = Array.isArray(rows) ? rows.length : 0;
+  let maxW = 0;
+  for (let r = 0; r < h; r++) {
+    if (Array.isArray(rows[r]) && rows[r].length > maxW) maxW = rows[r].length;
+  }
+  const voidSet = new Set();
+  if (!h || !maxW) return voidSet;
+  const rowLen = r => (r >= 0 && r < h && Array.isArray(rows[r]) ? rows[r].length : 0);
+  const isOpen = (r, c) => {
+    const ch = String(rows[r]?.[c] ?? "").trim();
+    return !ch;
+  };
+  const queue = [];
+  const push = (r, c) => {
+    if (r < 0 || r >= h) return;
+    const len = rowLen(r);
+    if (c < 0 || c >= len) return;
+    const key = r * maxW + c;
+    if (voidSet.has(key) || !isOpen(r, c)) return;
+    voidSet.add(key);
+    queue.push([r, c]);
+  };
+  for (let r = 0; r < h; r++) {
+    const len = rowLen(r);
+    if (!len) continue;
+    if (r === 0 || r === h - 1) {
+      for (let c = 0; c < len; c++) push(r, c);
+    } else {
+      push(r, 0);
+      push(r, len - 1);
+      const prevLen = rowLen(r - 1);
+      const nextLen = rowLen(r + 1);
+      const minAdj = Math.min(prevLen, nextLen);
+      for (let c = minAdj; c < len; c++) push(r, c);
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const [r, c] = queue[i];
+    push(r - 1, c);
+    push(r + 1, c);
+    push(r, c - 1);
+    push(r, c + 1);
+  }
+  return voidSet;
+}
+
+export function tilePalette(token, id) {
   const raw = String(token ?? "").trim();
   const fixed = /^\(.\)$/.test(raw);
   const selected = /^\[.\]$/.test(raw);
   const t = (fixed || selected) ? raw[1] : raw;
   if (id === "sokoban") {
-    if (!t) return { bg: "#132245", fg: MUTED, glyph: "" };
-    if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "" };
-    if (t === ".") return { bg: "#1a2f52", fg: MINT, glyph: "·" };
-    if (t === "$") return { bg: GOLD, fg: INK, glyph: "$" };
-    if (t === "*") return { bg: MINT, fg: INK, glyph: "*" };
+    if (!t) return { bg: "transparent", fg: MUTED, glyph: "", empty: true };
+    if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "", wall: true };
+    if (t === ".") return { bg: "#172b4d", fg: MINT, glyph: "·", goal: true };
+    if (t === "$") return { bg: GOLD, fg: INK, glyph: "$", crate: true };
+    if (t === "*") return { bg: MINT, fg: INK, glyph: "*", crate: true, goal: true };
     if (t === "@") return { bg: SKY, fg: INK, glyph: "@" };
-    if (t === "+") return { bg: SKY, fg: GOLD, glyph: "+" };
+    if (t === "+") return { bg: SKY, fg: INK, glyph: "@", goal: true };
+    return { bg: "transparent", fg: MUTED, glyph: "", empty: true };
   }
-  if (!t || t === "." || t === " ") return { bg: "#132245", fg: MUTED, glyph: "" };
-  if (t === "#" || t === "█" || t === "+") return { bg: "#263a66", fg: MUTED, glyph: "" };
+  if (!t || t === " ") return { bg: "transparent", fg: MUTED, glyph: "", empty: true };
+  if (t === ".") return { bg: "transparent", fg: "rgba(158,181,217,0.35)", glyph: "·", empty: true };
+  if (t === "#" || t === "█" || t === "+") return { bg: "#263a66", fg: MUTED, glyph: "", wall: true };
   if (t === "@" || t === "P" || t === "S") return { bg: SKY, fg: INK, glyph: t };
   if (t === "*" || t === "$" || t === "G" || t === "H" || t === "E") return { bg: GOLD, fg: INK, glyph: t };
   if (t === "!" || t === "M" || t === "F") return { bg: CORAL, fg: INK, glyph: t };
@@ -428,78 +849,133 @@ function tilePalette(token, id) {
         ? { bg: fixed ? "#284472" : "#1f3258", fg: IVORY, glyph: "0" }
         : { bg: fixed ? "#49c9ea" : SKY, fg: INK, glyph: t };
     }
-    const bg = val >= 64 ? GOLD : val >= 16 ? LILAC : val >= 4 ? MINT : val >= 1 ? "#24497a" : "#132245";
+    const bg = val >= 64 ? GOLD : val >= 16 ? LILAC : val >= 4 ? MINT : val >= 1 ? "#24497a" : "transparent";
     const fg = val >= 4 ? INK : IVORY;
-    return { bg, fg, glyph: t === "0" ? "" : t };
+    return { bg, fg, glyph: t === "0" ? "" : t, empty: val === 0 };
   }
   return { bg: "#1c3363", fg: IVORY, glyph: t.slice(0, 2) };
 }
 
-function drawExtractedGrid(ctx, id, grid, zones) {
-  ctx.fillStyle = INK;
-  ctx.fillRect(0, 0, 480, 288);
-
+function drawExtractedGrid(ctx, id, grid, zones, layout = null) {
   const rowCount = grid.rows.length;
   const colCount = grid.rows[0].length;
-  const maxW = 448;
-  const maxH = 236;
-  const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
-  const boardW = cell * colCount;
-  const boardH = cell * rowCount;
-  const left = Math.round((480 - boardW) / 2);
-  const top = Math.round((288 - boardH) / 2) + 8;
+  const metrics = layout ?? computeGridLayout({ cols: colCount, rows: rowCount });
+  const { frameW, frameH, cell, boardW, boardH, left, top } = metrics;
 
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, frameW, frameH);
+
+  const panelPadX = Math.min(8, Math.max(4, Math.floor(metrics.padding * 0.5)));
+  const panelTop = Math.max(2, top - Math.min(24, metrics.headerHeight - 4));
+  const panelH = Math.min(frameH - panelTop - 2, boardH + (top - panelTop) + panelPadX);
   ctx.fillStyle = SURFACE;
-  roundRect(ctx, left - 8, top - 24, boardW + 16, boardH + 32, 10);
+  roundRect(ctx, Math.max(2, left - panelPadX), panelTop, Math.min(frameW - 4, boardW + panelPadX * 2), panelH, Math.min(10, Math.max(4, cell * 0.4)));
   ctx.fill();
   ctx.strokeStyle = BORDER;
+  ctx.lineWidth = 1;
   ctx.stroke();
 
+  const labelFontSize = Math.max(10, Math.min(11, Math.round(metrics.headerHeight * 0.36)));
+  const dimText = `${colCount}×${rowCount}`;
   ctx.fillStyle = MUTED;
-  ctx.font = "600 11px ui-monospace, monospace";
-  ctx.textAlign = "left";
+  ctx.font = `600 ${labelFontSize}px ui-monospace, monospace`;
   ctx.textBaseline = "middle";
-  ctx.fillText(id.replaceAll("-", " ").toUpperCase(), left, top - 12);
+  const headerY = panelTop + Math.max(10, Math.round((top - panelTop) / 2));
   ctx.textAlign = "right";
-  ctx.fillText(`${colCount}×${rowCount}`, left + boardW, top - 12);
+  ctx.fillText(dimText, left + boardW, headerY);
+  ctx.textAlign = "left";
+  ctx.fillText(id.replaceAll("-", " ").toUpperCase(), left, headerY, Math.max(36, boardW - 44));
+
+  const voidSet = id === "sokoban" ? computeExteriorVoid(grid.rows) : null;
+  const gameType = resolveCliGameType(id, grid.rows, grid.meta);
+  const isNumericPuzzleGame = id === "binairo" || id === "minesweeper" || id === "shikaku" ||
+    id === "window-tax" || id === "lantern-logic" || id === "2048";
 
   for (let r = 0; r < rowCount; r++) {
+    const rowStr = id === "cart-runner" ? grid.rows[r].join("") : "";
+    const isCartOverlayRow = id === "cart-runner" && /[A-Za-z]{2,}/.test(rowStr);
     for (let c = 0; c < colCount; c++) {
       const token = grid.rows[r][c];
+      const trimmed = String(token ?? "").trim();
       const pal = tilePalette(token, id);
-      const isFixed = /^\(.\)$/.test(String(token ?? "").trim());
+      const isFixed = /^\(.\)$/.test(trimmed);
+      const isBracketed = /^\[.\]$/.test(trimmed);
       const x = left + c * cell;
       const y = top + r * cell;
-      if (id==="abyss-ledger") {
-        drawAbyssTile(ctx,token,x,y,cell);
-        zones.push([x,y,cell,cell,()=>abyssStep(grid.rows,c,r)]);
+      if (id === "abyss-ledger") {
+        drawAbyssTile(ctx, token, x, y, cell);
+        zones.push([x, y, cell, cell, () => abyssStep(grid.rows, c, r)]);
+        continue;
+      }
+      const isVoid = Boolean(voidSet?.has(r * colCount + c));
+      if (isVoid) {
         continue;
       }
       const pad = id === "binairo" ? Math.max(1.5, Math.min(3, cell * 0.1)) : (cell >= 16 ? 1.5 : 0.75);
-      ctx.fillStyle = pal.bg;
-      roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
-      ctx.fill();
+      const preserveDigits = isNumericPuzzleGame || isFixed || isBracketed || /^\d{2,}$/.test(trimmed);
+      const spriteToken = trimmed || token;
+      const sprite = (!isCartOverlayRow && cell >= 6 && !(id === "cart-runner" && /^[A-Za-z0-9]$/.test(trimmed)))
+        ? resolveCliSprite(gameType, spriteToken, { id, preserveDigits })
+        : null;
+
+      if (sprite) {
+        if (id === "sokoban") {
+          ctx.fillStyle = "rgba(11,21,48,0.45)";
+          ctx.fillRect(x, y, cell, cell);
+        } else if (id === "sonar-hunt") {
+          ctx.fillStyle = "#0e2240";
+          ctx.fillRect(x, y, cell, cell);
+        }
+        drawPixelSprite(
+          ctx,
+          sprite,
+          x + pad,
+          y + pad,
+          Math.max(1, cell - pad * 2),
+          Math.max(1, cell - pad * 2),
+        );
+      } else {
+        if (!pal.empty && pal.bg !== "transparent") {
+          ctx.fillStyle = pal.bg;
+          roundRect(ctx, x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, cell - pad * 2), Math.min(4, cell * 0.2));
+          ctx.fill();
+          if (pal.wall && cell >= 10) {
+            ctx.fillStyle = "rgba(158,181,217,0.18)";
+            ctx.fillRect(x + pad, y + pad, Math.max(1, cell - pad * 2), Math.max(1, Math.min(3, cell * 0.15)));
+          }
+        } else if (id === "sokoban") {
+          // Subtle flat interior floor so rooms remain readable without giant blank tile blocks.
+          ctx.fillStyle = "rgba(11,21,48,0.45)";
+          ctx.fillRect(x, y, cell, cell);
+        }
+        if (pal.glyph && (cell >= 9 || !pal.empty)) {
+          ctx.fillStyle = pal.fg;
+          ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pal.glyph, x + cell / 2, y + cell / 2 + 0.5);
+        }
+      }
+
       if (isFixed) {
         ctx.strokeStyle = "rgba(255,244,204,0.35)";
         ctx.lineWidth = Math.max(1, Math.min(1.5, cell * 0.06));
-        ctx.strokeRect(x + pad + 1, y + pad + 1, cell - pad * 2 - 2, cell - pad * 2 - 2);
+        ctx.strokeRect(x + pad + 1, y + pad + 1, Math.max(1, cell - pad * 2 - 2), Math.max(1, cell - pad * 2 - 2));
       }
-      if (id === "sokoban" && (token === "." || token === "*")) {
-        ctx.strokeStyle = token === "*" ? GOLD : MINT;
+      if (id === "sokoban" && pal.goal && cell >= 8) {
+        ctx.strokeStyle = pal.crate ? GOLD : MINT;
         ctx.lineWidth = Math.max(1, Math.min(2, cell * 0.08));
-        ctx.strokeRect(x + pad + 2, y + pad + 2, cell - pad * 2 - 4, cell - pad * 2 - 4);
+        ctx.strokeRect(x + pad + 2, y + pad + 2, Math.max(1, cell - pad * 2 - 4), Math.max(1, cell - pad * 2 - 4));
       }
-      if (pal.glyph) {
-        ctx.fillStyle = pal.fg;
-        ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(pal.glyph, x + cell / 2, y + cell / 2 + 0.5);
+      if (id === "sokoban" && pal.crate && !sprite && cell >= 12) {
+        ctx.strokeStyle = "rgba(11,21,48,0.28)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + pad + 2, y + pad + 2, Math.max(1, cell - pad * 2 - 4), Math.max(1, cell - pad * 2 - 4));
       }
       if (grid.cursor && grid.cursor[0] === c && grid.cursor[1] === r) {
         ctx.strokeStyle = GOLD;
         ctx.lineWidth = 2;
-        ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+        ctx.strokeRect(x + 1, y + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
       }
       zones.push([
         x, y, cell, cell,
@@ -615,28 +1091,47 @@ export function createGridCanvas(id, send) {
 
   const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
   let zones = [];
+  let frameW = 480;
+  let frameH = 288;
+  let lastArgs = null;
+  let resizeBound = false;
+  const getViewport = () => {
+    const win = typeof window !== "undefined" ? window : null;
+    const vv = win?.visualViewport;
+    const width = Number.isFinite(vv?.width) && vv.width > 0
+      ? vv.width
+      : (Number.isFinite(win?.innerWidth) && win.innerWidth > 0 ? win.innerWidth : 480);
+    const height = Number.isFinite(vv?.height) && vv.height > 0
+      ? vv.height
+      : (Number.isFinite(win?.innerHeight) && win.innerHeight > 0 ? win.innerHeight : 768);
+    return { width, height };
+  };
+  const applyCanvasStyle = (w, h) => {
+    if (!canvas?.style) return;
+    canvas.style.display = "block";
+    canvas.style.width = "100%";
+    canvas.style.maxWidth = `min(100%, ${w}px)`;
+    canvas.style.maxHeight = `${h}px`;
+    canvas.style.height = "auto";
+    canvas.style.aspectRatio = `${w} / ${h}`;
+    canvas.style.margin = "0.5rem auto";
+    canvas.style.objectFit = "contain";
+    canvas.style.boxSizing = "border-box";
+  };
   if (canvas) {
-    canvas.width = 480;
-    canvas.height = 288;
+    canvas.width = frameW;
+    canvas.height = frameH;
     canvas.className = "midway-scene grid-canvas-art selectable";
     canvas.setAttribute("aria-hidden", "true");
-    if (canvas.style) {
-      canvas.style.display = "block";
-      canvas.style.width = "100%";
-      canvas.style.maxWidth = "480px";
-      canvas.style.height = "auto";
-      canvas.style.margin = "0.5rem auto";
-      canvas.style.objectFit = "contain";
-      canvas.style.boxSizing = "border-box";
-    }
+    applyCanvasStyle(frameW, frameH);
     if (send) {
       if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
-        const scale = Math.min(rect.width / 480, rect.height / 288);
-        const x = (event.clientX - rect.left - rect.width / 2) / scale + 240;
-        const y = (event.clientY - rect.top - rect.height / 2) / scale + 144;
+        const scale = Math.min(rect.width / frameW, rect.height / frameH);
+        const x = (event.clientX - rect.left - rect.width / 2) / scale + frameW / 2;
+        const y = (event.clientY - rect.top - rect.height / 2) / scale + frameH / 2;
         for (let i = zones.length - 1; i >= 0; i--) {
           const [zx, zy, zw, zh, cmd] = zones[i];
           if (x < zx || y < zy || x >= zx + zw || y >= zy + zh) continue;
@@ -649,8 +1144,26 @@ export function createGridCanvas(id, send) {
   }
 
   const puzzleState={};
-  return function draw(pre, text, records, enabled = true, snapshot) {
+  const onViewportResize = () => {
+    if (!canvas?.isConnected || !lastArgs?.pre?.isConnected) {
+      if (resizeBound && typeof window !== "undefined") {
+        window.removeEventListener?.("resize", onViewportResize);
+        window.visualViewport?.removeEventListener?.("resize", onViewportResize);
+        resizeBound = false;
+      }
+      return;
+    }
+    draw(lastArgs.pre, lastArgs.text, lastArgs.records, true, lastArgs.snapshot);
+  };
+  const ensureResizeListener = () => {
+    if (resizeBound || typeof window === "undefined" || !canvas?.isConnected) return;
+    resizeBound = true;
+    window.addEventListener?.("resize", onViewportResize);
+    window.visualViewport?.addEventListener?.("resize", onViewportResize);
+  };
+  function draw(pre, text, records, enabled = true, snapshot) {
     if (!pre || !canvas) return false;
+    lastArgs = { pre, text, records, snapshot };
     if(usesPuzzleDeck(id) && send){
       if(!enabled)return true;
       if(drawDeck(pre,id,records,send,puzzleState))return true;
@@ -659,18 +1172,42 @@ export function createGridCanvas(id, send) {
       if(!enabled)return true;
       if(drawPuzzle(pre,id,records,send,puzzleState,snapshot?.()??""))return true;
     }
+    const unwrapped = unwrapScreenText(text);
+    const displayText = unwrapped.text;
     const isSlipstream = id === "slipstream-sleds";
-    const arcade=arcadeGrid(id,text);
-    const grid = isSlipstream ? null : arcade ?? extractTextGrid(text, records);
+    const arcade=arcadeGrid(id,displayText);
+    const grid = isSlipstream ? null : arcade ?? extractGameGrid(id, displayText, records);
     if (!isSlipstream && !grid) return false;
     if (!enabled) return true;
+
+    const vp = getViewport();
+    const containerW = pre.clientWidth > 0 ? pre.clientWidth : (pre.getBoundingClientRect?.().width || vp.width);
+    const useResponsive = !isSlipstream && !arcade && grid;
+    const layout = useResponsive
+      ? computeGridLayout({
+          cols: grid.rows[0].length,
+          rows: grid.rows.length,
+          containerWidth: containerW,
+          viewportWidth: vp.width,
+          viewportHeight: vp.height,
+        })
+      : null;
+    frameW = layout ? layout.frameW : 480;
+    frameH = layout ? layout.frameH : 288;
+    applyCanvasStyle(frameW, frameH);
+    if (canvas.dataset) {
+      if (layout?.overflow) canvas.dataset.overflow = "true";
+      else delete canvas.dataset.overflow;
+    }
 
     const density = pre.isConnected
       ? Math.max(1, Math.min(3, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1))
       : Number(pre.dataset?.scale || 1);
-    if (canvas.width !== Math.round(480 * density)) {
-      canvas.width = Math.round(480 * density);
-      canvas.height = Math.round(288 * density);
+    const targetW = Math.round(frameW * density);
+    const targetH = Math.round(frameH * density);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return false;
@@ -678,13 +1215,13 @@ export function createGridCanvas(id, send) {
     zones = [];
     ctx.save();
     try {
-      ctx.setTransform(canvas.width / 480, 0, 0, canvas.height / 288, 0, 0);
+      ctx.setTransform(canvas.width / frameW, 0, 0, canvas.height / frameH, 0, 0);
       if (arcade) {
         drawArcade(ctx,id,arcade,zones,records);
       } else if (isSlipstream) {
-        drawSlipstreamSleds(ctx, parseSlipstreamState(text, records), zones);
+        drawSlipstreamSleds(ctx, parseSlipstreamState(displayText, records), zones);
       } else {
-        drawExtractedGrid(ctx, id, grid, zones);
+        drawExtractedGrid(ctx, id, grid, zones, layout);
       }
     } catch {
       return false;
@@ -692,7 +1229,7 @@ export function createGridCanvas(id, send) {
       ctx.restore();
     }
 
-    const lines = String(text || "").replace(/\r/g, "").split("\n");
+    const lines = displayText.replace(/\r/g, "").split("\n");
     if(arcade){
       if(id!=="tunnel-digger" && lines.at(-1)?.startsWith("WASD"))lines.pop();
       if(id==="river-crossing")lines.push("Ride logs and turtles to the gold bays. Avoid cars and water.");
@@ -765,8 +1302,10 @@ export function createGridCanvas(id, send) {
       }
       pre.replaceChildren(hud,hidden,canvas,footer);
     }else pre.replaceChildren(title, heading, hidden, canvas, footer);
+    ensureResizeListener();
     return true;
-  };
+  }
+  return draw;
 }
 
 // Each tap is exactly one Roc turn. Recompute after every step so the
@@ -1443,7 +1982,7 @@ function drawDeck(pre,id,r,send,state){
       if(!e.isPrimary || e.button!==0)return;
       const start=cellAt(e);
       if(!nodes[start])return;
-      grid.setPointerCapture(e.pointerId);
+      try{grid.setPointerCapture?.(e.pointerId);}catch{}
       drag={start,at:start,id:e.pointerId,path:paths?startPath(start):null};
     };
     grid.onpointermove=e=>{
@@ -1520,7 +2059,7 @@ function abyssGestures(canvas,send){
     if(e.button!==0||!e.isPrimary)return;
     swiped=false;
     origin={x:e.clientX,y:e.clientY,id:e.pointerId};
-    canvas.setPointerCapture(e.pointerId);
+    try{canvas.setPointerCapture?.(e.pointerId);}catch{}
   });
   canvas.addEventListener("pointercancel",()=>{origin=null;swiped=false});
   canvas.addEventListener("pointerup",e=>{
@@ -1565,7 +2104,7 @@ function abyssHud(r,send,vitals){
   health.append(bar,abyssNode("strong","",r.hp+" / "+r.max_hp+" HP"));
   const stats=abyssNode("div","abyss-stats");
   for(const text of [r.shield+" shield",r.mana+" mana",r.stamina+" stamina",r.gold+" gold"])stats.append(abyssNode("span","",text));
-  const rating=abyssNode("small","abyss-rating",vitals.match(/ATK \d+\s+DEF \d+/)?.[0]+" · "+r.score+" pts · Heat "+r.heat);
+  const rating=abyssNode("small","abyss-rating",[vitals.match(/ATK \d+\s+DEF \d+/)?.[0],r.score+" pts","Heat "+r.heat].filter(Boolean).join(" · "));
   hud.append(hero,health,stats,rating);
   return hud;
 }
@@ -2117,7 +2656,7 @@ function drawTabletop(root,id,r,send,state){
       if(e.button!==0||!e.isPrimary||r.won||r.over)return;
       const start=at(e);
       if(!nodes.has(start))return;
-      board.setPointerCapture(e.pointerId);
+      try{board.setPointerCapture?.(e.pointerId);}catch{}
       drag={start,pointer:e.pointerId,moved:false};
     };
     board.onpointermove=e=>{

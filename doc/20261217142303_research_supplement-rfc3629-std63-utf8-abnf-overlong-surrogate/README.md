@@ -44,3 +44,15 @@ RFC 3629 upgraded RFC 2279's advisory warning into a normative **MUST NOT** deco
 
 - Test decoders against boundary invalid vectors: `C0 80`, `C1 BF`, `E0 9F BF`, `ED A0 80`, `ED BF BF`, `F0 8F BF BF`, `F4 90 80 80`, `F5 80 80 80`, and truncated 2/3/4-byte prefixes.
 - Confirm wire formats explicitly document BOM policy (reject vs. strip) so leading `EF BB BF` does not break token matching.
+  - F. Yergeau, _UTF-8, a transformation format of ISO 10646_, IETF STD 63 / RFC 3629 (November 2003, obsoletes RFC 2279): https://www.rfc-editor.org/info/rfc3629
+    | Length | Code Point Range | Byte 1 | Byte 2 | Byte 3 | Byte 4 |
+    | --- | --- | --- | --- | --- | --- |
+    | 1 | `U+0000`--`U+007F` | `00`--`7F` | -- | -- | -- |
+    | 2 | `U+0080`--`U+07FF` | `C2`--`DF` | `80`--`BF` | -- | -- |
+    | 3 | `U+0800`--`U+0FFF` | `E0` | `A0`--`BF` | `80`--`BF` | -- |
+    | 3 | `U+1000`--`U+CFFF` | `E1`--`EC` | `80`--`BF` | `80`--`BF` | -- |
+    | 3 | `U+D000`--`U+D7FF` | `ED` | `80`--`9F` | `80`--`BF` | -- |
+    | 3 | `U+E000`--`U+FFFF` | `EE`--`EF` | `80`--`BF` | `80`--`BF` | -- |
+    | 4 | `U+10000`--`U+3FFFF` | `F0` | `90`--`BF` | `80`--`BF` | `80`--`BF` |
+    | 4 | `U+40000`--`U+FFFFF` | `F1`--`F3` | `80`--`BF` | `80`--`BF` | `80`--`BF` |
+    | 4 | `U+100000`--`U+10FFFF` | `F4` | `80`--`8F` | `80`--`BF` | `80`--`BF` |

@@ -1,4 +1,4 @@
-# Twelve Bridges: a two-player hotseat crossing duel.
+# Twelve Bridges: a crossing duel, hotseat or solo against the CPU (C / cpu).
 #
 # Nine islands sit in a three by three grid, joined by twelve bridges, each
 # painted red, gold or teal. Player A starts top left, player B bottom right.
@@ -17,7 +17,7 @@ import kit.Tape
 
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
-    a : U64, b : U64, cursor : U64, moves : List(U64), outcome : Str,
+    a : U64, b : U64, cursor : U64, moves : List(U64), outcome : Str, cpu : Bool,
 }
 
 Game := {}.{
@@ -102,7 +102,7 @@ start = |seed| {
     dealt = shuffle(paints, painted.rng)
     {
         seed: s, colours: painted.cards, deck: dealt.cards, intact: List.repeat(1, bridge_count),
-        a: 0, b: 8, cursor: 0, moves: [], outcome: "in_progress",
+        a: 0, b: 8, cursor: 0, moves: [], outcome: "in_progress", cpu: Bool.False,
     }
 }
 
@@ -158,21 +158,63 @@ cross = |m, e| {
     } else { after }
 }
 
+## Live score: 100 for crossing the drawn colour, 50 for a wild crossing,
+## plus a 300 win bonus. Derived from the tape, so saves need no score field.
+score_side : Model, Str -> U64
+score_side = |m, side| {
+    base = List.fold(RocList.indices(List.len(m.moves)), 0, |acc, i| {
+        mine = if i % 2 == 0 { side == "A" } else { side == "B" }
+        if mine { acc + (if at(m.colours, at(m.moves, i)) == at(m.deck, i) { 100 } else { 50 }) } else { acc }
+    })
+    if m.outcome == side { base + 300 } else { base }
+}
+
+## CPU (plays B): trap the rival if possible, else leave the rival the
+## fewest choices while keeping its own landing island well connected.
+cpu_choice : Model -> U64
+cpu_choice = |m|
+    List.fold(choices(m), { bridge: at(choices(m), 0), value: 0 - 100000.I64 }, |best, e| {
+        after = cross(m, e)
+        rival_options = List.len(choices(after)).to_i64_wrap()
+        landing = far_side(e, home(m))
+        degree = List.len(List.keep_if(RocList.indices(bridge_count), |x| at(after.intact, x) == 1 and touches(x, landing))).to_i64_wrap()
+        value = if after.outcome == "B" { 100000.I64 } else { degree * 10 - rival_options * 25 }
+        if value > best.value { { bridge: e, value } } else { best }
+    }).bridge
+
+cpu_reply : Model -> Model
+cpu_reply = |m|
+    if m.cpu and m.outcome == "in_progress" and mover(m) == "B" {
+        cross(m, cpu_choice(m))
+    } else { m }
+
+next_game : Model -> Model
+next_game = |m| { ..start(m.seed + 1), cpu: m.cpu }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, raw_key| {
+    key = if raw_key == "left" { "a" }
+        else if raw_key == "right" { "d" }
+        else if raw_key == "cross" or raw_key == "enter" or raw_key == " " { "x" }
+        else if raw_key == "cpu" or raw_key == "solo" { "c" }
+        else if raw_key == "next" { "n" }
+        else { raw_key }
     if pid == 0 { m }
-    else if key == "reset" { start(m.seed) }
+    else if key == "reset" { { ..start(m.seed), cpu: m.cpu } }
+    else if key == "n" and m.outcome != "in_progress" { next_game(m) }
+    else if key == "c" { cpu_reply({ ..m, cpu: !m.cpu }) }
     else if m.outcome != "in_progress" { m }
     else {
         options = List.len(choices(m))
         if key == "a" { { ..m, cursor: (m.cursor + options - 1) % options } }
         else if key == "d" { { ..m, cursor: (m.cursor + 1) % options } }
-        else if key == "x" { cross(m, at(choices(m), m.cursor)) }
+        else if key == "x" { cpu_reply(cross(m, at(choices(m), m.cursor))) }
         else { m }
     }
+}
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## ---- view ---------------------------------------------------------------------
 
@@ -224,9 +266,17 @@ burnt = |m| List.len(m.moves)
 
 view : Model -> Str
 view = |m| {
+    mode = if m.cpu { "Solo vs CPU" } else { "Hotseat" }
     head = if m.outcome == "in_progress" { "${mover(m)} to cross" } else { "${m.outcome} wins" }
-    hint = if m.outcome == "in_progress" { "A/D pick bridge  X cross  Bridges burn after crossing." } else { "Reset to play again." }
-    "TWELVE BRIDGES  Hotseat  ${head}\n${map_text(m)}\nBridges left ${(bridge_count - burnt(m)).to_str()}  Draws ${draws(m).to_str()}\n${notice(m)}\n${hint}"
+    danger = if m.outcome == "in_progress" and List.len(choices(m)) == 1 {
+        "\nDANGER: ${mover(m)} has only one bridge to cross."
+    } else { "" }
+    hint = if m.outcome == "in_progress" {
+        "[<] [>] [Cross X] [CPU C] [Reset]  A/D or arrows pick, X cross. Bridges burn after crossing."
+    } else {
+        "[Next N] [CPU C] [Reset]  N next seed, Reset replay this seed."
+    }
+    "TWELVE BRIDGES  ${mode}  ${head}\nGoal: trap your rival with no bridge to cross.\n${map_text(m)}\nScore A ${score_side(m, "A").to_str()}  B ${score_side(m, "B").to_str()}  Bridges left ${(bridge_count - burnt(m)).to_str()}  Draws ${draws(m).to_str()}\n${notice(m)}${danger}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -235,17 +285,18 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| {
     summary = if m.outcome == "in_progress" { "Twelve Bridges, ${mover(m)} to cross" } else { "Twelve Bridges, ${m.outcome} wins after ${burnt(m).to_str()} crossings" }
-    "{\"turns\":${burnt(m).to_str()},\"draws\":${draws(m).to_str()},\"bridges\":${(bridge_count - burnt(m)).to_str()},\"app_result\":{\"app_id\":\"twelve-bridges\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}}"
+    "{\"turns\":${burnt(m).to_str()},\"draws\":${draws(m).to_str()},\"bridges\":${(bridge_count - burnt(m)).to_str()},\"score_a\":${score_side(m, "A").to_str()},\"score_b\":${score_side(m, "B").to_str()},\"cpu\":${if m.cpu { "true" } else { "false" }},\"app_result\":{\"app_id\":\"twelve-bridges\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}}"
 }
 
 ## ---- snapshot -----------------------------------------------------------------
 
-# The header holds the seed and the cursor; each later letter is one crossed
-# bridge, a to l. Restore replays every crossing, so an illegal tape is refused.
+# TB2 header holds seed, cursor and the CPU flag; TB1 (legacy, hotseat) is
+# still restored. Each later letter is one crossed bridge, a to l. Restore
+# replays every crossing, so an illegal tape is refused.
 snapshot : Model -> Str
 snapshot = |m| {
     tape = RocText.text_of(List.map(m.moves, |e| (e + 97).to_u8_wrap()))
-    "TB1${(m.seed + 10).to_str()}${m.cursor.to_str()}${tape}"
+    "TB2${(m.seed + 10).to_str()}${m.cursor.to_str()}${if m.cpu { "1" } else { "0" }}${tape}"
 }
 
 replay : Model, List(U8) -> Model
@@ -261,18 +312,23 @@ replay = |m, letters| List.fold(letters, m, |state, letter| {
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + bridge_count or List.take_first(bytes, 3) != Str.to_utf8("TB1") {
+    legacy = List.take_first(bytes, 3) == Str.to_utf8("TB1")
+    header = if legacy { 6 } else { 7 }
+    if List.len(bytes) < header or List.len(bytes) > header + bridge_count or (!legacy and List.take_first(bytes, 3) != Str.to_utf8("TB2")) {
         init(0)
     } else {
         seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
         cursor = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 9
-        if seed < 10 or seed >= 10 + seed_count {
+        cpu = !legacy and List.get(bytes, 6) == Ok(49)
+        cpu_ok = legacy or List.get(bytes, 6) == Ok(48) or List.get(bytes, 6) == Ok(49)
+        if seed < 10 or seed >= 10 + seed_count or !cpu_ok {
             init(0)
         } else {
-            played = replay(start(seed - 10), List.drop_first(bytes, 6))
+            played = replay({ ..start(seed - 10), cpu }, List.drop_first(bytes, header))
             options = if played.outcome == "in_progress" { List.len(choices(played)) } else { 1 }
             back = { ..played, cursor }
-            if played.outcome == "bad" or cursor >= options or snapshot(back) != text { init(0) } else { back }
+            canonical = if legacy { "TB1${(back.seed + 10).to_str()}${back.cursor.to_str()}${RocText.text_of(List.map(back.moves, |e| (e + 97).to_u8_wrap()))}" } else { snapshot(back) }
+            if played.outcome == "bad" or cursor >= options or canonical != text { init(0) } else { back }
         }
     }
 }
@@ -327,7 +383,32 @@ expect play(init(0), "dx").intact == put(List.repeat(1, 12), 6, 0) and mover(pla
 expect update(play(init(0), route_b), 1, "reset") == init(0) and update(play(init(0), route_b), 1, "x") == play(init(0), route_b)
 expect update(init(0), 0, "x") == init(0) and update(init(0), 1, "q") == init(0)
 expect restore(snapshot(play(init(3), "dxax"))) == play(init(3), "dxax") and restore(snapshot(play(init(0), "d"))) == play(init(0), "d")
-expect restore("TB110b") == init(0) and restore("TB1105") == init(0) and restore("TB100") == init(0) and restore("bad") == init(0)
+expect restore("TB110b") == init(0) and restore("TB1105") == init(0) and restore("TB100") == init(0) and restore("bad") == init(0) and restore("TB21009") == init(0)
 expect restore("${snapshot(play(init(0), route_b))}a") == init(0)
 expect Str.contains(view(init(0)), " A-[t]-o- t -o\n t     r     r \n o- r -o- r -o\n")
 expect Str.contains(records(play(init(0), route_a)), "\"outcome\":\"A\"") and Str.contains(records(init(0)), "\"draws\":1")
+
+# Solo CPU: C toggles, B replies inside the same keypress, game completes.
+expect {
+    solo = play(init(0), "c")
+    solo.cpu and mover(solo) == "A"
+}
+expect {
+    after = play(init(0), "cx")
+    List.len(after.moves) == 2 and mover(after) == "A" and restore(snapshot(after)) == after
+}
+expect {
+    done = play(init(0), "cxxxxxx")
+    done.outcome != "in_progress" and restore(snapshot(done)) == done
+}
+# Legacy TB1 saves restore as hotseat; TB2 round-trips the CPU flag.
+expect restore("TB1100") == init(0) and restore(snapshot(play(init(0), "c"))) == play(init(0), "c")
+# Live score and buttons in view; next deals the next seed after a win.
+expect score_side(play(init(0), route_a), "A") > score_side(play(init(0), route_a), "B")
+expect Str.contains(view(init(0)), "[Cross X]") and Str.contains(view(init(0)), "Score A 0")
+expect {
+    done = play(init(0), route_a)
+    nxt = update(done, 1, "next")
+    nxt.seed == 1 and nxt.outcome == "in_progress" and nxt.moves == []
+}
+expect update(init(0), 1, "right").cursor == 1 and update(init(0), 1, "cpu").cpu

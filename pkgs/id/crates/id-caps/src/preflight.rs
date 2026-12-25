@@ -1596,6 +1596,21 @@ Gallery := {}.{
         }
     }
 
+    // Oracle: paddle-ball's certified scan must equal its app.toml permission set.
+    #[test]
+    fn paddle_ball_interpolated_subscription_matches_manifest() {
+        use crate::used_caps::derive_used_caps;
+
+        let app_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/paddle-ball");
+        let entry = app_dir.join("program/main.roc");
+        let scan = derive_used_caps(&StarterSources, &entry, None)
+            .unwrap_or_else(|error| panic!("paddle-ball: scan failed: {error:?}"));
+        assert!(scan.certified(), "paddle-ball: scan not certified");
+        let declared = starter_declared(&app_dir);
+        let scanned = ScannedSide::from_used_caps(&scan);
+        assert_eq!(declared.capabilities, scanned.capabilities);
+    }
+
     /// The tiny platform of the Platform Development chapter's
     /// worked example (#18437 Phase 3 slice 3): three presentation
     /// components, two catalogue capabilities, signed by a test/operator-held key.

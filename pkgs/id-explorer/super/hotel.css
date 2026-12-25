@@ -78,7 +78,7 @@ input:focus-visible,
 a:focus-visible {
   outline: 3px solid var(--hot);
 }
-a {
+a:where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 #hud,
@@ -169,6 +169,47 @@ small {
   font-weight: 600;
   max-width: min(72vw, 280px);
 }
+#motion-note[data-alarm="1"] {
+  background: #61121df2;
+  border-color: #ff6b6b;
+  color: #fff2d6;
+  font-weight: 700;
+}
+#admin {
+  border-color: #ffb361;
+  color: #fff0c4;
+}
+.super-admin .admin-section {
+  border-top: 1px solid #4e4268;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.super-admin .admin-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.super-admin .admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.super-admin .admin-num {
+  width: 6.5em;
+}
+.super-admin .admin-status {
+  color: #78f0bd;
+  min-height: 1.2em;
+}
+.super-room-select {
+  margin: 8px 0;
+  padding: 8px 0;
+  border-top: 1px solid #4e4268;
+  border-bottom: 1px solid #4e4268;
+}
 #spoken {
   position: fixed;
   width: 1px;
@@ -188,13 +229,15 @@ small {
   user-select: none;
   -webkit-touch-callout: none;
 }
-#hud button {
+#hud button,
+#controls #talk {
   display: flex;
   gap: 7px;
   min-width: 44px;
   padding: 9px;
 }
 #hud svg,
+#controls #talk svg,
 #commands svg,
 #stick svg {
   fill: none;
@@ -426,6 +469,10 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
 #controls[data-pad="on"] {
   display: flex;
 }
+#pad-toggle[aria-pressed="true"] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
 @media (max-width: 580px) {
   #hud > .sign {
     flex: 1 1 0;
@@ -448,26 +495,80 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
     display: none;
   }
 }
-@media (max-width: 384px), (max-height: 520px) {
-  #controls[data-size="large"] {
-    --pad: 124px;
-    --key: 60px;
-    --action: 84px;
+@media (max-width: 480px) {
+  #hud {
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    top: max(8px, env(safe-area-inset-top));
+    gap: 4px;
+  }
+  .sign {
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 10px;
+  }
+  .sign b {
+    font-size: 14px;
+    letter-spacing: 0.5px;
+  }
+  .sign strong {
+    font-size: 14px;
+  }
+  .sign small {
+    font-size: 11px;
+  }
+  #hud button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 11px;
+  }
+  #hint {
+    top: calc(max(8px, env(safe-area-inset-top)) + 60px);
+    padding: 5px 10px;
+    font-size: 12px;
+    max-width: calc(100vw - 16px);
+  }
+  #hud:has(#recover:not([hidden])) ~ #hint {
+    top: calc(116px + env(safe-area-inset-top));
   }
   #controls {
-    --pad: 116px;
-    --key: 53px;
-    --action: 78px;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(10px, calc(env(safe-area-inset-bottom) + 6px));
+  }
+  #controls button {
+    font-size: 11px;
+  }
+}
+@media (max-width: 480px), (max-height: 520px) {
+  #controls[data-size="compact"] {
+    --pad: 96px;
+    --key: 44px;
+    --action: 64px;
+    --gutter: 6px;
+  }
+  #controls[data-size="large"] {
+    --pad: 124px;
+    --key: 58px;
+    --action: 82px;
+    --gutter: 8px;
+  }
+  #controls {
+    --pad: 108px;
+    --key: 50px;
+    --action: 72px;
+    --gutter: 7px;
   }
 }
 @media (max-width: 328px), (max-height: 330px) {
   #controls,
   #controls[data-size="large"] {
-    --pad: 104px;
-    --key: 48px;
-    --action: 72px;
-    --gutter: 8px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    --pad: 98px;
+    --key: 44px;
+    --action: 68px;
+    --gutter: 6px;
+    bottom: max(8px, env(safe-area-inset-bottom));
   }
 }
 #compose {
@@ -876,15 +977,20 @@ body:has(#compose:not([hidden])) .goto-banner {
   text-decoration: none;
   white-space: nowrap;
 }
-#panel.game-view > header a.cabinet-watch-runs:hover,
 #panel.game-view > header a.cabinet-watch-runs:focus-visible {
   text-decoration: underline;
+}
+@media (hover: hover) {
+  #panel.game-view > header a.cabinet-watch-runs:hover {
+    text-decoration: underline;
+  }
 }
 .cabinet-drawer-runs {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   margin-left: auto;
-  padding: 4px 10px;
+  padding: 0 10px;
   border: 1px solid var(--hot);
   border-radius: 8px;
   font-size: 13px;
@@ -1192,12 +1298,20 @@ html[data-id-theme][data-id-theme] body {
   background-color: #18132c;
   color: #fff3d8;
 }
-html[data-id-theme] body[data-shell-mode="super"] :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]),
-html[data-id-theme][data-id-theme] body :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]),
+html[data-id-theme][data-id-theme]
+  body
+  :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
   color: #18132c;
 }
-html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active),
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active) {
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)),
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 html[data-id-theme] body[data-shell-mode="super"] :is(a.cabinet-watch-runs, a.cabinet-drawer-runs),
@@ -1209,7 +1323,22 @@ html[data-id-theme][data-id-theme] body a.active {
   color: #18132c;
 }
 #world:focus-visible,
-html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
-html[data-id-theme][data-id-theme] body :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
+html[data-id-theme]
+  body[data-shell-mode="super"]
+  :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible,
+html[data-id-theme][data-id-theme]
+  body
+  :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible {
   outline: 3px solid var(--hot);
+}
+#world:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Chat button lives near the bottom by default (Settings can move it to the top). */
+#controls #talk {
+  align-self: flex-end;
+  gap: 7px;
+  min-width: 44px;
+  padding: 9px;
 }

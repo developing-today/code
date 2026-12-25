@@ -12,6 +12,7 @@ RFC 7692 rules a gateway must enforce:
     bounded window (9-12 bits) and cap the decompressed message size
     against zip-bomb expansion.
 """
+
 from __future__ import annotations
 
 OP_CONTINUATION = 0
@@ -23,7 +24,7 @@ OP_PONG = 10
 CONTROL_OPCODES = frozenset({OP_CLOSE, OP_PING, OP_PONG})
 DATA_OPCODES = frozenset({OP_TEXT, OP_BINARY})
 
-MIN_WINDOW_BITS = 8   # RFC 7692: 8 is negotiated but means 9 in zlib
+MIN_WINDOW_BITS = 8  # RFC 7692: 8 is negotiated but means 9 in zlib
 MAX_WINDOW_BITS = 15
 BOUNDED_WINDOW_BITS = 12
 DEFAULT_MAX_DECOMPRESSED = 16 * 1024 * 1024
@@ -49,8 +50,7 @@ def validate_frame(first_byte: int, *, negotiated: bool) -> None:
     if opcode in CONTROL_OPCODES:
         raise DeflateError("RSV1 must be 0 on control frames")
     if opcode == OP_CONTINUATION:
-        raise DeflateError(
-            "RSV1 belongs on the first fragment, not a continuation")
+        raise DeflateError("RSV1 belongs on the first fragment, not a continuation")
     if opcode not in DATA_OPCODES:
         raise DeflateError(f"RSV1 set on reserved opcode {opcode}")
 
@@ -80,8 +80,8 @@ def window_bits(params: dict, side: str) -> int | None:
         raise DeflateError(f"{side}_max_window_bits not an integer: {raw!r}")
     if not MIN_WINDOW_BITS <= bits <= MAX_WINDOW_BITS:
         raise DeflateError(
-            f"{side}_max_window_bits {bits} outside "
-            f"{MIN_WINDOW_BITS}-{MAX_WINDOW_BITS}")
+            f"{side}_max_window_bits {bits} outside {MIN_WINDOW_BITS}-{MAX_WINDOW_BITS}"
+        )
     return bits
 
 
@@ -109,55 +109,67 @@ def audit_endpoint(config: dict) -> list[str]:
         except DeflateError as exc:
             findings.append(str(exc))
             continue
-        if high_fanout and not no_takeover and (
-                bits is None or bits > BOUNDED_WINDOW_BITS):
+        if (
+            high_fanout
+            and not no_takeover
+            and (bits is None or bits > BOUNDED_WINDOW_BITS)
+        ):
             findings.append(
                 f"high-fanout endpoint: {side} context takeover with "
                 f"window_bits={bits or MAX_WINDOW_BITS}; require "
                 f"{side}_no_context_takeover or window bits "
-                f"9-{BOUNDED_WINDOW_BITS}")
+                f"9-{BOUNDED_WINDOW_BITS}"
+            )
         retained += effective_window_bytes(bits, no_takeover)
     if connections and cap and retained * connections > cap:
         findings.append(
             f"retained deflate windows {retained} B/conn x "
-            f"{connections} conns exceeds memory cap {cap} B")
+            f"{connections} conns exceeds memory cap {cap} B"
+        )
     if not config.get("max_decompressed_bytes"):
         findings.append(
             "no max_decompressed_bytes cap; compressed messages can "
-            "expand unbounded (zip bomb)")
+            "expand unbounded (zip bomb)"
+        )
     return findings
 
 
-def check_decompressed(compressed_len: int, decompressed_len: int, *,
-                       max_bytes: int = DEFAULT_MAX_DECOMPRESSED,
-                       max_ratio: int = DEFAULT_MAX_RATIO) -> None:
+def check_decompressed(
+    compressed_len: int,
+    decompressed_len: int,
+    *,
+    max_bytes: int = DEFAULT_MAX_DECOMPRESSED,
+    max_ratio: int = DEFAULT_MAX_RATIO,
+) -> None:
     if decompressed_len > max_bytes:
         raise DeflateError(
-            f"decompressed message {decompressed_len} B exceeds "
-            f"cap {max_bytes} B")
+            f"decompressed message {decompressed_len} B exceeds cap {max_bytes} B"
+        )
     if compressed_len > 0 and decompressed_len > compressed_len * max_ratio:
         raise DeflateError(
             f"expansion ratio {decompressed_len / compressed_len:.0f}x "
-            f"exceeds {max_ratio}x")
+            f"exceeds {max_ratio}x"
+        )
 
 
 def self_check() -> None:
-    validate_frame(0xC1, negotiated=True)    # FIN+RSV1+text
-    validate_frame(0x81, negotiated=False)   # plain text
-    for bad, negotiated in ((0xC9, True), (0xC0, True), (0xC1, False),
-                            (0xA1, True)):
+    validate_frame(0xC1, negotiated=True)  # FIN+RSV1+text
+    validate_frame(0x81, negotiated=False)  # plain text
+    for bad, negotiated in ((0xC9, True), (0xC0, True), (0xC1, False), (0xA1, True)):
         try:
             validate_frame(bad, negotiated=negotiated)
         except DeflateError:
             pass
         else:
             raise AssertionError(f"frame {bad:#x} should be rejected")
-    good = {"permessage_deflate":
-            "permessage-deflate; server_no_context_takeover; "
-            "client_no_context_takeover",
-            "high_fanout": True, "max_connections": 10000,
-            "memory_cap_bytes": 1 << 30,
-            "max_decompressed_bytes": DEFAULT_MAX_DECOMPRESSED}
+    good = {
+        "permessage_deflate": "permessage-deflate; server_no_context_takeover; "
+        "client_no_context_takeover",
+        "high_fanout": True,
+        "max_connections": 10000,
+        "memory_cap_bytes": 1 << 30,
+        "max_decompressed_bytes": DEFAULT_MAX_DECOMPRESSED,
+    }
     assert audit_endpoint(good) == []
     bad_cfg = dict(good, permessage_deflate="permessage-deflate")
     assert len(audit_endpoint(bad_cfg)) == 2

@@ -32,3 +32,4 @@ RFC 7303 Section 3.3 and Section 8 establish a strict precedence hierarchy for r
   2. Verify a UTF-8 BOM (`EF BB BF`) takes precedence over a conflicting `charset=iso-8859-1` header per RFC 7303 Section 3.3.
   3. Verify explicit `Content-Type: application/xml; charset=iso-8859-1` (without BOM) overrides an internal `encoding="utf-8"` declaration.
   4. Verify `+xml` subtypes (e.g., `application/atom+xml`) inherit omitted-`charset` UTF-8 detection identically to `application/xml`.
+- **Primary Source**: H. Thompson and C. Lilley, _XML Media Types_, RFC 7303, July 2014 -- https://www.rfc-editor.org/rfc/rfc7303

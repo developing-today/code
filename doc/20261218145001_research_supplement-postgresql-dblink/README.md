@@ -37,3 +37,4 @@ The `dblink` contrib extension enables a PostgreSQL backend session to open libp
   2. Verify non-superuser `dblink_connect` rejects a passwordless local `trust`/`peer` connection string while `dblink_connect_u` is denied by default `EXECUTE` privileges.
   3. Verify `dblink_send_query` + `dblink_get_result` drains all result sets cleanly and `dblink_disconnect` removes the entry from `dblink_get_connections()`.
   4. Verify `dblink_exec` commits autonomously on the remote side even when the local transaction rolls back.
+- **Primary Source**: PostgreSQL Documentation, _F.12. dblink_ -- https://www.postgresql.org/docs/current/dblink.html

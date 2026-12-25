@@ -1,3 +1,5 @@
+import lib.RocNum
+import lib.RocText
 import lib.RocJson
 import maze.Maze
 import replay.Overlay
@@ -23,6 +25,9 @@ Model : {
     stage : U64,
     lives : U64,
     banked_score : U64,
+    stage_banked : U64,
+    hints_used : U64,
+    penalty : U64,
     best_score : U64,
     turns : U64,
     phase : Str,
@@ -82,6 +87,12 @@ max_frames_per_attempt = 128
 
 max_snapshot_bytes : U64
 max_snapshot_bytes = 4096
+
+hint_cost : U64
+hint_cost = 25
+
+hint_cap : U64
+hint_cap = 6
 
 stage_catalog : List(StageDef)
 stage_catalog = [
@@ -167,9 +178,6 @@ fallback_maze = {
 sat_add : U64, U64 -> U64
 sat_add = |a, b| if a > max_u64 - b { max_u64 } else { a + b }
 
-max_of : U64, U64 -> U64
-max_of = |a, b| if a >= b { a } else { b }
-
 cell_x : U64 -> I64
 cell_x = |cell| U64.to_i64_wrap(cell % 7)
 
@@ -203,12 +211,25 @@ load_maze = |seed, stage_num|
     }
 
 total_score : Model -> U64
-total_score = |m|
-    if m.phase == "stage_clear" or m.phase == "won" {
-        m.banked_score
-    } else {
-        sat_add(m.banked_score, m.maze.points)
-    }
+total_score = |m| {
+    gross =
+        if m.phase == "stage_clear" or m.phase == "won" {
+            m.banked_score
+        } else {
+            sat_add(m.banked_score, m.maze.points)
+        }
+    if gross >= m.penalty { gross - m.penalty } else { 0 }
+}
+
+grade_of : Model -> Str
+grade_of = |m| {
+    score = total_score(m)
+    if score >= 1800 { "S" }
+    else if score >= 1200 { "A" }
+    else if score >= 800 { "B" }
+    else if score >= 400 { "C" }
+    else { "D" }
+}
 
 initial_frame : Maze.State -> Overlay.Frame
 initial_frame = |ms| {
@@ -226,10 +247,13 @@ init = |seed| {
         stage: 1,
         lives: max_lives,
         banked_score: 0,
+        stage_banked: 0,
+        hints_used: 0,
+        penalty: 0,
         best_score: 0,
         turns: 0,
         phase: "playing",
-        notice: "Eat pellets, avoid G. O frightens G for 4 turns.",
+        notice: "Eat every pellet to clear the stage. Avoid G; O frightens G for 4 turns.",
         inspect: "",
         history: "",
         maze: ms,
@@ -301,14 +325,11 @@ commit_failed_if_open = |m, cause|
 ascii_lower : U8 -> U8
 ascii_lower = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 trim_start : List(U8), U64 -> U64
 trim_start = |bytes, i|
     match List.get(bytes, i) {
         Err(_) => i
-        Ok(b) => if is_space(b) { trim_start(bytes, i + 1) } else { i }
+        Ok(b) => if RocText.is_space(b) { trim_start(bytes, i + 1) } else { i }
     }
 
 trim_end : List(U8), U64 -> U64
@@ -318,7 +339,7 @@ trim_end = |bytes, len|
     } else {
         match List.get(bytes, len - 1) {
             Err(_) => len
-            Ok(b) => if is_space(b) { trim_end(bytes, len - 1) } else { len }
+            Ok(b) => if RocText.is_space(b) { trim_end(bytes, len - 1) } else { len }
         }
     }
 
@@ -328,7 +349,7 @@ collapse_spaces = |bytes, i, end, prev_space, acc|
         acc
     } else {
         b = List.get(bytes, i) ?? 32
-        if is_space(b) {
+        if RocText.is_space(b) {
             if prev_space {
                 collapse_spaces(bytes, i + 1, end, Bool.True, acc)
             } else {
@@ -339,13 +360,6 @@ collapse_spaces = |bytes, i, end, prev_space, acc|
         }
     }
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-
 normalize_cmd : Str -> Str
 normalize_cmd = |raw| {
     bytes = Str.to_utf8(raw)
@@ -354,7 +368,7 @@ normalize_cmd = |raw| {
     if start >= end {
         ""
     } else {
-        bytes_to_str(collapse_spaces(bytes, start, end, Bool.False, []))
+        RocText.text_of(collapse_spaces(bytes, start, end, Bool.False, []))
     }
 }
 
@@ -364,11 +378,11 @@ parse_stage_cmd = |cmd| {
     if List.len(bytes) < 7 {
         Err(NoMatch)
     } else {
-        prefix = bytes_to_str(List.sublist(bytes, { start: 0, len: 6 }))
+        prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 6 }))
         if prefix != "stage " {
             Err(NoMatch)
         } else {
-            rest = bytes_to_str(List.drop_first(bytes, 6))
+            rest = RocText.text_of(List.drop_first(bytes, 6))
             match U64.from_str(rest) {
                 Ok(n) => if n >= 1 and n <= stage_count { Ok(n) } else { Err(NoMatch) }
                 Err(_) => Err(NoMatch)
@@ -380,6 +394,10 @@ parse_stage_cmd = |cmd| {
 parse_direction : Str -> Try(Maze.Direction, [NoMatch])
 parse_direction = |cmd|
     match cmd {
+        "^" => Ok(Maze.Direction.North)
+        "v" => Ok(Maze.Direction.South)
+        "<" => Ok(Maze.Direction.West)
+        ">" => Ok(Maze.Direction.East)
         "w" => Ok(Maze.Direction.North)
         "up" => Ok(Maze.Direction.North)
         "n" => Ok(Maze.Direction.North)
@@ -409,13 +427,94 @@ direction_token = |dir|
         Maze.Direction.Wait => "."
     }
 
+# Rejected input: feedback notice + a canonical tape token, but no turn,
+# no ghost move, and no resource change. The token replays to the same
+# rejection from the same state, so snapshots stay exact and legacy
+# tapes (which only recorded accepted commands) still restore.
+reject : Model, Str, Str -> Model
+reject = |m, tok, notice| { ..m, notice, inspect: "", history: "${m.history}${tok}" }
+
+rejected_move_token : Maze.Direction -> Str
+rejected_move_token = |dir|
+    match dir {
+        Maze.Direction.North => "^"
+        Maze.Direction.East => ">"
+        Maze.Direction.South => "v"
+        Maze.Direction.West => "<"
+        Maze.Direction.Wait => ","
+    }
+
+direction_word : Maze.Direction -> Str
+direction_word = |dir|
+    match dir {
+        Maze.Direction.North => "north (w)"
+        Maze.Direction.East => "east (d)"
+        Maze.Direction.South => "south (s)"
+        Maze.Direction.West => "west (a)"
+        Maze.Direction.Wait => "wait (.)"
+    }
+
+hint_value : Model, Maze.Direction -> U64
+hint_value = |m, dir|
+    match Maze.play(m.maze, dir) {
+        Err(_) => 0
+        Ok(nm) =>
+            match nm.status {
+                Maze.Status.Lost => 1
+                _ => {
+                    gained = if nm.points >= m.maze.points { nm.points - m.maze.points } else { 0 }
+                    dx = if nm.player % 7 >= nm.ghost % 7 { nm.player % 7 - nm.ghost % 7 } else { nm.ghost % 7 - nm.player % 7 }
+                    dy = if nm.player / 7 >= nm.ghost / 7 { nm.player / 7 - nm.ghost / 7 } else { nm.ghost / 7 - nm.player / 7 }
+                    100 + gained + (dx + dy) * 5 + (if nm.power > 0 { 30 } else { 0 })
+                }
+            }
+    }
+
+hint_choice : Model -> Str
+hint_choice = |m| {
+    dirs = [Maze.Direction.North, Maze.Direction.East, Maze.Direction.South, Maze.Direction.West, Maze.Direction.Wait]
+    best = List.fold(dirs, { dir: Maze.Direction.Wait, value: 0 }, |acc, dir| {
+        value = hint_value(m, dir)
+        if value > acc.value { { dir, value } } else { acc }
+    })
+    direction_word(best.dir)
+}
+
+apply_hint : Model -> Model
+apply_hint = |m|
+    if m.phase != "playing" {
+        reject(m, "?", "Hint unavailable now: the stage is not in play. Use next, retry, or reset.")
+    } else if m.hints_used >= hint_cap {
+        reject(m, "?", "No hints left (${U64.to_str(hint_cap)} per run; retry/reset do not refill them). No turn taken.")
+    } else {
+        used = m.hints_used + 1
+        {
+            ..m,
+            hints_used: used,
+            penalty: sat_add(m.penalty, hint_cost),
+            notice: "Hint ${U64.to_str(used)}/${U64.to_str(hint_cap)} (-${U64.to_str(hint_cost)} pts): try ${hint_choice(m)} next. Ghost moves after you.",
+            inspect: "",
+            history: "${m.history}?",
+        }
+    }
+
 apply_move : Model, Maze.Direction -> Model
 apply_move = |m, dir|
     if m.phase != "playing" {
-        m
+        reject(
+            m,
+            rejected_move_token(dir),
+            if m.phase == "stage_clear" {
+                "Stage already clear: press next to advance, or retry/reset. No turn taken."
+            } else if m.phase == "won" {
+                "You already won: reset starts a new run. No turn taken."
+            } else {
+                "Out of lives: retry this stage or reset for a new run. No turn taken."
+            },
+        )
     } else {
         match Maze.play(m.maze, dir) {
-            Err(_) => m
+            Err(_) => reject(m, rejected_move_token(dir), "Wall that way: blocked, no turn taken and the ghost did not move.")
             Ok(next_maze) => {
                 next_tick = m.attempt_tick + 1
                 next_turns = m.turns + 1
@@ -427,7 +526,7 @@ apply_move = |m, dir|
                     Maze.Status.Playing => {
                         state_label = if next_maze.power > 0 { "powered" } else { "alive" }
                         frame = { tick: next_tick, x: px, y: py, state: state_label }
-                        cur_total = sat_add(m.banked_score, next_maze.points)
+                        cur_total = if sat_add(m.banked_score, next_maze.points) >= m.penalty { sat_add(m.banked_score, next_maze.points) - m.penalty } else { 0 }
                         notice =
                             if next_maze.power > 0 {
                                 "Power active: ${U64.to_str(next_maze.power)} turn(s) left. Chase g for +200!"
@@ -440,7 +539,7 @@ apply_move = |m, dir|
                             ..m,
                             maze: next_maze,
                             turns: next_turns,
-                            best_score: max_of(m.best_score, cur_total),
+                            best_score: RocNum.max_u64(m.best_score, cur_total),
                             notice,
                             inspect: "",
                             history: next_history,
@@ -469,7 +568,7 @@ apply_move = |m, dir|
                             ..m,
                             maze: next_maze,
                             banked_score: new_banked,
-                            best_score: max_of(m.best_score, new_banked),
+                            best_score: RocNum.max_u64(m.best_score, if new_banked >= m.penalty { new_banked - m.penalty } else { 0 }),
                             turns: next_turns,
                             phase: next_phase,
                             notice,
@@ -489,16 +588,16 @@ apply_move = |m, dir|
                             Failed({ tick: next_tick, x: px, y: py, cause: "caught" }),
                         )
                         next_lives = if m.lives > 0 { m.lives - 1 } else { 0 }
-                        cur_total = sat_add(m.banked_score, next_maze.points)
+                        cur_total = if sat_add(m.banked_score, next_maze.points) >= m.penalty { sat_add(m.banked_score, next_maze.points) - m.penalty } else { 0 }
                         if next_lives == 0 {
                             {
                                 ..m,
                                 maze: next_maze,
                                 lives: 0,
-                                best_score: max_of(m.best_score, cur_total),
+                                best_score: RocNum.max_u64(m.best_score, cur_total),
                                 turns: next_turns,
                                 phase: "lost",
-                                notice: "Caught by ghost! Out of lives. Use retry or reset.",
+                                notice: "Caught by ghost! Out of lives. Retry this stage or reset for a new run.",
                                 inspect: "",
                                 history: next_history,
                                 timeline: committed.timeline,
@@ -520,7 +619,7 @@ apply_move = |m, dir|
                                 ..m,
                                 maze: respawned,
                                 lives: next_lives,
-                                best_score: max_of(m.best_score, cur_total),
+                                best_score: RocNum.max_u64(m.best_score, cur_total),
                                 turns: next_turns,
                                 phase: "playing",
                                 notice: "Caught! ${U64.to_str(next_lives)} life/lives left. Respawned.",
@@ -539,15 +638,24 @@ apply_move = |m, dir|
         }
     }
 
-load_fresh_stage : Model, U64, Str, Str, Str, Bool -> Model
-load_fresh_stage = |m, stage_num, cause, hist_tok, notice, reset_turns| {
+# banked: score carried into the fresh stage. Retry keeps what earlier
+# stages banked (stage_banked); reset and stage-select start banking from
+# 0, so replaying a cleared stage can never farm banked score. Hint
+# penalty/cap survive retry/reset/stage-select (no refund exploit); only
+# reset after a finished run (won/lost) starts a clean run.
+load_fresh_stage : Model, U64, Str, Str, Str, Bool, U64 -> Model
+load_fresh_stage = |m, stage_num, cause, hist_tok, notice, reset_turns, banked| {
     committed = commit_failed_if_open(m, cause)
     ms = load_maze(m.seed, stage_num)
+    clean_run = hist_tok == "Z" and (m.phase == "won" or m.phase == "lost")
     {
         ..m,
         stage: stage_num,
         lives: max_lives,
-        banked_score: 0,
+        banked_score: banked,
+        stage_banked: banked,
+        hints_used: if clean_run { 0 } else { m.hints_used },
+        penalty: if clean_run { 0 } else { m.penalty },
         turns: if reset_turns { 0 } else { m.turns },
         phase: "playing",
         notice,
@@ -566,7 +674,17 @@ load_fresh_stage = |m, stage_num, cause, hist_tok, notice, reset_turns| {
 advance_stage : Model -> Model
 advance_stage = |m|
     if m.phase != "stage_clear" or m.stage >= stage_count {
-        m
+        reject(
+            m,
+            "x",
+            if m.phase == "playing" {
+                "Next unlocks after clearing this stage: ${U64.to_str(Maze.remaining(m.maze))} pellet(s) left. No turn taken."
+            } else if m.phase == "won" {
+                "Already won all ${U64.to_str(stage_count)} stages: reset starts a new run (same seed). No turn taken."
+            } else {
+                "Out of lives: retry this stage or reset for a new run. No turn taken."
+            },
+        )
     } else {
         next_stage = m.stage + 1
         ms = load_maze(m.seed, next_stage)
@@ -574,8 +692,10 @@ advance_stage = |m|
         {
             ..m,
             stage: next_stage,
+            stage_banked: m.banked_score,
+            lives: if m.lives < max_lives { m.lives + 1 } else { m.lives },
             phase: "playing",
-            notice: "Stage ${U64.to_str(next_stage)}: ${def.name}. Go!",
+            notice: "Stage ${U64.to_str(next_stage)}: ${def.name}. Go! (+1 life, max ${U64.to_str(max_lives)})",
             inspect: "",
             history: "${m.history}X",
             maze: ms,
@@ -594,32 +714,50 @@ toggle_panel = |m, panel, tok|
         history: "${m.history}${tok}",
     }
 
+is_stage_attempt : Str -> Bool
+is_stage_attempt = |cmd| {
+    bytes = Str.to_utf8(cmd)
+    List.len(bytes) >= 5 and RocText.text_of(List.sublist(bytes, { start: 0, len: 5 })) == "stage"
+}
+
 update : Model, U64, Str -> Model
 update = |m, _player_id, raw| {
+    # Aliases/case are canonicalised here, before anything is recorded on
+    # the snapshot tape: only the canonical token ever reaches history.
     cmd = normalize_cmd(raw)
     match cmd {
-        "" => m
-        "retry" =>
-            load_fresh_stage(m, m.stage, "retry", "R", "Retried stage ${U64.to_str(m.stage)}. Best score kept.", Bool.False)
+        "" => reject(m, "_", "No command entered: tap a button below or type help. No turn taken.")
+        "retry" | "restart" =>
+            load_fresh_stage(m, m.stage, "retry", "R", "Retried stage ${U64.to_str(m.stage)}. Earlier banked score and best kept; hint penalty stands.", Bool.False, m.stage_banked)
         "reset" =>
-            load_fresh_stage(m, 1, "retry", "Z", "Reset to Stage 1. Best score kept.", Bool.True)
-        "next" => advance_stage(m)
+            load_fresh_stage(m, 1, "retry", "Z", if m.phase == "won" or m.phase == "lost" { "New run at Stage 1 (same seed). Best score kept; hints refilled." } else { "Reset to Stage 1 (same seed). Best score kept; hint penalty stands." }, Bool.True, 0)
+        "next" | "continue" => advance_stage(m)
+        "hint" => apply_hint(m)
         "trace" => toggle_panel(m, "trace", "t")
         "graph" => toggle_panel(m, "graph", "g")
-        "help" => toggle_panel(m, "help", "h")
+        "help" | "commands" => toggle_panel(m, "help", "h")
         "legend" => toggle_panel(m, "legend", "l")
-        "play" => if m.inspect == "" { m } else { { ..m, inspect: "", history: "${m.history}p" } }
-        "back" => if m.inspect == "" { m } else { { ..m, inspect: "", history: "${m.history}p" } }
+        "play" | "back" =>
+            if m.inspect == "" {
+                reject(m, "P", "Already on the board: move with w/a/s/d or tap a button below. No turn taken.")
+            } else {
+                { ..m, inspect: "", history: "${m.history}p" }
+            }
         _ =>
             match parse_stage_cmd(cmd) {
                 Ok(n) => {
                     def = stage_def(m.seed, n)
-                    load_fresh_stage(m, n, "switch", U64.to_str(n), "Switched to Stage ${U64.to_str(n)}: ${def.name}.", Bool.False)
+                    load_fresh_stage(m, n, "switch", U64.to_str(n), "Switched to Stage ${U64.to_str(n)}: ${def.name}. Banking restarts at 0; best and hint penalty kept.", Bool.False, 0)
                 }
                 Err(_) =>
                     match parse_direction(cmd) {
                         Ok(dir) => apply_move(m, dir)
-                        Err(_) => m
+                        Err(_) =>
+                            if is_stage_attempt(cmd) {
+                                reject(m, ":", "Stage must be stage 1 to stage ${U64.to_str(stage_count)}. No turn taken.")
+                            } else {
+                                reject(m, "!", "Unknown command: tap a button below or type help. No turn taken.")
+                            }
                     }
             }
     }
@@ -714,25 +852,46 @@ view_trace = |m| {
     }
     attempt_count = U64.to_str(List.len(m.timeline.attempts))
     live_state = if m.attempt_open { "open" } else { "closed" }
-    "${render_hud(m)}\n[REPLAY TRACE]  attempts=${attempt_count}  duration=${U64.to_str(dur)}  live=${live_state} t=${U64.to_str(m.attempt_tick)}\n${grid}\nMarkers (X=failure, g=ghost, +=overlap):\n${marker_block}\ntrace to return | retry | reset | graph"
+    "${render_hud(m)}\n[REPLAY TRACE]  attempts=${attempt_count}  duration=${U64.to_str(dur)}  live=${live_state} t=${U64.to_str(m.attempt_tick)}\n${grid}\nMarkers (X=failure, g=ghost, +=overlap):\n${marker_block}\nButtons: [trace] [play] [retry] [reset] [graph] [help]"
 }
 
 view_graph : Model -> Str
 view_graph = |m| {
     lines = List.map(graph_triples(m), |t| "${t.subject} | ${t.predicate} | ${t.object}")
     body = Str.join_with(lines, "\n")
-    "${render_hud(m)}\n[GRAPH RECORDS]\n${body}\ngraph to return | trace | help | legend"
+    "${render_hud(m)}\n[GRAPH RECORDS]\n${body}\nButtons: [graph] [play] [trace] [help] [legend]"
 }
 
 view_help : Model -> Str
 view_help = |m| {
-    "${render_hud(m)}\n[HELP]\n  Move: w/a/s/d, up/down/left/right, n/e/s/west (w=North)\n  Wait: . or wait (ghost still takes a turn)\n  Stage: stage 1..${U64.to_str(stage_count)} (switches stage, records \"switch\")\n  Flow: retry (restart stage) | next (after clear) | reset (stage 1)\n  Panels: trace | graph | help | legend | play\n  Scoring: pellet +10, power +50, ghost +200, clear bonus +100..+324\nhelp to return"
+    "${render_hud(m)}\n[HELP]\nGoal: eat every pellet in all ${U64.to_str(stage_count)} stages. G is fatal unless you ate O (power); then catch g for +200.\n  Move: w/a/s/d, up/down/left/right, n/e/s/west, ^/v/</> (w=North)\n  Wait: . or wait (ghost still takes a turn)\n  Hint: hint suggests a move, -${U64.to_str(hint_cost)} pts, max ${U64.to_str(hint_cap)} per run (no refill on retry/reset)\n  Stage: stage 1..${U64.to_str(stage_count)} (practice jump; banking restarts at 0)\n  Flow: retry (restart stage, earlier banked score kept) | next (after clear, +1 life) | reset (stage 1, same seed)\n  Panels: trace | graph | help | legend | play\n  Scoring: pellet +10, power +50, ghost +200, clear bonus +100..+324, grade D/C/B/A/S at 0/400/800/1200/1800\n  Blocked/unknown input shows a notice and takes no turn.\nButtons: [help] [play] [legend] [trace] [graph]"
 }
 
 view_legend : Model -> Str
 view_legend = |m| {
-    "${render_hud(m)}\n[LEGEND]\n  #  Wall (closed border)\n  @  Player (Chomper)\n  G  Ghost (chasing - fatal without power)\n  g  Ghost (frightened - catch for +200)\n  X  Collision / failure marker\n  .  Pellet (+10)\n  O  Power pellet (+50, 4 power turns)\n     Open floor\nlegend to return"
+    "${render_hud(m)}\n[LEGEND]\n  #  Wall (closed border)\n  @  Player (Chomper)\n  G  Ghost (chasing - fatal without power)\n  g  Ghost (frightened - catch for +200)\n  X  Collision / failure marker\n  .  Pellet (+10)\n  O  Power pellet (+50, 4 power turns)\n     Open floor\nButtons: [legend] [play] [help] [trace] [graph]"
 }
+
+ghost_adjacent : Model -> Bool
+ghost_adjacent = |m| {
+    px = m.maze.player % 7
+    py = m.maze.player / 7
+    gx = m.maze.ghost % 7
+    gy = m.maze.ghost / 7
+    dx = if px >= gx { px - gx } else { gx - px }
+    dy = if py >= gy { py - gy } else { gy - py }
+    dx + dy <= 1
+}
+
+buttons_row : Model -> Str
+buttons_row = |m|
+    if m.phase == "stage_clear" {
+        "Buttons: [next] [retry] [reset] [trace] [graph] [help] [legend]"
+    } else if m.phase == "won" or m.phase == "lost" {
+        "Buttons: [retry] [reset] [trace] [graph] [help] [legend]"
+    } else {
+        "Buttons: [w] [a] [s] [d] [.] [hint] [retry] [reset] [help] [legend] [trace] [graph]"
+    }
 
 view : Model -> Str
 view = |m|
@@ -742,15 +901,17 @@ view = |m|
         "help" => view_help(m)
         "legend" => view_legend(m)
         _ => {
-            footer =
-                if m.phase == "stage_clear" {
-                    "next to advance | retry | reset | trace | graph"
-                } else if m.phase == "won" or m.phase == "lost" {
-                    "retry | reset | stage 1-${U64.to_str(stage_count)} | trace | graph"
+            danger =
+                if m.phase == "playing" and m.maze.power == 0 and ghost_adjacent(m) {
+                    "DANGER: ghost beside you! Move away or it catches you next turn.\n"
+                } else if m.phase == "playing" and m.maze.power > 0 and ghost_adjacent(m) {
+                    "Powered: catch g now for +200!\n"
                 } else {
-                    "WASD/arrows/N,E,S,west | . wait | stage 1-${U64.to_str(stage_count)} | retry | next | reset | trace | graph | help | legend"
+                    ""
                 }
-            "${render_hud(m)}\n${render_board(m)}\n${m.notice}\n${footer}"
+            goal = "Goal: eat all ${U64.to_str(Maze.remaining(m.maze))} pellet(s) left on stage ${U64.to_str(m.stage)}/${U64.to_str(stage_count)}, then next. Avoid G unless powered by O."
+            status = "Grade: ${grade_of(m)}  Turns: ${U64.to_str(m.turns)}  Hints: ${U64.to_str(m.hints_used)}/${U64.to_str(hint_cap)} (-${U64.to_str(hint_cost)} pts each)"
+            "${render_hud(m)}\n${goal}\n${render_board(m)}\n${danger}${m.notice}\n${status}\n${buttons_row(m)}\nButtons: [stage 1] [stage 2] [stage 3] [stage 4] [stage 5]"
         }
     }
 
@@ -758,7 +919,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 json_quote : Str -> Str
 json_quote = |text| {
@@ -776,7 +937,7 @@ json_quote = |text| {
             List.append(out, b)
         }
     })
-    bytes_to_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
@@ -796,6 +957,9 @@ graph_triples = |m| {
         { subject: subj, predicate: "power", object: U64.to_str(m.maze.power) },
         { subject: subj, predicate: "pellets_left", object: U64.to_str(Maze.remaining(m.maze)) },
         { subject: subj, predicate: "turns", object: U64.to_str(m.turns) },
+        { subject: subj, predicate: "hints_used", object: U64.to_str(m.hints_used) },
+        { subject: subj, predicate: "penalty", object: U64.to_str(m.penalty) },
+        { subject: subj, predicate: "grade", object: grade_of(m) },
     ]
     List.fold(m.timeline.attempts, base, |acc, attempt| {
         a_subj = "id.chomper-maze/v1:seed:${U64.to_str(m.seed)}:attempt:${attempt.attempt_id}"
@@ -843,6 +1007,9 @@ records = |m| {
         "\"power\":${U64.to_str(m.maze.power)}",
         "\"pellets_left\":${U64.to_str(Maze.remaining(m.maze))}",
         "\"turns\":${U64.to_str(m.turns)}",
+        "\"hints_used\":${U64.to_str(m.hints_used)}",
+        "\"penalty\":${U64.to_str(m.penalty)}",
+        "\"grade\":${json_quote(grade_of(m))}",
         "\"attempts\":${U64.to_str(List.len(m.timeline.attempts))}",
         "\"phase\":${json_quote(m.phase)}",
         "\"graph_records\":[${triples_json}]",
@@ -877,6 +1044,17 @@ replay_history_cmd = |b|
         51 => Ok("stage 3")
         52 => Ok("stage 4")
         53 => Ok("stage 5")
+        63 => Ok("hint")
+        33 => Ok("!")
+        95 => Ok(" ")
+        58 => Ok("stage 9")
+        120 => Ok("next")
+        80 => Ok("play")
+        94 => Ok("^")
+        62 => Ok(">")
+        118 => Ok("v")
+        60 => Ok("<")
+        44 => Ok("wait")
         116 => Ok("trace")
         103 => Ok("graph")
         104 => Ok("help")
@@ -903,14 +1081,14 @@ restore = |raw| {
     if len < 5 or len > max_snapshot_bytes {
         init(0)
     } else {
-        prefix = bytes_to_str(List.sublist(bytes, { start: 0, len: 4 }))
+        prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 4 }))
         if prefix != "CM1:" {
             init(0)
         } else {
             match find_byte(bytes, 58, 4) {
                 Err(NotFound) => init(0)
                 Ok(sep) => {
-                    seed_str = bytes_to_str(List.sublist(bytes, { start: 4, len: sep - 4 }))
+                    seed_str = RocText.text_of(List.sublist(bytes, { start: 4, len: sep - 4 }))
                     match U64.from_str(seed_str) {
                         Err(_) => init(0)
                         Ok(seed) => {
@@ -982,6 +1160,9 @@ same_model = |a, b|
         a.stage == b.stage and
         a.lives == b.lives and
         a.banked_score == b.banked_score and
+        a.stage_banked == b.stage_banked and
+        a.hints_used == b.hints_used and
+        a.penalty == b.penalty and
         a.best_score == b.best_score and
         a.turns == b.turns and
         a.phase == b.phase and
@@ -1004,7 +1185,7 @@ same_model = |a, b|
         view(a) == view(b) and
         records(a) == records(b)
 
-# --- Tests (28 expect blocks) ---
+# --- Tests (37 expect blocks) ---
 
 # 1. Oracle: every handcrafted stage in the catalog is valid under Maze.from_map.
 expect List.all(stage_catalog, |def|
@@ -1076,12 +1257,22 @@ expect {
         update(m_e1, 1, "left").maze.player == 8 and update(m_e1, 1, "west").maze.player == 8
 }
 
-# 8. Oracle: blocked move into a wall and unknown/empty commands leave state strictly untouched.
+# 8. Oracle: blocked/unknown/empty/bad-stage input gives a feedback notice, takes no turn,
+# moves neither actor, and records a canonical rejection token that snapshots round-trip.
 expect {
     s = init(0)
-    same_model(update(s, 1, "w"), s) and same_model(update(s, 1, "a"), s) and
-        same_model(update(s, 1, "unknown"), s) and same_model(update(s, 1, ""), s) and
-        same_model(update(s, 1, "   "), s) and same_model(update(s, 1, "stage 9"), s) and same_model(update(s, 1, "stage 0"), s)
+    blocked = update(s, 1, "w")
+    unknown = update(s, 1, "unknown")
+    empty = update(s, 1, "   ")
+    bad_stage = update(s, 1, "stage 9")
+    blocked.turns == 0 and blocked.maze.player == 8 and blocked.maze.ghost == 12 and
+        Str.contains(blocked.notice, "Wall that way") and blocked.history == "^" and
+        Str.contains(unknown.notice, "Unknown command") and unknown.history == "!" and unknown.turns == 0 and
+        Str.contains(empty.notice, "No command") and empty.history == "_" and
+        Str.contains(bad_stage.notice, "Stage must be") and bad_stage.history == ":" and
+        same_model(restore(snapshot(blocked)), blocked) and
+        same_model(restore(snapshot(unknown)), unknown) and
+        same_model(restore(snapshot(bad_stage)), bad_stage)
 }
 
 # 9. Oracle: eating a normal pellet awards 10 points and decrements pellets left; ghost moves one step closer.
@@ -1135,7 +1326,8 @@ expect {
     m = run_cmds(init(0), [".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", "."])
     after_lost = update(m, 1, "d")
     m.lives == 0 and m.phase == "lost" and !m.attempt_open and
-        List.len(m.timeline.attempts) == 3 and same_model(after_lost, m) and
+        List.len(m.timeline.attempts) == 3 and after_lost.phase == "lost" and
+        after_lost.turns == m.turns and Str.contains(after_lost.notice, "Out of lives") and
         List.all(m.timeline.attempts, |a| match a.outcome {
             Failed(info) => info.cause == "caught"
             Cleared => Bool.False
@@ -1168,7 +1360,8 @@ expect {
     near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
     s1_clear = apply_move(near_win, Maze.Direction.East)
     s2 = update(s1_clear, 1, "next")
-    same_model(ignored, base) and s2.stage == 2 and s2.phase == "playing" and
+    Str.contains(ignored.notice, "Next unlocks") and ignored.turns == 0 and ignored.history == "x" and
+        s2.stage == 2 and s2.phase == "playing" and
         s2.banked_score == 110 and total_score(s2) == 110 and s2.lives == 3 and
         s2.attempt_open and s2.attempt_tick == 0 and List.len(s2.timeline.attempts) == 1
 }
@@ -1180,7 +1373,8 @@ expect {
     near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
     victory = apply_move(near_win, Maze.Direction.East)
     victory.stage == 5 and victory.phase == "won" and victory.banked_score == 310 and
-        total_score(victory) == 310 and same_model(update(victory, 1, "next"), victory)
+        total_score(victory) == 310 and Str.contains(update(victory, 1, "next").notice, "Already won") and
+        Str.contains(view(victory), "Buttons: [retry] [reset]")
 }
 
 # 18. Oracle: "retry" commits active attempt with cause "retry", resets stage lives/pellets, preserves best_score and timeline.
@@ -1303,4 +1497,97 @@ expect {
         Str.contains(stdio_view(s2), "\"app_result\"") and
         Str.contains(stdio_view(s3), "CHOMPER MAZE") and
         layout(s3.state, 80, 24) == view(s3.state)
+}
+
+# 29. Oracle: declared Buttons rows are verbatim and state-aware; goal, grade, and hint status show.
+expect {
+    v = view(init(0))
+    Str.contains(v, "Goal: eat all 17 pellet(s) left on stage 1/5") and
+        Str.contains(v, "Grade: D") and Str.contains(v, "Hints: 0/6") and
+        Str.contains(v, "Buttons: [w] [a] [s] [d] [.] [hint] [retry] [reset] [help] [legend] [trace] [graph]") and
+        Str.contains(v, "Buttons: [stage 1] [stage 2] [stage 3] [stage 4] [stage 5]") and
+        !Str.contains(v, "[Retry]") and !Str.contains(v, "[<][^][v][>]")
+}
+
+# 30. Oracle: every playing-state button label works exactly as typed (records a canonical token,
+# never an unknown-command notice).
+expect List.all(
+    ["w", "a", "s", "d", ".", "hint", "retry", "reset", "help", "legend", "trace", "graph", "stage 1", "stage 2", "stage 3", "stage 4", "stage 5"],
+    |label| {
+        m = update(init(0), 1, label)
+        List.len(Str.to_utf8(m.history)) == 1 and !Str.contains(m.notice, "Unknown command")
+    }
+)
+
+# 31. Oracle: aliases/case canonicalise before tape recording, so snapshots stay canonical.
+expect {
+    a = update(init(0), 1, "  EAST ")
+    b = update(init(0), 1, ">")
+    c = update(init(0), 1, "restart")
+    d = update(init(0), 1, "RETRY")
+    a.history == "E" and b.history == "E" and snapshot(a) == snapshot(b) and
+        c.history == "R" and d.history == "R" and snapshot(c) == snapshot(d)
+}
+
+# 32. Oracle: hint is costly and capped, and retry/reset/stage-select never refund or refill it.
+expect {
+    m1 = run_cmds(init(0), ["d", "hint"])
+    m2 = update(m1, 1, "retry")
+    m3 = update(m2, 1, "reset")
+    capped = run_cmds(init(0), ["hint", "hint", "hint", "hint", "hint", "hint", "hint"])
+    m1.hints_used == 1 and m1.penalty == 25 and total_score(m1) == 0 and
+        Str.contains(m1.notice, "Hint 1/6 (-25 pts): try") and m1.turns == 1 and
+        m2.hints_used == 1 and m2.penalty == 25 and m3.hints_used == 1 and m3.penalty == 25 and
+        capped.hints_used == 6 and capped.penalty == 150 and
+        Str.contains(capped.notice, "No hints left") and
+        same_model(restore(snapshot(capped)), capped)
+}
+
+# 33. Oracle: DANGER shows when the unpowered ghost is beside the player.
+expect {
+    base = init(0)
+    danger = { ..base, maze: { ..base.maze, ghost: 9 } }
+    Str.contains(view(danger), "DANGER: ghost beside you!")
+}
+
+# 34. Oracle: retry on a later stage keeps earlier banked score (no wipe, no re-farm of the clear).
+expect {
+    base = init(0)
+    cleared_tiles = List.map_with_index(base.maze.tiles, |t, i| if i == 9 { 46 } else if t == 46 or t == 111 { 32 } else { t })
+    near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
+    s2 = update(apply_move(near_win, Maze.Direction.East), 1, "next")
+    retried = update(s2, 1, "retry")
+    s2.stage_banked == 110 and retried.stage == 2 and retried.banked_score == 110 and
+        total_score(retried) == 110 and retried.lives == 3
+}
+
+# 35. Oracle: a full legitimate seed-0 run clears all five stages to "won" with no lives lost.
+expect {
+    m = run_cmds(init(0), [
+        "s", "s", "d", "d", "d", "d", "s", "s", "a", "a", "a", "a", "w", "w", "w", "w", "d", "d", "d", "d", "s", "next",
+        "d", "a", "s", "s", "s", "s", "d", "d", "d", "d", "w", "w", "a", "d", "w", "w", "a", "a", "s", "s", "s", "w", "a", "next",
+        "s", "w", "w", "w", "d", "d", "s", "w", "d", "d", "s", "s", "a", "d", "s", "s", "a", "a", "w", "s", "a", "a", "next",
+        "s", "s", "s", "s", "d", "d", "d", "w", "w", "w", "w", "d", "s", "s", "a", "a", "a", "w", "w", "a", "s", "s", "s", "s", "d", "d", "d", "d", "next",
+        "d", "s", "d", "s", "a", "a", "a", "w", "w", "w", "w", "d", "d", "s", "w", "d", "d", "s", "s", "s", "s",
+    ])
+    m.phase == "won" and m.stage == 5 and m.lives == 3 and total_score(m) >= 1200 and
+        Str.contains(view(m), "Grade:") and Str.contains(view(m), "Buttons: [retry] [reset]")
+}
+
+# 36. Oracle: losing to completion, then reset starts a clean run (hints refilled, seed/best kept).
+expect {
+    lost = run_cmds(init(0), ["hint", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", "."])
+    fresh = update(lost, 1, "reset")
+    lost.phase == "lost" and lost.lives == 0 and Str.contains(view(lost), "Buttons: [retry] [reset]") and
+        fresh.phase == "playing" and fresh.stage == 1 and fresh.seed == 0 and
+        fresh.hints_used == 0 and fresh.penalty == 0 and fresh.lives == 3
+}
+
+# 37. Oracle: legacy CM1 snapshots still restore (idle byte-identical, accepted-move tape),
+# and a legacy tape whose move would now be rejected is still refused as non-canonical.
+expect {
+    snapshot(init(0)) == "CM1:0:" and
+        restore("CM1:0:E").maze.player == 9 and
+        restore("CM1:0:ER").stage == 1 and
+        same_model(restore("CM1:0:N"), init(0))
 }

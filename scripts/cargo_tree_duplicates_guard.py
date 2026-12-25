@@ -87,12 +87,20 @@ def validate_ci_command(command: str) -> list[str]:
     for flag in ("--workspace", "--duplicates"):
         if flag not in tokens:
             findings.append(f"missing {flag}")
-    if "--target" not in tokens or tokens[tokens.index("--target") + 1 :][:1] != ["all"]:
-        findings.append("missing '--target all' (host-only graph hides target-specific duplicates)")
+    if "--target" not in tokens or tokens[tokens.index("--target") + 1 :][:1] != [
+        "all"
+    ]:
+        findings.append(
+            "missing '--target all' (host-only graph hides target-specific duplicates)"
+        )
     if "-e" not in tokens or tokens[tokens.index("-e") + 1 :][:1] != ["no-dev"]:
-        findings.append("missing '-e no-dev' (dev edges drown shipped duplicates in noise)")
+        findings.append(
+            "missing '-e no-dev' (dev edges drown shipped duplicates in noise)"
+        )
     if "--offline" in tokens:
-        findings.append("--offline can report a stale lockfile graph; resolve fresh in CI")
+        findings.append(
+            "--offline can report a stale lockfile graph; resolve fresh in CI"
+        )
     return findings
 
 
@@ -105,15 +113,24 @@ def feature_trace_command(crate: str) -> str:
 
 def _self_check() -> int:
     report = "syn v1.0.109\n├── a\nsyn v2.0.60\n└── b\nserde v1.0.219\n"
-    assert parse_duplicates(report) == {"serde": ["1.0.219"], "syn": ["1.0.109", "2.0.60"]}
+    assert parse_duplicates(report) == {
+        "serde": ["1.0.219"],
+        "syn": ["1.0.109", "2.0.60"],
+    }
     assert len(audit_duplicates(report)) == 1
-    assert audit_duplicates(
-        report,
-        {"syn": {"reason": "proc-macro pin", "expires": "2999-01-01"}},
-    ) == []
-    assert validate_ci_command(
-        "cargo tree --workspace --target all -e no-dev --duplicates"
-    ) == []
+    assert (
+        audit_duplicates(
+            report,
+            {"syn": {"reason": "proc-macro pin", "expires": "2999-01-01"}},
+        )
+        == []
+    )
+    assert (
+        validate_ci_command(
+            "cargo tree --workspace --target all -e no-dev --duplicates"
+        )
+        == []
+    )
     assert feature_trace_command("syn") == "cargo tree -e features -i syn"
     print("cargo_tree_duplicates_guard self-check ok")
     return 0

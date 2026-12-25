@@ -34,15 +34,18 @@ lost laptop or a dead cloud database is a restore, not a loss.
 `pkgs/cold-store-reaper/scripts/nightly-backup.sh` runs six isolated steps in
 order (a failing step records its failure without starving downstream steps,
 and the script exits non-zero at the end if any step failed; guarded skips are
-not failures):
+not failures). The laptop scheduler reaches it through
+`pkgs/cold-store-reaper/scripts/nightly-from-main.sh`, which refreshes a dedicated checkout from
+`origin/main` first, so a scheduled run is never pinned to the branch the
+shared development checkout happens to sit on (#6581).
 
 1. `cold-store backup-d1` — exports the `cold-store-manifest` D1 database into
    Drive `db-backups/d1/`.
 2. `pkgs/cold-store-reaper/scripts/export-d1-gateway.sh` — exports the active
    `fleet-platform` D1 Gateway snapshot (`wrangler d1 export --remote`),
-   rebuilds and verifies it with `sqlite3` (`PRAGMA integrity_check = ok` and
-   at least one user table), compresses with `gzip -6`, and files it via
-   `cold-store put-backup d1`.
+   rebuilds and verifies it with `sqlite3` (`PRAGMA integrity_check = ok`,
+   at least one user table), compresses with deterministic `gzip -6 -n`, and
+   files it via `cold-store put-backup d1`.
 3. `pkgs/cold-store-reaper/scripts/export-turso.sh` — discovers databases via
    the Turso Platform API (skipped cleanly when `TURSO_PLATFORM_API_TOKEN` is
    unset), downloads each `/dump` with `--compressed`, pipes it through
@@ -52,14 +55,16 @@ not failures):
    libsql vector `CREATE INDEX` statements recorded while leaving shadow-table
    data intact, #12000), requires a trailing `COMMIT;`, streams through
    `sqlite3` for constant-memory rebuild and `PRAGMA integrity_check = ok`,
-   compresses with `gzip -6`, and files into `db-backups/turso/` via
+   compresses with deterministic `gzip -6 -n`, and files into `db-backups/turso/` via
    `cold-store put-backup turso`. When `TURSO_PAGED_FALLBACK=1`, download
    failures fall back to `paged_dump.py` (#19455) for non-virtual, non-vector
    databases.
 4. `cold-store prune-backups --apply` — enforces 30 daily / 12 weekly / 12
    monthly retention across all DBs by trashing (never deleting).
 5. `cold-store sync-manifest` — pushes the local manifest ledger to D1.
-6. `cold-store status` — prints a 20-line status summary.
+6. `cold-store status` — prints a status summary including backup freshness
+   counts (backed by the `cold-store backup-health` payload freshness guard
+   for empty, sparse-collapse, frozen, and overdue anomalies).
 
 ## Status
 
@@ -108,6 +113,6 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 
 - Register entry X6 (pm-stack/design-register-2026-11-11.md, developing-today/code)
 - Design: `cold-store-r2-layout-design-2026-10-25.md` (this directory)
-- Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `export-d1-gateway.sh`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
+- Nightly orchestration & export scripts: `pkgs/cold-store-reaper/scripts/nightly-backup.sh`, `nightly-from-main.sh`, `export-d1-gateway.sh`, `export-turso.sh`, `repair_dump.py`, `dedupe_dump.py`, `vector_index_dump.py`, `paged_dump.py`
 - Fix PRs: developing-today/code#1373, #1383
 - Upstream-quirk filing: developing-today/code#8811

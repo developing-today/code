@@ -24,6 +24,8 @@ Command : [
     Note(U64, U8),
     Select(U64),
     UndoLast,
+    Hint,
+    NextPuzzle,
     Invalid,
 ]
 
@@ -38,6 +40,7 @@ Model : {
     selected : U64,
     undo : List(Undo),
     moves : U64,
+    hints : U64,
     won : Bool,
     message : Str,
     history : List(Str),
@@ -77,7 +80,7 @@ heights : List(U8)
 heights = [1, 2, 3, 4, 5]
 
 help_line : Str
-help_line = "B3 5 places a height, B3 0 or clear B3 empties a cell, note B3 125 toggles pencil marks, select B3 then 5, undo, new, reset"
+help_line = "B3 5 places a height, B3 0 or clear B3 empties a cell, note B3 125 toggles pencil marks, select B3 then 5, hint (-150), undo, next (after solving), new, reset"
 
 intro : Str
 intro = "Place heights 1 to 5 once in every row and column so each edge clue counts the towers seen from it."
@@ -101,6 +104,7 @@ puzzle_model = |seed, puzzle| {
         selected: no_cell,
         undo: [],
         moves: 0,
+        hints: 0,
         won: Bool.False,
         message: intro,
         history: [],
@@ -290,6 +294,21 @@ solved = |model| filled(model.values) == 25 and conflicts(model.values) == 0 and
 is_given : Model, U64 -> Bool
 is_given = |model, cell| List.get(model.givens, cell) ?? Bool.False
 
+## Live arcade score: 25 per filled non-given cell, -50 per conflict cell,
+## -25 per full clue line that counts wrong, -150 per hint, +500 for solving.
+## Signed, since penalties and hints can take it below zero. It is derived
+## from the public grid, the clues and the hint count, never the solution.
+score : Model -> I64
+score = |model| {
+    open_filled = List.count_if(all_cells, |c| !is_given(model, c) and (List.get(model.values, c) ?? 0) != 0)
+    bonus = if model.won { 500.I64 } else { 0.I64 }
+    open_filled.to_i64_wrap() * 25 - conflicts(model.values).to_i64_wrap() * 50 - clues_off(model).to_i64_wrap() * 25 - model.hints.to_i64_wrap() * 150 + bonus
+}
+
+## Win grade by hints spent: S none, A up to 2, B up to 5, C beyond that.
+grade : U64 -> Str
+grade = |hints| if hints == 0 { "S" } else if hints <= 2 { "A" } else if hints <= 5 { "B" } else { "C" }
+
 # --- commands --------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
@@ -338,7 +357,40 @@ apply = |model, command| match command {
                 Err(_) => model
             }
         }
+    Hint => hint(model)
+    NextPuzzle =>
+        if model.won {
+            fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
+            { ..fresh, message: "Next puzzle." }
+        } else {
+            model
+        }
     Invalid => model
+}
+
+## Fills the first non-given cell that is empty or wrong with its solution
+## height, through the ordinary place path (so it counts a move, can be
+## undone and can solve the puzzle), at a cost of 150 score. The hint count
+## is spent up front, so a solving hint counts toward the grade, and undoing
+## a hint does not refund it. Refused once the puzzle is solved.
+hint : Model -> Model
+hint = |model| {
+    if model.won {
+        model
+    } else {
+        cell = List.fold(all_cells, no_cell, |at, c| if at == no_cell and !is_given(model, c) and (List.get(model.values, c) ?? 0) != (List.get(model.solution, c) ?? 0) { c } else { at })
+        if cell == no_cell {
+            model
+        } else {
+            digit = List.get(model.solution, cell) ?? 0
+            placed = place({ ..model, hints: model.hints + 1 }, cell, digit)
+            if placed.won {
+                placed
+            } else {
+                { ..placed, message: "Hint: ${cell_name(cell)} is ${digit.to_str()} (-150)." }
+            }
+        }
+    }
 }
 
 ## Writes a height (or 0 to clear) into a cell, unless the puzzle is solved,
@@ -353,7 +405,8 @@ place = |model, cell, digit| {
         entry = { cell: cell, value: old, notes: List.get(model.notes, cell) ?? 0 }
         placed = { ..model, values: values, undo: List.append(model.undo, entry), moves: model.moves + 1 }
         if solved(placed) {
-            { ..placed, won: Bool.True, message: "Solved in ${placed.moves.to_str()} moves." }
+            won_model = { ..placed, won: Bool.True }
+            { ..won_model, message: "Solved in ${placed.moves.to_str()} moves. Grade ${grade(placed.hints)} · Score ${score(won_model).to_str()}." }
         } else if digit == 0 {
             { ..placed, message: "Cleared ${cell_name(cell)}." }
         } else if clashes(values, cell) {
@@ -373,6 +426,8 @@ canonical = |model, command| match command {
     Note(cell, mask) => "note ${cell_name(cell)} ${mask_digits(mask)}"
     Select(cell) => "select ${cell_name(cell)}"
     UndoLast => "undo"
+    Hint => "hint"
+    NextPuzzle => "next"
     Invalid => ""
 }
 
@@ -437,6 +492,10 @@ parse_command = |raw| {
             NewPuzzle
         } else if text == "undo" {
             UndoLast
+        } else if text == "hint" {
+            Hint
+        } else if text == "next" {
+            NextPuzzle
         } else if count == 1 and parse_digit(first) <= 5 {
             SetSelected(parse_digit(first))
         } else if count == 2 and parse_cell(first) != no_cell and parse_digit(second) <= 5 {
@@ -505,20 +564,20 @@ grid_lines = |model| {
 }
 
 status_line : Model -> Str
-status_line = |model| "Filled ${filled(model.values).to_str()}/25 · Conflicts ${conflicts(model.values).to_str()} · Clues off ${clues_off(model).to_str()} · Moves ${model.moves.to_str()}"
+status_line = |model| "Filled ${filled(model.values).to_str()}/25 · Conflicts ${conflicts(model.values).to_str()} · Clues off ${clues_off(model).to_str()} · Moves ${model.moves.to_str()} · Score ${score(model).to_str()} · Hints ${model.hints.to_str()}"
 
 view : Model -> Str
 view = |model| {
     state = if model.won { "solved" } else { "playing" }
     title = "SKYSCRAPERS 5x5  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\n${model.message}\n${help_line}"
+    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\n${model.message}\n[Hint] [Undo] [Next] [Reset]\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_model| "{}"
 
 note_text : U8 -> Str
 note_text = |marks| if marks == 0 { "" } else { mask_digits(marks) }
@@ -557,6 +616,9 @@ records = |model| {
         { key: "conflicts", value: RocJson.Number(conflicts(model.values).to_str()) },
         { key: "clues_off", value: RocJson.Number(clues_off(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "grade", value: if model.won { RocJson.String(grade(model.hints)) } else { RocJson.Null } },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
@@ -626,12 +688,12 @@ expect hash(init(0)) == 18064998346206809107
 
 expect {
     m = play(0, solve_commands(init(0)))
-    m.won and m.moves == 25 and m.message == "Solved in 25 moves." and hash(m) == 10970148869497685282 and update(m, 0, "a1 3") == m and update(m, 0, "undo") == m
+    m.won and m.moves == 25 and m.hints == 0 and score(m) == 1125 and m.message == "Solved in 25 moves. Grade S · Score 1125." and hash(m) == 10970148869497685282 and update(m, 0, "a1 3") == m and update(m, 0, "undo") == m
 }
 
 expect {
     m = play(0, ["a1 5", "a2 5"])
-    m.message == "A2 is 5, which repeats in its row or column." and conflicts(m.values) == 2 and hash(m) == 8912260381332836578 and !m.won
+    m.message == "A2 is 5, which repeats in its row or column." and conflicts(m.values) == 2 and score(m) == -50 and hash(m) == 8912260381332836578 and !m.won
 }
 
 expect {
@@ -648,7 +710,7 @@ expect {
 # right, against clues of 1 and 3.
 expect {
     m = play(0, ["a1 1", "a2 2", "a3 3", "a4 4", "a5 5"])
-    clues_off(m) == 2 and status_line(m) == "Filled 5/25 · Conflicts 0 · Clues off 2 · Moves 5" and hash(m) == 8784254576031383193
+    clues_off(m) == 2 and score(m) == 75 and status_line(m) == "Filled 5/25 · Conflicts 0 · Clues off 2 · Moves 5 · Score 75 · Hints 0" and hash(m) == 8784254576031383193
 }
 
 expect {
@@ -679,5 +741,52 @@ expect {
 # Rejected commands leave the model exactly as it was.
 expect {
     m = init(4)
-    List.all(["", "f1 2", "a6 2", "a1 6", "a1 0", "5", "clear a1", "note a1 6", "note a1 0", "note a1", "select z9", "undo", "reset", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":5,\"y\":4}", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":21,\"y\":4}"], |bad| update(m, 0, bad) == m)
+    List.all(["", "f1 2", "a6 2", "a1 6", "a1 0", "5", "clear a1", "note a1 6", "note a1 0", "note a1", "select z9", "undo", "reset", "next", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":5,\"y\":4}", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":21,\"y\":4}"], |bad| update(m, 0, bad) == m)
+}
+
+# A hint fills the first empty-or-wrong non-given cell with its solution
+# height and costs 150: seed 0 opens 5, so one hint scores 25 - 150.
+expect {
+    m = play(0, ["hint"])
+    digits(m.values) == "5000000000000000000000000" and m.hints == 1 and m.moves == 1 and score(m) == -125 and m.message == "Hint: A1 is 5 (-150)." and m.history == ["hint"]
+}
+expect {
+    m = play(0, ["a1 1", "hint"])
+    digits(m.values) == "5000000000000000000000000" and m.hints == 1 and score(m) == -125 and m.message == "Hint: A1 is 5 (-150)."
+}
+# Seed 6 gives A2, so the hint goes to A1 instead.
+expect {
+    m = play(6, ["hint"])
+    digits(m.values) == "4200000000000000000000000" and m.message == "Hint: A1 is 4 (-150)."
+}
+# Undoing a hint restores the cell but does not refund the hint.
+expect {
+    m = play(0, ["hint", "undo"])
+    digits(m.values) == "0000000000000000000000000" and m.hints == 1 and score(m) == -150
+}
+
+# Hinting every cell solves the puzzle at grade C, and hints then refuse.
+expect {
+    m = play(0, List.repeat("hint", 25))
+    m.won and m.hints == 25 and m.moves == 25 and score(m) == -2625 and m.message == "Solved in 25 moves. Grade C · Score -2625." and update(m, 0, "hint") == m
+}
+expect grade(0) == "S" and grade(1) == "A" and grade(2) == "A" and grade(3) == "B" and grade(5) == "B" and grade(6) == "C"
+
+# Next is refused before a win and deals the following puzzle after one.
+expect update(init(0), 0, "next") == init(0)
+expect {
+    won = play(0, solve_commands(init(0)))
+    m = update(won, 0, "next")
+    !m.won and m.puzzle == 8748534153485358512 and m.hints == 0 and m.moves == 0 and m.message == "Next puzzle." and List.last(m.history) == Ok("next") and m.puzzle == play(0, ["new"]).puzzle
+}
+
+# Snapshots replay hints exactly, and the score and hint count are recorded
+# without the solution.
+expect {
+    m = play(0, ["hint", "a2 4", "hint"])
+    restore(snapshot(m)) == m and m.history == ["hint", "A2 4", "hint"] and score(m) == -225
+}
+expect {
+    m = play(0, ["hint"])
+    Str.contains(records(m), "\"score\":-125") and Str.contains(records(m), "\"hints\":1") and Str.contains(view(m), "[Hint] [Undo] [Next] [Reset]") and Str.contains(view(m), "Score -125")
 }

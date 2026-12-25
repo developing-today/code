@@ -39,3 +39,8 @@ This supplement synthesizes automated certificate issuance workflows, JWS anti-r
 
 - [RFC 8555: Automatic Certificate Management Environment (ACME) -- RFC Editor](https://www.rfc-editor.org/info/rfc8555/)
 - [RFC 9444: Automated Certificate Management Environment (ACME) for Subdomains -- RFC Editor](https://www.rfc-editor.org/info/rfc9444/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `badNonce` retry storms under concurrent ACME certificate renewals | Sharing a single cached `Replay-Nonce` across parallel client workers | Maintain a per-worker nonce pool (consuming each `Replay-Nonce` header once) and implement bounded `badNonce` retry with fresh `newNonce` fetches |
+  | Domain validation hijacking via stale challenge records | Leaving static `/.well-known/acme-challenge/` files or `_acme-challenge` TXT records behind after issuance | Clean up `http-01` files and `dns-01` TXT records immediately after authorization completes |
+  | Rate-limit lockouts on production ACME CAs | Testing client deployments directly against production CA directories | Validate renewal automation against staging directories first and persist account keys + order state across restarts |

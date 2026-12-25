@@ -17,3 +17,57 @@ A debugger can advance the delay and sound timers independently of instructions 
 `[accessibility]` declares `input_modalities = ["keypad"]`, `timing_pressure = "blocking-wait"`, `colour_dependence = "none"`, and `text_alternatives = "full"`.
 
 `game/Game.roc` emits the empty `wants` envelope `"{}"`.
+
+## Arcade cartridges
+
+No ROM file needed: `demo 1` (keypad digit — press `key <0-f>`, `keyup <0-f>` releases), `demo 2` (counting digit) or `demo 3` (bouncing block); `next` cycles cartridges. `run` executes a 60-instruction frame burst plus one timer tick, `step` one instruction. Records carry `demo_name`, `arcade_score` (lit pixels × 10 + cycles), the goal and the button row `[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset]`.
+
+## Cartridge Library (`#31678`)
+
+Verified CC0-1.0 base CHIP-8 ROMs from `JohnEarnest/chip8Archive` (pinned at commit `761e3ffc63f43e6a849e80714122feff2afca208`, `programs.json` blob `ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08`):
+
+- `cartridges/inventory.json`: full 104-entry licensing & profile audit (`40` `ALLOW_BASE_CHIP8`, `17` `ALLOW_AFTER_31680_SCHIP`, `19` `ALLOW_AFTER_31680_XOCHIP`, `12` `HOLD_MISSING_LICENSE`, `0` `EXCLUDE_NC_OR_GPL`, `16` `EXCLUDE_TRADEMARK_CLONE`), retaining exact upstream ROM IDs, `gitBlobSha1`, and `tickrate`.
+- `cartridges/roms/<id>.ch8`: the 40 approved base CHIP-8 ROM binaries (57,815 bytes total), verified by byte size, Git blob SHA-1, and SHA-256.
+- `cartridges/manifest.json`: M1-compliant `id.cartridge-manifest/v1` entries (exact 17 required fields, `additionalProperties: false`) with lowercase kebab-case `cartridgeId`/`deepLink` slugs and original short descriptions (no copied `chip-8-database` prose); the exact upstream `.ch8` filename is preserved in `upstreamUrl` (and mapped back to `inventory.json` via `extract_upstream_id()`). For the 8 non-kebab upstream IDs, slugs normalize case and underscores (`8ceattourny_d1`–`d3` → `8ceattourny-d1`–`d3`, `BadKaiJuJu` → `badkaijuju`, `ghostEscape` → `ghostescape`, `glitchGhost` → `glitchghost`, `horseWorldOnline` → `horseworldonline`, `RPS` → `rps`).
+- `cartridges/THIRD_PARTY_NOTICES.md` and `pkgs/id-explorer/platforms/notices/chip8-archive.json`: M1 `id.license-notice/v1`-compliant notice fragment (validated by `pkgs/id/scripts/check_licenses.py --check`) plus per-ROM attribution table, verbatim `Readme.md` grant, and CC0-1.0 Universal legal code. Strictly no NC and no GPL/AGPL/LGPL content.
+
+Importer & verifier CLI (strict `#3352` argument contract):
+
+```bash
+python3 pkgs/id/apps/chip8/scripts/import_chip8_archive.py --fetch-base
+python3 pkgs/id/apps/chip8/scripts/import_chip8_archive.py --generate
+python3 pkgs/id/apps/chip8/scripts/import_chip8_archive.py --verify
+python3 -m unittest pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
+```
+
+## Compatibility Profiles (`#31680`)
+
+The single `game/Game.roc` VM executes three immutable, explicitly selected compatibility profiles with **no silent fallback** between profiles:
+
+| Profile | RAM / Max ROM | Display | Planes | RPL Flags | Snapshot | Unknown/Foreign Opcodes |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| `chip8` | 4,096 B / 3,584 B | 64×32 | 1 | — | `v_ver: 2` | Halts `invalid_opcode` |
+| `superchip` (SCHIP 1.1) | 4,096 B / 3,584 B | 64×32 / 128×64 | 1 | `V0..V7` | `v_ver: 3` | XO-CHIP-only halts `invalid_opcode` |
+| `xochip` | 65,536 B / 65,024 B | 64×32 / 128×64 | 2 (`#`, `+`, `@`) | `V0..V15` | `v_ver: 3` | Halts `invalid_opcode` |
+
+### Extended Opcodes & Quirk Matrix
+
+- **SCHIP 1.1 (`superchip`)**: `00CN` (scroll down), `00FB`/`00FC` (scroll right/left 4 px in active grid), `00FD` (halt `error: "exit"`), `00FE`/`00FF` (lores/hires clear), `DXY0` (16×16 sprite, 32 B, binary `VF = 1` on any collision), `FX30` (8×10 big hex font at `0x0A0..0x13F`), `FX75`/`FX85` (RPL clamped to `V0..V7`).
+- **XO-CHIP (`xochip`)**: all SCHIP opcodes plus `00DN` (scroll up), `5XY2`/`5XY3` (save/load `Vx..Vy` inclusive ascending or descending, bounds-checked against 65,536 B), `F000 NNNN` (16-bit `I`; all skip ops jump 4 bytes over `F000`), `FN01` (plane bitmask `0..3`), `F002` (16 B audio pattern, bounds-checked), `FX3A` (pitch register). Dual-plane `DXYN`/`DXY0` stores plane 0 bytes before plane 1 bytes when `planes == 3`.
+- **Quirks**:
+  - `BNNN`: `chip8` / `xochip` use `V0 + NNN`; `superchip` uses `Vx + NNN`.
+  - `8XY6`/`8XYE`: `chip8` / `superchip` shift `Vx` in place; `xochip` shifts `Vy` into `Vx`.
+  - `FX55`/`FX65`: `chip8` / `superchip` leave `I` unchanged; `xochip` increments `I` by `x + 1`.
+  - `8XY1`/`8XY2`/`8XY3`: none clear `VF`.
+  - `DXYN`/`DXY0`: `chip8` / `xochip` wrap modulo `(fb_w, fb_h)` (`chip8` treats `DXY0` as 0-row no-op); `superchip` clips pixels at screen edges.
+- **Cross-profile save isolation**: `restore_into` / `chip8-stdio` / `adapters/chip8.mjs` / `chip8-console.mjs` refuse restoring a snapshot into a session locked to a different profile with `profile_mismatch` without mutating active state or prior saves.
+
+### Original Clean Test Fixtures
+
+`fixtures/` contains three original hand-assembled binaries verified live through `chip8-stdio` by `scripts/smoke_chip8_roms.py`:
+
+- `fixtures/base_smoke.ch8` (`chip8`): font load, draw, collision, register math, loop.
+- `fixtures/schip_hires_smoke.ch8` (`superchip`): `00FF`, `FX30`, `DXY0`, `00CN`/`00FB`/`00FC`, `FX75`/`FX85`, `BNNN` `Vx` quirk, `00FD` exit.
+- `fixtures/xochip_dualplane_smoke.ch8` (`xochip`): `00FF`, 4-byte skip over `F000`, `F000 1200`, `5XY2`/`5XY3`, `F002`, `FX3A`, dual-plane `DXYN`, `00DN`.
+
+Note: the 17 `ALLOW_AFTER_31680_SCHIP` and 19 `ALLOW_AFTER_31680_XOCHIP` entries in `cartridges/inventory.json` remain gated on a separate archive-expansion verification pass and are intentionally not bulk-imported here.

@@ -68,6 +68,26 @@ export function storageKey(scope,room,key){
   if(!address(room)||!account(scope))throw Error('Invalid room profile')
   return 'super.places.'+scope+'.'+room+'.'+key
 }
+const RECENT_ROOMS_KEY='recentRooms.v1'
+export function recordRecentRoom(api,owner,name=''){
+  if(!address(owner)||!api?.local||!api?.save)return
+  const raw=api.local(RECENT_ROOMS_KEY,[])
+  const list=Array.isArray(raw)?raw.filter(r=>r&&address(r.id)):[]
+  const cleanName=typeof name==='string'&&name.trim()?name.trim().slice(0,40):'Side room'
+  const next=[{id:owner,name:cleanName},...list.filter(r=>r.id!==owner)].slice(0,12)
+  api.save(RECENT_ROOMS_KEY,next)
+}
+export function listRecentRooms(api){
+  const raw=api?.local?.(RECENT_ROOMS_KEY,[])
+  return Array.isArray(raw)?raw.filter(r=>r&&address(r.id)):[]
+}
+export function pickRandomRoom(candidates,currentOwner='',rand=Math.random){
+  const current=address(currentOwner)?currentOwner:''
+  const pool=(Array.isArray(candidates)?candidates:[]).filter(r=>r&&typeof r.id==='string'&&r.id!==current)
+  if(!pool.length)return null
+  const idx=Math.min(pool.length-1,Math.max(0,Math.floor(rand()*pool.length)))
+  return pool[idx]
+}
 function navigate(owner){
   history.replaceState(null,'',owner?roomURL(location.origin,owner):'/try/super/')
   location.reload()
@@ -266,6 +286,56 @@ export function rooms(api,notice=''){
   const status=node(root,'p',notice)
   status.setAttribute('role','status')
   const me=api.player.id,view=api.rooms.current()
+  const currentOwner=address(api.place?.owner)?api.place.owner:(address(view?.owner)?view.owner:'')
+  if(view?.owner)recordRecentRoom(api,view.owner,view.name)
+  const roomSelectSection=node(root,'div')
+  roomSelectSection.className='super-room-select'
+  node(roomSelectSection,'h3','Room select')
+  const selectLabel=node(roomSelectSection,'label')
+  selectLabel.append('Choose a room ')
+  const select=node(selectLabel,'select')
+  select.setAttribute('aria-label','Choose a room')
+  let roomOptions=[{id:'',name:'Super Hotel (Main)'}]
+  function populateRooms(extra=[]){
+    const seen=new Set([''])
+    const list=[{id:'',name:'Super Hotel (Main)'}]
+    for(const item of [...extra,...listRecentRooms(api)]){
+      const id=address(item?.id)?item.id:address(item?.owner)?item.owner:''
+      if(!id||seen.has(id))continue
+      seen.add(id)
+      const label=typeof item?.name==='string'&&item.name.trim()?item.name.trim():'Side room'
+      list.push({id,name:streamer?OBSCURED_INSTANCE_PLACEHOLDER:label})
+    }
+    roomOptions=list
+    select.replaceChildren()
+    for(const entry of list){
+      const opt=node(select,'option',entry.name)
+      opt.value=entry.id
+      if(entry.id===currentOwner)opt.selected=true
+    }
+  }
+  populateRooms()
+  button(roomSelectSection,'Go to room',()=>{
+    const target=select.value
+    if(target===currentOwner){status.textContent='Already in this room.';return}
+    if(!target)navigate()
+    else navigate(target)
+  })
+  button(roomSelectSection,'Random room',()=>{
+    const pick=pickRandomRoom(roomOptions,currentOwner)
+    if(!pick){status.textContent='No other public rooms open right now.';return}
+    if(!pick.id)navigate()
+    else navigate(pick.id)
+  })
+  if(api.online()&&typeof api.rooms?.list==='function'){
+    let listClosed=false
+    api.onClose?.(()=>{listClosed=true})
+    Promise.resolve(api.rooms.list()).then(res=>{
+      if(listClosed||!res||!Array.isArray(res.rooms))return
+      const publicList=res.rooms.filter(r=>r&&!r.official&&address(r.id))
+      populateRooms(publicList)
+    }).catch(()=>{})
+  }
   if(api.place)button(root,'Leave room',()=>navigate())
   if(!account(api.owner())||!address(me)||!api.online()){
     node(root,'p','Sign in to Launchpad and connect to open a room.')

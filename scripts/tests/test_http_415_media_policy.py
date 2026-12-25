@@ -1,11 +1,19 @@
 import sys, pathlib, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from http_415_media_policy import *
 
+
 class T(unittest.TestCase):
     def test_accepted_type_and_encoding_proceeds(self):
-        d = decide("POST", "application/json; charset=utf-8", "gzip",
-                   ["application/json"], ["identity", "gzip"], ["utf-8"])
+        d = decide(
+            "POST",
+            "application/json; charset=utf-8",
+            "gzip",
+            ["application/json"],
+            ["identity", "gzip"],
+            ["utf-8"],
+        )
         self.assertIsNone(d["status"])
 
     def test_type_mismatch_415_with_accept_hint(self):
@@ -14,8 +22,9 @@ class T(unittest.TestCase):
         self.assertEqual(d["headers"]["Accept"], "application/json")
 
     def test_coding_mismatch_415_with_accept_encoding_hint(self):
-        d = decide("PUT", "application/json", "br",
-                   ["application/json"], ["identity", "gzip"])
+        d = decide(
+            "PUT", "application/json", "br", ["application/json"], ["identity", "gzip"]
+        )
         self.assertEqual(d["status"], 415)
         self.assertIn("gzip", d["headers"]["Accept-Encoding"])
 
@@ -28,23 +37,40 @@ class T(unittest.TestCase):
         self.assertIsNone(d["status"])
 
     def test_stacked_coding_needs_every_layer(self):
-        d = decide("POST", "application/json", "gzip, br",
-                   ["application/json"], ["identity", "gzip"])
+        d = decide(
+            "POST",
+            "application/json",
+            "gzip, br",
+            ["application/json"],
+            ["identity", "gzip"],
+        )
         self.assertEqual(d["status"], 415)
 
     def test_bad_charset_415_and_safe_method_skipped(self):
-        d = decide("POST", "application/json; charset=latin1", None,
-                   ["application/json"], ["identity"], ["utf-8"])
+        d = decide(
+            "POST",
+            "application/json; charset=latin1",
+            None,
+            ["application/json"],
+            ["identity"],
+            ["utf-8"],
+        )
         self.assertEqual(d["status"], 415)
-        self.assertIsNone(decide("GET", None, None, ["application/json"],
-                                 has_body=False)["status"])
+        self.assertIsNone(
+            decide("GET", None, None, ["application/json"], has_body=False)["status"]
+        )
 
     def test_audit_handler_config(self):
-        good = {"check_order": "media-before-body", "mismatch_status": 415,
-                "accept_hint": True, "accept_encoding_hint": True}
+        good = {
+            "check_order": "media-before-body",
+            "mismatch_status": 415,
+            "accept_hint": True,
+            "accept_encoding_hint": True,
+        }
         self.assertEqual(audit_handler_config(good), [])
         bad = dict(good, mismatch_status=400, guess_missing_content_type=True)
         self.assertEqual(len(audit_handler_config(bad)), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

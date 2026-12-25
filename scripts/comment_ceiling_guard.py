@@ -54,12 +54,18 @@ def evaluate(state):
 
 
 def _self_check():
-    base = {"comment_count": 10, "continuation_issue": None,
-            "continuation_comment_count": None, "umbrella_linked": False,
-            "duplicate_receipt": False, "commenting_disabled": False}
+    base = {
+        "comment_count": 10,
+        "continuation_issue": None,
+        "continuation_comment_count": None,
+        "umbrella_linked": False,
+        "duplicate_receipt": False,
+        "commenting_disabled": False,
+    }
     assert evaluate(base) == []
     assert evaluate({**base, "comment_count": 2500}) == [
-        "ceiling-reached-no-continuation"]
+        "ceiling-reached-no-continuation"
+    ]
     print("comment_ceiling_guard self-check ok")
 
 

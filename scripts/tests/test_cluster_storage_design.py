@@ -5,7 +5,9 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from cluster_storage_design import (  # noqa: E402
-    example_design, validate_storage_design)
+    example_design,
+    validate_storage_design,
+)
 
 
 class ClusterStorageDesignTest(unittest.TestCase):
@@ -34,8 +36,7 @@ class ClusterStorageDesignTest(unittest.TestCase):
         self.assertTrue(any("3 hosts x 4" in f for f in findings))
 
     def test_nvme_tier_must_be_samsung_990(self):
-        drive = next(d for d in self.design["drives"]
-                     if d["serial"] == "NVME-0")
+        drive = next(d for d in self.design["drives"] if d["serial"] == "NVME-0")
         drive["model"] = "Other NVMe"
         ok, findings = validate_storage_design(self.design)
         self.assertFalse(ok)

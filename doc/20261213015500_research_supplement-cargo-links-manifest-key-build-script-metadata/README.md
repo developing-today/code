@@ -51,3 +51,8 @@ For hermetic, air-gapped, or distro-packaged builds, `.cargo/config.toml` suppor
 
 - [Build Scripts -- The Cargo Book](https://doc.rust-lang.org/cargo/reference/build-scripts.html?highlight=links)
 - [Unstable Features -- The Cargo Book](https://doc.rust-lang.org/cargo/reference/unstable.html)
+  | Failure Mode | Root Cause | Mitigation |
+  | --- | --- | --- |
+  | Resolver failure: `multiple packages link to native library` | Two SemVer-incompatible versions of a `-sys` crate appear in the workspace graph | Unify dependency versions in `[workspace.dependencies]` or patch via `[patch.crates-io]` |
+  | Missing `DEP_<LINKS>_<KEY>` in `build.rs` | Consumer crate is a transitive dependent, or placed `links = ...` in the consumer instead of the `-sys` crate | Add a direct dependency on the `-sys` crate and keep `links` strictly on the `-sys` crate |
+  | Stale rebuilds or non-hermetic host discovery | `build.rs` probes host `pkg-config` without `cargo::rerun-if-env-changed` | Emit explicit `cargo::rerun-if-env-changed` directives or provide `[target.<triple>.<links>]` overrides in `.cargo/config.toml` |

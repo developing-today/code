@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -24,9 +25,14 @@ import kit.Panel
 ##   When a move leaves a face-down card on top, it turns face up.
 ## - `deal` puts one card from the stock face up on every pile, once no
 ##   pile is empty.
-## - The game is won when all eight runs are off the table. The score
-##   starts at 500, loses 1 for every move or deal and gains 100 for every
-##   finished run.
+## - The game is won when all eight runs are off the table, and lost by
+##   conceding; a board with no useful move and no deal is declared
+##   stuck. The score starts at 500, loses 1 for every move or deal and
+##   gains 100 for every finished run. Hints (5 per game, 10 points) and
+##   undos (3 per game, 5 points, never refunding) are capped and costly;
+##   what the score cannot pay becomes debt settled from the next game.
+##   `next` after a win escalates the suits, after a loss eases them,
+##   and the session record survives every reset.
 ## - Face-down cards and the stock are hidden: the view and the records show
 ##   only how many there are, and never the seed that would reveal them.
 
@@ -42,6 +48,13 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    prev : Str,
+    hints : U64,
+    debt : U64,
+    undos : U64,
+    over : U64,
+    wins : U64,
+    losses : U64,
 }
 
 App := {}.{
@@ -82,6 +95,18 @@ start_score = 500
 
 max_journal : U64
 max_journal = 200
+
+max_hints : U64
+max_hints = 5
+
+hint_cost : U64
+hint_cost = 10
+
+max_undos : U64
+max_undos = 3
+
+undo_cost : U64
+undo_cost = 5
 
 init : U64 -> Model
 init = |seed| new_game(norm_seed(seed), 1)
@@ -147,6 +172,13 @@ new_game = |seed, suits| {
         journal: [],
         steps: 0,
         last_msg: "",
+        prev: "",
+        hints: 0,
+        debt: 0,
+        undos: 0,
+        over: 0,
+        wins: 0,
+        losses: 0,
     }
     logged = log(fresh, "new game, ${suits_word(suits)}")
     { ..logged, last_msg: "NEW game, ${suits_word(suits)}" }
@@ -159,23 +191,55 @@ suits_word = |suits| if suits == 1 { "1 suit" } else { "${U64.to_str(suits)} sui
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    cmd = Line.parse_line(raw)
-    result = match cmd.command {
-        "" => model
-        "move" => handle_move(model, cmd.args)
-        "m" => handle_move(model, cmd.args)
-        "deal" => handle_deal(model)
-        "new" => handle_new(model, cmd.args)
-        "restart" => restarted(model)
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE spider-solitaire" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    cmd = Line.parse_line(canonical(raw))
+    command = alias(cmd.command)
+    limit = if command == "move" { 3 } else if command == "new" { 2 } else { 0 }
+    known = List.contains(["move", "deal", "hint", "undo", "concede", "next", "new", "restart", "help", "quit"], command)
+    result = if command == "" {
+        model
+    } else if !known {
+        { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(command)}" }
+    } else if List.len(cmd.args) > limit {
+        takes = if limit == 0 { "no arguments" } else { "at most ${U64.to_str(limit)} arguments" }
+        { ..model, last_msg: "ERROR: extra_words ${command} takes ${takes}" }
+    } else {
+        match command {
+            "move" => handle_move(model, cmd.args)
+            "deal" => handle_deal(model)
+            "hint" => handle_hint(model)
+            "undo" => handle_undo(model)
+            "concede" => handle_concede(model)
+            "next" => handle_next(model)
+            "new" => handle_new(model, cmd.args)
+            "restart" => restarted(model)
+            "help" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE spider-solitaire" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(command)}" }
+        }
     }
-    if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
+    # A refused command consumes nothing, not even a step.
+    if command == "" or Str.starts_with(result.last_msg, "ERROR") { result } else { { ..result, steps: result.steps + 1 } }
 }
 
+## Input is canonicalised before parsing: case is folded, tabs become
+## spaces, and runs of whitespace collapse to one space.
+canonical : Str -> Str
+canonical = |raw| {
+    lowered = List.fold(RocList.indices(26), Str.replace_each(raw, "\t", " "), |acc, i| Str.replace_each(acc, at_str(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"], i), at_str(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"], i)))
+    Str.join_with(List.keep_if(Str.split_on(lowered, " "), |w| w != ""), " ")
+}
+
+alias : Str -> Str
+alias = |command|
+    if command == "m" { "move" }
+    else if command == "d" { "deal" }
+    else if command == "u" { "undo" }
+    else if command == "resign" or command == "giveup" { "concede" }
+    else if command == "?" { "help" }
+    else { command }
+
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | deal | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
+help_text = "COMMANDS: move <from> <to> [count] (m) | deal (d) | hint (-10, 5 per game) | undo (-5, 3 per game, u) | concede | next after a win (suits escalate) or a loss (suits ease) | new [seed] [suits 1|2|4] | restart same seed and suits | help | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4. The Buttons row lists the commands that work right now, word for word."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -186,14 +250,66 @@ handle_new = |model, args| {
     } else if suits != 1 and suits != 2 and suits != 4 {
         { ..model, last_msg: "ERROR: invalid_suits 1, 2 or 4" }
     } else {
-        new_game(norm_seed(seed), suits)
+        # Re-dealing the identical setup is a restart in disguise: the
+        # hint and undo budgets stay spent.
+        start_game(norm_seed(seed), suits, abandoning(model), norm_seed(seed) == model.seed and suits == model.suits)
+    }
+}
+
+## Leaving a started game by `new` or `restart` counts as a loss on the
+## session record, which no reset wipes.
+abandoning : Model -> Model
+abandoning = |model| if model.over == 0 and model.moves > 0 { { ..model, losses: model.losses + 1 } } else { model }
+
+## A fresh deal that carries the session: wins and losses always, any
+## unpaid debt is taken out of the starting score, and the hint/undo
+## budgets only refill for a genuinely different deal.
+start_game : U64, U64, Model, Bool -> Model
+start_game = |seed, suits, from, keep_counters| {
+    fresh = new_game(seed, suits)
+    paid = RocNum.min_u64(from.debt, fresh.score)
+    {
+        ..fresh,
+        score: fresh.score - paid,
+        debt: from.debt - paid,
+        wins: from.wins,
+        losses: from.losses,
+        hints: if keep_counters { from.hints } else { 0 },
+        undos: if keep_counters { from.undos } else { 0 },
+        last_msg: if paid > 0 { "${fresh.last_msg}; debt ${U64.to_str(paid)} paid from score" } else { fresh.last_msg },
     }
 }
 
 restarted : Model -> Model
 restarted = |model| {
-    fresh = new_game(model.seed, model.suits)
+    fresh = start_game(model.seed, model.suits, abandoning(model), Bool.True)
     { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
+}
+
+escalated : U64 -> U64
+escalated = |suits| if suits == 1 { 2 } else { 4 }
+
+eased : U64 -> U64
+eased = |suits| if suits == 4 { 2 } else { 1 }
+
+## `next` is the way onward from a finished game: a win escalates the
+## suits, a loss eases them, and the seed always advances.
+handle_next : Model -> Model
+handle_next = |model|
+    if model.over == 1 or won(model) {
+        start_game(norm_seed(model.seed + 1), escalated(model.suits), model, Bool.False)
+    } else if model.over == 2 {
+        start_game(norm_seed(model.seed + 1), eased(model.suits), model, Bool.False)
+    } else {
+        { ..model, last_msg: "ERROR: next_after_win_or_loss" }
+    }
+
+## Charge points: what the score cannot pay becomes debt, so a cost is
+## never free at score 0. Debt is settled from the next game's score.
+charge : Model, U64 -> Model
+charge = |model, amount| {
+    paid = RocNum.min_u64(model.score, amount)
+    { ..model, score: model.score - paid, debt: model.debt + (amount - paid) }
 }
 
 ## `move 3 7` moves the run from pile 3 that fits on pile 7; `move 2 5 4`
@@ -231,8 +347,10 @@ move_refusal = |model, from, to, count| {
     n = move_count(model, from, to, count)
     base = if n == 0 or n > List.len(src) { no_card } else { at(src, List.len(src) - n) }
     target = List.last(dest) ?? no_card
-    if won(model) {
+    if won(model) or model.over == 1 {
         "game_won"
+    } else if model.over == 2 {
+        "game_lost"
     } else if from == to {
         "same_pile ${U64.to_str(from + 1)}"
     } else if List.is_empty(src) {
@@ -274,7 +392,7 @@ movable : Model, U64 -> U64
 movable = |model, i| {
     pile = list_at(model.piles, i)
     len = List.len(pile)
-    up = len - min_u64(at(model.down, i), len)
+    up = len - RocNum.min_u64(at(model.down, i), len)
     if up == 0 {
         0
     } else {
@@ -295,14 +413,17 @@ follows = |card, below| suit(card) == suit(below) and rank(below) == rank(card) 
 
 ## Make a legal move of `n` cards, then take off a finished run.
 place : Model, U64, U64, U64 -> Model
-place = |model, from, to, n| {
+place = |m, from, to, n| place_inner({ ..m, prev: snapshot({ ..m, prev: "" }) }, from, to, n)
+
+place_inner : Model, U64, U64, U64 -> Model
+place_inner = |model, from, to, n| {
     src = list_at(model.piles, from)
     keep = List.len(src) - n
     moving = List.drop_first(src, keep)
     lifted = { ..model, piles: RocList.replace_at(model.piles, from, List.take_first(src, keep)) }
     dropped = { ..lifted, piles: RocList.replace_at(lifted.piles, to, List.concat(list_at(lifted.piles, to), moving)) }
     turned = turn_up(dropped, from)
-    counted = { ..turned, moves: turned.moves + 1, score: if turned.score > 0 { turned.score - 1 } else { 0 } }
+    counted = { ..charge(turned, 1), moves: turned.moves + 1 }
     logged = log(counted, "${U64.to_str(counted.moves)}. ${deck_text(moving)} from pile ${U64.to_str(from + 1)} to pile ${U64.to_str(to + 1)}")
     finished(collect(logged, to), "MOVED ${deck_text(moving)} to pile ${U64.to_str(to + 1)}")
 }
@@ -336,39 +457,137 @@ collect = |model, i| {
     }
 }
 
-## The message after a move or deal, or the win once all eight runs are off.
+## The message after a move or deal, or the win once all eight runs are
+## off. Winning settles the record and clears the undo snapshot, so a
+## finished game can never be taken back.
 finished : Model, Str -> Model
 finished = |model, msg| {
-    if won(model) {
-        logged = log(model, "won with score ${U64.to_str(model.score)}")
-        { ..logged, last_msg: "WON with score ${U64.to_str(model.score)} in ${U64.to_str(model.moves)} moves" }
+    if won(model) and model.over == 0 {
+        settled = { ..model, over: 1, wins: model.wins + 1, prev: "" }
+        logged = log(settled, "won with score ${U64.to_str(model.score)}, grade ${grade(settled)}")
+        { ..logged, last_msg: "WON with score ${U64.to_str(model.score)} in ${U64.to_str(model.moves)} moves, grade ${grade(settled)}; next deals ${U64.to_str(escalated(model.suits))} suits" }
+    } else if stuck(model) {
+        { ..model, last_msg: "${msg} STUCK: no useful moves and no deal - undo or concede" }
     } else {
         { ..model, last_msg: msg }
     }
 }
 
+## A move that changes the position: it lands on a card, uncovers a
+## face-down card, or splits a run onto an empty pile. Shuffling a whole
+## face-up pile onto an empty pile is legal but never progress.
+useful_move : Model, U64, U64 -> Bool
+useful_move = |model, from, to|
+    move_refusal(model, from, to, 0) == ""
+    and (!(List.is_empty(list_at(model.piles, to))) or at(model.down, from) > 0 or move_count(model, from, to, 0) < List.len(list_at(model.piles, from)))
+
+any_useful : Model -> Bool
+any_useful = |model| List.any(RocList.indices(pile_count), |from| List.any(RocList.indices(pile_count), |to| useful_move(model, from, to)))
+
+deal_possible : Model -> Bool
+deal_possible = |model| model.over == 0 and !(List.is_empty(model.stock)) and !(List.any(model.piles, List.is_empty))
+
+stuck : Model -> Bool
+stuck = |model| model.over == 0 and !won(model) and !any_useful(model) and !deal_possible(model)
+
+## Live grade from the score less any debt: the score already carries
+## +100 per finished run, so the grade climbs as runs come off and
+## slips with every move, hint and undo. A loss is F.
+grade : Model -> Str
+grade = |model| {
+    effective = if model.score > model.debt { model.score - model.debt } else { 0 }
+    if model.over == 2 { "F" }
+    else if effective >= 900 { "S" }
+    else if effective >= 750 { "A" }
+    else if effective >= 600 { "B" }
+    else if effective >= 450 { "C" }
+    else if effective >= 300 { "D" }
+    else { "F" }
+}
+
 ## Deal one card from the stock face up onto every pile.
 handle_deal : Model -> Model
 handle_deal = |model| {
-    if won(model) {
+    if won(model) or model.over == 1 {
         { ..model, last_msg: "ERROR: game_won" }
+    } else if model.over == 2 {
+        { ..model, last_msg: "ERROR: game_lost" }
     } else if List.is_empty(model.stock) {
         { ..model, last_msg: "ERROR: stock_empty" }
     } else if List.any(model.piles, List.is_empty) {
         { ..model, last_msg: "ERROR: fill_empty_piles_first" }
     } else {
-        dealt = {
+        dealt = charge({
             ..model,
             piles: List.map_with_index(model.piles, |p, i| List.append(p, at(model.stock, i))),
             stock: List.drop_first(model.stock, pile_count),
             moves: model.moves + 1,
-            score: if model.score > 0 { model.score - 1 } else { 0 },
-        }
+            prev: snapshot({ ..model, prev: "" }),
+        }, 1)
         logged = log(dealt, "${U64.to_str(dealt.moves)}. dealt ten cards, ${U64.to_str(deals_left(dealt))} deals left")
         swept = List.fold(RocList.indices(pile_count), logged, |m, i| collect(m, i))
         finished(swept, "DEALT ten cards, ${U64.to_str(deals_left(swept))} deals left")
     }
 }
+
+## Hint names a useful move for 10 points, at most five per game; it
+## moves nothing. Being told there is no useful move is information too,
+## so that answer costs the same. Only face-up cards inform a hint.
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if won(model) or model.over == 1 {
+        { ..model, last_msg: "ERROR: game_won" }
+    } else if model.over == 2 {
+        { ..model, last_msg: "ERROR: game_lost" }
+    } else if model.hints >= max_hints {
+        { ..model, last_msg: "ERROR: hint_limit ${U64.to_str(max_hints)} per game" }
+    } else {
+        pairs = List.join_map(RocList.indices(pile_count), |from| List.map(RocList.indices(pile_count), |to| { from: from, to: to }))
+        useful = List.keep_if(pairs, |p| useful_move(model, p.from, p.to))
+        paid = { ..charge(model, hint_cost), hints: model.hints + 1 }
+        left = U64.to_str(max_hints - paid.hints)
+        match List.first(useful) {
+            Ok(p) => { ..paid, last_msg: "HINT move ${U64.to_str(p.from + 1)} ${U64.to_str(p.to + 1)} (-${U64.to_str(hint_cost)} pts, ${left} hints left)" }
+            Err(_) => { ..paid, last_msg: if deal_possible(model) { "HINT no useful moves: deal (-${U64.to_str(hint_cost)} pts, ${left} hints left)" } else { "HINT stuck: concede or undo (-${U64.to_str(hint_cost)} pts, ${left} hints left)" } }
+        }
+    }
+}
+
+## Undo takes back the last move or deal, at most three times per game
+## for 5 points. It never refunds: the score after an undo is at most
+## the score before it, less the undo cost, so hint and move costs
+## already paid stay paid. A finished game cannot be undone.
+handle_undo : Model -> Model
+handle_undo = |model|
+    if won(model) or model.over == 1 {
+        { ..model, last_msg: "ERROR: game_won" }
+    } else if model.over == 2 {
+        { ..model, last_msg: "ERROR: game_lost" }
+    } else if model.undos >= max_undos {
+        { ..model, last_msg: "ERROR: undo_limit ${U64.to_str(max_undos)} per game" }
+    } else if model.prev == "" {
+        { ..model, last_msg: "ERROR: nothing_to_undo" }
+    } else {
+        restored = restore(model.prev)
+        if restored.seed != model.seed or restored.suits != model.suits or restored.prev != "" or restored.over != 0 {
+            { ..model, last_msg: "ERROR: nothing_to_undo" }
+        } else {
+            base = { ..restored, score: RocNum.min_u64(restored.score, model.score), debt: if restored.debt > model.debt { restored.debt } else { model.debt } }
+            paid = charge(base, undo_cost)
+            { ..paid, prev: "", hints: if restored.hints > model.hints { restored.hints } else { model.hints }, undos: model.undos + 1, wins: model.wins, losses: model.losses, steps: model.steps, last_msg: "UNDO (-${U64.to_str(undo_cost)} pts, ${U64.to_str(max_undos - model.undos - 1)} undos left)" }
+        }
+    }
+
+## Conceding settles the game as a loss; `next` then eases the suits.
+handle_concede : Model -> Model
+handle_concede = |model|
+    if model.over != 0 or won(model) {
+        { ..model, last_msg: "ERROR: game_over" }
+    } else {
+        settled = { ..model, over: 2, losses: model.losses + 1, prev: "" }
+        logged = log(settled, "conceded with ${U64.to_str(List.len(model.done))} of 8 runs")
+        { ..logged, last_msg: "LOST conceded with ${U64.to_str(List.len(model.done))} of 8 runs, score ${U64.to_str(model.score)}, grade F; next deals ${U64.to_str(eased(model.suits))} suits" }
+    }
 
 won : Model -> Bool
 won = |model| List.len(model.done) >= 8
@@ -385,7 +604,7 @@ suit_word = |s| at_str(["clubs", "diamonds", "hearts", "spades"], s)
 pile_text : Model, U64 -> Str
 pile_text = |model, i| {
     pile = list_at(model.piles, i)
-    d = min_u64(at(model.down, i), List.len(pile))
+    d = RocNum.min_u64(at(model.down, i), List.len(pile))
     if List.is_empty(pile) {
         "(empty)"
     } else {
@@ -393,21 +612,75 @@ pile_text = |model, i| {
     }
 }
 
+## The commands that work right now, word for word: the default-controls
+## deck, the text box and the Quake terminal all drive these labels.
+buttons : Model -> List(Str)
+buttons = |model|
+    if model.over != 0 or won(model) {
+        ["next", "restart", "new", "help", "quit"]
+    } else {
+        List.concat(
+            List.concat(
+                List.concat(if deal_possible(model) { ["deal"] } else { [] }, if model.hints < max_hints { ["hint"] } else { [] }),
+                if model.prev != "" and model.undos < max_undos { ["undo"] } else { [] },
+            ),
+            ["concede", "restart", "new", "help", "quit"],
+        )
+    }
+
+button_desc : Str -> Str
+button_desc = |b|
+    if b == "deal" { "Deal from the stock" }
+    else if b == "hint" { "Hint (-${U64.to_str(hint_cost)}, ${U64.to_str(max_hints)} per game)" }
+    else if b == "undo" { "Undo last move (-${U64.to_str(undo_cost)}, ${U64.to_str(max_undos)} per game)" }
+    else if b == "concede" { "Concede this game" }
+    else if b == "next" { "Next game: a win escalates the suits, a loss eases them" }
+    else if b == "restart" { "Restart the same seed and suits" }
+    else if b == "new" { "New game" }
+    else if b == "help" { "Help" }
+    else { "Quit" }
+
+down_total : Model -> U64
+down_total = |model| List.fold(model.down, 0, |acc, d| acc + d)
+
+danger_line : Model -> Str
+danger_line = |model|
+    if won(model) or model.over == 1 {
+        "DANGER: none, game won; next escalates to ${U64.to_str(escalated(model.suits))} suits"
+    } else if model.over == 2 {
+        "DANGER: game lost; next eases to ${U64.to_str(eased(model.suits))} suits"
+    } else if stuck(model) {
+        "DANGER: STUCK, no useful moves and no deal; undo, concede, restart or new"
+    } else if List.any(model.piles, List.is_empty) and !(List.is_empty(model.stock)) {
+        "DANGER: an empty pile blocks deal; fill it before dealing, ${U64.to_str(down_total(model))} cards still face down"
+    } else if List.is_empty(model.stock) {
+        "DANGER: stock empty, no more deals; ${U64.to_str(down_total(model))} cards still face down"
+    } else if model.debt > 0 {
+        "DANGER: debt ${U64.to_str(model.debt)} is settled from the next game's score; ${U64.to_str(max_hints - RocNum.min_u64(model.hints, max_hints))} hints and ${U64.to_str(max_undos - RocNum.min_u64(model.undos, max_undos))} undos left"
+    } else {
+        "DANGER: ${U64.to_str(down_total(model))} cards face down, ${U64.to_str(deals_left(model))} deals left; ${U64.to_str(max_hints - RocNum.min_u64(model.hints, max_hints))} hints and ${U64.to_str(max_undos - RocNum.min_u64(model.undos, max_undos))} undos left"
+    }
+
 projection : Model -> List(Str)
 projection = |model| {
     finished_runs = if List.is_empty(model.done) { "none" } else { Str.join_with(List.map(model.done, suit_word), ", ") }
+    debt_text = if model.debt > 0 { " debt: ${U64.to_str(model.debt)}" } else { "" }
     head = [
+        "GOAL: finish all 8 runs, king down to ace in one suit; grade S at 900, A at 750, B at 600, C at 450, D at 300, else F",
+        danger_line(model),
         "stock: ${U64.to_str(deals_left(model))} deals left",
         "finished runs: ${U64.to_str(List.len(model.done))} of 8 (${finished_runs})",
-        "score: ${U64.to_str(model.score)}",
+        "score: ${U64.to_str(model.score)}${debt_text} grade: ${grade(model)} record: ${U64.to_str(model.wins)}W-${U64.to_str(model.losses)}L",
     ]
-    List.concat(head, List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}"))
+    table_lines = List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}")
+    List.concat(List.concat(head, table_lines), ["Buttons: ${Str.join_with(buttons(model), " | ")}"])
 }
 
 status_line : Model -> Str
 status_line = |model| {
-    state = if won(model) { "won" } else { "playing" }
-    "SPIDER suits=${U64.to_str(model.suits)} moves=${U64.to_str(model.moves)} score=${U64.to_str(model.score)} runs=${U64.to_str(List.len(model.done))}/8 deals_left=${U64.to_str(deals_left(model))} ${state}"
+    state = if won(model) or model.over == 1 { "won" } else if model.over == 2 { "lost" } else if stuck(model) { "stuck" } else { "playing" }
+    debt_text = if model.debt > 0 { " debt=${U64.to_str(model.debt)}" } else { "" }
+    "SPIDER suits=${U64.to_str(model.suits)} moves=${U64.to_str(model.moves)} score=${U64.to_str(model.score)}${debt_text} grade=${grade(model)} runs=${U64.to_str(List.len(model.done))}/8 deals_left=${U64.to_str(deals_left(model))} hints=${U64.to_str(model.hints)}/${U64.to_str(max_hints)} undos=${U64.to_str(model.undos)}/${U64.to_str(max_undos)} record=${U64.to_str(model.wins)}W-${U64.to_str(model.losses)}L ${state}"
 }
 
 view : Model -> Str
@@ -429,12 +702,7 @@ layout = |model, width, height| {
             Ui.status_bar_text("spider-solitaire", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
     ])
-    Ui.render_json(Ui.doc("Spider Solitaire", root, [
-        Ui.action("deal", "deal", "Deal from the stock"),
-        Ui.action("new", "new", "New game"),
-        Ui.action("restart", "restart", "Restart game"),
-        Ui.action("help", "help", "Help"),
-    ]))
+    Ui.render_json(Ui.doc("Spider Solitaire", root, List.map(buttons(model), |b| Ui.action(b, b, button_desc(b)))))
 }
 
 stdio_view : Model -> Str
@@ -453,9 +721,19 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "finished_runs", value: RocJson.Array(List.map(model.done, |s| RocJson.String(suit_word(s)))) },
     { key: "moves", value: num(model.moves) },
     { key: "score", value: num(model.score) },
-    { key: "won", value: RocJson.Bool(won(model)) },
+    { key: "debt", value: num(model.debt) },
+    { key: "grade", value: RocJson.String(grade(model)) },
+    { key: "won", value: RocJson.Bool(won(model) or model.over == 1) },
+    { key: "lost", value: RocJson.Bool(model.over == 2) },
+    { key: "stuck", value: RocJson.Bool(stuck(model)) },
+    { key: "wins", value: num(model.wins) },
+    { key: "losses", value: num(model.losses) },
+    { key: "buttons", value: RocJson.from_strings(buttons(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
+    { key: "can_undo", value: RocJson.Bool(model.over == 0 and model.prev != "" and model.undos < max_undos) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
         key: "app_result",
@@ -463,8 +741,8 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("spider-solitaire") },
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if won(model) { U64.to_str(model.score) } else { "in_progress" }) },
-            { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.done))} of 8 runs finished, score ${U64.to_str(model.score)}") },
+            { key: "outcome", value: RocJson.String(if won(model) or model.over == 1 { U64.to_str(model.score) } else if model.over == 2 { "lost" } else { "in_progress" }) },
+            { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.done))} of 8 runs finished, score ${U64.to_str(model.score)}, grade ${grade(model)}, record ${U64.to_str(model.wins)}W-${U64.to_str(model.losses)}L") },
         ]),
     },
 ]), "{}")
@@ -486,16 +764,32 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "prev", value: RocJson.String(model.prev) },
+    { key: "hints", value: num(model.hints) },
+    { key: "debt", value: num(model.debt) },
+    { key: "undos", value: num(model.undos) },
+    { key: "over", value: num(model.over) },
+    { key: "wins", value: num(model.wins) },
+    { key: "losses", value: num(model.losses) },
 ]), "{}")
 
 ## A restore refuses any table whose cards, counting the finished runs, are
-## not exactly the 104 cards of its game.
+## not exactly the 104 cards of its game. The score cannot exceed what
+## the finished runs could have earned, the counters are bounded, the
+## over flag must agree with the table, and the nested undo snapshot
+## must itself be a valid, earlier table of the same game. Fields added
+## after SPIDER1 shipped are additive: a legacy snapshot without them
+## restores with debt, undos and record at zero and the over flag
+## derived from the finished runs.
 restore : Str -> Model
-restore = |raw| match RocJson.decode(raw) {
-    Err(_) => init(0)
+restore = |raw| restore_checked(raw).model
+
+restore_checked : Str -> { ok : Bool, model : Model }
+restore_checked = |raw| match RocJson.decode(raw) {
+    Err(_) => { ok: Bool.False, model: init(0) }
     Ok(obj) =>
         if RocJson.get_string_or(obj, "v", "") != "SPIDER1" {
-            init(0)
+            { ok: Bool.False, model: init(0) }
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             suits = RocJson.get_u64_or(obj, "suits", 0)
@@ -506,27 +800,52 @@ restore = |raw| match RocJson.decode(raw) {
             down = List.map(RocJson.get_array_or(obj, "down", []), json_num)
             done = List.map(RocJson.get_array_or(obj, "done", []), json_num)
             score = RocJson.get_u64_or(obj, "score", 99999)
+            moves = RocJson.get_u64_or(obj, "moves", 0)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
+            hints = RocJson.get_u64_or(obj, "hints", 0)
+            debt = RocJson.get_u64_or(obj, "debt", 0)
+            undos = RocJson.get_u64_or(obj, "undos", 0)
+            wins = RocJson.get_u64_or(obj, "wins", 0)
+            losses = RocJson.get_u64_or(obj, "losses", 0)
+            prev = RocJson.get_string_or(obj, "prev", "")
+            over_raw = RocJson.get_u64_or(obj, "over", 99)
+            over = if over_raw == 99 { if List.len(done) >= 8 { 1 } else { 0 } } else { over_raw }
             words_ok = List.all(List.append(pile_texts, stock_text), |t| word_count(t) == List.len(cards_in(t)))
-            shape_ok = seed > 0 and seed < 1000000007 and (suits == 1 or suits == 2 or suits == 4) and List.len(piles) == pile_count and List.len(down) == pile_count and List.len(stock) % pile_count == 0 and List.len(stock) <= 50 and List.len(done) <= 8 and score <= start_score + 800
+            shape_ok = seed > 0 and seed < 1000000007 and (suits == 1 or suits == 2 or suits == 4) and List.len(piles) == pile_count and List.len(down) == pile_count and List.len(stock) % pile_count == 0 and List.len(stock) <= 50 and List.len(done) <= 8 and score <= start_score + 100 * List.len(done)
+            bounds_ok = moves <= 1000000 and steps <= 1000000 and hints <= 100000 and debt <= 100000 and undos <= max_undos and wins <= 100000 and losses <= 100000
+            over_ok = over <= 2 and ((over == 1 and List.len(done) >= 8) or (over != 1 and List.len(done) < 8))
             down_ok = List.all(RocList.indices(pile_count), |i| down_fits(List.len(list_at(piles, i)), at(down, i)))
-            done_ok = List.all(done, |s| holds(suit_set(suits), s))
+            done_ok = List.all(done, |s| List.contains(suit_set(suits), s))
             held = List.concat(List.concat(List.fold(piles, [], List.concat), stock), List.fold(done, [], |acc, s| List.concat(acc, List.map(RocList.indices(13), |r| s * 13 + r))))
             cards_ok = same_cards(held, full_deck(suits))
-            if !shape_ok or !words_ok or !down_ok or !done_ok or !cards_ok {
-                init(0)
+            prev_check = if prev == "" { { ok: Bool.True, model: init(0) } } else { restore_checked(prev) }
+            pm = prev_check.model
+            prev_ok = prev == "" or (prev_check.ok and pm.prev == "" and pm.seed == seed and pm.suits == suits and pm.over == 0 and pm.moves + 1 == moves and List.len(pm.done) <= List.len(done) and pm.hints <= hints and pm.undos <= undos and pm.debt <= debt and pm.wins <= wins and pm.losses <= losses and pm.steps < steps and List.len(Str.to_utf8(prev)) <= 100000)
+            if !shape_ok or !bounds_ok or !over_ok or !words_ok or !down_ok or !done_ok or !cards_ok or !prev_ok {
+                { ok: Bool.False, model: init(0) }
             } else {
                 {
-                    seed: seed,
-                    suits: suits,
-                    piles: piles,
-                    down: down,
-                    stock: stock,
-                    done: done,
-                    moves: RocJson.get_u64_or(obj, "moves", 0),
-                    score: score,
-                    journal: Panel.journal_read(obj, max_journal),
-                    steps: RocJson.get_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spider-solitaire")),
+                    ok: Bool.True,
+                    model: {
+                        seed: seed,
+                        suits: suits,
+                        piles: piles,
+                        down: down,
+                        stock: stock,
+                        done: done,
+                        moves: moves,
+                        score: score,
+                        journal: Panel.journal_read(obj, max_journal),
+                        steps: steps,
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spider-solitaire")),
+                        prev: prev,
+                        hints: hints,
+                        debt: debt,
+                        undos: undos,
+                        over: over,
+                        wins: wins,
+                        losses: losses,
+                    },
                 }
             }
         }
@@ -535,9 +854,6 @@ restore = |raw| match RocJson.decode(raw) {
 ## A pile of `len` cards with `d` face down keeps its top card face up.
 down_fits : U64, U64 -> Bool
 down_fits = |len, d| d < len or (len == 0 and d == 0)
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 word_count : Str -> U64
 word_count = |text| List.len(List.keep_if(Str.split_on(text, " "), |w| w != ""))
@@ -583,7 +899,7 @@ cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Small helpers -------------------------------------------------------------
 
@@ -594,9 +910,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -609,7 +922,6 @@ json_num = |v| match RocJson.as_number(v) {
     Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
-
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -748,12 +1060,14 @@ expect {
     and list_at(one.piles, 0) == cards_in("5D")
     and at(one.down, 0) == 0
     and one.score == 599
-    and one.last_msg == "MOVED AS to pile 1"
+    and one.last_msg == "MOVED AS to pile 1 STUCK: no useful moves and no deal - undo or concede"
     and List.any(one.journal, |l| Str.contains(l, "run of spades finished from pile 1, 1 of 8"))
     and dealt.done == [3]
     and List.is_empty(list_at(dealt.piles, 0))
     and won(w)
-    and w.last_msg == "WON with score 599 in 1 moves"
+    and w.over == 1
+    and w.wins == 1
+    and w.last_msg == "WON with score 599 in 1 moves, grade C; next deals 4 suits"
     and run(w, ["move 3 4"]).last_msg == "ERROR: game_won"
     and run(w, ["deal"]).last_msg == "ERROR: game_won"
     and Str.contains(records(w), "\"outcome\":\"599\"")
@@ -799,4 +1113,164 @@ expect {
     and restore(snapshot({ ..played, down: RocList.replace_at(played.down, 0, 99) })) == init(0)
     and (List.is_empty(played.stock) or restore(snapshot(bent)) == init(0))
     and restore("junk") == init(0)
+}
+
+## Arcade pass: hint names a legal move at a score cost, undo restores the
+## table for 5 points without refunding the deal, next only after a
+## finished game, snapshot round-trips prev/hints.
+expect {
+    m = update(init(0), 1, "hint")
+    Str.starts_with(m.last_msg, "HINT ") and m.hints == 1 and m.score == 490 and restore(snapshot(m)) == m
+}
+expect {
+    moved = update(init(0), 1, "deal")
+    undone = update(moved, 1, "undo")
+    moved.moves == 1 and undone.moves == 0 and undone.score == 494 and undone.undos == 1 and List.len(undone.stock) == 50 and update(init(0), 1, "next").last_msg == "ERROR: next_after_win_or_loss" and restore(snapshot(moved)) == moved
+}
+
+# Input is canonicalised (case, whitespace, aliases) and extra words are
+# refused loudly, consuming nothing, not even a step.
+expect {
+    m = init(7)
+    t = table(["9H 5C", "6D", "7S 6S", "", "7H 6S", "KC", "KC", "KC", "KC", "KC"], [1], "")
+    dealt = run(m, ["  DEAL  "])
+    extra = run(m, ["deal now"])
+    dealt.moves == 1
+    and run(t, ["  MoVe   1   2 "]).last_msg == "MOVED 5C to pile 2"
+    and run(t, ["m 1 2"]).last_msg == "MOVED 5C to pile 2"
+    and extra.last_msg == "ERROR: extra_words deal takes no arguments"
+    and extra.steps == m.steps
+    and quiet(extra) == quiet(m)
+    and run(m, ["move 1 2 3 4"]).last_msg == "ERROR: extra_words move takes at most 3 arguments"
+    and run(m, ["new 7 1 9"]).last_msg == "ERROR: extra_words new takes at most 2 arguments"
+}
+
+# Hints are capped at five per game and never free: at score 0 the cost
+# becomes debt, which a restart settles from the fresh score while the
+# spent hint budget stays spent on the same deal.
+expect {
+    capped = run(init(0), ["hint", "hint", "hint", "hint", "hint", "hint"])
+    broke = run({ ..init(7), score: 0 }, ["hint"])
+    restarted_broke = run(broke, ["restart"])
+    capped.hints == 5
+    and capped.score == 450
+    and capped.last_msg == "ERROR: hint_limit 5 per game"
+    and broke.hints == 1
+    and broke.score == 0
+    and broke.debt == 10
+    and restarted_broke.seed == 7
+    and restarted_broke.suits == 1
+    and restarted_broke.score == 490
+    and restarted_broke.debt == 0
+    and restarted_broke.hints == 1
+}
+
+# Undo is capped at three per game, costs 5, and never refunds a hint
+# bought after the move it takes back.
+expect {
+    hinted = run(init(0), ["deal", "hint", "undo"])
+    capped = run(init(0), ["deal", "undo", "deal", "undo", "deal", "undo", "deal", "undo"])
+    hinted.moves == 0
+    and hinted.hints == 1
+    and hinted.undos == 1
+    and hinted.score == 484
+    and List.len(hinted.stock) == 50
+    and capped.undos == 3
+    and capped.moves == 1
+    and capped.score == 481
+    and capped.last_msg == "ERROR: undo_limit 3 per game"
+}
+
+# A win escalates the suits on `next`, settles the record, and cannot be
+# undone; the win is played to completion from a near-win table.
+expect {
+    kings = ["KH", "KH", "KH", "KH", "KH", "KH", "KH", "KH"]
+    nearly = { ..table(List.concat([run12, "AS"], kings), zeros, ""), suits: 1, done: [3, 3, 3, 3, 3, 3, 3] }
+    w = run(nearly, ["move 2 1"])
+    onward = run(w, ["next"])
+    w.over == 1
+    and w.wins == 1
+    and run(w, ["undo"]).last_msg == "ERROR: game_won"
+    and run(w, ["hint"]).last_msg == "ERROR: game_won"
+    and run(w, ["concede"]).last_msg == "ERROR: game_over"
+    and onward.seed == 2
+    and onward.suits == 2
+    and onward.wins == 1
+    and onward.over == 0
+    and Str.contains(view(w), "Buttons: next | restart | new | help | quit")
+}
+
+# A stuck board says so, a hint there still costs, and conceding loses
+# the game: no undo or move resurrects it, and `next` eases the suits.
+expect {
+    stuck_table = table(["KC", "KC", "KC", "KC", "KC", "KC", "KC", "KC", "KC", "KC"], zeros, "")
+    hinted = run(stuck_table, ["hint"])
+    lost = run(run(init(7), ["new 9 4"]), ["concede"])
+    onward = run(lost, ["next"])
+    stuck(stuck_table)
+    and Str.contains(stdio_view(stuck_table), "DANGER: STUCK")
+    and Str.contains(stdio_view(stuck_table), "Buttons: hint | concede | restart | new | help | quit")
+    and hinted.hints == 1
+    and hinted.score == 490
+    and Str.starts_with(hinted.last_msg, "HINT stuck")
+    and lost.over == 2
+    and lost.losses == 1
+    and grade(lost) == "F"
+    and run(lost, ["undo"]).last_msg == "ERROR: game_lost"
+    and run(lost, ["move 1 2"]).last_msg == "ERROR: game_lost"
+    and run(lost, ["deal"]).last_msg == "ERROR: game_lost"
+    and onward.seed == 10
+    and onward.suits == 2
+    and onward.losses == 1
+    and Str.contains(records(lost), "\"outcome\":\"lost\"")
+}
+
+# Reset preserves the setup and the record: restarting or abandoning a
+# started game counts a loss, and `new` keeps the suits unless told.
+expect {
+    started = run(init(7), ["new 9 2", "deal"])
+    restarted_game = run(started, ["restart"])
+    abandoned = run(started, ["new"])
+    restarted_game.seed == 9
+    and restarted_game.suits == 2
+    and restarted_game.moves == 0
+    and restarted_game.losses == 1
+    and abandoned.seed == 10
+    and abandoned.suits == 2
+    and abandoned.losses == 1
+}
+
+# The view declares its goal, danger, grade and a verbatim Buttons row
+# whose labels are exactly the commands that work in that state.
+expect {
+    fresh = init(7)
+    dealt = run(fresh, ["deal"])
+    Str.contains(view(fresh), "GOAL: finish all 8 runs")
+    and Str.contains(view(fresh), "DANGER:")
+    and Str.contains(view(fresh), "grade: C")
+    and Str.contains(view(fresh), "Buttons: deal | hint | concede | restart | new | help | quit")
+    and Str.contains(stdio_view(dealt), "Buttons: deal | hint | undo | concede | restart | new | help | quit")
+    and grade(fresh) == "C"
+}
+
+# A legacy SPIDER1 snapshot without the additive fields still restores,
+# while forged snapshots are bounded or refused: an unearned score, a
+# junk undo snapshot, an over flag the table contradicts, and an
+# impossible hint count.
+expect {
+    pile = "${run12} AS"
+    legacy = |score| "{\"v\":\"SPIDER1\",\"seed\":7,\"suits\":1,\"piles\":[\"${pile}\",\"${pile}\",\"${pile}\",\"${pile}\",\"${pile}\",\"${pile}\",\"${pile}\",\"${pile}\",\"\",\"\"],\"down\":[0,0,0,0,0,0,0,0,0,0],\"stock\":\"\",\"done\":[],\"moves\":0,\"score\":${U64.to_str(score)},\"journal\":[],\"steps\":0,\"last_msg\":\"READY\",\"prev\":\"\",\"hints\":0}"
+    restored = restore(legacy(500))
+    dealt = run(init(7), ["deal"])
+    restored.seed == 7
+    and restored.suits == 1
+    and restored.over == 0
+    and restored.debt == 0
+    and restored.wins == 0
+    and List.len(list_at(restored.piles, 0)) == 13
+    and restore(legacy(1300)) == init(0)
+    and restore(snapshot({ ..dealt, prev: "junk" })) == init(0)
+    and restore(snapshot({ ..init(7), over: 1 })) == init(0)
+    and restore(snapshot({ ..init(7), hints: 999999 })) == init(0)
+    and restore(snapshot({ ..init(7), undos: 9 })) == init(0)
 }

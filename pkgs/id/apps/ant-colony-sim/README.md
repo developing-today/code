@@ -1,24 +1,64 @@
 # Ant Colony
 
-A deterministic ant colony for `id`. Twelve ants start at the nest on a 24 by 12 grid and forage from three food sources of 40 each, placed from the seed. A searching ant marks the way home as it walks; an ant carrying food marks the way to the food. Searching ants lean toward food trails and carrying ants toward home trails, so busy routes strengthen while unused ones fade. The score is the food stored at the nest, and the run ends when all 120 are stored.
+A deterministic ant-colony campaign for `id`. Twelve ants start at the nest on a 24 by 12 grid and forage from three food sources of 40 each (120 total), placed from the seed. A searching ant marks the way home as it walks; an ant carrying food marks the way to the food. Searching ants lean toward food trails and carrying ants toward home trails, so busy routes strengthen while unused ones fade.
 
-The ants move on `time.tick` events, which the program subscribes to every 200 ms until the run ends. `tick` advances one step without a host clock, `step 50` advances up to 1000 at once, and `reset` starts again from the same seed.
+## The challenge: seasons
 
-The rules, each tick:
+Each **season** is a race against the clock: store the season goal before the season's ticks run out.
+
+- **Season 1:** goal **60** stored in **3000** ticks.
+- **Winning escalates:** goal +15 (75, 90, 105, capped at 110 of 120) and clock −200 ticks (2800, 2600, 2400, floored at 2000), and the stored food is banked into the campaign total. Food placement is re-derived from the same base seed, so a whole campaign is reproducible.
+- **Losing retries:** running out the clock short of the goal banks nothing; `[next season]` retries the *same* season at the same goal/clock on a fresh placement (seed rotation by attempt) with +1 scent debt. `[reset]` restarts the current season/attempt on the *same* placement — it never drops you back to season 1 and never refunds scent debt.
+- **Scent debt:** every scent lure spent, and every lost season, adds debt that survives reset and season changes. A season/attempt starts with 5 charges minus debt (capped at −3, so at least 2), so restarting cannot farm free lures.
+- If you bank the goal early you may take the next season immediately instead of waiting out the clock, or keep foraging for a better grade / all 120.
+- **Grades** scale with the goal (season 1 in parentheses): **S** all 120 stored, **A** goal+30 (90), **B** goal (60), **C** within 25 of the goal (35), **D** within 40 (20), **E** within 55 (5), **F** below that. The view's GOAL line always shows the goal, ticks left, attempt, charges, debt, and the grade if the season ended now.
+- The status line always shows ticks left, food still needed, your pace per 100 ticks, and the rate now required. When the goal is unmet and either ≤300 ticks remain or holding your current pace would miss, it switches to a **DANGER** line telling you the exact shortfall.
+
+## Controls
+
+The view ends with a state-aware `Buttons:` row whose labels are exactly typed commands — live: `[tick] [step 50] [scent] [scent ne] [scent nw] [scent se] [scent sw] [pause] [reset] [help]` (scent buttons vanish at 0 charges, `[next season]` appears once the goal is banked, `[resume]` replaces `[pause]` while paused, and a finished season shows only `[next season] [reset] [help]`). The text box / terminal speaks the same commands; input is canonicalised (case, surrounding `[brackets]`, and extra spaces are ignored, so `[Tick]`, `STEP  50`, and `step50` all work). The ants also move on `time.tick` host events, subscribed every 200 ms while a season is live and unpaused.
+
+Text commands (aliases in parentheses):
+
+- `tick` (`t`, `advance`, `wait`) — advance one tick. Manual ticks/stepping still work while paused, for single-stepping.
+- `step N` — advance N ticks, 1–1000.
+- `scent` (`s`, `lure`) — drop a strong pheromone lure at the richest food source (the costed hint); `scent ne|nw|se|sw` drops it in that quadrant instead. Charges are capped (5 minus scent debt, at least 2) and each use adds debt. An unrecognised quadrant is refused and spends no charge and adds no debt.
+- `pause` / `resume` (`p` toggles) — stop/start the host clock; each is refused with an explanation when already in that state. While paused the program unsubscribes from `time.tick`.
+- `next season` (`next`, `n`, `continue`) — bank a won or goal-reached season and escalate, or retry a lost season on a fresh placement. Refused mid-season, so it cannot farm scent charges or skip a losing clock.
+- `reset` (`r`, `retry`, `again`) — restart the current season/attempt on the same placement; scent debt survives.
+- `help` (`h`, `?`) — list commands in the notice line.
+
+Invalid input never silently does something else and consumes nothing: unknown commands, empty input, bad `step` counts, exhausted scent charges, and ticks after the season ends are all refused with an explanatory `! ERROR:` line in the view (successful actions report `! NOTICE:`; both also appear in the records `notice` field), changing nothing else.
+
+## Simulation rules
+
+Each tick:
 
 - Every trail loses 4 percent, rounded up, so a trail nobody renews fades to zero.
 - Ants move in a fixed order. Each adds one deposit (1000, capped at 50000 per cell) of its own trail where it stands, then looks straight ahead, half right and half left.
 - A searching ant next to food steps onto it, takes one unit and turns around. Otherwise it picks a move with chance in proportion to the food trail there plus 50.
 - A carrying ant weighs the home trail plus 50, plus 600 if the move brings it closer to the nest. Reaching the nest stores the food and turns it around.
 - An ant facing the edge with no move turns around.
+- A scent lure sets a 5×5 block of food-trail cells to the cap, pulling searching ants toward it until it evaporates.
 
-Every value is a whole number and every random choice comes from a seeded Park-Miller generator, so the same seed always gives the same colony. A snapshot is just the seed and the tick count, and restore replays the ticks; runs stop at tick 20000 so a restore stays quick.
+Every value is a whole number and every random choice comes from a seeded Park-Miller generator, so the same seed and commands always give the same colony.
 
-Records are JSON: the tick, food stored, food left, ants carrying, each food source and ant, and an `app_result` block of kind `completion` with the food stored as the score. `test-web.mjs` checks every tick of three full runs against an independent JavaScript model of the same rules.
+## Snapshots
 
-## Platforms and manifest
+A snapshot is `ant-colony v4 seed <seed> season <n> tick <t> wins <w> campaign <c> attempts <a> debt <d> scents <tick:code,...|none>` and restore replays the season/attempt's ticks and scent events. Pause is transient and not snapshotted (a restore comes back unpaused). Legacy snapshots still restore: **v3** (v4 without attempts/debt, read as attempt 0, no carried debt), **v1** (`ant-colony v1 seed <seed> tick <t>`, season 1) and **v2** (v1 plus `scents ...`). Out-of-bounds or unreachable snapshots restore to a fresh `init(0)` rather than replaying nonsense: ticks beyond the season clock, more wins than seasons finished, campaign beyond 120 per banked win (v4), more than 5 scent events, or a scent log longer than the charges the carried debt allows (checked by replay).
 
-Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/ant-colony-sim`):
+## Records
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/ant-colony-sim-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
-- **Surface & capabilities:** `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:200` while active and clears once the run ends).
+Records are JSON: season, attempt, scent debt, tick, season goal/ticks, ticks left, food still needed, pace and required rate per 100 ticks, a `danger` flag, paused flag, wins, campaign total, food stored/left, ants carrying, scent charges left, grade, notice, each food source and ant, and an `app_result` block of kind `completion` with the food stored as the score. `test-web.mjs` checks every tick of three full runs against an independent JavaScript model of the same rules.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/ant-colony-sim"`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`), `roc-stdio` (`stdio/main.roc`)
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = false`
+- **WebAssembly bundle:** `web/ant-colony-sim-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:200"],"requests":[]}` while a season is live and unpaused, then `{}` when paused or over (57 inline `expect` checks).
+
+Build each target from `pkgs/id` using `bash apps/ant-colony-sim/program/build.sh`, `bash apps/ant-colony-sim/web/build.sh`, and `bash apps/ant-colony-sim/stdio/build.sh`.

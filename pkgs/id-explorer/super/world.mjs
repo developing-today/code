@@ -1,6 +1,7 @@
 import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {openRegistration} from './registration.mjs'
 import {openSafety} from './safety.mjs'
+import {openChatLog,normalizeCabinet} from './chat-log.mjs'
 import {openPostcards} from './postcards.mjs'
 import {openShop} from './shop-server.mjs'
 import {lineupKey,rotateArcade} from './curation.mjs'
@@ -19,7 +20,7 @@ import {
 import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
-import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
+import {hasCapability,isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
@@ -215,13 +216,13 @@ const inside = (p,x1,y1,x2,y2) => p.x>=x1 && p.x<=x2 && p.y>=y1 && p.y<=y2
 const bounds = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && (
   p.y<220 ? inside(p,-WAREHOUSE_HALF_W,-WAREHOUSE_H*(2**31),WAREHOUSE_W*(2**31),220) : inside(p,-1460,220,3072,5336))
 function inRoom(p,key) {
-  if(key==='arcade') return inside(p,-1472,208,-60,1852)
-  if(key==='den') return inside(p,828,208,3084,1312)
+  if(key==='arcade') return p.x>=-1460 && p.x<-72 && p.y>=220 && p.y<1840
+  if(key==='den') return p.x>=840 && p.x<=3072 && p.y>=220 && p.y<1300
   return false
 }
 export function allowedEdit(key,value,base,revision,people) {
   if(base!==revision) return 'Changed by another player'
-  if(value===true && people.some(p=>inRoom(p,key))) return 'Room in use'
+  if(value===true && (key==='arcade'||key==='den') && people.some(p=>inRoom(p,key))) return 'Room in use'
   // Validate the complete, bounded shape before serializing any untrusted tree.
   if(!validFixture(key,value)||size(JSON.stringify(value))>8192) return 'Invalid fixture'
   return ''
@@ -236,6 +237,7 @@ function profile(p,anchor,controls) {
     scaleClass:typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?p.scaleClass:'medium',
   }
   result.face=p.face===-1?-1:1
+  if(p.facing==='n'||p.facing==='s'||p.facing==='e'||p.facing==='w') result.facing=p.facing
   result.moving=p.moving===true
   if(result.emote==='sit'){
     const seat=controls.seat(anchor,p.seat)
@@ -389,7 +391,7 @@ async function digest(s) {
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))
   return Array.from(new Uint8Array(hash).slice(0,16),b=>b.toString(16).padStart(2,'0')).join('')
 }
-export async function superRequest(request,env,identity) {
+export async function superRequest(request,env,identity,opts={}) {
   const url=new URL(request.url)
   if(request.method!=='GET'||request.headers.get('Upgrade')?.toLowerCase()!=='websocket')
     return new Response('WebSocket required',{status:426})
@@ -397,7 +399,10 @@ export async function superRequest(request,env,identity) {
   if(!env.SUPER_WORLD) return new Response('World unavailable',{status:503})
   if(url.searchParams.has('invite'))return new Response('Use a private hello',{status:400})
   const headers=new Headers({Upgrade:'websocket'})
-  if(typeof identity==='string'&&identity) headers.set('X-Super-Actor','u-'+await digest('super:'+identity))
+  if(typeof identity==='string'&&identity) {
+    headers.set('X-Super-Actor','u-'+await digest('super:'+identity))
+    if(opts?.rootAdmin===true) headers.set('X-Super-Root-Admin','1')
+  }
   if(url.searchParams.has('place'))return routePlace(url,env.SUPER_WORLD,headers,identity)
   const room=env.SUPER_WORLD.get(env.SUPER_WORLD.idFromName('official-v1'))
   return room.fetch(new Request(request.url,{headers}))
@@ -427,9 +432,25 @@ export function trimChessHistory(value,maxBytes=7500) {
   }
   return {...value,history}
 }
+const LIGHT_MODES=new Set(['auto','off','on'])
+const TIME_MODES=new Set(['auto','day','night'])
+const WEATHER_MODES=new Set(['auto','clear','rain','storm'])
+const THEME_MODES=new Set(['','house','frost','parade','harvest_moon','arcade_anniversary'])
+function validAdminFlags(v){
+  if(!fields(v,'lightsOff','timeOverride','weatherOverride','themeOverride'))return false
+  if(v.lightsOff!==undefined){
+    if(!fields(v.lightsOff,'arcade','den','hotel'))return false
+    for(const mode of Object.values(v.lightsOff))if(mode!==undefined&&!LIGHT_MODES.has(mode))return false
+  }
+  if(v.timeOverride!==undefined&&!TIME_MODES.has(v.timeOverride))return false
+  if(v.weatherOverride!==undefined&&!WEATHER_MODES.has(v.weatherOverride))return false
+  if(v.themeOverride!==undefined&&!THEME_MODES.has(v.themeOverride))return false
+  return true
+}
 function validFixture(k,v) {
   if(typeof k!=='string'||k.length>16||v==null) return false
-  if(/^(arcade|den|breakroom|rails[12]|gate[12][wes])$/.test(k)) return typeof v==='boolean'
+  if(/^(arcade|den|arcadeAlarm|denAlarm|breakroom|rails[12]|gate[12][wes])$/.test(k)) return typeof v==='boolean'
+  if(k==='adminFlags') return validAdminFlags(v)
   if(isDecor(k))return validDecor(k,v)
   if(k==='music') return int(v,0,4)
   if(k==='tune') return typeof v==='string'&&(v===''||/^[.1-9]{16}$/.test(v))
@@ -597,10 +618,15 @@ export function controls(read) {
     },
     // Allow one pose interval of travel in addition to the interaction radius.
     check(key,closing,actor,people) {
-      if(!switches.some(o=>o.key===key&&gap(actor,o)<=150&&reachable(actor,o,o))) return 'Move closer to the control'
+      const switchKey=key==='arcadeAlarm'?'arcade':key==='denAlarm'?'den':key
+      if(!switches.some(o=>o.key===switchKey&&gap(actor,o)<=150&&reachable(actor,o,o))) return 'Move closer to the control'
+      if(key==='arcadeAlarm'||key==='denAlarm') return ''
       if(closing&&barriers.some(o=>(o.key===key||o.gateKey===key)&&people.some(p=>gap(p,o)<12)))
         return 'Space occupied'
       return ''
+    },
+    doorwayBlocked(key,people) {
+      return barriers.some(o=>o.key===key&&people.some(p=>gap(p,o)<12))
     }
   }
 }
@@ -615,6 +641,10 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS anchors(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER)')
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
+    // Only unfinished multi-packet walks need a balance. Keep the five-field
+    // anchors format and ordinary grouped movement writes unchanged.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS replay_balances(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER, credit REAL NOT NULL)')
+    this.sql.exec('CREATE INDEX IF NOT EXISTS replay_expiry ON replay_balances(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.sql.exec(`CREATE TABLE IF NOT EXISTS achievements(
       actor TEXT NOT NULL, achievement_id TEXT NOT NULL, proof_id TEXT NOT NULL UNIQUE,
@@ -626,6 +656,12 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS player_coins(owner TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK(balance >= 0), updated_at INTEGER NOT NULL)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS player_titles(owner TEXT NOT NULL, title TEXT NOT NULL, granted_at INTEGER NOT NULL, PRIMARY KEY(owner, title))')
     this.sql.exec('CREATE TABLE IF NOT EXISTS role_assignments(actor TEXT PRIMARY KEY, role TEXT NOT NULL, granted_by TEXT NOT NULL, expires INTEGER, rev INTEGER NOT NULL DEFAULT 1)')
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS admin_groups(
+      group_id TEXT NOT NULL, actor TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('admin','member')),
+      granted_by TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY(group_id, actor)
+    )`)
     this.sql.exec('CREATE TABLE IF NOT EXISTS place_pw_attempts(place TEXT NOT NULL, actor TEXT NOT NULL, fails INTEGER NOT NULL, locked_until INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(place, actor))')
     let [secretRow]=this.sql.exec('SELECT key_hex FROM achievement_secret WHERE id=1')
     if(!secretRow){
@@ -639,6 +675,7 @@ export class SuperWorld {
       onSent:(actor,cardId,now)=>this.issueAchievement(actor,'reception_greeter',{worldProof:cardId,now}),
     })
     this.safety=openSafety(this.sql)
+    this.chatLog=openChatLog(this.sql)
     this.registry=openRegistration(this.sql,{
       isActiveGuest:actor=>{
         if(typeof actor!=='string')return false
@@ -710,6 +747,11 @@ export class SuperWorld {
   // --- Server-only entitlement & achievement helpers (S5.12, S15.7, S15.16) ---
   getRole(actor,now=Date.now()){
     if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor))return 'guest'
+    // Owner bootstrap (#31089): SUPER_MOD_ACTORS is a comma-separated
+    // deploy-time var of signed-in actor ids (u-…) granted curator
+    // (canModerate). No client packet can set it; unset = nobody.
+    const boot=this.env?.SUPER_MOD_ACTORS
+    if(typeof boot==='string'&&boot.split(',').map(x=>x.trim()).includes(actor))return 'curator'
     const [row]=this.sql.exec('SELECT role,expires FROM role_assignments WHERE actor=?',actor)
     if(!row||(row.expires!=null&&row.expires<=now))return 'guest'
     return isValidRole(row.role)?row.role:'guest'
@@ -723,6 +765,67 @@ export class SuperWorld {
     this.sql.exec(`INSERT INTO role_assignments(actor,role,granted_by,expires,rev) VALUES(?,?,?,?,1)
       ON CONFLICT(actor) DO UPDATE SET role=excluded.role,granted_by=excluded.granted_by,expires=excluded.expires,rev=role_assignments.rev+1`,
       actor,role,grantedBy,expires)
+  }
+  isAdminMember(actor,att=null){
+    if(att?.rootAdmin===true)return true
+    if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor))return false
+    for(const envKey of ['SUPER_ADMIN_ACTORS','SUPER_MOD_ACTORS']){
+      const raw=this.env?.[envKey]
+      if(typeof raw==='string'&&raw.split(',').map(x=>x.trim()).includes(actor))return true
+    }
+    const [row]=this.sql.exec("SELECT role FROM admin_groups WHERE group_id='admins' AND actor=?",actor)
+    return Boolean(row)
+  }
+  isAdminOwner(actor,att=null){
+    if(att?.rootAdmin===true)return true
+    if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor))return false
+    const [row]=this.sql.exec("SELECT role FROM admin_groups WHERE group_id='admins' AND actor=?",actor)
+    return row?.role==='admin'
+  }
+  listAdmins(){
+    return [...this.sql.exec("SELECT actor,role,granted_by,updated_at FROM admin_groups WHERE group_id='admins' ORDER BY role ASC, updated_at ASC")]
+      .map(r=>({actor:r.actor,role:r.role,grantedBy:r.granted_by,updatedAt:r.updated_at}))
+  }
+  checkPendingRoomCloses(now=Date.now()){
+    if(!this.state||!this.controls)return
+    for(const rk of ['arcade','den']){
+      const alarmKey=rk+'Alarm'
+      if(this.state[alarmKey]?.value!==true)continue
+      if(this.state[rk]?.value===true){
+        const nextAlarm={rev:(this.state[alarmKey]?.rev??0)+1,value:false}
+        this.ctx.storage.transactionSync(()=>{
+          this.record('system','edit',{key:alarmKey,...nextAlarm})
+          this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',alarmKey,nextAlarm.rev,JSON.stringify(false))
+        })
+        this.state[alarmKey]=nextAlarm
+        this.publishEdit({type:'edit',key:alarmKey,...nextAlarm},undefined,fixtureMeta(alarmKey,false))
+        continue
+      }
+      const people=this.people(null)
+      const occupied=people.some(q=>inRoom(q,rk))
+      const doorwayBlocked=this.controls.doorwayBlocked(rk,people)
+      if(occupied||doorwayBlocked)continue
+      const beforeRoom=this.state[rk]??{rev:0}
+      const nextRoom={rev:beforeRoom.rev+1,value:true}
+      const nextAlarm={rev:(this.state[alarmKey]?.rev??0)+1,value:false}
+      let lineup
+      this.ctx.storage.transactionSync(()=>{
+        lineup=rotateArcade(this.sql,rk,beforeRoom,nextRoom)
+        if(lineup)this.record('system','edit',{key:lineupKey,...lineup})
+        this.record('system','edit',{key:rk,...nextRoom})
+        this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',rk,nextRoom.rev,JSON.stringify(true))
+        this.record('system','edit',{key:alarmKey,...nextAlarm})
+        this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',alarmKey,nextAlarm.rev,JSON.stringify(false))
+      })
+      if(lineup){
+        this.state[lineupKey]=lineup
+        this.publishEdit({type:'edit',key:lineupKey,...lineup},undefined,fixtureMeta(lineupKey,lineup.value))
+      }
+      this.state[rk]=nextRoom
+      this.state[alarmKey]=nextAlarm
+      this.publishEdit({type:'edit',key:rk,...nextRoom},undefined,fixtureMeta(rk,true))
+      this.publishEdit({type:'edit',key:alarmKey,...nextAlarm},undefined,fixtureMeta(alarmKey,false))
+    }
   }
   coinBalance(actor){
     if(!address(actor))return 0
@@ -1091,7 +1194,7 @@ export class SuperWorld {
       if(pathname==='/place/import')return this._importPlaceRoute(request)
       if(pathname==='/place/import/rollback')return this._importRollbackRoute(request)
       if(pathname==='/place/import/finalize_rollback')return this._finalizeRollbackRoute(request)
-      if(['/registered','/delete','/deactivate','/restore','/transfer','/transfer/commit','/transfer/rollback','/quota','/lookup'].includes(pathname))
+      if(['/registered','/delete','/deactivate','/restore','/transfer','/transfer/commit','/transfer/rollback','/quota','/lookup','/sync-meta','/public'].includes(pathname))
         return this.ctx.storage.transactionSync(()=>directory(this.sql,request,{quota:this.env?.PLACE_DIRECTORY_QUOTA}))
       return new Response('Place unavailable',{status:403})
     }
@@ -1114,8 +1217,9 @@ export class SuperWorld {
         return new Response('Full',{status:503})
     }
     const [client,ws]=Object.values(new WebSocketPair())
+    const rootAdmin=request.headers.get('X-Super-Root-Admin')==='1'
     this.ctx.acceptWebSocket(ws)
-    ws.serializeAttachment({user,tokens:35,at:Date.now(),...(place?{place}:{})})
+    ws.serializeAttachment({user,tokens:35,at:Date.now(),...(place?{place}:{}),...(rootAdmin?{rootAdmin:true}:{})})
     const alarm=await this.ctx.storage.getAlarm(),idleAt=Date.now()+30000
     if(alarm===null||alarm>idleAt)await this.ctx.storage.setAlarm(idleAt)
     return new Response(null,{status:101,webSocket:client})
@@ -1319,7 +1423,9 @@ export class SuperWorld {
   trim(seq) {
     if(!(seq%512)) {
       this.sql.exec('DELETE FROM events WHERE seq<=?',seq-WINDOW)
-      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
+      const expired=Date.now()-30*86400000
+      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',expired)
+      this.sql.exec('DELETE FROM replay_balances WHERE id IN (SELECT id FROM replay_balances WHERE updated<? LIMIT 512)',expired)
     }
   }
   // Experimental, separately negotiated (hi.commit=1). Bypass grouping when
@@ -1401,10 +1507,11 @@ export class SuperWorld {
     }
     // Emit the entire committed batch together so ms===0 never explodes into N unbatched pose frames.
     // When a queued burst (>=COMMIT_CHUNK) drains, emit immediately instead of re-arming the extra 3 ms timer.
-    if(!players.length)return
+    if(!players.length){this.checkPendingRoomCloses(now);return}
     if(this.frame){
       this.frame.players.push(...players)
       if(players.length>=COMMIT_CHUNK||this.frame.players.length>=LIMIT)this.flushPoses()
+      this.checkPendingRoomCloses(now)
       return
     }
     const sockets=this.ctx.getWebSockets().length
@@ -1412,6 +1519,7 @@ export class SuperWorld {
     const ms=Math.max(0,targetMs-COMMIT_MS)
     if(sockets<FRAME_MIN_SOCKETS||maxActive<ACTIVE_MOVER_THRESHOLD||ms===0||players.length>=COMMIT_CHUNK){
       this._emitPoses(players)
+      this.checkPendingRoomCloses(now)
       return
     }
     const frame=this.frame={players:[]}
@@ -1419,13 +1527,26 @@ export class SuperWorld {
       if(this.frame===frame)this.flushPoses()
     },ms)
     this.frame.players.push(...players)
+    this.checkPendingRoomCloses(now)
   }
   save(ws,a,kind,data) {
-    if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return
+    // Keep the intermediate anchor and its remaining server time in one
+    // transaction, including the last packet that consumes the balance.
+    if(kind==='pose'&&a.commit===1&&!a.replayPending&&this.queueCommit(ws,a,data))return
     const p=a.player
     this.ctx.storage.transactionSync(()=>{
       this.record(p.id,kind,data)
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
+      if(a.replayPending&&kind!=='join'){
+        if(kind==='pose'&&a.replayUntil){
+          this.sql.exec('INSERT OR REPLACE INTO replay_balances VALUES(?,?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time,a.credit)
+        }else{
+          this.sql.exec('DELETE FROM replay_balances WHERE id=?',p.id)
+          delete a.replayPending
+          delete a.replayUntil
+          a.credit=Math.min(500,a.credit)
+        }
+      }
     })
     ws.serializeAttachment(a)
     if(kind==='pose'){
@@ -1718,6 +1839,20 @@ export class SuperWorld {
       this.publish({type:'leave',id:mp.id},undefined,undefined,{pos:mp,topic:'leave'})
     }
     this.publish({type:'place',place:visible(next,null)},ws)
+    if(this.env?.SUPER_WORLD&&a.place&&next.status!=='transferred'){
+      try{
+        const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+        await hub.fetch(new Request('https://super.internal/sync-meta',{
+          method:'POST',
+          headers:{
+            'X-Super-Place':a.place,
+            'X-Super-Actor':a.user,
+            'X-Super-Public':next.public&&(!next.status||next.status==='active')?'1':'0',
+            'X-Super-Name':encodeURIComponent(next.name||'Side room'),
+          },
+        }))
+      }catch{}
+    }
     if(next.status==='transferred'){
       try{ws.serializeAttachment({denied:true,tokens:0,at:Date.now()})}catch{ /* socket closing */ }
       let committed=true
@@ -1753,7 +1888,7 @@ export class SuperWorld {
     }
     if(a.commit!==1)this.commitPoses()
     const cost=m?.type==='chat'?10:
-      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='chat-log'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
       m?.type==='edit'?4:1
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
@@ -1904,15 +2039,28 @@ export class SuperWorld {
       if(m.syncState===1)a.syncState=1
       a.n=n
       a.time=updated
-      a.credit=500
+      // A 128-step receipt advances updated. A second disconnect must not
+      // erase the unspent time, nor grant another 500 ms for each rejoin.
+      const [balance]=resume?this.sql.exec(
+        'SELECT credit FROM replay_balances WHERE id=? AND x=? AND y=? AND n=? AND updated=?',
+        id,x,y,n,updated):[]
+      a.credit=balance?.credit??500
+      if(balance)a.replayPending=true
       a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
+      if(a.rootAdmin&&address(id)){
+        this.sql.exec(
+          "INSERT INTO admin_groups(group_id,actor,role,granted_by,updated_at) VALUES('admins',?,'admin','root:drewrypope@gmail.com',?) ON CONFLICT(group_id,actor) DO UPDATE SET role='admin',updated_at=excluded.updated_at",
+          id,now
+        )
+      }
+      const admin={member:this.isAdminMember(id,a),owner:this.isAdminOwner(id,a),group:'admins'}
       send(ws,{type:'welcome',player:presence(a,a.syncState===1),n,state:this.liveState(a.syncState===1),
         people:this.people(ws,a.interest??null,a.syncState===1),at:now,commit:a.commit,
         ...(m.interest!==undefined?{interest:a.interest??null}:{}),
-        place,blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
+        admin,place,blocks:this.safety.list(id,now),freight:a.registry===1?{actor:id,...stops}:undefined})
       this.save(ws,a,'join',a.player)
       if(refusal&&Number.isSafeInteger(m.seatRequest))
         send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
@@ -1920,6 +2068,172 @@ export class SuperWorld {
     }
     const p=a.player
     if(!p||ws.readyState!==1) return ws.close(1008,'join')
+    if(m.type==='places-list'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      let publicRooms=[]
+      if(this.env?.SUPER_WORLD){
+        try{
+          const hub=this.env.SUPER_WORLD.get(this.env.SUPER_WORLD.idFromName('places-v1'))
+          const res=await hub.fetch(new Request('https://super.internal/public',{method:'POST'}))
+          if(res.ok){
+            const data=await res.json()
+            if(Array.isArray(data?.rooms))publicRooms=data.rooms
+          }
+        }catch{}
+      }
+      const rooms=[
+        {id:'official',name:'Super Hotel (Main)',official:true},
+        ...publicRooms.filter(r=>r&&address(r.owner)).map(r=>({id:r.owner,name:safe(r.name,40)||'Side room',official:false})),
+      ]
+      return send(ws,{type:'places-list',request:m.request,rooms})
+    }
+    if(m.type==='admin'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const replyAdmin=data=>send(ws,{type:'admin',request:m.request,...data})
+      if(!this.isAdminMember(p.id,a))return replyAdmin({error:'Admin access required'})
+      const ADMIN_ZONES={
+        Reception:{x:-550,y:2950},
+        Atrium:{x:-550,y:2240},
+        Arcade:{x:-764,y:1200},
+        Bar:{x:-100,y:4200},
+        Hall:{x:1600,y:3200},
+        Den:{x:2000,y:900},
+        Backroom:{x:320,y:1310},
+        Warehouse:{x:0,y:0},
+      }
+      if(m.op==='group-list'){
+        return replyAdmin({ok:true,members:this.listAdmins()})
+      }
+      if(m.op==='group-add'){
+        if(!this.isAdminOwner(p.id,a))return replyAdmin({error:'Group admin role required'})
+        const role=m.role==='admin'?'admin':'member'
+        if(!address(m.actor))return replyAdmin({error:'Invalid hotel ID'})
+        this.sql.exec(
+          "INSERT INTO admin_groups(group_id,actor,role,granted_by,updated_at) VALUES('admins',?,?,?,?) ON CONFLICT(group_id,actor) DO UPDATE SET role=excluded.role,granted_by=excluded.granted_by,updated_at=excluded.updated_at",
+          m.actor,role,p.id,now
+        )
+        for(const s of this.ctx.getWebSockets()){
+          if(s.readyState!==1)continue
+          const sa=readAtt(s)
+          if(sa?.player?.id===m.actor){
+            send(s,{type:'admin-status',member:true,owner:role==='admin'||sa.rootAdmin===true,group:'admins'})
+          }
+        }
+        return replyAdmin({ok:true,members:this.listAdmins()})
+      }
+      if(m.op==='group-remove'){
+        if(!this.isAdminOwner(p.id,a))return replyAdmin({error:'Group admin role required'})
+        if(!address(m.actor))return replyAdmin({error:'Invalid hotel ID'})
+        const storedRow=[...this.sql.exec("SELECT granted_by FROM admin_groups WHERE group_id='admins' AND actor=?",m.actor)][0]
+        if(typeof storedRow?.granted_by==='string'&&storedRow.granted_by.startsWith('root:'))return replyAdmin({error:'Cannot remove root admin'})
+        for(const s of this.ctx.getWebSockets()){
+          const sa=readAtt(s)
+          if(sa?.player?.id===m.actor&&sa.rootAdmin===true)return replyAdmin({error:'Cannot remove root admin'})
+        }
+        const owners=this.listAdmins().filter(r=>r.role==='admin')
+        if(m.actor===p.id&&!a.rootAdmin&&owners.length<=1)return replyAdmin({error:'Cannot remove the last group admin'})
+        this.sql.exec("DELETE FROM admin_groups WHERE group_id='admins' AND actor=?",m.actor)
+        for(const s of this.ctx.getWebSockets()){
+          if(s.readyState!==1)continue
+          const sa=readAtt(s)
+          if(sa?.player?.id===m.actor&&sa.rootAdmin!==true){
+            send(s,{type:'admin-status',member:this.isAdminMember(m.actor,sa),owner:this.isAdminOwner(m.actor,sa),group:'admins'})
+          }
+        }
+        return replyAdmin({ok:true,members:this.listAdmins()})
+      }
+      if(m.op==='teleport'){
+        let dest=null
+        if(typeof m.zone==='string'&&Object.hasOwn(ADMIN_ZONES,m.zone)){
+          dest={...ADMIN_ZONES[m.zone]}
+        }else if(Number.isFinite(m.x)&&Number.isFinite(m.y)){
+          const tx=Math.round(m.x),ty=Math.round(m.y)
+          dest=ty<220
+            ?{x:Math.max(-WAREHOUSE_HALF_W+20,Math.min(WAREHOUSE_W*1000,tx)),y:Math.max(-WAREHOUSE_H*1000,Math.min(195,ty))}
+            :{x:Math.max(-1440,Math.min(3052,tx)),y:Math.max(240,Math.min(5316,ty))}
+        }
+        if(!dest)return replyAdmin({error:'Invalid destination'})
+        if(this.blocked({...dest,jump:0}))return replyAdmin({error:'Destination is blocked or closed.'})
+        const target=typeof m.target==='string'?m.target:'self'
+        const moved=[]
+        this.flushPoses()
+        for(const s of this.ctx.getWebSockets()){
+          if(s.readyState!==1)continue
+          const sa=readAtt(s)
+          if(!sa?.player||sa.denied)continue
+          const match=target==='all'||(target==='self'&&sa.player.id===p.id)||sa.player.id===target
+          if(!match)continue
+          sa.trip=null
+          delete sa.player.seat
+          sa.player.emote=''
+          sa.player.moving=false
+          sa.player.jump=0
+          sa.player.x=dest.x
+          sa.player.y=dest.y
+          sa.n=(Number.isSafeInteger(sa.n)?sa.n:0)+1
+          sa.time=now
+          sa.credit=500
+          delete sa.replayUntil
+          delete sa.replayPending
+          s.serializeAttachment(sa)
+          this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',sa.player.id,dest.x,dest.y,sa.n,now)
+          this.sql.exec('DELETE FROM replay_balances WHERE id=?',sa.player.id)
+          this.record(p.id,'admin-teleport',{target:sa.player.id,x:dest.x,y:dest.y})
+          send(s,{type:'recover',x:dest.x,y:dest.y,n:sa.n,teleported:true,by:p.id})
+          this.publish({type:'pose',player:presence(sa),at:now},s,undefined,{pos:sa.player,topic:'pose'})
+          moved.push(sa.player.id)
+        }
+        this.checkPendingRoomCloses(now)
+        return replyAdmin({ok:true,moved,dest})
+      }
+      if(m.op==='fixture'){
+        const k=m.key
+        if(typeof k!=='string'||k.length>16||k in Object.prototype)return replyAdmin({error:'Invalid key'})
+        if(!validFixture(k,m.value)||size(JSON.stringify(m.value))>8192)return replyAdmin({error:'Invalid fixture'})
+        const before=this.state[k]??{rev:0}
+        const next={rev:before.rev+1,value:m.value}
+        let lineup,clearAlarm
+        this.ctx.storage.transactionSync(()=>{
+          lineup=rotateArcade(this.sql,k,before,next)
+          if(lineup)this.record(p.id,'edit',{key:lineupKey,...lineup})
+          this.record(p.id,'admin-edit',{key:k,...next})
+          this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
+          if((k==='arcade'||k==='den')&&this.state[k+'Alarm']?.value===true){
+            const ak=k+'Alarm'
+            clearAlarm={key:ak,rev:(this.state[ak]?.rev??0)+1,value:false}
+            this.record(p.id,'admin-edit',clearAlarm)
+            this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',ak,clearAlarm.rev,JSON.stringify(false))
+          }
+        })
+        if(lineup){
+          this.state[lineupKey]=lineup
+          this.publishEdit({type:'edit',key:lineupKey,...lineup},undefined,fixtureMeta(lineupKey,lineup.value))
+        }
+        this.state[k]=next
+        this.publishEdit({type:'edit',key:k,...next},undefined,fixtureMeta(k,next.value))
+        if(clearAlarm){
+          this.state[clearAlarm.key]={rev:clearAlarm.rev,value:false}
+          this.publishEdit({type:'edit',key:clearAlarm.key,rev:clearAlarm.rev,value:false},undefined,fixtureMeta(clearAlarm.key,false))
+        }
+        if(k==='arcadeAlarm'||k==='denAlarm')this.checkPendingRoomCloses(now)
+        return replyAdmin({ok:true,key:k,rev:next.rev,value:next.value})
+      }
+      if(m.op==='rotate-arcade'){
+        const before=this.state.arcade??{rev:0,value:false}
+        const nextRev=Math.max(before.rev,this.state[lineupKey]?.rev??0)+1
+        let lineup
+        this.ctx.storage.transactionSync(()=>{
+          lineup=rotateArcade(this.sql,'arcade',{rev:before.rev,value:false},{rev:nextRev,value:true})
+          if(lineup)this.record(p.id,'admin-edit',{key:lineupKey,...lineup})
+        })
+        if(lineup){
+          this.state[lineupKey]=lineup
+          this.publishEdit({type:'edit',key:lineupKey,...lineup},undefined,fixtureMeta(lineupKey,lineup.value))
+        }
+        return replyAdmin({ok:true,lineup:lineup?.value??this.state[lineupKey]?.value??null})
+      }
+      return replyAdmin({error:'Unknown admin operation'})
+    }
     if(m.type==='subscribe'){
       const rawInterest=Object.hasOwn(m,'interest')
         ? m.interest
@@ -2028,6 +2342,37 @@ export class SuperWorld {
       } catch {result={error:'Room safety unavailable.'}}
       return send(ws,{type:'safety',request:m.request,...result})
     }
+    if(m.type==='chat-log'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const mod=a.user===p.id&&hasCapability(this.getRole(p.id,now),'canModerate')
+      let result
+      try{
+        result=this.ctx.storage.transactionSync(()=>{
+          if(m.op==='page'){
+            const {entries,next}=this.chatLog.page({actor:p.id,mod,
+              channel:m.channel??null,cabinet:m.cabinet??null,
+              before:m.before??null,limit:m.limit})
+            return {entries,next,mod,actor:p.id}
+          }
+          if(!mod)return {error:'Only a mod can do that.'}
+          if(m.op==='block-message'){
+            const author=this.chatLog.blockMessage(m.seq,p.id)
+            if(!author)return {error:'Message not found in the archive.'}
+            return {blocked:m.seq,author}
+          }
+          if(m.op==='mute'){
+            if(!this.chatLog.mute(m.peer,p.id,now,m.minutes))
+              return {error:'Could not mute that visitor.'}
+            return {muted:m.peer}
+          }
+          if(m.op==='unmute')return {unmuted:m.peer,wasMuted:this.chatLog.unmute(m.peer)}
+          if(m.op==='mutes')return {mutes:this.chatLog.listMutes(now)}
+          return {error:'Unknown chat-log request.'}
+        })
+      }catch{result={error:'Chat log unavailable.'}}
+      if(result.blocked)this.publish({type:'chat-blocked',seq:result.blocked},null,undefined,{topic:'chat'})
+      return send(ws,{type:'chat-log',request:m.request,...result})
+    }
     if(m.type==='ping') return send(ws,{type:'pong'})
     if(m.type==='withdraw-score') {
       if(!a.user||a.user!==p.id||!this.scores.has(a.user)) return send(ws,{type:'score-removed'})
@@ -2065,10 +2410,14 @@ export class SuperWorld {
       if(!rawText) return
       const parsed=parseChatChannel(rawText,m.channel)
       if(!parsed.text) return
+      if(this.chatLog.isMuted(p.id,now))
+        return send(ws,{type:'safety',notice:'You are muted by a mod · chat is not sent or recorded'})
       if(this.safety.slow(p.id,parsed.text,now))
         return send(ws,{type:'safety',notice:'Chat paused · wait or change the message'})
       const proof=crypto.randomUUID()
       const seq=this.record(p.id,'chat',{text:rawText,proof,alias:p.name,...(parsed.explicit?{channel:parsed.channel}:{})})
+      this.chatLog.append({seq,at:now,actor:p.id,alias:p.name,channel:parsed.channel,
+        cabinet:normalizeCabinet(p.game?.id??p.game)??'super',room:roomName(p.x,p.y),text:parsed.text})
       if(a.user===p.id&&roomName(p.x,p.y)==='Reception')this.issueAchievement(p.id,'reception_greeter',{worldProof:`chat:${seq}`,now})
       if(this._syncBadge(a,now))ws.serializeAttachment(a)
       const excluded=new Set(this.safety.excluded(p.id,now))
@@ -2092,6 +2441,8 @@ export class SuperWorld {
       const before=this.state[k]??{rev:0}
       const incomingValue=k==='chess'&&isDualTable(m.value)?trimChessHistory(m.value,7500):m.value
       const switchEdit=typeof incomingValue==='boolean'
+      if(k==='adminFlags'&&!this.isAdminMember(p.id,a))
+        return send(ws,{type:'edit',key:k,...before,...(a.syncState===1?{syncState:'live'}:{}),error:'Admin access required'})
       // Always use unfiltered people() for occupancy checks so interest filters cannot hide bodies!
       const people=switchEdit?[p,...this.people(ws)]:[]
       const error=allowedEdit(k,incomingValue,m.rev,before.rev,people)||
@@ -2119,7 +2470,7 @@ export class SuperWorld {
         }
       }
       const next={rev:before.rev+1,value:checked.value}
-      let lineup
+      let lineup,clearAlarm
       this.ctx.storage.transactionSync(()=>{
         lineup=rotateArcade(this.sql,k,before,next)
         if(lineup)this.record(p.id,'edit',{key:lineupKey,...lineup})
@@ -2132,6 +2483,12 @@ export class SuperWorld {
         }
         this.record(p.id,'edit',{key:k,...next})
         this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',k,next.rev,JSON.stringify(next.value))
+        if((k==='arcade'||k==='den')&&this.state[k+'Alarm']?.value===true){
+          const ak=k+'Alarm'
+          clearAlarm={key:ak,rev:(this.state[ak]?.rev??0)+1,value:false}
+          this.record(p.id,'edit',clearAlarm)
+          this.sql.exec('INSERT OR REPLACE INTO fixtures VALUES(?,?,?)',ak,clearAlarm.rev,JSON.stringify(false))
+        }
       })
       if(k==='rally') ws.serializeAttachment(a)
       if(best) {
@@ -2145,6 +2502,11 @@ export class SuperWorld {
       }
       this.state[k]=next
       this.publishEdit({type:'edit',key:k,...next},undefined,fixtureMeta(k,next.value))
+      if(clearAlarm){
+        this.state[clearAlarm.key]={rev:clearAlarm.rev,value:false}
+        this.publishEdit({type:'edit',key:clearAlarm.key,rev:clearAlarm.rev,value:false},undefined,fixtureMeta(clearAlarm.key,false))
+      }
+      if(k==='arcadeAlarm'||k==='denAlarm')this.checkPendingRoomCloses(now)
       return
     }
     const reject=()=>{
@@ -2204,10 +2566,13 @@ export class SuperWorld {
       } else if(m.phase==='cancel') a.trip=null
       else return reject()
       this.save(ws,a,'trip',{phase:m.phase,x:p.x,y:p.y,trip:a.trip})
-      if(finishedTrip&&a.user===p.id){
-        this.issueAchievement(p.id,'tube_commuter',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
-        if(Math.max(Math.abs(finishedTrip.x)/WAREHOUSE_W,Math.abs(finishedTrip.y)/WAREHOUSE_H)>100)
-          this.issueAchievement(p.id,'siberia_pioneer',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
+      if(finishedTrip){
+        this.checkPendingRoomCloses(now)
+        if(a.user===p.id){
+          this.issueAchievement(p.id,'tube_commuter',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
+          if(Math.max(Math.abs(finishedTrip.x)/WAREHOUSE_W,Math.abs(finishedTrip.y)/WAREHOUSE_H)>100)
+            this.issueAchievement(p.id,'siberia_pioneer',{worldProof:`${finishedTrip.x},${finishedTrip.y}`,now})
+        }
       }
       return
     }
@@ -2220,7 +2585,10 @@ export class SuperWorld {
     const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing,replay)
     if(!continuing)delete a.replayUntil
     if(!result) return reject()
-    if(continuing)a.replayUntil=now+15000
+    if(continuing){
+      a.replayUntil=now+15000
+      a.replayPending=true
+    }
     a.time=now
     a.credit=result.credit
     a.n=result.n
@@ -2238,6 +2606,7 @@ export class SuperWorld {
     // Advisory provenance only. The trace above must validate either way.
     const catchUp=m.catchUp===true&&m.points.length>0
     this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms,jump})=>({x,y,n,ms,...(Number.isFinite(jump)&&jump>0&&jump<=58?{jump}:{})}))})
+    this.checkPendingRoomCloses(now)
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }
@@ -2249,6 +2618,7 @@ export class SuperWorld {
     if(!p||this.people(ws).some(q=>q.id===p.id)) return
     this.record(p.id,'leave',{code})
     this.publish({type:'leave',id:p.id},ws,undefined,{pos:p,topic:'leave'})
+    this.checkPendingRoomCloses(Date.now())
   }
   webSocketError(ws) { this.webSocketClose(ws,1011) }
 }

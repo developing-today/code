@@ -29,3 +29,4 @@ To sustain high write throughput while supporting random reads by hash, Venti se
   2. Verify reading a `score` whose underlying arena bytes were corrupted fails integrity verification (`hash(read_bytes) != score`).
   3. Verify sealing an arena writes a self-describing arena directory from which the `score -> location` index can be rebuilt identically after index wipe.
   4. Verify a Merkle snapshot tree shares unchanged child pointer blocks across two consecutive snapshots while producing distinct root `score`s when a single leaf changes.
+- **Primary Source**: S. Quinlan and S. Dorward, _Venti: A New Approach to Archival Storage_, USENIX FAST 2002 -- https://www.usenix.org/conference/fast-02/venti-new-approach-archival-storage

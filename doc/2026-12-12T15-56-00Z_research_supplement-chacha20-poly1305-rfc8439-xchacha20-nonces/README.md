@@ -57,3 +57,9 @@ protocol maintains a strict monotonic counter or generates random nonces.
   https://datatracker.ietf.org/doc/html/rfc8439
 - IRTF CFRG `draft-irtf-cfrg-xchacha-03` -- XChaCha: eXtended-nonce ChaCha and AEAD_XChaCha20_Poly1305:
   https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03
+  | Component | RFC 8439 Specification | Security Boundary |
+  | --- | --- | --- |
+  | **Key Size** | 256 bits (32 bytes) | Single session key used for both ChaCha20 encryption and Poly1305 one-time key derivation |
+  | **Nonce Size** | **96 bits (12 bytes)** | MUST be unique per message under a given key; RFC 8439 explicitly warns **NOT** to generate 96-bit nonces randomly at scale |
+  | **Block Counter** | **32 bits** (counter `0` derives the 256-bit Poly1305 `(r, s)` one-time key; encryption starts at counter `1`) | Caps a single message at `(2^32 - 1) * 64` bytes (~256 GiB) before counter wrap |
+  | **Poly1305 Tag** | 128 bits (16 bytes) over padded AAD, padded ciphertext, and 64-bit little-endian lengths | Reusing `(key, nonce)` leaks XOR of plaintexts AND enables recovery of the Poly1305 key `r`, allowing arbitrary tag forgeries |

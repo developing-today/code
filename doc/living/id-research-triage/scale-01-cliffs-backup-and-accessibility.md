@@ -56,3 +56,12 @@
 - **Sources**: `pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)`
 - **Acceptance criteria**:
   1. Publish explicit per-shape budgets for directory size, backup windows, and GC passes alongside the hosting-shape contract (`IDEA-0520`).
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0511` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Accessibility fixtures as a cross-shell release gate (`accessibility`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0513` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | World backup contract with rehearsed restore (`backup`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0516` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | The six-cliff load-test programme (`scale`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0517` | 1 | **Clustered -> Packet S1-A** | Measure hot-world fan-out curve at 64/128/256 members under sustained input before raising the 256 active-capability cap. |
+     | `IDEA-0518` | 2 | **Clustered -> Packet S1-B** | Empirically derive checkpoint cadence from phase-isolated 10^6–10^7 journal-entry replay benchmarks. |
+     | `IDEA-0519` | 1 | **Clustered -> Packet S1-C** | Two-host-plus-backstop mid-partition blob GC safety proof verifying zero premature collection and content-hash inventory equality. |
+     | `IDEA-0522` | 3 | **Clustered -> Packet S1-D** | Stated per-shape budgets for the quiet costs of many small worlds (directory size, backup windows, GC passes). |

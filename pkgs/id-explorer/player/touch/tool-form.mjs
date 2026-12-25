@@ -1,69 +1,343 @@
-// The form above a tool's result. tools.mjs says which fields each tool has.
-import { jobCommands, readJob, tools } from "./tools.mjs";
+// The form above a tool's result. tools.mjs says which fields each bespoke tool
+// has, and semantic-fallback.mjs supplies verified fallback descriptors and
+// safe schema-driven resolution for every remaining default_surface="semantic" app.
+import { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs } from "./semantic-fallback.mjs";
+import { jobCommands, safeText } from "./tools.mjs";
+
+export { normalizeJobDescriptor, resolveToolDescriptor, schemaToJobs };
+
+let formSeq = 0;
+
+function safeErrorMessage(err, fallback = "Command failed.") {
+  if (err === null || err === undefined) return fallback;
+  try {
+    if (typeof err === "string") return err.trim() || fallback;
+    if (typeof err === "object") {
+      const msg = safeText(err.message, "").trim();
+      if (msg && msg !== "[object Object]") return msg;
+    }
+    const text = safeText(err, "").trim();
+    return text && text !== "[object Object]" ? text : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function isCoarsePointer() {
+  try {
+    return Boolean(globalThis.matchMedia?.("(pointer: coarse)")?.matches);
+  } catch {
+    return false;
+  }
+}
 
 /** The kind of input that suits a field's starting value. */
-export function fieldType({ start, colour, options, large }) {
+export function fieldType(field) {
+  let start, colour, options, large;
+  if (field && typeof field === "object") {
+    try { start = field.start; } catch { start = undefined; }
+    try { colour = field.colour; } catch { colour = false; }
+    try { options = field.options; } catch { options = undefined; }
+    try { large = field.large; } catch { large = false; }
+  }
+  const text = safeText(start);
   if (options) return "select";
   if (large) return "textarea";
   if (colour) return "color";
-  if (/^\d{4}-\d\d-\d\d$/.test(start)) return "date";
-  if (/^\d{4}-\d\d$/.test(start)) return "month";
-  if (/^\d\d:\d\d$/.test(start) && Number(start.slice(0, 2)) < 24) return "time";
-  return /^-?\d+(\.\d+)?$/.test(start) ? "number" : "text";
+  if (/^\d{4}-\d\d-\d\d$/.test(text)) return "date";
+  if (/^\d{4}-\d\d$/.test(text)) return "month";
+  if (/^\d\d:\d\d$/.test(text) && Number(text.slice(0, 2)) < 24) return "time";
+  return /^-?\d+(\.\d+)?$/.test(text) ? "number" : "text";
 }
 
-function control(field, value) {
-  const type = fieldType(field), node = document.createElement({ select: "select", textarea: "textarea" }[type] ?? "input");
-  if (type === "select") node.replaceChildren(...field.options.map(({ value: option, name }) => new Option(name, option)));
-  else if (type === "textarea") node.rows = Math.min(6, Math.max(2, field.start.split("\n").length));
-  // A number field drops what it cannot parse, so keep text and only ask for the number keys.
-  else if (type === "number") { node.type = "text"; node.inputMode = field.start.startsWith("-") ? "text" : "decimal"; }
-  else node.type = type;
-  if (type !== "select" && type !== "color") Object.assign(node, { autocomplete: "off", spellcheck: false, required: !field.optional });
+function control(field, value, inputId) {
+  const type = fieldType(field);
+  const tag = type === "select" ? "select" : type === "textarea" ? "textarea" : "input";
+  const node = document.createElement(tag);
+  node.id = inputId;
+  node.name = field.name || inputId;
+  if (type === "select") {
+    node.replaceChildren(...field.options.map(({ value: option, name }) => new Option(name, option)));
+  } else if (type === "textarea") {
+    const startText = safeText(field.start);
+    node.rows = Math.min(6, Math.max(2, startText.split("\n").length));
+  } else if (type === "number") {
+    // A number field drops what it cannot parse, so keep text and only ask for the number keys.
+    const startText = safeText(field.start);
+    node.type = "text";
+    node.inputMode = startText.startsWith("-") ? "text" : "decimal";
+  } else {
+    node.type = type;
+  }
+  if (type !== "select" && type !== "color") {
+    Object.assign(node, {
+      autocomplete: "off",
+      spellcheck: false,
+      required: !field.optional,
+    });
+    if (field.placeholder) node.placeholder = field.placeholder;
+  }
+  if (!field.optional && type !== "select") node.setAttribute("aria-required", "true");
   node.setAttribute("autocapitalize", "off");
-  node.value = value;
+  node.value = safeText(value);
   return node;
 }
 
-/** One tool's form, or null when it has none. `send` takes the list of commands. */
-export function createToolForm(id, send) {
-  if (!Object.hasOwn(tools, id)) return null;
-  const jobs = tools[id].map(readJob), filled = jobs.map(job => job.fields.map(field => field.start));
-  const root = document.createElement("section"), tabs = document.createElement("div"), form = document.createElement("form");
+/**
+ * Validate filled values for `job`. Returns the first error message + index,
+ * or `null` when all required fields are supplied.
+ */
+function validateJob(job, values) {
+  for (let i = 0; i < job.fields.length; i++) {
+    const field = job.fields[i];
+    if (field.optional || field.options) continue;
+    const raw = safeText(values[i]);
+    if (!raw.trim()) {
+      return { index: i, message: `Enter ${field.label}.` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Collect 1-tap quick-action buttons across all single-field enum jobs.
+ */
+export function collectQuickActions(jobs, source = "fallback") {
+  if (!Array.isArray(jobs) || jobs.length === 0) return [];
+  const actions = [];
+  const seen = new Set();
+  for (const job of jobs) {
+    if (!job || !Array.isArray(job.fields) || job.fields.length !== 1) continue;
+    const field = job.fields[0];
+    if (!Array.isArray(field?.options) || field.options.length === 0) continue;
+    const isBare =
+      Array.isArray(job.commands) &&
+      job.commands.length === 1 &&
+      Array.isArray(job.commands[0]) &&
+      job.commands[0].length === 1 &&
+      job.commands[0][0] === 0;
+    if (isBare) {
+      if (field.options.length > 8) continue;
+    } else if (source === "fallback") {
+      if (field.options.length > 6) continue;
+    } else {
+      continue;
+    }
+    for (const opt of field.options) {
+      const value = safeText(opt?.value).trim();
+      if (!value) continue;
+      const commands = jobCommands(job, [value]).filter(cmd => safeText(cmd).trim().length > 0);
+      if (!commands.length) continue;
+      const key = commands.join("\n");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawName = safeText(opt?.name || value).trim();
+      const pretty = rawName.replace(/^./, c => c.toUpperCase());
+      const label = !isBare && /^\d+$/.test(rawName) && job.name
+        ? `${job.name}: ${rawName}`
+        : pretty;
+      actions.push({ label, commands, command: commands[0] });
+    }
+  }
+  return actions;
+}
+
+/**
+ * Build one tool's accessible, theme-aware form, or `null` when neither
+ * `tools.mjs`, an explicit `options.schema`, nor `semantic-fallback.mjs`
+ * describes `id`. `send` receives the generated list of command strings.
+ */
+export function createToolForm(id, send, options = {}) {
+  const resolved = resolveToolDescriptor(id, { schema: options?.schema });
+  if (!resolved) return null;
+
+  const { jobs, source } = resolved;
+  const filled = jobs.map(job => job.fields.map(field => field.start));
+  const instanceId = `tool-form-${++formSeq}`;
+  const errorId = `${instanceId}-error`;
+  const outputId = `${instanceId}-output`;
+
+  const root = document.createElement("section");
+  const tabs = document.createElement("div");
+  const form = document.createElement("form");
+  const errorBox = document.createElement("p");
+  const outputBox = document.createElement("output");
+
   root.className = "tool-form";
-  root.setAttribute("aria-label", "Inputs");
+  root.setAttribute("role", "region");
+  root.setAttribute("aria-label", typeof options?.title === "string" && options.title.trim() ? `${options.title.trim()} inputs` : "Inputs");
+  root.dataset.toolId = resolved.id;
+  root.dataset.toolSource = source;
+
   tabs.className = "tool-jobs";
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Actions");
+
+  form.noValidate = true;
+
+  errorBox.id = errorId;
+  errorBox.className = "tool-form-error";
+  errorBox.setAttribute("role", "alert");
+  errorBox.hidden = true;
+
+  outputBox.id = outputId;
+  outputBox.className = "tool-form-output";
+  outputBox.setAttribute("aria-live", "polite");
+  outputBox.hidden = !options?.showOutput && !options?.initialOutput;
+  if (options?.initialOutput) outputBox.textContent = safeText(options.initialOutput);
+
+  function setError(message, invalidNode) {
+    const text = typeof message === "string" ? message.trim() : "";
+    for (const el of form.querySelectorAll("[aria-invalid]")) {
+      el.removeAttribute("aria-invalid");
+      if (el.getAttribute("aria-describedby") === errorId) el.removeAttribute("aria-describedby");
+    }
+    if (!text) {
+      errorBox.textContent = "";
+      errorBox.hidden = true;
+      return;
+    }
+    errorBox.textContent = text;
+    errorBox.hidden = false;
+    if (invalidNode) {
+      invalidNode.setAttribute("aria-invalid", "true");
+      invalidNode.setAttribute("aria-describedby", errorId);
+      invalidNode.focus?.();
+    }
+  }
+
+  function setOutput(text) {
+    const value = safeText(text);
+    outputBox.textContent = value;
+    outputBox.hidden = !value && !options?.showOutput;
+  }
+
   let current = 0;
+  let submitSeq = 0;
+  let fieldNodes = [];
+
   function show(index) {
+    submitSeq++;
     current = index;
+    setError("");
     [...tabs.children].forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === index)));
+    const job = jobs[index];
+    fieldNodes = [];
+
+    const fieldsMarkup = job.fields.map((field, i) => {
+      const label = document.createElement("label");
+      const name = document.createElement("span");
+      const inputId = `${instanceId}-j${index}-f${i}`;
+      const node = control(field, filled[index][i], inputId);
+      label.htmlFor = inputId;
+      name.textContent = field.label + (field.optional ? " (optional)" : "");
+      if (field.large) label.className = "wide";
+      node.addEventListener("input", () => {
+        filled[index][i] = node.value;
+        if (!errorBox.hidden) setError("");
+      });
+      fieldNodes.push(node);
+      label.append(name, node);
+      return label;
+    });
+
     const go = document.createElement("button");
     go.type = "submit";
     go.className = "primary";
-    go.textContent = jobs[index].name;
-    form.replaceChildren(...jobs[index].fields.map((field, i) => {
-      const label = document.createElement("label"), name = document.createElement("span"), node = control(field, filled[index][i]);
-      name.textContent = field.label + (field.optional ? " (optional)" : "");
-      if (field.large) label.className = "wide";
-      node.addEventListener("input", () => { filled[index][i] = node.value; });
-      label.append(name, node);
-      return label;
-    }), go);
+    go.textContent = job.name;
+
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "tool-reset";
+    reset.textContent = "Reset";
+    reset.addEventListener("click", () => {
+      submitSeq++;
+      filled[current] = job.fields.map(field => field.start);
+      setError("");
+      setOutput(options?.initialOutput ?? "");
+      show(current);
+      options?.onReset?.(job);
+    });
+
+    form.replaceChildren(...fieldsMarkup, go, reset);
   }
+
   jobs.forEach(({ name }, i) => {
     const tab = document.createElement("button");
     tab.type = "button";
     tab.textContent = name;
-    tab.onclick = () => show(i);
+    tab.addEventListener("click", () => show(i));
     tabs.append(tab);
   });
+
+  function dispatchCommands(commands) {
+    const seq = ++submitSeq;
+    setError("");
+    if (isCoarsePointer()) document.activeElement?.blur?.();
+    if (typeof send !== "function") return;
+    try {
+      const result = send(commands);
+      if (result && typeof result.then === "function") {
+        Promise.resolve(result).then(
+          resolved => {
+            if (seq !== submitSeq) return;
+            if (resolved !== undefined && resolved !== null && typeof resolved !== "object") {
+              setOutput(resolved);
+            }
+          },
+          err => {
+            if (seq !== submitSeq) return;
+            setError(safeErrorMessage(err));
+          },
+        );
+      } else if (seq === submitSeq && result !== undefined && result !== null && typeof result !== "object") {
+        setOutput(result);
+      }
+    } catch (err) {
+      if (seq === submitSeq) setError(safeErrorMessage(err));
+    }
+  }
+
   form.addEventListener("submit", event => {
     event.preventDefault();
-    if (matchMedia("(pointer: coarse)").matches) document.activeElement?.blur();
-    send(jobCommands(jobs[current], filled[current]));
+    const job = jobs[current];
+    const invalid = validateJob(job, filled[current]);
+    if (invalid) {
+      submitSeq++;
+      setError(invalid.message, fieldNodes[invalid.index]);
+      return;
+    }
+    const commands = jobCommands(job, filled[current]).filter(cmd => safeText(cmd).trim().length > 0);
+    if (!commands.length) {
+      submitSeq++;
+      setError("Enter a value before submitting.", fieldNodes[0]);
+      return;
+    }
+    dispatchCommands(commands);
   });
+
+  const quickActions = collectQuickActions(jobs, source);
+  if (quickActions.length > 0) {
+    const quickBar = document.createElement("div");
+    quickBar.className = "tool-quick-actions";
+    quickBar.setAttribute("role", "group");
+    quickBar.setAttribute("aria-label", "Quick actions");
+    for (const action of quickActions) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = action.label;
+      btn.dataset.quickCommand = action.command;
+      btn.addEventListener("click", () => dispatchCommands(action.commands));
+      quickBar.append(btn);
+    }
+    root.append(quickBar);
+  }
   if (jobs.length > 1) root.append(tabs);
-  root.append(form);
+  root.append(form, errorBox, outputBox);
   show(0);
+
+  root.setError = setError;
+  root.clearError = () => setError("");
+  root.setOutput = setOutput;
   return root;
 }

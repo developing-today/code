@@ -38,3 +38,8 @@ This supplement synthesizes Hot Standby query-cancellation mechanics, primary bl
 ## 5. Sources
 
 - [26.4. Hot Standby -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/hot-standby.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Primary table bloat spiral from abandoned reporting sessions on read replicas | Enabling `hot_standby_feedback = on` without bounding replica query/idle-in-transaction duration | Pair `hot_standby_feedback` with strict `statement_timeout` and `idle_in_transaction_session_timeout` on standbys |
+  | Frequent `canceling statement due to conflict with recovery` errors | Long analytical reads on replicas with default 30s `max_standby_streaming_delay` and no feedback | Monitor `pg_stat_database_conflicts`, isolate batch analytics to dedicated replicas, and tune delay parameters explicitly |
+  | Replication lag spikes masking failover RPO/RTO | Setting `max_standby_streaming_delay = -1` (infinite) on HA failover-candidate replicas | Never use unlimited standby delay on HA promotion candidates; separate HA standbys from analytics standbys |

@@ -27,7 +27,8 @@ The seed picks the hole that starts empty. Seed 0, and every multiple of 33, is 
 | Surface | Control                                                               |
 | ------- | --------------------------------------------------------------------- |
 | Text    | `jump <row,col> <row,col>` jumps from the first hole to the second    |
-| Text    | `undo`, `reset`, `new <seed>`                                         |
+| Text    | `undo`, `reset`, `next` (next seed / start hole), `new <seed>`        |
+| Pointer | Button row under the board: `[Undo] [Hint] [Next] [Reset]`            |
 | Pointer | Click a peg that can jump to select it, then click a highlighted hole |
 | Pointer | Click the selected peg again to deselect it; a secondary click undoes |
 
@@ -37,7 +38,7 @@ Rows and columns are numbered from 1, so the centre is `4,4`. Pointer events exp
 
 The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and the holes it can jump into as `+`, with the pegs left, the jumps available and the moves made.
 
-`records` emits JSON containing `app_id` (`"peg-solitaire"`), `seed`, `start` (`"<row>,<col>"`), `board`, `pegs`, `jumps`, `moves`, `over`, `perfect`, `tier`, and an `app_result` object (`app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "finished"`, `summary`).
+`records` emits JSON containing `app_id` (`"peg-solitaire"`), `seed`, `start` (`"<row>,<col>"`), `board`, `pegs`, `jumps`, `moves`, `over`, `perfect`, `tier`, `score`, `warning`, `next_seed`, and an `app_result` object (`app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "finished"`, `summary`).
 
 ## Snapshot
 
@@ -45,11 +46,15 @@ The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and
 
 ## Manifest and capabilities
 
-In `app.toml`, `peg-solitaire` declares `route = "/peg-solitaire"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/peg-solitaire-web.wasm"`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+Declared in `app.toml` (`id = "peg-solitaire"`, `name = "Peg Solitaire"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`):
+
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/peg-solitaire"` (`wasm_bundle = "web/peg-solitaire-web.wasm"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc`
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 17 `expect` checks):
+From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 30 `expect` checks):
 
 ```sh
 roc test apps/peg-solitaire/game/main.roc
@@ -59,3 +64,5 @@ bash apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
+
+Score: 100 per peg removed plus a finish bonus (perfect 5000). `hint` selects and names the jump that leaves the most jumps open. Buttons under the board: [Undo] [Hint] [Next] [Reset]; text commands still work in the terminal/text box. The view always shows the goal (1 peg in the centre; 2-3 excellent, 4-5 good) and warns `DANGER` when only one jump is left with pegs stranded, when every jump ends the game badly, or when no moves are left (with undo/reset/next guidance). `next` deals seed + 1, moving the empty start hole on from the centre through the other holes.

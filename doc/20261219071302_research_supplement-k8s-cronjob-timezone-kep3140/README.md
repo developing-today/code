@@ -24,3 +24,4 @@ KEP-3140 adds an optional pointer field to `CronJobSpec`:
 
 - **Observability**: `kube-controller-manager` exposes `cronjob_controller_rate_limiter_use` and `cron_job_creation_skew` to track scheduling skew and rate-limiter pressure.
 - **Thundering-Herd Risk**: Users can author multiple CronJobs with distinct `.spec.timeZone` values that resolve to the same UTC instant, requiring cluster operators to keep controller-manager capacity and rate limits tuned accordingly.
+- Primary Source: Kubernetes Enhancements KEP-3140 (`sig-apps`), _TimeZone support in CronJob_ (Alpha v1.24, Beta v1.25, Stable/GA v1.27; feature gate `CronJobTimeZone`).

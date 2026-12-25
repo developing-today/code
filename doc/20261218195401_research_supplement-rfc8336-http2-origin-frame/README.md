@@ -31,3 +31,5 @@ RFC 8336 defines the **`ORIGIN` HTTP/2 extension frame** (frame type `0x0c`, sen
   2. Verify an `ORIGIN` entry whose host is NOT covered by the connection's TLS SAN/CN is ignored and never coalesced.
   3. Verify an empty `ORIGIN([])` frame prevents coalescing requests for another SAN-covered hostname onto that connection.
   4. Verify an `ORIGIN` frame received on stream `!= 0` or containing wildcard syntax (`https://*.example`) is ignored without tearing down the connection.
+- **Primary Source**: M. Nottingham and E. Nygren, _The ORIGIN HTTP/2 Frame_, RFC 8336 -- https://www.rfc-editor.org/rfc/rfc8336
+- **Empty `ORIGIN` Frame**: A server sending an empty `ORIGIN` frame (0 entries) explicitly signals that the connection MUST NOT be coalesced for _any_ other origins (even if the TLS certificate is a wildcard or multi-SAN cert).

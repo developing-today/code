@@ -41,3 +41,8 @@ This supplement synthesizes native desktop and mobile OAuth 2.0 authorization-fl
 
 - [RFC 8252: OAuth 2.0 for Native Apps (BCP 212) -- RFC Editor](https://www.rfc-editor.org/info/rfc8252/)
 - [RFC 9700: Best Current Practice for OAuth 2.0 Security -- RFC Editor](https://www.rfc-editor.org/info/rfc9700/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Password harvesting risk & broken SSO | Rendering the IdP login page inside an embedded WebView / Electron window | Always launch the OS system browser or OS-isolated in-app browser tab (`ASWebAuthenticationSession` / Custom Tabs) |
+  | Authorization code interception by another local app | Using a custom URI scheme or loopback redirect without PKCE | Enforce PKCE (`code_challenge_method=S256`) and prefer Claimed HTTPS links on mobile or ephemeral loopback on desktop |
+  | `localhost` redirect failures on IPv4/IPv6 dual-stack hosts | Registering `http://localhost` instead of numeric loopback literals | Bind and register `http://127.0.0.1` or `http://[::1]` with ephemeral port matching per RFC 8252 Section 7.3 |

@@ -166,11 +166,11 @@ Both halls fetch instructions from the same pre-day memory. Each worker acts for
 | N    | Wait one day and advance normally                                                             |
 | .    | A damaged slot costs 2 HP to execute. Only live memory can contain it                         |
 
-**Works** uses `FMVMBJMGFMPJ`. One farm slot becomes a construction order for permanent projects. Each costs 10 food and 10 ore. At floor 6 a cellar doubles winter harvests. At floor 18 a mill raises ore per mine to 4. At floor 36 pillars absorb one point of every quake. A V that runs before the supplies or depth are available does nothing. Use a mining loop to stockpile ore if construction consumes it too quickly.
+**Works** is installed by the paid `hint` command (below). One farm slot becomes a construction order for permanent projects. Each costs 10 food and 10 ore. At floor 6 a cellar doubles winter harvests. At floor 18 a mill raises ore per mine to 4. At floor 36 pillars absorb one point of every quake. A V that runs before the supplies or depth are available does nothing. Use a mining loop to stockpile ore if construction consumes it too quickly.
 
 Food and ore cap at 48 each. The maximum health is 20. Every even day each worker eats one food. Missing meals cost 2 HP each. Each 12-day season ends with a quake for 2 HP, rising to 5 at winter's end. The two halls settle damage together. Simultaneous collapse is a draw.
 
-**Arena** ends at collapse or after 48 days. Each floor scores 10 points, each HP 2 and each food or ore 1. **Expedition** keeps your supplies and live code through successive years. In solo play new rivals replace fallen ones, cycling through three programs. In a duel the surviving hall wins. Expeditions have a safety limit of 10,000 years, then score like an arena. The simulation advances on explicit orders and subscribed ticks. It does not accrue time while the browser is closed.
+**Arena** ends at collapse or after 48 days. Each floor scores 10 points, each HP 2 and each food or ore 1. **Expedition** keeps your supplies and live code through successive years; in solo play new rivals replace fallen ones, and you win by downing three rivals or completing all three works. In a duel the surviving hall wins. Expeditions end at day 480 (ten years), then score like an arena. A finished match shows a grade (S/A/B/C/D, F for a loss); `next` after a win raises the level, so the next rival starts with more HP and stock, while a loss retries at the same level. Seeds 0-2 are the three original rivals; higher seeds rotate the rival program. The simulation advances on explicit orders and subscribed ticks. It does not accrue time while the browser is closed.
 
 ## Commands
 
@@ -183,7 +183,9 @@ Food and ore cap at 48 each. The maximum health is 20. Every even day each worke
 | a / d         | Move the editor left / right                                                      |
 | w / s         | Cycle the selected instruction forward / backward                                 |
 | b / f / h / g | Install Build / Keep / Raid / Works                                               |
-| reset         | Start over in solo play or after a duel                                           |
+| hint          | Solo only: install the Works plan, at most twice per campaign, -25 score each (debt survives reset/next) |
+| next          | Next rival seed (solo, or after a duel); harder after a win, same level after a loss |
+| reset         | Replay the same seed/mode/level in solo play or after a duel                     |
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.
 
@@ -202,4 +204,8 @@ For network play, host `apps/loomdeep/program/loomdeep.wasm` as an [ID World](..
 - **Manifest:** `pkgs/id/apps/loomdeep/app.toml` (`id = "loomdeep"`, `version = "0.1.0"`, `route = "/loomdeep"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/loomdeep-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]` (`game/Game.roc` `wants` subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (19 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (26 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9)
+
+## Arcade controls (core game)
+
+Commands are case- and bracket-insensitive (`[Day]`, `DAY` and `day` are the same; a 12-letter plan may be typed in either case), and extra words are refused with a `NOTICE` explaining why - nothing is silently ignored, and every refusal (locked mode/join/editor, hint cap, game over, malformed save) says so. The view shows a `GOAL` line, live Moss/Iris scores (Moss net of hint debt), DANGER warnings (low HP/food, quake tomorrow), the grade on completion, and a state-aware `Buttons:` row whose labels are exactly the commands that work when typed (for example `Buttons: day | season | run | left | right | up | down | builder | keeper | raider | hint | mode | join | next | reset` at the start of a solo game; only `next | reset` once the match is over). `reset` and `next` preserve mode, level and hint debt.

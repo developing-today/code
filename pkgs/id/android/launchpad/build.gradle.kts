@@ -24,11 +24,26 @@ val seedCatalog by tasks.registering(Sync::class) {
         into("try/player")
         include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
     }
+    // Bundle compact SVG cabinet icons and genre fallbacks for native Launchpad rows.
+    // PRIVATE_MODULES remains true; no *-web.wasm files are ever copied here.
+    from(rootProject.file("../../id-explorer/store/cabinet-icons")) {
+        include("*.svg", "genres/*.svg")
+        into("try/store/cabinet-icons")
+    }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
 
 // Offline modules live only in the app-private store. The packaged catalog
 // remains the allowlist, and each module is downloaded before offline playback.
+// Atlas search door (#30921): the pm-search door URL and its
+// launchpad-scoped caller token, supplied at build time. Empty
+// (the default) leaves the feature unconfigured in the build —
+// the client reports not-configured and never calls out. The
+// token is a low-value app token, the same credential class as
+// the PM app's; it is never a source literal.
+val atlasDoorUrl = providers.gradleProperty("launchpadAtlasDoorUrl").orNull ?: ""
+val atlasDoorToken = providers.gradleProperty("launchpadAtlasDoorToken").orNull ?: ""
+
 val requestedSlot = providers.gradleProperty("launchpadDebugSlot").orNull
 val slot = requestedSlot
 if (slot != null) {
@@ -61,6 +76,8 @@ android {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
         buildConfigField("boolean", "PRIVATE_MODULES", "true")
+        buildConfigField("String", "ATLAS_DOOR_URL", "\"$atlasDoorUrl\"")
+        buildConfigField("String", "ATLAS_DOOR_TOKEN", "\"$atlasDoorToken\"")
         targetSdk = 35
         versionCode = releaseIdentity.getProperty("versionCode").toInt()
         versionName = releaseIdentity.getProperty("versionName")

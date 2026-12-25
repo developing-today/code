@@ -61,7 +61,7 @@ pub enum Scope {
 }
 
 /// What one plane permits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanePolicy {
     /// Jurisdictions permitted for this plane.
     pub jurisdictions: BTreeSet<Jurisdiction>,
@@ -71,15 +71,6 @@ pub struct PlanePolicy {
     pub resources: BTreeSet<ResourceId>,
 }
 
-impl Default for PlanePolicy {
-    fn default() -> Self {
-        Self {
-            jurisdictions: BTreeSet::new(),
-            evidence_sources: BTreeSet::new(),
-            resources: BTreeSet::new(),
-        }
-    }
-}
 
 /// Per-plane residency policy. A plane not listed in `planes` permits nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -714,7 +705,7 @@ pub fn evaluate_transport_hops(
 ) -> AssuredDecision {
     let mut transport_declaration = declaration.clone();
     if let Scope::Scoped(policy) = &mut transport_declaration.scope {
-        policy.required = [Plane::Transport].into_iter().collect();
+        policy.required = std::iter::once(Plane::Transport).collect();
     }
     let transport_evidence: Vec<_> = evidence
         .iter()

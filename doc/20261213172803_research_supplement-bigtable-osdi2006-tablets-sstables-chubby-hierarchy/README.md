@@ -41,3 +41,8 @@ This supplement synthesizes the sparse multidimensional sorted-map data model, i
 ## 5. Sources
 
 - [Bigtable: A Distributed Storage System for Structured Data (Chang et al., OSDI 2006) -- USENIX](https://www.usenix.org/legacy/event/osdi06/tech/chang/chang.pdf)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Write hotspotting on a single tablet server | Choosing monotonically increasing row keys (e.g., raw timestamps) that funnel all writes to the tail tablet | Design row keys for locality and even spread (e.g., reverse domain names or hashed/salted prefixes) |
+  | Split-brain tablet serving after network partition | Allowing a tablet server to continue serving after its Chubby lease expires | Enforce strict Chubby session-expiry self-fencing and master lock-file deletion before tablet reassignment |
+  | Master becoming a data-path bottleneck | Routing client reads/writes through the cluster master | Keep the master strictly on the control plane (assignment/load-balancing) and let clients cache the 3-level `METADATA` hierarchy |

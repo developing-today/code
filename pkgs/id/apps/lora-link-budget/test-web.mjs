@@ -9,7 +9,12 @@ if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const app = await WebWasmApp.instantiate(
   await readFile(new URL("./web/lora-link-budget-web.wasm", import.meta.url)),
 );
-const lines = () => app.records().lines;
+// Calculator rows only: the idle/finished view also carries GOAL and
+// declared Buttons rows, asserted separately below.
+const lines = () =>
+  app.records().lines.filter(
+    (line) => !line.startsWith("GOAL") && !line.startsWith("Buttons:"),
+  );
 
 let state = 88172645463325252n;
 const rand = (n) => {
@@ -28,6 +33,11 @@ const fspl = (km, mhz) => 20 * Math.log10(km) + 20 * Math.log10(mhz) + 32.4478;
 
 // The worked example from #26020.
 app.update(1, "example");
+assert.ok(
+  app
+    .records()
+    .lines.includes("Buttons: [Play] [Example] [Clear] [Help] [Reset]"),
+);
 assert.deepEqual(lines(), [
   "Link budget: 155.0 dB at 915 MHz",
   "Free-space range: 1,466.2 km",

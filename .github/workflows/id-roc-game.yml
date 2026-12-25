@@ -313,11 +313,26 @@ jobs:
       - name: Farkle tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/program/main.roc
 
+      - name: Fillomino tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fillomino/game/main.roc
+
+      - name: Fish Tank tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fish-tank-sim/game/main.roc
+
+      - name: Faultline tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc
+
       - name: Craps tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/craps/program/main.roc
 
       - name: Paddle Ball tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
+
+      - name: Snake Arena tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/snake-arena/game/main.roc
+
+      - name: Tetromino Well tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/tetromino-well/game/main.roc
 
       - name: Bricks tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
@@ -482,6 +497,41 @@ jobs:
             echo "- reused existing artifact: ${REUSE}"
             echo "- verification: downloaded artifact; this job did not build either module"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  world-contract:
+    # Every world program must pass the host's checkpoint probe: a restored
+    # snapshot gives back the same snapshot and the same records. A program
+    # that fails it can never have its journal trimmed. Four shards build
+    # and check the programs in the same order.
+    name: "world program checkpoint contract (shard ${{ matrix.shard }}/4)"
+    needs: [artifact-source]
+    if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+
+      - name: Build this shard's world programs
+        run: nix develop ./pkgs/id --command bash pkgs/id/examples/roc-world/build-programs.sh --shard ${{ matrix.shard }}/4
+
+      - name: Check this shard against the checkpoint contract
+        run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/world-contract.mjs --shard ${{ matrix.shard }}/4
 
   web-wasm:
     name: "standalone roc-web-wasm build + smoke + artifact"

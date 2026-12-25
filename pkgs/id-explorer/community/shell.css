@@ -31,15 +31,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.4rem 0.65rem;
-  padding:
-    max(0.35rem, env(safe-area-inset-top, 0px))
-    max(0.65rem, env(safe-area-inset-right, 0px))
-    0.35rem
+  padding: max(0.35rem, env(safe-area-inset-top, 0px)) max(0.65rem, env(safe-area-inset-right, 0px)) 0.35rem
     max(0.65rem, env(safe-area-inset-left, 0px));
   background: var(--sh-panel);
   border-bottom: 1px solid var(--sh-border);
   color: var(--sh-text);
-  font: 500 0.9rem/1.2 var(--id-font, system-ui, -apple-system, sans-serif);
+  font: 500 0.9rem / 1.2 var(--id-font, system-ui, -apple-system, sans-serif);
 }
 
 .id-shell,
@@ -86,11 +83,13 @@
   touch-action: manipulation;
 }
 
-.id-shell a:hover,
-.id-shell button:hover {
-  background: var(--sh-raised);
-  border-color: var(--sh-border);
-  color: var(--sh-accent);
+@media (hover: hover) {
+  .id-shell a:hover,
+  .id-shell button:hover {
+    background: var(--sh-raised);
+    border-color: var(--sh-border);
+    color: var(--sh-accent);
+  }
 }
 
 .id-shell a:focus-visible,

@@ -1,40 +1,77 @@
 # Slipstream Sleds
 
-Slipstream Sleds is a two-rider, hotseat race. Each round records one choice
-for each rider, then resolves both choices together. On straight rounds,
-`draft` gains one heat when that rider starts behind. When riders are tied, a
-drafting sled tucks in and holds position while a coasting sled moves ahead.
-On every fourth round, `boost` spends two heat to move three spaces instead
-of one. The track is twelve spaces long; riders crossing the line in the same
-round tie, even if their distances differ. Sleds never occupy or block one another, so a boost
-can pass a trailing sled without contact.
+Slipstream Sleds is a two-rider sled race played as a three-heat campaign.
+Each round records one choice for each rider, then resolves both choices
+together. First to the finish wins the heat: heat 1 is 12 m, heat 2 is
+16 m, and heat 3 is 20 m. Winning banks P1's heat score and advances to
+the next heat against a smarter CPU; losing or tying retries the same
+heat with the banked score kept, and winning heat 3 takes the champion
+banner. Riders crossing the line in the same round tie, even if their
+distances differ. Sleds never occupy or block one another, so a boost can
+pass a trailing sled without contact.
+
+Moves are never dead copies of each other:
+
+- `coast` moves 1 m.
+- `draft` depends on position: trailing it moves 1 m and earns 1 heat
+  (cap 3); tied on a straight it tucks in and stalls at 0 m to fall
+  behind and earn heat next; tied in a turn (every fourth round) it
+  corners for 1 m and 1 heat; leading it surges 2 m by burning 1 heat
+  (with no heat and no slipstream ahead, it matches coast).
+- `boost` spends 2 heat on any round: 3 m in a turn, 2 m on a straight,
+  so firing early and saving for the turn are both real options. The
+  board always states whether boost is ready or locked and what draft
+  would do from the current positions.
+
+Scoring is arcade-style and derived from the round journal: heat earned
+10, boost 25 in a turn / 15 on a straight, leading surge 15, a clean
+pass 30, leading out of a turn 15, and a finish payout of 100 plus 10
+per metre of margin plus a speed bonus, or 40 each for a tie.
+
+The solo CPU boosts in turns when it has heat and drafts while trailing.
+In heat 2 it also setup-drafts from a tie, corners for heat, and
+straight-boosts to steal a photo finish; in heat 3 it also boosts on
+straights to close a gap.
 
 The pure rules live in `game/Game.roc`. The `program/`, `web/`, and `stdio/`
 entrypoints import that same module for `roc-world`, `roc-web-wasm`, and
-`roc-stdio`. This first slice is hotseat only; it has no online matchmaking
-or protected remote seats.
+`roc-stdio`. This slice is solo-versus-CPU plus hotseat; it has no online
+matchmaking or protected remote seats.
 
 ## Play
 
-Choose Coast, Draft, or Boost for each rider. In line play, enter `p1 coast`,
-`p1 draft`, or `p1 boost`, then one of the same commands for `p2`. The game
-waits for both inputs before it changes either rider, so input arrival order
-does not decide the outcome. In the browser, tap the six labelled controls
-below the board. Enter `reset` to rematch on the fixed starting grid.
+The board declares its button row for the default-controls deck:
 
-Draft on straights to build heat. A turn boost is available only with at
-least two heat. The board explains which section is active and shows pending
-choices; the touch controls wrap at 360 px.
+```text
+Buttons: [1 Coast] [2 Draft] [3 Boost] [next Next/Retry] [reset Reset]
+```
 
-The versioned `S1` snapshot is an even-length ASCII save from 4 to 100 UTF-8
-bytes: a four-byte header (`S1` plus two pending-choice digits) plus two
-choices per round for at most 48 rounds (even repeated tied drafts advance on
-turns). The journal stores resolved action pairs; replay starts from the fixed
-initial state and re-applies those pairs, falling back to `init(0)` on
-malformed snapshots. `records` publishes the current result as JSON with an
-`app_result` record. Named Roc expects (`19` in `game/Game.roc`) cover
-simultaneous input order, drafting, turn boosting and passing, finish ties,
-reset/rematch, replay, and snapshot bounds.
+Tap a button, press its key, or type the same command in the text box /
+terminal — all three take the same path. Solo text commands are `coast`,
+`draft`, and `boost` (or `1`/`2`/`3`) against the CPU, resolving a full
+round at once. `next` (aliases `rematch`, `retry`, `restart`) banks a
+win and advances, or retries the heat after a loss, tie, or mid-heat
+bail-out; `reset` starts a fresh campaign. For hotseat, enter
+`p1 coast`/`p1 draft`/`p1 boost` (or `a`/`s`/`d`) and the matching `p2`
+commands (or `j`/`k`/`l`); the game waits for both inputs before it
+changes either rider, so input arrival order does not decide the
+outcome, and the board shows only waiting/ready, never the locked-in
+choice. The touch controls wrap at 360 px.
+
+The versioned `S2` snapshot is an ASCII save: an eleven-byte header
+(`S2`, the heat digit, six banked-score digits, and two pending-choice
+digits) plus two choice digits per resolved round — at most 80 rounds
+in the slowest heat-3 race, 171 bytes total. The journal stores resolved
+action pairs; replay starts from the heat's fixed grid and re-applies
+those pairs, re-deriving distances, heat, and scores, and falls back to
+`init(0)` on malformed snapshots. Legacy `S1` snapshots (heat 1, no
+banked score) still restore. `records` publishes the current result as
+JSON with heat, finish, distances, scores, banked score, and an
+`app_result` record. Roc expects (`57` in `game/Game.roc`) cover
+simultaneous input order, drafting, surging, straight and turn boosting,
+finish ties, a full solo heat played to a win and to a loss, the whole
+three-heat campaign to the champion banner, CPU escalation, reset and
+retry, replay, legacy snapshots, and snapshot bounds.
 
 ## Platforms and capabilities
 

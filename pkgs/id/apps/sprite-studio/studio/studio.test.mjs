@@ -1,0 +1,462 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+function makeClassList() {
+  const set = new Set();
+  return {
+    add(...c) { for (const x of c) set.add(x); },
+    remove(...c) { for (const x of c) set.delete(x); },
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return Boolean(force);
+    },
+    contains(c) { return set.has(c); },
+  };
+}
+
+function makeElement(tag = 'div', id = '') {
+  const listeners = new Map();
+  let rect = { left: 0, top: 0, width: 240, height: 240 };
+  let lastImageData = null;
+  let putCount = 0;
+  let clickCount = 0;
+  const el = {
+    id,
+    tagName: tag.toUpperCase(),
+    textContent: '',
+    value: '',
+    title: '',
+    hidden: false,
+    disabled: false,
+    open: false,
+    width: 24,
+    height: 24,
+    checked: false,
+    placeholder: '',
+    dataset: {},
+    style: {},
+    children: [],
+    options: [],
+    files: [],
+    classList: makeClassList(),
+    attributes: new Map(),
+    setAttribute(k, v) { this.attributes.set(k, String(v)); },
+    getAttribute(k) { return this.attributes.get(k) ?? null; },
+    hasAttribute(k) { return this.attributes.has(k); },
+    removeAttribute(k) { this.attributes.delete(k); },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    add(opt) { this.options.push(opt); if (!this.value) this.value = opt.value; },
+    close() { this.open = false; this.onclose?.(); },
+    showModal() { this.open = true; },
+    focus() {},
+    scrollIntoView() {},
+    closest() { return makeElement('details'); },
+    querySelector() { return makeElement('p'); },
+    querySelectorAll() { return this.children; },
+    getBoundingClientRect() { return rect; },
+    _setRect(r) { rect = r; },
+    _getLastImageData() { return lastImageData; },
+    _getPutCount() { return putCount; },
+    _resetPutCount() { putCount = 0; },
+    _getClickCount() { return clickCount; },
+    _resetClickCount() { clickCount = 0; },
+    click() {
+      clickCount++;
+      this.onclick?.({ target: this, preventDefault() {} });
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type);
+      if (list) listeners.set(type, list.filter(f => f !== fn));
+    },
+    dispatch(type, ev) {
+      for (const fn of listeners.get(type) || []) fn(ev);
+    },
+    getContext() {
+      return {
+        clearRect() {},
+        fillRect() {},
+        drawImage() {},
+        putImageData(img) {
+          lastImageData = img;
+          putCount++;
+        },
+        imageSmoothingEnabled: false,
+      };
+    },
+  };
+  return el;
+}
+
+const byId = new Map();
+const docListeners = new Map();
+let openDialog = false;
+
+function getEl(id) {
+  if (!byId.has(id)) {
+    const tag = id === 'draw' || id === 'mark' || id === 'mini' || id === 'preview' ? 'canvas'
+      : id === 'theme' || id === 'effect' || id === 'group' || id === 'slot' || id === 'swap' || id === 'packFilter' || id === 'filterBy' ? 'select'
+        : 'div';
+    byId.set(id, makeElement(tag, id));
+  }
+  return byId.get(id);
+}
+
+globalThis.Option = class Option {
+  constructor(text = '', value = text) {
+    this.text = text;
+    this.value = value;
+  }
+};
+globalThis.ImageData = class ImageData {
+  constructor(data, width, height) {
+    if (typeof data === 'number') {
+      this.width = data;
+      this.height = width;
+      this.data = new Uint8ClampedArray(data * width * 4);
+    } else {
+      this.data = data;
+      this.width = width;
+      this.height = height;
+    }
+  }
+};
+globalThis.location = new URL('http://localhost/studio/index.html');
+globalThis.history = { replaceState() {} };
+globalThis.innerWidth = 1024;
+globalThis.scrollY = 0;
+globalThis.requestAnimationFrame = () => 1;
+globalThis.cancelAnimationFrame = () => {};
+globalThis.confirm = () => true;
+globalThis.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+globalThis.sessionStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
+globalThis.fetch = async () => { throw new Error('offline test stub'); };
+globalThis.indexedDB = {
+  open() {
+    const req = { onerror: null };
+    queueMicrotask(() => req.onerror?.());
+    return req;
+  },
+};
+const winListeners = new Map();
+globalThis.window = globalThis;
+globalThis.addEventListener = (type, fn) => {
+  if (!winListeners.has(type)) winListeners.set(type, new Set());
+  winListeners.get(type).add(fn);
+};
+globalThis.removeEventListener = (type, fn) => {
+  winListeners.get(type)?.delete(fn);
+};
+function dispatchWin(type, ev) {
+  for (const fn of [...(winListeners.get(type) || [])]) fn(ev);
+}
+const toolButtons = ['Pen', 'Erase', 'Fill', 'Pick'].map(name => {
+  const btn = makeElement('button');
+  btn.dataset.tool = name;
+  btn.textContent = name;
+  return btn;
+});
+
+globalThis.document = {
+  body: makeElement('body'),
+  getElementById: getEl,
+  createElement: tag => makeElement(tag),
+  querySelector(sel) {
+    if (sel === 'dialog[open]') return openDialog ? makeElement('dialog') : null;
+    return null;
+  },
+  querySelectorAll(sel) {
+    if (sel === '[data-tool]') return toolButtons;
+    return [];
+  },
+  addEventListener(type, fn) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  },
+  dispatch(type, ev) {
+    for (const fn of docListeners.get(type) || []) fn(ev);
+  },
+};
+
+await import('./studio.mjs');
+
+function dispatchKey(opts) {
+  let prevented = false;
+  const ev = {
+    key: '',
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault() { prevented = true; },
+    ...opts,
+  };
+  document.dispatch('keydown', ev);
+  return prevented;
+}
+
+function selectBrush(name) {
+  const btn = toolButtons.find(c => c.dataset.tool === name);
+  assert.ok(btn, `brush button ${name} exists`);
+  btn.click();
+}
+
+test('oracle: zero-dim or non-finite canvas rect in point() safely no-ops across Pen, Erase, Fill, Pick and move', () => {
+  const draw = getEl('draw');
+  const xy = getEl('xy');
+  xy.textContent = '0, 0';
+  const badRects = [
+    { left: 0, top: 0, width: 0, height: 0 },
+    { left: 0, top: 0, width: 0, height: 240 },
+    { left: 0, top: 0, width: 240, height: 0 },
+    { left: 0, top: 0, width: Number.NaN, height: 240 },
+  ];
+  for (const brush of ['Pen', 'Erase', 'Fill', 'Pick']) {
+    selectBrush(brush);
+    for (const rect of badRects) {
+      draw._setRect(rect);
+      draw._resetPutCount();
+      let prevented = false;
+      draw.onpointerdown({
+        isPrimary: true, button: 0, pointerId: 1, clientX: 10, clientY: 10,
+        preventDefault() { prevented = true; },
+      });
+      draw.onpointermove({ isPrimary: true, pointerId: 1, clientX: 20, clientY: 20 });
+      assert.equal(prevented, false, `zero-dim ${brush} should not preventDefault`);
+      assert.equal(draw._getPutCount(), 0, `zero-dim ${brush} should not paint`);
+      assert.ok(!xy.textContent.includes('NaN'), `xy must never show NaN (got ${xy.textContent})`);
+    }
+  }
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+});
+
+test('oracle: throwing setPointerCapture with pointerup/pointercancel finishes strokes without sticking drag', () => {
+  const draw = getEl('draw');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+
+  // Stroke 1: pointerdown -> pointermove -> pointerup (no lostpointercapture fired)
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 10, clientX: 5, clientY: 5, preventDefault() {} });
+  draw.onpointermove({ isPrimary: true, pointerId: 10, clientX: 45, clientY: 5 });
+  assert.ok(draw._getPutCount() >= 2, 'stroke 1 should paint pixels despite throwing setPointerCapture');
+  draw.onpointerup({ isPrimary: true, pointerId: 10 });
+  assert.equal(getEl('status').textContent, 'Editing');
+
+  // Stroke 2 immediately after: pointerdown -> pointermove -> pointercancel (proves drag was not stuck)
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 11, clientX: 15, clientY: 25, preventDefault() {} });
+  draw.onpointermove({ isPrimary: true, pointerId: 11, clientX: 55, clientY: 25 });
+  assert.ok(draw._getPutCount() >= 2, 'stroke 2 should start cleanly after pointerup');
+  draw.onpointercancel({ isPrimary: true, pointerId: 11 });
+  assert.equal(getEl('status').textContent, 'Editing');
+
+  // Stroke 3 immediately after pointercancel succeeds too
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 12, clientX: 25, clientY: 45, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'stroke 3 should start cleanly after pointercancel');
+  draw.onpointerup({ isPrimary: true, pointerId: 12 });
+});
+
+test('oracle: secondary pointers do not abort primary stroke and pointerup+lostpointercapture refreshes once', () => {
+  const draw = getEl('draw');
+  const status = getEl('status');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+  let captured = new Set();
+  draw.setPointerCapture = id => captured.add(id);
+  draw.hasPointerCapture = id => captured.has(id);
+  draw.releasePointerCapture = id => {
+    captured.delete(id);
+    // Simulate browser firing synchronous lostpointercapture during releasePointerCapture.
+    draw.onlostpointercapture({ pointerId: id });
+  };
+
+  let editingCount = 0;
+  let statusText = '';
+  Object.defineProperty(status, 'textContent', {
+    configurable: true,
+    get() { return statusText; },
+    set(v) { statusText = v; if (v === 'Editing') editingCount++; },
+  });
+
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 1, clientX: 10, clientY: 10, preventDefault() {} });
+  // Secondary finger events must not end or disturb primary drag.
+  draw.onpointerdown({ isPrimary: false, button: 0, pointerId: 2, clientX: 200, clientY: 200, preventDefault() {} });
+  draw.onpointermove({ isPrimary: false, pointerId: 2, clientX: 210, clientY: 210 });
+  draw.onpointerup({ isPrimary: false, pointerId: 2 });
+  draw.onpointercancel({ isPrimary: false, pointerId: 2 });
+  draw.onlostpointercapture({ isPrimary: false, pointerId: 2 });
+  assert.equal(editingCount, 0, 'secondary pointer must not terminate primary stroke');
+
+  // Primary continues drawing, then finishes via pointerup + lostpointercapture.
+  const beforeMovePuts = draw._getPutCount();
+  draw.onpointermove({ isPrimary: true, pointerId: 1, clientX: 40, clientY: 10 });
+  assert.ok(draw._getPutCount() > beforeMovePuts, 'primary drag must still be active after secondary pointer events');
+  draw.onpointerup({ isPrimary: true, pointerId: 1 });
+  draw.onlostpointercapture({ isPrimary: true, pointerId: 1 });
+  assert.equal(editingCount, 1, 'refresh/Editing must run exactly once per stroke');
+
+  // Restore plain property
+  delete status.textContent;
+  status.textContent = statusText;
+});
+
+test('oracle: keyboard shortcuts ignore TEXTAREA/INPUT/SELECT/isContentEditable/null targets and fire on BODY', () => {
+  const undo = getEl('undo');
+  const redo = getEl('redo');
+  const play = getEl('play');
+  undo._resetClickCount();
+  redo._resetClickCount();
+  play._resetClickCount();
+
+  for (const target of [
+    { tagName: 'TEXTAREA' },
+    { tagName: 'textarea' },
+    { tagName: 'INPUT' },
+    { tagName: 'SELECT' },
+    { tagName: 'DIV', isContentEditable: true },
+  ]) {
+    assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target }), false);
+    assert.equal(dispatchKey({ key: 'z', ctrlKey: true, shiftKey: true, target }), false);
+    assert.equal(dispatchKey({ key: 'y', ctrlKey: true, target }), false);
+    assert.equal(dispatchKey({ key: ' ', target }), false);
+  }
+  assert.equal(undo._getClickCount(), 0);
+  assert.equal(redo._getClickCount(), 0);
+  assert.equal(play._getClickCount(), 0);
+
+  // Space on BUTTON is ignored, while null/empty target does not throw.
+  assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BUTTON' } }), false);
+  assert.equal(play._getClickCount(), 0);
+  assert.doesNotThrow(() => dispatchKey({ key: 'a', target: null }));
+  assert.doesNotThrow(() => dispatchKey({ key: 'a', target: {} }));
+
+  // Normal non-editable target triggers undo, redo, and play.
+  assert.equal(dispatchKey({ key: 'z', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(undo._getClickCount(), 1);
+  assert.equal(dispatchKey({ key: 'z', metaKey: true, shiftKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(dispatchKey({ key: 'y', ctrlKey: true, target: { tagName: 'BODY' } }), true);
+  assert.equal(redo._getClickCount(), 2);
+  assert.equal(dispatchKey({ key: ' ', target: { tagName: 'BODY' } }), true);
+  assert.equal(play._getClickCount(), 1);
+});
+
+test('oracle: throwing or missing setPointerCapture installs window pointerup/pointercancel fallback so off-canvas release never freezes touch drawing', () => {
+  const draw = getEl('draw');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+
+  // (a) Throwing setPointerCapture + off-canvas window pointerup & pointercancel releases drag cleanly.
+  draw.setPointerCapture = () => {
+    throw Object.assign(new Error('No active pointer'), { name: 'InvalidStateError' });
+  };
+  draw.hasPointerCapture = () => false;
+
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 30, clientX: 10, clientY: 10, preventDefault() {} });
+  draw.onpointermove({ isPrimary: true, pointerId: 30, clientX: 40, clientY: 10 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'window pointerup fallback must register when setPointerCapture throws');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1, 'window pointercancel fallback must register when setPointerCapture throws');
+  // Unrelated pointer release on window must not terminate active drag.
+  dispatchWin('pointerup', { isPrimary: false, pointerId: 99 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'unrelated window pointerup must not end active drag');
+  // Off-canvas release for active pointerId 30 ends drag and removes both window listeners.
+  dispatchWin('pointerup', { isPrimary: true, pointerId: 30 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'window pointerup fallback must be removed after endDrag');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'window pointercancel fallback must be removed after endDrag');
+
+  // Subsequent touch stroke (new incrementing pointerId: 31) paints normally and ends on window pointercancel.
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 31, clientX: 100, clientY: 100, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'subsequent touch stroke (pointerId: 31) must paint after off-canvas window pointerup');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1);
+  dispatchWin('pointercancel', { isPrimary: true, pointerId: 31 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'window pointerup fallback must be removed after pointercancel');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'window pointercancel fallback must be removed after pointercancel');
+
+  // (b) Missing (undefined) setPointerCapture + off-canvas window pointerup releases drag cleanly.
+  delete draw.setPointerCapture;
+  delete draw.hasPointerCapture;
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 40, clientX: 20, clientY: 20, preventDefault() {} });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 1, 'window pointerup fallback must register when setPointerCapture is undefined');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 1, 'window pointercancel fallback must register when setPointerCapture is undefined');
+  dispatchWin('pointerup', { isPrimary: true, pointerId: 40 });
+  assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'window pointerup fallback must be removed after missing-capture release');
+  assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'window pointercancel fallback must be removed after missing-capture release');
+
+  // Subsequent touch stroke (pointerId: 41) paints normally.
+  draw._resetPutCount();
+  draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 41, clientX: 60, clientY: 60, preventDefault() {} });
+  assert.ok(draw._getPutCount() >= 1, 'subsequent stroke (pointerId: 41) must paint after missing-capture off-canvas release');
+
+  // (c) Switching sprites mid-drag aborts active drag and removes window fallback listeners.
+  const gridButtons = getEl('grid').children;
+  if (gridButtons.length > 0) {
+    gridButtons[0].click();
+    assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'select() mid-drag must clean up window pointerup fallback');
+    assert.equal(winListeners.get('pointercancel')?.size ?? 0, 0, 'select() mid-drag must clean up window pointercancel fallback');
+    draw._resetPutCount();
+    draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 42, clientX: 80, clientY: 80, preventDefault() {} });
+    assert.ok(draw._getPutCount() >= 1, 'drawing after mid-drag select() must work cleanly');
+    dispatchWin('pointerup', { isPrimary: true, pointerId: 42 });
+  } else {
+    dispatchWin('pointerup', { isPrimary: true, pointerId: 41 });
+  }
+});
+
+test('oracle: F20 zoom controls scale stage width cleanly and pixel-cursor D-pad moves and paints with Undo/Redo parity', async () => {
+  const stage = getEl('stage');
+  const zoomIn = getEl('zoomIn');
+  const zoomOut = getEl('zoomOut');
+  const zoomLevel = getEl('zoomLevel');
+  const cursorToggle = getEl('cursorToggle');
+  const pixelPad = getEl('pixelPad');
+  const cursorRight = getEl('cursorRight');
+  const cursorDown = getEl('cursorDown');
+  const cursorAct = getEl('cursorAct');
+  const xy = getEl('xy');
+  const undo = getEl('undo');
+  const draw = getEl('draw');
+
+  assert.equal(zoomLevel.textContent, '100%');
+  await zoomIn.onclick();
+  assert.equal(zoomLevel.textContent, '150%');
+  assert.match(stage.style.width, /\* 1\.5\)$/);
+  await zoomOut.onclick();
+  assert.equal(zoomLevel.textContent, '100%');
+  assert.doesNotMatch(stage.style.width, /\* 1\.5\)$/);
+
+  selectBrush('Erase');
+  assert.equal(cursorAct.textContent, 'Erase');
+  selectBrush('Pen');
+  assert.equal(cursorAct.textContent, 'Paint');
+
+  await cursorToggle.onclick();
+  assert.equal(pixelPad.hidden, false);
+  const startXy = xy.textContent;
+  await cursorRight.onclick();
+  await cursorDown.onclick();
+  assert.notEqual(xy.textContent, startXy, 'D-pad movement must update pixel cursor coordinates');
+
+  draw._resetPutCount();
+  await cursorAct.onclick();
+  assert.ok(draw._getPutCount() >= 1, 'cursorAct Paint must draw onto canvas');
+  assert.equal(undo.disabled, false, 'cursorAct Paint must record an undo checkpoint');
+  await undo.onclick();
+});
+

@@ -727,6 +727,55 @@ mod tests {
     }
 
     #[test]
+    fn interchange_checkpoint_keeps_revision_and_reference_order() -> serde_json::Result<()> {
+        let fixture = json!({
+            "objects": {
+                "note": {
+                    "id": "note",
+                    "namespace": "fixture",
+                    "title": "Field notes",
+                    "body": "A durable draft",
+                    "tags": ["draft", "notes"],
+                    "owner": "fixture-author",
+                    "object_policy": {},
+                    "revision": "rev-2",
+                    "attachment": ["sample.txt", "fixture-attachment"]
+                },
+                "outline": {
+                    "id": "outline",
+                    "namespace": "fixture",
+                    "title": "Outline",
+                    "body": "",
+                    "owner": "fixture-author",
+                    "object_policy": {},
+                    "revision": "rev-1"
+                }
+            },
+            "signed_events": [
+                {"object_id": "note", "refs": ["outline", "earlier"]},
+                {"object_id": "note", "refs": ["outline", "later"]}
+            ],
+            "restored": [
+                {"object_id": "note", "source_revision": "rev-1"},
+                {"object_id": "note", "source_revision": "rev-2"}
+            ]
+        });
+        let input = serde_json::to_vec(&fixture)?;
+        let state = InterchangeState::from_persisted_bytes(&input)?;
+        let first = state.snapshot_json_bytes()?;
+        let reopened = InterchangeState::from_persisted_bytes(&first)?;
+        let second = reopened.snapshot_json_bytes()?;
+
+        let mut expected = fixture;
+        expected["objects"]["outline"]["tags"] = json!([]);
+        expected["objects"]["outline"]["attachment"] = json!(null);
+        let observed: Value = serde_json::from_slice(&first)?;
+        assert_eq!(observed, expected);
+        assert_eq!(second, first);
+        Ok(())
+    }
+
+    #[test]
     fn connected_export_objects_follow_reverse_cycles_and_duplicate_edges() {
         let events = vec![
             event("other", &["another"]),

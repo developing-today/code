@@ -80,3 +80,8 @@ row per changed row (inserted, updated, or deleted):
 
 - PostgreSQL Documentation -- `MERGE` SQL Command Reference:
   https://www.postgresql.org/docs/current/sql-merge.html
+  | Clause | Trigger Condition | Allowed Actions |
+  | --- | --- | --- |
+  | **`WHEN MATCHED [AND condition]`** | Source row joins to a target row | `UPDATE`, `DELETE`, `DO NOTHING` (condition may reference both source and target columns) |
+  | **`WHEN NOT MATCHED [BY TARGET] [AND condition]`** | Source row has no matching target row | `INSERT`, `DO NOTHING` |
+  | **`WHEN NOT MATCHED BY SOURCE [AND condition]`** | Target row has no matching source row (PostgreSQL extension beyond core SQL standard) | `UPDATE`, `DELETE`, `DO NOTHING` (subqueries can reference only original target row values) |

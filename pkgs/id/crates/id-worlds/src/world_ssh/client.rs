@@ -269,7 +269,9 @@ mod proptests {
             prop_assert_eq!(full.port, port);
 
             prop_assert!(SshTarget::from_str(&ipv6).is_err());
-            prop_assert!(SshTarget::from_str(&format!("[{ipv6}")).is_err());
+            let unclosed_ipv6 = format!("[{ipv6}");
+            let rejects_unclosed_ipv6 = SshTarget::from_str(&unclosed_ipv6).is_err();
+            prop_assert!(rejects_unclosed_ipv6, "unclosed IPv6 bracket must be rejected");
         }
 
         #[test]
@@ -284,12 +286,23 @@ mod proptests {
                 Just('\0'),
             ],
         ) {
-            prop_assert!(SshTarget::from_str(&format!("{host}:0")).is_err());
+            let zero_port = format!("{host}:0");
+            let rejects_zero_port = SshTarget::from_str(&zero_port).is_err();
+            prop_assert!(rejects_zero_port, "port zero must be rejected");
             prop_assert!(SshTarget::from_str(&format!("[::1]:0")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("@{host}")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("{host}@")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("user{bad}name@{host}")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("{host}{bad}tail")).is_err());
+            let empty_user = format!("@{host}");
+            let rejects_empty_user = SshTarget::from_str(&empty_user).is_err();
+            prop_assert!(rejects_empty_user, "an empty user must be rejected");
+            let empty_host = format!("{host}@");
+            let rejects_empty_host = SshTarget::from_str(&empty_host).is_err();
+            prop_assert!(rejects_empty_host, "an empty host must be rejected");
+            let bad_user = format!("user{bad}name@{host}");
+            let rejects_bad_user = SshTarget::from_str(&bad_user).is_err();
+            prop_assert!(rejects_bad_user, "control characters in the user must be rejected");
+
+            let bad_host = format!("{host}{bad}tail");
+            let rejects_bad_host = SshTarget::from_str(&bad_host).is_err();
+            prop_assert!(rejects_bad_host, "control characters in the host must be rejected");
         }
 
         #[test]

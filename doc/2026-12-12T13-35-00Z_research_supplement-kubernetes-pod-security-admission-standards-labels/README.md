@@ -65,3 +65,11 @@ restricted` with explicit `v1.XX` version labels as the migration bridge to
    Seccomp**: Bake numeric `USER` directives and drop `ALL` Linux capabilities
    in base images and Helm/Kustomize templates so new services pass `restricted`
    from day one.
+   | Dimension | Values / Labels | Control-Plane Behavior |
+   | --- | --- | --- |
+   | **Security Levels** | `privileged` (unrestricted), `baseline` (blocks known privilege escalations), `restricted` (hardening best practices: `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`) | Applied to every Pod created in the labeled namespace |
+   | **`enforce` Mode** | `pod-security.kubernetes.io/enforce: <level>` | Rejects violating **Pods** at admission |
+   | **`audit` Mode** | `pod-security.kubernetes.io/audit: <level>` | Allows the resource but attaches an audit annotation to the API server audit log |
+   | **`warn` Mode** | `pod-security.kubernetes.io/warn: <level>` | Allows the resource and returns a user-facing warning to clients (e.g., `kubectl`) |
+   | **Version Pinning** | `pod-security.kubernetes.io/<mode>-version: v1.XX` (or `latest`) | Pins policy checks to a specific Kubernetes minor version so cluster upgrades do not tighten enforcement unexpectedly |
+   restricted`with explicit`v1.XX` version labels as the migration bridge to

@@ -1,16 +1,19 @@
 # Roc app conventions
 
-Source: `pkgs/id/apps/*/` (the 375 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/apps/*/` (the 379 packaged apps), `pkgs/id/packages/id-app-kit/`, `pkgs/id/packages/id-midway-kit/`, `pkgs/id/packages/id-utility-kit/` and `pkgs/id/scripts/roc-check-apps.sh` — provenance only; this chapter is complete without following it.
 
 Every packaged Roc app under `pkgs/id/apps/` has the same shape. Its rules
 live in one platform-agnostic package. Each host gets a thin `main.roc`, and
 the shared kits supply the plumbing that apps used to copy. Follow this shape
 for a new app, so the checks, the roster and the playthroughs can find it
-without special cases. `python3 scripts/roc-kit.py new <dir> --template game` starts a
-seeded game already on `Rng`, `Tape`, `Record`, `Commands` and `Panel`. `--template tool`
-starts a calculator with the workspace kit's presets, history, comparison
-and export. `--template board` starts a seeded board puzzle that reads clicks
-with `Pointer.read` and typed moves in a terminal. [Shared Roc helpers](roc-shared-helpers.md) lists the
+without special cases. `python3 scripts/roc-kit.py new <dir>` defaults to
+`--template editor` (a one-line editor), and also accepts `--template live` (a
+live two-pilot river game), `--template game` (a seeded game already on `Rng`,
+`Tape`, `Record`, `Commands` and `Panel`), `--template tool` (a calculator with
+the workspace kit's presets, history, comparison and export), `--template board`
+(a seeded board puzzle that reads clicks with `Pointer.read` and typed moves in
+a terminal), and `--template table` (a four-seat card game with private hands,
+a committed shuffle and a replayed save). [Shared Roc helpers](roc-shared-helpers.md) lists the
 calls this page refers to.
 
 ## Directory layout
@@ -46,6 +49,9 @@ program : {
 }
 ```
 
+`wants` returns `"{}"` when the program needs no host capability, the
+same text that `RunEnvelope.encode_wants(RunEnvelope.wants_none)` gives; the
+`v`, `subscribe` and `requests` keys may all be left out when empty.
 `init` takes a seed and must not read a clock or entropy. `update` takes
 the participant id and one line or JSON event. `snapshot` and `restore` must
 round-trip: `restore(snapshot(m))` gives back `m`, and any text that does

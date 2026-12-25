@@ -63,3 +63,16 @@
 - **Dedupe evidence**: Checked open architecture/store issues; no conformance gate enforces zero silent cross-port emulation.
 - **Acceptance sketch**:
   1. Add trait/conformance checks verifying each adapter declares its exact port set and returns typed `Unsupported` for unimplemented ports.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0013` | 1 | **Clustered -> Packet Y1-A** | One `/id-sync/1` ALPN handshake with range transfer as a method inside it through a per-call lock store seam (replacing `/iroh-meta/3` + `/id-envelope/1`). |
+     | `IDEA-0014` | 1 | **Clustered -> Packet Y1-D** | Strict store-port boundaries (record, blob, event, world, object-bucket, message-stream, transport): serve one port or return structured unsupported, never silently emulate. |
+     | `IDEA-0188` | 3 | **Clustered -> Packet Y1-C** | Real event and blob read-access policy for shared knowledge layer (writer-set views are not read access control). |
+     | `IDEA-0190` | 3 | **Clustered -> Packet Y1-B** | Anti-entropy merging mechanism beyond conflict reports (S1.39, `b09_anti_entropy.rs:40`). |
+     | `IDEA-0198` | 3 | **Clustered -> Packet Y1-B** | Heads rule: cap 32, author's latest always named, merge on overflow to bound storm costs. |
+     | `IDEA-0202` | 3 | **Clustered -> Packet Y1-B** | Lazy history with `recent:N` welcome (default 32, 128 churn preset) for new members. |
+     | `IDEA-0206` | 3 | **Clustered -> Packet Y1-C** | Partial replication with existence privacy (`#5800`): references to unheld objects are a designed state, not an error. |
+     | `IDEA-0207` | 3 | **Clustered -> Packet Y1-A** | Production group-sync initiator with difference estimator and persisted per-topic/peer sync completion (`sync_method.rs:18`). |
+     | `IDEA-0208` | 3 | **Clustered -> Packet Y1-A** | Wire `SyncMethod::Range` under unified handshake through a per-call lock store seam rather than a global store lock. |
+     | `IDEA-0216` | 3 | **Clustered -> Packet Y1-A** | Sync method crossover: Range above ~3.5%, LogSync below, with K and T kept local and validated. |
+     | `IDEA-0504` | 2 | **Clustered -> Packet Y1-C** | Scoped comparison fixture: Willow area-of-interest vs B09 anti-entropy on disclosed-fields transcripts (indistinguishable outside grant). |

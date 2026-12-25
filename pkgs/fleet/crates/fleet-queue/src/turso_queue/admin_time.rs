@@ -18,14 +18,25 @@ use super::*;
 /// anything else; an unparseable `until` is never due, so a
 /// malformed condition surfaces instead of releasing early.
 pub(crate) fn time_until_unix(raw: &str) -> Option<i64> {
+    if !raw.is_ascii() {
+        return None;
+    }
     let (head, offset_secs) = if let Some(h) = raw.strip_suffix('Z') {
         (h, 0i64)
     } else if raw.len() > 6 {
         let (h, off) = raw.split_at(raw.len() - 6);
         let bytes = off.as_bytes();
         if (bytes[0] == b'+' || bytes[0] == b'-') && bytes[3] == b':' {
+            if !off[1..3].bytes().all(|b| b.is_ascii_digit())
+                || !off[4..6].bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
             let oh: i64 = off[1..3].parse().ok()?;
             let om: i64 = off[4..6].parse().ok()?;
+            if oh > 23 || om > 59 {
+                return None;
+            }
             let sign = if bytes[0] == b'-' { -1 } else { 1 };
             (h, sign * (oh * 3600 + om * 60))
         } else {
@@ -39,7 +50,7 @@ pub(crate) fn time_until_unix(raw: &str) -> Option<i64> {
         Some(_) => return None,
         None => head,
     };
-    iso_to_unix(head).map(|u| u - offset_secs)
+    iso_to_unix(head).and_then(|u| u.checked_sub(offset_secs))
 }
 
 /// The #14212 time recheck verdict for one row — the pure
@@ -98,7 +109,9 @@ pub(crate) fn time_recheck_one(
     row: &Value,
     now_unix_v: i64,
 ) -> Result<&'static str, TErr> {
-    let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let Some(id) = row.get("id").and_then(|v| v.as_i64()).filter(|&id| id > 0) else {
+        return Ok("not_applicable");
+    };
     match time_recheck_verdict(row, now_unix_v) {
         TimeRecheck::NotApplicable => Ok("not_applicable"),
         TimeRecheck::NotDue => Ok("not_due"),
@@ -146,14 +159,15 @@ pub(crate) fn time_recheck_one(
 /// time_recheck_verdict's, so both stored timestamp shapes are
 /// judged by parsed instant, never by text order.
 pub fn run_time_rechecks(t: &TursoBackend, limit: i64) -> Result<Value, TErr> {
+    let bounded_limit = limit.clamp(0, 10_000);
     let rows = t.query_objs(
         &format!(
             "SELECT {TASK_COLS} FROM tasks WHERE status = 'blocked' \
              AND ready_condition IS NOT NULL \
              AND json_extract(ready_condition, '$.kind') = 'time' \
-             ORDER BY updated_at ASC LIMIT {limit}"
+             ORDER BY updated_at ASC LIMIT ?"
         ),
-        &[],
+        &[Arg::Int(bounded_limit)],
         &TASK_JSON_COLS,
     )?;
     let now_unix_v = now_unix();
@@ -203,5 +217,33 @@ pub(crate) fn verb_time_recheck(t: &TursoBackend, req: &Value) -> Value {
     match work {
         Ok(v) => ok(json!({"row": v})),
         Err(e) => terr(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_until_unix_rejects_out_of_range_offsets_and_non_ascii() {
+        let base = time_until_unix("2026-11-16T00:14:04Z");
+        assert!(base.is_some());
+        assert_eq!(time_until_unix("2026-11-16T00:14:04.123456+00:00"), base);
+        assert_eq!(time_until_unix("2026-11-16T02:14:04+02:00"), base);
+        for bad in [
+            "2026-11-16T00:14:04+24:00",
+            "2026-11-16T00:14:04+00:60",
+            "2026-11-16T00:14:04+99:99",
+            "2026-11-16T00:14:04+-1:00",
+            "2026-11-16T00:14:04.Z",
+            "2026-11-16T00:14:04.abcZ",
+            "2026-11-16T00:14:04é+00:00",
+        ] {
+            assert_eq!(
+                time_until_unix(bad),
+                None,
+                "expected {bad:?} to be rejected"
+            );
+        }
     }
 }

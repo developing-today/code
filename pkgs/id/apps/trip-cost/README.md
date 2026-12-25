@@ -22,6 +22,7 @@ Use `example` to try the sample, `help` for usage, or `reset` to clear the calcu
 
 Declared in `app.toml`:
 
+- Identity & program: `id = "trip-cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - Route: `/trip-cost` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`
@@ -33,9 +34,32 @@ Declared in `app.toml`:
 Run in the pinned ID build environment from `pkgs/id/apps/trip-cost/`:
 
 ```sh
-roc test core/main.roc        # 26 expect checks in core/App.roc
+roc test core/main.roc        # 34 expect checks in core/App.roc
 bash program/build.sh         # builds program/trip-cost.wasm
 bash web/build.sh             # builds web/trip-cost-web.wasm
 bash stdio/build.sh           # builds stdio/trip-cost-stdio
 node test-web.mjs             # web WASM adapter test
 ```
+
+## Challenge mode
+
+Type `play` for the 8-job arcade challenge: exact fuel cost in cents
+for eight escalating trips (miles, mpg and price per gallon given).
+Answer exactly with `answer <n>` (or a bare number, or set a pick
+with `++`/`+`/`+5` and `--`/`-`/`-5` - steps of 1000/100/5 that snap
+to their step, so every exact answer is reachable with buttons alone -
+then `answer`); too low falls short and too high overshoots. Three
+tries per job, three lives per campaign, streak bonuses, and three
+staged `hint`s per job that shave 15 points each off the award.
+`undo` restores only the pick - tries, hints, score and lives stand,
+and a finished campaign cannot be undone. `next` restarts after a win
+or loss (final grade S/A/B/C), and `quit` returns to the calculator,
+which (example included) is paused mid-job so it cannot leak an
+answer. Unknown words change nothing. The declared button row
+(`[Play] [Answer] [++] [+] [+5] [-5] [-] [--] [Hint] [Undo] [Next]
+[Quit] [Reset]`) and Panel actions drive the same commands as the
+text box and terminal; capitalised and bracketed labels work too. A
+running campaign is carried in the snapshot as a trailing `game ...`
+record and is validated as a reachable state on restore (score caps
+per cleared job, sane lives/tries/streak); legacy calculator
+snapshots restore unchanged.

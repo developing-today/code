@@ -23,3 +23,8 @@ To prevent a single root node from becoming a fan-in bottleneck across hundreds 
 
 - Abraham et al., _Scuba: Diving into Data at Facebook_, PVLDB Vol. 6, No. 11 (2013), pp. 1057--1067: https://research.facebook.com/publications/scuba-diving-into-data-at-facebook/
 - CMU 15-799 Paper PDF Mirror: https://15799.courses.cs.cmu.edu/fall2013/static/papers/p767-wiener.pdf
+  Scuba (Abraham et al., _PVLDB 2013_) is Facebook's distributed in-memory analytical database built for sub-second interactive ad-hoc queries over live operational telemetry (code regression analysis, bug monitoring, performance debugging, and trend spotting across 1,000+ tables):
+
+3. **Timeout-bounded availability**: When all children respond _or_ the query timeout expires, the Aggregator stops waiting and returns the consolidated partial result together with response-coverage statistics -- prioritizing interactive sub-second responsiveness over waiting indefinitely for stragglers or failed nodes.
+
+- Abraham et al., _Scuba: Diving into Data at Facebook_, PVLDB Vol. 6, No. 11 (2013), pp. 1057--1067: https://research.facebook.com/publications/scuba-diving-into-data-at-facebook/

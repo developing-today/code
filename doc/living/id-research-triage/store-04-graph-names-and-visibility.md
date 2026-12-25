@@ -63,3 +63,15 @@
 - **Acceptance sketch**:
   1. Implement head-based backlink query projection and provenance-linked note-fork objects.
   2. Add local per-store friendly-name index with ambiguity ranking and cross-store fan-out resolution hook.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0029` | 2 | **Superseded / closed (`#13880`, `#14037` closed)** | Both the unifying epic `#13880` and core graph app `#14037` are now closed. |
+     | `IDEA-0156` | 3 | **Clustered -> Packet S4-D** | Backlinks as head-based projections (not stored data) and note forks as first-class graph objects with provenance. |
+     | `IDEA-0158` | 3 | **Clustered -> Packet S4-B** | Boundary design later steps (`#5683`): storage, subject evidence evaluation, and enforcement (`boundary.rs:7`). |
+     | `IDEA-0161` | 3 | **Clustered -> Packet S4-B** | Derived-visibility profiles per reader class (strict readers observe identical IDs/counts/cursors/rank when stores differ only by protected facts). |
+     | `IDEA-0166` | 3 | **Clustered -> Packet S4-D** | Friendly names v2 with cross-store fan-out (`#2259` lineage). |
+     | `IDEA-0167` | 3 | **Clustered -> Packet S4-D** | Friendly-name references resolved against a local per-store index with ranked candidates and explicit ambiguity rendering states. |
+     | `IDEA-0177` | 3 | **Clustered -> Packet S4-B** | Persist grants in the store layer (`grant_authority.rs:27` currently only reads; later slice of `#14790`). |
+     | `IDEA-0179` | 3 | **Clustered -> Packet S4-C** | Private inbox profile (mailbox authority bound to recipient/purpose/expiry/limits, deposit vs list/read separation, expiry clearing). |
+     | `IDEA-0568` | 1 | **Deduped -> open `#21519`** | `GraphIndex` retraction table and query integration are tracked in `#21519` (note: secondary covering tables `graph_type_time`, `graph_author_seq`, `graph_willow_3d` should be verified/included in `#21519`). |
+     | `IDEA-0637` | 3 | **Clustered -> Packet S4-A** | Throttled background expand-contract migration runner for multi-TB hubs (resumable watermark checkpoints, bounded `QuotaCap` IOPS, original v1 bytes preserved, instant rollback). |

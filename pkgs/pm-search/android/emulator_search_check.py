@@ -30,8 +30,9 @@ def adb(*args, **kwargs):
 
 
 def dump(name):
-    out = adb("exec-out", "uiautomator", "dump", "/dev/tty",
-              capture_output=True, text=True).stdout
+    out = adb(
+        "exec-out", "uiautomator", "dump", "/dev/tty", capture_output=True, text=True
+    ).stdout
     with open(os.path.join(WORKSPACE, name), "w") as fh:
         fh.write(out)
     return out
@@ -39,7 +40,8 @@ def dump(name):
 
 def center(xml, pred):
     for match in re.finditer(
-            r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml):
+        r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml
+    ):
         if pred(match.group(0)):
             x1, y1, x2, y2 = (int(match.group(i)) for i in range(1, 5))
             return (x1 + x2) // 2, (y1 + y2) // 2
@@ -52,12 +54,33 @@ def tap(point):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: emulator_search_check.py \"<query>\"")
+        print('usage: emulator_search_check.py "<query>"')
         return 1
     query = sys.argv[1]
 
-    xml = dump("ui-step1.xml")
-    field = center(xml, lambda n: "android.widget.EditText" in n)
+    # Wait for the app's own hierarchy: under emulator load the first
+    # dumps can catch a system ANR dialog ("Pixel Launcher isn't
+    # responding", run 51654409693) instead of the app. Dismiss such
+    # dialogs via their Wait button and keep polling.
+    field = None
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        xml = dump("ui-step1.xml")
+        if "isn't responding" in xml:
+            wait = center(xml, lambda n: re.search(r'text="Wait"', n) is not None)
+            if wait:
+                tap(wait)
+            time.sleep(3)
+            continue
+        field = center(
+            xml,
+            lambda n: (
+                "android.widget.EditText" in n and 'package="today.developing.pm"' in n
+            ),
+        )
+        if field:
+            break
+        time.sleep(5)
     if not field:
         print("EditText not found")
         return 1
@@ -66,8 +89,15 @@ def main():
     time.sleep(1)
 
     xml = dump("ui-step2.xml")
+    # The Material theme renders button text all-caps and uiautomator
+    # reports the transformed text ("SEARCH"), so match loosely.
     button = center(
-        xml, lambda n: 'text="Search"' in n and "android.widget.Button" in n)
+        xml,
+        lambda n: (
+            "android.widget.Button" in n
+            and re.search(r'text="search"', n, re.IGNORECASE) is not None
+        ),
+    )
     if not button:
         print("Search button not found")
         return 1

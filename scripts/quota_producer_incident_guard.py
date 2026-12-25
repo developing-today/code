@@ -36,7 +36,8 @@ def should_escalate(consecutive_failures, rungs_exhausted, incident_open):
     if not rungs_exhausted:
         return False
     if isinstance(consecutive_failures, bool) or not isinstance(
-            consecutive_failures, int):
+        consecutive_failures, int
+    ):
         return False
     return consecutive_failures >= ESCALATE_AFTER
 
@@ -49,10 +50,8 @@ def next_state(state, recovered):
 
 
 def _self_check():
-    assert classify("subscription_quota object missing") == \
-        "quota-object-missing"
-    assert classify("CDP unreachable: ECONNREFUSED") == \
-        "producer-unreachable"
+    assert classify("subscription_quota object missing") == "quota-object-missing"
+    assert classify("CDP unreachable: ECONNREFUSED") == "producer-unreachable"
     assert should_escalate(7, True, False)
     assert not should_escalate(7, True, True)
     assert not should_escalate(6, True, False)

@@ -142,8 +142,7 @@ pub struct GatePolicy {
 }
 
 impl Default for GatePolicy {
-    /// Admits every domain; payload budget is the profile
-    /// dispatch's default content budget.
+    /// Admits every valid signing domain with the profile's default payload budget.
     fn default() -> Self {
         Self {
             admitted_domains: BTreeSet::new(),
@@ -153,8 +152,8 @@ impl Default for GatePolicy {
 }
 
 impl GatePolicy {
-    /// A policy admitting only `domains` (an empty set admits
-    /// every domain) with the default payload budget.
+    /// Restrict valid signing domains to exact members of `domains`.
+    /// An empty set admits every valid domain. Uses the default payload budget.
     #[must_use]
     pub fn admitting(domains: impl IntoIterator<Item = String>) -> Self {
         Self {
@@ -178,11 +177,14 @@ impl GatePolicy {
         self
     }
 
-    /// Whether `domain` is admitted (every domain is, when the
-    /// admitted set is empty).
+    /// A signing domain must be nonempty and contain only graphic ASCII bytes
+    /// (0x21 through 0x7e), even if explicitly listed. An empty set admits all
+    /// valid domains. Otherwise membership is exact.
     #[must_use]
     pub fn admits_domain(&self, domain: &str) -> bool {
-        self.admitted_domains.is_empty() || self.admitted_domains.contains(domain)
+        !domain.is_empty()
+            && domain.bytes().all(|byte| byte.is_ascii_graphic())
+            && (self.admitted_domains.is_empty() || self.admitted_domains.contains(domain))
     }
 
     /// The payload size budget in bytes.
@@ -375,11 +377,11 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }
@@ -475,6 +477,14 @@ pub struct AdmissionGate {
     directory: Box<dyn SignerDirectory>,
     authorizer: Box<dyn AdmissionAuthorizer>,
     dispatch: ProfileDispatch,
+}
+
+impl fmt::Debug for AdmissionGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmissionGate")
+            .field("policy", &self.policy)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AdmissionGate {
@@ -711,7 +721,10 @@ impl AdmissionGate {
 
 #[cfg(test)]
 mod gate_policy_budget_tests {
-    use super::{DEFAULT_MAX_CONTENT_BYTES, GatePolicy};
+    use super::{
+        AdmissionGate, DEFAULT_MAX_CONTENT_BYTES, GatePolicy, ScopeBindingAuthorizer,
+        StaticSignerDirectory,
+    };
 
     #[test]
     fn policy_budget_cannot_exceed_the_hard_budget() {
@@ -727,6 +740,29 @@ mod gate_policy_budget_tests {
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
         let policy = GatePolicy::default().with_max_payload_bytes(1024);
         assert_eq!(policy.max_payload_bytes(), 1024);
+    }
+
+    #[test]
+    fn policy_rejects_empty_and_non_graphic_domains_even_under_wildcard() {
+        let policy = GatePolicy::default();
+        assert!(policy.admits_domain("id.events/v1"));
+        for bad in ["", " ", " id.events", "id.events ", "id.events\n", "id\0"] {
+            assert!(
+                !policy.admits_domain(bad),
+                "bad domain {bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn admission_gate_implements_debug() {
+        let gate = AdmissionGate::new(
+            GatePolicy::default(),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let formatted = format!("{gate:?}");
+        assert!(formatted.contains("AdmissionGate"));
     }
 }
 

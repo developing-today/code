@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/lumber-boardfoot-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const fixed = (n, places) => {
@@ -17,8 +19,13 @@ function check(command, expected) {
   app.update(1, command);
   const lines = app.records().lines;
   assert.deepEqual(lines, expected, command);
-  assert.equal(app.snapshot(), command);
+  // Job set 1 snapshots are the bare command; other seeded sets append
+  // one additive `variant <n>` record.
+  assert.match(snapshotBody(app.snapshot()), new RegExp("^" + command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "( variant [1-3])?$"), command);
+  const snap = app.snapshot();
   app.update(1, "reset");
+  app.restore(snap);
+  assert.deepEqual(app.records().lines, lines, command);
   app.restore(command);
   assert.deepEqual(app.records().lines, lines, command);
   tested++;

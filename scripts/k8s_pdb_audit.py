@@ -14,6 +14,7 @@ percentages out of range, an empty selector ({} selects every pod
 in the namespace), and maxUnavailable: 0 (no voluntary disruption
 ever allowed).
 """
+
 import sys
 
 __all__ = ["audit_pdbs", "selectors_overlap", "VALID_POLICIES"]
@@ -49,18 +50,15 @@ def selectors_overlap(a, b):
         if la[key] != lb[key]:
             return False
     for expr in _match_expressions(a) + _match_expressions(b):
-        if expr.get("operator") not in ("In", "NotIn",
-                                        "Exists", "DoesNotExist"):
+        if expr.get("operator") not in ("In", "NotIn", "Exists", "DoesNotExist"):
             return True
     for side, other_labels in ((a, lb), (b, la)):
         for expr in _match_expressions(side):
             key, op = expr.get("key"), expr.get("operator")
             values = expr.get("values") or []
-            if op == "In" and key in other_labels \
-                    and other_labels[key] not in values:
+            if op == "In" and key in other_labels and other_labels[key] not in values:
                 return False
-            if op == "NotIn" and key in other_labels \
-                    and other_labels[key] in values:
+            if op == "NotIn" and key in other_labels and other_labels[key] in values:
                 return False
             if op == "DoesNotExist" and key in other_labels:
                 return False
@@ -74,8 +72,7 @@ def _percent_ok(value):
         except ValueError:
             return False
         return 0 <= pct <= 100
-    return isinstance(value, int) and not isinstance(value, bool) \
-        and value >= 0
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def audit_pdbs(pdbs):
@@ -92,19 +89,22 @@ def audit_pdbs(pdbs):
         if policy is not None and policy not in VALID_POLICIES:
             findings.append(
                 f"{name}: unhealthyPodEvictionPolicy {policy!r} not "
-                f"one of {VALID_POLICIES}")
-        stateless = pdb.get("stateless") or \
-            pdb.get("workload_kind") in _STATELESS_KINDS
+                f"one of {VALID_POLICIES}"
+            )
+        stateless = pdb.get("stateless") or pdb.get("workload_kind") in _STATELESS_KINDS
         if stateless and policy != "AlwaysAllow":
             findings.append(
                 f"{name}: stateless PDB on "
                 f"{policy or 'default IfHealthyBudget'}: unhealthy "
-                "pods block drains; set AlwaysAllow")
-        if pdb.get("minAvailable") is not None \
-                and pdb.get("maxUnavailable") is not None:
+                "pods block drains; set AlwaysAllow"
+            )
+        if (
+            pdb.get("minAvailable") is not None
+            and pdb.get("maxUnavailable") is not None
+        ):
             findings.append(
-                f"{name}: minAvailable and maxUnavailable are "
-                "mutually exclusive")
+                f"{name}: minAvailable and maxUnavailable are mutually exclusive"
+            )
         for field in ("minAvailable", "maxUnavailable"):
             value = pdb.get(field)
             if value is not None and not _percent_ok(value):
@@ -112,32 +112,38 @@ def audit_pdbs(pdbs):
         if pdb.get("maxUnavailable") in (0, "0", "0%"):
             findings.append(
                 f"{name}: maxUnavailable 0 forbids every voluntary "
-                "disruption, including node drains")
+                "disruption, including node drains"
+            )
         labels = _match_labels(pdb)
-        if labels is not None and not labels \
-                and not _match_expressions(pdb):
+        if labels is not None and not labels and not _match_expressions(pdb):
             findings.append(
-                f"{name}: empty selector {{}} selects every pod in "
-                "the namespace")
+                f"{name}: empty selector {{}} selects every pod in the namespace"
+            )
     for i, a in enumerate(pdbs):
-        for b in pdbs[i + 1:]:
-            if a.get("namespace", "default") \
-                    != b.get("namespace", "default"):
+        for b in pdbs[i + 1 :]:
+            if a.get("namespace", "default") != b.get("namespace", "default"):
                 continue
             if selectors_overlap(a, b):
                 findings.append(
                     f"{a.get('name', '?')} and {b.get('name', '?')} "
                     f"select overlapping pods in namespace "
                     f"{a.get('namespace', 'default')}: eviction API "
-                    "refuses pods matched by multiple PDBs")
+                    "refuses pods matched by multiple PDBs"
+                )
     return findings
 
 
 def _self_check():
-    good = [{"name": "web", "namespace": "prod",
-             "selector": {"matchLabels": {"app": "web"}},
-             "minAvailable": 1, "workload_kind": "Deployment",
-             "unhealthyPodEvictionPolicy": "AlwaysAllow"}]
+    good = [
+        {
+            "name": "web",
+            "namespace": "prod",
+            "selector": {"matchLabels": {"app": "web"}},
+            "minAvailable": 1,
+            "workload_kind": "Deployment",
+            "unhealthyPodEvictionPolicy": "AlwaysAllow",
+        }
+    ]
     assert audit_pdbs(good) == []
     bad = [dict(good[0], unhealthyPodEvictionPolicy=None)]
     assert audit_pdbs(bad)

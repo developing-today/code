@@ -52,3 +52,9 @@ RFC 9485 Section 5 specifies exact mechanical rewrites for compiling a validated
 
 - RFC 9485: I-Regexp: An Interoperable Regular Expression Format: https://www.rfc-editor.org/info/rfc9485/
 - IETF Datatracker Draft Archive (`draft-ietf-jsonpath-iregexp-08`): https://datatracker.ietf.org/doc/draft-ietf-jsonpath-iregexp/08/
+  | Omitted Feature | Rationale |
+  | --- | --- |
+  | Capture groups, backreferences, lookahead/lookbehind | Boolean-only matching does not need submatch extraction; backreferences break linear-time automata engines (such as RE2). |
+  | Character class subtraction | Present in XSD regexps, absent in most mainstream parsing-regexp libraries. |
+  | Unicode blocks (`\p{IsBasicLatin}`, etc.) | Poorly and inconsistently supported across standard libraries compared to General Categories. |
+  | Explicit anchors (`^`, `$`, `\A`, `\z`, `\b`) | Implicit full-string matching removes anchor dialect ambiguity. |

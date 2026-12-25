@@ -25,3 +25,9 @@ RFC 4253 Section 8 point 3 contained an off-by-one boundary error when specifyin
 1. **Enforce strict open-interval bounds (`1 < pubkey < p - 1`)** in every finite-field DH implementation, never trusting legacy `[1, p - 1]` text from RFC 4253.
 2. **Prefer modern elliptic-curve KEX (e.g., Curve25519 / RFC 8731) ahead of MODP**, keeping RFC 8268 SHA-2 MODP groups strictly as fallback interoperability options and disabling 1024-bit SHA-1 groups.
 3. **Fail closed on malformed peer keys**: a single out-of-range `e` or `f` must terminate the SSH KEX handshake rather than falling back or clamping.
+
+- **Primary Source**: M. Baushke, _More Modular Exponentiation (MODP) Diffie-Hellman (DH) Key Exchange (KEX) Groups for Secure Shell (SSH)_, RFC 8268 (Standards Track, December 2017; updates RFC 4250 and RFC 4253), https://www.rfc-editor.org/info/rfc8268/
+  | Specification | Peer Public Key Rule | Security Consequence |
+  | --- | --- | --- |
+  | RFC 4253 Section 8 (erroneous) | Closed interval `[1, p - 1]` | Permitted `e = 1` or `e = p - 1`, allowing a malicious peer to force the shared secret into the trivial two-element subgroup `{1, p - 1}`. |
+  | RFC 8268 Section 4 (amended) | Strict open interval `1 < e < p - 1` and `1 < f < p - 1` | Excludes both endpoints; values outside these bounds MUST NOT be sent or accepted, and any violation MUST fail the key exchange immediately. |

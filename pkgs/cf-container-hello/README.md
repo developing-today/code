@@ -9,6 +9,10 @@ byte-for-byte into our account registry as `hello-world:v1`).
 Routes:
 
 - `/` — singleton HelloContainer (official image, default instance type)
+- `/name/<name>` — named HelloContainer instance via
+  `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
+  (returns HTTP 400 `{"error":"malformed percent-encoding in name"}`
+  on malformed percent-encoding; `#2720`)
 - `/lite` — HelloLite (official image, instance_type "lite")
 - `/probe` — CrawlerProbe: the Lab Ops Hub crawler image inside a fresh
   container application (the isolation probe that split "our image" from
@@ -76,7 +80,7 @@ the Worker's fail-closed gate sits before every container forward.
 - **Nightly tests (`.github/workflows/cf-container-hello.yml`):** runs
   `npm test` (with `pkgs/lab-ops-hub/container/requirements.txt`) daily at
   `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (`#1439`, `#17379`;
-  tracked in `doc/fleet-schedule-registry.md` Surface 6).
+  tracked in `doc/fleet-schedule-registry.md` Surface 4).
 - **Automatic release (`.github/workflows/cf-container-hello-deploy.yml`):**
   triggers on `main` pushes touching `pkgs/cf-container-hello/**` (and on
   `workflow_dispatch`), delegating to

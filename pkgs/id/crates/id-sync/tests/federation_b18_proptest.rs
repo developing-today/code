@@ -213,7 +213,7 @@ proptest! {
 
         let expires_at = now.saturating_add(ttl);
         let query = Query {
-            request_id,
+            request_id: b20_request_identity::RequestId(request_id),
             origin,
             scope,
             terms: b"needle".to_vec(),
@@ -253,7 +253,7 @@ proptest! {
         prop_assert!(gate.send(allowed_peer, disc, now).is_ok());
         prop_assert_eq!(gate.sent().len(), 1);
         prop_assert_eq!(gate.sent()[0].peer, allowed_peer);
-        prop_assert_eq!(gate.sent()[0].fields, disc.fields());
+        prop_assert_eq!(&gate.sent()[0].fields, &disc.fields());
 
         gate.prune(expires_at);
         prop_assert_eq!(gate.held(), 0);

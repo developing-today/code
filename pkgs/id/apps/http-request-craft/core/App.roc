@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Panel
 import graph.Graph
 import lib.RocJson
@@ -17,7 +18,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -57,6 +58,17 @@ Model : {
     result : List(Str),
     message : Str,
     ok : Bool,
+    game_level : U64,
+    game_score : U64,
+    game_lives : U64,
+    game_tries : U64,
+    game_status : U64,
+    game_hints : U64,
+    game_streak : U64,
+    game_pick : U64,
+    game_seed : U64,
+    game_cycle : U64,
+    game_debt : U64,
 }
 
 title : Str
@@ -66,7 +78,7 @@ app_id : Str
 app_id = "http-request-craft"
 
 help_text : Str
-help_text = "Commands: method <GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS>, url <url>, param <k> <v>, del-param <k>, header <Name> <Value>, del-header <Name>, auth bearer <tok> | auth basic <user> | auth clear, body <raw>, show, validate, lint, curl, httpie, fetch, save/load/unsave <name>, presets/collection, history, pin, unpin, clear, example, reset, help."
+help_text = "Commands: method <GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS>, url <url>, param <k> <v>, del-param <k>, header <Name> <Value>, del-header <Name>, auth bearer <tok> | auth basic <user> | auth clear, body <raw>, show, validate, lint, curl, httpie, fetch, save/load/unsave <name>, presets/collection, history, pin, unpin, clear, example, reset, help. Challenge: play starts 8 rounds (seed varies the questions; winning escalates the next campaign, losing retries it); guess <n> or a bare number answers, + / - / up / down move the pick and guess commits it, hint once per round adds 15 debt (cap 30, paid from the next correct award, survives losing a life), score shows progress and grade, quit abandons a live campaign as a loss, next starts after a win or loss. The tool and reset are paused during a live round."
 
 max_cmd_bytes : U64
 max_cmd_bytes = 4096
@@ -98,7 +110,7 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     req: empty_req,
     presets: [],
     history: [],
@@ -107,16 +119,47 @@ init = |_seed| {
     result: [],
     message: help_text,
     ok: Bool.True,
+    game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_seed: seed, game_cycle: 0, game_debt: 0,
 }
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: model.result, message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(model.result, challenge_lines(model)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Load example")
+## Button labels are verbatim commands, state-aware so every declared
+## button is valid right now: the default-controls deck, the auto text
+## box, and the Quake terminal all drive the identical parser. The
+## +/-/up/down row makes the pick (and therefore a button-only win)
+## reachable; guess commits the pick. No example/tool button is offered
+## while a round is live (the tool oracle is paused then).
+layout = |model, _w, _h| if model.game_status == 1 {
+    hint_btn = if model.game_hints == 0 and model.game_debt < 30 { [{ id: "hint", action: "hint", label: "hint" }] } else { [] }
+    Panel.with_actions(panel(model), "guess", List.concat([
+        { id: "plus", action: "+", label: "+" },
+        { id: "minus", action: "-", label: "-" },
+        { id: "up", action: "up", label: "up" },
+        { id: "down", action: "down", label: "down" },
+    ], List.concat(hint_btn, [
+        { id: "score", action: "score", label: "score" },
+        { id: "quit", action: "quit", label: "quit" },
+        { id: "help", action: "help", label: "help" },
+    ])))
+} else if model.game_status == 0 {
+    Panel.with_actions(panel(model), "example", [
+        { id: "play", action: "play", label: "play" },
+        { id: "score", action: "score", label: "score" },
+        { id: "help", action: "help", label: "help" },
+    ])
+} else {
+    Panel.with_actions(panel(model), "next", [
+        { id: "score", action: "score", label: "score" },
+        { id: "quit", action: "quit", label: "quit" },
+        { id: "help", action: "help", label: "help" },
+    ])
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -141,14 +184,11 @@ slice_str = |bs, start, end| {
 is_horiz_space : U8 -> Bool
 is_horiz_space = |b| b == 32 or b == 9
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 13 or b == 10
-
 trim_left_idx : List(U8), U64, U64 -> U64
 trim_left_idx = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         trim_left_idx(bs, i + 1, n)
     } else {
         i
@@ -159,7 +199,7 @@ trim_right_idx : List(U8), U64, U64 -> U64
 trim_right_idx = |bs, s, e| {
     if e <= s {
         s
-    } else if is_space(List.get(bs, e - 1) ?? 0) {
+    } else if RocText.is_space(List.get(bs, e - 1) ?? 0) {
         trim_right_idx(bs, s, e - 1)
     } else {
         e
@@ -201,7 +241,7 @@ scan_non_space : List(U8), U64, U64 -> U64
 scan_non_space = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         i
     } else {
         scan_non_space(bs, i + 1, n)
@@ -657,7 +697,7 @@ render_request = |req| {
 }
 
 fail : Model, Str -> Model
-fail = |model, msg| { ..model, ok: Bool.False, message: msg }
+fail = |model, msg| { ..model, ok: Bool.False, message: "NOTICE: ${msg}" }
 
 push_hist : List(Str), Str -> List(Str)
 push_hist = |hist, raw| {
@@ -680,7 +720,40 @@ show_out : Model -> StepOut
 show_out = |m| { model: m, render: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |model, pid, raw| {
+    if List.len(Str.to_utf8(raw)) > max_cmd_bytes {
+        fail(model, "Command exceeds 4096 UTF-8 bytes (no try used).")
+    } else {
+        spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(raw), |b| if b == 9 or b == 13 { 32 } else { b }))
+        words = List.keep_if(Str.split_on(spaced, " "), |w| w != "")
+        first = List.first(words) ?? ""
+        cmd = challenge_normalize_cmd(Str.from_utf8_lossy(to_lower_bytes(Str.to_utf8(first))))
+        n = List.len(words)
+        if (cmd == "reset" or cmd == "help" or cmd == "?") and n != 1 {
+            { ..model, ok: Bool.False, message: "NOTICE: Usage: ${cmd} (no try used)." }
+        } else if cmd == "reset" and model.game_status == 1 {
+            { ..model, ok: Bool.False, message: "NOTICE: Reset is paused during round ${model.game_level.to_str()}/8 - guess, hint, score, or quit (abandoning records a loss) first." }
+        } else if challenge_is_cmd(cmd) or challenge_is_number(cmd) or (model.game_status == 1 and cmd != "reset" and cmd != "help" and cmd != "?") {
+            challenge_route(model, List.map_with_index(words, |w, i| if i == 0 { cmd } else { w }))
+        } else {
+            ## A bracketed button token ([example], [help]) drives the
+            ## same tool command as its verbatim label.
+            raw_tool = if cmd == Str.from_utf8_lossy(to_lower_bytes(Str.to_utf8(first))) { raw } else { Str.join_with(List.map_with_index(words, |w, i| if i == 0 { cmd } else { w }), " ") }
+            result = update_tool(model, pid, raw_tool)
+            if cmd == "reset" {
+                ## Reset clears the workspace but preserves the game setup
+                ## (seed and escalation cycle), so it cannot farm an
+                ## easier campaign or dodge a win's escalation.
+                { ..init(model.game_seed), game_cycle: model.game_cycle, game_lives: challenge_lives_for(model.game_cycle), game_tries: challenge_tries_for(1, model.game_cycle) }
+            } else {
+                { ..result, game_level: model.game_level, game_score: model.game_score, game_lives: model.game_lives, game_tries: model.game_tries, game_status: model.game_status, game_hints: model.game_hints, game_streak: model.game_streak, game_pick: model.game_pick, game_seed: model.game_seed, game_cycle: model.game_cycle, game_debt: model.game_debt }
+            }
+        }
+    }
+}
+
+update_tool : Model, U64, Str -> Model
+update_tool = |model, _pid, raw| {
     info = bytes_of(raw)
     if info.len > max_cmd_bytes {
         fail(model, "Command exceeds 4096 UTF-8 bytes.")
@@ -989,7 +1062,7 @@ persistence_hint : Model -> Str
 persistence_hint = |model| {
     if model.pinned {
         "pinned_permanent"
-    } else if model.rev > 0 or !List.is_empty(model.presets) or model.req.url != "" {
+    } else if model.rev > 0 or model.game_status != 0 or model.game_seed != 0 or model.game_cycle != 0 or !List.is_empty(model.presets) or model.req.url != "" {
         "auto_saved"
     } else {
         "ephemeral"
@@ -1038,11 +1111,12 @@ workspace_snapshot_json = |model| jobj([
     "\"req\":${encode_req_json(model.req)}",
     "\"presets\":${jarr(List.map(model.presets, encode_preset_json))}",
     "\"history\":${jarr(List.map(model.history, jq))}",
+    "\"game\":${jq(challenge_state_text(model))}",
 ])
 
 snapshot : Model -> Str
 snapshot = |model| {
-    if model.rev == 0 and !model.pinned and List.is_empty(model.presets) and model.req.url == "" and model.req.body == "" {
+    if model.game_status == 0 and model.game_seed == 0 and model.game_cycle == 0 and model.rev == 0 and !model.pinned and List.is_empty(model.presets) and model.req.url == "" and model.req.body == "" {
         ""
     } else {
         workspace_snapshot_json(model)
@@ -1211,6 +1285,7 @@ decode_workspace = |root|
                                                                 result: render_request(req),
                                                                 message: "Restored workspace (rev ${U64.to_str(rev)}, ${U64.to_str(List.len(presets))} saved).",
                                                                 ok: Bool.True,
+                                                                        game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_seed: 0, game_cycle: 0, game_debt: 0,
                                                             })
                                                         )
                                                     ),
@@ -1234,7 +1309,7 @@ restore = |raw| {
         match RocJson.decode_bounded(raw, max_snapshot_bytes) {
             Err(_) => init(0)
             Ok(root) => match decode_workspace(root) {
-                Ok(m) => m
+                Ok(m) => challenge_apply_state(m, match j_str(root, "game") { Ok(v) => v Err(_) => "" })
                 Err(_) => init(0)
             }
         }
@@ -1585,3 +1660,500 @@ expect update(update(init(0), 1, "example"), 1, "reset") == init(0)
 
 jq : Str -> Str
 jq = |s| Line.json_quote(s)
+
+## --- Challenge mode (lane UK tranche DG; hardened lane XO tranche GK) ----
+## Eight escalating rounds over this tool's own subject matter. Guess the
+## exact whole-number answer: three tries a round (two from round 5, and
+## in every round once the campaign has escalated twice), lives shrink
+## as won campaigns escalate, one hint a round adds debt that survives
+## losing a life, streaks and surviving lives raise the award. The seed
+## (plus escalation cycle) varies the questions; variant 0 is the legacy
+## question set, so legacy snapshots continue the round they saved.
+## Status: 0 idle, 1 playing, 2 won, 3 lost/abandoned. On a win the cycle
+## increments immediately, so quit/reset/play cannot dodge escalation;
+## on a loss it does not, so next retries the same campaign. The tool
+## (example included) and reset pause while a round is live. Invalid
+## input is a NOTICE and never consumes a try. A failed round never
+## reveals its answer (the retry is the same question).
+challenge_variant : Model -> U64
+challenge_variant = |m| (m.game_seed + m.game_cycle) % 4
+
+challenge_lives_for : U64 -> U64
+challenge_lives_for = |cycle| if cycle == 0 { 3 } else if cycle == 1 { 2 } else { 1 }
+
+challenge_tries_for : U64, U64 -> U64
+challenge_tries_for = |level, cycle| if level >= 5 or cycle >= 2 { 2 } else { 3 }
+
+challenge_prompt : Model -> Str
+challenge_prompt = |m| {
+    k = challenge_variant(m)
+    level = m.game_level
+    if level == 1 {
+        if k == 0 { "Status 204 No Content: which status class digit?" } else if k == 1 { "Status 301 Moved Permanently: which status class digit?" } else if k == 2 { "Status 404 Not Found: which status class digit?" } else { "Status 503 Service Unavailable: which status class digit?" }
+    } else if level == 2 {
+        "A request has ${(3 + k).to_str()} params, 4 headers and 1 auth entry: total items?"
+    } else if level == 3 {
+        if k == 0 { "Default port for https when the URL omits it?" } else { "An https endpoint uses the default https port plus ${(10 * k).to_str()}: which port?" }
+    } else if level == 4 {
+        if k == 0 { "Default port for plain http when the URL omits it?" } else { "A plain http endpoint uses the default http port plus ${(10 * k).to_str()}: which port?" }
+    } else if level == 5 {
+        "A ${(250 + 100 * k).to_str()}-byte body sent in 100-byte chunks: how many chunks?"
+    } else if level == 6 {
+        "A 503 is retried ${(3 + k).to_str()} times after the first attempt: total attempts?"
+    } else if level == 7 {
+        "The header cap is 64 and ${(17 + 5 * k).to_str()} are set: slots remaining?"
+    } else if level == 8 {
+        "Content-Length is 1024 and ${(640 + 64 * k).to_str()} bytes arrived: bytes still missing?"
+    } else {
+        "No round."
+    }
+}
+
+challenge_answer : Model -> U64
+challenge_answer = |m| {
+    k = challenge_variant(m)
+    level = m.game_level
+    if level == 1 { 2 + k } else if level == 2 { 8 + k } else if level == 3 { 443 + 10 * k } else if level == 4 { 80 + 10 * k } else if level == 5 { 3 + k } else if level == 6 { 4 + k } else if level == 7 { 47 - 5 * k } else if level == 8 { 384 - 64 * k } else { 0 }
+}
+
+## Hints are qualitative only: no figures, so a hint cannot be averaged
+## or read off as the exact answer.
+challenge_hint : U64 -> Str
+challenge_hint = |level| if level == 1 { "The class is the leading digit of the status code." } else if level == 2 { "Add every group of items together." } else if level == 3 { "Start from the standard TLS port, then apply any offset named in the question." } else if level == 4 { "Start from the original web port, then apply any offset named in the question." } else if level == 5 { "Round the division up: a part-filled chunk still counts." } else if level == 6 { "The first attempt counts as well as the retries." } else if level == 7 { "Subtract what is set from the cap." } else if level == 8 { "Subtract what arrived from the promised length." } else { "No hint." }
+
+challenge_grade : Model -> Str
+challenge_grade = |m| if m.game_score >= 1800 { "S" } else if m.game_score >= 1400 { "A" } else if m.game_score >= 1000 { "B" } else if m.game_score >= 600 { "C" } else { "D" }
+
+challenge_buttons : Model -> Str
+challenge_buttons = |m| if m.game_status == 1 {
+    if m.game_hints == 0 and m.game_debt < 30 {
+        "Buttons: [guess] [+] [-] [up] [down] [hint] [score] [quit] [help]"
+    } else {
+        "Buttons: [guess] [+] [-] [up] [down] [score] [quit] [help]"
+    }
+} else if m.game_status == 0 {
+    "Buttons: [example] [play] [score] [help]"
+} else {
+    "Buttons: [next] [score] [quit] [help]"
+}
+
+challenge_score_text : Model -> Str
+challenge_score_text = |m| if m.game_status == 1 {
+    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Campaign: ${(m.game_cycle + 1).to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}  Hint: ${if m.game_hints >= 1 { "used" } else { "ready" }}  Debt: ${m.game_debt.to_str()}  Grade: ${challenge_grade(m)}"
+} else if m.game_status == 2 {
+    "YOU WIN! Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}. Type next for the escalated campaign."
+} else if m.game_status == 3 {
+    "GAME OVER. Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}. Type next to retry this campaign."
+} else {
+    "No game running. Type play to start the 8-round challenge (campaign ${(m.game_cycle + 1).to_str()})."
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |m| if m.game_status == 0 {
+    [
+        "GOAL: clear 8 rounds with ${challenge_lives_for(m.game_cycle).to_str()} lives (rounds 5-8: only 2 tries). Guess the exact answer; hint adds debt; winning escalates the next campaign, losing retries it.",
+        "DANGER: a wrong guess on the last try of a round costs a life; quit abandons a live campaign as a loss.",
+        "Grade: ${challenge_grade(m)} (provisional, by score)",
+        challenge_buttons(m),
+    ]
+} else if m.game_status == 1 {
+    danger = if m.game_tries == 1 and m.game_lives == 1 { "DANGER: last try on your last life - a wrong guess ends the campaign!" } else if m.game_tries == 1 { "DANGER: last try this round - a wrong guess costs a life!" } else { "DANGER: ${m.game_tries.to_str()} tries left this round; the tool and reset are paused until you finish or quit." }
+    [
+        "GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(m)}",
+        challenge_score_text(m),
+        "Guess with guess <n> or a bare number; + / - / up / down move the pick, guess commits it; hint, score, quit also work.",
+        danger,
+        challenge_buttons(m),
+    ]
+} else {
+    [
+        challenge_score_text(m),
+        "DANGER: this campaign is finished and mints nothing - guess, hint and pick moves are refused.",
+        "Type next to run ${if m.game_status == 2 { "the escalated campaign" } else { "this campaign again" }}, quit to return to the tool, or score to re-read the result.",
+        challenge_buttons(m),
+    ]
+}
+
+challenge_finish : Model -> Model
+challenge_finish = |m| { ..m, result: challenge_lines(m) }
+
+challenge_notice : Model, Str -> Model
+challenge_notice = |m, msg| { ..m, ok: Bool.False, message: "NOTICE: ${msg}" }
+
+challenge_start : Model -> Model
+challenge_start = |m| {
+    started = { ..m, game_level: 1, game_score: 0, game_lives: challenge_lives_for(m.game_cycle), game_tries: challenge_tries_for(1, m.game_cycle), game_status: 1, game_hints: 0, game_streak: 0, game_pick: 1, game_debt: 0, ok: Bool.True, message: "Campaign ${(m.game_cycle + 1).to_str()}, round 1/8: ${challenge_prompt({ ..m, game_level: 1 })} Guess the exact whole number. ${challenge_lives_for(m.game_cycle).to_str()} lives; rounds 5-8 allow only 2 tries." }
+    challenge_finish(started)
+}
+
+challenge_quit : Model -> Model
+challenge_quit = |m| if m.game_status == 0 {
+    challenge_notice(m, "No game running. Type play to start the 8-round challenge.")
+} else if m.game_status == 1 {
+    ## Abandoning a live campaign records a loss at the current score;
+    ## it does not wipe the campaign back to a fresh free start.
+    challenge_finish({ ..m, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, ok: Bool.False, message: "Abandoned at round ${m.game_level.to_str()}/8 - recorded as a loss. Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}. Type next to retry this campaign, or quit to return to the tool." })
+} else {
+    challenge_finish({ ..m, game_level: 0, game_score: 0, game_lives: challenge_lives_for(m.game_cycle), game_tries: challenge_tries_for(1, m.game_cycle), game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_debt: 0, ok: Bool.True, message: "Returned to the tool. Type play for campaign ${(m.game_cycle + 1).to_str()}, or use the tool." })
+}
+
+challenge_hint_cmd : Model -> Model
+challenge_hint_cmd = |m| if m.game_status != 1 {
+    challenge_notice(m, "No round live. Type play to start the challenge.")
+} else if m.game_hints >= 1 {
+    challenge_notice(m, "Hint already used this round (debt ${m.game_debt.to_str()}, no extra charge): ${challenge_hint(m.game_level)}")
+} else if m.game_debt >= 30 {
+    challenge_notice(m, "Hint debt is capped at 30 - answer a round correctly to pay it off before hinting again.")
+} else {
+    debt = m.game_debt + 15
+    challenge_finish({ ..m, game_hints: 1, game_debt: debt, ok: Bool.True, message: "Hint (+15 debt, ${debt.to_str()} owed, paid from your next correct award; once per round): ${challenge_hint(m.game_level)}" })
+}
+
+challenge_adjust : Model, U64, Bool -> Model
+challenge_adjust = |m, step, up| if m.game_status != 1 {
+    challenge_notice(m, "No round live. Type play to start the challenge.")
+} else {
+    pick = if up { if m.game_pick + step > 999999 { 999999 } else { m.game_pick + step } } else if m.game_pick > step { m.game_pick - step } else { 1 }
+    challenge_finish({ ..m, game_pick: pick, ok: Bool.True, message: "Pick: ${pick.to_str()}. Type guess to commit it, or + / - to move it." })
+}
+
+challenge_guess : Model, U64 -> Model
+challenge_guess = |m, guess| {
+    if m.game_status != 1 {
+        challenge_notice(m, "No round live. Type play to start the challenge, then guess <n>.")
+    } else if guess == challenge_answer(m) {
+        award = 60 + 20 * m.game_tries + 10 * m.game_level + 25 * m.game_streak
+        paid = award - m.game_debt
+        if m.game_level >= 8 {
+            bonus = 50 * m.game_lives
+            score = m.game_score + paid + bonus
+            won = { ..m, game_score: score, game_status: 2, game_streak: m.game_streak + 1, game_pick: guess, game_debt: 0, game_cycle: m.game_cycle + 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points plus ${bonus.to_str()} for ${m.game_lives.to_str()} surviving ${if m.game_lives == 1 { "life" } else { "lives" }}. YOU WIN! Final score: ${score.to_str()}  Grade: ${challenge_grade({ ..m, game_score: score })}. Type next for the escalated campaign." }
+            challenge_finish(won)
+        } else {
+            next_level = m.game_level + 1
+            score = m.game_score + paid
+            escalation = if next_level == 5 { " Escalation: only 2 tries a round from here." } else { "" }
+            advanced = { ..m, game_level: next_level, game_score: score, game_tries: challenge_tries_for(next_level, m.game_cycle), game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, game_debt: 0, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt({ ..m, game_level: next_level })}${escalation}" }
+            challenge_finish(advanced)
+        }
+    } else {
+        answer = challenge_answer(m)
+        gap = if guess > answer { guess - answer } else { answer - guess }
+        near = if gap * 10 <= answer { "Close! " } else { "" }
+        direction = if guess < answer { "too low" } else { "too high" }
+        if m.game_tries > 1 {
+            tries = m.game_tries - 1
+            challenge_finish({ ..m, game_tries: tries, game_pick: guess, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} ${if tries == 1 { "try" } else { "tries" }} left this round." })
+        } else if m.game_lives > 1 {
+            lives = m.game_lives - 1
+            ## The answer is not revealed and hint debt is not forgiven:
+            ## the retry faces the same question on the same terms.
+            challenge_finish({ ..m, game_lives: lives, game_tries: challenge_tries_for(m.game_level, m.game_cycle), game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction} - round failed. ${lives.to_str()} ${if lives == 1 { "life" } else { "lives" }} left; same round again: ${challenge_prompt(m)}" })
+        } else {
+            challenge_finish({ ..m, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, game_pick: guess, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction}. GAME OVER. Final score: ${m.game_score.to_str()}  Grade: ${challenge_grade(m)}. Type next to retry this campaign." })
+        }
+    }
+}
+
+challenge_parse : Str -> U64
+challenge_parse = |s| {
+    bs = Str.to_utf8(s)
+    if List.is_empty(bs) or List.len(bs) > 9 {
+        0
+    } else {
+        List.fold(bs, 0, |acc, b| if b >= 48 and b <= 57 { acc * 10 + U8.to_u64(b - 48) } else { 0 })
+    }
+}
+
+challenge_is_number : Str -> Bool
+challenge_is_number = |s| {
+    bs = Str.to_utf8(s)
+    !List.is_empty(bs) and List.all(bs, |b| b >= 48 and b <= 57)
+}
+
+## A real guess is 1..999999 written in digits only. Anything else
+## (letters, sign, decimal point, zero, oversized) is rejected by the
+## router without consuming a try, instead of parsing down to 0.
+challenge_valid_guess : Str -> Bool
+challenge_valid_guess = |s| challenge_is_number(s) and List.len(Str.to_utf8(s)) <= 6 and challenge_parse(s) >= 1
+
+challenge_word : List(Str), U64 -> Str
+challenge_word = |words, i| List.get(words, i) ?? ""
+
+challenge_bad_args : Model, Str -> Model
+challenge_bad_args = |model, usage| challenge_notice(model, "Usage: ${usage} (no try used).")
+
+## Declared button tokens may be typed bracketed ([guess]) and in any
+## case; both normalize to the verbatim command.
+challenge_normalize_cmd : Str -> Str
+challenge_normalize_cmd = |cmd| {
+    bs = Str.to_utf8(cmd)
+    n = List.len(bs)
+    if n >= 3 {
+        first_b = List.get(bs, 0) ?? 0
+        last_b = List.get(bs, n - 1) ?? 0
+        if (first_b == 91 and last_b == 93) or (first_b == 40 and last_b == 41) or (first_b == 60 and last_b == 62) {
+            slice_str(bs, 1, n - 1)
+        } else {
+            cmd
+        }
+    } else {
+        cmd
+    }
+}
+
+challenge_looks_numeric : Str -> Bool
+challenge_looks_numeric = |cmd| {
+    bs = Str.to_utf8(cmd)
+    first_b = List.get(bs, 0) ?? 0
+    (first_b >= 48 and first_b <= 57) or first_b == 45 or first_b == 43
+}
+
+challenge_route : Model, List(Str) -> Model
+challenge_route = |model, words| {
+    cmd = challenge_word(words, 0)
+    n = List.len(words)
+    if cmd == "play" or cmd == "start" or cmd == "begin" or cmd == "again" {
+        if n != 1 {
+            challenge_bad_args(model, cmd)
+        } else if model.game_status == 1 {
+            challenge_notice(model, "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit. ${cmd} starts after a win or loss.")
+        } else {
+            challenge_start(model)
+        }
+    } else if cmd == "next" or cmd == "retry" {
+        if n != 1 {
+            challenge_bad_args(model, cmd)
+        } else if model.game_status == 1 {
+            challenge_notice(model, "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit. ${cmd} starts after a win or loss.")
+        } else if model.game_status == 0 {
+            challenge_notice(model, "No finished campaign to advance from. Type play to start.")
+        } else {
+            challenge_start(model)
+        }
+    } else if cmd == "hint" or cmd == "clue" {
+        if n != 1 { challenge_bad_args(model, "hint") } else { challenge_hint_cmd(model) }
+    } else if cmd == "score" {
+        if n != 1 { challenge_bad_args(model, "score") } else { challenge_finish({ ..model, ok: Bool.True, message: challenge_score_text(model) }) }
+    } else if cmd == "quit" or cmd == "stop" {
+        if n != 1 { challenge_bad_args(model, "quit") } else { challenge_quit(model) }
+    } else if cmd == "+" or cmd == "more" {
+        if n != 1 { challenge_bad_args(model, "+") } else { challenge_adjust(model, 1, Bool.True) }
+    } else if cmd == "up" {
+        if n != 1 { challenge_bad_args(model, "up") } else { challenge_adjust(model, 10, Bool.True) }
+    } else if cmd == "-" or cmd == "less" {
+        if n != 1 { challenge_bad_args(model, "-") } else { challenge_adjust(model, 1, Bool.False) }
+    } else if cmd == "down" {
+        if n != 1 { challenge_bad_args(model, "down") } else { challenge_adjust(model, 10, Bool.False) }
+    } else if cmd == "guess" or cmd == "answer" {
+        if n == 1 {
+            challenge_guess(model, model.game_pick)
+        } else if n == 2 and challenge_valid_guess(challenge_word(words, 1)) {
+            challenge_guess(model, challenge_parse(challenge_word(words, 1)))
+        } else {
+            challenge_bad_args(model, "guess <n> with n from 1 to 999999, or guess alone to commit the pick")
+        }
+    } else if cmd == "enter" or cmd == "go" {
+        if n != 1 { challenge_bad_args(model, "guess") } else { challenge_guess(model, model.game_pick) }
+    } else if n == 1 and challenge_is_number(cmd) {
+        if challenge_valid_guess(cmd) {
+            challenge_guess(model, challenge_parse(cmd))
+        } else {
+            challenge_bad_args(model, "a bare number from 1 to 999999")
+        }
+    } else if n == 0 {
+        challenge_notice(model, "Enter guess <n>, hint, score, or quit. Round ${model.game_level.to_str()}/8: ${challenge_prompt(model)}")
+    } else if challenge_looks_numeric(cmd) {
+        challenge_bad_args(model, "guess <n> with n from 1 to 999999")
+    } else {
+        challenge_notice(model, "The tool is paused during round ${model.game_level.to_str()}/8 - use guess <n>, +, -, up, down, hint, score, or quit first.")
+    }
+}
+
+challenge_is_cmd : Str -> Bool
+challenge_is_cmd = |cmd| List.contains(["play", "start", "begin", "next", "retry", "again", "hint", "clue", "score", "quit", "stop", "+", "more", "up", "-", "less", "down", "guess", "answer", "enter", "go"], cmd)
+
+challenge_play : Model, List(Str) -> Model
+challenge_play = |model, cmds| List.fold(cmds, model, |acc, line| update(acc, 1, line))
+
+## Challenge: a full winning campaign, a losing one, hint/quit/snapshot.
+## Perfect legacy campaign: awards 130+165+200+235+250+285+320+355 = 1940
+## plus 150 for three surviving lives = 2090, grade S.
+expect {
+    won = challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 443", "guess 80", "guess 3", "guess 4", "guess 47", "guess 384"])
+    won.game_status == 2 and won.game_score == 2090 and won.game_cycle == 1 and Str.contains(challenge_score_text(won), "YOU WIN") and Str.contains(challenge_score_text(won), "Grade: S")
+}
+expect challenge_play(init(0), ["play", "guess 999999", "guess 999999", "guess 999999"]).game_lives == 2
+expect {
+    lost = challenge_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    lost.game_status == 3 and lost.game_score == 0 and lost.game_cycle == 0 and Str.contains(challenge_score_text(lost), "Grade: D")
+}
+expect {
+    hinted = challenge_play(init(0), ["play", "hint"])
+    hinted.game_hints == 1 and hinted.game_debt == 15 and hinted.game_score == 0
+}
+## Quit abandons a live campaign as a loss at the current score; quit
+## from the finished screen returns to the tool.
+expect {
+    abandoned = challenge_play(init(0), ["play", "guess 2", "quit"])
+    back = challenge_play(abandoned, ["quit"])
+    abandoned.game_status == 3 and abandoned.game_score == 130 and abandoned.game_lives == 0 and back.game_status == 0
+}
+expect {
+    mid = challenge_play(init(0), ["play", "guess 2", "hint"])
+    restored = restore(snapshot(mid))
+    restored.game_level == mid.game_level and restored.game_score == mid.game_score and restored.game_status == 1 and restored.game_hints == 1 and restored.game_debt == 15
+}
+expect Str.contains(view(challenge_play(init(0), ["play"])), "GOAL round 1/8")
+
+## Declared Buttons rows are state-aware and verbatim: idle offers the
+## tool, live offers only round commands (no example oracle), finished
+## offers next; GOAL/DANGER/grade are always on screen.
+expect {
+    idle = view(init(0))
+    live = view(challenge_play(init(0), ["play"]))
+    hinted = view(challenge_play(init(0), ["play", "hint"]))
+    won = view(challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 443", "guess 80", "guess 3", "guess 4", "guess 47", "guess 384"]))
+    Str.contains(idle, "Buttons: [example] [play] [score] [help]") and Str.contains(idle, "GOAL:") and Str.contains(idle, "DANGER:") and Str.contains(live, "Buttons: [guess] [+] [-] [up] [down] [hint] [score] [quit] [help]") and !Str.contains(live, "[example]") and Str.contains(hinted, "Buttons: [guess] [+] [-] [up] [down] [score] [quit] [help]") and Str.contains(won, "Buttons: [next] [score] [quit] [help]") and Str.contains(won, "Grade: S")
+}
+## Case- and bracket-insensitive aliases drive the same commands.
+expect {
+    m = challenge_play(init(0), ["[PLAY]", "HINT", "Guess 2"])
+    m.game_level == 2 and m.game_score == 115 and m.game_debt == 0
+}
+## Invalid guesses and stray words are NOTICE rejections, never guess 0,
+## and never consume a try or a hint.
+expect {
+    m = challenge_play(init(0), ["play", "guess abc", "guess x2", "guess 0", "guess 9999999", "guess 2 extra", "hint junk", "play junk", "-5", ""])
+    m.game_status == 1 and m.game_level == 1 and m.game_tries == 3 and m.game_lives == 3 and m.game_hints == 0 and !m.ok and Str.starts_with(m.message, "NOTICE:")
+}
+## One hint per round, debt capped and never forgiven: failing the round
+## keeps the debt, a second unpaid hint reaches the cap, a third is
+## refused, and answering correctly pays the debt off the award.
+expect {
+    m = challenge_play(init(0), ["play", "hint", "hint"])
+    r = challenge_play(m, ["guess 999999", "guess 999999", "guess 999999"])
+    capped = challenge_play(r, ["hint", "guess 999999", "guess 999999", "guess 999999", "hint"])
+    paid = challenge_play(capped, ["guess 2"])
+    m.game_hints == 1 and m.game_debt == 15 and !m.ok and r.game_lives == 2 and r.game_hints == 0 and r.game_debt == 15 and capped.game_debt == 30 and capped.game_hints == 0 and !capped.ok and Str.starts_with(capped.message, "NOTICE:") and paid.game_level == 2 and paid.game_score == 100 and paid.game_debt == 0
+}
+## A failed round never reveals its answer: the retry is the same
+## question, so the reveal would be a free correct guess.
+expect {
+    m = challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 999999", "guess 999999", "guess 999999"])
+    m.game_level == 3 and m.game_lives == 2 and !Str.contains(m.message, "443") and !Str.contains(m.message, "answer was")
+}
+## Escalation: round 5 allows only 2 tries, and DANGER shows exactly when
+## the next wrong guess costs a life (not merely on the last life).
+expect {
+    m = challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 443", "guess 80"])
+    d = challenge_play(init(0), ["play", "guess 999999", "guess 999999"])
+    last_life = challenge_play(init(0), List.concat(["play"], List.repeat("guess 999999", 6)))
+    m.game_level == 5 and m.game_tries == 2 and Str.contains(view(d), "DANGER: last try") and last_life.game_lives == 1 and last_life.game_tries == 3 and !Str.contains(view(last_life), "DANGER: last try")
+}
+## Only a win escalates: next after a win starts campaign 2 with two
+## lives and shifted questions; next after a loss retries campaign 1.
+## The pick clamps instead of running past the snapshot range.
+expect {
+    won = challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 443", "guess 80", "guess 3", "guess 4", "guess 47", "guess 384"])
+    lost = challenge_play(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    again_w = challenge_play(won, ["next"])
+    again_l = challenge_play(lost, ["next"])
+    clamped = challenge_play(init(0), ["play", "guess 999999", "up", "up"])
+    restored = restore(snapshot(clamped))
+    again_w.game_status == 1 and again_w.game_level == 1 and again_w.game_score == 0 and again_w.game_lives == 2 and again_w.game_cycle == 1 and Str.contains(view(again_w), "301") and again_l.game_status == 1 and again_l.game_lives == 3 and again_l.game_cycle == 0 and clamped.game_pick == 999999 and restored.game_status == 1 and restored.game_pick == 999999 and persistence_hint(clamped) == "auto_saved"
+}
+## The seed varies the questions and survives snapshots; seed 1 opens
+## with the 301 question (answer 3), seed 0 with 204 (answer 2).
+expect {
+    seeded = challenge_play(init(1), ["play"])
+    advanced = challenge_play(seeded, ["guess 3"])
+    restored = restore(snapshot(seeded))
+    Str.contains(view(seeded), "301") and advanced.game_level == 2 and restored.game_seed == 1 and restored.game_status == 1
+}
+## The tool oracle and reset are paused live; reset afterwards preserves
+## the seed and the escalated cycle instead of farming campaign 1.
+expect {
+    live = challenge_play(init(0), ["play", "guess 2"])
+    ex = challenge_play(live, ["example"])
+    rs = challenge_play(live, ["reset"])
+    won = challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 443", "guess 80", "guess 3", "guess 4", "guess 47", "guess 384"])
+    reset_won = challenge_play(won, ["reset"])
+    ex.game_level == 2 and ex.req.url == "" and !ex.ok and Str.starts_with(ex.message, "NOTICE:") and rs.game_status == 1 and rs.game_score == 130 and !rs.ok and reset_won.game_status == 0 and reset_won.game_cycle == 1 and reset_won.game_lives == 2
+}
+## Finished campaigns mint nothing: guess, hint and pick moves after a
+## win are NOTICE rejections at the final score.
+expect {
+    won = challenge_play(init(0), ["play", "guess 2", "guess 8", "guess 443", "guess 80", "guess 3", "guess 4", "guess 47", "guess 384"])
+    poked = challenge_play(won, ["guess 2", "hint", "+", "999999"])
+    poked.game_status == 2 and poked.game_score == 2090 and !poked.ok and Str.starts_with(poked.message, "NOTICE:")
+}
+## Legacy snapshot (no game field) restores the tool idle; an inconsistent
+## game field is dropped to idle without losing the tool either.
+expect {
+    legacy = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"http-request-craft\",\"rev\":1,\"pinned\":false,\"req\":{\"method\":\"GET\",\"url\":\"https://example.com\",\"params\":[],\"headers\":[],\"auth_kind\":\"none\",\"auth_val\":\"\",\"body\":\"\"},\"presets\":[],\"history\":[]}")
+    bogus = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"http-request-craft\",\"rev\":1,\"pinned\":false,\"req\":{\"method\":\"GET\",\"url\":\"https://example.com\",\"params\":[],\"headers\":[],\"auth_kind\":\"none\",\"auth_val\":\"\",\"body\":\"\"},\"presets\":[],\"history\":[],\"game\":\"0 9999 0 0 1 0 0 1\"}")
+    legacy.game_status == 0 and legacy.req.url == "https://example.com" and bogus.game_status == 0 and bogus.game_score == 0 and bogus.req.url == "https://example.com"
+}
+## Legacy eight-field game snapshots restore (a legacy win normalizes to
+## the escalated cycle, a legacy hint becomes debt); forged fields clamp
+## to reachable, earnable states instead of minting score or hints.
+expect {
+    legacy_won = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"http-request-craft\",\"rev\":1,\"pinned\":false,\"req\":{\"method\":\"GET\",\"url\":\"https://example.com\",\"params\":[],\"headers\":[],\"auth_kind\":\"none\",\"auth_val\":\"\",\"body\":\"\"},\"presets\":[],\"history\":[],\"game\":\"8 2090 3 2 2 0 8 384\"}")
+    legacy_hint = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"http-request-craft\",\"rev\":1,\"pinned\":false,\"req\":{\"method\":\"GET\",\"url\":\"https://example.com\",\"params\":[],\"headers\":[],\"auth_kind\":\"none\",\"auth_val\":\"\",\"body\":\"\"},\"presets\":[],\"history\":[],\"game\":\"2 130 3 3 1 1 1 1\"}")
+    forged = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"http-request-craft\",\"rev\":1,\"pinned\":false,\"req\":{\"method\":\"GET\",\"url\":\"https://example.com\",\"params\":[],\"headers\":[],\"auth_kind\":\"none\",\"auth_val\":\"\",\"body\":\"\"},\"presets\":[],\"history\":[],\"game\":\"1 99999 99 99 1 99 99 1000000 1 0 999\"}")
+    legacy_won.game_status == 2 and legacy_won.game_cycle == 1 and challenge_play(legacy_won, ["next"]).game_lives == 2 and legacy_hint.game_status == 1 and legacy_hint.game_debt == 15 and forged.game_status == 1 and forged.game_score == 0 and forged.game_lives == 3 and forged.game_tries == 3 and forged.game_hints == 1 and forged.game_streak == 0 and forged.game_pick == 999999 and forged.game_seed == 1 and forged.game_debt == 30
+}
+
+## Additive snapshot fields: seed, cycle and debt ride after the legacy
+## eight, which keep their order and meaning.
+challenge_state_text : Model -> Str
+challenge_state_text = |m| "${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_status.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_pick.to_str()} ${m.game_seed.to_str()} ${m.game_cycle.to_str()} ${m.game_debt.to_str()}"
+
+## Best earnable score on entering each round (perfect play, no debt);
+## a live or lost score above this was never earned.
+challenge_score_cap : U64 -> U64
+challenge_score_cap = |level| if level <= 1 { 0 } else if level == 2 { 130 } else if level == 3 { 295 } else if level == 4 { 495 } else if level == 5 { 730 } else if level == 6 { 980 } else if level == 7 { 1265 } else { 1585 }
+
+challenge_clamp : U64, U64, U64 -> U64
+challenge_clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
+
+challenge_apply_state : Model, Str -> Model
+challenge_apply_state = |m, text| {
+    words = List.keep_if(Str.split_on(text, " "), |w| w != "")
+    n = List.len(words)
+    level = challenge_parse(challenge_word(words, 0))
+    score = challenge_parse(challenge_word(words, 1))
+    lives = challenge_parse(challenge_word(words, 2))
+    tries = challenge_parse(challenge_word(words, 3))
+    status = challenge_parse(challenge_word(words, 4))
+    hints = challenge_parse(challenge_word(words, 5))
+    streak = challenge_parse(challenge_word(words, 6))
+    pick = challenge_parse(challenge_word(words, 7))
+    ## Legacy snapshots carry no game field at all (text == "") or only
+    ## the first eight fields; both restore, with a legacy hint becoming
+    ## debt and a legacy win normalizing to the escalated cycle. The
+    ## shape must be internally consistent (no live round 0, no win
+    ## before round 8, no loss with lives left) or the game drops to
+    ## idle, keeping the tool. Numeric fields clamp to reachable,
+    ## earnable states: score to the perfect-play cap for the round,
+    ## hints to one, debt to its cap, pick to the guessable range.
+    legacy = n == 8
+    seed = if legacy { 0 } else { challenge_parse(challenge_word(words, 8)) }
+    raw_cycle = if legacy { 0 } else { challenge_clamp(challenge_parse(challenge_word(words, 9)), 0, 99) }
+    cycle = if status == 2 and raw_cycle == 0 { 1 } else { raw_cycle }
+    raw_debt = if legacy { if hints >= 1 { 15 } else { 0 } } else { challenge_parse(challenge_word(words, 10)) }
+    numeric = List.all(words, |w| challenge_is_number(w) and List.len(Str.to_utf8(w)) <= 9)
+    shape_ok = (status == 0 and level == 0 and score == 0 and hints == 0 and streak == 0 and pick == 1) or (status == 1 and level >= 1 and level <= 8) or (status == 2 and level == 8) or (status == 3 and level >= 1 and level <= 8 and lives == 0 and tries == 0 and streak == 0)
+    if (n == 8 or n == 11) and numeric and shape_ok {
+        clamped_hints = challenge_clamp(hints, 0, 1)
+        debt = if status == 0 or status == 2 { 0 } else { challenge_clamp(if clamped_hints == 1 and raw_debt == 0 { 15 } else { raw_debt }, 0, 30) }
+        clamped_score = if status == 2 { challenge_clamp(score, 300, 2090) } else { challenge_clamp(score, 0, challenge_score_cap(level)) }
+        clamped_lives = if status == 0 { challenge_lives_for(cycle) } else if status == 3 { 0 } else if status == 2 { challenge_clamp(lives, 1, challenge_lives_for(cycle - 1)) } else { challenge_clamp(lives, 1, challenge_lives_for(cycle)) }
+        clamped_tries = if status == 0 { challenge_tries_for(1, cycle) } else if status == 3 { 0 } else if status == 2 { challenge_clamp(tries, 1, challenge_tries_for(8, cycle - 1)) } else { challenge_clamp(tries, 1, challenge_tries_for(level, cycle)) }
+        clamped_streak = if status == 1 { challenge_clamp(streak, 0, level - 1) } else if status == 2 { challenge_clamp(streak, 1, 8) } else { 0 }
+        { ..m, game_level: level, game_score: clamped_score, game_lives: clamped_lives, game_tries: clamped_tries, game_status: status, game_hints: clamped_hints, game_streak: clamped_streak, game_pick: challenge_clamp(pick, 1, 999999), game_seed: seed, game_cycle: cycle, game_debt: debt }
+    } else {
+        m
+    }
+}

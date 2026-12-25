@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import kit.Record
 import kit.Tape
@@ -18,7 +19,7 @@ Fish : { x : U64, y : U64, dir : U64, hunger : U64 }
 Pellet : { x : U64, y : U64, age : U64 }
 Model : {
     seed : U64, difficulty : U64, fish : List(Fish), pellets : List(Pellet), plants : List(U64), dirt : U64,
-    cleans : U64, cursor : U64, rng : U64, clock : U64, running : Bool, born : U64, died : U64, phase : Str, path : Str,
+    cleans : U64, feed : U64, cursor : U64, rng : U64, clock : U64, running : Bool, born : U64, died : U64, phase : Str, path : Str,
 }
 
 Game := {}.{
@@ -63,9 +64,6 @@ cap = |v| if v > 100 { 100 } else { v }
 days_cap : U64 -> U64
 days_cap = |v| if v > 8 { 8 } else { v }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 toward : U64, U64 -> U64
 toward = |from_value, goal| if goal > from_value { from_value + 1 } else if goal < from_value { from_value - 1 } else { from_value }
 
@@ -102,7 +100,7 @@ start = |seed, difficulty| {
     s = seed % seed_count
     stocked = stock(difficulty, { rng: s + 1, fish: [], plants: List.repeat(0, columns), placed: 0 })
     {
-        seed: s, difficulty, fish: stocked.fish, pellets: [], plants: stocked.plants, dirt: 10, cleans: 3, cursor: columns / 2,
+        seed: s, difficulty, fish: stocked.fish, pellets: [], plants: stocked.plants, dirt: 10, cleans: 3, feed: 4 + 2 * difficulty, cursor: columns / 2,
         rng: stocked.rng, clock: 0, running: Bool.False, born: 0, died: 0, phase: "in_progress", path: "",
     }
 }
@@ -133,7 +131,7 @@ Swim : { rng : U64, fish : List(Fish), pellets : List(Pellet), dirt : U64, died 
 nearest : List(Pellet), U64, U64 -> Pellet
 nearest = |pellets, x, y| {
     head = List.first(pellets) ?? { x, y, age: 0 }
-    List.fold(pellets, head, |best, p| if gap(p.x, x) + gap(p.y, y) < gap(best.x, x) + gap(best.y, y) { p } else { best })
+    List.fold(pellets, head, |best, p| if RocNum.abs_diff(p.x, x) + RocNum.abs_diff(p.y, y) < RocNum.abs_diff(best.x, x) + RocNum.abs_diff(best.y, y) { p } else { best })
 }
 
 ## The index of the first pellet on x, y, or the length when there is none.
@@ -216,6 +214,7 @@ seasons = |m| {
         ..m,
         dirt: cleaned,
         plants: grown,
+        feed: (if t > 0 and t % 10 == 0 and m.feed < 10 { m.feed + 1 } else { m.feed }),
         fish: (if breeds { List.append(m.fish, { x: parent.x, y: parent.y, dir: 0, hunger: 20 }) } else { m.fish }),
         born: (if breeds { m.born + 1 } else { m.born }),
     }
@@ -244,7 +243,7 @@ update = |m, _pid, key|
     else if key == "a" { if m.cursor > 0 { { ..m, cursor: m.cursor - 1, path: "${m.path}a" } } else { m } }
     else if key == "d" { if m.cursor + 1 < columns { { ..m, cursor: m.cursor + 1, path: "${m.path}d" } } else { m } }
     else if key == "f" {
-        if List.len(m.pellets) < 6 { { ..m, pellets: List.append(m.pellets, { x: m.cursor, y: 0, age: 0 }), path: "${m.path}f" } } else { m }
+        if List.len(m.pellets) < 6 and m.feed > 0 { { ..m, feed: m.feed - 1, pellets: List.append(m.pellets, { x: m.cursor, y: 0, age: 0 }), path: "${m.path}f" } } else { m }
     } else if key == "g" {
         if (List.get(m.plants, m.cursor) ?? 1) == 0 and plant_count(m) < 8 {
             { ..m, plants: List.set(m.plants, m.cursor, 1) ?? m.plants, path: "${m.path}g" }
@@ -292,6 +291,7 @@ notice = |m|
         if List.is_empty(m.fish) { "Every fish is gone. Reset to try again." } else { "Eight days are up. Well kept!" }
     }
     else if m.dirt >= 80 { "The water is filthy and the fish are stressed. C changes some water." }
+    else if m.feed == 0 and List.any(m.fish, |f| f.hunger >= 40) { "The feed tin is empty. It refills one pellet every 10 beats." }
     else if List.any(m.fish, |f| f.hunger >= 70) { "Some fish are starving. F drops food." }
     else if m.running { "The tank is running. P pauses." }
     else if m.clock == 0 { "Feed with F, plant with G, then P starts the clock." }
@@ -300,7 +300,7 @@ notice = |m|
 view : Model -> Str
 view = |m| {
     day = days_cap(m.clock / day_length + 1)
-    status = "Fish ${List.len(m.fish).to_str()}  Born ${m.born.to_str()}  Lost ${m.died.to_str()}  Dirt ${m.dirt.to_str()}%  Water changes ${m.cleans.to_str()}  Food ${List.len(m.pellets).to_str()}"
+    status = "Fish ${List.len(m.fish).to_str()}  Born ${m.born.to_str()}  Lost ${m.died.to_str()}  Dirt ${m.dirt.to_str()}%  Water changes ${m.cleans.to_str()}  Pellets ${List.len(m.pellets).to_str()}  Feed ${m.feed.to_str()}"
     hint =
         if m.phase != "in_progress" { "Reset to try again" }
         else if m.path == "" { "A/D move  F feed  G plant  C change water  P run  N step  V level" }
@@ -389,3 +389,11 @@ expect {
 }
 expect Str.contains(view(init(0)), "Fish 6  Born 0  Lost 0  Dirt 10%")
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1196")
+
+# Food comes from a finite tin: six pellets spend six, an empty tin
+# refuses, and the tin refills one pellet every ten beats.
+expect {
+    m = play(init(0), "ffffff")
+    m.feed == 2 and List.len(m.pellets) == 6 and update({ ..m, feed: 0 }, 1, "f").path == m.path
+        and play(init(0), repeat("n", 11)).feed == 9 and start(0, 1).feed == 6 and start(0, 3).feed == 10
+}

@@ -327,7 +327,7 @@ mod tests {
         );
         view["skip"] = json!(1);
         assert_eq!(run(&view, &rows, 1)?[0]["t"], "B");
-        assert!(run(&view, &[], 1)?.is_empty());
+        assert_eq!(run(&view, &[], 1)?, [] as [serde_json::Value; 0]);
         Ok(())
     }
 
@@ -377,7 +377,7 @@ mod tests {
             assert!(run(&invalid, &[], 1).is_err());
         }
         assert!(aggregate(Aggregate::Sum, vec![json!("x")]).is_err());
-        assert!(aggregate(Aggregate::Sum, vec![json!(9007199254740991i64), json!(1)]).is_err());
+        assert!(aggregate(Aggregate::Sum, vec![json!(9_007_199_254_740_991_i64), json!(1)]).is_err());
         Ok(())
     }
 }

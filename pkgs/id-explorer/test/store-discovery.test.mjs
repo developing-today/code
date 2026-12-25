@@ -165,7 +165,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
   assert.equal(byId.get("territory").runSupport.resultKind, "match");
   assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
   assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
-  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]);
+  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]);
   assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("bill-split").surface, "semantic");

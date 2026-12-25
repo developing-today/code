@@ -27,6 +27,7 @@ function validBalls(balls) {
 export function place(balls,n,x,y) {
   const p = [clamp(x,54,626),clamp(y,54,326)]
   if (holes.some(h=>dist(p,h)<17) || balls.some((b,i)=>b && i!==n && dist(p,b)<24)) return balls
+  if (balls[n] && balls[n][0]===p[0] && balls[n][1]===p[1]) return balls
   return balls.map((b,i)=>i===n ? p : b)
 }
 
@@ -319,18 +320,50 @@ export function pickBall(balls,p) {
 
 function pool(root,api) {
   root.innerHTML=`<canvas width="1360" height="848" tabindex="0" aria-label="Pool table. Use arrows to aim and set power. Space takes a shot. In edit mode use Tab controls to select a ball and arrows to move it."></canvas>
-    <div class="br-tools"><button data-edit aria-pressed="false">Edit</button><button data-rack>Rack</button>
+    <div class="br-tools"><button type="button" data-edit aria-pressed="false">Edit</button><button type="button" data-rack>Rack</button>
+    <div class="br-aim-group" data-aim-controls>
+      <button type="button" data-aim="-1" aria-label="Aim counter-clockwise">↺</button>
+      <button type="button" data-fine aria-pressed="false">Fine</button>
+      <button type="button" data-aim="1" aria-label="Aim clockwise">↻</button>
+    </div>
     <label>Power <input aria-label="Power" type="range" min="3" max="100" value="85"></label>
-    <select aria-label="Ball" hidden></select><button data-hit>Strike</button></div>`
+    <select aria-label="Ball" hidden></select>
+    <div class="br-edit-pad" data-edit-pad hidden>
+      <button type="button" data-nudge="up" aria-label="Nudge ball up">↑</button>
+      <button type="button" data-nudge="left" aria-label="Nudge ball left">←</button>
+      <button type="button" data-nudge="down" aria-label="Nudge ball down">↓</button>
+      <button type="button" data-nudge="right" aria-label="Nudge ball right">→</button>
+    </div>
+    <button type="button" data-hit>Strike</button></div>`
   const find=s=>root.querySelector(s)
   const el=find('canvas'), ctx=el.getContext('2d')
   const portrait=matchMedia('(max-width: 590px) and (orientation: portrait)')
   const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
+  const aimControls=find('[data-aim-controls]'), aimLeft=find('[data-aim="-1"]'), aimRight=find('[data-aim="1"]'), fineButton=find('[data-fine]')
+  const editPad=find('[data-edit-pad]')
+  const nudgeUp=find('[data-nudge="up"]'), nudgeLeft=find('[data-nudge="left"]'), nudgeDown=find('[data-nudge="down"]'), nudgeRight=find('[data-nudge="right"]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
+  let angle=0, edit=false, fine=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
+  let repeatDelay=null, repeatTick=null, repeatPointer=null
   let balls=rack().balls
   const hostWindow=globalThis.window
+  const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
+  const onRepeatWindowEnd=e=>{
+    if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
+  }
+  const stopRepeat=()=>{
+    clearTimeout(repeatDelay); clearInterval(repeatTick)
+    repeatDelay=null; repeatTick=null; repeatPointer=null
+    hostWindow?.removeEventListener?.('pointerup',onRepeatWindowEnd)
+    hostWindow?.removeEventListener?.('pointercancel',onRepeatWindowEnd)
+  }
+  const setRollingState=flag=>{
+    rolling=flag
+    hit.disabled=rackButton.disabled=editButton.disabled=flag
+    for (const btn of extraButtons) btn.disabled=flag
+    if (flag) stopRepeat()
+  }
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
   const animator=createPoolAnimator({
     raf:cb=>requestAnimationFrame(cb),
@@ -338,13 +371,14 @@ function pool(root,api) {
     reducedMotion:()=>matchMedia('(prefers-reduced-motion: reduce)').matches,
     onFrame:(frame,_idx,meta)=>draw(frame,!!meta?.racked),
     onDone:()=>{
-      hit.disabled=rackButton.disabled=editButton.disabled=rolling=false
+      setRollingState(false)
       draw()
     }
   })
-  const finishDrag=()=>{
+  const finishDrag=({keepRepeat=false}={})=>{
     drag=null
     activePointer=null
+    if (!keepRepeat) stopRepeat()
     hostWindow?.removeEventListener?.('pointerup',onWindowUp)
     hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.removeEventListener?.('blur',onWindowCancel)
@@ -371,11 +405,16 @@ function pool(root,api) {
     draw()
   }
   portrait.addEventListener('change',orient)
-  api.onClose(()=>portrait.removeEventListener('change',orient))
-  const accept=(s,localFrames)=>{
+  hostWindow?.addEventListener?.('blur',stopRepeat)
+  api.onClose(()=>{
+    portrait.removeEventListener('change',orient)
+    hostWindow?.removeEventListener?.('blur',stopRepeat)
+    stopRepeat()
+  })
+  const accept=(s,localFrames,{keepRepeat=false}={})=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
-    finishDrag()
+    finishDrag({keepRepeat:keepRepeat && !s.racked && !s.shot})
     animator.stop(false)
     let frames=localFrames || []
     if (!localFrames && validBalls(s.shot?.from)) frames=shoot(s.shot.from,s.shot.angle,s.shot.power)
@@ -388,17 +427,16 @@ function pool(root,api) {
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
     balls=s.balls
-    rolling=frames.length>1 && !reduced
-    hit.disabled=rackButton.disabled=editButton.disabled=rolling
+    setRollingState(frames.length>1 && !reduced)
     animator.play(frames,{racked:!!s.racked})
   }
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
   api.onClose(()=>{finishDrag();animator.stop(false)})
-  function save(s,frames) {
+  function save(s,frames,opts) {
     s.id=crypto.randomUUID()
-    accept(s,frames)
+    accept(s,frames,opts)
     if (api.write('pool',s)===false) accept(api.read('pool',rack()))
   }
   function strike() {
@@ -408,16 +446,82 @@ function pool(root,api) {
     const frames=shoot(balls,angle,power)
     save({balls:frames.at(-1),shot:{from:balls,angle,power}},frames)
   }
-  function relocate(x,y,commit) {
+  function relocate(x,y,commit,opts) {
     const next=place(balls,+select.value,x,y)
-    if (commit && next!==balls) save({balls:next})
+    if (commit && next!==balls) save({balls:next},undefined,opts)
     else draw(next)
   }
+  function stepAim(dir) {
+    if (rolling || edit) return
+    angle+=dir*(fine ? .01 : .06)
+    draw()
+  }
+  function nudgeBall(dx,dy) {
+    if (rolling || !edit) return
+    const [x,y]=balls[+select.value] || tray(+select.value)
+    if (portrait.matches) relocate(x+dy*6,y-dx*6,true,{keepRepeat:true})
+    else relocate(x+dx*6,y+dy*6,true,{keepRepeat:true})
+  }
+  function bindHoldButton(btn,action,rate=90) {
+    if (!btn) return
+    let pointerActed=false
+    btn.oncontextmenu=e=>e.preventDefault()
+    btn.onpointerdown=e=>{
+      if (rolling || (e.button!==undefined && e.button!==0)) return
+      stopRepeat()
+      pointerActed=true
+      const pid=e.pointerId??0
+      repeatPointer=pid
+      hostWindow?.addEventListener?.('pointerup',onRepeatWindowEnd)
+      hostWindow?.addEventListener?.('pointercancel',onRepeatWindowEnd)
+      try { btn.setPointerCapture?.(pid) } catch {}
+      e.preventDefault?.()
+      action()
+      if (repeatPointer!==pid || rolling) {
+        if (repeatPointer===pid) stopRepeat()
+        return
+      }
+      repeatDelay=setTimeout(()=>{
+        repeatDelay=null
+        if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+        repeatTick=setInterval(()=>{
+          if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+          action()
+        },rate)
+      },240)
+    }
+    const endHold=e=>{
+      if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
+    }
+    btn.onpointerup=endHold
+    btn.onpointercancel=endHold
+    btn.onlostpointercapture=endHold
+    btn.onclick=e=>{
+      if (pointerActed && e?.detail) { pointerActed=false; return }
+      pointerActed=false
+      action()
+    }
+  }
+  bindHoldButton(aimLeft,()=>stepAim(-1),75)
+  bindHoldButton(aimRight,()=>stepAim(1),75)
+  if (fineButton) {
+    fineButton.onclick=()=>{
+      fine=!fine
+      fineButton.setAttribute('aria-pressed',String(fine))
+    }
+  }
+  bindHoldButton(nudgeUp,()=>nudgeBall(0,-1),110)
+  bindHoldButton(nudgeLeft,()=>nudgeBall(-1,0),110)
+  bindHoldButton(nudgeDown,()=>nudgeBall(0,1),110)
+  bindHoldButton(nudgeRight,()=>nudgeBall(1,0),110)
   editButton.onclick=()=>{
+    stopRepeat()
     edit=!edit
     editButton.textContent=edit ? 'Done' : 'Edit'
     editButton.setAttribute('aria-pressed',String(edit))
     hit.hidden=range.parentNode.hidden=edit
+    if (aimControls) aimControls.hidden=edit
+    if (editPad) editPad.hidden=!edit
     select.hidden=!edit
     draw()
   }
@@ -826,6 +930,7 @@ function chess(root,api) {
         output.textContent='Promote '
         for (const m of promotion) {
           const btn=document.createElement('button')
+          btn.type='button'
           btn.textContent=signs[glyph.indexOf(m.promote)]
           btn.setAttribute('aria-label',names[glyph.indexOf(m.promote)])
           btn.onclick=()=>commit({...state,chess:move(game,m)},makeEntry('move','chess',[m.from,m.to]))
@@ -974,7 +1079,7 @@ export const CRT_PROPS = Object.freeze([
 function computer(root,api) {
   const hits=CRT_PROPS.map(p=>`<g role="button" tabindex="0" data-prop="${p.id}" aria-label="${p.label}"><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="transparent" stroke="none"/></g>`).join('')
   root.innerHTML=`<div class="br-desk"><div class="br-monitor">
-    <svg viewBox="0 0 620 398" role="img" aria-label="Dark CRT on its cream desktop. A loose plug lies beside a wall socket and a steel wastebasket.">
+    <svg viewBox="0 0 620 398" role="group" aria-label="Dark CRT on its cream desktop. A loose plug lies beside a wall socket and a steel wastebasket.">
       <defs>
         <linearGradient id="br-phosphor" x2=".75" y2="1">
           <stop stop-color="#43504d"/><stop offset=".35" stop-color="#192827"/><stop offset="1" stop-color="#0d171a"/>

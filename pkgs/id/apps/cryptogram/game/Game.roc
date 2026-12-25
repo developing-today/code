@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import rng.Rng
 
@@ -9,7 +10,7 @@ import rng.Rng
 
 Quote : { text : Str, author : Str }
 
-Command : [Reset, New, Hint, Map(U8, U8), Clear(U8), Invalid]
+Command : [Reset, New, Next, GiveUp, Help, Hint, Undo, Map(U8, U8), Clear(U8), Invalid(Str)]
 
 Model : {
     seed : U64,
@@ -19,6 +20,10 @@ Model : {
     hints : U64,
     history : List(Str),
     won : Bool,
+    lost : Bool,
+    level : U64,
+    moves : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -59,60 +64,140 @@ quotes = [
     { text: "I THINK, THEREFORE I AM.", author: "Rene Descartes" },
 ]
 
+hint_cap : U64
+hint_cap = 3
+
+hint_cost : U64
+hint_cost = 75
+
 help_line : Str
-help_line = "Type X=Y to read cipher X as Y, X=. to clear it, hint, reset, or new"
+help_line = "Type X=Y to read cipher X as Y, X=. to clear it. Hints: max 3, 75 pts each (debt kept on undo/reset/new)."
+
+## Move budget shrinks as the level rises; wasting moves loses the round.
+budget : Model -> U64
+budget = |model| {
+    total = List.len(cipher_letters(model))
+    shrink = if model.level <= 1 { 0 } else if model.level > 5 { 8 } else { (model.level - 1) * 2 }
+    total * 2 + 10 - shrink
+}
+
+moves_left : Model -> U64
+moves_left = |model| if budget(model) > model.moves { budget(model) - model.moves } else { 0 }
+
+finished : Model -> Bool
+finished = |model| model.won or model.lost
+
+grade : Model -> Str
+grade = |model|
+    if model.lost {
+        "F"
+    } else if model.hints == 0 and model.moves <= List.len(cipher_letters(model)) + 2 {
+        "S"
+    } else if model.hints <= 1 {
+        "A"
+    } else if model.hints == 2 {
+        "B"
+    } else {
+        "C"
+    }
 
 init : U64 -> Model
 init = |seed| deal(seed)
 
 deal : U64 -> Model
-deal = |seed| {
+deal = |seed| deal_at(seed, 1, 0)
+
+## `hints` (and its debt/cap) carries across reset/retry/new so it can
+## never be refunded; only `next` after a finish starts a clean, harder round.
+deal_at : U64, U64, U64 -> Model
+deal_at = |seed, level, hints| {
     key = make_key(seed)
     {
         seed: seed,
         quote: seed % List.len(quotes),
         key: key,
         guesses: List.repeat(0, 26),
-        hints: 0,
+        hints: hints,
         history: [],
         won: Bool.False,
+        lost: Bool.False,
+        level: level,
+        moves: 0,
+        notice: "",
     }
 }
 
+next_seed : U64 -> U64
+next_seed = |seed| if seed == 18446744073709551615 { 0 } else { seed + 1 }
+
+noted : Model, Str -> Model
+noted = |model, text| { ..model, notice: text }
+
 update : Model, U64, Str -> Model
 update = |model, _player, raw| match parse_command(raw) {
-    Reset => deal(model.seed)
-    New => deal(if model.seed == 18446744073709551615 { 0 } else { model.seed + 1 })
+    Reset => deal_at(model.seed, model.level, model.hints)
+    New => deal_at(next_seed(model.seed), model.level, model.hints)
+    Next =>
+        if finished(model) {
+            deal_at(next_seed(model.seed), model.level + 1, 0)
+        } else {
+            noted(model, "Finish this round first (solve it or give up), then next starts a harder one.")
+        }
+    GiveUp =>
+        if finished(model) {
+            noted(model, "This round is already over; use next or reset.")
+        } else {
+            { ..model, lost: Bool.True, notice: "" }
+        }
+    Help => noted(model, help_line)
     Hint => hint(model)
+    Undo => undo(model)
     Map(c, p) => map_letter(model, c, p)
     Clear(c) => clear_letter(model, c)
-    Invalid => model
+    Invalid(reason) => noted(model, reason)
 }
 
-## `X=Y`, `X=.`, `map X Y`, `clear X`, `hint`, `reset` and `new`, in either case.
+## Canonicalised first (trim, collapse spaces, upper-case, aliases), so
+## tape/snapshot only ever see canonical history. Extra words are an
+## explanatory Invalid, never a silent partial command (`reset junk`
+## does not reset).
 parse_command : Str -> Command
 parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 64 {
-        Invalid
+        Invalid("Too long: commands are at most 64 bytes; nothing changed.")
     } else {
         text = upper_ascii(Str.trim(raw))
-        bytes = Str.to_utf8(text)
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
+        joined = Str.join_with(args, " ")
         head = List.get(args, 0) ?? ""
-        if text == "RESET" {
+        if joined == "RESET" or joined == "RETRY" {
             Reset
-        } else if text == "NEW" {
+        } else if joined == "NEW" {
             New
-        } else if text == "HINT" {
+        } else if joined == "NEXT" {
+            Next
+        } else if joined == "GIVE UP" or joined == "GIVEUP" or joined == "QUIT" {
+            GiveUp
+        } else if joined == "HELP" or joined == "?" {
+            Help
+        } else if joined == "HINT" or joined == "H" {
             Hint
-        } else if List.len(bytes) == 3 and byte_at(bytes, 1) == 61 {
-            pair_command(byte_at(bytes, 0), byte_at(bytes, 2))
+        } else if joined == "UNDO" or joined == "U" {
+            Undo
+        } else if List.len(args) == 1 and Str.count_utf8_bytes(joined) == 3 and RocText.byte_at(Str.to_utf8(joined), 1) == 61 {
+            pair_command(RocText.byte_at(Str.to_utf8(joined), 0), RocText.byte_at(Str.to_utf8(joined), 2))
         } else if head == "MAP" and List.len(args) == 3 {
             pair_command(single(args, 1), single(args, 2))
         } else if head == "CLEAR" and List.len(args) == 2 {
             pair_command(single(args, 1), 46)
+        } else if List.len(args) == 3 and List.get(args, 1) == Ok("=") {
+            pair_command(single(args, 0), single(args, 2))
+        } else if List.len(args) == 2 and single(args, 0) != 0 and single(args, 1) != 0 {
+            pair_command(single(args, 0), single(args, 1))
+        } else if List.contains(["RESET", "RETRY", "NEW", "NEXT", "HINT", "UNDO", "HELP", "GIVE", "MAP", "CLEAR"], head) {
+            Invalid("Not understood: \"${joined}\" has extra or missing words; nothing changed. Type help.")
         } else {
-            Invalid
+            Invalid("Not understood: \"${joined}\". Type X=Y, hint, undo, new, reset, give up, or help; nothing changed.")
         }
     }
 }
@@ -120,53 +205,64 @@ parse_command = |raw| {
 single : List(Str), U64 -> U8
 single = |args, index| {
     bytes = Str.to_utf8(List.get(args, index) ?? "")
-    if List.len(bytes) == 1 { byte_at(bytes, 0) } else { 0 }
+    if List.len(bytes) == 1 { RocText.byte_at(bytes, 0) } else { 0 }
 }
 
 pair_command : U8, U8 -> Command
 pair_command = |c, p|
     if !is_upper(c) {
-        Invalid
+        Invalid("The cipher letter must be a single letter A-Z; nothing changed.")
     } else if is_upper(p) {
         Map(c, p)
     } else if p == 46 {
         Clear(c)
     } else {
-        Invalid
+        Invalid("Read a cipher letter as a single letter A-Z, or X=. to clear; nothing changed.")
     }
 
 ## A plain letter may not stand for itself, and a no-op guess is rejected.
 map_letter : Model, U8, U8 -> Model
-map_letter = |model, c, p| {
-    legal = !model.won and List.contains(cipher_letters(model), c) and c != p and guess_for(model, c) != p
-    if !legal {
-        model
+map_letter = |model, c, p|
+    if finished(model) {
+        noted(model, "This round is over; use next for a harder puzzle or reset to retry.")
+    } else if !List.contains(cipher_letters(model), c) {
+        noted(model, "Cipher ${letter_str(c)} does not appear in this quote; nothing changed.")
+    } else if c == p {
+        noted(model, "No letter stands for itself, so ${letter_str(c)} cannot be read as ${letter_str(p)}.")
+    } else if guess_for(model, c) == p {
+        noted(model, "${letter_str(c)} is already read as ${letter_str(p)}; no move spent.")
     } else {
         finish({ ..model,
             guesses: set_byte(model.guesses, letter_index(c), p),
             history: List.append(model.history, "map ${letter_str(c)} ${letter_str(p)}"),
+            moves: model.moves + 1,
+            notice: "",
         })
     }
-}
 
 clear_letter : Model, U8 -> Model
-clear_letter = |model, c| {
-    if model.won or guess_for(model, c) == 0 {
-        model
+clear_letter = |model, c|
+    if finished(model) {
+        noted(model, "This round is over; use next for a harder puzzle or reset to retry.")
+    } else if guess_for(model, c) == 0 {
+        noted(model, "${letter_str(c)} is not read as anything yet; no move spent.")
     } else {
         finish({ ..model,
             guesses: set_byte(model.guesses, letter_index(c), 0),
             history: List.append(model.history, "clear ${letter_str(c)}"),
+            moves: model.moves + 1,
+            notice: "",
         })
     }
-}
 
 ## Reveal the first cipher letter, in reading order, that is not yet read
 ## correctly. Any other cipher letter read as that plain letter is cleared.
 hint : Model -> Model
 hint = |model| {
-    if model.won {
-        model
+    if finished(model) {
+        noted(model, "This round is over; use next for a harder puzzle or reset to retry.")
+    } else if model.hints >= hint_cap {
+        noted(model, "Hint cap reached (${hint_cap.to_str()} per setup, debt kept on undo/reset/new); solve the rest yourself.")
     } else {
         match List.find_first(cipher_letters(model), |c| guess_for(model, c) != plain_for(model, c)) {
             Ok(c) => {
@@ -176,15 +272,51 @@ hint = |model| {
                     guesses: set_byte(cleared, letter_index(c), p),
                     hints: model.hints + 1,
                     history: List.append(model.history, "hint"),
+                    moves: model.moves + 1,
+                    notice: "",
                 })
             }
-            Err(_) => model
+            Err(_) => noted(model, "Every letter is already read correctly.")
         }
     }
 }
 
+## Undo replays the accepted history minus its last move. It costs a move
+## and never refunds hint cap/debt, so it cannot farm hints or budget.
+undo : Model -> Model
+undo = |model|
+    if finished(model) {
+        noted(model, "This round is over; undo cannot reopen it. Use next or reset.")
+    } else if List.is_empty(model.history) {
+        noted(model, "Nothing to undo yet.")
+    } else {
+        replayed = List.fold(List.drop_last(model.history, 1), deal_at(model.seed, model.level, 0), |m, step|
+            { ..update(m, 0, step), moves: 0, lost: Bool.False, notice: "" })
+        finish({ ..replayed, hints: model.hints, moves: model.moves + 1, notice: "" })
+    }
+
+correct_count : Model -> U64
+correct_count = |model| List.count_if(cipher_letters(model), |c| guess_for(model, c) == plain_for(model, c))
+
+## Final score (signed: hint debt can take it below zero). It is only
+## shown once finished; a live right-count/score would be a per-letter
+## oracle for brute-forcing the key.
+points : Model -> I64
+points = |model| {
+    earned = correct_count(model) * 50 + if model.won { 500 } else { 0 }
+    costs = model.hints * hint_cost + List.len(conflicts(model)) * 20
+    earned.to_i64_wrap() - costs.to_i64_wrap()
+}
+
+## Mid-round public score is just the known hint debt, revealing nothing.
+public_points : Model -> I64
+public_points = |model| if finished(model) { points(model) } else { 0 - (model.hints * hint_cost).to_i64_wrap() }
+
 finish : Model -> Model
-finish = |model| { ..model, won: solved(model) }
+finish = |model| {
+    won = solved(model)
+    { ..model, won: won, lost: !won and model.moves >= budget(model) }
+}
 
 solved : Model -> Bool
 solved = |model| List.all(cipher_letters(model), |c| guess_for(model, c) == plain_for(model, c))
@@ -211,7 +343,7 @@ make_key = |seed| {
         },
     )
     List.fold(List.map_with_index(List.repeat(0, 26), |_zero, i| i), shuffled.perm, |perm, i|
-        if byte_at(perm, i).to_u64() == i { swap_at(perm, i, (i + 1) % 26) } else { perm })
+        if RocText.byte_at(perm, i).to_u64() == i { swap_at(perm, i, (i + 1) % 26) } else { perm })
 }
 
 quote_of : Model -> Quote
@@ -219,7 +351,7 @@ quote_of = |model| List.get(quotes, model.quote) ?? { text: "", author: "" }
 
 cipher_bytes : Model -> List(U8)
 cipher_bytes = |model| List.map(Str.to_utf8(quote_of(model).text), |b|
-    if is_upper(b) { 65 + byte_at(model.key, letter_index(b)) } else { b })
+    if is_upper(b) { 65 + RocText.byte_at(model.key, letter_index(b)) } else { b })
 
 ## Distinct cipher letters in reading order.
 cipher_letters : Model -> List(U8)
@@ -241,7 +373,7 @@ plain_for = |model, c| {
 }
 
 guess_for : Model, U8 -> U8
-guess_for = |model, c| if is_upper(c) { byte_at(model.guesses, letter_index(c)) } else { 0 }
+guess_for = |model, c| if is_upper(c) { RocText.byte_at(model.guesses, letter_index(c)) } else { 0 }
 
 decode_byte : Model, U8 -> U8
 decode_byte = |model, b| {
@@ -300,12 +432,21 @@ view = |model| {
     })
     total = List.len(cipher_letters(model))
     clash_note = if List.len(clashes) == 0 { "" } else { " · Conflict on ${letters_str(clashes)}" }
-    status = if model.won {
-        "SOLVED in ${List.len(model.history).to_str()} moves with ${model.hints.to_str()} hints — ${quote_of(model).author}"
+    danger = if !finished(model) and moves_left(model) <= 3 {
+        "\nDANGER: only ${moves_left(model).to_str()} moves left before this round is lost!"
     } else {
-        "Mapped ${mapped_count(model).to_str()}/${total.to_str()} · Hints ${model.hints.to_str()}${clash_note}"
+        ""
     }
-    "CRYPTOGRAM  seed=${model.seed.to_str()}\n${cipher_text(model)}\n${decoded_text(model)}\nKey ${Str.join_with(entries, " ")}\n${status}\n${help_line}"
+    notice_line = if model.notice == "" { "" } else { "\n${model.notice}" }
+    status = if model.won {
+        "SOLVED in ${model.moves.to_str()} moves with ${model.hints.to_str()} hints · ${points(model).to_str()} pts · Grade ${grade(model)} — ${quote_of(model).author}"
+    } else if model.lost {
+        "LOST · ${points(model).to_str()} pts · Grade ${grade(model)} — it was: ${quote_of(model).text} (${quote_of(model).author})"
+    } else {
+        "Level ${model.level.to_str()} · Mapped ${mapped_count(model).to_str()}/${total.to_str()} · Moves left ${moves_left(model).to_str()}/${budget(model).to_str()} · Hints ${model.hints.to_str()}/${hint_cap.to_str()} (debt ${public_points(model).to_str()} pts)${clash_note}"
+    }
+    buttons = if finished(model) { "Buttons: next | reset | new" } else { "Buttons: hint | undo | new | reset | give up" }
+    "CRYPTOGRAM  seed=${model.seed.to_str()}\nGOAL: decode the quote before your moves run out; no letter stands for itself.\n${cipher_text(model)}\n${decoded_text(model)}\nKey ${Str.join_with(entries, " ")}\n${status}${danger}${notice_line}\n${help_line}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -340,30 +481,49 @@ records = |model| {
         { key: "mapped_letters", value: RocJson.Number(mapped_count(model).to_str()) },
         { key: "total_letters", value: RocJson.Number(total.to_str()) },
         { key: "hints", value: RocJson.Number(model.hints.to_str()) },
-        { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
-        { key: "author", value: RocJson.String(if model.won { quote_of(model).author } else { "" }) },
+        { key: "score", value: RocJson.Number(public_points(model).to_str()) },
+        { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "moves_left", value: RocJson.Number(moves_left(model).to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "grade", value: RocJson.String(if finished(model) { grade(model) } else { "" }) },
+        { key: "author", value: RocJson.String(if finished(model) { quote_of(model).author } else { "" }) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(model.lost) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("cryptogram") },
             { key: "result_kind", value: RocJson.String("completion") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+            { key: "outcome", value: RocJson.String(if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }) },
+            { key: "score", value: RocJson.Number(public_points(model).to_str()) },
             { key: "summary", value: RocJson.String("${mapped_count(model).to_str()}/${total.to_str()} letters mapped, ${model.hints.to_str()} hints") },
         ]) },
     ]), "{}")
 }
 
-## Canonical complete state: the seed and every accepted move. The guesses,
-## hint count and result are stored too and must agree with the replay.
+## Canonical complete state: the seed and every accepted move. Additive
+## fields (level/moves/lost) appear only when non-default, so an idle
+## snapshot is byte-identical to the legacy v1 form; legacy snapshots
+## restore with level 1, moves = history length, not lost. The transient
+## notice is never stored. Forgery is bounded by replay validation below.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.from_strings(model.history) },
-    { key: "guesses", value: RocJson.String(guess_string(model)) },
-    { key: "hints", value: RocJson.Number(model.hints.to_str()) },
-    { key: "won", value: RocJson.Bool(model.won) },
-]), "{}")
+snapshot = |model| {
+    base = [
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "guesses", value: RocJson.String(guess_string(model)) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "won", value: RocJson.Bool(model.won) },
+    ]
+    extra = List.concat(
+        if model.level != 1 { [{ key: "level", value: RocJson.Number(model.level.to_str()) }] } else { [] },
+        List.concat(
+            if model.moves != List.len(model.history) { [{ key: "moves", value: RocJson.Number(model.moves.to_str()) }] } else { [] },
+            if model.lost { [{ key: "lost", value: RocJson.Bool(Bool.True) }] } else { [] },
+        ),
+    )
+    RocJson.encode_or(RocJson.Object(List.concat(base, extra)), "{}")
+}
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
@@ -371,12 +531,15 @@ restore = |text| match RocJson.decode(text) {
         fields_valid = List.all(["version", "seed", "history", "guesses", "hints", "won"], |key| has_field(doc, key))
         numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "hints")
         history = RocJson.get_strings_or(doc, "history", [])
-        replay = List.fold(history, { model: deal(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
+        level = if has_field(doc, "level") { RocJson.get_number_u64_or(doc, "level", 0) } else { 1 }
+        moves = if has_field(doc, "moves") { RocJson.get_number_u64_or(doc, "moves", 0) } else { List.len(history) }
+        lost = RocJson.get_bool_or(doc, "lost", Bool.False)
+        replay = List.fold(history, { model: deal_at(RocJson.get_number_u64_or(doc, "seed", 0), level, 0), ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
+            { model: { ..next, moves: 0, lost: Bool.False, notice: "" }, ok: acc.ok and next != acc.model and next.notice == "" }
         })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and guess_string(rebuilt) == RocJson.get_string_or(doc, "guesses", "") and rebuilt.hints == RocJson.get_number_u64_or(doc, "hints", 0) and rebuilt.won == RocJson.get_bool_or(doc, "won", Bool.False)
+        rebuilt = { ..replay.model, hints: RocJson.get_number_u64_or(doc, "hints", 0), moves: moves, lost: lost }
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and level >= 1 and level <= 1000 and replay.ok and rebuilt.history == history and guess_string(rebuilt) == RocJson.get_string_or(doc, "guesses", "") and replay.model.hints <= rebuilt.hints and rebuilt.hints <= hint_cap and rebuilt.won == RocJson.get_bool_or(doc, "won", Bool.False) and !(rebuilt.won and lost) and moves >= List.len(history) and moves <= budget(rebuilt) + List.len(history) and (!(has_field(doc, "moves") or has_field(doc, "lost")) or moves < budget(rebuilt) or lost or rebuilt.won)
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -404,13 +567,11 @@ set_byte = |items, index, value| match List.set(items, index, value) {
 
 swap_at : List(U8), U64, U64 -> List(U8)
 swap_at = |items, i, j| {
-    a = byte_at(items, i)
-    b = byte_at(items, j)
+    a = RocText.byte_at(items, i)
+    b = RocText.byte_at(items, j)
     set_byte(set_byte(items, i, b), j, a)
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
 max_u64 = |a, b| if a > b { a } else { b }
@@ -426,7 +587,7 @@ seeds = List.map_with_index(List.repeat(0, 40), |_zero, i| i)
 is_derangement : List(U8) -> Bool
 is_derangement = |key|
     List.len(key) == 26 and List.all(List.map_with_index(List.repeat(0, 26), |_zero, i| i), |i|
-        List.count_if(key, |k| k.to_u64() == i) == 1 and byte_at(key, i).to_u64() != i)
+        List.count_if(key, |k| k.to_u64() == i) == 1 and RocText.byte_at(key, i).to_u64() != i)
 
 ## Letters keep their places, punctuation is untouched, no letter is itself.
 cipher_shape_ok : U64 -> Bool
@@ -435,7 +596,7 @@ cipher_shape_ok = |seed| {
     plain = Str.to_utf8(quote_of(model).text)
     cipher = cipher_bytes(model)
     List.len(plain) == List.len(cipher) and List.all(List.map_with_index(plain, |b, i| { b: b, i: i }), |pair| {
-        c = byte_at(cipher, pair.i)
+        c = RocText.byte_at(cipher, pair.i)
         if is_upper(pair.b) { is_upper(c) and c != pair.b and plain_for(model, c) == pair.b } else { c == pair.b }
     })
 }
@@ -468,7 +629,8 @@ expect List.all(List.map_with_index(quotes, |_q, i| i), |i| deal(i).quote == i)
 expect decoded_text(fixture) == "_______ ______ ___ ____."
 expect !fixture.won and mapped_count(fixture) == 0 and conflicts(fixture) == []
 
-# Illegal input never changes state.
+# Illegal input never changes game state (snapshot-identical) but always
+# explains itself in the notice; `reset junk` must not reset.
 expect List.all([
     "nonsense",
     "",
@@ -479,14 +641,20 @@ expect List.all([
     "${letter_str(first_cipher)}=1",
     "map ${letter_str(first_cipher)}",
     "hint now",
+    "reset junk",
+    "new please",
     Str.join_with(List.repeat("A", 70), ""),
-], |cmd| update(fixture, 0, cmd) == fixture)
+], |cmd| {
+    after = update(fixture, 0, cmd)
+    after.guesses == fixture.guesses and after.history == fixture.history and after.notice != "" and snapshot(after) == snapshot(fixture)
+})
+expect update(update(fixture, 0, "hint"), 0, "reset junk").history == ["hint"]
 
 # Guessing, repeating a guess, clearing and case-insensitive input.
 expect {
     lower = bytes_to_str([first_cipher + 32, 61, 113], "")
     one = update(fixture, 0, lower)
-    guess_for(one, first_cipher) == 81 and update(one, 0, lower) == one and one.history == ["map ${letter_str(first_cipher)} Q"] and update(one, 0, "clear ${letter_str(first_cipher)}").guesses == fixture.guesses
+    guess_for(one, first_cipher) == 81 and update(one, 0, lower).notice != "" and update(one, 0, lower).history == one.history and one.history == ["map ${letter_str(first_cipher)} Q"] and update(one, 0, "clear ${letter_str(first_cipher)}").guesses == fixture.guesses
 }
 
 # Two cipher letters read as one plain letter are a conflict.
@@ -507,19 +675,25 @@ expect {
 # Solving by mapping wins with the quote decoded; the won game is frozen.
 expect {
     won = solve_by_map(fixture)
-    won.won and decoded_text(won) == quote_of(fixture).text and won.hints == 0 and update(won, 0, "hint") == won and update(won, 0, "clear ${letter_str(first_cipher)}") == won and update(won, 0, "reset") == fixture
+    won.won and decoded_text(won) == quote_of(fixture).text and won.hints == 0 and update(won, 0, "hint").notice != "" and update(won, 0, "clear ${letter_str(first_cipher)}").guesses == won.guesses and update(won, 0, "reset") == fixture
 }
 
-# Solving with hints alone also wins, one hint per distinct letter.
+# Hints alone can no longer solve it: capped at 3, costed into debt, and
+# undo/reset/new never refund the cap or the debt.
 expect List.all(seeds, |s| {
-    won = solve_by_hint(deal(s))
-    won.won and won.hints == List.len(cipher_letters(won)) and decoded_text(won) == quote_of(won).text
+    capped = solve_by_hint(deal(s))
+    !capped.won and capped.hints == hint_cap and points(capped) < 0 and public_points(capped) == 0 - 225
 })
+expect {
+    hinted = update(update(update(fixture, 0, "hint"), 0, "hint"), 0, "hint")
+    fourth = update(hinted, 0, "hint")
+    fourth.hints == 3 and fourth.notice != "" and update(hinted, 0, "undo").hints == 3 and update(hinted, 0, "reset").hints == 3 and update(hinted, 0, "new").hints == 3 and update(hinted, 0, "reset").guesses == fixture.guesses
+}
 
 # Snapshot and restore round-trip at every step of a game.
 expect {
     walk = List.fold(cipher_letters(fixture), { model: fixture, ok: restore(snapshot(fixture)) == fixture }, |acc, c| {
-        next = update(update(acc.model, 0, "hint"), 0, "map ${letter_str(c)} ${letter_str(plain_for(fixture, c))}")
+        next = update(acc.model, 0, "map ${letter_str(c)} ${letter_str(plain_for(fixture, c))}")
         { model: next, ok: acc.ok and restore(snapshot(next)) == next }
     })
     walk.ok and walk.model.won and restore(snapshot(walk.model)) == walk.model
@@ -532,6 +706,44 @@ expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\".........
 expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":true}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"hint\"],\"guesses\":\"..........................\",\"hints\":1,\"won\":false}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"reset\"],\"guesses\":\"..........................\",\"hints\":0,\"won\":false}") == init(0)
+## Undo costs a move and keeps hint debt; no live right-count/score oracle.
+expect {
+    undone = update(update(fixture, 0, "hint"), 0, "undo")
+    undone.guesses == fixture.guesses and undone.hints == 1 and undone.moves == 2 and restore(snapshot(undone)) == undone
+}
+expect update(fixture, 0, "undo").notice != ""
+expect {
+    hinted = update(fixture, 0, "hint")
+    correct_count(hinted) == 1 and points(hinted) == 0 - 25 and public_points(hinted) == 0 - 75 and !Str.contains(view(hinted), "Right") and Str.contains(view(hinted), "GOAL:") and Str.contains(view(hinted), "Buttons: hint | undo | new | reset | give up")
+}
+expect points(solve_by_map(fixture)) == (correct_count(solve_by_map(fixture)) * 50 + 500).to_i64_wrap()
+
+# Every declared button label works typed, in both states; aliases and
+# spaced forms canonicalise to the same history.
+expect update(fixture, 0, "hint").hints == 1 and update(update(fixture, 0, "hint"), 0, "undo").guesses == fixture.guesses and update(fixture, 0, "new").seed == fixture.seed + 1 and update(update(fixture, 0, "hint"), 0, "reset").guesses == fixture.guesses and update(fixture, 0, "give up").lost
+expect {
+    won = solve_by_map(fixture)
+    Str.contains(view(won), "Buttons: next | reset | new") and Str.contains(view(won), "Grade S") and update(won, 0, "next").level == 2 and update(won, 0, "next").seed == fixture.seed + 1 and budget(update(won, 0, "next")) < budget(deal(fixture.seed + 1)) + 2 and update(fixture, 0, "next").notice != ""
+}
+expect update(fixture, 0, "  h ").history == ["hint"] and update(fixture, 0, "  ${letter_str(first_cipher)} = q ").history == ["map ${letter_str(first_cipher)} Q"] and update(fixture, 0, "${letter_str(first_cipher)} q").history == ["map ${letter_str(first_cipher)} Q"]
+
+# Losing: waste the whole move budget (DANGER shows near the end), grade F,
+# frozen afterwards, next escalates with a clean hint allowance.
+expect {
+    p = if first_cipher == 81 { 90 } else { 81 }
+    waste = |m, _i| if guess_for(m, first_cipher) == 0 { update(m, 0, "map ${letter_str(first_cipher)} ${letter_str(p)}") } else { update(m, 0, "clear ${letter_str(first_cipher)}") }
+    near = List.fold(List.repeat(0, budget(fixture) - 3), fixture, waste)
+    lost = List.fold(List.repeat(0, 3), near, waste)
+    Str.contains(view(near), "DANGER") and lost.lost and !lost.won and grade(lost) == "F" and Str.contains(view(lost), "LOST") and update(lost, 0, "hint").notice != "" and update(lost, 0, "undo").notice != "" and update(lost, 0, "next").level == 2 and restore(snapshot(lost)) == lost
+}
+expect {
+    gave = update(update(fixture, 0, "hint"), 0, "give up")
+    gave.lost and grade(gave) == "F" and restore(snapshot(gave)) == gave and update(gave, 0, "reset").hints == 1
+}
+# Idle snapshot is byte-identical to legacy; forged cap/level are rejected.
+expect !Str.contains(snapshot(fixture), "level") and !Str.contains(snapshot(fixture), "moves") and !Str.contains(snapshot(fixture), "lost") and !Str.contains(snapshot(fixture), "notice")
+expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":9,\"won\":false}") == init(0)
+expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":false,\"level\":0}") == init(0)
 
 # Hidden information: the quote and its author stay out of the records.
 expect {

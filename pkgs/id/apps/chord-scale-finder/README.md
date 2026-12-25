@@ -17,4 +17,56 @@ Commands work the same on every host. Single-line inputs are capped at 200 UTF-8
 
 The low E string is on the left of the diagram; `#` marks a fretted note, `o` an open string, and `x` a muted string. Sixteen common open-position shapes are built in (`C`, `Cmaj7`, `C7`, `Cadd9`, `D`, `Dm`, `D7`, `Dm7`, `Dmaj7`, `Dsus2`, `Dsus4`, `G`, `G7`, `G6`, `Fmaj7`, `B7`); all other chords use the lowest-top-fret movable E-shape or A-shape barre. Every fingering plays only the chord's notes with the root in the bass; chords of four or more notes may omit the perfect fifth, such as `x 3 2 3 1 0` for `C7`.
 
-`snapshot` writes the canonical command (`chord <Root><suffix>` or `scale <Root> <key>`); `restore` replays valid `chord ` or `scale ` snapshots and falls back to a fresh session otherwise. Declared in `app.toml`: web route `/chord-scale-finder`, semantic default surface (`line_mode = true`), supported hosts `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`, `purity = "pure"`, and `permissions = []` (no network requests).
+`snapshot` writes the canonical command (`chord <Root><suffix>` or `scale <Root> <key>`); `restore` replays valid `chord ` or `scale ` snapshots and falls back to a fresh session otherwise. The host seed from `init` is the pending challenge seed (folded into 1–100000000); it is not stored in a legacy snapshot.
+
+## Platforms and build
+
+Declared in `app.toml` (`id = "chord-scale-finder"`, `version = "0.1.0"`, `primary_genre = "music"`, `genres = ["music", "utility"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/chord-scale-finder"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
+- **Tests:** 109 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
+
+## Challenge mode
+
+`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
+level 1 major/minor triads on natural roots, level 2 seventh and altered
+triads with accidentals, level 3 scales (crossing a level announces
+"Level up!"). Answer the spelled notes, like `answer F# A C# E` (case,
+spaces and commas are ignored; spelling matters). Correct answers pay
+50 + 50 per level plus a streak bonus (perfect play scores 1650); the
+goal is 1200 points with 3 lives, so skipping to the level-3 rounds
+cannot win on its own. Finishing reports a grade (S ≥ 1500, A ≥ 1200,
+B ≥ 900, C ≥ 600, else D), and the view warns "⚠ Danger" on the last
+life and when the goal is out of reach. `hint` costs 25 points once per
+round — what the score cannot pay yet is owed from the next correct
+answer and survives skips, so a round-1 hint is never free. `next`
+skips a round without revealing its answer (after the end it starts the
+next seed, wrapping 100000000 → 1), `quit` ends the game, `restart`
+retries the seed once the game has ended (mid-game it, and re-dealing
+with `challenge`, are refused), and `guess` is an alias for `answer`.
+Chord/scale/example lookups pause during a round and the previous
+lookup is hidden until the game ends, so the finder cannot spell the
+answer for you. The view declares a state-aware button row —
+`[Challenge] [Example] [Help]` before a game, `[Hint] [Next] [Quit]
+[Help]` during one, `[Next] [Restart] [Example] [Help]` after — whose
+labels lowercase to commands that work in that state. With no challenge
+running the snapshot is exactly the legacy form; a challenge snapshot
+prefixes its numeric state (`challenge-state …`, last field packing
+hint debt and hinted as `debt * 2 + hinted`, so older 0/1 snapshots
+decode unchanged) ahead of the same legacy text, and legacy snapshots
+restore unchanged. `challenge-state` is restored by the host only —
+typing it is refused — and only reachable states validate (score caps
+by round, a win needs round 9 with lives left); a win recorded under
+the old 600 goal still restores as a win.

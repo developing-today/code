@@ -17,14 +17,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 EDGE_TYPES = (
-    "blocks", "blocked_by", "related_to", "parent_of", "child_of",
-    "duplicates", "supersedes",
+    "blocks",
+    "blocked_by",
+    "related_to",
+    "parent_of",
+    "child_of",
+    "duplicates",
+    "supersedes",
 )
 HARD_TYPES = {"blocks", "blocked_by"}
 INVERSE = {
-    "blocks": "blocked_by", "blocked_by": "blocks",
-    "parent_of": "child_of", "child_of": "parent_of",
-    "related_to": "related_to", "duplicates": "duplicates",
+    "blocks": "blocked_by",
+    "blocked_by": "blocks",
+    "parent_of": "child_of",
+    "child_of": "parent_of",
+    "related_to": "related_to",
+    "duplicates": "duplicates",
     "supersedes": "supersedes",
 }
 
@@ -76,13 +84,20 @@ class DependencyGraph:
         if source == target:
             raise GraphError("self-edges are refused")
         for e in self.edges:
-            if (e.source, e.kind, e.target) == (source, kind, target) and not e.resolved:
+            if (e.source, e.kind, e.target) == (
+                source,
+                kind,
+                target,
+            ) and not e.resolved:
                 raise GraphError("duplicate live edge")
         if kind in HARD_TYPES:
-            blocked, blocker = (target, source) if kind == "blocks" else (source, target)
+            blocked, blocker = (
+                (target, source) if kind == "blocks" else (source, target)
+            )
             if self._reaches(blocker, blocked):
                 raise GraphError(
-                    f"hard edge {source} {kind} {target} would close a cycle")
+                    f"hard edge {source} {kind} {target} would close a cycle"
+                )
         edge = Edge(source, kind, target)
         self.edges.append(edge)
         return edge
@@ -157,7 +172,8 @@ class FieldAuthority:
     def mirror_managed_section(self, text: str, expected_version: int) -> int:
         if expected_version != self.managed_version:
             raise GraphError(
-                "managed section changed under you; re-read before mirroring")
+                "managed section changed under you; re-read before mirroring"
+            )
         self.managed_section = text
         self.managed_version += 1
         return self.managed_version

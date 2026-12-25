@@ -3,7 +3,7 @@
 - Status: in-progress
 - Roadmap item: [`ROADMAP.md`](../../ROADMAP.md), all projects
 - Design: none needed
-- Issues: #12238, #12231, #21916
+- Issues: #12238, #12231, #29822, #30424
 
 ## Goal
 
@@ -22,14 +22,14 @@ Out: the bands. All 84 have exactly one, several were validated by a lane in Dec
 1. **Reopen #12231.** Done: it is open, carries `now`, and says what is left.
 2. **Set the order labels.** Done: `now` on #6797, #14942, #27652, #13843 and #12231; `next` on #8479, #14945, #9077, #8625 and #9106. #12229 had `now` already, and #1184 and #1047 had `next`.
 3. **Replace the text of #12238.** Done.
-4. **Let a full `id` run on main finish.** The cause is recorded on #21916, and the workflow change is its own PR. Done when: three dispatched runs in a row reach a verdict.
+4. **Let a full `id` run on main finish.** #29704 changed main dispatches to wait for the active run. Record three consecutive full dispatches with a verdict. A cancelled run does not count.
 5. **Add the missing labels** in the register's last column. Done: 72 trackers.
 6. **Fold the six trackers** in the last table. Done, with two changes after reading them in full:
    - Closed at Drewry's direction: #12538, #8886 and #8324.
    - Made children of the programme they belong to: #13844 under #14866, and #13879 with its continuation #26732 under #13871.
    - Left open: #13879, because #26732 still has to reconcile it, and #7297, because nothing on it shows that every PR in its four lists is dispositioned.
 7. **Give the trackers without one a finish line.** Done: #11967, #25896, #25987 to #25992 and #27622.
-8. **Link the open main-broken issues to their epic.** Done: #21916, #28540, #29429, #29470 and #29501 are children of #8976.
+8. **Link the main-broken issues to their epic.** The five linked reports under #8976 have since closed (#21916, #28540, #29429, #29470 and #29501).
 
 ## Register
 
@@ -37,13 +37,13 @@ Bands and child counts are GitHub's own on 2026-12-24.
 
 ### Now
 
-| Tracker                                                                    | Band   | Children closed | Next                                                                        | Labels to add                       |
-| -------------------------------------------------------------------------- | ------ | --------------- | --------------------------------------------------------------------------- | ----------------------------------- |
-| #8976 main-broken — main-branch CI failure reports                         | high   | 33 of 34        | Link the five open main-broken issues as children; the last batch is closed | `roadmap/fleet-health`              |
-| #8988 storage program — backups, cold store, and disk headroom             | normal | 9 of 11         | Laptop at 2.1% free: #6797                                                  | `roadmap/fleet-health`              |
-| #14866 move PM Stack, queues, and all unblocked services to Workers + D1 … | high   | 15 of 29        | #22556, then #14987 and #14945                                              | `roadmap/infra-independence` `epic` |
-| #1233 queue fleet reliability — lane workers for every queue, certified …  | high   | 6 of 7          | #17145, waiting on the laptop                                               | `app/fleet` `roadmap/fleet-health`  |
-| #8990 fleet tool — one door for coordination, mirroring, and backups       | high   | 8 of 16         | #8583: the outage and recovery drill                                        | `app/fleet` `roadmap/fleet-health`  |
+| Tracker                                                                    | Band   | Children closed | Next                                                             | Labels to add                       |
+| -------------------------------------------------------------------------- | ------ | --------------- | ---------------------------------------------------------------- | ----------------------------------- |
+| #8976 main-broken — main-branch CI failure reports                         | high   | 33 of 34        | Original five reports closed. Check the `id` benchmark (#30424). | `roadmap/fleet-health`              |
+| #8988 storage program — backups, cold store, and disk headroom             | normal | 9 of 11         | Laptop at 2.1% free: #6797                                       | `roadmap/fleet-health`              |
+| #14866 move PM Stack, queues, and all unblocked services to Workers + D1 … | high   | 15 of 29        | #22556, then #14987 and #14945                                   | `roadmap/infra-independence` `epic` |
+| #1233 queue fleet reliability — lane workers for every queue, certified …  | high   | 6 of 7          | #17145, waiting on the laptop                                    | `app/fleet` `roadmap/fleet-health`  |
+| #8990 fleet tool — one door for coordination, mirroring, and backups       | high   | 8 of 16         | #8583: the outage and recovery drill                             | `app/fleet` `roadmap/fleet-health`  |
 
 ### Next
 
@@ -151,22 +151,22 @@ The order of work across the repository, as set on 2026-12-24. The living docume
 
 ## Top priorities, in order
 
-| #   | Priority                                                                       | Issues                                                 |
-| --- | ------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| 1   | **Make main believable.** `id` and `mcpx` are red, and fixes wait for runners. | #21916, #29429, #29470, #29501, #28540; nightly #13843 |
-| 2   | **Disk headroom on the laptop.** 2.1% free against a floor of 10%.             | #6797, #8988                                           |
-| 3   | **Finish the queue's move to D1.**                                             | #22556 (`expedite`), #14942, #14987, #23208            |
-| 4   | **Test `id` before it merges.** 6 gate batches so far, no green streak.        | #12229, #27652                                         |
-| 5   | **Re-run the Phase 12 exit audit and tag `id/v0.12.0`.** Needs 1.              | #12231                                                 |
+| #   | Priority                                                           | Issues                                      |
+| --- | ------------------------------------------------------------------ | ------------------------------------------- |
+| 1   | **Restore the full `id` and benchmark checks.**                    | #29822, #30424                              |
+| 2   | **Disk headroom on the laptop.** 2.1% free against a floor of 10%. | #6797, #8988                                |
+| 3   | **Finish the queue's move to D1.**                                 | #22556 (`expedite`), #14942, #14987, #23208 |
+| 4   | **Test `id` before it merges.** Verify the batched gate.           | #12229                                      |
+| 5   | **Check all ten release signals before tagging `id/v0.12.0`.**     | #12231                                      |
 
 ## Now (`now`)
 
 - [ ] #6797 laptop disk headroom
 - [ ] #14942 fleet queue live plane on D1
 - [ ] #12229 id: test pkgs/id changes before they merge
-- [ ] #27652 id: fast smoke path before merge
-- [ ] #13843 id e2e nightly green
-- [ ] #12231 id: Phase 12 exit audit and the `id/v0.12.0` tag
+- [ ] #29822 full `id` verification after the runner disk fixes
+- [ ] #30424 `id bench` regression
+- [ ] #12231 verify the release gate and tag `id/v0.12.0`
 
 ## Next (`next`)
 
@@ -176,6 +176,11 @@ The order of work across the repository, as set on 2026-12-24. The living docume
 - #8625 Atlas answers agents over MCP
 - #9106 the remaining rows, in their recorded sequence
 - #1184 PM stack coherence · #1047 usage hub
+
+## Closed on 2026-12-24
+
+- #21916, #29429, #29470, #29501, #28540 main CI reports
+- #27652 fast smoke path and #13843 nightly incident
 
 ## Done from the 2026-11-21 list
 
@@ -203,7 +208,7 @@ A row is ticked or moved in the same PR that changes the roadmap. Triage verdict
 
 ## Tests and evidence
 
-None. This changes labels, issue text and issue state only.
+[Phase 12 audit 9](../../doc/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun.md) records nine criteria met. The [release gate](../../.github/ci-policy.md#release-gate-1782) requires a separate verdict. At [e2b8956](https://github.com/developing-today/code/commit/e2b895623316d6246d766276a7741f52153a3ad7) on 2026-12-24 at 21:40 UTC, seven signals passed. The latest qualifying [`id` run](https://github.com/developing-today/code/actions/runs/51639136609) was cancelled, [`id bench`](https://github.com/developing-today/code/actions/runs/51608187565) failed and `mcpx` had no push on that commit. Repeat the check on the current head before publishing.
 
 ## Rollout and rollback
 
@@ -215,4 +220,4 @@ Each step stands alone. To undo one, remove the labels it added or restore the i
 
 ## Progress
 
-- 2026-12-24: Written with the roadmap update. All steps applied except 4, which waits on its PR.
+- 2026-12-24. All steps applied except 4. Its concurrency change landed in #29704. The three-run evidence is still outstanding.

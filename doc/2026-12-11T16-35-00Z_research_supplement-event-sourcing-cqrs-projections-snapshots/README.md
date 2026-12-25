@@ -56,3 +56,10 @@ Replaying millions of events from offset zero on cold start is prohibitive. Snap
 3. [Azure Architecture: Event Sourcing Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing)
 4. [EventStoreDB Documentation](https://developers.eventstore.com/)
 5. [Marten Event Store Documentation](https://martendb.io/events/)
+
+- **Upcasting over history mutation**: Because historical events are immutable, schema evolution is handled by pure _upcaster_ functions that transform older event versions (`v1`) into the current in-memory representation (`v2`) during fold, preserving cryptographic hashes of the original log.
+  | Pattern | Consistency Guarantee | Schema Evolution Strategy | Failure Recovery | Role in ID |
+  | --- | --- | --- | --- | --- |
+  | Inline Synchronous Fold | Read-your-writes | Upcasters in fold loop | Atomic DB tx with journal | Small local directory / metadata tables |
+  | Async Checkpointed Projection | Eventual (tracked by frontier) | Versioned shadow rebuild | Resume from last checkpoint | Full-text search, heavy graph views |
+  | Versioned Snapshot Cache | Exact at `(version, seq)` | Bump `projection_version` | Drop and replay from log | Fast workspace cold start |

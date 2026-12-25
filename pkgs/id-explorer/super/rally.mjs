@@ -1,6 +1,7 @@
 // Rally • fixed-step simulation shared by the cabinet, run inspector and tests.
 import * as sdk from './sdk.mjs'
 import {boards,personal,record as savePersonal} from './boards.mjs'
+import {createVirtualStick} from '../player/virtual-stick.mjs'
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b))
 import {line,arc,duration,speed,advance,serve,over,half,hoop,snapshot,idle,streamTurn} from './scores.mjs'
 export {advance,serve,over,half,hoop,snapshot,idle}
@@ -194,6 +195,11 @@ export function rally(api,watch=false,deal) {
   root.innerHTML=`
   <div class="r-status"><strong></strong><output aria-live="polite"></output></div>
   <canvas width="960" height="720" tabindex="0" aria-label="Rally court. Drag or use left and right arrows. Space pauses and resumes."></canvas>
+  <div class="r-pad" hidden>
+    <button type="button" data-steer-left aria-label="Move paddle left">◀</button>
+    <div class="r-stick-slot" data-steer-stick></div>
+    <button type="button" data-steer-right aria-label="Move paddle right">▶</button>
+  </div>
   <div class="r-tools"><button data-play>Take turn</button><button data-practice>Practice</button>
     <button data-pause>Pause</button><button data-tick>Next tick</button><button data-end>Pass</button>
     <button data-replay>Replay</button><input type="range" min="0" value="0" aria-label="Replay position" hidden></div>
@@ -222,6 +228,7 @@ export function rally(api,watch=false,deal) {
   const get=q=>root.querySelector(q)
   const canvas=get('canvas'),c=canvas.getContext('2d')
   c.scale(2,2)
+  const steerPad=get('.r-pad'),steerLeft=get('[data-steer-left]'),steerRight=get('[data-steer-right]'),steerSlot=get('[data-steer-stick]')
   const status=get('output'),score=get('strong'),play=get('[data-play]'),practice=get('[data-practice]')
   const pause=get('[data-pause]'),tick=get('[data-tick]'),end=get('[data-end]')
   const review=get('[data-replay]'),seek=get('input[type=range]')
@@ -346,6 +353,7 @@ export function rally(api,watch=false,deal) {
     guide.hidden=playing()||!!viewer
     resultLine.hidden=!resultLine.textContent||playing()||!!viewer
     ranks.hidden=playing()||!!viewer
+    if (steerPad) steerPad.hidden=watch||!playing()||!!viewer
     if(!ranks.hidden)updateRanks(connected)
     const team=room.side==='a' ? 'Jade' : 'Rose'
     score.textContent='Teams · Jade '+room.a+' · Rose '+room.b
@@ -427,6 +435,7 @@ export function rally(api,watch=false,deal) {
     }
     mode='done'
     paused=false
+    clearSteer()
     p.view=''
     dirty=true
     update()
@@ -460,6 +469,7 @@ export function rally(api,watch=false,deal) {
     }
     s=run.state
     keys.clear()
+    clearSteer()
     input={}
     priorInput=''
     prev=remote=null
@@ -557,10 +567,72 @@ export function rally(api,watch=false,deal) {
     }
   }
   const keys=new Set()
+  const steerButtons=new Map()
+  let stickDir=0,steerStick=null
+  function syncSteer() {
+    let dir=Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))
+    for (const d of steerButtons.values()) dir+=d
+    dir+=stickDir
+    input={direction:dir>0?1:dir<0?-1:0}
+  }
+  function releaseSteerPointer(e) {
+    const pid=e?.pointerId??0
+    if (!steerButtons.has(pid)) return
+    steerButtons.delete(pid)
+    if (steerButtons.size===0) {
+      window.removeEventListener('pointerup',releaseSteerPointer)
+      window.removeEventListener('pointercancel',releaseSteerPointer)
+    }
+    if (playing()) syncSteer()
+  }
+  function clearSteer() {
+    steerButtons.clear()
+    window.removeEventListener('pointerup',releaseSteerPointer)
+    window.removeEventListener('pointercancel',releaseSteerPointer)
+    stickDir=0
+    steerStick?.reset()
+  }
+  function bindSteerButton(btn,dir) {
+    if (!btn) return
+    btn.oncontextmenu=e=>e.preventDefault()
+    btn.onpointerdown=e=>{
+      if (!playing() || (e.button!==undefined && e.button!==0)) return
+      const pid=e.pointerId??0
+      try { btn.setPointerCapture?.(pid) } catch {}
+      e.preventDefault?.()
+      if (steerButtons.size===0) {
+        window.addEventListener('pointerup',releaseSteerPointer)
+        window.addEventListener('pointercancel',releaseSteerPointer)
+      }
+      steerButtons.set(pid,dir)
+      syncSteer()
+    }
+    btn.onpointerup=releaseSteerPointer
+    btn.onpointercancel=releaseSteerPointer
+    btn.onlostpointercapture=releaseSteerPointer
+  }
+  bindSteerButton(steerLeft,-1)
+  bindSteerButton(steerRight,1)
+  if (steerSlot && typeof steerSlot.addEventListener==='function') {
+    steerStick=createVirtualStick({
+      container:steerSlot,
+      mode:'2way-x',
+      labels:{w:'◀',e:'▶'},
+      className:'r-stick',
+      active:()=>playing() && !paused && !closed,
+      onChange:st=>{
+        const next=st.sector==='w'?-1:st.sector==='e'?1:0
+        if (next===stickDir) return
+        stickDir=next
+        if (playing()) syncSteer()
+      },
+    })
+  }
   let activePointer=null
   function steer(e) {
     if (!playing() || !e.isPrimary) return
     const rect=canvas.getBoundingClientRect()
+    if (!rect.width) return
     input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
   }
   function stopPointer(e) {
@@ -599,9 +671,9 @@ export function rally(api,watch=false,deal) {
     }
     if (e.type==='keydown') keys.add(e.code)
     else keys.delete(e.code)
-    input={direction:Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))}
+    syncSteer()
   }
-  const blur=()=>{stopPointer();keys.clear();input={};setPaused(true);if(viewer){viewer.pause();update()}}
+  const blur=()=>{stopPointer();clearSteer();keys.clear();input={};setPaused(true);if(viewer){viewer.pause();update()}}
   const visibility=()=>{if (document.hidden) blur()}
   window.addEventListener('keydown',key,true)
   window.addEventListener('keyup',key,true)
@@ -661,6 +733,9 @@ export function rally(api,watch=false,deal) {
     closed=true
     raf=false
     stopPointer()
+    steerStick?.destroy()
+    steerStick=null
+    clearSteer()
     cancelAnimationFrame(job)
     viewer?.close()
     finish('leave')

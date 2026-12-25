@@ -10,15 +10,27 @@ Multi-platform reactive spreadsheet with a pure Roc core (`core/App.roc`) target
 - Isolated cell error handling (`#ERR: ZeroDivisionError`, `#ERR: SyntaxError`) without affecting healthy sibling cells.
 - Ambient Python sandbox refusal (`__import__`, `import `, `os.`, `open(`, `subprocess`, `socket`, `eval(`, `exec(`, `__builtins__`, `sys.`) returning `#ERR: sandbox_forbidden`.
 - Optional host AST sandbox helper in `core/eval_py.py`.
+- Arcade challenge mode: a 7-round escalating formula-puzzle campaign over the sheet's own functions, with a state-aware `Buttons:` row, hint debt, and a frozen/preserved sheet during play (see Challenge Mode below).
 
 ## Commands
 
-- `SET <CELL> <EXPR>` -> `SET_OK <CELL>=<VAL>`
-- `GET <CELL>` -> `VAL <CELL>=<VAL>`
-- `LIST`
-- `EVAL`
-- `CLEAR`
-- `QUIT`
+One command language on every surface: the declared `Buttons:` row, the host text box, the Quake terminal, stdio lines, and JSON events. Verbs are case-insensitive and aliases are canonicalised (`START`/`CHALLENGE` -> `PLAY`, `GUESS`/`SUBMIT` -> `ANSWER`, `CLUE` -> `HINT`, `CONTINUE` -> `NEXT`, `RESET` -> `RESTART`, `EXIT`/`LEAVE` -> `QUIT`, `SCORE`/`PROGRESS` -> `STATUS`, `DELETE`/`REMOVE` -> `UNSET`, `SHOW` -> `GET`, `PUT` -> `SET`). Every refusal (empty, unknown, extra arguments, invalid cell, frozen sheet, unknown/missing JSON command) answers with a notice plus the current `Buttons:` row -- nothing is silently swallowed.
+
+- `SET <CELL> <EXPR>` -> `SET_OK <CELL>=<VAL>` (refused with `sheet_frozen` while a challenge round is live)
+- `UNSET <CELL>`, `GET <CELL>` -> `VAL <CELL>=<VAL>`, `LIST`, `EVAL`, `CLEAR` -> `CLEARED cells=<N>`
+- `HELP`, `STATUS`, `QUIT` (exits the challenge while one is running, else `BYE`)
+- `PLAY` (start; never wipes a live campaign), `PLAY AGAIN` (after win/lose), `RESTART`/`RESET` (explicit campaign reset, sheet setup preserved)
+- `ANSWER <number>` (or just type the number, optionally `=68` style; bare `ANSWER` prompts without using a try)
+- `HINT` (30 points, one per round), `NEXT` (harder round), `RETRY` (retry a failed round)
+
+## Challenge Mode
+
+`PLAY` starts a 7-round arcade campaign under a declared `GOAL:` line (solve all 7 rounds before losing 3 lives): each round shows a mini sheet and a formula, and you answer with the exact value the formula would display. Rounds escalate by theme and base points (100–400) from `SUM` basics through `MIN`/`MAX` precedence, `ROUND` with decimals, sparse-range `SUM` + `COUNT`, `LEN` + `ABS`, a `SUM`/`COUNT`/`MAX`/`MIN` composite, and finally a multi-cell dependency chain; `NEXT` announces the harder round it advances to. Round values differ from the seeded sheet, hints state method only (no intermediate results), and the spreadsheet itself is frozen while a round is live or waiting on `NEXT`/`RETRY` -- your setup is preserved untouched and cannot be used as a formula oracle (`GET`/`LIST`/`EVAL` still show it; `SET`/`UNSET`/`CLEAR`/bulk-cells are refused with a `sheet_frozen` notice).
+
+- 3 tries per round with `TOO HIGH` / `TOO LOW` plus close/not-close feedback and `DANGER` warnings on the last try, last life, and outstanding hint debt; 3 lives — failing a round costs a life and `RETRY` (or `NEXT`) retries it with score/debt/used-hint kept, losing the last life ends the campaign (`*** GAME OVER ***`).
+- Scoring: base 100–400 points by round, +25 per unused try, +10 × current streak. `HINT` is capped at one per round and always costs 30 points: what score cannot pay becomes hint debt repaid from the next award, so a hint at score 0 is never free and repeats are refused without charge. Solving round 7 wins (`*** YOU WIN! ***`); win and lose both report score and grade (S ≥ 2100, A ≥ 1800, B ≥ 1400, C ≥ 1000, else D).
+- The view and every challenge reply declare a state-aware `Buttons:` row with matching semantic actions -- `Buttons: [Play] [Help] [List]` when off, `[Answer] [Hint] [Status] [Restart] [Quit]` while answering (no `[Hint]` once used, no `[Next]` until solved), `[Next] …` after a solve, `[Retry] …` after a failure, `[Play Again] [Status] [Quit]` after win/lose -- so the host default-controls deck never offers a dead button and every label typed verbatim in the text box or Quake terminal works. JSON events use the same canonical commands (aliases and `play_again`-style names included): `{"cmd":"PLAY"}`, `{"cmd":"ANSWER","answer":"68"}`, `{"cmd":"HINT"}`, `{"cmd":"NEXT"}`, `{"cmd":"QUIT"}`.
+- `PLAY` during a campaign refuses instead of silently wiping it; `RESTART`/`RESET` is the explicit setup-preserving reset, and `QUIT` exits the challenge instead of the app while one is running. Challenge state rides in the snapshot as a trailing `challenge` object only while active, with additive `debt`/`hint_round` fields omitted while zero, so legacy snapshots (including pre-debt challenge snapshots) restore byte-identically with the challenge off or as saved. Forged/inconsistent challenge snapshots (phase/round/solved/tries/lives disagreement, score above what solved rounds could earn, unbounded streak/hints/debt) are discarded with a `RESTORED:` notice and the sheet restored; steps, cell count, and transcript length are capped on restore.
 
 ## Build & Test
 
@@ -30,11 +42,11 @@ bash stdio/build.sh
 python3 core/eval_py.py --self-test
 ```
 
-Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}`. Dependent formulas recalculate using the normal sparse-cell rules. `CLEAR` still empties the whole sheet.
+Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}` (a missing cell answers `UNSET_OK A1 (already empty)`). Dependent formulas recalculate using the normal sparse-cell rules. `CLEAR` still empties the whole sheet outside a challenge and reports `CLEARED cells=<N>`.
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/sheets/app.toml` (`id = "sheets"`, `version = "0.1.0"`, `route = "/sheets"`)
+- **Manifest:** `pkgs/id/apps/sheets/app.toml` (`id = "sheets"`, `version = "0.2.0"`, `route = "/sheets"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/sheets-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["exec.python"]` (note: `core/App.roc` currently returns `wants = |_model| "{}"` and evaluates formulas in pure Roc alongside the optional host Python helper `core/eval_py.py`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `core/eval_py.py`, and `core/App.roc` (9 `expect` checks via `roc test pkgs/id/apps/sheets/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `core/eval_py.py`, and `core/App.roc` (15 `expect` checks via `roc test pkgs/id/apps/sheets/core/main.roc`)

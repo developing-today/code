@@ -42,3 +42,4 @@ RFC 4251 defines the overarching architecture, shared binary data representation
   2. Verify `boolean` encodes `true` as `0x01` and accepts any non-zero byte as `true` on decode.
   3. Verify `name-list` rejects empty names (`"a,,b"`), leading/trailing commas, or non-ASCII bytes.
   4. Verify vendor algorithm names contain `@` with a valid domain suffix, while standard names contain only printable US-ASCII excluding `@` and `,`.
+- **Primary Source**: T. Ylonen and C. Lonvick (Ed.), _The Secure Shell (SSH) Protocol Architecture_, RFC 4251, January 2006 -- https://www.rfc-editor.org/rfc/rfc4251

@@ -1,6 +1,6 @@
 # Gin Rummy (gin-rummy)
 
-Two-player Gin Rummy for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#26244).
+Gin Rummy for one player against the CPU (`solo`) or two players hotseat, for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#26244).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
 
@@ -26,37 +26,45 @@ The app always arranges each hand into the melds that leave the least deadwood. 
 | Undercut, defender has the same or less | The defender scores 25 plus the difference             |
 | Gin                                     | The knocker scores 25 plus all the defender's deadwood |
 
-The first player to reach the target, 100 by default, wins the match. The final totals add 100 for the game and 25 for every hand each player won.
+The first player to reach the target, 100 by default, wins the match. The final totals add 100 for the game and 25 for every hand each player won, and the finished match is graded (`GRADE: S/A/B/C/D`) by the winning margin as a share of the target, so every grade is reachable at any target.
 
 ## Hidden information
 
 Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as spectator`.
 
-- A player sees their own hand and its best melds, the other player's card count, the stock count and the discard pile.
-- A spectator sees no hand.
-- Records carry hand sizes, the discard pile, scores and the journal, never a card in a hand. The journal shows both hands only when a hand ends.
-- A restore rebuilds the deck from the seed and hand number and refuses a snapshot whose hands and discard pile are not exactly the cards dealt and drawn so far.
+- A player sees their own hand and its best melds, the other player's card count, the stock count and the discard pile. There is no free oracle: the projection never names the best throw, a throw must name its card, and `hint` is one per hand.
+- A spectator sees no hand. In a CPU match `as p2` is refused (`cpu_hand_hidden`), `duo` ends the CPU match, and `as solo` cannot resume a hotseat match, so the CPU hand cannot be peeked and played against.
+- Records carry hand sizes, the discard pile, scores, the grade and the journal, never a card in a hand. The journal shows both hands only when a hand ends.
+- A restore rebuilds the deck from the seed and hand number and refuses a snapshot whose hands and discard pile are not exactly the cards dealt and drawn so far, whose scores could not have been earned from the hands won, whose phase/turn/passes are impossible, or whose viewer would expose the CPU hand. The snapshot keys `cpu` and `hints` are additive: legacy `GIN1` snapshots without them restore with the CPU seat derived from the viewer and a fresh hint.
 
 ## Commands
 
 | Command                      | Effect                                                      |
 | ---------------------------- | ----------------------------------------------------------- |
-| `as p1\|p2\|spectator`       | Choose the viewer                                           |
+| `solo [seed] [target]`       | New match as p1 against the CPU p2, which replies at once   |
+| `duo`                        | Two-player hotseat as p1; ends any CPU match                |
+| `as p1\|p2\|solo\|spectator`  | Choose the viewer (CPU hand stays hidden in a CPU match)    |
+| `hint`                       | Name the best throw, or whether taking the top discard pays; one per hand |
 | `take`, `pass`               | Take or pass the upcard; `take` later takes the top discard |
 | `draw`                       | Draw from the stock                                         |
-| `discard <card>`             | Discard to end your turn                                    |
-| `knock <card>`, `gin <card>` | Discard and end the hand                                    |
-| `new <seed> [target]`        | Start a new match; the target is 10 to 1000 points          |
+| `discard <card>`             | Discard that card to end your turn                          |
+| `knock <card>`, `gin <card>` | Discard that card and end the hand                          |
+| `wait`                       | Let a pending CPU turn move                                 |
+| `new [seed] [target]`        | New match (target 10 to 1000); omitted target keeps the current one, bare `new` restarts at the same target/viewer with a mixed seed |
 | `help`, `quit`               | Show the commands, or end the session                       |
 
 Cards are written rank then suit, in either case: `AC`, `7D`, `10H` or `TH`, `KS`.
+
+Every projection ends with a state-aware `Buttons:` row whose labels are exact typed commands — `Buttons: take | pass | hint | help`, `Buttons: discard AC | discard 2C | … | knock KH | hint | help`, `Buttons: new | solo | duo | help` after the match — offering only legal moves, so a button deck, the text box and a terminal all drive the identical update. In the discard phase every throwable card gets its own `discard <card>` button, plus the `knock <card>`/`gin <card>` button when one is legal, so the game is playable button-only without an auto-best oracle. Text aliases (`grab`, `skip`, `stock`, `throw`, `cpu`, `again`, capitalised and legacy bracketed forms) canonicalise to the same commands, producing the identical model; empty commands and stray arguments are refused with a reason instead of being silently ignored.
+
+`GOAL:` and `DANGER:` lines state the race (points still needed, match-point range at 25 or less) and the live threats: a gin/undercut that can end the match, the stock running down toward the wash, the CPU's current knock threshold, and undercut risk. The CPU takes the top discard when it cuts its deadwood or connects with its hand at level deadwood, throws to preserve pair/run potential and shed safe cards (copies/neighbours already in the public discard pile) instead of feeding connectors, hunts gin at deadwood 1–2 with a deep stock, and knocks earlier as the stock runs down, when a small knock wins the match, when the human is in gin range of the target, or when it leads big.
 
 ## Manifest metadata (`app.toml`)
 
 - **App ID / Route:** `gin-rummy` (`Gin Rummy`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gin-rummy`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gin-rummy-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 17 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 29 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 

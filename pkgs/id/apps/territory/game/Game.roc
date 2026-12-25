@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Key
 import lib.RocGrid
 import lib.RocJson
@@ -192,6 +193,14 @@ apply_text_or_keys = |model, pid, ev|
         set_map(model, "archipelago")
     } else if ev == "map citadel" {
         set_map(model, "citadel")
+    } else if ev == "solo" {
+        if has_bots(model.seats) { model } else { add_bot(add_bot(model, "greedy", ""), "expander", "") }
+    } else if ev == "claim" {
+        List.fold(Key.parse(" "), model, |m, key| act_key(m, pid, key))
+    } else if ev == "fortify" {
+        List.fold(Key.parse("f"), model, |m, key| act_key(m, pid, key))
+    } else if ev == "capture" {
+        List.fold(Key.parse("c"), model, |m, key| act_key(m, pid, key))
     } else if ev == "reset" {
         init(model.seed)
     } else {
@@ -200,7 +209,7 @@ apply_text_or_keys = |model, pid, ev|
 
 apply_json_cmd : Model, U64, RocJson -> Model
 apply_json_cmd = |model, pid, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "Claim" {
         match read_coords(cmd) {
             Err(_) => { ..model, outcome: "refused-oob" }
@@ -235,11 +244,11 @@ apply_json_cmd = |model, pid, cmd| {
             }
         }
     } else if kind == "AddBot" {
-        add_bot(model, string_field(cmd, "personality"), string_field(cmd, "name"))
+        add_bot(model, RocJson.get_string_or(cmd, "personality", ""), RocJson.get_string_or(cmd, "name", ""))
     } else if kind == "BotTurn" {
         run_bot_turns(model)
     } else if kind == "SetMap" {
-        set_map(model, string_field(cmd, "preset"))
+        set_map(model, RocJson.get_string_or(cmd, "preset", ""))
     } else if kind == "Reset" {
         init(0)
     } else {
@@ -436,14 +445,14 @@ presence = |model, ev|
     match RocJson.decode(ev) {
         Err(_) => model
         Ok(event) => {
-            cap_name = string_field(event, "cap")
+            cap_name = RocJson.get_string_or(event, "cap", "")
             if cap_name != "" and cap_name != "players" {
                 model
             } else {
-                event_name = string_field(event, "event")
+                event_name = RocJson.get_string_or(event, "event", "")
                 part = RocJson.get_or_null(event, "participant")
                 pid = RocJson.get_number_u64_or(part, "id", 0)
-                name = sanitize(string_field(part, "name"))
+                name = sanitize(RocJson.get_string_or(part, "name", ""))
                 if event_name == "joined" {
                     join(model, pid, name)
                 } else if event_name == "left" {
@@ -521,10 +530,10 @@ act_key = |model, pid, key| {
 step_key : Model, Seat, Key -> Model
 step_key = |model, seat, key|
     match key {
-        Left | Char("h") => if seat.x > 0 { go(model, seat, seat.x - 1, seat.y) } else { model }
-        Right | Char("l") => go(model, seat, seat.x + 1, seat.y)
-        Up | Char("k") => if seat.y > 0 { go(model, seat, seat.x, seat.y - 1) } else { model }
-        Down | Char("j") => go(model, seat, seat.x, seat.y + 1)
+        Left | Char("h") | Char("a") => if seat.x > 0 { go(model, seat, seat.x - 1, seat.y) } else { model }
+        Right | Char("l") | Char("d") => go(model, seat, seat.x + 1, seat.y)
+        Up | Char("k") | Char("w") => if seat.y > 0 { go(model, seat, seat.x, seat.y - 1) } else { model }
+        Down | Char("j") | Char("s") => go(model, seat, seat.x, seat.y + 1)
         Enter | Char(" ") => maybe_run_bots(claim_at(model, seat, seat.x, seat.y))
         Char("f") => maybe_run_bots(fortify_at(model, seat, seat.x, seat.y))
         Char("c") => maybe_run_bots(capture_at(model, seat, seat.x, seat.y))
@@ -716,10 +725,12 @@ view = |model| {
     bottom = [{ text: Screen.box_edge(18, ""), style: plain }]
     grid_rows = List.map(row_indices, |y| grid_row(model, y))
     free = claimable_free(model)
-    status = [{ text: "free=${free.to_str()} t=${model.turn.to_str()} [hjkl/spc/f/c]", style: plain }]
+    leader = leader_info(model)
+    goal = if is_match_over(model) { "WIN ${leader.name} ${leader.score.to_str()}pt [Reset]" } else if List.is_empty(model.seats) { "[Solo] bots - claim land!" } else { "free=${free.to_str()} t=${model.turn.to_str()} lead=${leader.name} ${leader.score.to_str()}pt" }
+    status = [[{ text: goal, style: plain }], [{ text: "[<][^][v][>] WASD/hjkl move", style: plain }], [{ text: "[Claim][Fortify][Capture]", style: plain }]]
     scores = List.map(model.seats, |seat| [{ text: seat_line(model, seat), style: mark_style(seat.mark) }])
-    rows = List.concat(List.concat([edge], grid_rows), List.concat([bottom, status], scores))
-    Screen.render_rows_json(28, 19, rows)
+    rows = List.concat(List.concat([edge], grid_rows), List.concat([bottom], List.concat(status, scores)))
+    Screen.render_rows_json(28, 20, rows)
 }
 
 layout : Model, U64, U64 -> Str
@@ -740,10 +751,10 @@ style_runs = |bytes| {
         if List.is_empty(acc.run) or same_style(style, acc.style) {
             { runs: acc.runs, run: List.append(acc.run, b), style: style }
         } else {
-            { runs: List.append(acc.runs, { text: bytes_to_str(acc.run), style: acc.style }), run: [b], style: style }
+            { runs: List.append(acc.runs, { text: RocText.text_of(acc.run), style: acc.style }), run: [b], style: style }
         }
     })
-    if List.is_empty(done.run) { done.runs } else { List.append(done.runs, { text: bytes_to_str(done.run), style: done.style }) }
+    if List.is_empty(done.run) { done.runs } else { List.append(done.runs, { text: RocText.text_of(done.run), style: done.style }) }
 }
 
 same_style : { fg : U8, bg : U8, bold : Bool }, { fg : U8, bg : U8, bold : Bool } -> Bool
@@ -773,7 +784,7 @@ seat_line : Model, Seat -> Str
 seat_line = |model, seat| {
     status = if seat.is_bot { "bot" } else if seat.online { "on" } else { "away" }
     short_name = Screen.fit(seat.name, 10).text
-    "${bytes_to_str([seat.mark])} ${short_name} ${seat_score(model, seat.mark).to_str()}pt ${status}"
+    "${RocText.text_of([seat.mark])} ${short_name} ${seat_score(model, seat.mark).to_str()}pt ${status}"
 }
 
 # --- records, wants, snapshot ----------------------------------------------
@@ -837,8 +848,8 @@ u64_list_str = |xs| "[${Str.join_with(List.map(xs, |n| n.to_str()), ",")}]"
 
 records : Model -> Str
 records = |model| {
-    grid_str = bytes_to_str(RocGrid.bytes(model.grid))
-    terrain_str = bytes_to_str(RocGrid.bytes(model.terrain))
+    grid_str = RocText.text_of(RocGrid.bytes(model.grid))
+    terrain_str = RocText.text_of(RocGrid.bytes(model.terrain))
     seats_s = "[${Str.join_with(List.map(model.seats, |s| seat_record_str(model, s)), ",")}]"
     players_s = "[${Str.join_with(List.map(model.seats, |s| encode_str(s.name)), ",")}]"
     leader = leader_info(model)
@@ -873,7 +884,7 @@ records = |model| {
 seat_record_str : Model, Seat -> Str
 seat_record_str = |model, seat|
     Str.join_with([
-        "{\"mark\":${encode_str(bytes_to_str([seat.mark]))}",
+        "{\"mark\":${encode_str(RocText.text_of([seat.mark]))}",
         "\"name\":${encode_str(seat.name)}",
         "\"cells\":${RocGrid.count(model.grid, seat.mark).to_str()}",
         "\"score\":${seat_score(model, seat.mark).to_str()}",
@@ -898,8 +909,8 @@ snapshot = |model| {
         "\"turn\":${model.turn.to_str()}",
         "\"turn_limit\":${model.turn_limit.to_str()}",
         "\"auto_bots\":${bool_str(model.auto_bots)}",
-        "\"grid\":${encode_str(bytes_to_str(RocGrid.bytes(model.grid)))}",
-        "\"terrain\":${encode_str(bytes_to_str(RocGrid.bytes(model.terrain)))}",
+        "\"grid\":${encode_str(RocText.text_of(RocGrid.bytes(model.grid)))}",
+        "\"terrain\":${encode_str(RocText.text_of(RocGrid.bytes(model.terrain)))}",
         "\"fortified\":${u64_list_str(model.fortified)}",
         "\"outcome\":${encode_str(model.outcome)}",
         "\"seats\":${seats_s}}",
@@ -931,7 +942,7 @@ restore = |text|
                 if ver != 1 and ver != 2 {
                     init(0)
                 } else {
-                    raw_grid = string_field(doc, "grid")
+                    raw_grid = RocJson.get_string_or(doc, "grid", "")
                     grid_bytes = Str.to_utf8(raw_grid)
                     board =
                         if List.len(grid_bytes) == grid_w * grid_h {
@@ -939,7 +950,7 @@ restore = |text|
                         } else {
                             RocGrid.new(grid_w, grid_h, empty)
                         }
-                    raw_terrain = string_field(doc, "terrain")
+                    raw_terrain = RocJson.get_string_or(doc, "terrain", "")
                     terrain_bytes = Str.to_utf8(raw_terrain)
                     terrain =
                         if List.len(terrain_bytes) == grid_w * grid_h {
@@ -948,18 +959,18 @@ restore = |text|
                             RocGrid.new(grid_w, grid_h, terrain_open)
                         }
                     forts = List.keep_if(
-                        List.map(array_field(doc, "fortified"), |item|
+                        List.map(RocJson.get_array_or(doc, "fortified", []), |item|
                             match RocJson.as_number(item) {
                                 Ok(s) => U64.from_str(s) ?? 999
                                 Err(_) => 999
                             }),
                         |i| i < grid_w * grid_h,
                     )
-                    seats = List.fold(array_field(doc, "seats"), [], |acc, item|
+                    seats = List.fold(RocJson.get_array_or(doc, "seats", []), [], |acc, item|
                         if List.len(acc) < max_seats {
                             idx = List.len(acc)
                             is_bot = RocJson.get_bool_or(item, "is_bot", Bool.False)
-                            raw_pers = string_field(item, "personality")
+                            raw_pers = RocJson.get_string_or(item, "personality", "")
                             pers =
                                 if raw_pers == "greedy" or raw_pers == "expander" or raw_pers == "fortress" {
                                     raw_pers
@@ -971,7 +982,7 @@ restore = |text|
                             List.append(acc, {
                                 mark: mark_for(idx),
                                 pid: RocJson.get_number_u64_or(item, "pid", 0),
-                                name: sanitize(string_field(item, "name")),
+                                name: sanitize(RocJson.get_string_or(item, "name", "")),
                                 x: clamp(RocJson.get_number_u64_or(item, "x", 0), 0, grid_w - 1),
                                 y: clamp(RocJson.get_number_u64_or(item, "y", 0), 0, grid_h - 1),
                                 online: RocJson.get_bool_or(item, "online", Bool.False),
@@ -981,7 +992,7 @@ restore = |text|
                         } else {
                             acc
                         })
-                    raw_preset = string_field(doc, "map_preset")
+                    raw_preset = RocJson.get_string_or(doc, "map_preset", "")
                     preset =
                         if raw_preset == "seeded" or raw_preset == "archipelago" or raw_preset == "citadel" {
                             raw_preset
@@ -998,7 +1009,7 @@ restore = |text|
                         turn: RocJson.get_number_u64_or(doc, "turn", 0),
                         turn_limit: RocJson.get_number_u64_or(doc, "turn_limit", 0),
                         auto_bots: RocJson.get_bool_or(doc, "auto_bots", Bool.False),
-                        outcome: string_field(doc, "outcome"),
+                        outcome: RocJson.get_string_or(doc, "outcome", ""),
                     }
                 }
             }
@@ -1079,13 +1090,6 @@ style_for_cell = |b|
 clamp : U64, U64, U64 -> U64
 clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
 sanitize : Str -> Str
 sanitize = |name| {
     filtered = List.keep_if(Str.to_utf8(name), |b| b >= 32 and b != 127)
@@ -1099,18 +1103,6 @@ encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "territory attempted to encode an invalid JSON value"
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 opt_i64_field : RocJson, Str -> Try(I64, {})
@@ -1207,3 +1199,11 @@ expect {
     }
     restored.map_preset == "open" and human_ok and bot_ok and snap_ok and rec_ok
 }
+
+expect {
+    solo = update(init(0), 7, "solo")
+    List.len(solo.seats) == 2 and has_bots(solo.seats) and update(solo, 7, "solo") == solo
+}
+expect total_claimed(update(init(0), 7, "claim")) == 1
+expect Str.contains(view(init(0)), "Solo")
+expect Str.contains(view(update(init(0), 7, "claim")), "Claim")

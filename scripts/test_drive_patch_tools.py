@@ -539,6 +539,93 @@ class DrivePatchToolsTests(unittest.TestCase):
         self.assertEqual(len(lp_errs), 1, f"unexpected errors: {lp_errs}")
         self.assertIn("minSdk 26", lp_errs[0])
 
+    def test_cli_strict_args_reject_abbreviations_and_unpaired_archive_flags(
+        self,
+    ) -> None:
+        script = str(Path(__file__).resolve().parent / "drive_patch_tools.py")
+        missing = "/nonexistent/path/must-not-be-read.json"
+        for bad_args in (
+            ["audit-patch", "--req", missing],  # --require-manifest abbrev
+            ["audit-patch", "--man", missing, missing],  # --manifest abbrev
+            ["dedupe", "--repo", ".", missing],  # --repo-root abbrev
+            ["dedupe", "--pub", missing, missing],  # --published-json abbrev
+            ["verify-batch", "--carg", "."],  # --cargo-cwd abbrev
+            ["check-sheet-ops", "--form", missing, "--ops-json", missing],
+            ["archive", "--disp", missing],  # --disposition-json abbrev
+            ["archive", "--disposition-json", missing, "--exec"],  # --execute abbrev
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                missing,
+            ],  # unpaired before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--ops-json",
+                missing,
+            ],  # unpaired before I/O
+            [
+                "archive",
+                "--disposition-json",
+                "",
+            ],  # empty --disposition-json before I/O
+            [
+                "archive",
+                "--disposition-json",
+                "   ",
+            ],  # whitespace --disposition-json before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "",
+                "--ops-json",
+                "",
+            ],  # both empty before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "   ",
+                "--ops-json",
+                "   ",
+            ],  # both whitespace before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "",
+                "--ops-json",
+                missing,
+            ],  # empty formulas before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                missing,
+                "--ops-json",
+                "",
+            ],  # empty ops before I/O
+        ):
+            res = subprocess.run(
+                [sys.executable, script, *bad_args],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                res.returncode,
+                2,
+                f"expected exit 2 for {bad_args}, got {res.returncode}: {res.stdout} {res.stderr}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

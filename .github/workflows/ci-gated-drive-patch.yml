@@ -561,7 +561,8 @@ jobs:
                   print(tail)
                   errors.append(f"{kind} failed for {target_name}: {' '.join(cmd)} (rc={proc.returncode})")
 
-          if not errors:
+          toolchain_ok = not errors
+          if toolchain_ok:
               for entry in targets:
                   kind = str(entry["kind"])
                   name = str(entry["name"])
@@ -615,6 +616,53 @@ jobs:
 
                   if not ran_for_target:
                       errors.append(f"zero Roc commands executed for target {base}")
+
+          # Apps and packages that import a changed package can break without
+          # a file of their own changing (#31400). Test every such dependent
+          # suite, four at a time, and also roc check their entrypoints while
+          # there are few enough of them. Dependents never run web builds.
+          scope_py = Path("pkgs/id/scripts/roc_changed_scope.py")
+          if toolchain_ok and scope_py.is_file():
+              from concurrent.futures import ThreadPoolExecutor
+              sys.path.insert(0, "pkgs/id/scripts")
+              import roc_changed_scope as scope
+              id_root = Path("pkgs/id")
+              changed_rel = sorted({
+                  str(p)[len("pkgs/id/"):]
+                  for e in targets
+                  if e.get("kind") in ("package", "example")
+                  for p in e.get("touched_files", [])
+                  if str(p).startswith("pkgs/id/")
+              })
+              direct = {(str(e["kind"]), str(e["name"])) for e in targets}
+              dependents = sorted(
+                  u for u in scope.affected(id_root, changed_rel)
+                  if u not in direct and u != ("package", "roc-world")
+              ) if changed_rel else []
+              dep_cap = 60
+              dep_checks, dep_tests = scope.targets(id_root, dependents)
+              plan_steps = [("roc_test_dependent", t, ["roc", "test", f"pkgs/id/{t}"]) for t in dep_tests]
+              if len([u for u in dependents if u[0] == "app"]) <= dep_cap:
+                  plan_steps = [("roc_check_dependent", c, ["roc", "check", f"pkgs/id/{c}"]) for c in dep_checks] + plan_steps
+              if plan_steps:
+                  print(f"dependents of changed packages: {len(dependents)} units, {len(plan_steps)} commands")
+                  with ThreadPoolExecutor(max_workers=4) as pool:
+                      list(pool.map(lambda step: run_step(*step), plan_steps))
+
+          # A touched app file must not paste back a helper that a shared Roc
+          # package already provides (#31400). Only the patch's own files are
+          # scanned, so an older copy elsewhere never blocks it. A patch based
+          # on a main whose guard cannot take file names skips this step.
+          guard_py = Path("pkgs/id/scripts/roc_shared_helper_guard.py")
+          touched_app_roc = sorted({
+              str(p)
+              for e in targets
+              if e.get("kind") == "app"
+              for p in e.get("touched_files", [])
+              if str(p).endswith(".roc") and Path(str(p)).is_file()
+          })
+          if toolchain_ok and touched_app_roc and guard_py.is_file() and "def scanned(" in guard_py.read_text(encoding="utf-8"):
+              run_step("helper_guard", "touched apps", ["python3", str(guard_py), *touched_app_roc])
 
           checks_run = len(results)
           checks_passed = sum(1 for r in results if r["ok"])

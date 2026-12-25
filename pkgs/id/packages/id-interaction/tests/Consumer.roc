@@ -3,6 +3,7 @@ import interaction.Validate
 import interaction.Focus
 import interaction.Selection
 import interaction.Page
+import interaction.Shortcut
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -262,3 +263,26 @@ expect {
         is_selection(Selection.collapse(8, reversed, ToCursor), 2, 2) and
         is_selection(Selection.collapse(5, stale, ToEnd), 4, 4)
 }
+
+expect {
+    batch : List(Form.Entry)
+    batch = [
+        { name: "name", value: Text("ada") },
+        { name: "role", value: Text("admin") },
+        { name: "role", value: Text("editor") },
+        { name: "avatar", value: NonText },
+        { name: "extra", value: Text("x") },
+    ]
+    Form.text_or(batch, "name", "anon") == "ada"
+        and Form.text_or(batch, "nick", "anon") == "anon"
+        and Form.text_or(batch, "role", "guest") == "guest"
+        and Form.all_texts(batch, "role") == ["admin", "editor"]
+        and Form.all_texts(batch, "none") == []
+        and Form.all_texts(batch, "avatar") == []
+        and Form.field_names(batch) == ["name", "role", "role", "avatar", "extra"]
+        and Form.unexpected_fields(batch, ["name", "role"]) == ["avatar", "extra"]
+        and Form.failure_count(batch, ["name", "role", "avatar", "missing"]) == 3
+}
+
+## Shortcut: key names normalize, and a chord needs a key.
+expect Shortcut.normalize_key("esc") == "Escape" and Shortcut.chord("", Shortcut.none) == Err(EmptyKey)

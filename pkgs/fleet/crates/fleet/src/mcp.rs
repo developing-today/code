@@ -209,6 +209,14 @@ fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Serve
                 if endpoint.trim().is_empty() {
                     return Err(format!("{flag} needs a non-empty endpoint"));
                 }
+                if endpoint.chars().any(char::is_control) {
+                    return Err(format!(
+                        "{flag} endpoint must not contain control characters"
+                    ));
+                }
+                if mcpx_endpoint.is_some() {
+                    return Err(format!("{flag} may only be specified once"));
+                }
                 mcpx_endpoint = Some(endpoint);
             }
             "-h" | "--help" => return Ok(ServeArgs::Help),
@@ -226,6 +234,11 @@ fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Serve
                 };
                 if endpoint.trim().is_empty() {
                     return Err(format!("{flag} needs a non-empty endpoint"));
+                }
+                if endpoint.chars().any(char::is_control) {
+                    return Err(format!(
+                        "{flag} endpoint must not contain control characters"
+                    ));
                 }
                 attach.push(AttachSpec { alias, endpoint });
             }
@@ -1968,5 +1981,28 @@ mod tests {
         assert_eq!(reply["result"]["isError"], false);
         assert_eq!(s.attached(), before);
         assert_eq!(before, ["mcpx"]);
+    }
+
+    #[test]
+    fn parse_serve_args_rejects_control_chars_and_duplicate_mcpx_endpoint() {
+        assert!(
+            parse_serve_args(["--mcpx-endpoint", "http://127.0.0.1:8080\n"].into_iter()).is_err()
+        );
+        assert!(
+            parse_serve_args(["--standalone", "--attach-mcpx", "mcpx serve\r\nid"].into_iter())
+                .is_err()
+        );
+        assert!(
+            parse_serve_args(
+                [
+                    "--mcpx-endpoint",
+                    "http://127.0.0.1:8080",
+                    "--mcpx-endpoint",
+                    "http://127.0.0.1:8081",
+                ]
+                .into_iter()
+            )
+            .is_err()
+        );
     }
 }

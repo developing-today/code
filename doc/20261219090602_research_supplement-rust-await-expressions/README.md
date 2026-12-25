@@ -25,3 +25,6 @@ Understanding postfix `.await` desugaring, `Context` propagation, and enum-like 
 ## 4. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the Rust Reference URLs resolve.
+
+- The Rust Reference, _Await expressions_ (`[expr.await]`): <https://doc.rust-lang.org/reference/expressions/await-expr.html>
+- The Rust Reference, _Block expressions -- async blocks_: <https://doc.rust-lang.org/reference/expressions/block-expr.html>

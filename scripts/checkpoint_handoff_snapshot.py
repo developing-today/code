@@ -19,9 +19,19 @@ from dataclasses import asdict, dataclass, field
 
 TEST_STATES = ("not_run", "running", "passed", "failed", "partial")
 FIELDS = (
-    "objective", "done", "remaining", "paths", "branch", "commit",
-    "test_state", "blocker_edges", "hydration_refs", "cursor",
-    "next_action", "author", "created_at",
+    "objective",
+    "done",
+    "remaining",
+    "paths",
+    "branch",
+    "commit",
+    "test_state",
+    "blocker_edges",
+    "hydration_refs",
+    "cursor",
+    "next_action",
+    "author",
+    "created_at",
 )
 
 
@@ -63,7 +73,8 @@ class Checkpoint:
         if not self.next_action.strip() and not self.blocker_edges:
             raise SnapshotError(
                 "handoff must name a next action or a blocker; "
-                "silence would imply completion")
+                "silence would imply completion"
+            )
 
     def to_json(self) -> str:
         self.validate()
@@ -80,7 +91,8 @@ class Checkpoint:
         unknown = set(data) - set(FIELDS) - {"schema"}
         if unknown:
             raise SnapshotError(
-                f"unknown snapshot fields refused, not dropped: {sorted(unknown)}")
+                f"unknown snapshot fields refused, not dropped: {sorted(unknown)}"
+            )
         missing = [f for f in FIELDS if f not in data]
         if missing:
             raise SnapshotError(f"snapshot missing required fields: {missing}")
@@ -104,11 +116,20 @@ class Checkpoint:
 
 def self_check() -> None:
     snap = Checkpoint(
-        objective="land the slice", done=["claim"], remaining=["merge"],
-        paths=["scripts/x.py"], branch="lane-im", commit="abc123",
-        test_state="passed", blocker_edges=[], hydration_refs=["issue:9465"],
-        cursor="comments:8042962618", next_action="open the PR",
-        author="felix", created_at="2026-12-24T18:45:00Z")
+        objective="land the slice",
+        done=["claim"],
+        remaining=["merge"],
+        paths=["scripts/x.py"],
+        branch="lane-im",
+        commit="abc123",
+        test_state="passed",
+        blocker_edges=[],
+        hydration_refs=["issue:9465"],
+        cursor="comments:8042962618",
+        next_action="open the PR",
+        author="felix",
+        created_at="2026-12-24T18:45:00Z",
+    )
     assert Checkpoint.from_json(snap.to_json()) == snap
     bad = Checkpoint(**{**asdict(snap), "next_action": "", "blocker_edges": []})
     try:

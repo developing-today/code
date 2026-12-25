@@ -13,6 +13,7 @@ export const defaults={
   gamepadAction:0,
   gamepadJump:1,
   gamepadRun:5,
+  chatButton:'bottom',
 }
 const gamepadButtons=[
   [0,'A / Cross'],
@@ -38,6 +39,7 @@ const fields=[
   ['gamepadAction','Gamepad Action',gamepadButtons],
   ['gamepadJump','Gamepad Jump',gamepadButtons],
   ['gamepadRun','Gamepad Run',gamepadButtons],
+  ['chatButton','Chat button',[['bottom','Bottom'],['top','Top']]],
 ]
 export function options(stored){
   const state={...defaults}
@@ -51,13 +53,16 @@ export function settings(api,prefs,update){
   root.append(form)
   form.className='control-prefs'
   const editor=document.createElement('button')
+  editor.type='button'
   editor.textContent='Edit touch layout'
   editor.onclick=()=>api.layout.edit()
   form.append(editor)
   const selects=new Map()
   const info=document.createElement('small')
   const reset=document.createElement('button')
+  reset.type='button'
   const done=document.createElement('button')
+  done.type='button'
   function sync(){
     for(const [key,select] of selects)select.value=String(prefs[key])
     info.textContent=prefs.tapWalk?'Tap a clear spot to walk there, or tap an object to approach and use it. Hold and drag to steer continuously.':'Use the pad, arrow keys, or drag to move. Tap an object within reach to use it.'
@@ -102,20 +107,24 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
   }
   canvas.oncontextmenu=e=>e.preventDefault()
   canvas.onpointerdown=e=>{
-    if(!enabled()||!e.isPrimary||e.button!==0)return clear()
+    if(!enabled())return clear()
+    if(!e.isPrimary||e.button!==0)return
+    if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return
+    if(point)clear()
     // The camera can move while a finger is down. Capture the floor point
     // now, but wait for the owner to release before starting any action.
     point={id:e.pointerId,x:e.clientX,y:e.clientY,target:project(e),dragging:false}
     try{canvas.setPointerCapture?.(e.pointerId)}catch{}
   }
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{
-    if(point?.id===e.pointerId)clear()
+    if(!point||point.id!==e.pointerId)return
+    clear()
   }
   canvas.onpointermove=e=>{
-    if(point?.id!==e.pointerId)return
+    if(!point||point.id!==e.pointerId)return
     const dx=e.clientX-point.x,dy=e.clientY-point.y
     const dist=Math.hypot(dx,dy)
-    if(dist<=DRAG_DEADZONE_PX){
+    if(!Number.isFinite(dist)||dist<=DRAG_DEADZONE_PX){
       if(point.dragging&&hasDrag)onDrag(0,0,null)
       return
     }
@@ -126,7 +135,7 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     onDrag(dx/dist,dy/dist,tier)
   }
   canvas.onpointerup=e=>{
-    if(point?.id!==e.pointerId)return
+    if(!point||point.id!==e.pointerId)return
     const start=point
     const wasDragging=start.dragging
     clear()

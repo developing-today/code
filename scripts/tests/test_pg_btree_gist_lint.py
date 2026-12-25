@@ -1,4 +1,5 @@
 """btree_gist migration lint tests (#25954)."""
+
 import importlib.util
 import sys
 import unittest
@@ -25,9 +26,11 @@ def good(**kw):
 
 class PgBtreeGistLintTest(unittest.TestCase):
     def test_sound_migration_clean(self):
-        sql = ("CREATE EXTENSION IF NOT EXISTS btree_gist;"
-               "ALTER TABLE bookings ADD CONSTRAINT no_overlap "
-               "EXCLUDE USING gist (room_id WITH =, during WITH &&);")
+        sql = (
+            "CREATE EXTENSION IF NOT EXISTS btree_gist;"
+            "ALTER TABLE bookings ADD CONSTRAINT no_overlap "
+            "EXCLUDE USING gist (room_id WITH =, during WITH &&);"
+        )
         self.assertEqual(mod.lint_migration(sql), [])
 
     def test_deprecated_inet_opclass_flagged(self):
@@ -44,8 +47,10 @@ class PgBtreeGistLintTest(unittest.TestCase):
         self.assertEqual(mod.lint_migration(sql), [])
 
     def test_exclude_without_extension_flagged(self):
-        sql = ("ALTER TABLE b ADD CONSTRAINT c EXCLUDE USING gist "
-               "(room_id WITH =, during WITH &&);")
+        sql = (
+            "ALTER TABLE b ADD CONSTRAINT c EXCLUDE USING gist "
+            "(room_id WITH =, during WITH &&);"
+        )
         self.assertTrue(any("btree_gist" in f for f in mod.lint_migration(sql)))
 
     def test_sound_constraint_passes(self):
@@ -56,7 +61,9 @@ class PgBtreeGistLintTest(unittest.TestCase):
         self.assertTrue(any("btree_gist" in f for f in findings))
 
     def test_equality_on_range_and_missing_overlap(self):
-        bad = good(elements=[E("room_id", "bigint", "="), E("during", "tstzrange", "=")])
+        bad = good(
+            elements=[E("room_id", "bigint", "="), E("during", "tstzrange", "=")]
+        )
         findings = mod.validate_exclude_constraint(bad)
         self.assertTrue(any("does not" in f for f in findings))
         self.assertTrue(any("no overlap" in f for f in findings))

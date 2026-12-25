@@ -1,5 +1,11 @@
 //! Property-based tests for `world_intent`, `world_line`, and `world_terminal`
 //! (Refs #20785).
+//!
+//! ABI scope: host-side native Rust property test exercising `world_intent`,
+//! `world_line`, and `world_terminal` in-process. Does not export or invoke
+//! Wasm32 guest `plaza_*` (`../../../examples/roc-world/ABI.md`), browser
+//! Wasm32 `web_*` (`../../../examples/roc-web-wasm/ABI.md`), or native
+//! `x64musl` stdio (`../../../examples/roc-stdio/platform.roc`) FFI symbols directly.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 

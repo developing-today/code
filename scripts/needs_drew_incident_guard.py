@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Lifecycle checks for needs-drew alert incidents (#8605)."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -47,7 +48,9 @@ def assess_incident(
 
     ready = terminal_question and not findings and readback_status == "closed"
     return {
-        "status": "ready" if ready else ("waiting" if not terminal_question and not findings else "failed"),
+        "status": "ready"
+        if ready
+        else ("waiting" if not terminal_question and not findings else "failed"),
         "findings": sorted(set(findings)),
         "expected_key": expected_key,
     }

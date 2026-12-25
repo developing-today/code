@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -19,7 +20,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : {
         init : U64 -> Model,
@@ -40,16 +41,16 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(display_lines(model), challenge_lines(model)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Compare a 24-inch 1080p display")
+layout = |model, _w, _h| Panel.with_help(panel(model), "Compare display density, size and scaling")
 
 stdio_view : Model -> Str
 stdio_view = |model| {
     raw_lines = if Str.contains(model.message, "\n") {
         head = if model.ok { [title] } else { [title, "Error:"] }
-        List.concat(head, List.concat(lines(model), Str.split_on(model.message, "\n")))
+        List.concat(head, List.concat(display_lines(model), Str.split_on(model.message, "\n")))
     } else {
         Str.split_on(Panel.text(panel(model)), "\n")
     }
@@ -60,12 +61,82 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The diagonal is the visible panel, not the bezel. Scaling changes the pixel grid, not the panel size. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The diagonal is the visible panel, not the bezel. Scaling changes the pixel grid, not the panel size. ${help} ${challenge_help} ${workspace_help}", { reset: init, example, apply: run_words })
+
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+# Buttons send "[Challenge]"-style labels; the text box and Quake
+# terminal send bare words. Strip brackets and fold case so every
+# surface drives the same commands.
+normalize_head : Str -> Str
+normalize_head = |word| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(lower_ascii(word)), |b| b != 91 and b != 93))
+
+locked_message = "Calculator and workspace are locked during a live round, so they cannot answer it for you. Answer, hint, or use your tries; nothing changed."
+
+malformed : Model, Str -> Model
+malformed = |model, text| { ..model, ok: Bool.False, message: text }
+
+workspace_verb : Str -> Bool
+workspace_verb = |verb| List.contains(["preset", "presets", "history", "pin", "compare", "undo", "redo", "export"], verb)
+
+# Canonicalise the verb (and a workspace sub-verb) so buttons, the text
+# box and the terminal agree in any case; preset names keep their case.
+canonical_words : List(Str), Str -> List(Str)
+canonical_words = |words, verb| {
+    rest = List.drop_first(words, 1)
+    if List.contains(["preset", "history", "pin", "export"], verb) and List.len(rest) > 0 {
+        List.concat([verb, lower_ascii(Commands.arg(rest, 0))], List.drop_first(rest, 1))
+    } else {
+        List.concat([verb], rest)
+    }
+}
 
 run_words : Model, List(Str) -> Model
-run_words = |model, words| match apply_workspace(model, words) {
-    Handled(next) => next
-    NotWorkspace => apply(model, words)
+run_words = |model, words| {
+    verb = normalize_head(Commands.arg(words, 0))
+    count = List.len(words)
+    canon = canonical_words(words, verb)
+    if verb == "challenge" or verb == "play" or verb == "start" {
+        if count != 1 { malformed(model, "Challenge takes no extra words: type challenge alone. No penalty; nothing changed.") } else { start_challenge(model) }
+    } else if verb == "next" {
+        if count != 1 { malformed(model, "Next takes no extra words: type next alone. No penalty; nothing changed.") } else { next_round(model) }
+    } else if verb == "hint" {
+        if count != 1 { malformed(model, "Hint takes no extra words: type hint alone. No penalty; nothing changed.") } else { take_hint(model) }
+    } else if verb == "answer" {
+        take_answer(model, canon)
+    } else if verb == "example" {
+        if count != 1 { malformed(model, "Example takes no extra words: type example alone. No penalty; nothing changed.") } else { example(model) }
+    } else if verb == "help" {
+        if count != 1 {
+            malformed(model, "Help takes no extra words: type help alone. No penalty; nothing changed.")
+        } else {
+            { ..model, ok: Bool.True, message: "${help} ${challenge_help} ${workspace_help}" }
+        }
+    } else if verb == "reset" {
+        if count != 1 { malformed(model, "Reset takes no extra words: type reset alone. No penalty; nothing changed.") } else { init(0) }
+    } else if (Portions.is_valid(Portions.amount(verb, 0)) and Portions.amount(verb, 0) > 0) or verb == "0" {
+        if model.phase == 1 and count == 1 {
+            take_answer(model, ["answer", verb])
+        } else if model.phase == 1 {
+            malformed(model, "Answer with one exact whole number alone, e.g. answer 1234. No penalty; tries unchanged.")
+        } else {
+            malformed(model, "No live round for that answer. Type challenge to start, or next after a decided round.")
+        }
+    } else if verb == "screen" {
+        apply(model, canon)
+    } else if workspace_verb(verb) {
+        if model.phase == 1 {
+            malformed(model, locked_message)
+        } else {
+            match apply_workspace(model, canon) {
+                Handled(next) => next
+                NotWorkspace => malformed(model, workspace_help)
+            }
+        }
+    } else {
+        malformed(model, "Unknown command. ${buttons_line(model)} Type help for commands. No penalty; nothing changed.")
+    }
 }
 
 Model : {
@@ -76,21 +147,33 @@ Model : {
     message : Str,
     ok : Bool,
     workspace : Workspace.State,
+    round : U64,
+    phase : U64,
+    score : U64,
+    streak : U64,
+    wins : U64,
+    losses : U64,
+    tries : U64,
+    hints : U64,
+    bank : U64,
+    seed : U64,
+    hinted : U64,
 }
 
 title = "Screen DPI and Aspect Ratio"
 app_id = "screen-dpi-aspect"
-help = "Enter screen WIDTH HEIGHT DIAGONAL [SCALE]. Try screen 1920 1080 24 50."
+help = "Enter screen WIDTH HEIGHT DIAGONAL [SCALE]. Try screen 1280 720 15.60 50."
+challenge_help = "Challenge: challenge starts 6 exact-answer rounds (order rotates with the seed; 3 tries each, 100/60/30 by try plus 10 per streak); reach the 400 goal to WIN. Hint costs 15, once per round, and needs the points in hand. Calculator and workspace lock during a live round. next advances after a decided round and banks a harder set after the finish. Buttons show only valid actions; commands are case-insensitive."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 empty_workspace : Workspace.State
 empty_workspace = Workspace.initial(Workspace.default_history_cap)
 
 init : U64 -> Model
-init = |_seed| { px: 0, py: 0, diagonal: 0, scale: 100, message: help, ok: Bool.True, workspace: empty_workspace }
+init = |seed| { px: 0, py: 0, diagonal: 0, scale: 100, message: help, ok: Bool.True, workspace: empty_workspace, round: 0, phase: 0, score: 0, streak: 0, wins: 0, losses: 0, tries: 0, hints: 0, bank: 0, seed: seed % 6, hinted: 0 }
 
 example : Model -> Model
-example = |model| apply(model, ["screen", "1920", "1080", "24", "50"])
+example = |model| if model.phase == 1 { malformed(model, locked_message) } else { apply(model, ["screen", "1280", "720", "15.60", "50"]) }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
@@ -99,7 +182,9 @@ apply = |model, words| {
     py = Portions.amount(Commands.arg(words, 2), 0)
     diagonal = Portions.amount(Commands.arg(words, 3), 2)
     scale = if count == 4 { 100 } else { Portions.amount(Commands.arg(words, 4), 0) }
-    if Commands.arg(words, 0) != "screen" or (count != 4 and count != 5) {
+    if model.phase == 1 {
+        malformed(model, locked_message)
+    } else if Commands.arg(words, 0) != "screen" or (count != 4 and count != 5) {
         { ..model, ok: Bool.False, message: help }
     } else if px < 1 or px > 16384 or py < 1 or py > 16384 {
         { ..model, ok: Bool.False, message: "Width and height must be 1 to 16384 whole pixels." }
@@ -109,6 +194,7 @@ apply = |model, words| {
         { ..model, ok: Bool.False, message: "Use a whole-number scale from 1 to 400 percent." }
     } else {
         base = {
+            ..model,
             px,
             py,
             diagonal,
@@ -193,6 +279,10 @@ lines = |m| {
     }
 }
 
+# A calculation made before the challenge must not answer a live round.
+display_lines : Model -> List(Str)
+display_lines = |m| if m.phase == 1 { ["Calculator locked during a live round."] } else { lines(m) }
+
 calc_label : Model -> Str
 calc_label = |m| if m.px == 0 { "" } else {
     "${m.px.to_str()}x${m.py.to_str()} ${fixed(m.diagonal, 100)}in @${m.scale.to_str()}%"
@@ -209,7 +299,7 @@ legacy_snapshot = |m| if m.px == 0 { "" } else {
 apply_domain_only : Model, Str -> Try(Model, [BadState])
 apply_domain_only = |model, text| {
     if text == "" {
-        Ok({ px: 0, py: 0, diagonal: 0, scale: 100, message: help, ok: Bool.True, workspace: model.workspace })
+        Ok({ ..model, px: 0, py: 0, diagonal: 0, scale: 100, message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
         count = List.len(words)
@@ -221,6 +311,7 @@ apply_domain_only = |model, text| {
             Err(BadState)
         } else {
             Ok({
+                ..model,
                 px,
                 py,
                 diagonal,
@@ -270,6 +361,16 @@ compare_slots = |model| {
 
 snapshot : Model -> Str
 snapshot = |m| {
+    plain = plain_snapshot(m)
+    if m.round == 0 and m.seed == 0 {
+        plain
+    } else {
+        "ch3\n${m.round.to_str()} ${m.phase.to_str()} ${m.score.to_str()} ${m.streak.to_str()} ${m.wins.to_str()} ${m.losses.to_str()} ${m.tries.to_str()} ${m.hints.to_str()} ${m.bank.to_str()} ${m.seed.to_str()} ${m.hinted.to_str()}\n${plain}"
+    }
+}
+
+plain_snapshot : Model -> Str
+plain_snapshot = |m| {
     legacy = legacy_snapshot(m)
     if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
@@ -282,6 +383,15 @@ snapshot = |m| {
 
 restore : Str -> Model
 restore = |text| {
+    if Str.starts_with(text, "ch1\n") or Str.starts_with(text, "ch2\n") or Str.starts_with(text, "ch3\n") {
+        restore_challenge(text)
+    } else {
+        restore_plain(text)
+    }
+}
+
+restore_plain : Str -> Model
+restore_plain = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -291,6 +401,267 @@ restore = |text| {
         update(init(0), 1, text)
     } else {
         init(0)
+    }
+}
+
+# --- Challenge game: six exact-answer rounds computed by the tool's ---
+# --- own density/dimension/scale maths; next banks a harder set.     ---
+# phase: 0 off, 1 answering, 2 round decided, 3 finished.
+# bank: 0 first campaign, 1+ banked harder sets (goal and hint cost rise).
+# seed rotates the round order; hinted caps the hint at once per round.
+
+ppi_x10 : U64, U64, U64 -> U64
+ppi_x10 = |px, py, diagonal| density(px * px + py * py, diagonal)
+
+scaled_ppi_x10 : U64, U64, U64, U64 -> U64
+scaled_ppi_x10 = |px, py, diagonal, scale| {
+    sx = bounded_scale(px, scale)
+    sy = bounded_scale(py, scale)
+    density(sx * sx + sy * sy, diagonal)
+}
+
+goal_score : Model -> U64
+goal_score = |m| 400 + m.bank * 700
+
+hint_cost : Model -> U64
+hint_cost = |m| 15 + m.bank * 15
+
+info_for : Model -> { goal : Str, answer : U64, hint_text : Str }
+info_for = |m| if m.round == 0 { round_info(m.bank, 1) } else { round_info(m.bank, (m.round - 1 + m.seed) % 6 + 1) }
+
+hint_available : Model -> Bool
+hint_available = |m| m.phase == 1 and m.hinted == 0 and m.score >= hint_cost(m)
+
+# Only actions valid right now are declared; each label typed verbatim
+# (brackets included) drives the same command as the bare word.
+buttons_line : Model -> Str
+buttons_line = |m| {
+    if m.phase == 0 {
+        "Buttons: [Challenge] [Example] [Help] [Reset]"
+    } else if m.phase == 1 {
+        if hint_available(m) { "Buttons: [Hint] [Help] [Reset]" } else { "Buttons: [Help] [Reset]" }
+    } else if m.phase == 2 {
+        "Buttons: [Next] [Help] [Reset]"
+    } else {
+        "Buttons: [Next] [Challenge] [Help] [Reset]"
+    }
+}
+
+round_info : U64, U64 -> { goal : Str, answer : U64, hint_text : Str }
+round_info = |bank, round| {
+    if bank == 0 {
+        if round == 1 {
+            { goal: "1920x1080 on 24in: PPI x10?", answer: ppi_x10(1920, 1080, 2400), hint_text: "Diagonal pixels = sqrt(width^2 + height^2); divide by the diagonal inches, x10, round to nearest." }
+        } else if round == 2 {
+            { goal: "3840px wide at 50% scale: scaled width?", answer: bounded_scale(3840, 50), hint_text: "Scaled width = width x scale / 100, rounded to the nearest pixel." }
+        } else if round == 3 {
+            { goal: "3840x2160 on 32in: PPI x10?", answer: ppi_x10(3840, 2160, 3200), hint_text: "Diagonal pixels = sqrt(width^2 + height^2); divide by the diagonal inches, x10, round to nearest." }
+        } else if round == 4 {
+            { goal: "1920x1080 24in: width in hundredths of an inch?", answer: dimension(1920, 2400, 1920 * 1920 + 1080 * 1080), hint_text: "Width hundredths = diagonal hundredths x width / diagonal pixels, rounded to nearest." }
+        } else if round == 5 {
+            { goal: "5120x2880 on 27in: PPI x10?", answer: ppi_x10(5120, 2880, 2700), hint_text: "Diagonal pixels = sqrt(width^2 + height^2); divide by the diagonal inches, x10, round to nearest." }
+        } else {
+            { goal: "2560x1440 27in at 150%: scaled PPI x10?", answer: scaled_ppi_x10(2560, 1440, 2700, 150), hint_text: "Scale both sides first, then diagonal pixels over diagonal inches, x10, round to nearest." }
+        }
+    } else if round == 1 {
+        { goal: "3440x1440 on 34in: PPI x10?", answer: ppi_x10(3440, 1440, 3400), hint_text: "Diagonal pixels = sqrt(width^2 + height^2); divide by the diagonal inches, x10, round to nearest." }
+    } else if round == 2 {
+        { goal: "2560x1080 29in: height in hundredths of an inch?", answer: dimension(1080, 2900, 2560 * 2560 + 1080 * 1080), hint_text: "Height hundredths = diagonal hundredths x height / diagonal pixels, rounded to nearest." }
+    } else if round == 3 {
+        { goal: "1920px wide at 125% scale: scaled width?", answer: bounded_scale(1920, 125), hint_text: "Scaled width = width x scale / 100, rounded to the nearest pixel." }
+    } else if round == 4 {
+        { goal: "6016x3384 on 32in: PPI x10?", answer: ppi_x10(6016, 3384, 3200), hint_text: "Diagonal pixels = sqrt(width^2 + height^2); divide by the diagonal inches, x10, round to nearest." }
+    } else if round == 5 {
+        { goal: "3840x1600 38in: width in hundredths of an inch?", answer: dimension(3840, 3800, 3840 * 3840 + 1600 * 1600), hint_text: "Width hundredths = diagonal hundredths x width / diagonal pixels, rounded to nearest." }
+    } else {
+        { goal: "5120x2160 49in at 200%: scaled PPI x10?", answer: scaled_ppi_x10(5120, 2160, 4900, 200), hint_text: "Scale both sides first, then diagonal pixels over diagonal inches, x10, round to nearest." }
+    }
+}
+
+grade : Model -> Str
+grade = |m| {
+    goal = goal_score(m)
+    if m.score >= goal + 300 { "S" } else if m.score >= goal + 200 { "A" } else if m.score >= goal + 100 { "B" } else if m.score >= goal { "C" } else { "D" }
+}
+
+verdict : Model -> Str
+verdict = |m| if m.score >= goal_score(m) { "YOU WIN" } else { "YOU LOSE" }
+
+set_label : Model -> Str
+set_label = |m| if m.bank == 0 { "" } else { " (harder set ${m.bank.to_str()})" }
+
+round_prompt : Model -> Str
+round_prompt = |m| {
+    hint_note = if m.hinted == 1 { "Hint used." } else if m.score >= hint_cost(m) { "Hint -${hint_cost(m).to_str()} once." } else { "Hint needs ${hint_cost(m).to_str()} pts." }
+    "Round ${m.round.to_str()}/6${set_label(m)}: ${info_for(m).goal} Answer exactly with answer N. Tries: ${m.tries.to_str()}/3. ${hint_note} Goal: ${goal_score(m).to_str()} pts."
+}
+
+finish_message : Model -> Str
+finish_message = |m| "${verdict(m)}! Challenge complete: score ${m.score.to_str()}/${goal_score(m).to_str()} goal, grade ${grade(m)}, wins ${m.wins.to_str()}, losses ${m.losses.to_str()}. Press Next to bank ${m.score.to_str()} into a harder set, or challenge to replay."
+
+status_message : Model -> Str
+status_message = |m| {
+    if m.phase == 0 {
+        help
+    } else if m.phase == 1 {
+        round_prompt(m)
+    } else if m.phase == 3 {
+        finish_message(m)
+    } else {
+        "Round ${m.round.to_str()} decided. Score ${m.score.to_str()}/${goal_score(m).to_str()} goal. Press Next."
+    }
+}
+
+start_challenge : Model -> Model
+start_challenge = |model| {
+    if model.phase == 1 or model.phase == 2 {
+        malformed(model, "A challenge set is already live (round ${model.round.to_str()}/6, score ${model.score.to_str()}). Finish it, or reset to abandon it; restarting cannot erase losses.")
+    } else {
+        started = { ..model, round: 1, phase: 1, score: 0, streak: 0, wins: 0, losses: 0, tries: 3, hints: 0, bank: 0, hinted: 0, ok: Bool.True, message: "" }
+        { ..started, message: "Challenge started! Reach ${goal_score(started).to_str()} pts to WIN. ${round_prompt(started)}" }
+    }
+}
+
+next_round : Model -> Model
+next_round = |model| {
+    if model.phase == 0 {
+        start_challenge(model)
+    } else if model.phase == 1 {
+        { ..model, ok: Bool.False, message: "WARNING: round ${model.round.to_str()} is live with ${model.tries.to_str()} tries left. Answer first, or hint (-${hint_cost(model).to_str()})." }
+    } else if model.phase == 3 {
+        banked = { ..model, round: 1, phase: 1, tries: 3, bank: model.bank + 1, hinted: 0, ok: Bool.True, message: "" }
+        { ..banked, message: "Banked ${banked.score.to_str()} pts into harder set ${banked.bank.to_str()} (goal ${goal_score(banked).to_str()}, hints -${hint_cost(banked).to_str()}). ${round_prompt(banked)}" }
+    } else {
+        advanced = { ..model, round: model.round + 1, phase: 1, tries: 3, hinted: 0, ok: Bool.True, message: "" }
+        { ..advanced, message: "Escalating! ${round_prompt(advanced)}" }
+    }
+}
+
+take_hint : Model -> Model
+take_hint = |model| {
+    cost = hint_cost(model)
+    if model.phase == 2 {
+        malformed(model, "No hint between rounds. Press Next, then hint during the live round.")
+    } else if model.phase == 3 {
+        malformed(model, "Challenge finished. Press Next to bank a harder set, or challenge to replay.")
+    } else if model.phase != 1 {
+        malformed(model, "No live round for a hint. Type challenge to start.")
+    } else if model.hinted == 1 {
+        malformed(model, "Hint already used this round: once per round, no refunds. Tries: ${model.tries.to_str()}/3.")
+    } else if model.score < cost {
+        malformed(model, "Hint needs ${cost.to_str()} pts and you have ${model.score.to_str()}; hints are never free. Answer to earn points first. No penalty.")
+    } else {
+        hinted_model = { ..model, score: RocNum.sub_floor(model.score, cost), hints: model.hints + 1, hinted: 1, ok: Bool.True, message: "" }
+        { ..hinted_model, message: "Hint (-${cost.to_str()}, score ${hinted_model.score.to_str()}): ${info_for(model).hint_text}" }
+    }
+}
+
+take_answer : Model, List(Str) -> Model
+take_answer = |model, words| {
+    guess = Portions.amount(Commands.arg(words, 1), 0)
+    info = info_for(model)
+    if model.phase != 1 {
+        text = if model.phase == 2 { "Round already decided. Press Next to advance; answering again cannot change it." } else if model.phase == 3 { "Challenge finished. Press Next to bank a harder set, or challenge to replay." } else { "No live round. Type challenge to start." }
+        malformed(model, text)
+    } else if List.len(words) != 2 or guess == 0 or !Portions.is_valid(guess) {
+        { ..model, ok: Bool.False, message: "Answer with one exact whole number, e.g. answer 1234. No penalty; tries unchanged." }
+    } else if guess == info.answer {
+        base = if model.tries >= 3 { 100 } else if model.tries == 2 { 60 } else { 30 }
+        bonus = model.streak * 10
+        won = { ..model, score: model.score + base + bonus, streak: model.streak + 1, wins: model.wins + 1, phase: if model.round >= 6 { 3 } else { 2 }, ok: Bool.True, message: "" }
+        if won.phase == 3 {
+            { ..won, message: "Exact! +${(base + bonus).to_str()} points (${base.to_str()} + streak bonus ${bonus.to_str()}). ${finish_message(won)}" }
+        } else {
+            { ..won, message: "Exact! +${(base + bonus).to_str()} points (${base.to_str()} + streak bonus ${bonus.to_str()}). Score ${won.score.to_str()}/${goal_score(won).to_str()} goal. Press Next." }
+        }
+    } else if model.tries <= 1 {
+        lost = { ..model, streak: 0, losses: model.losses + 1, tries: 0, phase: if model.round >= 6 { 3 } else { 2 }, ok: Bool.False, message: "" }
+        if lost.phase == 3 {
+            { ..lost, message: "DANGER: out of tries, round lost (exact answer ${info.answer.to_str()}). ${finish_message(lost)}" }
+        } else {
+            { ..lost, message: "DANGER: out of tries, round lost (exact answer ${info.answer.to_str()}). Score ${lost.score.to_str()}/${goal_score(lost).to_str()} goal. Press Next." }
+        }
+    } else {
+        hurt = { ..model, streak: 0, tries: model.tries - 1, ok: Bool.False, message: "" }
+        danger = if hurt.tries == 1 { "DANGER: last try - one more miss loses the round!" } else { "Danger grows." }
+        { ..hurt, message: "WARNING: wrong, exact answers only. ${hurt.tries.to_str()} tries left. ${danger}" }
+    }
+}
+
+# Generous upper bound on points still winnable in this set.
+max_remaining : Model -> U64
+max_remaining = |m| {
+    rounds_left = if m.phase == 1 { 7 - m.round } else if m.phase == 2 { 6 - m.round } else { 0 }
+    rounds_left * (100 + (m.streak + rounds_left) * 10)
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |m| {
+    score_line = "Score: ${m.score.to_str()} | Goal: ${goal_score(m).to_str()} | Streak: ${m.streak.to_str()} | Wins: ${m.wins.to_str()} Losses: ${m.losses.to_str()} | Tries: ${m.tries.to_str()}/3"
+    goal_line = if m.phase == 0 {
+        "Goal: ${goal_score(m).to_str()} pts in 6 exact rounds of PPI, size and scale. Type challenge!"
+    } else if m.phase == 1 {
+        "Goal round ${m.round.to_str()}/6${set_label(m)}: ${info_for(m).goal}"
+    } else if m.phase == 3 {
+        "Goal complete: ${verdict(m)}, grade ${grade(m)}, score ${m.score.to_str()}/${goal_score(m).to_str()}. Next banks a harder set."
+    } else {
+        "Goal round ${m.round.to_str()}/6 decided. Press Next to escalate."
+    }
+    last_try = if m.phase == 1 and m.tries == 1 { ["DANGER: last try - one more miss loses the round!"] } else { [] }
+    unreachable = if (m.phase == 1 or m.phase == 2) and m.score + max_remaining(m) < goal_score(m) { ["DANGER: the ${goal_score(m).to_str()} goal is unreachable now; play for grade and streak."] } else { [] }
+    List.concat([score_line, goal_line], List.concat(List.concat(last_try, unreachable), [buttons_line(m)]))
+}
+
+restore_challenge : Str -> Model
+restore_challenge = |text| {
+    parts = Str.split_on(text, "\n")
+    nums = Str.split_on(Commands.arg(parts, 1), " ")
+    round = Portions.amount(Commands.arg(nums, 0), 0)
+    phase = Portions.amount(Commands.arg(nums, 1), 0)
+    score = Portions.amount(Commands.arg(nums, 2), 0)
+    streak = Portions.amount(Commands.arg(nums, 3), 0)
+    wins = Portions.amount(Commands.arg(nums, 4), 0)
+    losses = Portions.amount(Commands.arg(nums, 5), 0)
+    tries = Portions.amount(Commands.arg(nums, 6), 0)
+    hints = Portions.amount(Commands.arg(nums, 7), 0)
+    # ch1 snapshots predate banked sets; ch1/ch2 predate seed/hinted.
+    # They restore as set 0 / seed 0 / no hint taken this round.
+    is_ch3 = Str.starts_with(text, "ch3\n")
+    bank = if Str.starts_with(text, "ch1\n") { 0 } else { Portions.amount(Commands.arg(nums, 8), 0) }
+    seed = if is_ch3 { Portions.amount(Commands.arg(nums, 9), 0) } else { 0 }
+    hinted = if is_ch3 { Portions.amount(Commands.arg(nums, 10), 0) } else { 0 }
+    count_ok = if is_ch3 { List.len(nums) == 11 } else if Str.starts_with(text, "ch2\n") { List.len(nums) == 9 } else { List.len(nums) == 8 }
+    decided = if round == 0 { 0 } else { bank * 6 + round - 1 + (if phase >= 2 { 1 } else { 0 }) }
+    total_rounds = (bank + 1) * 6
+    max_score = 100 * total_rounds + 5 * total_rounds * (total_rounds - 1)
+    # Forged snapshots must describe a reachable state: decided rounds
+    # match wins+losses, score cannot exceed a perfect campaign, and
+    # phase/round/tries/streak agree with the transitions that made them.
+    valid = count_ok and bank <= 9 and seed <= 5 and hinted <= 1 and tries <= 3
+        and hints <= 100 and wins <= 60 and losses <= 60 and streak <= wins
+        and score <= max_score
+        and (if round == 0 {
+            phase == 0 and score == 0 and streak == 0 and wins == 0 and losses == 0
+                and tries == 0 and hints == 0 and bank == 0 and hinted == 0
+        } else {
+            round <= 6 and phase >= 1 and phase <= 3 and wins + losses == decided
+                and (phase != 3 or round == 6) and (phase != 2 or round <= 5)
+                and (phase != 1 or tries >= 1) and (tries > 0 or losses >= 1)
+                and (phase != 1 or tries >= 3 or streak == 0)
+                and (hinted == 0 or hints >= 1)
+                and (!is_ch3 or hints <= bank * 6 + round)
+        })
+    if !valid {
+        init(0)
+    } else {
+        plain = Str.join_with(List.drop_first(parts, 2), "\n")
+        base = restore_plain(plain)
+        restored = { ..base, round, phase, score, streak, wins, losses, tries, hints, bank, seed, hinted, ok: Bool.True, message: "" }
+        if phase == 0 {
+            { ..restored, ok: base.ok, message: base.message }
+        } else {
+            { ..restored, message: status_message(restored) }
+        }
     }
 }
 
@@ -383,10 +754,11 @@ is_ascii_78 = |text| {
     bytes_ok and lines_ok
 }
 
-## Oracle: sqrt(1920² + 1080²) / 24 = 91.7878... PPI at 16:9.
+## Oracle: sqrt(1280^2 + 720^2) / 15.6 = 94.1413... PPI at 16:9.
+## The example is deliberately not any challenge round's setup.
 expect lines(example(init(0))) == [
-    "Density: 91.8 PPI", "Aspect ratio: 16:9", "Physical size: 20.92 by 11.77 in",
-    "At 50%: 960 by 540 px (45.9 PPI on this panel)",
+    "Density: 94.1 PPI", "Aspect ratio: 16:9", "Physical size: 13.60 by 7.65 in",
+    "At 50%: 640 by 360 px (47.1 PPI on this panel)",
 ]
 ## A 3-4-5 triangle is exact, including its portrait aspect.
 expect lines(restore("screen 3 4 5")) == [
@@ -407,7 +779,7 @@ expect {
 }
 
 ## Workspace oracles: presets, history ring, A/B compare, undo/redo, exports, ws1 snapshot, ASCII view.
-expect snapshot(example(init(0))) == "screen 1920 1080 24.00 50"
+expect snapshot(example(init(0))) == "screen 1280 720 15.60 50"
 expect {
     m1 = example(init(0))
     m2 = update(m1, 1, "preset save desktop")
@@ -438,7 +810,7 @@ expect {
     m5 = update(m4, 1, "history clear")
     cmp = update(m5, 1, "compare")
     m2.ok and m4.ok and cmp.ok and
-        Str.contains(cmp.message, "91.8 PPI") and Str.contains(cmp.message, "108.8 PPI") and
+        Str.contains(cmp.message, "94.1 PPI") and Str.contains(cmp.message, "108.8 PPI") and
         !update(init(0), 1, "compare").ok and !update(m2, 1, "compare").ok
 }
 expect {
@@ -508,3 +880,263 @@ expect !update(init(0), 1, "history extra").ok
 expect !update(init(0), 1, "undo extra").ok
 expect !update(init(0), 1, "redo extra").ok
 expect Str.contains(Commands.arg(lines(restore("screen 3840 2160 32 100")), 0), "137.7 PPI")
+
+## Challenge oracles: exact answers computed by the tool's own maths.
+## Set 0 answers: 918 (91.8 PPI), 1920, 1377, 2092, 2176, 1632.
+## Harder set answers: 1097, 1127, 2400, 2157, 3508, 2268.
+expect round_info(0, 1).answer == 918 and round_info(0, 2).answer == 1920 and
+    round_info(0, 3).answer == 1377 and round_info(0, 4).answer == 2092 and
+    round_info(0, 5).answer == 2176 and round_info(0, 6).answer == 1632 and
+    round_info(1, 1).answer == 1097 and round_info(1, 2).answer == 1127 and
+    round_info(1, 3).answer == 2400 and round_info(1, 4).answer == 2157 and
+    round_info(1, 5).answer == 3508 and round_info(1, 6).answer == 2268
+expect {
+    c = update(init(0), 1, "challenge")
+    c.ok and c.round == 1 and c.phase == 1 and c.tries == 3 and
+        Str.contains(c.message, "Round 1/6") and Str.contains(view(c), "Buttons: [Help] [Reset]") and
+        Str.contains(view(c), "Score: 0") and Str.contains(view(c), "Goal: 400") and
+        Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help] [Reset]") and
+        snapshot(init(0)) == "" and snapshot(example(init(0))) == "screen 1280 720 15.60 50"
+}
+## Buttons, shouting and the Quake terminal all drive the same commands.
+expect {
+    c1 = update(init(0), 1, "[Challenge]")
+    c2 = update(c1, 1, "ANSWER 918")
+    c3 = update(c2, 1, "[Next]")
+    c4 = update(c3, 1, "HiNt")
+    c5 = update(c4, 1, "1920")
+    c2.ok and c2.score == 100 and c3.round == 2 and
+        c4.ok and c4.score == 85 and Str.contains(c4.message, "Hint (-15") and
+        c5.ok and c5.score == 195 and
+        snapshot(update(c5, 1, "[Reset]")) == "" and update(c5, 1, "HELP").ok
+}
+## 100/60/30 by try, plus 10 per prior streak; near misses do not count.
+expect {
+    c1 = update(update(init(0), 1, "challenge"), 1, "answer 917")
+    c2 = update(c1, 1, "answer 918")
+    c3 = update(update(c2, 1, "next"), 1, "answer 1")
+    c4 = update(c3, 1, "answer 1")
+    c5 = update(c4, 1, "answer 1920")
+    !c1.ok and c1.tries == 2 and c2.ok and c2.score == 60 and c2.wins == 1 and
+        Str.contains(c4.message, "DANGER: last try") and Str.contains(view(c4), "DANGER: last try") and
+        c5.ok and c5.score == 90 and c5.streak == 1
+}
+expect {
+    w1 = update(update(init(0), 1, "challenge"), 1, "answer 10")
+    w2 = update(w1, 1, "answer 10")
+    w3 = update(w2, 1, "answer 10")
+    !w1.ok and Str.contains(w1.message, "WARNING") and w1.tries == 2 and
+        !w3.ok and Str.contains(w3.message, "DANGER: out of tries") and w3.phase == 2 and
+        w3.losses == 1 and w3.score == 0 and w3.tries == 0
+}
+expect {
+    h1 = update(update(update(init(0), 1, "challenge"), 1, "answer 918"), 1, "next")
+    h2 = update(h1, 1, "hint")
+    h2.ok and h2.score == 85 and h2.hints == 1 and Str.contains(h2.message, "Hint (-15")
+}
+## Perfect campaign: 100+110+120+130+140+150 = 750, WIN grade S, then
+## next banks 750 into the harder set (goal 1100, hints -30) and the
+## harder set can be cleared too: +160+170+180+190+200+210 = 1860 total.
+expect {
+    s1 = update(init(0), 1, "challenge")
+    s2 = update(s1, 1, "answer 918")
+    s3 = update(update(s2, 1, "next"), 1, "answer 1920")
+    s4 = update(update(s3, 1, "next"), 1, "answer 1377")
+    s5 = update(update(s4, 1, "next"), 1, "answer 2092")
+    s6 = update(update(s5, 1, "next"), 1, "answer 2176")
+    s7 = update(update(s6, 1, "next"), 1, "answer 1632")
+    s8 = update(s7, 1, "next")
+    s9 = update(s8, 1, "hint")
+    s7.ok and s7.phase == 3 and s7.wins == 6 and s7.score == 750 and
+        Str.contains(s7.message, "YOU WIN") and Str.contains(s7.message, "grade S") and
+        Str.contains(view(s7), "YOU WIN") and
+        s8.bank == 1 and s8.round == 1 and s8.phase == 1 and s8.score == 750 and s8.streak == 6 and
+        Str.contains(s8.message, "Banked 750") and Str.contains(s8.message, "goal 1100") and
+        s9.score == 720 and Str.contains(s9.message, "Hint (-30")
+}
+expect {
+    t1 = update(update(init(0), 1, "challenge"), 1, "answer 918")
+    t2 = update(update(t1, 1, "next"), 1, "answer 1920")
+    t3 = update(update(t2, 1, "next"), 1, "answer 1377")
+    t4 = update(update(t3, 1, "next"), 1, "answer 2092")
+    t5 = update(update(t4, 1, "next"), 1, "answer 2176")
+    t6 = update(update(t5, 1, "next"), 1, "answer 1632")
+    t7 = update(t6, 1, "next")
+    t8 = update(t7, 1, "answer 1097")
+    t9 = update(update(t8, 1, "next"), 1, "answer 1127")
+    t10 = update(update(t9, 1, "next"), 1, "answer 2400")
+    t11 = update(update(t10, 1, "next"), 1, "answer 2157")
+    t12 = update(update(t11, 1, "next"), 1, "answer 3508")
+    t13 = update(update(t12, 1, "next"), 1, "answer 2268")
+    t13.ok and t13.phase == 3 and t13.wins == 12 and t13.score == 1860 and
+        Str.contains(t13.message, "YOU WIN") and Str.contains(t13.message, "grade S")
+}
+## Eighteen misses lose every round: score 0, YOU LOSE, grade D.
+expect {
+    l1 = update(init(0), 1, "challenge")
+    l2 = update(update(update(l1, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l3 = update(update(update(update(l2, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l4 = update(update(update(update(l3, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l5 = update(update(update(update(l4, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l6 = update(update(update(update(l5, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l7 = update(update(update(update(l6, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    !l7.ok and l7.phase == 3 and l7.losses == 6 and l7.wins == 0 and l7.score == 0 and
+        Str.contains(l7.message, "YOU LOSE") and Str.contains(l7.message, "grade D") and
+        Str.contains(view(l7), "YOU LOSE") and is_ascii_78(stdio_view(l7))
+}
+expect {
+    m1 = update(example(init(0)), 1, "challenge")
+    m2 = update(m1, 1, "answer 918")
+    m3 = update(m2, 1, "next")
+    m4 = update(m3, 1, "hint")
+    restored = restore(snapshot(m4))
+    Str.starts_with(snapshot(m4), "ch3\n") and snapshot(restored) == snapshot(m4) and
+        restored.round == 2 and restored.score == 85 and restored.hints == 1 and restored.bank == 0 and restored.hinted == 1 and
+        lines(restored) == lines(m4) and restored.workspace == m4.workspace
+}
+expect {
+    legacy = restore("screen 1920 1080 24.00 50")
+    old_ch = restore("ch1\n2 1 85 1 1 0 3 1\nscreen 1920 1080 24.00 50")
+    legacy.round == 0 and snapshot(legacy) == "screen 1920 1080 24.00 50" and
+        old_ch.round == 2 and old_ch.bank == 0 and old_ch.score == 85 and
+        restore("ch1\n9 9 0 0 0 0 3 0\n") == init(0) and
+        restore("ch2\n1 1 0 0 0 0 3 0 99\n") == init(0) and
+        !update(init(0), 1, "answer 918").ok and
+        update(init(0), 1, "next").round == 1
+}
+
+## Buttons are state-aware and verbatim: only valid actions are declared,
+## and each declared label typed exactly (brackets included) works.
+expect {
+    idle = init(0)
+    ex = update(idle, 1, "[Example]")
+    live = update(idle, 1, "[Challenge]")
+    won = update(live, 1, "answer 918")
+    rich = update(won, 1, "[Next]")
+    ex.ok and snapshot(ex) == "screen 1280 720 15.60 50" and
+        !Str.contains(view(live), "[Hint]") and !Str.contains(view(live), "[Next]") and
+        Str.contains(view(won), "Buttons: [Next] [Help] [Reset]") and
+        Str.contains(view(rich), "Buttons: [Hint] [Help] [Reset]") and
+        update(rich, 1, "[Hint]").score == 85 and update(won, 1, "[Help]").ok
+}
+## Oracle locked mid-round: a pre-challenge calculation is masked, and
+## screen/example/workspace (incl. undo) cannot answer or refund a round.
+expect {
+    pre = update(init(0), 1, "screen 1920 1080 24 100")
+    live = update(pre, 1, "challenge")
+    tries = List.map(["screen 1920 1080 24 100", "example", "[Example]", "preset save x", "presets", "history", "pin a", "compare", "undo", "redo", "export csv"], |cmd| update(live, 1, cmd))
+    scored = update(update(live, 1, "answer 918"), 1, "next")
+    blocked = update(scored, 1, "example")
+    Str.contains(pre.message, "Estimated") and !Str.contains(view(live), "91.8") and
+        Str.contains(view(live), "Calculator locked") and
+        List.all(tries, |m| !m.ok and m.round == 1 and m.tries == 3 and m.score == 0) and
+        !blocked.ok and blocked.round == 2 and blocked.score == 100
+}
+## Invalid, mistimed and extra-word input explains itself, costs nothing.
+expect {
+    live = update(init(0), 1, "challenge")
+    bad = List.map(["hint extra", "next extra", "challenge extra", "reset extra", "help extra", "example extra", "answer", "answer 91.8", "answer 918 extra", "answer 0", "0", "918 extra", "bogus", "bogus words"], |cmd| update(live, 1, cmd))
+    List.all(bad, |m| !m.ok and m.round == 1 and m.phase == 1 and m.tries == 3 and m.score == 0 and m.message != "") and
+        update(live, 1, "answer 918").score == 100 and
+        !update(init(0), 1, "918").ok and !update(init(0), 1, "hint").ok
+}
+## Hint is capped once per round and never free at zero points; undo
+## during a live round cannot refund it. Hint text gives method only.
+expect {
+    live = update(init(0), 1, "challenge")
+    broke = update(live, 1, "hint")
+    r2 = update(update(live, 1, "answer 918"), 1, "next")
+    hinted = update(r2, 1, "hint")
+    again = update(hinted, 1, "hint")
+    undone = update(hinted, 1, "undo")
+    won = update(hinted, 1, "answer 1920")
+    r3 = update(won, 1, "next")
+    !broke.ok and broke.score == 0 and broke.hints == 0 and Str.contains(broke.message, "never free") and
+        hinted.score == 85 and hinted.hinted == 1 and !Str.contains(hinted.message, "1920") and
+        !again.ok and again.score == 85 and again.hints == 1 and
+        !undone.ok and undone.score == 85 and won.score == 195 and r3.hinted == 0
+}
+## Restart cannot erase a live set; next cannot skip a live round; reset
+## abandons everything; replay after the finish starts a fresh campaign.
+expect {
+    live = update(update(init(0), 1, "challenge"), 1, "answer 1")
+    restart = update(live, 1, "challenge")
+    skip = update(live, 1, "next")
+    s1 = update(init(0), 1, "challenge")
+    s2 = update(update(s1, 1, "answer 918"), 1, "next")
+    s3 = update(update(s2, 1, "answer 1920"), 1, "next")
+    s4 = update(update(s3, 1, "answer 1377"), 1, "next")
+    s5 = update(update(s4, 1, "answer 2092"), 1, "next")
+    s6 = update(update(s5, 1, "answer 2176"), 1, "next")
+    fin = update(s6, 1, "answer 1632")
+    replay = update(fin, 1, "[Challenge]")
+    !restart.ok and restart.tries == 2 and restart.losses == 0 and
+        !skip.ok and skip.round == 1 and skip.tries == 2 and
+        snapshot(update(live, 1, "reset")) == "" and
+        Str.contains(view(fin), "Buttons: [Next] [Challenge] [Help] [Reset]") and
+        replay.round == 1 and replay.score == 0 and replay.bank == 0 and replay.wins == 0
+}
+## Seed rotates the round order and survives snapshots, idle and live.
+expect {
+    rotated = update(init(1), 1, "challenge")
+    won = update(rotated, 1, "answer 1920")
+    restored = restore(snapshot(won))
+    same = update(init(6), 1, "challenge")
+    Str.contains(rotated.message, "3840px wide") and won.score == 100 and
+        restored.seed == 1 and snapshot(restored) == snapshot(won) and
+        restore(snapshot(init(3))) == init(3) and
+        Str.contains(same.message, "1920x1080 on 24in")
+}
+## DANGER when the goal becomes unreachable: three lost rounds leave at
+## most 100+110+120, short of 400, and the view says so.
+expect {
+    l1 = update(init(0), 1, "challenge")
+    l2 = update(update(update(l1, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l3 = update(update(update(update(l2, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    l4 = update(update(update(update(l3, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    r4 = update(l4, 1, "next")
+    r4.round == 4 and r4.losses == 3 and Str.contains(view(r4), "DANGER: the 400 goal is unreachable")
+}
+## A scrappy WIN: 100+110+120, lose round 4, +100 in round 5, lose
+## round 6 = 430, grade C.
+expect {
+    g1 = update(init(0), 1, "challenge")
+    g2 = update(update(g1, 1, "answer 918"), 1, "next")
+    g3 = update(update(g2, 1, "answer 1920"), 1, "next")
+    g4 = update(update(g3, 1, "answer 1377"), 1, "next")
+    g5 = update(update(update(g4, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    g6 = update(update(g5, 1, "next"), 1, "answer 2176")
+    g7 = update(update(update(update(g6, 1, "next"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    g7.phase == 3 and g7.score == 430 and g7.wins == 4 and g7.losses == 2 and
+        Str.contains(g7.message, "YOU WIN") and Str.contains(g7.message, "grade C")
+}
+## Case and brackets canonicalise on every surface, workspace included;
+## preset names keep their case.
+expect {
+    m1 = update(init(0), 1, "SCREEN 1280 720 15.60 50")
+    m2 = update(m1, 1, "PrEsEt SaVe Desk")
+    m3 = update(m2, 1, "PRESETS")
+    m4 = update(m2, 1, "PIN A")
+    m5 = update(m2, 1, "EXPORT CSV")
+    m6 = update(m2, 1, "[History]")
+    m1.ok and snapshot(m1) == "screen 1280 720 15.60 50" and m2.ok and
+        m3.ok and Str.contains(m3.message, "Desk") and m4.ok and m5.ok and m6.ok
+}
+## Legacy ch2 restores; forged ch3 states are rejected outright.
+expect {
+    old2 = restore("ch2\n2 1 85 1 1 0 3 1 0\nscreen 1280 720 15.60 50")
+    old2.round == 2 and old2.score == 85 and old2.seed == 0 and old2.hinted == 0 and
+        restore("ch3\n1 3 750 6 6 0 3 0 0 0 0\n") == init(0) and
+        restore("ch3\n6 3 9999 6 6 0 3 0 0 0 0\n") == init(0) and
+        restore("ch3\n2 1 100 1 0 0 3 0 0 0 0\n") == init(0) and
+        restore("ch3\n1 1 0 0 0 0 3 0 0 9 0\n") == init(0) and
+        restore("ch3\n1 1 0 0 0 0 2 0 0 0 1\n") == init(0)
+}
+## No answer leaks in the idle view, help, or a live round's view.
+expect {
+    live = update(init(0), 1, "challenge")
+    helped = update(live, 1, "help")
+    !Str.contains(view(init(0)), "918") and !Str.contains(view(live), "91.8") and
+        !Str.contains(view(live), "918") and !Str.contains(helped.message, "918") and
+        !Str.contains(help, "1920")
+}

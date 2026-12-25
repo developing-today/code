@@ -54,3 +54,9 @@ Primary references:
 3. **Keep Closed State-Machine Enums Exhaustive**: Leave enums without
    `#[non_exhaustive]` whenever downstream callers must handle every variant
    explicitly, using a major version bump if a new state is added.
+   | Annotated Item | Effect Inside Defining Crate | Effect in Downstream (External) Crates |
+   | --- | --- | --- |
+   | **`#[non_exhaustive] pub enum`** | **No effect**; exhaustive `match` still works and catches missed variants internally | Matching on listed variants never satisfies exhaustiveness; downstream `match` MUST include a wildcard (`_`) arm; non-exhaustive enums are always considered inhabited |
+   | **`#[non_exhaustive] pub struct`** | **No effect**; struct literals and exhaustive destructuring work normally | Cannot be constructed with struct literal syntax (constructor visibility is capped at `pub(crate)`); pattern matching MUST use `StructPattern` with `..` |
+   | **`#[non_exhaustive]` enum variant** | **No effect** | Tuple variant constructor visibility is capped at `pub(crate)`; matching MUST include `..`; cannot cast an enum with a non-exhaustive variant via `as u8` outside the defining crate |
+   `#[non_exhaustive]` when adding a new variant _should_ force callers to update

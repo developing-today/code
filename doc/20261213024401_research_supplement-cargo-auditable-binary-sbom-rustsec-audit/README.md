@@ -42,3 +42,9 @@ This supplement documents post-build Rust dependency auditing using **`cargo-aud
 - [Supply Chain Attacks and Rust (cargo-audit & RustSec) -- SSP-RS](https://ssp-rs.telecom-paris.fr/slides/lecture-11.pdf)
 - [Debian Rust Package Index (`cargo-audit`, `auditable-info`, `auditable-serde`)](https://packages.debian.org/sid/rust/)
 - [droidsaw Release & `cargo-auditable` / `cargo audit bin` Workflow](https://github.com/droidsaw/droidsaw)
+  | Control | Mechanism | Risk Mitigated |
+  | --- | --- | --- |
+  | Build release binaries with `cargo auditable build --release --locked` | Embeds compressed JSON dependency tree in dedicated linker section | Unauditable production binaries after CI artifacts leave the build repo |
+  | Gate releases with `cargo audit bin <artifact>` | Fails release if binary lacks embedded tree or matches active RustSec advisories | Shipping binaries built without auditable metadata or with newly disclosed CVEs |
+  | Track ignored advisories with review triggers in `.cargo/audit.toml` | Pair every `ignore = ["RUSTSEC-..."]` entry with an explicit rationale and expiration/upgrade check | Stale permanent ignores hiding newly released patched versions |
+  | Complement with system/C-library SBOM scanning | Combine `cargo audit bin` with container/OS package scanners | Blind spots in linked C/C++ `-sys` native libraries |

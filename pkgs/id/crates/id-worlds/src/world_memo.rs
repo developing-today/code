@@ -290,9 +290,9 @@ impl MemoIndex {
     }
 
     fn total_bytes(&self) -> u64 {
-        self.entries
-            .values()
-            .fold(0_u64, |acc, entry| acc.saturating_add(entry.charged_bytes()))
+        self.entries.values().fold(0_u64, |acc, entry| {
+            acc.saturating_add(entry.charged_bytes())
+        })
     }
 }
 

@@ -1,4 +1,8 @@
 """Run the starter voyage through the real terminal binary."""
+# Subprocess stdin/stdout smoke harness for the native `roc-stdio` binary;
+# invokes no `roc_init`/`roc_update`/`roc_view` callbacks or Wasm32 guest ABI
+# exports directly (see `../roc-stdio/platform.roc`, `../roc-stdio/README.md`,
+# and `../roc-world/ABI.md`).
 from pathlib import Path
 import re
 import subprocess

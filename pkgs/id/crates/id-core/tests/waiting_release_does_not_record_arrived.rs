@@ -23,5 +23,5 @@ fn release_unblocks_waiters_without_growing_arrived_set() {
 
     pool.insert(author(1), 3, [1], "later-waiter", 102).unwrap();
     assert!(pool.contains(&3));
-    assert!(pool.take_ready().is_empty());
+    assert_eq!(pool.take_ready(), [] as [&str; 0]);
 }

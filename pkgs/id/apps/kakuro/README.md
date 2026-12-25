@@ -10,13 +10,14 @@ The app is pure: it reads no clock and no random source. Each puzzle's grid and 
 2. Rows and columns count from 0 at the top-left clue corner, so white cells start at row 1 and column 1. A clue cell shows its down sum, a backslash, then its across sum.
 3. `set <row> <col> <digit>` fills a cell and `clear <row> <col>` empties it. `mark <row> <col> <digits>` toggles pencil marks on an empty cell; filling the cell clears them.
 4. `check` counts the runs that are full and right, and names each run that repeats a digit or is full with the wrong sum.
-5. `hint` fills the first empty or wrong cell and is counted in the tally.
+5. `hint` fills the first empty or wrong cell and is counted in the tally. Hints are limited per puzzle (5 on puzzle 1, fewer as puzzles climb) and neither `undo` nor `reset` refunds one, so hints alone cannot solve a puzzle.
 6. The puzzle is solved when every run is full and right. Any filling that meets every clue counts, not only the one the puzzle was dealt from.
-7. `next` deals the next puzzle once one is solved. The tally counts puzzles solved and hints taken.
+7. A `check` that names a broken run is a strike (3 strikes on puzzles 1-2, 2 from puzzle 3); running out of strikes, or `giveup`, fails the puzzle. `reset` empties the grid on the same puzzle but keeps hints and strikes already spent.
+8. `next` deals the next, harder puzzle once one is solved or failed. The tally counts puzzles solved, puzzles failed and hints taken.
 
 ## Hidden information
 
-The puzzle's own digits are never shown. Views and records carry the shape, the clues, the entries, the pencil marks, the tally and the journal. A snapshot is the seed and the accepted moves; a restore replays them, so each puzzle is always the one the seed dealt, and a move list that does not replay is refused. The viewer may be `p1`, who solves, or `spectator`, who only watches.
+A live arcade score (100 a run full and right, 10 a filled cell, 50 off a broken run, 150 off a hint taken on this puzzle, 100 off a strike, and a solve bonus of 500 plus 100 a puzzle past the first), GOAL and DANGER lines, and a button row (`[Hint] [Check] [Undo] [Reset] [Give Up] [Next]`, every label also works typed verbatim) show in the view; solving or failing reports the score and a grade for that puzzle alone (S/A/B/C, F for a failure). The puzzle's own digits are never shown. Views and records carry the shape, the clues, the entries, the pencil marks, the tally and the journal. A snapshot (`KAKURO-2`) is the seed, the rules version and the accepted moves; a restore replays them, so each puzzle is always the one the seed dealt, and a move list that does not replay is refused. Legacy `KAKURO-1` snapshots still restore, replaying under the original rules (unlimited hints, checks that never fail the puzzle). The viewer may be `p1`, who solves, or `spectator`, who only watches.
 
 ## Commands
 
@@ -28,9 +29,14 @@ The puzzle's own digits are never shown. Views and records carry the shape, the 
 | `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
 | `check`                     | Count right runs and name the broken ones    |
 | `hint`                      | Fill the first empty or wrong cell           |
-| `next`                      | Deal the next puzzle once this one is solved |
+| `undo`                      | Take back the last set, clear, mark or hint (never refunds a hint or strike) |
+| `reset` (`restart`)         | Empty the grid; hints/strikes spent stay spent |
+| `giveup` (`give up`, `resign`) | Fail this puzzle now                      |
+| `next`                      | Deal the next puzzle once this one is solved or failed |
 | `new <seed>`                | Start a new match                            |
 | `help`, `quit`              | Show the commands, or end the session        |
+
+Commands are case-insensitive, button labels work typed verbatim (`[Hint]`, `Give Up`, `Next puzzle`, `New match`), and `place`/`put`, `erase` and `pencil` alias `set`, `clear` and `mark`. Extra arguments, redundant fills and duplicate pencil digits are refused rather than silently ignored. Only `p1` solves or starts a new match; `spectator` only watches.
 
 ## Build and test
 
@@ -50,5 +56,5 @@ The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
 - **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/kakuro"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/kakuro-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 19 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 27 inline `expect` tests)
 - **Adapter build outputs:** `program/kakuro.wasm`, `web/kakuro-web.wasm`, and `stdio/kakuro-stdio`

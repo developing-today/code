@@ -56,3 +56,8 @@ P-256, P-384, and P-521).
 
 - RFC 9497 -- Oblivious Pseudorandom Functions (OPRFs) Using Prime-Order Groups (IRTF CFRG, December 2023):
   https://www.rfc-editor.org/info/rfc9497/
+  | Mode | Evaluated Function | Verifiability & Public Context | Representative Applications |
+  | --- | --- | --- | --- |
+  | **`OPRF` (Base)** | `F(k, x)` | Server does not prove key consistency; lowest bandwidth and computation | OPAQUE asymmetric PAKE, privacy-preserving password stores |
+  | **`VOPRF` (Verifiable)** | `F(k, x)` + DLEQ proof | Server proves evaluation used the private key `k` matching a known public key `pkS`, preventing silent per-client key-tagging attacks | Privacy Pass anonymous tokens, password-protected threshold schemes |
+  | **`POPRF` (Partially Oblivious)** | `F(k, x, y)` + DLEQ proof | Binds a **public shared input `y`** (e.g., expiration epoch or metadata tag) alongside private input `x`, while remaining verifiable against `pkS` | Time-bounded anonymous tokens and metadata-scoped issuance |

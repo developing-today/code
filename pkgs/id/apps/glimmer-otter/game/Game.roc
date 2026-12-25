@@ -1,13 +1,20 @@
+import lib.RocNum
 # Glimmer Otter — a tactical river-foraging puzzle-action game.
 # Gather all 3 pearls (*) on each river stage to unlock the den (H).
 # Chain shells (s), berries (b), and pearls (*) for combo multipliers while
 # managing your seven-breath meter, diving under logs (=), bracing against
 # currents and whirlpools (%), and hiding in kelp (K) from heron (G) and pike (P).
+# Controls: WASD, arrows, plain words, or the on-screen button row all
+# canonicalise to tape keys (w/a/s/d/x/z, plus h hint and n next). Undo
+# truncates the tape and replays it; next after a win starts a harder lap
+# with score carried, next after a loss retries the run.
 
 Pos : { x : U64, y : U64 }
 
 Model : {
     seed : U64,
+    base_seed : U64,
+    lap : U64,
     stage : U64,
     x : U64,
     y : U64,
@@ -272,6 +279,10 @@ count_bits = |mask, total| {
     b0 + b1 + b2 + b3
 }
 
+manhattan : U64, U64, U64, U64 -> U64
+manhattan = |x1, y1, x2, y2|
+    (if x1 >= x2 { x1 - x2 } else { x2 - x1 }) + (if y1 >= y2 { y1 - y2 } else { y2 - y1 })
+
 # --- Grid & entity queries ---
 
 letter : U8 -> Str
@@ -366,6 +377,14 @@ pike_at = |m| patrol_pos(stage_def(m.stage).pike, m.steps, m.seed)
 over : Model -> Bool
 over = |m| m.outcome != outcome_playing
 
+# Each extra lap brings nightfall 4 steps sooner (capped at 20) on top of
+# the seed shift that re-phases the predator patrols.
+step_limit : Model, StageDef -> U64
+step_limit = |m, sd| {
+    cut = if m.lap >= 5 { 20 } else { m.lap * 4 }
+    if sd.max_steps >= cut { sd.max_steps - cut } else { 0 }
+}
+
 # --- Initialization ---
 
 spawn_stage : U64, U64, U64, U64, U64, U64, U64, Str, Str -> Model
@@ -373,6 +392,8 @@ spawn_stage = |seed, stage, lives, score, best, start_best, total_steps, status,
     sd = stage_def(stage)
     {
         seed: seed,
+        base_seed: seed,
+        lap: 0,
         stage: stage,
         x: sd.spawn.x,
         y: sd.spawn.y,
@@ -411,32 +432,23 @@ init = |seed|
         "",
     )
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a <= b { a } else { b }
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a >= b { a - b } else { 0 }
-
 # --- Core movement, hazards, combos, predators ---
 
 # Pick first open non-rock, non-log tile clockwise around a whirlpool.
 whirlpool_spin : StageDef, U64, U64 -> Pos
 whirlpool_spin = |sd, x, y| {
-    t_up = raw_tile(sd, x, sub_floor(y, 1))
+    t_up = raw_tile(sd, x, RocNum.sub_floor(y, 1))
     t_rt = raw_tile(sd, x + 1, y)
     t_dn = raw_tile(sd, x, y + 1)
-    t_lf = raw_tile(sd, sub_floor(x, 1), y)
+    t_lf = raw_tile(sd, RocNum.sub_floor(x, 1), y)
     if t_up != "#" and t_up != "=" {
-        { x: x, y: sub_floor(y, 1) }
+        { x: x, y: RocNum.sub_floor(y, 1) }
     } else if t_rt != "#" and t_rt != "=" {
         { x: x + 1, y: y }
     } else if t_dn != "#" and t_dn != "=" {
         { x: x, y: y + 1 }
     } else if t_lf != "#" and t_lf != "=" {
-        { x: sub_floor(x, 1), y: y }
+        { x: RocNum.sub_floor(x, 1), y: y }
     } else {
         { x: x, y: y }
     }
@@ -444,12 +456,12 @@ whirlpool_spin = |sd, x, y| {
 
 apply_pickup : Model, U64, U64, U64 -> Model
 apply_pickup = |m, kind, idx, base_pts| {
-    new_combo = if m.combo_timer > 0 { min_u64(m.combo + 1, max_combo) } else { 1 }
+    new_combo = if m.combo_timer > 0 { RocNum.min_u64(m.combo + 1, max_combo) } else { 1 }
     diversity = if new_combo >= 2 and m.last_kind != kind_none and m.last_kind != kind { 50 } else { 0 }
     gained = base_pts * new_combo + diversity
     new_score = m.score + gained
-    new_best = max_u64(m.best, new_score)
-    air_after = if kind == kind_berry { min_u64(m.air + 2, max_air) } else { m.air }
+    new_best = RocNum.max_u64(m.best, new_score)
+    air_after = if kind == kind_berry { RocNum.min_u64(m.air + 2, max_air) } else { m.air }
     p_bit = if kind == kind_pearl { set_bit(m.pearls_bit, idx) } else { m.pearls_bit }
     s_bit = if kind == kind_shell { set_bit(m.shells_bit, idx) } else { m.shells_bit }
     b_bit = if kind == kind_berry { set_bit(m.berries_bit, idx) } else { m.berries_bit }
@@ -497,7 +509,7 @@ collect_at = |m| {
 lose_life : Model, Str -> Model
 lose_life = |m, reason| {
     sd = stage_def(m.stage)
-    rem = sub_floor(m.lives, 1)
+    rem = RocNum.sub_floor(m.lives, 1)
     if rem == 0 {
         {
             ..m,
@@ -507,7 +519,7 @@ lose_life = |m, reason| {
             braced: Bool.False,
             diving: Bool.False,
             outcome: outcome_lost,
-            status: "${reason} Game over — reset to retry",
+            status: "${reason} Game over — next to retry, undo takes it back",
         }
     } else {
         {
@@ -569,31 +581,35 @@ check_stage_clear = |m| {
         if next_idx >= stage_count {
             life_bonus = m.lives * 100
             final_score = m.score + stage_bonus + life_bonus
-            final_best = max_u64(m.best, final_score)
+            final_best = RocNum.max_u64(m.best, final_score)
             par_note = if par_bonus > 0 { " (PAR!)" } else { "" }
             {
                 ..m,
                 score: final_score,
                 best: final_best,
                 outcome: outcome_won,
-                status: "Victory! All 3 rivers cleared! +${(stage_bonus + life_bonus).to_str()}${par_note}",
+                status: "Victory! All 3 rivers cleared! +${(stage_bonus + life_bonus).to_str()}${par_note} — next: harder lap",
             }
         } else {
             new_score = m.score + stage_bonus
-            new_best = max_u64(m.best, new_score)
+            new_best = RocNum.max_u64(m.best, new_score)
             next_sd = stage_def(next_idx)
             par_note = if par_bonus > 0 { " PAR+" } else { "" }
-            spawn_stage(
-                m.seed,
-                next_idx,
-                m.lives,
-                new_score,
-                new_best,
-                m.start_best,
-                m.total_steps,
-                "Stage ${(next_idx + 1).to_str()}: ${next_sd.name}! +${stage_bonus.to_str()}${par_note}",
-                m.tape,
-            )
+            {
+                ..spawn_stage(
+                    m.seed,
+                    next_idx,
+                    m.lives,
+                    new_score,
+                    new_best,
+                    m.start_best,
+                    m.total_steps,
+                    "Stage ${(next_idx + 1).to_str()}: ${next_sd.name}! +${stage_bonus.to_str()}${par_note}",
+                    m.tape,
+                ),
+                base_seed: m.base_seed,
+                lap: m.lap,
+            }
         }
     } else {
         m
@@ -603,8 +619,8 @@ check_stage_clear = |m| {
 swim : Model, Str -> Model
 swim = |m, key| {
     sd = stage_def(m.stage)
-    nx = if key == "a" { sub_floor(m.x, 1) } else if key == "d" { m.x + 1 } else { m.x }
-    ny = if key == "w" { sub_floor(m.y, 1) } else if key == "s" { m.y + 1 } else { m.y }
+    nx = if key == "a" { RocNum.sub_floor(m.x, 1) } else if key == "d" { m.x + 1 } else { m.x }
+    ny = if key == "w" { RocNum.sub_floor(m.y, 1) } else if key == "s" { m.y + 1 } else { m.y }
     entered = raw_tile(sd, nx, ny)
     blocked_rock = entered == "#"
     blocked_log = entered == "=" and !m.diving
@@ -612,8 +628,8 @@ swim = |m, key| {
         m
     } else {
         # Current pushes once per stroke unless braced or blocked by wall/surface log.
-        px = if entered == ">" { nx + 1 } else if entered == "<" { sub_floor(nx, 1) } else { nx }
-        py = if entered == "^" { sub_floor(ny, 1) } else if entered == "v" { ny + 1 } else { ny }
+        px = if entered == ">" { nx + 1 } else if entered == "<" { RocNum.sub_floor(nx, 1) } else { nx }
+        py = if entered == "^" { RocNum.sub_floor(ny, 1) } else if entered == "v" { ny + 1 } else { ny }
         push_tile = raw_tile(sd, px, py)
         push_ok = !m.braced and push_tile != "#" and (push_tile != "=" or m.diving)
         cx = if push_ok { px } else { nx }
@@ -635,9 +651,9 @@ swim = |m, key| {
         total_cost = base_cost + brace_cost + whirl_cost
 
         now_dry = dry(ground)
-        new_air = if now_dry { max_air } else { sub_floor(m.air, total_cost) }
+        new_air = if now_dry { max_air } else { RocNum.sub_floor(m.air, total_cost) }
         new_diving = if now_dry { Bool.False } else { m.diving }
-        new_timer = sub_floor(m.combo_timer, 1)
+        new_timer = RocNum.sub_floor(m.combo_timer, 1)
         new_combo = if new_timer == 0 { 0 } else { m.combo }
         new_last = if new_timer == 0 { kind_none } else { m.last_kind }
         new_steps = m.steps + 1
@@ -678,8 +694,8 @@ swim = |m, key| {
 
         if moved.air == 0 {
             drowned = lose_life(moved, "Out of air!")
-            if drowned.outcome == outcome_playing and drowned.steps >= sd.max_steps {
-                { ..drowned, outcome: outcome_lost, status: "Nightfall! reset to try again" }
+            if drowned.outcome == outcome_playing and drowned.steps >= step_limit(m, sd) {
+                { ..drowned, outcome: outcome_lost, status: "Nightfall! next to retry, undo takes it back" }
             } else {
                 drowned
             }
@@ -690,8 +706,8 @@ swim = |m, key| {
                 pred_checked
             } else {
                 cleared = check_stage_clear(pred_checked)
-                if cleared.outcome == outcome_playing and cleared.stage == m.stage and cleared.steps >= sd.max_steps {
-                    { ..cleared, outcome: outcome_lost, status: "Nightfall! reset to try again" }
+                if cleared.outcome == outcome_playing and cleared.stage == m.stage and cleared.steps >= step_limit(m, sd) {
+                    { ..cleared, outcome: outcome_lost, status: "Nightfall! next to retry, undo takes it back" }
                 } else {
                     cleared
                 }
@@ -713,12 +729,177 @@ toggle_dive = |m| {
     }
 }
 
+# Every input spelling — WASD, arrow glyphs, plain words, button labels —
+# canonicalises to one tape key, so the tape (and snapshot replay) only ever
+# holds w/a/s/d/x/z plus h (hint) and n (next). Undo is never taped: it
+# truncates the tape. Reset clears the tape. Unknown input is a no-op.
+canonical : Str -> Str
+canonical = |key|
+    if List.contains(["w", "W", "up", "Up", "UP", "ArrowUp", "^", "[^]"], key) {
+        "w"
+    } else if List.contains(["s", "S", "down", "Down", "DOWN", "ArrowDown", "v", "V", "[v]"], key) {
+        "s"
+    } else if List.contains(["a", "A", "left", "Left", "LEFT", "ArrowLeft", "<", "[<]"], key) {
+        "a"
+    } else if List.contains(["d", "D", "right", "Right", "RIGHT", "ArrowRight", ">", "[>]"], key) {
+        "d"
+    } else if List.contains(["x", "X", "brace", "Brace", "BRACE", "[Brace]"], key) {
+        "x"
+    } else if List.contains(["z", "Z", "dive", "Dive", "DIVE", "surface", "Surface", "[Dive]"], key) {
+        "z"
+    } else if List.contains(["h", "H", "hint", "Hint", "HINT", "[Hint]"], key) {
+        "h"
+    } else if List.contains(["u", "U", "undo", "Undo", "UNDO", "[Undo]"], key) {
+        "u"
+    } else if List.contains(["n", "N", "next", "Next", "NEXT", "[Next]", "retry", "Retry", "lap"], key) {
+        "n"
+    } else if List.contains(["reset", "Reset", "RESET", "[Reset]", "restart", "Restart"], key) {
+        "reset"
+    } else {
+        ""
+    }
+
+HintTarget : { pos : Pos, dist : U64, found : Bool }
+
+# Nearest uncollected pearl by Manhattan distance; ties keep list order,
+# so the hint is deterministic for a given state.
+nearest_pearl : Model -> HintTarget
+nearest_pearl = |m| {
+    sd = stage_def(m.stage)
+    res = List.fold(sd.pearls, { idx: 0, pos: sd.den, dist: 0, found: Bool.False }, |st, p| {
+        dist = manhattan(m.x, m.y, p.x, p.y)
+        take = !has_bit(m.pearls_bit, st.idx) and (!st.found or dist < st.dist)
+        {
+            idx: st.idx + 1,
+            pos: if take { p } else { st.pos },
+            dist: if take { dist } else { st.dist },
+            found: st.found or take,
+        }
+    })
+    { pos: res.pos, dist: res.dist, found: res.found }
+}
+
+# Free hint: names the nearest uncollected pearl (or the den once all
+# pearls are gathered), its distance, and the first heading toward it.
+# It costs no score, no step, and no combo time; it is taped as "h" so
+# snapshot replay and undo reproduce it exactly.
+do_hint : Model -> Model
+do_hint = |m| {
+    sd = stage_def(m.stage)
+    near = nearest_pearl(m)
+    target = if near.found { near.pos } else { sd.den }
+    dist = manhattan(m.x, m.y, target.x, target.y)
+    label = if near.found { "pearl *" } else { "den H" }
+    east = RocNum.sub_floor(target.x, m.x)
+    west = RocNum.sub_floor(m.x, target.x)
+    south = RocNum.sub_floor(target.y, m.y)
+    north = RocNum.sub_floor(m.y, target.y)
+    horiz = if east > 0 { "right" } else if west > 0 { "left" } else { "" }
+    vert = if south > 0 { "down" } else if north > 0 { "up" } else { "" }
+    heading =
+        if dist == 0 { "you are here" }
+        else if east + west >= south + north and horiz != "" { horiz }
+        else { vert }
+    msg = "Hint: nearest ${label} at (${target.x.to_str()},${target.y.to_str()}), ${dist.to_str()} tiles — head ${heading}"
+    { ..m, status: msg, tape: "${m.tape}h" }
+}
+
+# Next is the way out of a terminal state. After a win it starts a new lap:
+# seed +1 re-phases the patrols, nightfall comes sooner (step_limit), lives
+# refill, and score/best/total steps carry over. After a loss it retries
+# the run from Stage 1 at the base seed with score reset and best kept.
+# Either way "n" is taped, so replay reproduces it and undo can take it back.
+do_next : Model -> Model
+do_next = |m|
+    if m.outcome == outcome_won {
+        {
+            ..spawn_stage(
+                m.seed + 1,
+                0,
+                max_lives,
+                m.score,
+                m.best,
+                m.start_best,
+                m.total_steps,
+                "Lap ${(m.lap + 2).to_str()}: Mossy Creek — score carried, patrols shifted, nightfall sooner",
+                "${m.tape}n",
+            ),
+            base_seed: m.base_seed,
+            lap: m.lap + 1,
+        }
+    } else {
+        {
+            ..spawn_stage(
+                m.base_seed,
+                0,
+                max_lives,
+                0,
+                RocNum.max_u64(m.best, m.score),
+                m.start_best,
+                0,
+                "Retry: Stage 1: Mossy Creek — gather 3 pearls *",
+                "${m.tape}n",
+            ),
+            base_seed: m.base_seed,
+            lap: 0,
+        }
+    }
+
+# One canonical tape key. Blocked or inapplicable keys leave the model
+# (and tape) untouched, which is what keeps snapshot validation strict.
+step : Model, Str -> Model
+step = |m, key|
+    if key == "n" and over(m) {
+        do_next(m)
+    } else if over(m) {
+        m
+    } else if key == "x" and !m.braced {
+        { ..m, braced: Bool.True, status: "Braced for next stroke (+1 air vs current/%)", tape: "${m.tape}x" }
+    } else if key == "z" {
+        toggle_dive(m)
+    } else if key == "h" {
+        do_hint(m)
+    } else if key == "w" or key == "a" or key == "s" or key == "d" {
+        swim(m, key)
+    } else {
+        m
+    }
+
+replay_tape : Model, List(U8) -> Model
+replay_tape = |base, tape_bytes|
+    List.fold(tape_bytes, base, |prior, b| step(prior, letter(b)))
+
+# Undo takes back the last taped action (stroke, brace, dive, hint, or
+# next) by replaying the tape without its final key from the run's base.
+# It works after a win or loss too; an empty tape is a no-op.
+do_undo : Model -> Model
+do_undo = |m| {
+    bytes = Str.to_utf8(m.tape)
+    if List.is_empty(bytes) {
+        m
+    } else {
+        base = spawn_stage(
+            m.base_seed,
+            0,
+            max_lives,
+            0,
+            m.start_best,
+            m.start_best,
+            0,
+            "Stage 1: Mossy Creek — gather 3 pearls *",
+            "",
+        )
+        replay_tape(base, List.take_first(bytes, List.len(bytes) - 1))
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" {
-        keep_best = max_u64(m.best, m.score)
+update = |m, _pid, key| {
+    token = canonical(key)
+    if token == "reset" {
+        keep_best = RocNum.max_u64(m.best, m.score)
         spawn_stage(
-            m.seed,
+            m.base_seed,
             0,
             max_lives,
             0,
@@ -728,22 +909,78 @@ update = |m, _pid, key|
             "Stage 1: Mossy Creek — gather 3 pearls *",
             "",
         )
-    } else if over(m) {
+    } else if token == "u" {
+        do_undo(m)
+    } else if token == "" {
         m
-    } else if key == "x" and !m.braced {
-        { ..m, braced: Bool.True, status: "Braced for next stroke (+1 air vs current/%)", tape: "${m.tape}x" }
-    } else if key == "z" {
-        toggle_dive(m)
-    } else if key == "w" or key == "a" or key == "s" or key == "d" {
-        swim(m, key)
     } else {
-        m
+        step(m, token)
     }
+}
 
 play : Model, Str -> Model
 play = |m, keys| List.fold(Str.to_utf8(keys), m, |prior, b| update(prior, 1, letter(b)))
 
 # --- View, Layout, Records, Wants ---
+
+# Warn when a predator's next patrol tile is the otter's tile (it strikes
+# there on the next stroke), else when it is already adjacent.
+warn_predator : Model, List(Pos), Str, Str -> Str
+warn_predator = |m, path, name, escape| {
+    cur = patrol_pos(path, m.steps, m.seed)
+    nxt = patrol_pos(path, m.steps + 1, m.seed)
+    strikes = match nxt {
+        At(p) => p.x == m.x and p.y == m.y
+        None => Bool.False
+    }
+    adjacent = match cur {
+        At(p) => manhattan(m.x, m.y, p.x, p.y) == 1
+        None => Bool.False
+    }
+    if strikes {
+        "DANGER: ${name} strikes this tile next step — ${escape}"
+    } else if adjacent {
+        "DANGER: ${name} adjacent — ${escape}"
+    } else {
+        ""
+    }
+}
+
+# Persistent warning/prompt line: low air in the water, a predator threat
+# the otter is actually exposed to (kelp and dry bank shelter from both;
+# diving shelters only from the heron), or the way out of a terminal state.
+danger_line : Model -> Str
+danger_line = |m|
+    if over(m) {
+        if m.outcome == outcome_won {
+            "Press Next for a harder lap, Undo to take back, or Reset"
+        } else {
+            "Press Next to retry, Undo to take back, or Reset"
+        }
+    } else {
+        sd = stage_def(m.stage)
+        ground = raw_tile(sd, m.x, m.y)
+        sheltered = ground == "K" or dry(ground)
+        low =
+            if m.air <= 2 and !dry(ground) {
+                "DANGER: low air ${m.air.to_str()}/${max_air.to_str()} — reach bank . or berry b"
+            } else {
+                ""
+            }
+        heron_w =
+            if sheltered or m.diving {
+                ""
+            } else {
+                warn_predator(m, sd.heron, "heron G", "dive Z or hide in kelp K")
+            }
+        pike_w =
+            if sheltered {
+                ""
+            } else {
+                warn_predator(m, sd.pike, "pike P", "kelp K or bank . (dive will not help)")
+            }
+        Str.join_with(List.keep_if([low, heron_w, pike_w], |s| s != ""), "\n")
+    }
 
 cell_glyph : Model, U64, U64 -> Str
 cell_glyph = |m, x, y| {
@@ -794,16 +1031,20 @@ view = |m| {
         else { "" }
     combo_txt =
         if m.combo > 0 { "x${m.combo.to_str()}(${m.combo_timer.to_str()}t)" } else { "x0" }
-    left = sub_floor(sd.max_steps, m.steps)
+    left = RocNum.sub_floor(step_limit(m, sd), m.steps)
     line1 = "GLIMMER OTTER  [${(m.stage + 1).to_str()}/${stage_count.to_str()}] ${sd.name}  Seed ${m.seed.to_str()}${mode_tag}"
-    line2 = "♥${m.lives.to_str()}/${max_lives.to_str()}  Air ${m.air.to_str()}/${max_air.to_str()}  Pearls ${pearls_got(m).to_str()}/${pearl_total(m).to_str()}  Combo ${combo_txt}  Score ${m.score.to_str()}  Best ${m.best.to_str()}  Par ${sd.par.to_str()}  Left ${left.to_str()}"
+    line2 = "♥${m.lives.to_str()}/${max_lives.to_str()}  Air ${m.air.to_str()}/${max_air.to_str()}  Pearls ${pearls_got(m).to_str()}/${pearl_total(m).to_str()}  Combo ${combo_txt}"
+    line3 = "Score ${m.score.to_str()}  Best ${m.best.to_str()}  Par ${sd.par.to_str()}  Left ${left.to_str()}  Lap ${(m.lap + 1).to_str()}"
     msg = if m.status != "" { m.status }
         else if all_pearls(m) { "All pearls gathered! Head to den H" }
         else { "Collect 3 pearls * and reach den H" }
-    controls = "WASD move  X brace(+1 air)  Z dive/surface(2 air)  reset restart"
-    legend1 = "Legend: O/@/D/C otter(land/swim/dive/kelp) *=pearl s=shell b=berry .=bank ~=water"
-    legend2 = "        ><^v current  K=kelp  ==log(dive)  %=whirlpool(brace)  G=heron  P=pike  H=den"
-    "${line1}\n${line2}\n${board}\n${msg}\n${controls}\n${legend1}\n${legend2}"
+    danger = danger_line(m)
+    danger_txt = if danger == "" { "" } else { "${danger}\n" }
+    buttons = "[^] [<] [v] [>] [Brace] [Dive] [Hint] [Undo] [Next] [Reset]"
+    controls = "WASD/arrows/words move  X brace  Z dive  H hint  U undo  N next  reset"
+    legend1 = "Legend: O/@/D/C otter *=pearl s=shell b=berry .=bank ~=water K=kelp"
+    legend2 = "        ><^v current ==log(dive) %=whirlpool G=heron P=pike H=den"
+    "${line1}\n${line2}\n${line3}\n${board}\n${msg}\n${danger_txt}${buttons}\n${controls}\n${legend1}\n${legend2}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -821,14 +1062,17 @@ records = |m| {
     p_got = pearls_got(m).to_str()
     p_tot = pearl_total(m).to_str()
     st = (m.stage + 1).to_str()
-    "{\"stage\":${st},\"pearls\":${p_got},\"air\":${m.air.to_str()},\"lives\":${m.lives.to_str()},\"combo\":${m.combo.to_str()},\"score\":${m.score.to_str()},\"best\":${m.best.to_str()},\"steps\":${m.total_steps.to_str()},\"app_result\":{\"app_id\":\"glimmer-otter\",\"result_kind\":\"completion\",\"players\":[\"otter\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome_str}\",\"summary\":\"Stage ${st}/${stage_count.to_str()}, ${p_got}/${p_tot} pearls, score ${m.score.to_str()}\"}}"
+    "{\"stage\":${st},\"pearls\":${p_got},\"air\":${m.air.to_str()},\"lives\":${m.lives.to_str()},\"combo\":${m.combo.to_str()},\"score\":${m.score.to_str()},\"best\":${m.best.to_str()},\"steps\":${m.total_steps.to_str()},\"lap\":${(m.lap + 1).to_str()},\"app_result\":{\"app_id\":\"glimmer-otter\",\"result_kind\":\"completion\",\"players\":[\"otter\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome_str}\",\"summary\":\"Stage ${st}/${stage_count.to_str()}, ${p_got}/${p_tot} pearls, score ${m.score.to_str()}\"}}"
 }
 
 # --- Canonical Snapshot & Restore ---
-# Format: GO2:<seed>:<start_best>:<tape>
+# Format: GO2:<base_seed>:<start_best>:<tape>. The tape holds canonical
+# keys only (w/a/s/d/x/z, h hint, n next); undo truncates it and is never
+# stored. Legacy GO2 saves (tape of w/a/s/d/x/z, base seed == seed) restore
+# unchanged, since lap 0 plays exactly as before.
 
 snapshot : Model -> Str
-snapshot = |m| "GO2:${m.seed.to_str()}:${m.start_best.to_str()}:${m.tape}"
+snapshot = |m| "GO2:${m.base_seed.to_str()}:${m.start_best.to_str()}:${m.tape}"
 
 ParsedU64 : [Parsed(U64), BadNum]
 
@@ -899,7 +1143,7 @@ restore = |text| {
                                         "Stage 1: Mossy Creek — gather 3 pearls *",
                                         "",
                                     )
-                                    replayed = List.fold(tape_bytes, start, |prior, b| update(prior, 1, letter(b)))
+                                    replayed = replay_tape(start, tape_bytes)
                                     if snapshot(replayed) == text { replayed } else { init(0) }
                                 }
                                 _ => init(0)
@@ -1113,3 +1357,103 @@ expect {
     rec = records(s2_opt)
     Str.contains(rec, "\"app_id\":\"glimmer-otter\"") and Str.contains(rec, "\"stage\":3") and Str.contains(rec, "\"outcome\":\"won\"") and Str.contains(rec, "\"lives\":3") and Str.contains(rec, "\"best\":")
 }
+
+# Test 15: Arrows, plain words, and button labels canonicalise to tape keys
+expect update(play(init(0), "dd"), 1, "right") == play(init(0), "ddd")
+expect update(play(init(0), "dd"), 1, ">") == play(init(0), "ddd")
+expect update(play(init(0), "dd"), 1, "left") == update(play(init(0), "dd"), 1, "a")
+expect update(play(init(0), "dd"), 1, "<") == update(play(init(0), "dd"), 1, "a")
+expect update(play(init(0), "dd"), 1, "down") == update(play(init(0), "dd"), 1, "s")
+expect update(play(init(0), "dd"), 1, "v") == update(play(init(0), "dd"), 1, "s")
+expect update(play(init(0), "dd"), 1, "up") == update(play(init(0), "dd"), 1, "w")
+expect update(play(init(0), "dd"), 1, "^") == update(play(init(0), "dd"), 1, "w")
+expect update(play(init(0), "dd"), 1, "Brace") == play(init(0), "ddx")
+expect update(play(init(0), "dd"), 1, "Dive") == play(init(0), "ddz")
+expect update(play(init(0), "dd"), 1, "hint") == update(play(init(0), "dd"), 1, "h")
+expect update(play(init(0), "dd"), 1, "Reset") == update(play(init(0), "dd"), 1, "reset")
+expect update(init(0), 1, "next") == init(0)
+
+# Test 16: Hint is free, deterministic, and points at a real target
+expect {
+    hinted = update(init(0), 1, "hint")
+    hinted.score == 0 and hinted.steps == 0 and hinted.tape == "h" and Str.contains(hinted.status, "(5,7)") and Str.contains(hinted.status, "right") and restore(snapshot(hinted)) == hinted
+}
+expect {
+    den_hint = update({ ..init(0), pearls_bit: 7 }, 1, "hint")
+    Str.contains(den_hint.status, "den H") and Str.contains(den_hint.status, "(14,1)")
+}
+expect update(init(0), 1, "hint") == update(init(0), 1, "hint")
+
+# Test 17: Undo restores the prior state (stroke, dive, hint); empty is a no-op
+expect {
+    before = play(init(0), "ddsd")
+    after = update(before, 1, "d")
+    update(after, 1, "undo") == before and update(before, 1, "u") == play(init(0), "dds")
+}
+expect update(init(0), 1, "undo") == init(0)
+expect update(play(init(0), "ddz"), 1, "undo") == play(init(0), "dd")
+expect update(update(play(init(0), "dd"), 1, "hint"), 1, "undo") == play(init(0), "dd")
+
+# Test 18: Next after a win starts a harder lap; after a loss it retries.
+# Both are taped, so snapshot replay reproduces them and undo takes them back.
+expect {
+    lap2 = update(s2_opt, 1, "next")
+    lap2.stage == 0 and lap2.lap == 1 and lap2.score == s2_opt.score and lap2.lives == 3 and lap2.outcome == outcome_playing and lap2.seed == s2_opt.seed + 1 and restore(snapshot(lap2)) == lap2 and update(lap2, 1, "undo") == s2_opt
+}
+expect {
+    lap2 = update(s2_opt, 1, "Next")
+    moved = play(lap2, "dd")
+    step_limit(lap2, stage_def(0)) == 68 and heron_at(lap2) != heron_at(init(0)) and restore(snapshot(moved)) == moved
+}
+expect {
+    dead = play(init(0), "dddswswsdddswswsdddswsws")
+    retry = update(dead, 1, "next")
+    dead.outcome == outcome_lost and retry.stage == 0 and retry.lives == 3 and retry.score == 0 and retry.best == dead.best and retry.outcome == outcome_playing and restore(snapshot(retry)) == retry and update(retry, 1, "undo") == dead
+}
+expect {
+    dead = play(init(0), "dddswswsdddswswsdddswsws")
+    back = update(dead, 1, "undo")
+    back.outcome == outcome_playing and back.tape == "dddswswsdddswswsdddswsw"
+}
+
+# Test 19: Scripted plain-word play reaches a loss, identical to tape keys
+# (scripted stage clears are covered by s0_opt/s1_opt/s2_opt above)
+expect {
+    words = ["right", "right", "right", "down", "up", "down", "up", "down"]
+    once = List.fold(words, init(0), |m, word| update(m, 1, word))
+    thrice = List.fold(List.repeat(words, 3), init(0), |m, seq| List.fold(seq, m, |prior, word| update(prior, 1, word)))
+    once.lives == 2 and thrice.outcome == outcome_lost and thrice == play(init(0), "dddswswsdddswswsdddswsws")
+}
+
+# Test 20: Legacy GO2 snapshots restore unchanged; danger warnings; button row
+expect restore("GO2:0:0:ddsd") == play(init(0), "ddsd") and restore("GO2:0:0:ddsd").score == 100
+expect {
+    legacy = restore("GO2:2:500:dd")
+    legacy.seed == 2 and legacy.best == 500 and legacy.tape == "dd" and legacy.lap == 0
+}
+expect {
+    low_air = { ..init(0), x: 3, y: 6, air: 2 }
+    Str.contains(view(low_air), "DANGER: low air")
+}
+expect {
+    heron_near = { ..init(0), x: 7, y: 2 }
+    Str.contains(view(heron_near), "heron G adjacent")
+}
+expect {
+    strike = { ..init(0), x: 8, y: 1 }
+    Str.contains(view(strike), "heron G strikes this tile next step")
+}
+expect {
+    kelp = { ..init(0), x: 7, y: 1 }
+    !Str.contains(view(kelp), "DANGER")
+}
+expect {
+    st1 = spawn_stage(0, 1, 3, 0, 0, 0, 0, "", "")
+    pike_near = { ..st1, x: 5, y: 8 }
+    Str.contains(view(pike_near), "pike P adjacent")
+}
+expect Str.contains(view(init(0)), "[^] [<] [v] [>] [Brace] [Dive] [Hint] [Undo] [Next] [Reset]")
+expect Str.contains(view(init(0)), "Score 0") and Str.contains(view(init(0)), "Lap 1")
+expect List.all(Str.split_on(view(init(0)), "\n"), |line| Str.count_utf8_bytes(line) <= 78)
+expect List.all(Str.split_on(view(s2_opt), "\n"), |line| Str.count_utf8_bytes(line) <= 78)
+expect Str.contains(records(update(s2_opt, 1, "next")), "\"lap\":2")

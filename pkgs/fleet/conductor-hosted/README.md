@@ -9,9 +9,12 @@ than being held between ticks, when a session-facing agent may claim it.
 
 ## What this slice does
 
-- `GET /health` — unauthenticated: Worker version + live reachability
-  of the `fleet-conductor` D1 store through the direct binding.
-- `GET /version` — unauthenticated: `{ ok, service, version }`.
+- `GET /health` (alias `GET /`) — unauthenticated: Worker version
+  (`VERSION` var, falling back to `CF_VERSION_METADATA.id` from the
+  `[version_metadata]` binding or `"unknown"`) + live reachability of
+  the `fleet-conductor` D1 store through the direct binding.
+- `GET /version` — unauthenticated: `{ ok, service, version }` (same
+  `VERSION` / `CF_VERSION_METADATA.id` resolution).
 - `GET /driver` — authenticated (route `driver:read`, fleet-hosted
   tenancy-style caller auth, fail-closed): the `conductor_driver`
   single-driver lease row as stored, plus the current holder computed
@@ -104,7 +107,7 @@ family), and any cadence change the real cycle record argues for.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (§4 and §6, #16851, #17839, #15793):
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #16851, #17839, #15793):
 
 - **Worker cron trigger (`wrangler.toml` `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in `src/index.ts` (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
 - **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding (`pm-stack/console/edge/wrangler.jsonc`).

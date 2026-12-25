@@ -1,10 +1,12 @@
 import {placeLabel,wrapBubble} from './labels.mjs'
 import {account,hotelScope,takeRoom,storageKey,roomGate,rooms,ROOM_REFUSAL_LABELS} from './places.mjs'
+import {openAdminMenu} from './admin.mjs'
 import {choices,duration,interrupt,speech,stickers} from './expressions.mjs'
 import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
 import {openRoomText} from './room-text.mjs'
 import {roomSafety} from './safety.mjs'
+import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
@@ -23,6 +25,8 @@ import {connect,movementOnly} from './sync.mjs'
 import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
+import {openForums} from './forums.mjs'
+import {createSuperCommandHost} from './command-host.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -36,6 +40,12 @@ export const STICK_DIAGONAL_RATIO = 0.383
 export const BACKROOM_MIN_X = -72
 export const BACKROOM_MAX_X = 840
 export const BACKROOM_WIDTH = BACKROOM_MAX_X - BACKROOM_MIN_X
+
+export function nextShowPad(current) {
+  if (current === 'on') return 'off'
+  if (current === 'off') return 'auto'
+  return 'on'
+}
 
 export function bindDialogClose({
   dialog,
@@ -742,7 +752,7 @@ export function hydrateSkinMarks({api,module,explicitSkinApplied=false}) {
       api.skin={...api.skin,themeId,overrides:{...overrides,...existing}}
     }
   }
-  return module.chrome(api.skin.id)
+  return module.chrome(api.skin.themeId??api.skin.id)
 }
 
 export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}) {
@@ -758,7 +768,7 @@ export function applySkinState({api,next,hotel,baseLabels,atmo,marks,wraps,wake}
   let nextChrome
   if(marks){
     marks.setActiveTheme?.(api.skin.themeId??'default')
-    nextChrome=marks.chrome(api.skin.id)
+    nextChrome=marks.chrome(api.skin.themeId??api.skin.id)
   }
   wraps?.clear?.()
   wake?.()
@@ -1000,8 +1010,8 @@ if (HAS_DOM) {
   let padState={x:0,y:0,fast:false,sprint:false,jump:false,action:false}
   let livePoolBalls=null, lastPoolId=null, lastPoolShotKey='', poolAnimator=null
   const SHARED_STATE_KEYS=[
-    'arcade','breakroom','den','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
-    'fridge','pool','chess','ball0','ball1','ball2','cards',
+    'arcade','arcadeAlarm','breakroom','den','denAlarm','rails1','gate1w','gate1s','gate1e','rails2','gate2w','gate2s','gate2e',
+    'fridge','pool','chess','ball0','ball1','ball2','cards','adminFlags',
     'festival','booth0','booth1','booth2','booth3','booth4','booth5','booth6','booth7','booth8',
     'arcadeLineup','music','tune','rally','lineup',
   ]
@@ -1133,12 +1143,33 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
+  const mouse=matchMedia('(hover: hover), (pointer: fine)')
+  mouse.addEventListener('change',applyChatButton)
+  function applyChatButton(){
+    const talk=$('talk')
+    // hotel.css hides the touch footer when a mouse is present, unless the
+    // stick is forced on. Chat moves to the top bar there to stay visible.
+    if(talk){
+      if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
+      else $('controls').append(talk)
+    }
+    const padToggle=$('pad-toggle')
+    if(padToggle){
+      const mode=['on','off'].includes(preferences.showPad)?preferences.showPad:'auto'
+      const label=mode==='on'?'Movement pad: On':mode==='off'?'Movement pad: Off':'Movement pad: Auto'
+      padToggle.dataset.pad=mode
+      padToggle.setAttribute('aria-pressed',String(mode==='on'))
+      padToggle.setAttribute('aria-label',label)
+      padToggle.title=label
+    }
+  }
   function showSettings(){
     settings(api,preferences,next=>{
       Object.assign(preferences,next)
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
+      applyChatButton()
       api.layout.apply()
       walker.cancel();wake()
     })
@@ -1190,6 +1221,7 @@ if (HAS_DOM) {
     if(channel==='yell')return who+' yells: '+text
     if(channel==='global')return who+' [Global] · '+text
     if(channel==='room')return who+' [Room] · '+text
+    if(channel==='cabinet')return who+' [Cabinet] · '+text
     return who+' · '+text
   }
   function message(p,rawText,seq,proof,explicitChannel=''){
@@ -1286,7 +1318,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1294,6 +1326,8 @@ if (HAS_DOM) {
       graphRecorder.record(entry,{actor:typeof player?.id==='string'?player.id:null})
     },
     onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
+    onTeleport:()=>{walker?.cancel?.();tube?.abort?.();travel?.stand?.();travel?.resetMotion?.();const rec=$('recover');if(rec)rec.hidden=true;cam=null;say('Teleported');wake()},
+    onAdminChange:info=>{const el=$('admin');if(el)el.hidden=!info?.member},
     sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
     get boardSource(){return resolveBoardSource(api.currentGame?.id)}}
   function log(...args){api.log(...args)}
@@ -1315,7 +1349,14 @@ if (HAS_DOM) {
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
+    if(game.id==='phpbb'){
+      openForums(api,{scope:'super',title:'Forums',author:player.name})
+      api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
+      return
+    }
     const root=panel(game.title+(api.online()?'':' *'))
+    button(root,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
+    button(root,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
     const url=game.launch&&cabinetURL(game,location.origin)
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
@@ -1327,6 +1368,7 @@ if (HAS_DOM) {
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
   function menu(){
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
+    if(api.admin?.isAdmin?.())button(root,'Admin menu',()=>openAdminMenu(api))
     markPrivate(button(root,'Rooms',()=>rooms(api)))
     button(root,'Random cabinet',()=>{
       const pool=api.objects.filter(o=>o.kind==='cabinet'&&o.game).map(o=>o.game)
@@ -1347,6 +1389,7 @@ if (HAS_DOM) {
         }
         if(api.read('arcade',false))add(list,'p','The arcade is closed for a change of games.')
       })
+    button(root,'Super forums',()=>openForums(api,{scope:'super',title:'Super forums',author:player.name}))
     button(root,'Read the room (R)',readRoom)
     for(const [id,label] of choices)button(root,label,()=>express(id))
     if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
@@ -1384,6 +1427,7 @@ if (HAS_DOM) {
     }))
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
+    button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
@@ -1444,7 +1488,10 @@ if (HAS_DOM) {
     if(o.station&&tube.act(o))return
     api.sound('click')
     const kind=o.activity||o.kind
-    if(o.kind==='chair'){travel.sit(o);emoteUntil=0;api.pose()}
+    if(o.kind==='chair'){
+      travel.sit(o);emoteUntil=0;api.pose()
+      if(!travel.seat())return
+    }
     if(['crt','fridge','pool','chess'].includes(kind))return backroom(kind,api)
     if(atmo.act(o))return
     switch(kind){
@@ -1472,10 +1519,23 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
+    // Command bus host (Lane QV): chat, text box, Quake terminal and
+    // buttons route raw lines through api.commands.route(); plain chat
+    // and channel prefixes stay chat. See command-host.mjs / #31086.
+    const commandHost=createSuperCommandHost({
+      storage:localStorage,local,save,preferences,
+      user:()=>scope,
+      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyChatButton();wake()},
+      safety:{
+        muteUser:id=>api.chatLog?.({op:'mute',peer:id}),
+        blockMessage:id=>{const seq=Number(id);if(Number.isSafeInteger(seq)&&seq>0){api.chatLog?.({op:'block-message',seq});api.chatBlocked?.(seq)}},
+      },
+    })
+    api.commands=commandHost
     // The general HUD is hidden while the composer has focus.
     const channelSelect=document.createElement('select')
     channelSelect.setAttribute('aria-label','Chat channel')
-    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['room','Room'],['global','Global']]){
+    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['cabinet','Cabinet'],['room','Room'],['global','Global']]){
       channelSelect.add(new Option(label,id))
     }
     channelSelect.value=chatChannel
@@ -1490,11 +1550,34 @@ if (HAS_DOM) {
     function dismiss(){clearError();compose.hidden=true;field.value='';canvas.focus();wake()}
     dismissCompose=dismiss
     $('settings').onclick=showSettings
+    const padToggleBtn=$('pad-toggle')
+    if(padToggleBtn){
+      padToggleBtn.onclick=()=>{
+        const showPad=nextShowPad(preferences.showPad)
+        const next=options({...preferences,showPad,...(showPad==='off'?{tapWalk:true}:{})})
+        Object.assign(preferences,next)
+        save('controls',preferences)
+        log('settings',{...preferences})
+        touch?.configure(preferences)
+        applyChatButton()
+        api.layout.apply()
+        walker.cancel();wake()
+      }
+    }
     $('talk').onclick=talk;$('menu').onclick=menu;$('cancel').onclick=dismiss
+    const adminBtn=$('admin');if(adminBtn)adminBtn.onclick=()=>openAdminMenu(api)
     compose.onsubmit=e=>{
       e.preventDefault()
       const typed=field.value.trim()
       if(!typed)return
+      const routed=commandHost.route(typed,chatChannel==='cabinet'
+        ?{user:scope,scope:'game',target:player.game||'cabinet'}
+        :{user:scope,scope:'super'})
+      if(!routed.chat){
+        $('spoken').textContent=routed.text
+        log('command',{ok:routed.ok})
+        dismiss();wake();return
+      }
       const parsed=parseChatChannel(typed)
       const wireText=(!parsed.prefixed&&chatChannel!=='say')
         ?(CHAT_CHANNELS[chatChannel].prefix+' '+typed)
@@ -1762,7 +1845,16 @@ if (HAS_DOM) {
     }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
-    const drawables=y+h/2>=180?hotel.objects.filter(o=>visible(o)&&(!hideBackroom||!o.backroomOnly)):[]
+    const drawables=[]
+    if(y+h/2>=180) for(const o of hotel.objects){
+      if(!visible(o)||(hideBackroom&&o.backroomOnly))continue
+      if(o.kind==='chair'&&o.facing==='n'){
+        drawables.push({...o,_chairLayer:'base',paintY:o.y-0.5})
+        drawables.push({...o,_chairLayer:'backrest',paintY:o.y+1})
+      }else{
+        drawables.push(o)
+      }
+    }
     const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
@@ -1796,6 +1888,8 @@ if (HAS_DOM) {
         if(o.kind==='pool'&&livePoolBalls){
           api.read=(k,f)=>k==='pool'?{...(realRead('pool',{})||{}),balls:livePoolBalls}:realRead(k,f)
           try{hotel.paint(ctx,o)}finally{api.read=realRead}
+        }else if(o._chairLayer){
+          hotel.paint(ctx,o,{layer:o._chairLayer})
         }else hotel.paint(ctx,o)
         continue
       }
@@ -1807,10 +1901,12 @@ if (HAS_DOM) {
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
       sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
     }
-    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1852){
-      hotel.coverInterior(...scene,shroudAlpha)
+    if(shroudAlpha>0&&shroudAlpha<1&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1774){
+      hotel.coverInterior(...scene,shroudAlpha,{repaintAtrium:false,stopAtAtriumRim:true})
     }
+    if(showWarehouse)tube.drawOverhead?.(ctx,x,y,w,h)
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
+    atmo.setHideBackroom?.(hideBackroom)
     if(y+h/2>=220)atmo.effects(...scene)
     placed.length=0
     labelView=cam.labels
@@ -2000,13 +2096,14 @@ if (HAS_DOM) {
     const motionEl=$('motion-note')
     if(motionEl){
       const alarmInfo=atmo.alarmState?.()
-      const alarmBanner=curReduced&&alarmInfo?.active?alarmInfo.banner:''
+      const alarmBanner=alarmInfo?.active?alarmInfo.banner:''
       const motionText=alarmBanner||formatReducedMotionIndicator(atmo.reducedMotionIndicator?.())
       motionEl.textContent=motionText
+      motionEl.dataset.alarm=alarmBanner?'1':''
       motionEl.hidden=!motionText
     }
     const movingInput=Boolean(effectiveInput.x||effectiveInput.y||walker.active()||p.moving||p.jump>0||tube.riding()||poolAnimator?.isRunning())
-    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||atmo.alarmState?.()?.active||(!curReduced))
+    const activeAnim=Boolean((emoteUntil&&now<emoteUntil)||p.emote==='fall'||p.drunk>0||atmo.alarmState?.()?.active||atmo.alarmState?.()?.dimming||(!curReduced))
     const sig=curReduced?visualSignature(now):''
     if(curReduced&&sig!==lastIdleVisualSig)scheduler?.markDirty()
     const plan=scheduler?scheduler.step(now,lastWorkMs,movingInput||activeAnim):{shouldDraw:true,requestIdleStop:false}
@@ -2223,6 +2320,15 @@ if (HAS_DOM) {
       if(api.skin.labels?.[o.kind])o.label=api.skin.labels[o.kind]
     }
     tube=warehouse(api);atmo=atmosphere(api);travel=movement(player,api)
+    let lastAdminTheme=undefined
+    const syncAdminTheme=flags=>{
+      const nextTheme=typeof flags?.themeOverride==='string'?flags.themeOverride:''
+      if(nextTheme===lastAdminTheme)return
+      lastAdminTheme=nextTheme
+      applySkin(skin(api,nextTheme))
+    }
+    syncAdminTheme(api.read?.('adminFlags',null))
+    api.watch?.('adminFlags',syncAdminTheme,{persistent:true})
     poolAnimator=createPoolAnimator({
       reducedMotion:()=>isReduced(),
       onFrame:balls=>{livePoolBalls=balls;wake()},
@@ -2230,6 +2336,7 @@ if (HAS_DOM) {
     })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
+    applyChatButton()
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))

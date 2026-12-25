@@ -1,3 +1,9 @@
+# ABI scope: pure Roc varint codec module (`Varint`) in `pkgs/id/packages/id-codec`.
+# Operates strictly on in-memory `List(U8)` buffers; outside the Wasm32 guest FFI
+# boundaries in `../../examples/roc-world/ABI.md` (Plaza ABI v1),
+# `../../examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1), and
+# `../../examples/roc-stdio/platform.roc`; defines no direct FFI or host shims.
+
 ## Canonical unsigned base-128 integers for bounded in-memory byte buffers.
 Varint := {}.{
     Decoded := { value : U64, consumed : U64 }.{}
@@ -195,6 +201,38 @@ Varint := {}.{
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
+
+    ## Advance past one canonical varint starting at `offset`, returning the next byte offset.
+    skip_prefix_at : List(U8), U64 -> Try(U64, Failure)
+    skip_prefix_at = |bytes, offset| match decode_prefix_at(bytes, offset) {
+        Err(reason) => Err(reason)
+        Ok(item) => Ok(offset + item.consumed)
+    }
+
+    ## Decode one standalone length-delimited byte frame, rejecting trailing bytes.
+    decode_bytes_framed_exact : List(U8) -> Try(List(U8), ExactFailure)
+    decode_bytes_framed_exact = |buffer| match decode_bytes_framed(buffer) {
+        Err(reason) => Err(ExactFailure.Prefix(reason))
+        Ok(frame) => if frame.consumed == List.len(buffer) { Ok(frame.bytes) }
+            else { Err(ExactFailure.TrailingBytes) }
+    }
+
+    ## Decode one standalone length-delimited UTF-8 string frame, rejecting trailing bytes.
+    decode_str_framed_exact : List(U8) -> Try(Str, [Frame(ExactFailure), BadUtf8])
+    decode_str_framed_exact = |buffer| match decode_bytes_framed_exact(buffer) {
+        Err(reason) => Err(Frame(reason))
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(text) => Ok(text)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## True when `bytes` encodes exactly one canonical unsigned varint with no trailing bytes.
+    is_canonical_exact : List(U8) -> Bool
+    is_canonical_exact = |bytes| match decode_exact(bytes) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 }
 
 encoded_len_next : U64, U64 -> U64
@@ -343,3 +381,13 @@ expect Varint.is_valid_list([])
 expect Varint.is_valid_list(Varint.encode_list([0, 300, 16384]))
 expect !Varint.is_valid_list([128])
 expect !Varint.is_valid_list([128, 0])
+expect (match Varint.skip_prefix_at(Varint.encode_list([0, 300, 16384]), 1) { Ok(n) => n == 3, _ => Bool.False })
+expect (match Varint.skip_prefix_at([1], 1) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_bytes_framed_exact(Varint.encode_bytes_framed([10, 20])) { Ok(bytes) => bytes == [10, 20], _ => Bool.False })
+expect (match Varint.decode_bytes_framed_exact([1, 10, 99]) { Err(Varint.ExactFailure.TrailingBytes) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_str_framed_exact(Varint.encode_str_framed("roc")) { Ok(text) => text == "roc", _ => Bool.False })
+expect (match Varint.decode_str_framed_exact([1, 65, 66]) { Err(Frame(Varint.ExactFailure.TrailingBytes)) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_str_framed_exact([1, 255]) { Err(BadUtf8) => Bool.True, _ => Bool.False })
+expect Varint.is_canonical_exact(Varint.encode(300))
+expect !Varint.is_canonical_exact([128, 0])
+expect !Varint.is_canonical_exact([1, 2])

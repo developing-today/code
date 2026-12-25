@@ -7,8 +7,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from completion_state_machine import Completion, CompletionError
 
 ALLOW = frozenset({"pr:1", "issue:2", "queue:3"})
-PLAN = ["merge_pr", "verify_merge", "close_issues",
-        "verify_closure", "close_queue_item"]
+PLAN = [
+    "merge_pr",
+    "verify_merge",
+    "close_issues",
+    "verify_closure",
+    "close_queue_item",
+]
 
 
 def prepared():
@@ -72,8 +77,13 @@ class CompletionStateMachineTest(unittest.TestCase):
 
     def test_abort_after_landing_refused(self):
         c = prepared()
-        c.execute(lambda e: (_ for _ in ()).throw(RuntimeError("x"))
-                  if e == "verify_merge" else None)
+        c.execute(
+            lambda e: (
+                (_ for _ in ()).throw(RuntimeError("x"))
+                if e == "verify_merge"
+                else None
+            )
+        )
         with self.assertRaises(CompletionError):
             c.abort()
 

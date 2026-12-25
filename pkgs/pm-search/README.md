@@ -23,8 +23,8 @@ record in
   - **Drive** — the patch-exchange roots via the `drive-door` Worker
     (service binding; name match over cached listings),
   - **GitHub** — issue + code search over `developing-today/code`.
-  The ID graph and fleet queue have no HTTP search surface yet; the
-  backend returns them as explicit `not_wired` groups.
+    The ID graph and fleet queue have no HTTP search surface yet; the
+    backend returns them as explicit `not_wired` groups.
 - **`android/`** — the PM Android app (package `today.developing.pm`).
   One search screen; grouped results with source labels; URL results
   open in the browser, Atlas chunks expand in place. Build and
@@ -36,3 +36,10 @@ record in
 Tag `pm/vX.Y.Z` (fleet grammar) → `.github/workflows/pm-search-release.yml`
 builds, signs, verifies, and publishes the GitHub release with
 `PM-<version>.apk`, `SHA256SUMS`, and `latest.json`.
+
+## Schedule & CI registry alignment
+
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 7, `#30686`):
+
+- **Worker cron trigger (`worker/wrangler.toml` `[triggers]`):** `*/10 * * * *` (every 10 minutes UTC) invokes `scheduled` in `worker/src/worker.js` to rebuild the Drive root-listings snapshot in KV (`DRIVE_LISTINGS_KV`) from `drive-door`.
+- **Release workflow (not scheduled):** `.github/workflows/pm-search-release.yml` runs on `pm/vX.Y.Z` tags.

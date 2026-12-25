@@ -20,7 +20,10 @@ fn ver(byte: u8) -> Version {
 fn linear_chain_populates_forward_reverse_and_transitive_ancestor_indices() {
     let mut dag = VersionDag::new();
     for b in [1u8, 2, 3] {
-        assert!(dag.add_version(ver(b)).unwrap().is_empty());
+        assert_eq!(
+            dag.add_version(ver(b)).unwrap(),
+            [] as [id_core::graph::version::Resolution; 0]
+        );
     }
 
     assert_eq!(

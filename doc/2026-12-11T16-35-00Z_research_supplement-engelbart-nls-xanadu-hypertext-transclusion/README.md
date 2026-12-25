@@ -56,3 +56,13 @@ Org-roam brings Xanadu-style bidirectional backlinks to local plain-text Org-mod
 3. [Project Xanadu](https://xanadu.com/)
 4. [Transclusion Overview](https://en.wikipedia.org/wiki/Transclusion)
 5. [Org-roam User Manual](https://www.orgroam.com/manual.html)
+6. How did Douglas Engelbart's NLS/Augment combine stable paragraph-level statement IDs with composable _view-specs_ (outline folding, filtering, truncation)?
+7. How does Ted Nelson's Xanadu _transclusion_ differ from copy-paste by preserving live origin provenance and bidirectional link visibility?
+   Douglas Engelbart's oN-Line System (NLS), demonstrated in 1968, structured documents as hierarchical trees of individually addressable _statements_ (see [Doug Engelbart Institute: 1968 Demo](https://dougengelbart.org/content/view/138/) and [NLS Overview](<https://en.wikipedia.org/wiki/NLS_(computer_system)>)).
+   Ted Nelson coined _hypertext_ and _transclusion_ in Project Xanadu to address broken links and lost attribution (see [Project Xanadu](https://xanadu.com/) and [Transclusion Overview](https://en.wikipedia.org/wiki/Transclusion)).
+   | System | Addressing Granularity | Inclusion Model | Link Directionality | Key Lesson for ID |
+   | --- | --- | --- | --- | --- |
+   | NLS / Augment | Hierarchical statement IDs | View-spec filtered views | Deep statement links | Separate document storage from parameterized view-specs |
+   | Project Xanadu | Immutable character spans | Live transclusion by ref | First-class two-way edges | Store links as graph edges; preserve origin provenance |
+   | Org-roam | Node/heading UUIDs | Reference + preview | Indexed SQLite backlinks | Key links by stable IDs, not mutable paths |
+8. [NLS Overview](<https://en.wikipedia.org/wiki/NLS_(computer_system)>)

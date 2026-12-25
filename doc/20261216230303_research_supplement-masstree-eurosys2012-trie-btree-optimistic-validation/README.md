@@ -30,3 +30,4 @@ Writers lock individual border/interior nodes while readers execute completely l
 
 - Fixed-width 8-byte key slices turn variable-length prefix comparisons into single-register integer comparisons while preserving B+-tree range-scan locality and cache-line efficiency.
 - Separating `vinsert` from `vsplit` in optimistic node versions prevents routine leaf inserts from cascading into full-tree reader retries under skewed multicore write workloads.
+- **Hand-Over-Hand Validation (`findborder`)**: While descending from parent `A` to child `B`, a reader loads `B`'s stable version (`stableversion(B)`) _before_ re-checking `A`'s version. If `A` changed concurrently, the reader retries, guaranteeing that a concurrent split of `B` cannot hide a target key `X`.

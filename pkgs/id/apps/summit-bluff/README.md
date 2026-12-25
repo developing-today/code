@@ -1,28 +1,56 @@
 # Summit Bluff
 
-A pass-and-play version of Liar's Dice. Four seats get three dice each.
-**U** sets 1–4 local humans and **V** cycles difficulty before the opening
-bid. In shared play, pass the device before pressing **X** to see your cup.
+A pass-and-play version of Liar's Dice. Four seats get three dice each
+(human seats fewer at high escalation, below). **U** sets 1–4 local
+humans and **V** cycles difficulty before the opening bid. In shared
+play, pass the device before pressing **X** to reveal your cup. The
+view states the GOAL (last cup standing) and the DANGER (a lost
+challenge costs one die; 0 dice is out).
 
 1. A bid claims there are at least the stated number of dice showing
-   that face across all cups. Ones are ordinary. **A/D** step through
-   higher bids, **W/S** jump six steps and **X** commits a bid.
-   Three twos beat three ones. Four ones beat three sixes.
+   that face across all cups. Ones are ordinary, no wilds. **A/D**
+   step through higher bids, **W/S** jump six steps and **X** commits
+   a bid. Three twos beat three ones. Four ones beat three sixes.
 2. Instead of raising, press **Z** to challenge the previous bid.
    The bidder loses one die if the count falls short. Otherwise the
    challenger loses a die. The table reports the count after each call.
 3. Reroll after each challenge. The loser opens, or the next surviving
-   player opens if the loser is out. Last player with dice wins.
+   player opens if the loser is out. Last player with dice wins;
+   solo play ends in an explicit YOU WIN / YOU LOSE banner.
 
-**B** plays one decision automatically. **C** advances a CPU in manual
-hosts. Easy makes small raises, normal considers its own dice and the
-number of unseen dice, and hard compares support for all six faces.
-Bots receive no information about other cups. **reset** restarts.
+Score is 100 per challenge won, 100 per die still in your cup, and
++500 for the last cup. P1's final grade runs S (win, 1000+) / A
+(win, 800+) / B (win) / C–E (lose with 300/200/100+) / F. The view
+shows only neutral arithmetic on your own visible cup (how many of
+the bid face you hold, how many are needed in total) — never a
+verdict on whether challenging wins, and there is no auto-play.
 
-The deterministic replay uses the `S4` snapshot encoding in `game/Game.roc`
-(odd length 17 to 963 UTF-8 bytes encoding the offset seed, human count,
-difficulty, cursor, and action path; malformed or non-canonical snapshots
-fall back to `init(0)`). The cover screen is intended for trusted local games.
+**C** advances a CPU in manual hosts. The view ends with a verbatim,
+state-aware `Buttons:` row whose labels are exact typed commands
+for the default-controls deck, text box and Quake terminal — e.g.
+`Buttons: [left] [right] [up] [down] [bid] [humans] [level] [reset] [help]`
+at the opening, `[cpu] …` on a CPU turn, `[challenge] …` at the
+maximum bid, `[next] [reset] [help]` when the match is over. Word
+commands (`left`, `right`, `up`, `down`, `bid`, `reveal`,
+`challenge`, `cpu`, `humans`, `level`, `next`, `reset`, `help`)
+work too. Illegal or unknown input changes nothing but an alert
+line explaining why. After the match, **N** / `[next]` escalates on
+a win (difficulty up to Hard, then human seats start a die down to
+1, then the ladder restarts) or retries the same round on a loss,
+always on the next seed with the same humans. **reset** restarts on
+the next seed too, preserving humans, difficulty, round and
+handicap, so known dice cannot be farmed. Easy makes small raises,
+normal considers its own dice and the number of unseen dice, and
+hard compares support for all six faces. Bots receive no
+information about other cups.
+
+The deterministic replay uses the `S5` snapshot encoding in
+`game/Game.roc` (odd length 21 to 967 UTF-8 bytes encoding the
+offset seed, human count, difficulty, round, handicap, alert note,
+cursor, and action path; malformed, forged or non-canonical
+snapshots fall back to `init(0)`). Legacy `S4` snapshots (17 to 963
+bytes) still restore additively as round 1, handicap 0, no alert.
+The cover screen is intended for trusted local games.
 
 ## Platforms and capabilities
 
@@ -32,14 +60,14 @@ Declared in `app.toml`:
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/summit-bluff-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{}`)
 
 ## Tests and builds
 
 Run in the pinned ID build environment from `pkgs/id/apps/summit-bluff/` (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 25 expect checks in game/Game.roc
+roc test game/main.roc        # 52 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

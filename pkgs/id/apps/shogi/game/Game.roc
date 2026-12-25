@@ -29,12 +29,26 @@ import lib.RocList
 ##
 ## Squares use USI coordinates: files 9 to 1 from left to right as sente
 ## sees the board, ranks a to i from top to bottom. Moves are typed in USI
-## form: `7g7f`, `8h2b+` (promote), `P*5e` (drop). The seed only labels the
-## game: every game starts from the standard setup.
+## form: `7g7f`, `8h2b+` (promote), `P*5e` (drop). Commands are
+## case-insensitive. `cpu` toggles a solo opponent playing gote (only
+## before the first move or between games, so it cannot be switched off
+## to take over a losing gote); the seed varies the CPU's choice among
+## near-best moves, so rematches are not identical.
+##
+## Arcade layer: a score and grade (S-F, from sente's side), a capped and
+## costed `hint` (3 per game, 150 points each) and `undo` (3 per game,
+## 100 points each, never after the game ends and never refunding hints).
+## `next` after a sente win raises the level (the CPU blunders less and
+## gote starts with a growing hand handicap); after a loss it eases.
+## Restarting or starting a new seed mid-game abandons the game and
+## counts as a loss, so a losing position cannot be wiped for free.
+## Restart and next preserve the cpu setting, level (next adjusts it)
+## and the win/loss/draw record.
 ##
 ## Every move is a pure transition. Anything illegal (a malformed move, a
-## move of the wrong side, a move into check, any move after the game ends)
-## returns the state unchanged.
+## move of the wrong side, a move into check, any move after the game
+## ends) leaves the position unchanged, consumes no turn, and explains
+## itself in a NOTICE line instead of failing silently.
 
 Pos : { board : List(U64), hands : List(U64), turn : U64 }
 
@@ -50,6 +64,14 @@ Model : {
     status : Str,
     winner : U64,
     selected : U64,
+    cpu : Bool,
+    notice : Str,
+    level : U64,
+    hints : U64,
+    undos : U64,
+    wins : U64,
+    losses : U64,
+    draws : U64,
 }
 
 Game := {}.{
@@ -433,38 +455,327 @@ position_key = |pos| sfen(pos, 0)
 
 ## ---- game flow -----------------------------------------------------------------
 
-init : U64 -> Model
-init = |seed| {
-    seed,
-    pos: start_pos,
-    history: [],
-    keys: [position_key(start_pos)],
-    status: "play",
-    winner: 0,
-    selected: no_selection,
+hint_cap : U64
+hint_cap = 3
+
+undo_cap : U64
+undo_cap = 3
+
+max_level : U64
+max_level = 6
+
+## Level 1 is the standard setup. Level 0 eases (sente starts with a
+## pawn in hand); levels 2 to 6 handicap sente by giving gote a growing
+## hand: pawn, gold, bishop, rook, rook and bishop.
+level_hands : U64 -> List(U64)
+level_hands = |level| {
+    if level == 0 {
+        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    } else if level == 2 {
+        [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    } else if level == 3 {
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
+    } else if level == 4 {
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+    } else if level == 5 {
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    } else if level == 6 {
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]
+    } else {
+        List.repeat(0, 14)
+    }
 }
+
+level_text : U64 -> Str
+level_text = |level| {
+    if level == 0 {
+        "level 0 (easy: sente starts with a pawn in hand)"
+    } else if level == 2 {
+        "level 2 (gote starts with a pawn in hand)"
+    } else if level == 3 {
+        "level 3 (gote starts with a gold in hand)"
+    } else if level == 4 {
+        "level 4 (gote starts with a bishop in hand)"
+    } else if level == 5 {
+        "level 5 (gote starts with a rook in hand)"
+    } else if level == 6 {
+        "level 6 (gote starts with rook and bishop in hand)"
+    } else {
+        "level 1 (standard setup)"
+    }
+}
+
+init_at : U64, U64, Bool, U64, U64, U64 -> Model
+init_at = |seed, level, cpu, wins, losses, draws| {
+    pos = { board: start_pos.board, hands: level_hands(level), turn: 1 }
+    {
+        seed,
+        pos,
+        history: [],
+        keys: [position_key(pos)],
+        status: "play",
+        winner: 0,
+        selected: no_selection,
+        cpu,
+        notice: "",
+        level,
+        hints: 0,
+        undos: 0,
+        wins,
+        losses,
+        draws,
+    }
+}
+
+init : U64 -> Model
+init = |seed| init_at(seed, 1, Bool.False, 0, 0, 0)
+
+with_notice : Model, Str -> Model
+with_notice = |model, text| { ..model, notice: text }
+
+## A fresh game carrying the setup and record over; abandoning a game in
+## progress (moves played, or hint/undo budget spent) counts as a loss.
+fresh_like : Model, U64, U64, Str -> Model
+fresh_like = |model, seed, level, text| {
+    abandoned = model.status == "play" and (!List.is_empty(model.history) or model.hints > 0 or model.undos > 0)
+    fresh = init_at(seed, level, model.cpu, model.wins, model.losses + (if abandoned { 1 } else { 0 }), model.draws)
+    with_notice(fresh, text)
+}
+
+## ---- solo CPU opponent -----------------------------------------------------
+## Greedy one-ply material play for gote: captures, promotion and
+## check/mate bonuses fall out of evaluating every legal reply
+## position. Deterministic: ties keep the first move in legal order.
+
+piece_value : U64 -> U64
+piece_value = |k| List.get([0, 100, 300, 320, 450, 550, 800, 1000, 0, 500, 500, 500, 550, 1100, 1200], k) ?? 0
+
+material : Pos, U64 -> U64
+material = |pos, side| {
+    board = List.fold(pos.board, 0, |acc, p| if side_of(p) == side { acc + piece_value(kind_of(p)) } else { acc })
+    hand = List.fold([pawn, lance, knight, silver, gold, bishop, rook], 0, |acc, k| acc + hand_count(pos, side, k) * (piece_value(k) + piece_value(k) / 10))
+    board + hand
+}
+
+evaluate : Pos, U64 -> U64
+evaluate = |pos, side| {
+    own = material(pos, side)
+    opp = material(pos, other(side))
+    base = if own >= opp { 100000 + own - opp } else { 100000 - (opp - own) }
+    if List.is_empty(legal_moves(pos)) { if pos.turn == side { 0 } else { base + 100000 } }
+    else if in_check(pos, pos.turn) and pos.turn != side { base + 50 }
+    else { base }
+}
+
+## How far below its best move the CPU may stray, by level: low levels
+## blunder, high levels always play the greedy best. The seed and move
+## number pick among the near-best moves, so a rematch differs.
+cpu_margin : U64 -> U64
+cpu_margin = |level| List.get([350, 180, 90, 40, 15, 0, 0], level) ?? 0
+
+cpu_reply : Model -> Model
+cpu_reply = |model| {
+    if !model.cpu or model.status != "play" or model.pos.turn != 2 {
+        model
+    } else {
+        scored = List.map(legal_moves(model.pos), |m| { move: m, score: evaluate(apply_move(model.pos, m), 2) })
+        best = List.fold(scored, 0, |acc, entry| if entry.score > acc { entry.score } else { acc })
+        if List.is_empty(scored) {
+            model
+        } else {
+            near = List.keep_if(scored, |entry| entry.score + cpu_margin(model.level) >= best)
+            pick = (model.seed % 997 * 31 + List.len(model.history) * 17 + model.level * 7) % List.len(near)
+            match List.get(near, pick) {
+                Ok(entry) => commit(model, entry.move)
+                Err(_) => model
+            }
+        }
+    }
+}
+
+## The greedy best move for the side to move, as USI text ("" if none).
+best_move_text : Model -> Str
+best_move_text = |model| {
+    side = model.pos.turn
+    best = List.fold(legal_moves(model.pos), { text: "", score: 0, found: Bool.False }, |acc, m| {
+        score = evaluate(apply_move(model.pos, m), side)
+        if !acc.found or score > acc.score { { text: usi(m), score: score, found: Bool.True } } else { acc }
+    })
+    best.text
+}
+
+## Score from sente's side, kept as a rank offset by 20000 so debt (hint
+## and undo costs, material deficit, a loss) shows as a negative score.
+score_rank : Model -> U64
+score_rank = |model| {
+    own = material(model.pos, 1)
+    opp = material(model.pos, 2)
+    bonus = if model.winner == 1 { 1000 } else if model.status == "repetition" { 300 } else { 0 }
+    gains = 400 + (if own > opp { own - opp } else { 0 }) + bonus
+    costs = (if opp > own { opp - own } else { 0 }) + model.hints * 150 + model.undos * 100 + List.len(model.history) * 3 + (if model.winner == 2 { 600 } else { 0 })
+    if 20000 + gains >= costs { 20000 + gains - costs } else { 0 }
+}
+
+score_text : Model -> Str
+score_text = |model| {
+    rank = score_rank(model)
+    if rank >= 20000 { (rank - 20000).to_str() } else { "-${(20000 - rank).to_str()}" }
+}
+
+grade_text : Model -> Str
+grade_text = |model| {
+    rank = score_rank(model)
+    if rank >= 21500 {
+        "S"
+    } else if rank >= 21100 {
+        "A"
+    } else if rank >= 20700 {
+        "B"
+    } else if rank >= 20350 {
+        "C"
+    } else if rank >= 20000 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+## Take back the last move (a full round against the CPU) by replaying
+## the shortened history. Capped and costed; never after the game ends
+## (death cannot be undone) and never refunding hints already spent.
+undo : Model -> Model
+undo = |model| {
+    n = List.len(model.history)
+    if model.status != "play" {
+        with_notice(model, "the game is over, so undo is closed; type next for the next game or restart to retry this level.")
+    } else if n == 0 {
+        with_notice(model, "nothing to undo yet; make a move first (for example 7g7f).")
+    } else if model.undos >= undo_cap {
+        with_notice(model, "undo budget spent (${undo_cap.to_str()} per game); play on, resign, or restart (restarting mid-game counts as a loss).")
+    } else {
+        keep = if model.cpu and n >= 2 { n - 2 } else { n - 1 }
+        moves = List.sublist(model.history, { start: 0, len: keep })
+        start = init_at(model.seed, model.level, Bool.False, model.wins, model.losses, model.draws)
+        replayed = List.fold(moves, start, |m, move| update(m, 0, move))
+        left = undo_cap - model.undos - 1
+        {
+            ..replayed,
+            cpu: model.cpu,
+            hints: model.hints,
+            undos: model.undos + 1,
+            wins: model.wins,
+            losses: model.losses,
+            draws: model.draws,
+            notice: "undid the last ${if model.cpu { "round" } else { "move" }} for 100 points; ${left.to_str()} undo(s) left this game. Hints already spent stay spent.",
+        }
+    }
+}
+
+hint : Model -> Model
+hint = |model| {
+    if model.status != "play" {
+        with_notice(model, "the game is over, so there is nothing to hint; type next or restart.")
+    } else if model.hints >= hint_cap {
+        with_notice(model, "hint budget spent (${hint_cap.to_str()} per game); type moves to list legal moves, or play on unaided.")
+    } else {
+        suggestion = best_move_text(model)
+        left = hint_cap - model.hints - 1
+        {
+            ..model,
+            hints: model.hints + 1,
+            notice: "hint for ${side_name(model.pos.turn)}: try ${suggestion} (cost 150 points, ${left.to_str()} hint(s) left; the charge stands even if you undo).",
+        }
+    }
+}
+
+help_text : Str
+help_text = "commands: a USI move like 7g7f, 8h2b+ (promote) or P*5e (drop); hint (3 per game, 150 pts); undo (3 per game, 100 pts); moves; cpu (toggle solo, before move 1 or between games); resign; restart (mid-game counts as a loss); new <seed>; next (after a result: win raises the level, loss eases it); help."
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "new" and List.len(args) == 2 {
-        match U64.from_str(List.get(args, 1) ?? "") {
-            Ok(seed) => init(seed)
-            Err(_) => model
+    one = List.len(args) == 1
+    if Str.contains(raw, "{") {
+        cpu_reply(update_pointer(model, raw))
+    } else if List.is_empty(args) {
+        with_notice(model, "empty command; type a move like 7g7f, or help for the command list.")
+    } else if command == "help" or command == "?" or command == "commands" {
+        if one { with_notice(model, help_text) } else { with_notice(model, "help takes no arguments; type help on its own.") }
+    } else if command == "hint" {
+        if one { hint(model) } else { with_notice(model, "hint takes no arguments; type hint on its own.") }
+    } else if command == "moves" or command == "legal" {
+        if !one {
+            with_notice(model, "moves takes no arguments; type moves on its own.")
+        } else if model.status != "play" {
+            with_notice(model, "the game is over, so there are no legal moves; type next or restart.")
+        } else {
+            names = legal_names(model)
+            shown = if List.len(names) > 40 { List.concat(List.sublist(names, { start: 0, len: 40 }), ["..."]) } else { names }
+            with_notice(model, "legal moves for ${side_name(model.pos.turn)}: ${Str.join_with(shown, " ")}")
         }
-    } else if command == "restart" and List.len(args) == 1 {
-        if List.is_empty(model.history) and model.selected == no_selection { model } else { init(model.seed) }
+    } else if command == "undo" or command == "takeback" {
+        if one { undo(model) } else { with_notice(model, "undo takes no arguments; type undo on its own.") }
+    } else if command == "cpu" or command == "solo" {
+        if !one {
+            with_notice(model, "cpu takes no arguments; type cpu to toggle the solo opponent.")
+        } else if model.status == "play" and !List.is_empty(model.history) {
+            with_notice(model, "cpu can only be toggled before the first move or between games, so a losing side cannot be taken over; restart first (mid-game restart counts as a loss).")
+        } else {
+            toggled = { ..model, cpu: !model.cpu, selected: no_selection }
+            with_notice(toggled, if toggled.cpu { "cpu on: you are sente, the CPU plays gote from the next game or first move." } else { "cpu off: two players at one screen." })
+        }
+    } else if command == "restart" or command == "reset" {
+        if !one {
+            with_notice(model, "restart takes no arguments; type restart on its own.")
+        } else if model.status == "play" and List.is_empty(model.history) and model.hints == 0 and model.undos == 0 {
+            with_notice({ ..model, selected: no_selection }, "already at the starting position of ${level_text(model.level)}; nothing to restart.")
+        } else {
+            fresh_like(model, model.seed, model.level, "restarted at ${level_text(model.level)} with the same setup and record${if model.status == "play" { "; abandoning the game in progress counts as a loss" } else { "" }}.")
+        }
+    } else if command == "new" {
+        if List.len(args) != 2 {
+            with_notice(model, "new needs a seed number, for example new 42; it keeps the cpu setting, level and record.")
+        } else {
+            match U64.from_str(List.get(args, 1) ?? "") {
+                Ok(seed) => fresh_like(model, seed, model.level, "new game, seed ${seed.to_str()}, ${level_text(model.level)}; cpu setting and record kept${if model.status == "play" and !List.is_empty(model.history) { "; abandoning the game in progress counts as a loss" } else { "" }}.")
+                Err(_) => with_notice(model, "that seed is not a whole number; try new 42.")
+            }
+        }
+    } else if command == "next" or command == "rematch" {
+        if !one {
+            with_notice(model, "next takes no arguments; type next on its own after a result.")
+        } else if model.status == "play" {
+            with_notice(model, "next is for after a result; finish this game first (or resign), because a win raises the level and a loss eases it.")
+        } else {
+            level = if model.winner == 1 and model.level < max_level { model.level + 1 } else if model.winner == 2 and model.level > 0 { model.level - 1 } else { model.level }
+            verdict = if model.winner == 1 { "sente won, so the level rises" } else if model.winner == 2 { "sente lost, so the level eases" } else { "drawn, so the level holds" }
+            fresh_like(model, model.seed + 1, level, "${verdict}: ${level_text(level)}. Record kept; good luck.")
+        }
+    } else if command == "resign" or command == "concede" or command == "surrender" {
+        if !one {
+            with_notice(model, "resign takes no arguments; type resign on its own.")
+        } else if model.status != "play" {
+            with_notice(model, "the game is already over (${status_line(model)}); type next or restart.")
+        } else {
+            winner = other(model.pos.turn)
+            {
+                ..model,
+                history: List.append(model.history, "resign"),
+                status: "resigned",
+                winner,
+                selected: no_selection,
+                notice: "",
+                wins: model.wins + (if winner == 1 { 1 } else { 0 }),
+                losses: model.losses + (if winner == 2 { 1 } else { 0 }),
+            }
+        }
+    } else if !one {
+        with_notice(model, "one command at a time: a single move like 7g7f, or help for the command list. Nothing was played.")
     } else if model.status != "play" {
-        model
-    } else if Str.contains(raw, "{") {
-        update_pointer(model, raw)
-    } else if List.len(args) != 1 {
-        model
-    } else if command == "resign" {
-        { ..model, history: List.append(model.history, "resign"), status: "resigned", winner: other(model.pos.turn), selected: no_selection }
+        with_notice(model, "the game is over (${status_line(model)}); moves no longer apply. Type next for the next level or restart to retry.")
     } else {
-        play_text(model, command)
+        cpu_reply(play_text(model, command))
     }
 }
 
@@ -473,11 +784,16 @@ update = |model, _player, raw| {
 play_text : Model, Str -> Model
 play_text = |model, text| {
     moves = legal_moves(model.pos)
-    exact = List.keep_if(moves, |m| RocText.lowercase(usi(m)) == text)
+    exact = List.keep_if(moves, |m| RocText.lowercase(usi(m)) == text or (m.from == 81 and RocText.lowercase("${letter(m.drop)}${square_name(m.to)}") == text))
     forced = List.keep_if(moves, |m| m.promote and RocText.lowercase(usi(m)) == "${text}+" and List.all(moves, |n| RocText.lowercase(usi(n)) != text))
     match List.get(List.concat(exact, forced), 0) {
         Ok(m) => commit(model, m)
-        Err(_) => model
+        Err(_) => {
+            names = List.map(moves, usi)
+            shown = if List.len(names) > 5 { List.sublist(names, { start: 0, len: 5 }) } else { names }
+            tried = if List.len(Str.to_utf8(text)) <= 12 { "\"${text}\"" } else { "that input" }
+            with_notice(model, "${tried} is not a legal move for ${side_name(model.pos.turn)} here, so nothing was played and the turn is still yours. Moves look like 7g7f, 8h2b+ or P*5e; check the piece is yours, drops obey nifu and uchifuzume, and your king may not be left in check. Legal examples: ${Str.join_with(shown, " ")} (type moves for all).")
+        }
     }
 }
 
@@ -490,14 +806,20 @@ commit = |model, m| {
     keys = List.append(model.keys, key)
     seen = List.len(List.keep_if(keys, |k| k == key))
     stuck = List.is_empty(legal_moves(pos))
+    status = if stuck { "checkmate" } else if seen >= 4 { "repetition" } else { "play" }
+    winner = if stuck { model.pos.turn } else { 0 }
     {
-        seed: model.seed,
+        ..model,
         pos,
         history: List.append(model.history, usi(m)),
         keys,
-        status: if stuck { "checkmate" } else if seen >= 4 { "repetition" } else { "play" },
-        winner: if stuck { model.pos.turn } else { 0 },
+        status,
+        winner,
         selected: no_selection,
+        notice: "",
+        wins: model.wins + (if status != "play" and winner == 1 { 1 } else { 0 }),
+        losses: model.losses + (if status != "play" and winner == 2 { 1 } else { 0 }),
+        draws: model.draws + (if status == "repetition" { 1 } else { 0 }),
     }
 }
 
@@ -516,27 +838,31 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         x = tap.x
         y = tap.y
         s = model.pos.turn
-        if !valid {
+        if !(tap.release and tap.is_click) {
             model
+        } else if !valid {
+            with_notice(model, "that click button does nothing here; primary click moves (promoting when allowed), secondary click moves without promoting.")
+        } else if model.status != "play" {
+            with_notice(model, "the game is over (${status_line(model)}); board clicks no longer apply. Type next or restart.")
         } else if y == 8 + s and x < 7 {
             hand_kind = x + 1
             if model.selected == 100 + hand_kind {
-                { ..model, selected: no_selection }
+                { ..model, selected: no_selection, notice: "" }
             } else if hand_count(model.pos, s, hand_kind) > 0 {
-                { ..model, selected: 100 + hand_kind }
+                { ..model, selected: 100 + hand_kind, notice: "" }
             } else {
-                model
+                with_notice(model, "${side_name(s)} has no ${letter(hand_kind)} in hand to drop; capture one first, or select a piece on the board.")
             }
         } else if y > 8 or x > 8 {
-            model
+            with_notice(model, "that click is off the board; click a ${side_name(s)} piece (or its hand row), then a target square.")
         } else {
             target = y * 9 + x
             if target == model.selected {
-                { ..model, selected: no_selection }
+                { ..model, selected: no_selection, notice: "" }
             } else if side_of(cell(model.pos.board, target)) == s {
-                { ..model, selected: target }
+                { ..model, selected: target, notice: "" }
             } else if model.selected == no_selection {
-                model
+                with_notice(model, "select one of ${side_name(s)}'s pieces first, then click where it should go; ${square_name(target)} holds no ${side_name(s)} piece.")
             } else {
                 moves = legal_moves(model.pos)
                 matching =
@@ -550,12 +876,12 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
                 choice = if button == "primary" { List.concat(promoting, plain) } else { plain }
                 match List.get(choice, 0) {
                     Ok(m) => commit(model, m)
-                    Err(_) => model
+                    Err(_) => with_notice(model, "the selected piece cannot legally go to ${square_name(target)} (movement, drop rules, or king safety), so nothing was played; pick another square or piece, or type moves.")
                 }
             }
         }
     }
-    Err(_) => model
+    Err(_) => with_notice(model, "that input was not a readable click or command; type a move like 7g7f, or help.")
 }
 
 ## ---- views -----------------------------------------------------------------------
@@ -606,10 +932,47 @@ status_line = |model| {
     }
 }
 
+danger_line : Model -> Str
+danger_line = |model| {
+    own = material(model.pos, 1)
+    opp = material(model.pos, 2)
+    if model.status == "play" and in_check(model.pos, model.pos.turn) {
+        "DANGER: ${side_name(model.pos.turn)}'s king is in check - escape, block or capture the attacker now, or the next move may be mate."
+    } else if model.status == "play" and opp >= own + 700 {
+        "DANGER: sente is down ${(opp - own).to_str()} material; trade pieces, promote, or drop defenders before gote's attack lands."
+    } else {
+        ""
+    }
+}
+
+## Only commands that work verbatim right now, for the controls deck.
+buttons_line : Model -> Str
+buttons_line = |model| {
+    commands =
+        if model.status != "play" {
+            ["next", "restart", "cpu", "help"]
+        } else {
+            List.concat(
+                List.concat(
+                    if List.is_empty(model.history) { ["cpu"] } else { [] },
+                    if model.hints < hint_cap { ["hint"] } else { [] },
+                ),
+                List.concat(
+                    List.concat(["moves"], if !List.is_empty(model.history) and model.undos < undo_cap { ["undo"] } else { [] }),
+                    ["resign", "restart", "help"],
+                ),
+            )
+        }
+    "Buttons: ${Str.join_with(List.map(commands, |c| "[${c}]"), " ")}"
+}
+
 view : Model -> Str
 view = |model| {
     pos = model.pos
-    header = "SHOGI seed=${model.seed.to_str()} - move ${(List.len(model.history) + 1).to_str()}"
+    header = "SHOGI seed=${model.seed.to_str()} - move ${(List.len(model.history) + 1).to_str()} - ${level_text(model.level)}"
+    goal = "GOAL: checkmate gote (or leave gote with no legal move) before your king falls${if model.cpu { "; you are sente against the CPU" } else { "; cpu toggles a solo opponent" }}. Win to raise the level, lose and it eases."
+    danger = danger_line(model)
+    notice_line = if model.notice == "" { "" } else { "NOTICE: ${model.notice}" }
     files = "   9  8  7  6  5  4  3  2  1"
     rows = List.map(RocList.range(0, 9), |r| {
         ranks = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
@@ -617,15 +980,20 @@ view = |model| {
     })
     last = List.last(model.history) ?? "-"
     lines = List.concat(
-        [header, "Gote hand:  ${hand_text(pos, 2)}", files, " +${Str.join_with(List.repeat("---", 9), "")}+"],
+        [header, goal, "Gote hand:  ${hand_text(pos, 2)}", files, " +${Str.join_with(List.repeat("---", 9), "")}+"],
         List.map(rows, |t| " ${t}"),
     )
-    footer = [
+    extras = List.keep_if([danger, notice_line], |t| t != "")
+    footer = List.concat([
         " +${Str.join_with(List.repeat("---", 9), "")}+",
         "Sente hand: ${hand_text(pos, 1)}",
         "${status_line(model)} - last move ${last}",
-        "moves: 7g7f, 8h2b+ (promote), P*5e (drop), resign, restart, new <seed>",
-    ]
+    ], List.concat(extras, [
+        "score ${score_text(model)} grade ${grade_text(model)}${if model.status == "play" { " (provisional)" } else { "" }} - material sente ${material(pos, 1).to_str()} gote ${material(pos, 2).to_str()} - cpu ${if model.cpu { "on (you are sente)" } else { "off (two players)" }}",
+        "record W${model.wins.to_str()} L${model.losses.to_str()} D${model.draws.to_str()} - hints left ${(hint_cap - model.hints).to_str()} (150 pts) - undos left ${(undo_cap - model.undos).to_str()} (100 pts)",
+        "type a move: 7g7f, 8h2b+ (promote), P*5e (drop) - or help",
+        buttons_line(model),
+    ]))
     Str.join_with(List.concat(lines, footer), "\n")
 }
 
@@ -649,7 +1017,7 @@ outcome = |model| {
 }
 
 legal_names : Model -> List(Str)
-legal_names = |model| List.map(legal_moves(model.pos), usi)
+legal_names = |model| if model.status == "play" { List.map(legal_moves(model.pos), usi) } else { [] }
 
 ## Shogi has no hidden information: both hands are public, so every viewer
 ## gets the same record. The touch board and the computer opponent choose from
@@ -667,6 +1035,16 @@ records = |model| {
             { key: "legal_moves", value: RocJson.from_strings(legal_names(model)) },
             { key: "moves", value: RocJson.from_strings(model.history) },
             { key: "status", value: RocJson.String(model.status) },
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "cpu", value: RocJson.Bool(model.cpu) },
+            { key: "score", value: RocJson.Number(score_text(model)) },
+            { key: "grade", value: RocJson.String(grade_text(model)) },
+            { key: "hints_left", value: RocJson.Number((hint_cap - model.hints).to_str()) },
+            { key: "undos_left", value: RocJson.Number((undo_cap - model.undos).to_str()) },
+            { key: "wins", value: RocJson.Number(model.wins.to_str()) },
+            { key: "losses", value: RocJson.Number(model.losses.to_str()) },
+            { key: "draws", value: RocJson.Number(model.draws.to_str()) },
+            { key: "notice", value: RocJson.String(model.notice) },
             { key: "selected", value: RocJson.String(if model.selected == no_selection { "" } else if model.selected >= 100 { "${letter(model.selected - 100)}*" } else { square_name(model.selected) }) },
             {
                 key: "app_result",
@@ -686,7 +1064,11 @@ records = |model| {
 ## ---- snapshot and restore ------------------------------------------------------
 
 ## Canonical complete state: the seed, the move list (USI text and
-## `resign`) and the selection. The SFEN is kept as a check on the replay.
+## `resign`), the selection, and the arcade fields (level, hint/undo
+## budgets spent, record, notice). The SFEN is kept as a check on the
+## replay. Fields added after version 1 shipped are additive: a legacy
+## snapshot without them restores at level 1 with zeroed budgets and
+## record, exactly the state it described.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(
     RocJson.Object([
@@ -694,28 +1076,65 @@ snapshot = |model| RocJson.encode_or(
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "moves", value: RocJson.from_strings(model.history) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
+        { key: "cpu", value: RocJson.Number(if model.cpu { "1" } else { "0" }) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "undos", value: RocJson.Number(model.undos.to_str()) },
+        { key: "wins", value: RocJson.Number(model.wins.to_str()) },
+        { key: "losses", value: RocJson.Number(model.losses.to_str()) },
+        { key: "draws", value: RocJson.Number(model.draws.to_str()) },
+        { key: "notice", value: RocJson.String(model.notice) },
         { key: "sfen", value: RocJson.String(sfen(model.pos, List.len(model.history))) },
     ]),
     "{}",
 )
 
-## Replay the moves from the standard setup; a move that does not apply, a
-## bad selection or an SFEN that disagrees restores a fresh seed-zero game.
+## Replay the moves from the level's setup; a move that does not apply, a
+## bad selection, an SFEN that disagrees, or arcade fields outside their
+## reachable ranges (level 0-6, budgets within their caps, cpu 0/1, a
+## bounded record and move list) restores a fresh seed-zero game. An
+## over-long notice is dropped rather than trusted.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") or !RocJson.has_number_u64(doc, "selected") {
+        level = RocJson.get_number_u64_or(doc, "level", 1)
+        hints = RocJson.get_number_u64_or(doc, "hints", 0)
+        undos = RocJson.get_number_u64_or(doc, "undos", 0)
+        wins = RocJson.get_number_u64_or(doc, "wins", 0)
+        losses = RocJson.get_number_u64_or(doc, "losses", 0)
+        draws = RocJson.get_number_u64_or(doc, "draws", 0)
+        cpu = RocJson.get_number_u64_or(doc, "cpu", 0)
+        moves = RocJson.get_strings_or(doc, "moves", [])
+        fields_ok = level <= max_level and hints <= hint_cap and undos <= undo_cap and wins <= 10000 and losses <= 10000 and draws <= 10000 and cpu <= 1 and List.len(moves) <= 2000
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") or !RocJson.has_number_u64(doc, "selected") or !fields_ok {
             init(0)
         } else {
-            replayed = List.fold(RocJson.get_strings_or(doc, "moves", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, move| {
+            start = init_at(RocJson.get_number_u64_or(doc, "seed", 0), level, Bool.False, 0, 0, 0)
+            replayed = List.fold(moves, { model: start, ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == no_selection or (m.status == "play" and ((sel < 81 and side_of(cell(m.pos.board, sel)) == m.pos.turn) or (sel >= 101 and sel <= 107 and hand_count(m.pos, m.pos.turn, sel - 100) > 0)))
-            consistent = replayed.ok and sel_ok and RocJson.get_string_or(doc, "sfen", "") == sfen(m.pos, List.len(m.history))
-            if consistent { { ..m, selected: sel } } else { init(0) }
+            cpu_turn_ok = cpu == 0 or m.status != "play" or m.pos.turn == 1
+            consistent = replayed.ok and sel_ok and cpu_turn_ok and RocJson.get_string_or(doc, "sfen", "") == sfen(m.pos, List.len(m.history))
+            notice = RocJson.get_string_or(doc, "notice", "")
+            if consistent {
+                {
+                    ..m,
+                    selected: sel,
+                    cpu: cpu == 1,
+                    hints,
+                    undos,
+                    wins,
+                    losses,
+                    draws,
+                    notice: if List.len(Str.to_utf8(notice)) <= 400 { notice } else { "" },
+                }
+            } else {
+                init(0)
+            }
         }
     }
     Err(_) => init(0)
@@ -747,6 +1166,11 @@ perft = |pos, depth| if depth == 0 { 1 } else { List.fold(legal_moves(pos), 0, |
 mate_line : List(Str)
 mate_line = ["7g7f", "6c6d", "8h3c+", "5a5b", "3c4c", "5b5a", "4c6a", "5a4b", "G*4c"]
 
+## The mirror image: gote mates sente, so the lose path is reachable by
+## checkmate and not only by resigning.
+lose_line : List(Str)
+lose_line = ["1g1f", "3c3d", "4g4f", "2b7g+", "5i5h", "7g6g", "5h5i", "6g4i", "5i6h", "g*6g"]
+
 ## The standard setup has 30 legal moves and 900 two-ply sequences, the
 ## published perft counts.
 expect List.len(legal_moves(start_pos)) == 30
@@ -761,14 +1185,21 @@ expect {
     done.status == "checkmate" and done.winner == 1 and in_check(done.pos, 2) and List.is_empty(legal_moves(done.pos)) and sfen(done.pos, 9) == "lns+B1gsnl/1r3k1b1/ppp1pG1pp/3p5/9/2P6/PP1PPPPPP/7R1/LNSGKGSNL w 2P 10" and Str.contains(records(done), "\"outcome\":\"sente_wins\"")
 }
 
-## Illegal moves leave the state unchanged, and nothing moves after the end.
+## Illegal moves leave the position and turn unchanged and explain
+## themselves in a notice (changed from silent rejection); nothing moves
+## after the end either.
 expect {
     m = init(0)
-    List.all(["", "7g7e", "P*5e", "5c5d", "8h2b", "7g7f7e", "nonsense", "7g7f 3c3d", Pointer.click("primary", 9, 0), Pointer.click("primary", 0, 9), Pointer.click("primary", 4, 0), Pointer.click("middle", 2, 6)], |bad| update(m, 0, bad) == m)
+    List.all(["", "7g7e", "P*5e", "5c5d", "8h2b", "7g7f7e", "nonsense", "7g7f 3c3d", Pointer.click("primary", 9, 0), Pointer.click("primary", 0, 9), Pointer.click("primary", 4, 0), Pointer.click("middle", 2, 6)], |bad| {
+        after = update(m, 0, bad)
+        after.pos == m.pos and List.is_empty(after.history) and after.notice != "" and Str.contains(view(after), "NOTICE:")
+    })
 }
 expect {
     done = play(init(0), mate_line)
-    update(done, 0, "4a3a") == done and update(done, 0, "resign") == done
+    moved = update(done, 0, "4a3a")
+    resigned = update(done, 0, "resign")
+    moved.pos == done.pos and moved.history == done.history and moved.notice != "" and resigned.status == "checkmate" and resigned.notice != ""
 }
 
 ## Uchifuzume: a pawn drop that would mate is not legal, though it is a
@@ -809,7 +1240,7 @@ expect {
 }
 expect {
     m = update(init(0), 0, Pointer.click("primary", 2, 6))
-    m.selected == 56 and update(m, 0, Pointer.click("primary", 2, 6)).selected == no_selection and update(m, 0, Pointer.click("primary", 2, 3)) == m
+    m.selected == 56 and update(m, 0, Pointer.click("primary", 2, 6)).selected == no_selection and update(m, 0, Pointer.click("primary", 2, 3)).selected == 56 and update(m, 0, Pointer.click("primary", 2, 3)).notice != ""
 }
 
 ## Resignation ends the game for the side to move.
@@ -841,4 +1272,115 @@ expect restore("{\"version\":1,\"seed\":2,\"moves\":[\"7g7f\"],\"selected\":999,
 expect {
     v = view(play(init(0), ["7g7f", "3c3d", "8h2b+", "3a2b"]))
     Str.contains(v, "Sente hand: B1") and Str.contains(v, "Gote hand:  B1") and Str.contains(v, "Sente to move") and Str.contains(v, "| l  n  s  g  k  g  .  n  l | a")
+}
+
+
+## Lane SL: solo CPU replies, undo, next, buttons; snapshot keeps cpu.
+## (Buttons row and next-after-loss level easing updated in this pass.)
+expect {
+    solo = play(init(0), ["cpu", "7g7f"])
+    List.len(solo.history) == 2 and solo.pos.turn == 1 and solo.status == "play"
+    and restore(snapshot(solo)) == solo
+    and List.is_empty(update(solo, 0, "undo").history)
+    and update(solo, 0, "undo").cpu
+    and play(solo, ["resign"]).status == "resigned"
+    and Str.contains(view(solo), "Buttons: [hint] [moves] [undo] [resign] [restart] [help]")
+    and Str.contains(view(solo), "cpu on")
+    and update(play(solo, ["resign"]), 0, "next").seed == 1
+    and update(play(solo, ["resign"]), 0, "next").level == 0
+    and List.is_empty(update(play(solo, ["resign"]), 0, "next").history)
+}
+
+## Win and lose both play to completion through typed input, with score,
+## grade, record, DANGER warning, and next escalating or easing the level.
+expect {
+    won = play(init(0), mate_line)
+    lost = play(init(0), lose_line)
+    danger = play(init(0), List.drop_last(lose_line, 1))
+    won.status == "checkmate" and won.winner == 1 and won.wins == 1 and grade_text(won) == "S"
+    and lost.status == "checkmate" and lost.winner == 2 and lost.losses == 1 and grade_text(lost) == "F"
+    and Str.contains(view(init(0)), "GOAL:") and Str.contains(view(won), "score ") and Str.contains(view(won), "grade S")
+    and Str.contains(view(danger), "DANGER:")
+    and update(won, 0, "next").level == 2 and hand_count(update(won, 0, "next").pos, 2, pawn) == 1 and update(won, 0, "next").wins == 1
+    and update(lost, 0, "next").level == 0 and hand_count(update(lost, 0, "next").pos, 1, pawn) == 1 and update(lost, 0, "next").losses == 1
+    and Str.contains(view(won), "Buttons: [next] [restart] [cpu] [help]")
+}
+
+## DANGER also fires when the side to move is in check.
+expect {
+    m = at_position(["....k....", ".........", ".........", ".........", ".........", ".........", ".........", "....g....", "....K...."], [0, 0, 0, 0, 0, 0, 0])
+    Str.contains(view(m), "DANGER:") and Str.contains(view(m), "CHECK")
+}
+
+## Case-insensitive commands and aliases; the drop star may be omitted.
+expect {
+    upper = play(init(0), [" 7G7F ", "6C6D"])
+    finished = play(play(init(0), List.drop_last(mate_line, 1)), ["g4c"])
+    List.len(upper.history) == 2 and finished.status == "checkmate" and finished.winner == 1
+    and update(init(0), 0, "HELP").notice != "" and update(init(0), 0, "banana").notice != ""
+    and List.is_empty(update(init(0), 0, "banana").history)
+}
+
+## Hint is capped and costed into debt; undo is capped, costed, cannot
+## undo a finished game, and does not refund hints. Two-player undo
+## takes back one ply (a full round only against the CPU), so after
+## hint/7g7f/3c3d/undo the history is ["7g7f"] with gote to move again.
+expect {
+    hinted = play(init(0), ["hint", "hint", "hint", "hint"])
+    undone = play(init(0), ["hint", "7g7f", "3c3d", "undo"])
+    cycled = play(init(0), ["7g7f", "undo", "7g7f", "undo", "7g7f", "undo", "7g7f", "undo"])
+    done = play(init(0), mate_line)
+    hinted.hints == 3 and score_text(hinted) == "-50" and Str.contains(hinted.notice, "budget")
+    and undone.history == ["7g7f"] and undone.pos.turn == 2 and undone.hints == 1 and undone.undos == 1
+    and cycled.undos == 3 and List.len(cycled.history) == 1 and Str.contains(cycled.notice, "budget")
+    and update(done, 0, "undo").status == "checkmate" and update(done, 0, "undo").history == done.history
+    and update(done, 0, "hint").hints == done.hints
+}
+
+## Setup cannot be wiped or switched mid-game for free: cpu toggling is
+## locked after move one, next waits for a result, and restart or a new
+## seed mid-game abandons the game as a loss while keeping the setup.
+expect {
+    solo = play(init(0), ["cpu", "7g7f"])
+    toggled = update(solo, 0, "cpu")
+    restarted = update(solo, 0, "restart")
+    reseeded = update(solo, 0, "new 42")
+    toggled.cpu and toggled.notice != ""
+    and update(solo, 0, "next").history == solo.history and update(solo, 0, "next").notice != ""
+    and restarted.cpu and restarted.level == 1 and restarted.losses == 1 and List.is_empty(restarted.history)
+    and reseeded.cpu and reseeded.seed == 42 and reseeded.losses == 1
+    and update(init(0), 0, "new banana").notice != "" and update(init(0), 0, "restart").notice != ""
+}
+
+## The declared Buttons row is state-aware and every label works verbatim.
+expect {
+    start_view = view(init(0))
+    mid_view = view(play(init(0), ["7g7f"]))
+    Str.contains(start_view, "Buttons: [cpu] [hint] [moves] [resign] [restart] [help]")
+    and Str.contains(mid_view, "Buttons: [hint] [moves] [undo] [resign] [restart] [help]")
+    and !Str.contains(mid_view, "[next]") and !Str.contains(mid_view, "[cpu]")
+    and update(init(0), 0, "cpu").cpu and update(init(0), 0, "hint").hints == 1
+    and update(init(0), 0, "moves").notice != "" and update(init(0), 0, "resign").status == "resigned"
+    and update(play(init(0), ["7g7f"]), 0, "undo").undos == 1
+}
+
+## Legacy snapshots restore to the state they described; forged arcade
+## fields outside reachable ranges are rejected, and a snapshot carrying
+## hint/undo/notice state round-trips exactly.
+expect {
+    legacy = restore("{\"version\":1,\"seed\":2,\"moves\":[\"7g7f\"],\"selected\":999,\"sfen\":\"lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2\"}")
+    spent = play(init(0), ["hint", "7g7f", "3c3d", "undo"])
+    legacy == play(init(2), ["7g7f"])
+    and restore(snapshot(spent)) == spent
+    and restore("{\"version\":1,\"seed\":2,\"moves\":[],\"selected\":999,\"hints\":99,\"sfen\":\"lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1\"}") == init(0)
+    and restore("{\"version\":1,\"seed\":2,\"moves\":[],\"selected\":999,\"level\":7,\"sfen\":\"lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1\"}") == init(0)
+    and restore("{\"version\":1,\"seed\":2,\"moves\":[],\"selected\":999,\"cpu\":2,\"sfen\":\"lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1\"}") == init(0)
+    and restore("{\"version\":1,\"seed\":2,\"moves\":[\"7g7f\"],\"selected\":999,\"cpu\":1,\"sfen\":\"lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2\"}") == init(0)
+}
+
+## A draw holds the level on next and is recorded.
+expect {
+    shuffle = ["2h1h", "8b9b", "1h2h", "9b8b"]
+    drawn = play(init(0), List.concat(List.concat(shuffle, shuffle), shuffle))
+    drawn.status == "repetition" and drawn.draws == 1 and update(drawn, 0, "next").level == 1 and update(drawn, 0, "next").draws == 1
 }

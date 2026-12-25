@@ -63,3 +63,8 @@ Because users routinely open multiple ID tabs against the same origin:
    as a durable **local cache and outbox**, never the sole archival copy; surface a
    visible pending-sync badge whenever local mutations have not yet been acknowledged
    by the ID node or peer swarm.
+   | API | Data Model | Concurrency & Threading | Performance Profile | Best Fit in ID Web Client |
+   | --- | --- | --- | --- | --- |
+   | **IndexedDB** | Transactional object stores + B-tree secondary indexes | Async API available on main thread, Web Workers, and Service Workers | Good for structured records and moderate blobs; structured-clone overhead on large writes | Document metadata cache, CRDT op-log queue, offline mutation outbox |
+   | **OPFS (Async `FileSystemWritableFileStream`)** | Origin-scoped virtual filesystem | Available on main thread and Workers | Streams large files without loading full buffers into JS heap | Large media/attachment caching, binary export staging |
+   | **OPFS (`FileSystemSyncAccessHandle`)** | Synchronous, in-place random-access byte I/O (`read`, `write`, `flush`, `truncate`) | Dedicated Web Workers **only** (exclusive lock per open file) | Near-native random-access I/O; ideal backing store for WASM engines (e.g., SQLite-in-WASM) | Local full-text search index or embedded WASM database |

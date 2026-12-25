@@ -1,4 +1,5 @@
 """RFC 8879 certificate-compression policy tests (#24854)."""
+
 import importlib.util
 import sys
 import unittest
@@ -26,15 +27,14 @@ class TlsCertCompressionPolicyTest(unittest.TestCase):
         self.assertTrue(any("brotli (2)" in f for f in findings))
 
     def test_tls12_offer_flagged(self):
-        cfg = E("edge", tls_version="1.2", chain_bytes=8192,
-                offered_algorithms=("brotli",))
-        self.assertTrue(any("TLS 1.3 only" in f
-                            for f in mod.evaluate_endpoint(cfg)))
+        cfg = E(
+            "edge", tls_version="1.2", chain_bytes=8192, offered_algorithms=("brotli",)
+        )
+        self.assertTrue(any("TLS 1.3 only" in f for f in mod.evaluate_endpoint(cfg)))
 
     def test_small_chain_not_justified(self):
         cfg = E("edge", chain_bytes=1024, offered_algorithms=("zstd",))
-        self.assertTrue(any("not justified" in f
-                            for f in mod.evaluate_endpoint(cfg)))
+        self.assertTrue(any("not justified" in f for f in mod.evaluate_endpoint(cfg)))
 
     def test_exact_length_decompress_passes(self):
         result = mod.simulate_decompress([b"x" * 4096, b"y" * 4096], 8192, 3000)
@@ -43,7 +43,8 @@ class TlsCertCompressionPolicyTest(unittest.TestCase):
 
     def test_oversize_stream_aborts_mid_stream(self):
         result = mod.simulate_decompress(
-            [b"x" * 6000, b"x" * 6000, b"x" * 6000], 8192, 3000)
+            [b"x" * 6000, b"x" * 6000, b"x" * 6000], 8192, 3000
+        )
         self.assertFalse(result.ok)
         self.assertIn("exceeded cap", result.reason)
         # Aborted on the second chunk, not after buffering all three.
@@ -51,7 +52,8 @@ class TlsCertCompressionPolicyTest(unittest.TestCase):
 
     def test_local_max_caps_below_advertised_length(self):
         result = mod.simulate_decompress(
-            [b"x" * 9000], 16384, 3000, max_cert_bytes=8192)
+            [b"x" * 9000], 16384, 3000, max_cert_bytes=8192
+        )
         self.assertFalse(result.ok)
         self.assertIn("cap 8192", result.reason)
 

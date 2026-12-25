@@ -17,10 +17,13 @@
 # The baseline policy is plain nearest car: distance weight 1, nothing else,
 # idle cars stay. The day and the baseline's total wait are fixed by the
 # seed, so the same policy always gives the same result. Beat the baseline's
-# total wait to win.
+# total wait to win; a tie loses. Hints (3 a day) apply the best one-step
+# nudge, reset/level keep the tuned policy, and next after a win deals the
+# next seed one level harder (up to Hard) with the policy kept.
 #
 # Easy is 8 floors, 2 cars and 20 riders, Normal 10 floors, 3 cars and 36
 # riders, and Hard 12 floors, 3 cars and 54 riders.
+import lib.RocNum
 import kit.Record
 import kit.Tape
 import rng.Rng
@@ -117,9 +120,6 @@ baseline_policy = { wd: 1, wl: 0, wr: 0, park: 0 }
 
 ## ---- the simulation ------------------------------------------------------------
 
-distance : U64, U64 -> U64
-distance = |a, b| if a > b { a - b } else { b - a }
-
 riding : Rider -> Bool
 riding = |r| r.board != missing and r.left_at == missing
 
@@ -130,7 +130,7 @@ cost : Policy, List(Car), List(Rider), U64, Rider -> U64
 cost = |policy, cars, riders, c, r| {
     car = List.get(cars, c) ?? { floor: 0, dir: 0 }
     away = (car.dir == 1 and r.origin < car.floor) or (car.dir == 2 and r.origin > car.floor)
-    policy.wd * distance(car.floor, r.origin) + policy.wl * load_of(riders, c) + (if away { policy.wr } else { 0 })
+    policy.wd * RocNum.abs_diff(car.floor, r.origin) + policy.wl * load_of(riders, c) + (if away { policy.wr } else { 0 })
 }
 
 Pick : { car : U64, cost : U64 }
@@ -291,23 +291,166 @@ pick_row = |m, key|
     else if key == "w" and m.cursor > 0 { { ..m, cursor: m.cursor - 1, path: "${m.path}w" } }
     else { m }
 
+# Word/button aliases canonicalise to the tape keys recorded in the
+# snapshot path, so buttons/text/terminal replay identically to WASD.
+# Every label in the declared button row is an exact command here, in
+# bracketed, capitalised, upper- or lower-case form, as are the single
+# letters the README advertises (W/S/A/D/H/N/G/E/V in either case).
+is_alias : Str, List(Str) -> Bool
+is_alias = |key, names| List.contains(names, key)
+
+normalize : Str -> Str
+normalize = |key|
+    if is_alias(key, ["w", "W", "[w]", "[W]", "up", "Up", "UP", "[up]", "[Up]", "[UP]"]) { "w" }
+    else if is_alias(key, ["s", "S", "[s]", "[S]", "down", "Down", "DOWN", "[down]", "[Down]", "[DOWN]"]) { "s" }
+    else if is_alias(key, ["a", "A", "[a]", "[A]", "left", "Left", "LEFT", "[left]", "[Left]", "[LEFT]"]) { "a" }
+    else if is_alias(key, ["d", "D", "[d]", "[D]", "right", "Right", "RIGHT", "[right]", "[Right]", "[RIGHT]"]) { "d" }
+    else if is_alias(key, ["h", "H", "[h]", "[H]", "hint", "Hint", "HINT", "[hint]", "[Hint]", "[HINT]"]) { "h" }
+    else if is_alias(key, ["n", "N", "[n]", "[N]", "step", "Step", "STEP", "[step]", "[Step]", "[STEP]"]) { "n" }
+    else if is_alias(key, ["g", "G", "[g]", "[G]", "run", "Run", "RUN", "[run]", "[Run]", "[RUN]"]) { "g" }
+    else if is_alias(key, ["e", "E", "[e]", "[E]", "edit", "Edit", "EDIT", "[edit]", "[Edit]", "[EDIT]"]) { "e" }
+    else if is_alias(key, ["v", "V", "[v]", "[V]", "level", "Level", "LEVEL", "[level]", "[Level]", "[LEVEL]"]) { "v" }
+    else if is_alias(key, ["undo", "Undo", "UNDO", "[undo]", "[Undo]", "[UNDO]"]) { "undo" }
+    else if is_alias(key, ["next", "Next", "NEXT", "[next]", "[Next]", "[NEXT]", "rematch", "Rematch", "REMATCH", "[rematch]", "[Rematch]", "[REMATCH]"]) { "next" }
+    else if is_alias(key, ["reset", "Reset", "RESET", "[reset]", "[Reset]", "[RESET]", "restart", "Restart", "RESTART", "[restart]", "[Restart]", "[RESTART]"]) { "reset" }
+    else if is_alias(key, ["help", "Help", "HELP", "[help]", "[Help]", "[HELP]"]) { "help" }
+    else { key }
+
+help_text : Str
+help_text = "Help (?/help): W/S/up/down pick policy row | A/D/left/right adjust | H/hint best nudge (3/day) | N/step 1 tick | G/run whole day | E/edit rewind after end | V/level cycle difficulty before stepping (keeps policy) | undo | next/rematch after end (win = harder) | reset/restart keeps policy"
+
+# Hint simulates the whole day for every one-step policy change and
+# applies the best improving nudge through the normal tape keys.
+hint_step : Model -> Model
+hint_step = |m| {
+    wait_for = |policy| {
+        sim = run_out(policy, m.difficulty, fresh_sim(m.seed, m.difficulty))
+        total_wait(sim.riders, sim.clock)
+    }
+    current = wait_for(m.policy)
+    best = List.fold([0, 1, 2, 3, 4, 5, 6, 7], { row: 9, key: "d", wait: current }, |acc, i| {
+        row = i / 2
+        key = if i % 2 == 0 { "a" } else { "d" }
+        v = policy_value(m.policy, row)
+        changed = if key == "d" and v < limit(m, row) { v + 1 } else if key == "a" and v > 0 { v - 1 } else { v }
+        if changed == v {
+            acc
+        } else {
+            wait = wait_for(with_value(m.policy, row, changed))
+            if wait < acc.wait { { row, key, wait } } else { acc }
+        }
+    })
+    if best.row == 9 {
+        m
+    } else {
+        moved = List.fold([0, 1, 2, 3], m, |state, _|
+            if state.cursor < best.row { pick_row(state, "s") }
+            else if state.cursor > best.row { pick_row(state, "w") }
+            else { state })
+        nudge(moved, best.key)
+    }
+}
+
+## Hints are capped per day so hint-farming cannot tune the whole policy.
+## Each applied hint leaves a ":" marker in the tape ahead of its moves, so
+## the count survives snapshot/restore and undoing the nudge comes first.
+hint_limit : U64
+hint_limit = 3
+
+hint_count : Model -> U64
+hint_count = |m| List.count_if(Str.to_utf8(m.path), |b| b == 58)
+
+## Rejected input is never silent: a one-char marker joins the tape and the
+## notice line reads it back, so feedback also survives snapshot/restore.
+## Repeating the same rejection does not grow the tape. Markers: "!" unknown,
+## "@" not available now, "#" next too early, "$" at a limit, "%" hint found
+## nothing, "*" hint limit, "&" nothing to undo.
+append_marker : Model, Str -> Model
+append_marker = |m, marker|
+    if Str.count_utf8_bytes(m.path) >= max_path { m } else { { ..m, path: "${m.path}${marker}" } }
+
+reject : Model, Str -> Model
+reject = |m, marker| if Str.ends_with(m.path, marker) { m } else { append_marker(m, marker) }
+
+## The tape that rebuilds a policy and cursor from the baseline, so reset,
+## level and next can keep the player's setup inside the same ED1 snapshot.
+setup_path : Policy, U64 -> Str
+setup_path = |p, cursor|
+    if p == baseline_policy and cursor == 0 { "" }
+    else {
+        wd_part = if p.wd == 0 { "a" } else { Str.repeat("d", p.wd - 1) }
+        "${wd_part}s${Str.repeat("d", p.wl)}s${Str.repeat("d", p.wr)}s${Str.repeat("d", p.park)}${Str.repeat("w", 3 - cursor)}"
+    }
+
+## A fresh day at seed/difficulty carrying the tuned policy and cursor.
+## The park floor is clamped to the new tower; hint markers ride along
+## (ahead of the tuning tape) unless the caller refreshes them for a new day.
+carry_setup : Model, U64, U64, Str -> Model
+carry_setup = |m, seed, difficulty, markers| {
+    base = start(seed, difficulty)
+    park = if m.policy.park > floors(difficulty) { floors(difficulty) } else { m.policy.park }
+    policy = { ..m.policy, park }
+    { ..base, policy, cursor: m.cursor, path: "${markers}${setup_path(policy, m.cursor)}" }
+}
+
+hint_markers : Model -> Str
+hint_markers = |m| Str.repeat(":", hint_count(m))
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, key| step(m, normalize(key))
+
+step : Model, Str -> Model
+step = |m, key|
+    if key == "reset" { carry_setup(m, m.seed, m.difficulty, hint_markers(m)) }
+    else if key == "help" or key == "?" { m }
+    else if key == "next" {
+        if m.phase == "in_progress" { reject(m, "#") }
+        else {
+            harder = if m.phase == "won" and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
+            carry_setup(m, m.seed + 1, harder, "")
+        }
+    }
+    else if key == "undo" {
+        if m.path == "" { reject(m, "&") }
+        else {
+            kept = match Str.from_utf8(List.drop_last(Str.to_utf8(m.path), 1)) { Ok(t) => t Err(_) => "" }
+            play(start(m.seed, m.difficulty), kept)
+        }
+    }
+    else if key == ":" { append_marker(m, ":") }
+    else if is_alias(key, ["!", "@", "#", "$", "%", "*", "&"]) { reject(m, key) }
     else if Str.count_utf8_bytes(m.path) >= max_path { m }
     else if m.phase != "in_progress" {
-        if key == "e" { { ..rewind(m), path: "${m.path}e" } } else { m }
+        if key == "e" { { ..rewind(m), path: "${m.path}e" } }
+        else if is_alias(key, ["w", "s", "a", "d", "h", "n", "g", "v"]) { reject(m, "@") }
+        else { reject(m, "!") }
     }
     else if key == "n" { settle({ ..m, path: "${m.path}n" }, advance(m.policy, m.difficulty, as_sim(m))) }
     else if key == "g" { settle({ ..m, path: "${m.path}g" }, run_out(m.policy, m.difficulty, as_sim(m))) }
-    else if m.clock != 0 { m }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "s" { pick_row(m, key) }
-    else if key == "a" or key == "d" { nudge(m, key) }
-    else { m }
+    else if key == "e" { reject(m, "@") }
+    else if m.clock != 0 {
+        if is_alias(key, ["w", "s", "a", "d", "h", "v"]) { reject(m, "@") } else { reject(m, "!") }
+    }
+    else if key == "v" { carry_setup(m, m.seed, 1 + m.difficulty % 3, hint_markers(m)) }
+    else if key == "h" {
+        if hint_count(m) >= hint_limit { reject(m, "*") }
+        else {
+            hinted = hint_step({ ..m, path: "${m.path}:" })
+            if hinted.policy == m.policy { reject(m, "%") } else { hinted }
+        }
+    }
+    else if key == "w" or key == "s" {
+        moved = pick_row(m, key)
+        if moved == m { reject(m, "$") } else { moved }
+    }
+    else if key == "a" or key == "d" {
+        nudged = nudge(m, key)
+        if nudged == m { reject(m, "$") } else { nudged }
+    }
+    else { reject(m, "!") }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 my_wait : Model -> U64
 my_wait = |m| total_wait(m.riders, m.clock)
@@ -357,12 +500,22 @@ policy_line = |m, row| {
 }
 
 ## The message line is worked out from the state, so a replay shows the same.
+## A rejection marker at the end of the tape speaks first.
 notice : Model -> Str
 notice = |m| {
     mine = my_wait(m)
-    if m.phase == "won" { "Your policy saved ${(m.baseline - mine).to_str()} ticks of waiting!" }
-    else if m.phase == "lost" and mine == m.baseline { "Same as the baseline. E edits the policy." }
-    else if m.phase == "lost" { "${(mine - m.baseline).to_str()} ticks worse than the baseline. E edits the policy." }
+    if Str.ends_with(m.path, "!") { "Unknown command. Type help for the controls." }
+    else if Str.ends_with(m.path, "@") { "Not available now: tune before stepping; edit/next after the day ends." }
+    else if Str.ends_with(m.path, "#") { "Next is available after the day ends - run G first." }
+    else if Str.ends_with(m.path, "$") { "Already at the limit for that row or setting." }
+    else if Str.ends_with(m.path, "%") { "Hint found no improving nudge - tune by hand." }
+    else if Str.ends_with(m.path, "*") { "Hint limit reached (${hint_limit.to_str()} a day; next refreshes hints)." }
+    else if Str.ends_with(m.path, "&") { "Nothing to undo yet." }
+    else if Str.ends_with(m.path, ":") { "Hints used: ${hint_count(m).to_str()}/${hint_limit.to_str()}." }
+    else if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { "Tape full: undo, reset or help still work." }
+    else if m.phase == "won" { "Your policy saved ${(m.baseline - mine).to_str()} ticks of waiting! Next deals a harder day." }
+    else if m.phase == "lost" and mine == m.baseline { "Same as the baseline - a tie loses. E edits the policy, next rematches." }
+    else if m.phase == "lost" { "${(mine - m.baseline).to_str()} ticks worse than the baseline. E edits the policy, next rematches." }
     else if m.clock == 0 { "Tune the policy, then N steps a tick or G runs the day." }
     else { "Running. N steps a tick, G runs to the end." }
 }
@@ -371,13 +524,27 @@ view : Model -> Str
 view = |m| {
     tower = Str.join_with(List.map(RocList.indices(floors(m.difficulty)), |i| floor_line(m, floors(m.difficulty) - 1 - i)), "\n")
     rules = Str.join_with(List.map(RocList.indices(4), |row| policy_line(m, row)), "\n")
-    status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}"
+    status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}  Goal beat ${m.baseline.to_str()}"
+    hints_left = if hint_count(m) >= hint_limit { 0 } else { hint_limit - hint_count(m) }
+    goal = "Goal: finish with total wait under ${m.baseline.to_str()} - a tie loses. Hints left ${hints_left.to_str()}."
     hint =
-        if m.phase != "in_progress" { "E edit policy" }
-        else if m.clock != 0 { "N step  G run" }
-        else if m.path == "" { "W/S pick  A/D change  N step  G run  V level" }
-        else { "W/S pick  A/D change  N step  G run" }
-    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${notice(m)}\n${hint}"
+        if m.phase != "in_progress" { "E edit policy  next/rematch for a new day  reset keeps policy" }
+        else if m.clock != 0 { "N step  G run  undo" }
+        else { "W/S pick  A/D change  H hint  N step  G run  V level" }
+    saved = if m.baseline > my_wait(m) { m.baseline - my_wait(m) } else { 0 }
+    grade =
+        if m.phase == "lost" { " grade F" }
+        else if m.phase != "won" { "" }
+        else if saved * 4 >= m.baseline { " grade S" }
+        else if saved * 8 >= m.baseline { " grade A" }
+        else if saved * 20 >= m.baseline { " grade B" }
+        else { " grade C" }
+    danger =
+        if Str.count_utf8_bytes(m.path) >= max_path { "\nDANGER: tape full (${max_path.to_str()} keys) - undo, reset, next or help still work." }
+        else if m.phase == "in_progress" and m.clock > 0 and my_wait(m) >= m.baseline { "\nDANGER: wait ${my_wait(m).to_str()} already reaches the baseline ${m.baseline.to_str()} - this day cannot win; undo, or run it out and edit/next." }
+        else if m.phase == "in_progress" and longest_wait(m.riders, m.clock) >= 20 { "\nDANGER: a rider has waited ${longest_wait(m.riders, m.clock).to_str()} ticks!" }
+        else { "" }
+    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${grade}\n${tower}\n${rules}\n${status}\n${goal}\n${notice(m)}${danger}\n${hint}\n[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level] [Reset] [Help]\n${help_text}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -395,7 +562,9 @@ play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the day, the policy and the run.
+# input plus hint/rejection markers, so restore rebuilds the day, the
+# policy, the run and the feedback line. Format is unchanged (ED1), and
+# legacy tapes replay exactly as before.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("ED1", m.seed, m.difficulty, m.path)
 
@@ -428,7 +597,7 @@ expect {
 expect start(7, 1).baseline == 67 and play(start(7, 1), "g").clock == 60 and play(start(7, 1), "g").phase == "lost"
 expect {
     tuned = play(start(7, 1), "dsdsdddsdg")
-    tuned.policy == { wd: 2, wl: 1, wr: 3, park: 1 } and my_wait(tuned) == 80 and tuned.clock == 55 and notice(tuned) == "13 ticks worse than the baseline. E edits the policy."
+    tuned.policy == { wd: 2, wl: 1, wr: 3, park: 1 } and my_wait(tuned) == 80 and tuned.clock == 55 and notice(tuned) == "13 ticks worse than the baseline. E edits the policy, next rematches."
 }
 expect {
     rush = play(start(3, 3), "sddsdddddsdg")
@@ -442,14 +611,123 @@ expect {
     again = play(init(0), "ge")
     again.clock == 0 and again.phase == "in_progress" and again.riders == init(0).riders and again.path == "ge" and play(again, "ddg").policy.wd == 3
 }
-expect play(init(0), "nd").policy == baseline_policy and play(init(0), "nd").path == "n" and play(init(0), "gd") == play(init(0), "g")
-expect play(init(0), "aa").policy.wd == 0 and play(init(0), "aa").path == "a" and play(init(0), "w").path == ""
-expect play(init(0), "sssdddddddddddd").policy.park == 10 and play(init(0), "sssdddddddddddd").path == "sssdddddddddd" and play(init(0), "ssss").cursor == 3
-expect play(init(0), "v").difficulty == 3 and play(init(0), "sv").difficulty == 2 and play(init(0), "vvv") == init(0)
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and init(95) == init(5)
+expect play(init(0), "nd").policy == baseline_policy and play(init(0), "nd").path == "n@" and play(init(0), "gd").path == "g@" and play(init(0), "gd").phase == "lost"
+expect play(init(0), "aa").policy.wd == 0 and play(init(0), "aa").path == "a$" and play(init(0), "w").path == "$"
+expect play(init(0), "sssdddddddddddd").policy.park == 10 and play(init(0), "sssdddddddddddd").path == "sssdddddddddd$" and play(init(0), "ssss").cursor == 3
+expect play(init(0), "v").difficulty == 3 and play(init(0), "sv").difficulty == 3 and play(init(0), "sv").cursor == 1 and play(init(0), "vvv") == init(0)
+expect update(play(init(0), route_zero), 1, "reset").policy == play(init(0), route_zero).policy and update(play(init(0), route_zero), 1, "reset").clock == 0 and restore(snapshot(update(play(init(0), route_zero), 1, "reset"))) == update(play(init(0), route_zero), 1, "reset") and init(95) == init(5)
 expect restore(snapshot(play(start(3, 1), "sdnnn"))) == play(start(3, 1), "sdnnn") and restore("${snapshot(play(init(0), "sd"))}q") == init(0)
 expect restore("ED1104") == init(0) and restore("ED1002") == init(0) and restore("ED1") == init(0) and restore("bad") == init(0)
 expect Str.contains(view(init(0)), "ELEVATOR DISPATCH  Normal  tick 0  0 pts\n 9 |  .  |  .  |  .  |\n")
-expect Str.contains(view(init(0)), " 0 | A0- | B0- | C0- |\n> Distance weight 1\n  Load weight 0\n  Reverse penalty 0\n  Idle cars park at stay\nDelivered 0 of 36  Wait 0  Longest 0  Baseline 114\n")
+expect Str.contains(view(init(0)), " 0 | A0- | B0- | C0- |\n> Distance weight 1\n  Load weight 0\n  Reverse penalty 0\n  Idle cars park at stay\nDelivered 0 of 36  Wait 0  Longest 0  Baseline 114  Goal beat 114\n")
 expect Str.contains(view(play(init(0), "sssdd")), "> Idle cars park at floor 1") and Str.contains(view(play(init(0), route_zero)), "Your policy saved 50 ticks of waiting!")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1500")
+
+# Lane SA: word/button aliases replay as the canonical tape keys.
+expect update(init(0), 1, "run") == update(init(0), 1, "g")
+    and update(init(0), 1, "down") == update(init(0), 1, "s")
+    and restore(snapshot(update(init(0), 1, "run"))) == update(init(0), 1, "g")
+    and Str.contains(view(init(0)), "[Step] [Run]")
+
+# Lane SM: hint applies a simulated improving nudge, undo/next/grade.
+expect {
+    hinted = update(init(0), 1, "hint")
+    hinted.policy != init(0).policy and restore(snapshot(hinted)) == hinted
+    and update(hinted, 1, "undo").policy == init(0).policy
+    and Str.contains(view(init(0)), "[Hint]")
+    and update(init(0), 1, "next").path == "#"
+    and update(play(init(0), route_zero), 1, "next").seed == 1
+    and update(play(init(0), route_zero), 1, "next").difficulty == 3
+    and update(play(init(0), route_zero), 1, "next").policy == play(init(0), route_zero).policy
+    and Str.contains(view(play(init(0), route_zero)), "grade S")
+    and update(play(start(3, 1), "g"), 1, "reset") == start(3, 1)
+}
+
+# Oracle: help, ?, and [help] are non-mutating across tuning, mid-day, and
+# finished states (never touching path/snapshot) and appear in view.
+expect {
+    m0 = init(0)
+    mid = play(m0, "sdnn")
+    done = play(m0, route_zero)
+    v = view(m0)
+    update(m0, 1, "help") == m0
+    and update(m0, 1, "?") == m0
+    and update(m0, 1, "[help]") == m0
+    and update(mid, 1, "help") == mid
+    and update(mid, 1, "?") == mid
+    and update(done, 1, "help") == done
+    and snapshot(update(mid, 1, "help")) == snapshot(mid)
+    and update(mid, 1, "help").path == "sdnn"
+    and Str.contains(v, "[Help]")
+    and Str.contains(v, "Help (?/help):")
+    and Str.contains(v, "H/hint best nudge")
+}
+
+# Lane WG: every declared button label and capitalised key is a live command.
+expect update(init(0), 1, "[Down]") == update(init(0), 1, "s")
+    and update(init(0), 1, "D") == update(init(0), 1, "d")
+    and update(init(0), 1, "[Step]") == update(init(0), 1, "n")
+    and update(init(0), 1, "[Run]") == play(init(0), "g")
+    and update(init(0), 1, "[Help]") == init(0)
+    and update(init(0), 1, "LEVEL").difficulty == 3
+    and update(init(0), 1, "W") == update(init(0), 1, "w")
+    and Str.contains(view(init(0)), "[Reset] [Help]")
+
+# Lane WG: rejected input answers back and survives snapshot/restore.
+expect {
+    unknown = update(init(0), 1, "xyz")
+    locked = play(init(0), "nd")
+    early_next = update(init(0), 1, "Rematch")
+    empty_undo = update(init(0), 1, "undo")
+    unknown.path == "!" and Str.contains(notice(unknown), "Unknown command")
+    and restore(snapshot(unknown)) == unknown
+    and Str.contains(notice(locked), "Not available now")
+    and restore(snapshot(locked)) == locked
+    and early_next.path == "#" and Str.contains(notice(early_next), "after the day ends")
+    and empty_undo.path == "&" and Str.contains(notice(empty_undo), "Nothing to undo")
+    and update(play(init(0), route_zero), 1, "[Step]").path == "${route_zero}@"
+}
+
+# Lane WG: win escalates, loss rematches, reset/level keep the setup.
+expect {
+    won = play(init(0), route_zero)
+    lost = play(init(0), "g")
+    tuned_lost = play(start(7, 1), "dsdsdddsdg")
+    levelled = update(play(init(0), "sd"), 1, "level")
+    won.phase == "won" and lost.phase == "lost" and tuned_lost.phase == "lost"
+    and update(won, 1, "next").difficulty == 3 and update(won, 1, "next").seed == 1
+    and restore(snapshot(update(won, 1, "next"))) == update(won, 1, "next")
+    and update(lost, 1, "next") == start(1, 2)
+    and update(tuned_lost, 1, "next").difficulty == 1
+    and update(tuned_lost, 1, "next").policy == tuned_lost.policy
+    and restore(snapshot(update(tuned_lost, 1, "next"))) == update(tuned_lost, 1, "next")
+    and levelled.difficulty == 3 and levelled.policy.wl == 1 and levelled.cursor == 1
+    and restore(snapshot(levelled)) == levelled
+    and update(won, 1, "[Reset]").policy == won.policy
+    and update(won, 1, "[Reset]").phase == "in_progress"
+}
+
+# Lane WG: hint cap, doomed-day danger, goal line and lost grade.
+expect {
+    h1 = update(init(0), 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h3 = update(h2, 1, "hint")
+    h4 = update(h3, 1, "hint")
+    h5 = update(h4, 1, "hint")
+    hint_count(h5) <= 3 and h5.policy == h4.policy
+}
+expect {
+    h1 = update(init(0), 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h3 = update(h2, 1, "hint")
+    h4 = update(h3, 1, "hint")
+    h5 = update(h4, 1, "hint")
+    restore(snapshot(h5)) == h5
+}
+expect {
+    blind_mid = play(init(0), "a${Str.repeat("n", 50)}")
+    blind_mid.phase == "in_progress" and Str.contains(view(blind_mid), "DANGER:")
+}
+expect Str.contains(view(init(0)), "Goal: finish with total wait under 114 - a tie loses.")
+    and Str.contains(view(play(init(0), "g")), "grade F")
+    and Str.contains(view(play(init(0), route_zero)), "grade S")

@@ -66,9 +66,33 @@
       "name": "android",
       "session": "sessions/android.jsonl",
       "statement": {
-        "presents": ["event", "form_result_status", "module_info", "snapshot", "view"],
-        "providers": [],
-        "sends": ["chat", "form_result", "info", "input", "join", "paste", "pointer", "resize"],
+        "presents": [
+          "document",
+          "documents",
+          "event",
+          "form_result_status",
+          "module_info",
+          "provider_request",
+          "records",
+          "snapshot",
+          "view"
+        ],
+        "providers": ["client.notify"],
+        "sends": [
+          "chat",
+          "document",
+          "documents",
+          "form_result",
+          "info",
+          "input",
+          "join",
+          "paste",
+          "pointer",
+          "provider_offer",
+          "provider_reply",
+          "records",
+          "resize"
+        ],
         "workflow": ["join", "pointer", "resize", "paste"]
       }
     }

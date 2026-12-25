@@ -24,9 +24,22 @@ face pairs are dealt onto those pairs in a seeded order, so every deal can
 be cleared. The same seed always gives the same deal.
 
 When no free pair matches, `shuffle` re-deals the faces still on the layout
-the same way, so the rest can be cleared again. When no arrangement can
-clear the remaining tiles (for example two tiles left stacked), the game is
-lost. `undo` takes back the last removal or shuffle.
+the same way, so the rest can be cleared again. Shuffles are capped per deal
+(3 at level 1, 2 at level 2, 1 from level 3) and cost 50, then 100, and so
+on. When no arrangement can clear the remaining tiles (for example two
+tiles left stacked), or no shuffles are left, the game is lost; `resign`
+loses it on purpose. `undo` takes back the last removal or shuffle for 25.
+
+Clearing a deal and typing `next` banks the deal score and raises the
+level, which also shrinks the hint cap (6 at level 1 down to 2 from level
+5). `next` after a loss deals again at the same level with nothing banked.
+Pairs pay 100 and clearing pays 500 plus 100 per level above the first
+(capped); hints cost 150, 250, and so on and select one tile of a free pair
+without naming its partner. `reset` re-deals the same seed at the same
+level for 200, and `new <seed>` after play has started keeps the level and
+banked score for 200, so neither wipes the campaign. Costs are never
+refunded by undo. The view shows GOAL and DANGER lines, the live score and
+a projected grade (S for a deal with no hints, shuffles or undos).
 
 ## Controls
 
@@ -36,7 +49,7 @@ Position ids are 1 to 144, in layer, row and column order.
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | stdio, text | `match <id> <id>` removes a free matching pair                                                                                                                  |
 | stdio, text | `select <id>`; selecting a matching free tile removes the pair, the same tile deselects                                                                         |
-| stdio, text | `deselect`, `undo`, `shuffle` (only when no free pair matches), `reset`, `new <seed>`                                                                           |
+| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                     |
 | web, world  | Primary click selects the topmost tile under the pointer; secondary click deselects. `x` is the half-tile column (0 to 29) and `y` the half-tile row (0 to 15). |
 
 The text view draws the layout from above in half-tile cells: a tile's
@@ -46,23 +59,37 @@ free tile as `id:face`. Faces are `p1`-`p9` dots, `s1`-`s9` bamboo, `m1`-`m9`
 characters, `We` `Ws` `Ww` `Wn` winds, `Dr` `Dg` `Dw` dragons, `F1`-`F4`
 flowers and `S1`-`S4` seasons.
 
-Illegal moves (a removed, blocked or unknown tile, a pair that does not
-match, a shuffle while a pair is open, an undo with nothing to undo,
-malformed input, or any move after the game ends) leave the state
-unchanged.
+Commands are canonicalised: case, surrounding brackets or punctuation,
+extra spaces, leading zeroes and aliases (`h`, `u`, `sh`, `d`, `r`, `n`,
+`sel`, `m`) are accepted, and the view ends with a state-aware
+`Buttons: [hint] [resign] [help]` row whose labels work typed exactly,
+brackets included, on the default-controls deck, in the text box and in
+the Quake terminal alike. Only buttons that do something right now are
+listed. Illegal moves (a removed, blocked or unknown tile, a pair that
+does not match, a shuffle while a pair is open, an undo with nothing to
+undo, malformed input, or any move after the game ends) change nothing
+but the `Notice:` line, which explains the rejection.
 
 ## State
 
 `snapshot` encodes a JSON `version: 1` object with `version`, `seed`,
-`history`, `left`, `selected`, `shuffles`, `won`, and `lost`; it stores no
-faces. `restore` validates `version == 1` and numeric `seed`, re-deals and
-replays `history`, and checks `left`, `selected`, `shuffles`, `won`, and
-`lost` against the replayed state; otherwise it falls back to `init(0)`.
+`history`, `left`, `selected`, `shuffles`, `won`, `lost`, and the additive
+campaign fields `level`, `banked`, `resets`, and `reseeds`; it stores no
+faces. `restore` validates `version == 1` and numeric `seed`, bounds the
+campaign fields (level 1 to 99, banked no more than earlier levels could
+have paid, capped resets/reseeds and history, canonical history entries
+only), re-deals and replays `history`, and checks `left`, `selected`,
+`shuffles`, `won`, and `lost` against the replayed state; otherwise it
+falls back to `init(0)`. Legacy snapshots without the campaign fields
+restore as level 1 with nothing banked. The notice is re-derived by the
+replay, so a rejection notice is not persisted.
 
 `records` emits JSON containing `app_id` (`"mahjong-solitaire"`), `seed`,
 `tiles` (each remaining tile as `{ id, x, y, z, face, free }`, with `face`
 set to `"??"` while covered), `left`, `selected` (`0` when none), `has_pair`,
-`shuffles`, `can_undo`, `moves`, `won`, `lost`, and `app_result` (`app_id`,
+`shuffles`, `can_undo`, `score`, `level`, `banked`, `grade`, `hints`,
+`hints_left`, `shuffles_left`, `undos`, `resets`, `reseeds`, `notice`,
+`moves`, `won`, `lost`, and `app_result` (`app_id`,
 `result_kind: "completion"`, `players: ["player"]`, `outcome: "won" | "lost"
 | "in_progress"`, `summary`).
 
@@ -76,7 +103,7 @@ In `app.toml`, `mahjong-solitaire` declares `route = "/mahjong-solitaire"`,
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`game/Game.roc` contains 17 `expect` checks):
+`game/Game.roc` contains 22 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/mahjong-solitaire/game/main.roc

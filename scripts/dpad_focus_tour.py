@@ -9,6 +9,7 @@ action is explicitly authorized; private fields never projected).
 Host wiring (TV remote, simulator, companion transport) stays on the
 umbrella; this module is the host-independent decision core.
 """
+
 from __future__ import annotations
 
 from collections import deque

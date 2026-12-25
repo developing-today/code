@@ -34,3 +34,4 @@ Before `pg_rewind` can operate on a target cluster:
 ## Primary Sources
 
 - [PostgreSQL Documentation: pg_rewind](https://www.postgresql.org/docs/current/app-pgrewind.html)
+  - WAL segments _prior_ to divergence are **not** copied; WAL segments generated _after_ divergence are copied in full, along with all non-relation and configuration files.

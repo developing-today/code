@@ -69,11 +69,13 @@ def validate_pipeline(config):
         if shared_r:
             findings.append(
                 f"profiles pipeline shares receiver(s) {sorted(shared_r)} "
-                f"with {name} pipeline: not isolated")
+                f"with {name} pipeline: not isolated"
+            )
         if shared_e:
             findings.append(
                 f"profiles pipeline shares exporter(s) {sorted(shared_e)} "
-                f"with {name} pipeline: not isolated")
+                f"with {name} pipeline: not isolated"
+            )
 
     for name in sorted(prof_receivers):
         receiver = receivers.get(name) or {}
@@ -92,60 +94,66 @@ def validate_pipeline(config):
                 findings.append(
                     f"profiles receiver {name} endpoint {endpoint} uses "
                     f"production OTLP port {port}: profiles must land on "
-                    "a separate collector/endpoint")
+                    "a separate collector/endpoint"
+                )
 
     processors = list(profiles.get("processors") or [])
     for required in ("memory_limiter", "batch"):
-        if not any(p == required or p.startswith(required + "/")
-                   for p in processors):
-            findings.append(
-                f"profiles pipeline missing {required} processor")
+        if not any(p == required or p.startswith(required + "/") for p in processors):
+            findings.append(f"profiles pipeline missing {required} processor")
 
     correlation = profiles.get("correlation") or {}
     resource_keys = correlation.get("resource_keys") or []
     if "service.name" not in resource_keys:
-        findings.append(
-            "profiles correlation must require Resource service.name")
+        findings.append("profiles correlation must require Resource service.name")
     if not correlation.get("span_correlation"):
         findings.append(
             "profiles correlation must enable trace_id/span_id span "
-            "correlation so a profile links to its trace")
+            "correlation so a profile links to its trace"
+        )
     return findings
 
 
-def overhead_verdict(baseline, candidate,
-                     runtime_budget_pct=DEFAULT_RUNTIME_BUDGET_PCT,
-                     build_budget_pct=DEFAULT_BUILD_BUDGET_PCT):
+def overhead_verdict(
+    baseline,
+    candidate,
+    runtime_budget_pct=DEFAULT_RUNTIME_BUDGET_PCT,
+    build_budget_pct=DEFAULT_BUILD_BUDGET_PCT,
+):
     """Judge paired measurements; refuse missing/non-positive numbers."""
-    verdict = {"go": False, "runtime_overhead_pct": None,
-               "build_overhead_pct": None, "reason": ""}
+    verdict = {
+        "go": False,
+        "runtime_overhead_pct": None,
+        "build_overhead_pct": None,
+        "reason": "",
+    }
     for label, pair in (("baseline", baseline), ("candidate", candidate)):
         for axis in ("build_seconds", "runtime_seconds"):
             value = (pair or {}).get(axis)
             if not isinstance(value, (int, float)) or value <= 0:
                 verdict["reason"] = (
                     f"{label} {axis} missing or non-positive: "
-                    "overhead unmeasured, no-go by default")
+                    "overhead unmeasured, no-go by default"
+                )
                 return verdict
-    runtime = (candidate["runtime_seconds"] / baseline["runtime_seconds"]
-               - 1.0) * 100.0
-    build = (candidate["build_seconds"] / baseline["build_seconds"]
-             - 1.0) * 100.0
+    runtime = (candidate["runtime_seconds"] / baseline["runtime_seconds"] - 1.0) * 100.0
+    build = (candidate["build_seconds"] / baseline["build_seconds"] - 1.0) * 100.0
     verdict["runtime_overhead_pct"] = round(runtime, 3)
     verdict["build_overhead_pct"] = round(build, 3)
     if runtime > runtime_budget_pct:
         verdict["reason"] = (
-            f"runtime overhead {runtime:.2f}% exceeds "
-            f"{runtime_budget_pct}% budget")
+            f"runtime overhead {runtime:.2f}% exceeds {runtime_budget_pct}% budget"
+        )
     elif build > build_budget_pct:
         verdict["reason"] = (
-            f"build-time overhead {build:.2f}% exceeds "
-            f"{build_budget_pct}% budget")
+            f"build-time overhead {build:.2f}% exceeds {build_budget_pct}% budget"
+        )
     else:
         verdict["go"] = True
         verdict["reason"] = (
             f"runtime {runtime:+.2f}% and build {build:+.2f}% within "
-            "budget: force-frame-pointers acceptable for profiling")
+            "budget: force-frame-pointers acceptable for profiling"
+        )
     return verdict
 
 
@@ -155,41 +163,60 @@ GOOD_CONFIG = {
         "otlp/profiles": {"protocols": {"grpc": {"endpoint": "0.0.0.0:14317"}}},
     },
     "exporters": {"otlp/prod": {}, "otlp/profiles": {}},
-    "service": {"pipelines": {
-        "traces": {"receivers": ["otlp"], "processors": ["batch"],
-                   "exporters": ["otlp/prod"]},
-        "profiles": {
-            "receivers": ["otlp/profiles"],
-            "processors": ["memory_limiter", "batch"],
-            "exporters": ["otlp/profiles"],
-            "correlation": {"resource_keys": ["service.name"],
-                            "span_correlation": True},
-        },
-    }},
+    "service": {
+        "pipelines": {
+            "traces": {
+                "receivers": ["otlp"],
+                "processors": ["batch"],
+                "exporters": ["otlp/prod"],
+            },
+            "profiles": {
+                "receivers": ["otlp/profiles"],
+                "processors": ["memory_limiter", "batch"],
+                "exporters": ["otlp/profiles"],
+                "correlation": {
+                    "resource_keys": ["service.name"],
+                    "span_correlation": True,
+                },
+            },
+        }
+    },
 }
 
 
 def _self_check() -> None:
     assert validate_pipeline(GOOD_CONFIG) == []
     assert validate_pipeline({})
-    shared = {"service": {"pipelines": {
-        "traces": {"receivers": ["otlp"], "exporters": ["x"]},
-        "profiles": {"receivers": ["otlp"], "exporters": ["x"],
-                     "processors": ["memory_limiter", "batch"],
-                     "correlation": {"resource_keys": ["service.name"],
-                                     "span_correlation": True}}}},
-        "receivers": {"otlp": {"endpoint": "0.0.0.0:4317"}}}
+    shared = {
+        "service": {
+            "pipelines": {
+                "traces": {"receivers": ["otlp"], "exporters": ["x"]},
+                "profiles": {
+                    "receivers": ["otlp"],
+                    "exporters": ["x"],
+                    "processors": ["memory_limiter", "batch"],
+                    "correlation": {
+                        "resource_keys": ["service.name"],
+                        "span_correlation": True,
+                    },
+                },
+            }
+        },
+        "receivers": {"otlp": {"endpoint": "0.0.0.0:4317"}},
+    }
     findings = validate_pipeline(shared)
     assert any("not isolated" in f for f in findings), findings
     assert any("production OTLP port" in f for f in findings), findings
-    go = overhead_verdict({"build_seconds": 100, "runtime_seconds": 50},
-                          {"build_seconds": 105, "runtime_seconds": 51})
+    go = overhead_verdict(
+        {"build_seconds": 100, "runtime_seconds": 50},
+        {"build_seconds": 105, "runtime_seconds": 51},
+    )
     assert go["go"], go
-    assert not overhead_verdict({"build_seconds": 100, "runtime_seconds": 50},
-                                {"build_seconds": 101,
-                                 "runtime_seconds": 60})["go"]
-    assert not overhead_verdict({}, {"build_seconds": 1,
-                                     "runtime_seconds": 1})["go"]
+    assert not overhead_verdict(
+        {"build_seconds": 100, "runtime_seconds": 50},
+        {"build_seconds": 101, "runtime_seconds": 60},
+    )["go"]
+    assert not overhead_verdict({}, {"build_seconds": 1, "runtime_seconds": 1})["go"]
     print("otlp_profiles_pipeline_check self-check ok")
 
 

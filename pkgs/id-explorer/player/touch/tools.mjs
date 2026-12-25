@@ -155,13 +155,60 @@ export function readJob(line) {
   return { name, commands, fields };
 }
 
+/** Safely coerce an arbitrary value to a string without throwing. */
+export function safeText(value, fallback = "") {
+  if (value === null || value === undefined) return fallback;
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
 /** The commands a filled-in job sends. */
-export function jobCommands({ commands, fields }, values = fields.map(field => field.start)) {
-  const clean = i => fields[i].large ? String(values[i]).replaceAll("\r", "") : String(values[i]).trim();
+export function jobCommands(job, values) {
+  const fields = Array.isArray(job?.fields) ? job.fields : [];
+  const commands = Array.isArray(job?.commands) ? job.commands : [];
+  const vals = values === undefined
+    ? fields.map(field => {
+      try {
+        return field?.start ?? "";
+      } catch {
+        return "";
+      }
+    })
+    : (Array.isArray(values) ? values : []);
+  const clean = i => {
+    const field = fields[i];
+    if (!field || typeof field !== "object") return "";
+    let raw;
+    try {
+      raw = vals[i] ?? "";
+    } catch {
+      return "";
+    }
+    let large = false;
+    try {
+      large = Boolean(field.large);
+    } catch {
+      large = false;
+    }
+    return large ? safeText(raw).replaceAll("\r", "") : safeText(raw).trim();
+  };
   return commands.flatMap(pieces => {
-    const many = pieces.find(piece => typeof piece === "number" && fields[piece].lines);
+    if (!Array.isArray(pieces)) return [];
+    const many = pieces.find(piece => {
+      if (typeof piece !== "number" || !Number.isInteger(piece)) return false;
+      try {
+        return Boolean(fields[piece]?.lines);
+      } catch {
+        return false;
+      }
+    });
     const build = line => {
-      const text = pieces.map(piece => typeof piece !== "number" ? piece : piece === many ? line : clean(piece)).join("");
+      const text = pieces
+        .map(piece => (typeof piece !== "number" ? safeText(piece) : piece === many ? safeText(line) : clean(piece)))
+        .join("");
       return many === undefined ? text.trim() : text;
     };
     return many === undefined ? [build()] : clean(many).split("\n").map(build);

@@ -34,18 +34,21 @@ def evaluate_pvc(pvc, now_epoch, grace_seconds=DEFAULT_GRACE_SECONDS):
     if mstatus is not None and mstatus not in VALID_STATUSES:
         return "unknown", [
             f"{name}: unrecognized modifyVolumeStatus.status "
-            f"{mstatus!r} (expected one of {VALID_STATUSES})"]
+            f"{mstatus!r} (expected one of {VALID_STATUSES})"
+        ]
     if mstatus == "Infeasible":
         target = modify.get("targetVolumeAttributesClassName", desired)
         return "infeasible", [
             f"{name}: volume modification to {target!r} is "
             "Infeasible; operator action required (distinct from "
-            "in-progress modification)"]
+            "in-progress modification)"
+        ]
     if desired == current:
         if mstatus in ("Pending", "InProgress"):
             return "modifying", [
                 f"{name}: modifyVolumeStatus {mstatus} but current "
-                "class already equals desired; stale status"]
+                "class already equals desired; stale status"
+            ]
         return "converged", []
 
     # Desired != current: a modification should be under way.
@@ -53,7 +56,8 @@ def evaluate_pvc(pvc, now_epoch, grace_seconds=DEFAULT_GRACE_SECONDS):
         return "diverged", [
             f"{name}: currentVolumeAttributesClassName {current!r} "
             f"diverges from spec {desired!r} with no "
-            "modifyVolumeStatus; controller not acting"]
+            "modifyVolumeStatus; controller not acting"
+        ]
     started = modify.get("startedAtEpoch")
     if started is None:
         return "modifying", []
@@ -62,7 +66,8 @@ def evaluate_pvc(pvc, now_epoch, grace_seconds=DEFAULT_GRACE_SECONDS):
         return "diverged", [
             f"{name}: class divergence ({current!r} -> {desired!r}) "
             f"in {mstatus} for {age:.0f}s, beyond "
-            f"{grace_seconds}s grace period"]
+            f"{grace_seconds}s grace period"
+        ]
     return "modifying", []
 
 
@@ -81,19 +86,30 @@ def evaluate_all(pvcs, now_epoch, grace_seconds=DEFAULT_GRACE_SECONDS):
 def main():
     now = 1_000_000
     fixture = [
-        {"metadata": {"name": "ok"},
-         "spec": {"volumeAttributesClassName": "gold"},
-         "status": {"currentVolumeAttributesClassName": "gold"}},
-        {"metadata": {"name": "stuck"},
-         "spec": {"volumeAttributesClassName": "gold"},
-         "status": {"currentVolumeAttributesClassName": "silver",
-                    "modifyVolumeStatus": {
-                        "status": "InProgress",
-                        "startedAtEpoch": now - 3600}}},
-        {"metadata": {"name": "bad"},
-         "spec": {"volumeAttributesClassName": "gold"},
-         "status": {"currentVolumeAttributesClassName": "silver",
-                    "modifyVolumeStatus": {"status": "Infeasible"}}},
+        {
+            "metadata": {"name": "ok"},
+            "spec": {"volumeAttributesClassName": "gold"},
+            "status": {"currentVolumeAttributesClassName": "gold"},
+        },
+        {
+            "metadata": {"name": "stuck"},
+            "spec": {"volumeAttributesClassName": "gold"},
+            "status": {
+                "currentVolumeAttributesClassName": "silver",
+                "modifyVolumeStatus": {
+                    "status": "InProgress",
+                    "startedAtEpoch": now - 3600,
+                },
+            },
+        },
+        {
+            "metadata": {"name": "bad"},
+            "spec": {"volumeAttributesClassName": "gold"},
+            "status": {
+                "currentVolumeAttributesClassName": "silver",
+                "modifyVolumeStatus": {"status": "Infeasible"},
+            },
+        },
     ]
     by_state, findings = evaluate_all(fixture, now)
     assert by_state["converged"] == ["ok"]
@@ -101,8 +117,10 @@ def main():
     assert by_state["infeasible"] == ["bad"]
     for line in findings:
         print("ALERT", line)
-    print("k8s-volume-attributes-class ok: fixture states "
-          f"{ {k: len(v) for k, v in sorted(by_state.items())} }")
+    print(
+        "k8s-volume-attributes-class ok: fixture states "
+        f"{ {k: len(v) for k, v in sorted(by_state.items())} }"
+    )
 
 
 if __name__ == "__main__":

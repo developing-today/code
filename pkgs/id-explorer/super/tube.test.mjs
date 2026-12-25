@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {tubeFrame,readStop,stationPoint,machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
+import {tubeFrame,readStop,stationPoint,machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,INTERSECTION_DROP_DX,INTERSECTION_DROP_DY,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -764,3 +764,192 @@ test('numbered disc oracle: disc-to-disc journeys stop upright at the known entr
   m.advance(320)
   assert.deepEqual(m.player,stationPoint(p))
 })
+
+test('Underground path oracle • both directions drop at the central intersection and rise at the circle, including reduced motion',()=>{
+  const walk={x:4*WAREHOUSE_W,y:-4*WAREHOUSE_H,kind:'tube'}
+  for(const stop of [{x:0,y:0},{x:4,y:4},{x:6,y:5,port:2},{x:2,y:1,port:3}]){
+    const iris={...stationPoint(stop),kind:'iris'}
+    const entry=tubeFrame(walk,iris,3.39)
+    const expectedTileX=stop.x*WAREHOUSE_W
+    const expectedTileY=-stop.y*WAREHOUSE_H
+    assert.equal(entry.x,expectedTileX+176)
+    assert.equal(entry.y,expectedTileY-76)
+    for(let ms=3390;ms<=3600;ms++){
+      const t=ms/1000
+      const out=tubeFrame(walk,iris,t),back=tubeFrame(iris,walk,5.1-t)
+      for(const v of [out,back]){
+        assert.ok(Math.abs(v.y-entry.y)<1e-6||Math.abs(v.x-iris.x)<1e-6)
+        assert.ok(Math.hypot(out.x-back.x,out.y-back.y)<1e-6)
+      }
+    }
+    const launch={x:walk.x,y:walk.y,trip:[1000,walk.x,walk.y,iris.x,iris.y,0]}
+    const reverse={x:iris.x,y:iris.y,trip:[1000,iris.x,iris.y,walk.x,walk.y,1]}
+    for(const ms of [200,1200,1700,3200,3800,4900]){
+      const out=replayTrip(launch,1000+ms,true),back=replayTrip(reverse,6100-ms,true)
+      assert.equal(out.x,back.x)
+      assert.equal(out.y,back.y)
+    }
+  }
+})
+
+test('Direction oracle • an unavailable walk-in must never be converted to a new iris trip',()=>{
+  const disc={x:1,y:2,kind:'iris'},dest={x:4,y:0,kind:'tube'}
+  assert.deepEqual(routeTrip(disc,dest,[{x:0,y:0}]),[])
+  assert.deepEqual(routeTrip({x:0,y:0,kind:'tube'},dest,[dest]),[])
+  assert.deepEqual(routeTrip(disc,dest,[dest]).map(p=>p.toKind),['tube'])
+  assert.deepEqual(routeTrip(disc,{...dest,kind:'iris'},[dest]).map(p=>p.toKind),['tube','iris'])
+})
+
+test('Persistent tube network oracle • overhead headers, spines, and central-intersection drop shafts exist with zero active rides',()=>{
+  const m=model()
+  assert.equal(m.floor.riding(),false)
+  const objs=m.floor.objects(0,0)
+  const drop=objs.find(o=>o.kind==='drop'&&o.station.x===0&&o.station.y===0)
+  assert.ok(drop,'expected persistent drop shaft fixture at tile (0,0)')
+  assert.equal(drop.x,176)
+  assert.equal(drop.y,-76)
+  assert.equal(drop.solid,false)
+  let strokes=0,arcs=0
+  const ctx=new Proxy({
+    stroke(){strokes++},
+    arc(){arcs++},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  m.floor.draw(ctx,0,-100,1200,900)
+  assert.ok(strokes>0,'draw() must render persistent overhead tube pipes even when no ride is active')
+  strokes=0;arcs=0
+  m.floor.drawOverhead(ctx,0,-310,1200,600)
+  assert.ok(strokes>0,'drawOverhead() must stroke persistent ceiling headers and spines')
+  m.floor.paint(ctx,drop,{time:0})
+  assert.ok(arcs>=3,'drop shaft must draw curved elbow into ceiling header')
+})
+
+test('Teleport abort oracle • abort() cancels active single- and multi-leg rides without resetting player or emitting cancel transit',t=>{
+  const old=globalThis.document
+  globalThis.document={createElement:()=>({})}
+  const m=model()
+  t.after(()=>{m.api.close();globalThis.document=old})
+
+  assert.equal(typeof m.floor.abort,'function')
+
+  // Single-leg ride from walk-in tube (0,0) to (1,0).
+  m.press('tube');m.press('tube');m.press('tube')
+  m.submit(1,0)
+  assert.equal(m.floor.riding(),true)
+  m.advance(60)
+  assert.deepEqual(m.events.map(e=>e.phase),['start'])
+
+  // Simulate admin teleport moving player, then abort active ride.
+  m.player.x=-764;m.player.y=1200
+  m.floor.abort()
+  assert.equal(m.floor.riding(),false)
+  assert.deepEqual(m.player,{x:-764,y:1200})
+  assert.deepEqual(m.events.map(e=>e.phase),['start'])
+
+  // Advancing further must neither overwrite player nor emit finish/cancel.
+  m.advance(120)
+  assert.equal(m.floor.riding(),false)
+  assert.deepEqual(m.player,{x:-764,y:1200})
+  assert.deepEqual(m.events.map(e=>e.phase),['start'])
+
+  // Idempotent when called while idle.
+  m.floor.abort()
+  assert.equal(m.floor.riding(),false)
+
+  // Multi-leg iris-to-iris stopover ride aborted mid-leg 1 must never execute queued leg 2.
+  m.player.x=WAREHOUSE_W;m.player.y=0
+  m.press('iris')
+  m.submit('6.2','5.17')
+  assert.equal(m.floor.riding(),true)
+  m.advance(30)
+  const eventCount=m.events.length
+  m.player.x=-550;m.player.y=2950
+  m.floor.abort()
+  assert.equal(m.floor.riding(),false)
+  m.advance(400)
+  assert.equal(m.floor.riding(),false)
+  assert.deepEqual(m.player,{x:-550,y:2950})
+  assert.equal(m.events.length,eventCount)
+})
+
+test('Drop shaft alignment oracle • drop elbow and riser meet Y-310 overhead header with 0px offset across tiles with or without o.station',()=>{
+  const m=model()
+  const makeCtx=()=>{
+    const stack=[[0,0]]
+    const rects=[],arcs=[],segments=[]
+    let cur=null
+    const top=()=>stack[stack.length-1]
+    return {
+      rects,arcs,segments,
+      save(){const [tx,ty]=top();stack.push([tx,ty])},
+      restore(){if(stack.length>1)stack.pop()},
+      translate(dx,dy){const t=top();t[0]+=dx;t[1]+=dy},
+      rotate(){},
+      scale(){},
+      beginPath(){cur=null},
+      moveTo(x,y){const [tx,ty]=top();cur=[tx+x,ty+y]},
+      lineTo(x,y){const [tx,ty]=top();const next=[tx+x,ty+y];if(cur)segments.push({x1:cur[0],y1:cur[1],x2:next[0],y2:next[1]});cur=next},
+      fillRect(x,y,w,h){const [tx,ty]=top();rects.push({wx:tx+x,wy:ty+y,w,h})},
+      arc(cx,cy,r,a0,a1){const [tx,ty]=top();arcs.push({wx:tx+cx,wy:ty+cy,r,a0,a1})},
+      ellipse(){},
+      fill(){},
+      stroke(){},
+      fillText(){},
+      measureText:()=>({width:20}),
+      setLineDash(){},
+      createLinearGradient:()=>({addColorStop(){}}),
+      createRadialGradient:()=>({addColorStop(){}}),
+    }
+  }
+
+  // 1. Tile-generated drop fixtures across multiple tile coordinates.
+  for(const [tx,ty] of [[0,0],[1,0],[2,1],[4,4]]){
+    const X=tx*WAREHOUSE_W,Y=-ty*WAREHOUSE_H
+    const drop=m.floor.objects(X,Y).find(o=>o.kind==='drop'&&o.station?.x===tx&&o.station?.y===ty)
+    assert.ok(drop,`expected drop fixture at tile (${tx},${ty})`)
+    const ctx=makeCtx()
+    m.floor.paint(ctx,drop,{time:0})
+    const centerArc=ctx.arcs.find(a=>a.r===62)
+    const outerArc=ctx.arcs.find(a=>a.r===92)
+    const innerArc=ctx.arcs.find(a=>a.r===32)
+    const riser=ctx.rects.find(r=>r.w===62)
+    assert.ok(centerArc&&outerArc&&innerArc&&riser,'expected elbow arcs and glass riser')
+    assert.equal(centerArc.wx,drop.x+62)
+    assert.equal(centerArc.wy,Y-248)
+    assert.equal(centerArc.wy-centerArc.r,Y-310)
+    assert.equal(outerArc.wy-outerArc.r,Y-340)
+    assert.equal(innerArc.wy-innerArc.r,Y-280)
+    assert.equal(riser.wy,Y-248)
+    assert.equal(riser.wy+riser.h,drop.y)
+  }
+
+  // 2. Standalone drawWarehouseItem with station omitted and with partial station:{}.
+  for(const Y of [0,-WAREHOUSE_H,WAREHOUSE_H,-4*WAREHOUSE_H]){
+    for(const station of [undefined,{}]){
+      const o={kind:'drop',x:INTERSECTION_DROP_DX,y:Y+INTERSECTION_DROP_DY,w:64,h:40,...(station?{station}:{})}
+      const ctx=makeCtx()
+      drawWarehouseItem(ctx,o,{time:0})
+      const centerArc=ctx.arcs.find(a=>a.r===62)
+      const riser=ctx.rects.find(r=>r.w===62)
+      assert.ok(centerArc&&riser,`expected elbow arc and riser for Y=${Y}, station=${JSON.stringify(station)}`)
+      assert.equal(centerArc.wy-centerArc.r,Y-310,`elbow top must meet Y-310 without 76px or NaN drift (Y=${Y})`)
+      assert.equal(riser.wy,Y-248)
+      assert.equal(riser.wy+riser.h,Y+INTERSECTION_DROP_DY)
+    }
+  }
+
+  // 3. Cross-check against drawOverhead horizontal ceiling header segments.
+  for(const [tx,ty] of [[0,0],[2,1]]){
+    const X=tx*WAREHOUSE_W,Y=-ty*WAREHOUSE_H
+    const drop=m.floor.objects(X,Y).find(o=>o.kind==='drop'&&o.station?.x===tx&&o.station?.y===ty)
+    const dropCtx=makeCtx()
+    m.floor.paint(dropCtx,drop,{time:0})
+    const elbowTop=dropCtx.arcs.find(a=>a.r===62).wy-62
+
+    const overheadCtx=makeCtx()
+    m.floor.drawOverhead(overheadCtx,X,Y-310,1200,600)
+    const headerSeg=overheadCtx.segments.find(s=>s.y1===Y-310&&s.y2===Y-310&&s.x1!==s.x2)
+    assert.ok(headerSeg,`expected drawOverhead horizontal header at Y-310 (${Y-310})`)
+    assert.equal(elbowTop-headerSeg.y1,0)
+  }
+})
+

@@ -40,3 +40,7 @@ Key CLI options:
 - Always check `sqlca.sqlstate` or install explicit `EXEC SQL WHENEVER SQLERROR` handlers to prevent silent failure across multi-statement transactions.
 - Pair every nullable `INTO :var` target with an indicator variable unless `-r no_indicator` is intentionally enabled.
 - Deallocate dynamic prepared statements and descriptors on error paths as well as normal exit paths to avoid session memory growth.
+  - PostgreSQL Documentation, _ecpg -- embedded SQL C preprocessor_: https://www.postgresql.org/docs/current/app-ecpg.html
+  - PostgreSQL Documentation, _Chapter 34.4 Using Host Variables_: https://www.postgresql.org/docs/current/ecpg-variables.html
+  - PostgreSQL Documentation, _Chapter 34.5 Dynamic SQL_ and _PREPARE_: https://www.postgresql.org/docs/current/ecpg-dynamic.html and https://www.postgresql.org/docs/current/ecpg-sql-prepare.html
+  - PostgreSQL Documentation, _Chapter 34.8 Error Handling_ and _WHENEVER_: https://www.postgresql.org/docs/current/ecpg-errors.html and https://www.postgresql.org/docs/current/ecpg-sql-whenever.html

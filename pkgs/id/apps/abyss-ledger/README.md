@@ -30,23 +30,28 @@ A pure, deterministic, persistent Roc roguelike inspired by _NetHack_, _Brogue_,
 
 | Command                                                        | Action                                                                 |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `w`/`a`/`s`/`d` or `up`/`down`/`left`/`right`                  | Move, bump enemy/boss to strike, bump `M` to talk, step on `$`/`+`/`>` |
+| `w`/`a`/`s`/`d`, `up`/`down`/`left`/`right`, `y`/`u`/`b`/`n` | Move (incl. diagonals), bump enemy/boss to strike, bump `M` to talk, step on `$`/`+`/`>` |
+| `descend` / `stairs` / `>`                                     | Step onto adjacent stairs, or report their direction + ward progress  |
+| `hint`                                                         | Contextual next step (ward kills, boss, low HP, stairs); no turn, but +15 pts hint debt (cap 150) deducted from score |
 | `x` / `wait`                                                   | Wait one turn (ticks status effects, enemies, boss telegraph)          |
 | `f` / `skill`                                                  | Use class signature skill                                              |
-| `z` / `use tonic\|ether\|ward`                                 | Use a consumable                                                       |
+| `z` / `heal` / `potion`, `use tonic\|ether\|ward`               | Use a consumable (kept, no turn spent, if already full)               |
 | `class <warden\|arcanist\|scout\|artificer>`                   | Select class (turn 0 or between runs)                                  |
 | `heat <0-20>`                                                  | Set ascension heat level (turn 0 or between runs)                      |
 | `unlock <perk>`                                                | Purchase meta-progression perk/relic with shards                       |
-| `inv` / `i`, `equip <idx>`, `unequip <slot>`, `drop <idx>`     | Manage inventory & equipment                                           |
+| `inv` / `i` / `bag`, `equip <idx>`, `unequip <slot>`, `drop <idx>` | Manage inventory & equipment                                         |
 | `talk`, `shop`, `buy <item_id>`                                | Interact and trade with Vespera                                        |
-| `quests` / `q`, `ghosts`, `ledger` / `stats` / `perks`, `help` | Inspect panels                                                         |
-| `abandon`                                                      | Abandon current run and log it to `RunHistory`                         |
-| `reset` / `restart`                                            | Start a new run preserving ledger, ghosts, and meta-progression        |
+| `quests` / `q`, `ghosts`, `ledger` / `stats` / `perks`, `help` / `menu`, `map` / `look` | Inspect panels                              |
+| `abandon`                                                      | Abandon current run and log it to `RunHistory` (no shards)             |
+| `next` / `again` / `continue`                                  | After a win/loss/abandon, start the next run, same class; a clear escalates heat +1 (cap 20), a fall/abandon retries at the same heat |
+| `reset` / `restart` / `new`                                    | Start a new run preserving class, heat, ledger, ghosts, and shards; mid-run it asks twice (any other command cancels) |
 | `records`                                                      | Emit JSON record bundle (including `overlay` JSON) in stdio mode       |
+
+The view always shows a `GOAL:` line (clear floor 10; each floor's ward needs 2 kills, then `>`, with any boss defeated first), a `DANGER:` line (adjacent/closing foes, poison, boss telegraph/enrage), and verbatim state-aware `Buttons:` rows — only commands valid right now (movement/skill/wait always in a run; `[z]` only with a tonic and HP missing, `[descend]` beside the stairs, `[talk] [shop]` beside Vespera, class/heat setup buttons on turn 0, `[next]` only once the run has ended); the text box and Quake terminal accept the same commands. Finished runs grade S–F (clear by score, deep fall D, mid fall E, early fall/shallow abandon F) in the notice, view, and `records` JSON. Commands are case-insensitive, take at most one argument (a stray argument to a no-argument verb, e.g. `w junk`, is a loud `ERROR:` with zero state change), and rejected actions (walls, warded stairs, missing mana/items, full-HP tonic, empty/overlong input) explain themselves without giving enemies a free turn. A no-progress floor-1 death (no kills) earns no shards, so entrance suicides cannot farm meta-progression.
 
 ## Snapshot, Restore & Capabilities
 
-- **Snapshot / Restore (`game/Game.roc`):** `snapshot` emits `AL1|<base_seed>|<fnv1a64_checksum>|<escaped_cmds>` where `%`, `|`, and `\n` in commands are percent-escaped (`%25`, `%7C`, `%0A`) and `<fnv1a64_checksum>` is the 64-bit FNV-1a digest of `<base_seed>|<escaped_cmds>`. `restore` verifies the `AL1|` prefix and checksum, replays the command log from `init(seed)`, and requires an exact round-trip match (`snapshot(replayed) == raw`), falling back to `init(0)` on any mismatch.
+- **Snapshot / Restore (`game/Game.roc`):** `snapshot` emits `AL1|<base_seed>|<fnv1a64_checksum>|<escaped_cmds>` where `%`, `|`, and `\n` in commands are percent-escaped (`%25`, `%7C`, `%0A`) and `<fnv1a64_checksum>` is the 64-bit FNV-1a digest of `<base_seed>|<escaped_cmds>`. `restore` verifies the `AL1|` prefix and checksum, replays the command log from `init(seed)`, and requires an exact round-trip match (`snapshot(replayed) == raw`), falling back to `init(0)` on any mismatch. Empty input is logged as the replayable `noop` command so its feedback notice round-trips exactly; the `AL1` format is unchanged and legacy snapshots replay identically.
 - **`wants` (`game/Game.roc`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest).
 
 ## Manifest (`app.toml`) & Verification
@@ -59,7 +64,7 @@ A pure, deterministic, persistent Roc roguelike inspired by _NetHack_, _Brogue_,
   - `program/main.roc` (`roc-world`)
   - `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
   - `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
-  - `10` inline `expect` checks in `game/Game.roc`.
+  - `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.
 
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger

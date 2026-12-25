@@ -13,18 +13,37 @@ states are shown separately and verified-complete requires verification.
 Host/live wiring remains on the umbrella.
 """
 
-BOARD_STATES = frozenset({
-    "inbox_triage", "backlog", "ready", "in_progress", "review",
-    "blocked", "parked", "done",
-})
-OPERATION_STATES = frozenset({
-    "accepted", "running", "pending_external_sync", "blocked",
-    "conflicted", "verified_complete",
-})
+BOARD_STATES = frozenset(
+    {
+        "inbox_triage",
+        "backlog",
+        "ready",
+        "in_progress",
+        "review",
+        "blocked",
+        "parked",
+        "done",
+    }
+)
+OPERATION_STATES = frozenset(
+    {
+        "accepted",
+        "running",
+        "pending_external_sync",
+        "blocked",
+        "conflicted",
+        "verified_complete",
+    }
+)
 EXECUTABLE_PRIORITIES = frozenset({"critical", "high"})
-CONSEQUENTIAL_ACTIONS = frozenset({
-    "reprioritize", "state_change", "direct_dispatch", "live_instruction",
-})
+CONSEQUENTIAL_ACTIONS = frozenset(
+    {
+        "reprioritize",
+        "state_change",
+        "direct_dispatch",
+        "live_instruction",
+    }
+)
 
 
 class ProjectionError(ValueError):
@@ -36,7 +55,8 @@ def check_field_write(writer, field):
     if writer != "orchestrator":
         raise ProjectionError(
             f"{writer!r} may not write Project field {field!r}: "
-            "orchestrator is the single writer")
+            "orchestrator is the single writer"
+        )
     if not field:
         raise ProjectionError("field name required")
     return True
@@ -47,7 +67,8 @@ def is_ready(item):
     return bool(
         item.get("priority") in EXECUTABLE_PRIORITIES
         and item.get("prepared")
-        and item.get("owner"))
+        and item.get("owner")
+    )
 
 
 def validate_board_item(item):
@@ -56,14 +77,14 @@ def validate_board_item(item):
         raise ProjectionError(f"unknown board state {state!r}")
     if state == "ready" and not is_ready(item):
         raise ProjectionError(
-            "ready requires high/critical priority, prepared, and owner")
+            "ready requires high/critical priority, prepared, and owner"
+        )
     if item.get("claimed") and not (item.get("agent") and item.get("session")):
         raise ProjectionError("claimed items must show agent and session")
     if state in ("blocked", "parked"):
         for key in ("last_worker", "checkpoint", "reason", "next_note"):
             if not item.get(key):
-                raise ProjectionError(
-                    f"{state} item must retain {key}")
+                raise ProjectionError(f"{state} item must retain {key}")
         if state == "blocked" and not item.get("blockers"):
             raise ProjectionError("blocked item must name its blockers")
     return True
@@ -76,10 +97,10 @@ def check_edge(kind, source, target, existing=()):
     if source == target:
         raise ProjectionError("self edge refused")
     for other_kind, other_source, other_target in existing:
-        if (other_source, other_target) == (source, target) \
-                and other_kind != kind:
+        if (other_source, other_target) == (source, target) and other_kind != kind:
             raise ProjectionError(
-                "same pair cannot be both hierarchy and hard dependency")
+                "same pair cannot be both hierarchy and hard dependency"
+            )
     return True
 
 
@@ -87,23 +108,28 @@ def check_operation(action, state, *, confirmed=False, verified=False):
     if state not in OPERATION_STATES:
         raise ProjectionError(f"unknown operation state {state!r}")
     if action in CONSEQUENTIAL_ACTIONS and not confirmed:
-        raise ProjectionError(
-            f"consequential action {action!r} requires confirmation")
+        raise ProjectionError(f"consequential action {action!r} requires confirmation")
     if state == "verified_complete" and not verified:
         raise ProjectionError(
             "verified_complete requires a verification result, "
-            "not merely a finished request")
+            "not merely a finished request"
+        )
     return True
 
 
 def _self_check():
     check_field_write("orchestrator", "Status")
     assert is_ready({"priority": "high", "prepared": True, "owner": "felix"})
-    assert not is_ready({"priority": "normal", "prepared": True,
-                         "owner": "felix"})
-    validate_board_item({"state": "parked", "last_worker": "lane",
-                         "checkpoint": "c", "reason": "r",
-                         "next_note": "resume"})
+    assert not is_ready({"priority": "normal", "prepared": True, "owner": "felix"})
+    validate_board_item(
+        {
+            "state": "parked",
+            "last_worker": "lane",
+            "checkpoint": "c",
+            "reason": "r",
+            "next_note": "resume",
+        }
+    )
     check_edge("parent_of", 1, 2)
     check_operation("search", "running")
     print("pm_projection_guard self-check ok")

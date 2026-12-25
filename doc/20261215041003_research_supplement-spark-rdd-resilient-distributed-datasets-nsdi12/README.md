@@ -40,3 +40,4 @@ This supplement synthesizes [Resilient Distributed Datasets: A Fault-Tolerant Ab
 
 - [USENIX NSDI '12 Paper: Resilient Distributed Datasets: A Fault-Tolerant Abstraction for In-Memory Cluster Computing](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf)
 - [USENIX NSDI '12 Presentation Page: Zaharia et al.](https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia)
+- **Lineage instead of data replication**: Rather than checkpointing or replicating gigabytes of in-memory data across nodes as Distributed Shared Memory (DSM) systems must for fine-grained writes, Spark logs the transformation graph (_lineage_) that produced each RDD. If a worker fails and loses a partition, the scheduler recomputes only the missing partition from its parent RDDs or stable storage.

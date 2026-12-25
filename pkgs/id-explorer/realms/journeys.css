@@ -25,7 +25,7 @@
   justify-content: space-between;
 }
 .journey-clock {
-  font-size: 10px;
+  font-size: 11px;
 }
 .journey-picks {
   display: grid;
@@ -133,4 +133,8 @@
     min-height: 44px;
     touch-action: manipulation;
   }
+}
+#journeys :is(button, a, summary, input, select):focus-visible {
+  outline: 2px solid var(--journey-ink, var(--mint, #80f1c6));
+  outline-offset: 2px;
 }

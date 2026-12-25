@@ -86,8 +86,13 @@ def validate_result_packet(result: dict, packet: dict | None = None) -> list[str
     return findings
 
 
-def rollout_decision(job_class: str, reviewed_classes: set[str], *, grow_volume: bool = False,
-                     review_accepted_rate: float | None = None) -> dict:
+def rollout_decision(
+    job_class: str,
+    reviewed_classes: set[str],
+    *,
+    grow_volume: bool = False,
+    review_accepted_rate: float | None = None,
+) -> dict:
     """Gate classes in order; volume grows only after a favourable review."""
     if job_class not in JOB_CLASSES:
         return {"allowed": False, "reason": "unknown job class"}
@@ -110,11 +115,13 @@ def _summarise(results: list[dict]) -> dict:
         "accepted_rate": accepted / len(results) if results else 0.0,
         "avg_tokens": (
             sum(item["tokens_used"] for item in results) / len(results)
-            if results else 0.0
+            if results
+            else 0.0
         ),
         "avg_wall_time_seconds": (
             sum(item["wall_time_seconds"] for item in results) / len(results)
-            if results else 0.0
+            if results
+            else 0.0
         ),
     }
 
@@ -139,7 +146,10 @@ def compare_runs(openclaw: list[dict], opencode: list[dict]) -> dict:
     for result in complete:
         by_class[result["job_class"]].append(result)
     for result in opencode:
-        if not validate_result_packet(result) and result.get("job_class") in JOB_CLASSES:
+        if (
+            not validate_result_packet(result)
+            and result.get("job_class") in JOB_CLASSES
+        ):
             baseline_by_class[result["job_class"]].append(result)
 
     classes: dict[str, dict] = {}

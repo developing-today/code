@@ -114,6 +114,9 @@ update = |model, pid, raw_ev| {
     }
 }
 
+help_text : Str
+help_text = "Commands: paste [title] (end with ., cancel with .cancel) | show <id> | raw <id> | list | find <text> | verify <id> | title <id> <text> | delete <id> | diff <id1> <id2> | pin <id> | unpin <id> | ttl <id> <secs> | reset | clear | help"
+
 command : Model, U64, Str -> Model
 command = |model, pid, line| {
     cmd = Line.parse_line(line)
@@ -133,6 +136,8 @@ command = |model, pid, line| {
         "pin" => pin_paste(model, arg0, Bool.True)
         "unpin" => pin_paste(model, arg0, Bool.False)
         "ttl" => set_ttl(model, pid, arg0, arg1)
+        "help" | "usage" => say(model, help_text)
+        "reset" | "clear" => init(0)
         _ => say(model, "ERROR unknown command ${cmd.command}")
     }
 }
@@ -534,6 +539,7 @@ layout = |model, _w, _h| {
                 [
                     Ui.text(if drafting == 0 { "Nobody is typing a paste." } else { "${drafting.to_str()} paste(s) being typed." }),
                     Ui.text("Status: ${model.last_msg}"),
+                    Ui.text(help_text),
                 ],
             ),
         )),
@@ -542,6 +548,8 @@ layout = |model, _w, _h| {
         Ui.doc("Pastebin", root, [
             Ui.action("list", "list", "List pastes"),
             Ui.action("paste", "paste", "Start a paste"),
+            Ui.action("reset", "reset", "Reset board"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -845,4 +853,28 @@ expect {
     m = restore("{\"schema\":\"id.workspace/v1\",\"steps\":18446744073709551615,\"selected\":\"\",\"pastes\":[],\"drafts\":[],\"pins\":[],\"ttls\":[]}")
     after = update(m, 1, "list")
     after.last_msg == "LIST (empty)"
+}
+
+## UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.
+expect {
+    m_saved = run(["paste a", "hello", "world", ".", "pin ${short(hello_hash)}", "ttl ${short(hello_hash)} 60"])
+    m_help = update(m_saved, 1, "help")
+    m_usage = update(m_saved, 1, "usage")
+    m_after = update(m_help, 1, "list")
+    m_reset = update(m_saved, 1, "reset")
+    m_clear = update(m_saved, 1, "clear")
+    m_draft_help = run(["paste d", "help", "."])
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.pastes == m_saved.pastes
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.pastes == []
+    and m_reset.pins == []
+    and m_reset.ttls == []
+    and m_reset.selected == ""
+    and m_reset.last_msg == "READY pastebin"
+    and m_clear.pastes == []
+    and List.len(m_draft_help.pastes) == 1
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
 }

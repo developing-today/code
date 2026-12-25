@@ -2,17 +2,33 @@
 
 Two players share a mill board with nine junctions (`a1`–`c3`). **A** starts. Make a straight line of three stones horizontally, vertically or diagonally. You also win if your rival has no legal slide after placement.
 
-- Move the cursor with **WASD**. Press **X** on a free junction to place a stone. Each side gets three.
+- Move the cursor with **WASD** (arrow keys, `^v<>`, and `up`/`down`/`left`/`right` work too; input is case-insensitive). Press **X** on a free junction to place a stone. Each side gets three.
 - Once all six are down, press **X** to select one of your movable stones. Move the cursor to a linked, empty neighbor and press **X** again. The selected stone appears in lowercase in the text view. Press **Z** to cancel.
-- Typed algebraic commands are supported alongside WASD+X: `place a1` (or `a1`) during placement, `move b3 a3` (or `b3 a3`) during sliding, and `undo` to revert the last move (both plies when playing the bot).
-- Send `bot` to toggle the deterministic tactical AI opponent for **B**. The bot takes immediate wins, blocks immediate opponent mills, and favors the center hub and mobility.
+- Typed algebraic commands are supported alongside WASD+X: `place a1` (or `a1`) during placement and `move b1 b2` (or `b1 b2`) during sliding.
+- Send `bot` before the first move (or after the match, for the rematch) to toggle the tactical AI opponent for **B**; the setting locks once stones are down, so nobody can hand B's move to the bot mid-match and take the seat back. The bot takes immediate wins, blocks immediate mills, and otherwise plays a two-ply minimax over mobility, the centre hub and mill threats, including forks. The match seed varies its choice among near-equal moves — never its wins or blocks — so a memorised line does not replay identically every match.
 - Slides follow a single track. Diagonal moves must enter or leave the center. You cannot jump over another stone.
+
+The view footer is a state-aware button row for the default-controls deck — for example `Buttons: s d x hint bot reset` at the start — listing verbatim only the commands that do something in exactly that state: no `next` before the finish, no `bot` once stones are down, no `z` with empty hands, no cursor direction into the edge. The bracketed labels (`[Hint]`, `[Undo]`, `[Bot]`, `[Next]`, `[Reset]`) are still accepted as aliases. Junk input — unknown words, bad junctions, wrong-phase commands — never changes the state.
+
+## Score, hints, undo, danger, rematch, grade
+
+The live score is per side, shown in the view and in `records` (`score_a`, `score_b`, `hints_used`, `undos_used`, `seed`, `level`, `grade`): **100** per stone, **5** per mobility link (empty linked neighbors of your stones), **60** for a mill threat (a winning move on your next turn), **500** for the win, **50** each for a draw, minus hint and undo charges.
+
+Send `hint` to buy the scorer's best move for the side to move. The view names it, the cursor moves onto it — holding the stone to slide, when sliding — so **X** plays it. A hint costs **25** points, plus 5 per escalation level, charged to the side that asked and recorded on the history tape so the cost survives saves. One hint per turn (repeating it while it shows is free and does nothing) and at most three per side per match.
+
+Send `undo` for a paid takeback: **25** points charged to the side whose move comes back (to **A**, both plies, against the bot), at most three undos per match. Undo never refunds: hints and undos already bought stay charged after the board rewinds.
+
+When your rival can complete a mill (or block you out) on their next turn, the view warns `Danger: B can win next - block the mill!` for the side to move. It names the danger, not the blocking move — that is what the paid hint is for.
+
+Send `next` after a win or draw for a rematch: a fresh board with the bot setting preserved (the bot stays on **B** and **A** moves first), the seed advanced so the bot's near-equal choices vary, and the level escalated — bot jitter shrinks (gone from level 2) and hints cost more — unless **B** won, in which case the same level is retried on the new seed. Level caps at 5. Before the match ends, `next` does nothing. Send `reset` to restart the same seed at level 0 with the bot cleared; abandoning a match earns no grade.
+
+A finished match grades **A** from **S** to **F**: outcome points, a speed bonus for a fast win, the final board margin, minus 15 per hint or undo A bought. A fast clean win is S, a clean draw C, a close loss D, a rout F. The leaderboard score in `records` is likewise net of the winner's charges, plus a level bonus.
 
 A win on turn 30 counts. Otherwise the match ends in a draw at that limit. Only completed placements and slides count toward it.
 
-Send `reset` for a fresh match. All seeds use the same board. The version 1 save (`M1...`, or `M2...` with the bot enabled) holds the cursor, selection and up to 30 legal turns; `restore` also accepts `HistorySave` JSON saves from `id-midway-kit`. `records` emits `match` `app_result`, `RunGraph` proposals, and `id.backup/v2` manifests.
+## Saves
 
-At seed 0 play `xsxwdxssdxwxsaaxwddxwx` one letter at a time. **A** slides the right-hand stone up to complete the top row on turn seven.
+New snapshots are `M5...` (hotseat) / `M6...` (bot): cursor, selection, hint and undo counts per side, whether the hint line is showing, seed, level and a checksum, then up to 30 legal turns. `restore` validates reachable state, not just shape — every move code must replay legally in sequence, charges and level must respect their caps, a showing hint must belong to the side to move in an unfinished match, and the checksum must match — so editing a hint count or level into a save is rejected. The checksum is tamper-evident, not a signature. Legacy `M1...`–`M4...` snapshots still restore with seed and level zero and their original hint allowance; they are never written again, because their header cannot carry undo charges, seed or level. `restore` also accepts `HistorySave` JSON saves from `id-midway-kit`, whose tape replays `hint A` / `undo B` charge entries (including legacy tapes with repeat hints or an early `next`). `records` emits `match` `app_result`, `RunGraph` proposals, and `id.backup/v2` manifests.
 
 ## Hosts and checks
 
