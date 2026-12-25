@@ -72,6 +72,7 @@
 //! or registry lookup (the no-map rule, S3.5).
 
 use std::fmt;
+use std::fmt::Write as _;
 
 /// The shape-encoding version this module reads and writes. Adding
 /// a shape or profile is additive within a version; a semantics
@@ -922,7 +923,7 @@ fn percent_encode(bytes: &[u8]) -> String {
         if is_unreserved(byte) {
             out.push(byte as char);
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out

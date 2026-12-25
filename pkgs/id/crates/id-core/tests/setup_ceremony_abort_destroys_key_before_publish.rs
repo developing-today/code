@@ -128,11 +128,12 @@ fn abort_before_publish_destroys_key_and_publishes_nothing() {
         if target_step >= 1 {
             ceremony.attest_variant(CustodyVariant::B).unwrap();
         }
-        let mut typed = String::new();
-        if target_step >= 2 {
+        let typed = if target_step >= 2 {
             let shown = ceremony.show_codes(&mut entropy).unwrap();
-            typed = shown.codes.code(shown.challenge).canonical().to_owned();
-        }
+            shown.codes.code(shown.challenge).canonical().to_owned()
+        } else {
+            String::new()
+        };
         if target_step >= 3 {
             ceremony.prove_transcription(&typed).unwrap();
         }

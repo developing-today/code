@@ -83,6 +83,20 @@ Page := {}.{
     is_empty : Window -> Bool
     is_empty = |w| w.end <= w.start
 
+    ## Advance by one page, clamping to the last page when already at the end.
+    next_page : U64, U64, Window -> Try(Window, [ZeroSize])
+    next_page = |total, size, w| {
+        target = if w.page < 18446744073709551615 { w.page + 1 } else { w.page }
+        Page.window(total, size, target)
+    }
+
+    ## Step back by one page, clamping at page zero.
+    prev_page : U64, U64, Window -> Try(Window, [ZeroSize])
+    prev_page = |total, size, w| {
+        target = if w.page > 0 { w.page - 1 } else { 0 }
+        Page.window(total, size, target)
+    }
+
     ## Jump directly to the first page (page 0).
     first : U64, U64 -> Try(Window, [ZeroSize])
     first = |total, size| Page.window(total, size, 0)
@@ -212,6 +226,27 @@ expect match Page.window(25, 10, 1) {
 
 expect match Page.window(25, 10, 99) {
     Ok(w) => w.page == 2 and Page.count(w) == 5 and Page.has_prev(w) and !Page.has_next(w)
+    Err(_) => Bool.False
+}
+
+expect match Page.window(0, 10, 0) {
+    Ok(w) => Page.is_empty(w) == Bool.True
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 1) {
+    Ok(w) => match Page.next_page(25, 10, w) {
+        Ok(n) => Page.is_empty(n) == Bool.False and n.page == 2 and Page.count(n) == 5 and !Page.has_next(n)
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Page.window(25, 10, 0) {
+    Ok(w) => match Page.prev_page(25, 10, w) {
+        Ok(prev) => prev.page == 0 and !Page.has_prev(prev)
+        Err(_) => Bool.False
+    }
     Err(_) => Bool.False
 }
 
