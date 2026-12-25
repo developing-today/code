@@ -225,7 +225,7 @@
       "protected_environments": ["cold-store-rehydrator-production", "cold-store-rehydrator-staging"],
       "health_url": "https://cold-store-rehydrator.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "6a868fa963c7450927e3bf109bb35705e6589deb",
+      "last_deployed_commit": "e6cac0b39f470807d6f63528f23c380de7c81806",
       "baseline_missing": false,
       "secrets_referenced": [
         "CLOUDFLARE_ACCOUNT_ID",
