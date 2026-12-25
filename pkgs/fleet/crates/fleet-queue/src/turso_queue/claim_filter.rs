@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(args.len(), 2);
         match &args[1] {
             Arg::Text(escaped) => assert_eq!(escaped, "a\\_b\\%c\\\\d"),
-            other => panic!("expected text arg, got {other:?}"),
+            _ => panic!("expected a text argument"),
         }
     }
 }
