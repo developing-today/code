@@ -356,7 +356,7 @@ handle_fire = |model, args| {
             Err(_) => { ..model, last_msg: "ERROR: invalid_coord" }
             Ok(cell) => {
                 shooter = seat_at(model, model.turn)
-                if holds(shooter.shots, cell) {
+                if List.contains(shooter.shots, cell) {
                     { ..model, last_msg: "ERROR: already_fired ${fmt_coord(cell)}" }
                 } else {
                     result = apply_shot(model, model.turn, cell)
@@ -422,8 +422,8 @@ cpu_choose = |model| {
     if !(List.is_empty(targeted)) {
         List.get(targeted, 0) ?? 0
     } else {
-        parity = List.keep_if(RocList.indices(cell_count), |cell| !holds(cpu.shots, cell) and (cell / side + cell % side) % 2 == 0)
-        unknown = List.keep_if(RocList.indices(cell_count), |cell| !holds(cpu.shots, cell))
+        parity = List.keep_if(RocList.indices(cell_count), |cell| !List.contains(cpu.shots, cell) and (cell / side + cell % side) % 2 == 0)
+        unknown = List.keep_if(RocList.indices(cell_count), |cell| !List.contains(cpu.shots, cell))
         pool = if List.is_empty(parity) { unknown } else { parity }
         if List.is_empty(pool) {
             0
@@ -460,12 +460,12 @@ line_extensions : List(U64) -> List(U64)
 line_extensions = |open_cells| List.fold(open_cells, [], |acc, cell| {
     row = cell / side
     col = cell % side
-    horiz = if col + 1 < side and holds(open_cells, cell + 1) {
+    horiz = if col + 1 < side and List.contains(open_cells, cell + 1) {
         List.concat(if col > 0 { [cell - 1] } else { [] }, if col + 2 < side { [cell + 2] } else { [] })
     } else {
         []
     }
-    vert = if row + 1 < side and holds(open_cells, cell + side) {
+    vert = if row + 1 < side and List.contains(open_cells, cell + side) {
         List.concat(if row > 0 { [cell - side] } else { [] }, if row + 2 < side { [cell + 2 * side] } else { [] })
     } else {
         []
@@ -476,7 +476,7 @@ line_extensions = |open_cells| List.fold(open_cells, [], |acc, cell| {
 ## On-board candidates the shooter has not tried yet, de-duplicated in order.
 fresh_cells : List(U64), List(U64) -> List(U64)
 fresh_cells = |candidates, shots| List.fold(candidates, [], |acc, cell| {
-    if cell < cell_count and !holds(shots, cell) and !holds(acc, cell) {
+    if cell < cell_count and !List.contains(shots, cell) and !List.contains(acc, cell) {
         List.append(acc, cell)
     } else {
         acc
@@ -522,7 +522,7 @@ ship_cells = |start, size, horizontal| {
 }
 
 overlaps : Seat, Str, List(U64) -> Bool
-overlaps = |seat, code, cells| List.any(seat.ships, |ship| ship.code != code and List.any(ship.cells, |c| holds(cells, c)))
+overlaps = |seat, code, cells| List.any(seat.ships, |ship| ship.code != code and List.any(ship.cells, |c| List.contains(cells, c)))
 
 ## Place or replace a ship, keeping the fleet in its fixed order.
 put_ship : Seat, Ship -> Seat
@@ -534,10 +534,10 @@ put_ship = |seat, ship| {
 }
 
 ship_at : Seat, U64 -> Try(Ship, [NotFound])
-ship_at = |seat, cell| List.find_first(seat.ships, |ship| holds(ship.cells, cell))
+ship_at = |seat, cell| List.find_first(seat.ships, |ship| List.contains(ship.cells, cell))
 
 ship_sunk : Ship, List(U64) -> Bool
-ship_sunk = |ship, shots| List.all(ship.cells, |c| holds(shots, c))
+ship_sunk = |ship, shots| List.all(ship.cells, |c| List.contains(shots, c))
 
 fleet_sunk : Seat, List(U64) -> Bool
 fleet_sunk = |seat, shots| !(List.is_empty(seat.ships)) and List.all(seat.ships, |ship| ship_sunk(ship, shots))
@@ -610,7 +610,7 @@ own_row : Seat, List(U64), U64 -> Str
 own_row = |seat, incoming, row| {
     cells = List.map(RocList.indices(side), |col| {
         cell = row * side + col
-        shot = holds(incoming, cell)
+        shot = List.contains(incoming, cell)
         match ship_at(seat, cell) {
             Ok(ship) => if shot { "*" } else { ship.code }
             Err(_) => if shot { "o" } else { "." }
@@ -625,7 +625,7 @@ target_row : Seat, List(U64), Bool, U64 -> Str
 target_row = |target, shots, show_all, row| {
     cells = List.map(RocList.indices(side), |col| {
         cell = row * side + col
-        shot = holds(shots, cell)
+        shot = List.contains(shots, cell)
         match ship_at(target, cell) {
             Ok(ship) =>
                 if shot and ship_sunk(ship, shots) {
@@ -811,13 +811,13 @@ restore = |raw| match RocJson.decode(raw) {
                     phase: phase,
                     # A cpu turn is transient (the reply is immediate), so a
                     # restored cpu game in play is always p1 to fire.
-                    turn: if cpu and phase == "play" { 0 } else if json_u64_or(obj, "turn", 0) == 1 { 1 } else { 0 },
+                    turn: if cpu and phase == "play" { 0 } else if RocJson.get_digits_u64_or(obj, "turn", 19, 0) == 1 { 1 } else { 0 },
                     winner: RocJson.get_string_or(obj, "winner", ""),
                     revealed: RocJson.get_bool_or(obj, "revealed", Bool.False),
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     cpu: cpu,
-                    cpu_seed: json_u64_or(obj, "cpu_seed", 0),
+                    cpu_seed: RocJson.get_digits_u64_or(obj, "cpu_seed", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY battleship")),
                 }
             }
@@ -888,12 +888,7 @@ parse_coord = |text| {
     }
 }
 
-
-
 # --- Small list helpers ----------------------------------------------------
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 keep_oks : List(a), (a -> Try(b, e)) -> List(b)
 keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
@@ -921,9 +916,6 @@ digits = |bytes, start, count| {
         })
     }
 }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -1167,7 +1159,7 @@ expect {
 # CPU never repeats a shot.
 expect {
     cpu_cells = List.fold(seat_at(cpu_game, 1).ships, [], |acc, ship| List.concat(acc, ship.cells))
-    misses = List.take_first(List.keep_if(RocList.indices(cell_count), |c| !holds(cpu_cells, c)), 20)
+    misses = List.take_first(List.keep_if(RocList.indices(cell_count), |c| !List.contains(cpu_cells, c)), 20)
     m = List.fold(misses, cpu_game, |acc, cell| update(acc, 1, "fire ${fmt_coord(cell)}"))
     cpu_shots = seat_at(m, 1).shots
     List.len(cpu_shots) >= 17

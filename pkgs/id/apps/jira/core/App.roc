@@ -107,7 +107,7 @@ update = |model, pid, ev|
 
 apply_json_cmd : Model, U64, RocJson -> Model
 apply_json_cmd = |model, pid, doc| {
-    kind = str_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "Create" {
         id = u64_field(doc, "id")
         if id == 0 {
@@ -115,9 +115,9 @@ apply_json_cmd = |model, pid, doc| {
         } else if has_issue(model.issues, id) {
             { ..model, outcome: "already-exists" }
         } else {
-            title_raw = str_field(doc, "title")
-            prio_raw = str_field(doc, "priority")
-            sprint = str_field(doc, "sprint")
+            title_raw = RocJson.get_string_or(doc, "title", "")
+            prio_raw = RocJson.get_string_or(doc, "priority", "")
+            sprint = RocJson.get_string_or(doc, "sprint", "")
             labels = List.map(RocJson.get_array_or(doc, "labels", []), as_str_or_empty)
             issue = {
                 id: id,
@@ -137,7 +137,7 @@ apply_json_cmd = |model, pid, doc| {
         }
     } else if kind == "Move" {
         id = u64_field(doc, "id")
-        next_st = str_field(doc, "status")
+        next_st = RocJson.get_string_or(doc, "status", "")
         next_rank = status_rank(next_st)
         if next_rank == 255 {
             { ..model, outcome: "refused-transition" }
@@ -164,7 +164,7 @@ apply_json_cmd = |model, pid, doc| {
     } else if kind == "Link" {
         from_id = u64_field(doc, "from")
         to_id = u64_field(doc, "to")
-        link_type = str_field(doc, "type")
+        link_type = RocJson.get_string_or(doc, "type", "")
         if from_id == 0 or to_id == 0 {
             { ..model, outcome: "refused" }
         } else if link_type == "relates_to" {
@@ -185,7 +185,7 @@ apply_json_cmd = |model, pid, doc| {
             }
         }
     } else if kind == "Edit" {
-        role = str_field(doc, "role")
+        role = RocJson.get_string_or(doc, "role", "")
         if role == "viewer" or pid == 2 {
             { ..model, outcome: "cap_denied" }
         } else {
@@ -193,9 +193,9 @@ apply_json_cmd = |model, pid, doc| {
             if !has_issue(model.issues, id) {
                 { ..model, outcome: "refused" }
             } else {
-                new_title = str_field(doc, "title")
-                new_prio = str_field(doc, "priority")
-                new_sprint = str_field(doc, "sprint")
+                new_title = RocJson.get_string_or(doc, "title", "")
+                new_prio = RocJson.get_string_or(doc, "priority", "")
+                new_sprint = RocJson.get_string_or(doc, "sprint", "")
                 next_issues = List.map(model.issues, |i| {
                     if i.id == id {
                         {
@@ -217,7 +217,7 @@ apply_json_cmd = |model, pid, doc| {
             }
         }
     } else if kind == "FilterSprint" {
-        { ..model, sprint_filter: str_field(doc, "sprint"), outcome: "filtered" }
+        { ..model, sprint_filter: RocJson.get_string_or(doc, "sprint", ""), outcome: "filtered" }
     } else {
         { ..model, outcome: "refused" }
     }
@@ -451,16 +451,16 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "JIR1" {
+        if RocJson.get_string_or(doc, "v", "") != "JIR1" {
             init(0)
         } else {
             issues = List.map(RocJson.get_array_or(doc, "issues", []), |item| {
                 id: u64_field(item, "id"),
-                key: str_field(item, "key"),
-                title: str_field(item, "title"),
-                status: str_field(item, "status"),
-                priority: str_field(item, "priority"),
-                sprint: str_field(item, "sprint"),
+                key: RocJson.get_string_or(item, "key", ""),
+                title: RocJson.get_string_or(item, "title", ""),
+                status: RocJson.get_string_or(item, "status", ""),
+                priority: RocJson.get_string_or(item, "priority", ""),
+                sprint: RocJson.get_string_or(item, "sprint", ""),
                 labels: List.map(RocJson.get_array_or(item, "labels", []), as_str_or_empty),
             })
             hard = List.map(RocJson.get_array_or(doc, "dag_edges", []), decode_edge)
@@ -470,8 +470,8 @@ restore = |text| match RocJson.decode(text) {
                 dag_edges: hard,
                 soft_links: soft,
                 audit_count: u64_field(doc, "audit_count"),
-                outcome: str_field(doc, "outcome"),
-                sprint_filter: str_field(doc, "sprint_filter"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
+                sprint_filter: RocJson.get_string_or(doc, "sprint_filter", ""),
                 stdio_issues: [],
                 stdio_edges: [],
                 stdio_reply: "READY jira",
@@ -496,9 +496,6 @@ decode_edge = |val| match RocJson.as_array(val) {
 }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {

@@ -200,7 +200,7 @@ arrange = |cards| {
     if is_run(cards) {
         low = !(consecutive(cards, Bool.False))
         st = suit(List.first(cards) ?? 0)
-        List.keep_if(List.map(RocList.indices(13), |o| card_at(st, o, low)), |c| holds(cards, c))
+        List.keep_if(List.map(RocList.indices(13), |o| card_at(st, o, low)), |c| List.contains(cards, c))
     } else {
         sort_cards(cards)
     }
@@ -217,7 +217,7 @@ lay_target = |melds, card| List.fold(RocList.indices(List.len(melds)), List.len(
 run_window_ok : U64, List(U64), Bool, U64 -> Bool
 run_window_ok = |card, pool, low, start| {
     o = order_of(card, low)
-    start + 2 <= 12 and List.all([start, start + 1, start + 2], |x| x == o or holds(pool, card_at(suit(card), x, low)))
+    start + 2 <= 12 and List.all([start, start + 1, start + 2], |x| x == o or List.contains(pool, card_at(suit(card), x, low)))
 }
 
 can_run_in : U64, List(U64), Bool -> Bool
@@ -462,7 +462,7 @@ do_meld = |model, seat, texts| {
         fail(model, "draw_first")
     } else if List.any(cards, |c| c >= 52) {
         fail(model, "invalid_card")
-    } else if !(List.all(cards, |c| holds(hand, c))) {
+    } else if !(List.all(cards, |c| List.contains(hand, c))) {
         fail(model, "not_in_hand")
     } else if !(valid_meld(cards)) {
         fail(model, "not_a_meld")
@@ -471,9 +471,9 @@ do_meld = |model, seat, texts| {
         next = {
             ..model,
             melds: List.append(model.melds, meld),
-            owner: List.map_with_index(model.owner, |o, c| if holds(cards, c) { seat } else { o }),
-            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| !(holds(cards, c)))),
-            must: if holds(cards, model.must) { none } else { model.must },
+            owner: List.map_with_index(model.owner, |o, c| if List.contains(cards, c) { seat } else { o }),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| !(List.contains(cards, c)))),
+            must: if List.contains(cards, model.must) { none } else { model.must },
         }
         points = List.fold(meld, 0.I64, |acc, c| acc + table_value(c, meld))
         logged = { ..log(next, "${seat_name(seat)} melds ${deck_text(meld)} for ${I64.to_str(points)}"), last_msg: "MELD ${deck_text(meld)}" }
@@ -491,7 +491,7 @@ do_lay = |model, seat, card_text, target_text| {
         fail(model, "draw_first")
     } else if card >= 52 {
         fail(model, "invalid_card")
-    } else if !(holds(hand, card)) {
+    } else if !(List.contains(hand, card)) {
         fail(model, "not_in_hand")
     } else if !(extends(model.melds, target, card)) {
         fail(model, "does_not_fit")
@@ -517,7 +517,7 @@ do_discard = |model, seat, text| {
         fail(model, "draw_first")
     } else if card >= 52 {
         fail(model, "invalid_card")
-    } else if !(holds(hand, card)) {
+    } else if !(List.contains(hand, card)) {
         fail(model, "not_in_hand")
     } else if model.must < 52 {
         fail(model, "must_meld_${card_name(model.must)}")
@@ -561,7 +561,7 @@ meld_points = |meld| List.fold(meld, 0.I64, |acc, c| acc + table_value(c, meld))
 ## as the whole hand, where it may not be discarded again this turn.
 strands_took : List(U64), List(U64), U64 -> Bool
 strands_took = |hand, used, took| {
-    rest = List.keep_if(hand, |c| !(holds(used, c)))
+    rest = List.keep_if(hand, |c| !(List.contains(used, c)))
     took < 52 and List.len(rest) == 1 and (List.first(rest) ?? none) == took
 }
 
@@ -627,7 +627,7 @@ run_window_meld = |hand, card, low| {
         } else {
             start = o - d
             window = List.map([start, start + 1, start + 2], |x| card_at(suit(card), x, low))
-            if start + 2 <= 12 and List.all(window, |c| holds(hand, c)) { window } else { [] }
+            if start + 2 <= 12 and List.all(window, |c| List.contains(hand, c)) { window } else { [] }
         }
     })
 }
@@ -982,8 +982,6 @@ suit = |card| card / 13
 rank : U64 -> U64
 rank = |card| card % 13
 
-
-
 rank_chars : List(U8)
 rank_chars = Str.to_utf8("23456789TJQKA")
 
@@ -1004,10 +1002,10 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -1027,9 +1025,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -1070,7 +1065,7 @@ run_from = |hand, st, low, start| {
     walked = List.fold(RocList.indices(13), { got: [], open: Bool.True }, |acc, x| {
         if x < start or !(acc.open) {
             acc
-        } else if holds(hand, card_at(st, x, low)) {
+        } else if List.contains(hand, card_at(st, x, low)) {
             { got: List.append(acc.got, card_at(st, x, low)), open: Bool.True }
         } else {
             { got: acc.got, open: Bool.False }
@@ -1203,7 +1198,7 @@ expect {
         phase: "play",
         turn: 0,
         melds: [cards("4H 5H 6H"), cards("7C 7D 7S")],
-        owner: List.map_with_index(m.owner, |o, c| if holds(cards("4H 5H 6H 7C 7D 7S"), c) { 1 } else { o }),
+        owner: List.map_with_index(m.owner, |o, c| if List.contains(cards("4H 5H 6H 7C 7D 7S"), c) { 1 } else { o }),
         hands: [cards("7H 3H KD"), hand_of(m, 1)],
     }
     first = run(base, ["lay 7H"])
@@ -1225,7 +1220,7 @@ expect {
         phase: "play",
         turn: 0,
         melds: [cards("4H 5H 6H")],
-        owner: List.map_with_index(m.owner, |o, c| if holds(cards("4H 5H 6H"), c) { 1 } else { o }),
+        owner: List.map_with_index(m.owner, |o, c| if List.contains(cards("4H 5H 6H"), c) { 1 } else { o }),
         hands: [cards("8C 8D 8S 2C"), cards("AS KS QD")],
         scores: [10, 5],
     }
