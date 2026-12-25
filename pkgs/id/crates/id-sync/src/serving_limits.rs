@@ -1211,6 +1211,9 @@ mod tests {
         assert_eq!(gate.owner_in_flight_count("owner"), 0);
         gate.prune(61_000);
         assert_eq!(gate.tracked_owner_windows(), 0);
+    }
+
+    #[test]
     fn fetch_page_and_refusal_query_helpers() {
         let lim = limits(2, 1_000, 10);
         let page = plan_fetch(&[10, 20, 30], 0, &lim);

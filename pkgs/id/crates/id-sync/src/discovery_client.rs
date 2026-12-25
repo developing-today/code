@@ -229,6 +229,8 @@ mod tests {
         assert!(!strict.allows_direct_connections());
         assert!(strict.facts_required);
         assert_eq!(strict.relay_disclosure(), Some(RELAY_REQUIRED_DISCLOSURE));
+    }
+
     use proptest::prelude::*;
 
     #[derive(Clone, Copy, Debug)]
