@@ -270,11 +270,12 @@ mod tests {
 
                 // Exact source + token stores the record once; replay fails.
                 let stored = index.answer(from, &good_put);
-                prop_assert!(matches!(
+                let stored_matches = matches!(
                     stored,
                     Some(Proto::Response(Response::V1(ResponseV1::Stored { tx, addr })))
                         if tx == tx_put && addr == from
-                ));
+                );
+                prop_assert!(stored_matches);
                 prop_assert!(index.answer(from, &good_put).is_none());
 
                 // Get returns the exact stored signed record bytes.

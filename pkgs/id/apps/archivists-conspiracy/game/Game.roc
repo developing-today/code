@@ -615,6 +615,14 @@ update = |m, _pid, raw| {
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "Archive reset (dossier ${dossier_code(m.seed)}, seed ${m.seed.to_str()})." }
+    } else if cmd == "next" and cases_solved_count(m) == 3 {
+        # Tape reset, like reset/seed: do_next returns exactly
+        # init(seed + 1), so recording "next" onto it (the generic path
+        # below) would make its snapshot AC1:<seed+1>:1:next, which
+        # restores by replaying `next` on an unsolved archive and lands
+        # on Case 2 instead of the fresh Case 1. Unrecorded, the
+        # snapshot is the canonical AC1:<seed+1>:0: and restores to itself.
+        do_next(m)
     } else {
         parts = split_words(cmd)
         match parts {
@@ -678,6 +686,7 @@ dispatch = |m, _cmd, parts| {
         ["set", ..] => { ..m, notice: "Usage: set <person> <room|watch> <object>." }
         ["clear", who] => do_clear_hypothesis(m, who)
         ["undo"] => do_undo(m)
+        ["next"] => do_next(m)
         ["hint"] => do_hint(m)
         ["submit"] | ["check"] | ["accuse"] => do_submit(m)
         ["save"] => do_save_case(m)
@@ -706,6 +715,57 @@ switch_case = |m, cid| {
         notice: "Opened Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}].",
     }
     next
+}
+
+## First unsolved case after the active one, wrapping around the archive.
+next_case_after : Model -> Try(CaseId, [OnlyActiveLeft])
+next_case_after = |m| match m.active_case {
+    CaseId.Folio =>
+        if !m.bell_solved {
+            Ok(CaseId.Bell)
+        } else if !m.seal_solved {
+            Ok(CaseId.Seal)
+        } else {
+            Err(OnlyActiveLeft)
+        }
+    CaseId.Bell =>
+        if !m.seal_solved {
+            Ok(CaseId.Seal)
+        } else if !m.folio_solved {
+            Ok(CaseId.Folio)
+        } else {
+            Err(OnlyActiveLeft)
+        }
+    CaseId.Seal =>
+        if !m.folio_solved {
+            Ok(CaseId.Folio)
+        } else if !m.bell_solved {
+            Ok(CaseId.Bell)
+        } else {
+            Err(OnlyActiveLeft)
+        }
+}
+
+## `next` advances to the next unsolved case; once all 3 are solved it opens
+## a fresh archive at seed + 1 (wrapping). Returning exactly init(seed + 1)
+## keeps snapshot/restore identity: the new archive's tape is empty, so its
+## snapshot is the canonical AC1:<seed+1>:0: and restores to itself.
+do_next : Model -> Model
+do_next = |m| {
+    if cases_solved_count(m) == 3 {
+        init((m.seed + 1) % max_seed)
+    } else {
+        match next_case_after(m) {
+            Ok(cid) => switch_case(m, cid)
+            Err(_) => {
+                {
+                    ..m,
+                    inspect: "",
+                    notice: "Only Case ${case_num(m.active_case)} (${case_title(m.active_case)}) remains. Finish it, then submit.",
+                }
+            }
+        }
+    }
 }
 
 do_restart_case : Model -> Model
@@ -1193,7 +1253,7 @@ do_hint = |m| {
     if case_solved(m1, cid) {
         match next_unsolved_case(m1) {
             Ok(other) => { ..m1, notice: "Hint: This case is closed. Try case ${case_num(other)} (${case_title(other)})." }
-            Err(_) => { ..m1, notice: "Hint: All 3 cases are solved. Inspect records or reset." }
+            Err(_) => { ..m1, notice: "Hint: All 3 cases are solved (Grade ${final_grade(m1)}). Type next for a new archive." }
         }
     } else {
         match partial_contradiction(m1, cid) {
@@ -1225,6 +1285,35 @@ do_hint = |m| {
 # Case Verification (submit / check / accuse)
 # ---------------------------------------------------------------------------
 
+## People in the active case with no hypothesis row yet, in cast order.
+missing_people : Model, CaseId -> List(Str)
+missing_people = |m, cid| match cid {
+    CaseId.Folio =>
+        List.keep_if(["Mara", "Orin", "Rhea"], |name| {
+            !List.any(m.folio_rows, |r| folio_person_name(r.person) == name)
+        })
+    CaseId.Bell =>
+        List.keep_if(["Edda", "Faris", "Lio", "Uma"], |name| {
+            !List.any(m.bell_rows, |r| bell_person_name(r.person) == name)
+        })
+    CaseId.Seal =>
+        List.keep_if(["Ivo", "Nera", "Sol", "Tavi"], |name| {
+            !List.any(m.seal_rows, |r| seal_person_name(r.person) == name)
+        })
+}
+
+incomplete_notice : Model, CaseId -> Str
+incomplete_notice = |m, cid| {
+    filled = case_filled_rows(m, cid).to_str()
+    req = case_required_rows(cid).to_str()
+    missing = missing_people(m, cid)
+    if List.len(missing) == 0 {
+        "Incomplete grid (${filled}/${req}). Assign every person."
+    } else {
+        "Incomplete grid (${filled}/${req}): missing ${Str.join_with(missing, ", ")}. Set each row, then submit."
+    }
+}
+
 do_submit : Model -> Model
 do_submit = |m| {
     cid = m.active_case
@@ -1236,7 +1325,7 @@ do_submit = |m| {
                 { ..next, notice: solved_notice(next, cid) }
             }
             Err(Case.Failure.IncompleteGrid) => {
-                { ..base, notice: "Incomplete grid (${List.len(base.folio_rows).to_str()}/3). Assign every person." }
+                { ..base, notice: incomplete_notice(base, cid) }
             }
             Err(Case.Failure.Contradiction(clue_id)) => {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
@@ -1253,7 +1342,7 @@ do_submit = |m| {
                 { ..next, notice: solved_notice(next, cid) }
             }
             Err(Bell.Failure.IncompleteGrid) => {
-                { ..base, notice: "Incomplete grid (${List.len(base.bell_rows).to_str()}/4). Assign every person." }
+                { ..base, notice: incomplete_notice(base, cid) }
             }
             Err(Bell.Failure.Contradiction(clue_id)) => {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
@@ -1270,7 +1359,7 @@ do_submit = |m| {
                 { ..next, notice: solved_notice(next, cid) }
             }
             Err(Seal.Failure.IncompleteGrid) => {
-                { ..base, notice: "Incomplete grid (${List.len(base.seal_rows).to_str()}/4). Assign every person." }
+                { ..base, notice: incomplete_notice(base, cid) }
             }
             Err(Seal.Failure.Contradiction(clue_id)) => {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
@@ -1288,8 +1377,8 @@ solved_notice : Model, CaseId -> Str
 solved_notice = |m, cid| {
     tok = case_token(m, cid)
     match next_unsolved_case(m) {
-        Ok(other) => "Case ${case_num(cid)} solved (${tok}). Next: case ${case_num(other)}."
-        Err(_) => "CONSPIRACY SOLVED! All 3 cases closed (${tok})."
+        Ok(other) => "Case ${case_num(cid)} solved (${tok}). Type next for Case ${case_num(other)}: ${case_title(other)}."
+        Err(_) => "CONSPIRACY SOLVED! All 3 cases closed (${tok}). Grade ${final_grade(m)}, score ${score_of(m).to_str()}. Type next for a new archive."
     }
 }
 
@@ -1359,6 +1448,11 @@ do_load_case = |m, token| {
 # Graph Records & Scoring
 # ---------------------------------------------------------------------------
 
+## Live score, derived entirely from existing state (no new counters, so
+## snapshot/records formats are unchanged): +1000 per case solved, +10 per
+## distinct clue inspected (the inspected set dedupes, so re-reading a clue
+## cannot farm points), -25 per hint, -50 per submit beyond one clean
+## submit per case. Floored at 0.
 score_of : Model -> U64
 score_of = |m| {
     solved = cases_solved_count(m)
@@ -1368,6 +1462,23 @@ score_of = |m| {
     extra_attempts = if m.attempts > 3 { m.attempts - 3 } else { 0 }
     penalty = m.hints_used * 25 + extra_attempts * 50
     if base > penalty { base - penalty } else { 0 }
+}
+
+## End-of-archive grade from the live score. A clean 3-case solve scores
+## 3000 (Grade S); clue inspection offsets a hint or two, while repeated
+## hints / brute-force submits step the grade down.
+final_grade : Model -> Str
+final_grade = |m| {
+    pts = score_of(m)
+    if pts >= 3000 {
+        "S"
+    } else if pts >= 2700 {
+        "A"
+    } else if pts >= 2200 {
+        "B"
+    } else {
+        "C"
+    }
 }
 
 graph_triples : Model -> List(GraphTriple)
@@ -1507,17 +1618,30 @@ header_lines : Model -> List(Str)
 header_lines = |m| {
     solved = cases_solved_count(m)
     cid = m.active_case
-    l1 = "=== ARCHIVIST'S CONSPIRACY ===  ${dossier_code(m.seed)} | Solved ${solved.to_str()}/3"
-    l2 = "Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}] | Try ${m.attempts.to_str()} | Hint ${m.hints_used.to_str()}"
-    [l1, l2, "------------------------------------------------------------------------------"]
+    l1 = "=== ARCHIVIST'S CONSPIRACY ===  ${dossier_code(m.seed)} | Solved ${solved.to_str()}/3 | Score ${score_of(m).to_str()}"
+    l2 = "Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}]"
+    l3 = "Rows ${case_filled_rows(m, cid).to_str()}/${case_required_rows(cid).to_str()} | Clues inspected ${List.len(m.inspected).to_str()} | Attempts ${m.attempts.to_str()} | Hints ${m.hints_used.to_str()}"
+    base = [l1, l2, l3, "------------------------------------------------------------------------------"]
+    if solved == 3 {
+        banner = "*** CONSPIRACY SOLVED! Grade ${final_grade(m)} | Score ${score_of(m).to_str()} | Type next: new archive ***"
+        List.concat(base, [banner])
+    } else {
+        base
+    }
 }
 
 footer_lines : Model -> List(Str)
 footer_lines = |m| {
     notice_wrapped = wrap_text("> ${m.notice}", max_line_cols)
+    # Declared button row: [Label command] pairs, 76 cols (the fully spaced
+    # row would be 79). Last word of each bracket is the command to send.
+    buttons = "[Clues clues][Hint hint] [Submit submit][Undo undo] [Cases cases][Help help]"
     List.concat(
         ["------------------------------------------------------------------------------"],
-        List.concat(notice_wrapped, ["Cmd: read <id> | set <who> <where> <item> | hint | submit | help"]),
+        List.concat(
+            notice_wrapped,
+            ["Cmd: read <id> | set <who> <where> <item> | hint | submit | help", buttons],
+        ),
     )
 }
 
@@ -1719,6 +1843,8 @@ view_help = |m| {
         "  clear <who> | undo            Remove row or revert last edit",
         "  hint                          Non-spoiling contradiction hint",
         "  submit / check / accuse       Verify active case grid",
+        "  next                          Next case, or seed+1 archive when won",
+        "  Score: +1000/case +10/clue -25/hint -50/extra submit (grade S/A/B/C)",
         "  save | load <AC1:...>         Case notebook AC1 token",
         "  graph | records               Toggle graph triples or JSON export",
         "  seed <n> | restart | reset    Set seed, clear case, or reset all",
@@ -1804,7 +1930,7 @@ restore = |raw| {
 }
 
 # ---------------------------------------------------------------------------
-# Test Helpers & 34 Authored Tests
+# Test Helpers & Authored Tests
 # ---------------------------------------------------------------------------
 
 play : Model, List(Str) -> Model
@@ -2259,4 +2385,72 @@ expect {
     s0 = { ..init(0), folio_solved: Bool.True }
     s1 = play(s0, List.repeat("submit", 8))
     score_of(s1) < score_of(play(s0, List.repeat("submit", 3)))
+}
+
+# 36. Button row is declared in the footer and the header is live: solved,
+# score, rows filled/required, and clues inspected track play.
+expect {
+    v0 = view(init(0))
+    m1 = play(init(0), ["read watch", "set Mara Loft Note"])
+    v1 = view(m1)
+    Str.contains(v0, "[Clues clues]") and
+        Str.contains(v0, "[Hint hint]") and
+        Str.contains(v0, "[Submit submit]") and
+        Str.contains(v0, "[Undo undo]") and
+        Str.contains(v0, "[Cases cases]") and
+        Str.contains(v0, "[Help help]") and
+        Str.contains(v0, "Solved 0/3") and
+        Str.contains(v0, "Score 0") and
+        Str.contains(v0, "Rows 0/3") and
+        Str.contains(v0, "Clues inspected 0") and
+        Str.contains(v1, "Rows 1/3") and
+        Str.contains(v1, "Clues inspected 1") and
+        Str.contains(v1, "Score 10") and
+        all_lines_fit(v0) and
+        all_lines_fit(v1)
+}
+
+# 37. Incomplete submit names the missing people in every case (and still
+# counts as an attempt, per test 9).
+expect {
+    f = play(init(0), ["set Mara Loft Note", "submit"])
+    b = play(init(0), ["case 2", "set Edda Dawn Compass", "submit"])
+    s = play(init(0), ["case 3", "submit"])
+    Str.contains(f.notice, "Incomplete grid (1/3): missing Orin, Rhea") and
+        Str.contains(b.notice, "Incomplete grid (1/4): missing Faris, Lio, Uma") and
+        Str.contains(s.notice, "Incomplete grid (0/4): missing Ivo, Nera, Sol, Tavi") and
+        Str.contains(view(f), "missing Orin, Rhea")
+}
+
+# 38. Case-solved prompt advances with `next`; `next` with only the active
+# case left stays put and says so.
+expect {
+    m1 = solve_folio(init(0))
+    m2 = update(m1, 1, "next")
+    only = play(init(0), ["case 2", "load AC1:bell:dc,mq,ub,nl:1", "case 3", "load AC1:seal:vm,rs,al,cc:1", "case 1", "next"])
+    Str.contains(m1.notice, "Type next for Case 2") and
+        case_slug(m2.active_case) == "bell" and
+        case_slug(only.active_case) == "folio" and
+        Str.contains(only.notice, "Only Case 1")
+}
+
+# 39. All-solved win moment: banner with grade/score in view, grade steps
+# down with hints, and `next` opens the seed+1 archive snapshot-cleanly.
+expect {
+    won = solve_seal(solve_bell(solve_folio(init(0))))
+    v = view(won)
+    fresh = update(won, 1, "next")
+    Str.contains(v, "CONSPIRACY SOLVED!") and
+        Str.contains(v, "Grade S") and
+        Str.contains(v, "Score 3000") and
+        Str.contains(won.notice, "Grade S") and
+        Str.contains(won.notice, "Type next for a new archive") and
+        all_lines_fit(v) and
+        final_grade({ ..won, hints_used: 4 }) == "A" and
+        final_grade({ ..won, hints_used: 20 }) == "B" and
+        final_grade({ ..won, hints_used: 40 }) == "C" and
+        fresh.seed == 1 and
+        cases_solved_count(fresh) == 0 and
+        fresh.phase == "playing" and
+        same_model(restore(snapshot(fresh)), fresh)
 }

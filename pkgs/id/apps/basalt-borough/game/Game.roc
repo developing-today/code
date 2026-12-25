@@ -11,6 +11,9 @@ import lib.RocText
 # undo/endless), seeded district variations (seed >= 1), endless mode past Stage 12,
 # canonical app_result ("completion"), id.run/v1 + RunGraph + auto_saved persistence,
 # and lossless v2 anti-tamper snapshots (accepting legacy v1 snapshots).
+# Arcade pass: goal + live score + status/warning line + on-screen button row in
+# the view, word/arrow aliases normalized to canonical commands, and a one-press
+# "build" that queues and builds the next stair (stair01/stair12 + step still work).
 
 Pos : { depth : U64, slot : U64 }
 
@@ -113,53 +116,118 @@ apply_json = |model, doc| {
     }
 }
 
+# Word/arrow aliases normalize to one canonical command, so button taps, typed
+# words, snapshot/restore, and replay all drive identical state transitions.
+normalize_cmd : Str -> Str
+normalize_cmd = |raw|
+    if raw == "^" or raw == "north" or raw == "n" or raw == "w" or raw == "climb" or raw == "Up" {
+        "up"
+    } else if raw == "v" or raw == "south" or raw == "s" or raw == "Down" {
+        "down"
+    } else if raw == "<" or raw == "west" or raw == "a" or raw == "Left" {
+        "left"
+    } else if raw == ">" or raw == "east" or raw == "d" or raw == "Right" {
+        "right"
+    } else if raw == "dig" or raw == "harvest" or raw == "m" or raw == "Mine" {
+        "mine"
+    } else if raw == "beacon" or raw == "ignite" or raw == "l" or raw == "Light" {
+        "light"
+    } else if raw == "stair 01" or raw == "stair_01" or raw == "stair-01" or raw == "Stair01" {
+        "stair01"
+    } else if raw == "stair 12" or raw == "stair_12" or raw == "stair-12" or raw == "Stair12" {
+        "stair12"
+    } else if raw == "b" or raw == "Build" {
+        "build"
+    } else if raw == "wait" or raw == "tick" or raw == "work" or raw == "Step" {
+        "step"
+    } else if raw == "descend" or raw == "exit" or raw == "finish" or raw == "Next" or raw == "Descend" {
+        "next"
+    } else if raw == "reset" or raw == "restart" or raw == "Retry" {
+        "retry"
+    } else if raw == "back" or raw == "u" or raw == "Undo" {
+        "undo"
+    } else if raw == "infinite" or raw == "Endless" {
+        "endless"
+    } else if raw == "?" or raw == "Help" {
+        "help"
+    } else {
+        raw
+    }
+
+stair_doc : Str, Str -> RocJson
+stair_doc = |stair, priority|
+    RocJson.Object([
+        { key: "stair", value: RocJson.String(stair) },
+        { key: "priority", value: RocJson.Number(priority) },
+        { key: "ready", value: RocJson.Bool(Bool.True) },
+    ])
+
+# One-press build: queue (or ready) the next unbuilt stair and build it now,
+# for 1 basalt and 1 move. The two-step stair01/stair12 + step path is unchanged.
+build_next : Model -> Model
+build_next = |model|
+    if model.stair_01 and model.stair_12 {
+        { ..model, outcome: "refused" }
+    } else {
+        stair = if !model.stair_01 { "stair_01" } else { "stair_12" }
+        queued = List.any(model.work_orders, |order| order.stair == stair and !order.completed)
+        ready_model =
+            if queued {
+                {
+                    ..model,
+                    work_orders: List.map(model.work_orders, |order|
+                        if order.stair == stair and !order.completed { { ..order, ready: Bool.True } } else { order }
+                    ),
+                }
+            } else if stair == "stair_01" {
+                order_stair(model, stair_doc(stair, "1"))
+            } else {
+                order_stair(model, stair_doc(stair, "2"))
+            }
+        manual_step(ready_model)
+    }
+
 apply_text : Model, Str -> Model
 apply_text = |model, raw| {
-    cmd = RocText.trim(raw)
-    if cmd == "left" or cmd == "a" {
+    cmd = normalize_cmd(RocText.trim(raw))
+    if cmd == "left" {
         if model.worker.slot > 0 {
             apply_tracked_action(model, move_to(model, { depth: model.worker.depth, slot: model.worker.slot - 1 }))
         } else {
             { ..model, outcome: "blocked" }
         }
-    } else if cmd == "right" or cmd == "d" {
+    } else if cmd == "right" {
         apply_tracked_action(model, move_to(model, { depth: model.worker.depth, slot: model.worker.slot + 1 }))
-    } else if cmd == "up" or cmd == "w" {
+    } else if cmd == "up" {
         if model.worker.depth > 0 {
             apply_tracked_action(model, move_to(model, { depth: model.worker.depth - 1, slot: model.worker.slot }))
         } else {
             { ..model, outcome: "blocked" }
         }
-    } else if cmd == "down" or cmd == "s" {
+    } else if cmd == "down" {
         apply_tracked_action(model, move_to(model, { depth: model.worker.depth + 1, slot: model.worker.slot }))
-    } else if cmd == "mine" or cmd == "harvest" {
+    } else if cmd == "mine" {
         apply_tracked_action(model, harvest(model))
     } else if cmd == "light" {
         apply_tracked_action(model, light(model))
-    } else if cmd == "stair 01" or cmd == "stair_01" {
-        doc = RocJson.Object([
-            { key: "stair", value: RocJson.String("stair_01") },
-            { key: "priority", value: RocJson.Number("1") },
-            { key: "ready", value: RocJson.Bool(Bool.True) },
-        ])
-        apply_tracked_action(model, order_stair(model, doc))
-    } else if cmd == "stair 12" or cmd == "stair_12" {
-        doc = RocJson.Object([
-            { key: "stair", value: RocJson.String("stair_12") },
-            { key: "priority", value: RocJson.Number("2") },
-            { key: "ready", value: RocJson.Bool(Bool.True) },
-        ])
-        apply_tracked_action(model, order_stair(model, doc))
+    } else if cmd == "stair01" {
+        apply_tracked_action(model, order_stair(model, stair_doc("stair_01", "1")))
+    } else if cmd == "stair12" {
+        apply_tracked_action(model, order_stair(model, stair_doc("stair_12", "2")))
+    } else if cmd == "build" {
+        apply_tracked_action(model, build_next(model))
     } else if cmd == "step" {
         apply_tracked_action(model, manual_step(model))
-    } else if cmd == "descend" or cmd == "next" {
+    } else if cmd == "next" {
         descend(model)
-    } else if cmd == "retry" or cmd == "reset" {
+    } else if cmd == "retry" {
         start_with(model.stage, model.stars, model.seed, model.endless, model.adjusted)
     } else if cmd == "undo" {
         do_undo(model)
     } else if cmd == "endless" {
         enable_endless(model)
+    } else if cmd == "help" {
+        { ..model, outcome: "help" }
     } else {
         { ..model, outcome: "refused" }
     }
@@ -508,16 +576,57 @@ view : Model -> Str
 view = |model| {
     stage_lbl = if model.endless { "Stage ${model.stage.to_str()} (Endless)" } else { "Stage ${model.stage.to_str()}/12" }
     head = "Basalt Borough — depth ${model.worker.depth.to_str()} room ${model.worker.slot.to_str()} (${model.outcome})"
-    hud = "${stage_lbl} | Basalt ${model.basalt_available.to_str()} avail / ${model.basalt_spent.to_str()} spent | Moves ${model.moves.to_str()}/${par_for(model.seed, model.stage).to_str()} | Stars ${model.stars.to_str()}"
+    hud = "${stage_lbl} | Score ${campaign_score(model).to_str()} | Stars ${model.stars.to_str()} | Moves ${model.moves.to_str()}/${par_for(model.seed, model.stage).to_str()} par"
+    hud2 = "Basalt ${model.basalt_available.to_str()} avail, ${model.basalt_spent.to_str()} spent | Beacons ${count_marks(model.lights).to_str()}/${beacons(model.stage).to_str()} | Stairs(01/12) ${stair_status(model, "stair_01")}/${stair_status(model, "stair_12")}"
+    goal = "Goal: light all * beacons, build both stairs, stand on E (D2), press next."
     d0 = depth_row(model, 0)
     c01 = stair_connector(model, "stair_01")
     d1 = depth_row(model, 1)
     c12 = stair_connector(model, "stair_12")
     d2 = depth_row(model, 2)
     legend = "@ worker | M seam | * beacon | O lit | E exit | || built :: queued .. waiting"
-    cmds = "cmds: left right up down mine light stair 01|12 step descend retry undo endless"
-    Str.join_with([head, hud, d0, c01, d1, c12, d2, legend, cmds], "\n")
+    status = status_line(model)
+    buttons1 = "[^ up][v down][< left][> right][Mine mine][Light light]"
+    buttons2 = "[Stair01 stair01][Stair12 stair12][Build build][Step step]"
+    buttons3 = "[Next next][Retry retry][Undo undo][Endless endless]"
+    Str.join_with([head, hud, hud2, goal, d0, c01, d1, c12, d2, legend, status, buttons1, buttons2, buttons3], "\n")
 }
+
+status_line : Model -> Str
+status_line = |model|
+    if model.outcome == "complete" {
+        "WIN! Borough complete - Score ${campaign_score(model).to_str()}. Press endless for 13+, retry to replay."
+    } else if cleared(model) and model.stage == 12 and !model.endless {
+        "FINAL EXIT! Press next to finish the borough and bank the win."
+    } else if cleared(model) {
+        "STAGE CLEAR! Press next for stage ${(model.stage + 1).to_str()} (+${earned(model).to_str()} stars)."
+    } else if model.basalt_available == 0 and (!model.stair_01 or !model.stair_12 or count_marks(model.lights) < beacons(model.stage)) {
+        "WARNING: basalt empty - mine an M seam, undo, or retry this stage."
+    } else if model.outcome == "locked" {
+        "Locked: light every beacon and stand on E (D2), then press next."
+    } else if model.outcome == "no-mine" {
+        "No seam here: stand on an unmined M, then press mine (+2 basalt)."
+    } else if model.outcome == "no-beacon" {
+        "No beacon here: stand on an unlit *, then press light (1 basalt)."
+    } else if model.outcome == "unaffordable" {
+        "Not enough basalt: mine an M seam first (+2 basalt)."
+    } else if model.outcome == "isolated-room" {
+        "No stair there: press build, then move down in the same column."
+    } else if model.outcome == "blocked" or model.outcome == "unknown-room" {
+        "Blocked: that way is a wall or the edge of the district."
+    } else if model.outcome == "stepped-idle" {
+        "Nothing queued: press build (or stair01/stair12, then step)."
+    } else if model.outcome == "refused" {
+        "Unknown command: use the buttons below or type help."
+    } else if model.outcome == "help" {
+        "Help: build stairs, mine M, light *, reach E on D2, press next."
+    } else if model.moves > par_for(model.seed, model.stage) {
+        "Over par: clearing now earns 1 star instead of 2. Keep going!"
+    } else if model.stage == 1 {
+        "Next: press build twice, go down to E on D2, then press next."
+    } else {
+        "Next: mine M (+2), light * (1), build stairs, reach E, press next."
+    }
 
 depth_row : Model, U64 -> Str
 depth_row = |model, d| {
@@ -584,8 +693,12 @@ state_hash_hex = |model| {
     SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
 }
 
+# Live score: stars/stage banked so far, plus in-stage progress (25 per lit
+# beacon, 10 per built stair). Descending always nets positive (see tests).
 campaign_score : Model -> U64
-campaign_score = |model| model.stars * 100 + (model.stage - 1) * 50
+campaign_score = |model|
+    model.stars * 100 + (model.stage - 1) * 50 + count_marks(model.lights) * 25
+        + (if model.stair_01 { 10 } else { 0 }) + (if model.stair_12 { 10 } else { 0 })
 
 graph_proposal_json : Model -> Str
 graph_proposal_json = |model| {
@@ -715,7 +828,7 @@ known_outcome = |text|
         "ready", "retry", "refused", "stayed", "moved", "blocked", "unknown-room", "isolated-room",
         "order-queued", "order-ready", "stepped-idle", "unaffordable", "stair-already-built",
         "built-stair", "harvested", "lit", "no-mine", "no-beacon", "locked", "descended", "complete",
-        "undone", "endless-enabled",
+        "undone", "endless-enabled", "help",
     ], |item| item == text)
 
 restore : Str -> Model
@@ -934,3 +1047,30 @@ expect Str.contains(records(txt_step), "\"run_schema\":\"id.run/v1\"")
 stage12_done = { ..start_with(12, 22, 5, Bool.False, Bool.False), lights: 7, stair_01: Bool.True, stair_12: Bool.True, worker: { depth: 2, slot: exit_slot(12) } }
 stage13 = update(stage12_done, 1, "endless")
 expect stage13.stage == 13 and stage13.endless == Bool.True and stage13.outcome == "descended"
+
+# Arcade pass: aliases == canonical, button row + goal + live score in view,
+# one-press build, warning/clear/win feedback, button-only stage-1 playthrough.
+expect update(initial, 1, ">") == update(initial, 1, "right") and update(initial, 1, "east") == update(initial, 1, "right")
+open_both = { ..initial, stair_01: Bool.True, stair_12: Bool.True }
+expect update(open_both, 1, "v") == update(open_both, 1, "down") and update(open_both, 1, "south") == update(open_both, 1, "down")
+expect update(update(initial, 1, "right"), 1, "<") == update(update(initial, 1, "right"), 1, "left")
+expect update(first_mine, 1, "dig") == update(first_mine, 1, "mine") and update(first_beacon, 1, "beacon") == update(first_beacon, 1, "light")
+expect update(initial, 1, "stair01") == update(initial, 1, "stair 01") and update(tutorial_exit, 1, "exit") == update(tutorial_exit, 1, "next")
+expect update(txt_step, 1, "back") == update(txt_step, 1, "undo") and update(txt_step, 1, "restart") == update(txt_step, 1, "retry")
+build_1 = update(initial, 1, "build")
+build_2 = update(build_1, 1, "Build")
+expect build_1.stair_01 == Bool.True and build_1.basalt_available == 1 and build_1.moves == 1 and build_1.outcome == "built-stair"
+expect build_2.stair_12 == Bool.True and build_2.basalt_available == 0 and build_2.moves == 2
+expect snapshot(restore(snapshot(build_2))) == snapshot(build_2)
+expect Str.contains(view(initial), "[^ up][v down][< left][> right][Mine mine][Light light]")
+expect Str.contains(view(initial), "[Build build]") and Str.contains(view(initial), "[Next next][Retry retry][Undo undo][Endless endless]")
+expect Str.contains(view(initial), "Goal:") and Str.contains(view(initial), "Score 0") and Str.contains(view(initial), "Beacons 0/0")
+expect campaign_score(build_1) == 10 and campaign_score(first_light) > campaign_score(district)
+expect Str.contains(view({ ..district, basalt_available: 0 }), "WARNING: basalt empty")
+expect Str.contains(view({ ..initial, moves: 99 }), "Over par")
+expect Str.contains(view(tutorial_exit), "STAGE CLEAR!") and Str.contains(view(tutorial_exit), "Press next")
+button_run = update(update(update(update(update(update(init(0), 1, "build"), 1, "build"), 1, "down"), 1, "down"), 1, "right"), 1, "next")
+expect button_run.stage == 2 and button_run.stars == 2 and button_run.outcome == "descended"
+win_run = update(stage12_done, 1, "next")
+expect win_run.outcome == "complete" and Str.contains(view(win_run), "WIN!") and Str.contains(view(win_run), "Score 2845")
+expect restore(snapshot(update(initial, 1, "help"))).outcome == "help" and Str.contains(view(update(initial, 1, "?")), "Help:")

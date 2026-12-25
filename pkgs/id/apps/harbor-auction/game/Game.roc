@@ -155,14 +155,39 @@ restore_move = |m, code|
     else if List.any(available(m, m.seat), |r| r == code - 10) { submit(m, code - 10) }
     else { m }
 
+# Word/button aliases canonicalise to the tape keys.
+normalize : Str -> Str
+normalize = |key|
+    if key == "left" { "a" } else if key == "right" { "d" }
+    else if key == "bid" or key == "reveal" or key == "play" or key == "enter" { "x" }
+    else if key == "auto" { "b" } else if key == "cpu" { "c" }
+    else if key == "humans" { "u" } else if key == "level" { "v" }
+    else if key == "hint" { "h" } else if key == "next" { "n" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, key| step(m, normalize(key))
+
+step : Model, Str -> Model
+step = |m, key|
     if key == "reset" { init(m.seed) }
+    else if m.done and key == "n" {
+        fresh = init(m.seed + 1)
+        prepare({ ..fresh, humans: m.humans, difficulty: m.difficulty })
+    }
     else if m.done { m }
     else if m.path == "" and key == "u" { prepare({ ..m, humans: m.humans % 4 + 1 }) }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
     else if cpu(m) { if key == "c" { submit(m, policy(m)) } else { m } }
     else if key == "b" { submit(m, policy(m)) }
+    else if key == "h" and m.cursor != 0 {
+        # Suggested bid from the public-information policy; only after
+        # reveal, so the pass-and-play cover is never bypassed.
+        cards = available(m, m.seat)
+        index = List.fold(List.map_with_index(cards, |_rank, i| i), 0, |acc, i|
+            if (List.get(cards, i) ?? 0) == policy(m) { i } else { acc })
+        { ..m, cursor: index + 1 }
+    }
     else if m.cursor == 0 { if key == "x" { position(m, 11) } else { m } }
     else if key == "x" { submit(m, (List.get(available(m, m.seat), m.cursor - 1) ?? 0)) }
     else if key == "a" or key == "d" {
@@ -190,8 +215,8 @@ view = |m| {
         if m.done { "Tied final cargo is lost." }
         else if cpu(m) { "Bids stay sealed." }
         else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   X reveal" }
-        else { "A/D choose  X bid   K high" }
-    "${header}\n${standings(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}"
+        else { "A/D choose  X bid  H hint" }
+    "${header}\n${standings(m)}\n${offer}\n${row}\n${m.notice}\n${hint}\n${settings(m)}\n[Left] [Right] [Bid] [Hint] [Auto] [Next]"
 }
 
 # The cursor and each of 52 bids occupy two decimal digits. A turn
@@ -220,7 +245,7 @@ standings = |m| Str.join_with(List.map(seats, |p| {
 settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  reset to replay" }
+    if m.done { "${outcome(m)}  /  N next auction  /  reset to replay" }
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
@@ -335,3 +360,11 @@ expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") 
 expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == init(2147483645)
 expect Str.contains(view(finish), "All cargo") and Str.contains(records(finish), "harbor-auction")
 expect List.all([1, 2, 3], |level| List.any(ranks, |r| policy({ ..init(1), difficulty: level }) == r))
+
+# Lane SA: aliases, post-reveal hint suggests the policy bid, next auction.
+expect update(init(5), 1, "right") == update(init(5), 1, "d")
+    and (List.get(available(init(5), 1), update(init(5), 1, "hint").cursor - 1) ?? 0) == policy(init(5))
+    and update({ ..init(5), cursor: 0 }, 1, "hint").cursor == 0
+    and Str.contains(view(init(5)), "[Bid] [Hint]")
+    and update({ ..init(5), done: Bool.True, humans: 2 }, 1, "next").seed == 6
+    and update({ ..init(5), done: Bool.True, humans: 2 }, 1, "next").humans == 2

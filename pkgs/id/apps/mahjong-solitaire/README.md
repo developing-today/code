@@ -89,3 +89,8 @@ node pkgs/id/apps/mahjong-solitaire/test-web.mjs
 The build scripts emit `program/mahjong-solitaire.wasm`,
 `web/mahjong-solitaire-web.wasm`, and `stdio/mahjong-solitaire-stdio`. All
 game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+Arcade pass: live score/grade where missing, `hint` (score cost, names or
+picks a legal move), `undo` of the last move where missing, `next` after a
+win, and a declared button row for the default-controls deck / text box /
+Quake terminal. Keyboard/text input preserved.

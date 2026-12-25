@@ -41,8 +41,10 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all eleven `HOSTED_DOORS` entries
-`state: "live"` (with `actions-exec` riding on the `queue` door plus public `/actions-exec-*` routes) and an in-process smoke run answers the acceptance
+is true of the code — `/capabilities` reports all twelve `HOSTED_DOORS` entries
+`state: "live"` (including `actions-exec` for the five public runner
+`/actions-exec-*` routes, while its seat-side routes ride on the `queue` door)
+and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
 the registry, not the shorter phrase (disagreement D35 in the survey

@@ -67,7 +67,7 @@ expect match Form.text(entries, "page") {
   `extend` flag), `jump` (`ToStart`/`ToEnd` edge jump with an `extend`
   flag), `toggle` (single-row toggle), `flip` (swaps normalized `anchor`
   and `cursor`), `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
-  `collapse_to_cursor`, and `collapse_to_anchor`.
+  `collapse_to_cursor`, `collapse_to_anchor`, `from_bounds` (constructs a forward selection for half-open `[start, end)` clamped to `total`, or `Empty`), `first_row` and `last_row` (`Try(U64, [Empty])`), `intersects` (half-open `[start, end)` overlap check), and `normalize_direction` (reorients an active selection so `anchor <= cursor` while preserving the covered span).
 - **Page** returns half-open offsets and zero-based page numbers. `window` clamps
   outdated page numbers, `reveal` finds the page for a row index, and `reflow`
   preserves focus across page-size changes (plus `count`, `is_empty`,

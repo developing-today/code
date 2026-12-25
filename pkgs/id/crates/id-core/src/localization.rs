@@ -824,7 +824,7 @@ long-label = عنوان عربي طويل { $value }
             Cow::Borrowed(value) if std::ptr::eq(value, &selected)
         ));
         assert!(matches!(
-            original.clone().overlay_for_catalog(&selected).unwrap(),
+            original.overlay_for_catalog(&selected).unwrap(),
             Cow::Borrowed(_)
         ));
         let independent = catalog();
@@ -1063,7 +1063,7 @@ long-label = عنوان عربي طويل { $value }
             next_release.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::InvalidOverlay(_))
         ));
-        let mut fewer_variables = original.clone();
+        let mut fewer_variables = original;
         Arc::make_mut(&mut fewer_variables.overlay_policy)
             .variables_by_id
             .insert("checklist-title".to_owned(), BTreeSet::new());

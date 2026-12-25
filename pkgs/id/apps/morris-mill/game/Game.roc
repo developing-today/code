@@ -1,7 +1,8 @@
 # Morris Mill. Nine junctions, three stones each, thirty completed turns.
 # Pure integer logic with hotseat or deterministic tactical AI bot, typed
-# algebraic junction commands alongside WASD+X, undo, HistorySave, and
-# RunGraph / id.backup/v2 records.
+# algebraic junction commands alongside WASD+X, live score, paid hints,
+# danger warnings, rematch, undo, HistorySave, and RunGraph / id.backup/v2
+# records.
 import lib.RocText
 import lib.RocJson
 import lib.Line
@@ -62,6 +63,17 @@ at = |board, i| match List.get(board, i) {
 stones : List(Str), Str -> U64
 stones = |board, side| List.len(List.keep_if(board, |mark| mark == side))
 
+# Paid hints live on the history tape as "hint A" / "hint B" entries, so
+# HistorySave replay recounts them and the M3/M4 snapshot carries the counts.
+hints_used : Model, Str -> U64
+hints_used = |m, side| List.len(List.keep_if(m.history, |entry| entry == "hint ${side}"))
+
+last_entry : Model -> Str
+last_entry = |m| List.fold(m.history, "", |_acc, entry| entry)
+
+hint_showing : Model -> Bool
+hint_showing = |m| Str.starts_with(last_entry(m), "hint ")
+
 line : List(Str), Str, U64, U64 -> Bool
 line = |board, side, i, step|
     at(board, i) == side and at(board, i + step) == side and at(board, i + 2 * step) == side
@@ -116,6 +128,14 @@ valid_hand : Model -> Bool
 valid_hand = |m|
     m.held == 9 or (List.len(m.moves) >= 6 and m.held < 9 and mobile(m.board, turn(m), m.held))
 
+move_label : Model, U64 -> Str
+move_label = |m, code|
+    if List.len(m.moves) < 6 {
+        "place ${node_name(code % 9)}"
+    } else {
+        "move ${node_name(code / 9 - 1)} ${node_name(code % 9)}"
+    }
+
 # The first six codes are destinations. After placement, the high
 # base-nine digit identifies the source plus one.
 commit : Model, U64 -> Model
@@ -136,7 +156,7 @@ commit = |m, code| {
         outcome = if mill(board, side) or blocked { side }
             else if List.len(moves) >= 30 { "draw" }
             else { "in_progress" }
-        cmd_label = if placing { "place ${node_name(dst)}" } else { "move ${node_name(src)} ${node_name(dst)}" }
+        cmd_label = move_label(m, code)
         { ..m, board, cursor: dst, held: 9, moves, outcome, history: List.append(m.history, cmd_label) }
     }
 }
@@ -183,6 +203,33 @@ opponent_can_win_next : Model, Str -> Bool
 opponent_can_win_next = |after, side|
     List.any(legal_codes(after), |c| commit(after, c).outcome == side)
 
+# True when `side` has a winning move on its next turn. For the side not to
+# move, a dummy move code flips the turn parity (and placement phase) to
+# exactly that next turn; the board itself is untouched. At 29 moves the
+# rival never gets another turn, so there is no threat to warn about.
+has_winning_move : Model, Str -> Bool
+has_winning_move = |m, side|
+    if m.outcome != "in_progress" {
+        Bool.False
+    } else if turn(m) == side {
+        opponent_can_win_next(m, side)
+    } else if List.len(m.moves) >= 29 {
+        Bool.False
+    } else {
+        opponent_can_win_next({ ..m, moves: List.append(m.moves, 0) }, side)
+    }
+
+# Live per-side score: 100 per stone, 5 per mobility link, 60 for a
+# mill threat (a winning move next turn), 500 for the win, 50 each for a
+# draw, minus 25 per hint that side has bought.
+live_score : Model, Str -> I64
+live_score = |m, side| {
+    threat = if has_winning_move(m, side) { 60 } else { 0 }
+    bonus = if m.outcome == side { 500 } else if m.outcome == "draw" { 50 } else { 0 }
+    base = stones(m.board, side).to_i64_wrap() * 100 + mobility_score(m.board, side) * 5 + threat + bonus
+    base - hints_used(m, side).to_i64_wrap() * 25
+}
+
 score_bot_move : Model, U64 -> I64
 score_bot_move = |m, code| {
     side = turn(m)
@@ -200,6 +247,8 @@ score_bot_move = |m, code| {
     }
 }
 
+# Best move for whichever side is to move; the bot plays it for B and
+# `hint` names it for the side to move.
 choose_bot_move : Model -> Try(U64, [None])
 choose_bot_move = |m| {
     candidates = legal_codes(m)
@@ -226,24 +275,90 @@ commit_and_reply = |m, code| {
     if next.moves == m.moves { next } else { maybe_bot_reply(next) }
 }
 
+# Buy the bot scorer's best move for the side to move: 25 points, charged
+# to that side via the history tape. The cursor (and held stone, when
+# sliding) moves onto the hinted move, so X plays it. Capped at 99 hints
+# so the M3/M4 snapshot counts stay two digits.
+apply_hint : Model -> Model
+apply_hint = |m|
+    if m.outcome != "in_progress" or hints_used(m, "A") + hints_used(m, "B") >= 99 {
+        m
+    } else {
+        match choose_bot_move(m) {
+            Ok(code) => {
+                ..m,
+                cursor: code % 9,
+                held: if code < 9 { 9 } else { code / 9 - 1 },
+                history: List.append(m.history, "hint ${turn(m)}"),
+            }
+            Err(_) => m
+        }
+    }
+
+# Rematch: fresh board, bot setting preserved (bot stays on B, A moves
+# first). `reset` is the one that clears the bot.
+rematch : Model -> Model
+rematch = |m| { ..init(0), bot: m.bot, history: if m.bot { ["bot"] } else { [] } }
+
+# Button labels, arrow keys, and ^v<> all canonicalise to the plain
+# commands; input is case-insensitive.
+canonical : Str -> Str
+canonical = |key| {
+    raw = RocText.lowercase(Str.trim(key))
+    if raw == "^" or raw == "↑" or raw == "up" {
+        "w"
+    } else if raw == "v" or raw == "↓" or raw == "down" {
+        "s"
+    } else if raw == "<" or raw == "←" or raw == "left" {
+        "a"
+    } else if raw == ">" or raw == "→" or raw == "right" {
+        "d"
+    } else if raw == "[hint]" {
+        "hint"
+    } else if raw == "[undo]" {
+        "undo"
+    } else if raw == "[bot]" {
+        "bot"
+    } else if raw == "[next]" {
+        "next"
+    } else if raw == "[reset]" {
+        "reset"
+    } else {
+        raw
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, pid, key|
     if pid == 0 {
         m
     } else {
-        raw = Str.trim(key)
+        raw = canonical(key)
         if raw == "reset" {
             init(0)
+        } else if raw == "next" {
+            if m.outcome != "in_progress" {
+                rematch(m)
+            } else if last_entry(m) == "next" {
+                m
+            } else {
+                # Notice only: the tape entry shows in view until the next
+                # recorded action; replaying it moves nothing.
+                { ..m, history: List.append(m.history, "next") }
+            }
         } else if raw == "bot" {
             toggled = { ..m, bot: !m.bot, history: List.append(m.history, "bot") }
             maybe_bot_reply(toggled)
         } else if m.outcome != "in_progress" {
             m
+        } else if raw == "hint" {
+            apply_hint(m)
         } else if raw == "undo" {
             if List.is_empty(m.moves) {
                 m
             } else {
                 # When bot is enabled and it's A's turn after B replied, undo both plies.
+                # Replay is from move codes, so hint entries (and their cost) drop too.
                 drop = if m.bot and turn(m) == "A" and List.len(m.moves) >= 2 { 2 } else { 1 }
                 kept = List.drop_last(m.moves, drop)
                 replay_moves(kept, m.bot)
@@ -318,12 +433,32 @@ view : Model -> Str
 view = |m| {
     count = List.len(m.moves)
     mode_s = if m.bot { "vs Bot" } else { "Hotseat" }
-    hint = if m.outcome != "in_progress" { "reset for a new mill" }
-        else if count < 6 { "x / a1..c3 place  |  bot toggle  |  undo" }
-        else if m.held == 9 { "x select / move b3 a3  |  bot  |  undo" }
+    help = if m.outcome != "in_progress" { "next for a rematch  |  reset for a new mill" }
+        else if count < 6 { "x / a1..c3 place  |  hint (-25)  |  bot toggle  |  undo" }
+        else if m.held == 9 { "x select / move b3 a3  |  hint (-25)  |  bot  |  undo" }
         else { "x slide one link   z cancel" }
+    rival = if turn(m) == "A" { "B" } else { "A" }
+    danger = if has_winning_move(m, rival) {
+        "\nDanger: ${rival} can win next - block the mill!"
+    } else {
+        ""
+    }
+    hint_line = if hint_showing(m) and m.outcome == "in_progress" {
+        match choose_bot_move(m) {
+            Ok(code) => "\nHint: ${move_label(m, code)} (-25 pts, x plays it)"
+            Err(_) => ""
+        }
+    } else {
+        ""
+    }
+    notice = if last_entry(m) == "next" and m.outcome == "in_progress" {
+        "\nNext: finish this match first - the rematch opens at the end (reset starts over now)"
+    } else {
+        ""
+    }
     grid = "a  ${row(m, 0)}\n    | \\  |  / | \nb  ${row(m, 3)}\n    | /  |  \\ | \nc  ${row(m, 6)}\n    1    2    3"
-    "MORRIS MILL  ${status(m)}  [${mode_s}]\nTurns ${count.to_str()}/30  Line up three\n${grid}\nWASD move []\n${hint}"
+    score_s = "Score A ${live_score(m, "A").to_str()}  B ${live_score(m, "B").to_str()}  Hints ${(hints_used(m, "A") + hints_used(m, "B")).to_str()}"
+    "MORRIS MILL  ${status(m)}  [${mode_s}]\nTurns ${count.to_str()}/30  ${score_s}\n${grid}\nWASD move []${danger}${hint_line}${notice}\n${help}\n[Hint] [Undo] [Bot] [Next] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -336,7 +471,14 @@ compute_hash : Model -> U64
 compute_hash = |m| {
     h0 = Rng.step(if m.bot { 2 } else { 1 })
     h1 = List.fold(m.moves, h0, |acc, code| Rng.step(U64.bitwise_xor(acc, code + 1)))
-    List.fold(Str.to_utf8(m.outcome), h1, |acc, b| Rng.step(U64.bitwise_xor(acc, b.to_u64())))
+    h2 = List.fold(Str.to_utf8(m.outcome), h1, |acc, b| Rng.step(U64.bitwise_xor(acc, b.to_u64())))
+    # Hint counts join the hash only once a hint is bought, so hashes of
+    # hint-free games are unchanged from before hints existed.
+    if hints_used(m, "A") + hints_used(m, "B") == 0 {
+        h2
+    } else {
+        Rng.step(U64.bitwise_xor(Rng.step(U64.bitwise_xor(h2, hints_used(m, "A") + 1)), hints_used(m, "B") + 1))
+    }
 }
 
 graph_proposal : Model -> Str
@@ -391,6 +533,9 @@ records = |m| {
         "\"a_stones\":${a.to_str()}",
         "\"b_stones\":${b.to_str()}",
         "\"bot_enabled\":${if m.bot { "true" } else { "false" }}",
+        "\"score_a\":${live_score(m, "A").to_str()}",
+        "\"score_b\":${live_score(m, "B").to_str()}",
+        "\"hints_used\":${(hints_used(m, "A") + hints_used(m, "B")).to_str()}",
         "\"state_hash\":${Line.json_quote(hash_s)}",
         "\"app_result\":{\"app_id\":\"morris-mill\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":${Line.json_quote(m.outcome)},\"summary\":${Line.json_quote(status(m))}}",
         "\"graph_proposal\":${Line.json_quote(gp)}",
@@ -400,10 +545,22 @@ records = |m| {
 
 # Two decimal digits per code. Replaying a canonical transcript also
 # validates moves that depend on earlier turns and rejects trailing data.
+# Hint-free games keep the original M1 (hotseat) / M2 (bot) form byte for
+# byte. Once a hint is bought the prefix becomes M3 / M4 and the header
+# gains hints_a, hints_b, and whether the hint line is showing, so the
+# hint cost survives the snapshot as well as HistorySave replay.
 snapshot : Model -> Str
 snapshot = |m| {
-    prefix = if m.bot { "M2" } else { "M1" }
-    start = "${prefix}${RocText.zero_pad(m.cursor, 2)}${RocText.zero_pad(m.held, 2)}"
+    hinted = hints_used(m, "A") + hints_used(m, "B") > 0
+    prefix = if hinted and m.bot { "M4" }
+        else if hinted { "M3" }
+        else if m.bot { "M2" }
+        else { "M1" }
+    start = if hinted {
+        "${prefix}${RocText.zero_pad(m.cursor, 2)}${RocText.zero_pad(m.held, 2)}${RocText.zero_pad(hints_used(m, "A"), 2)}${RocText.zero_pad(hints_used(m, "B"), 2)}${RocText.zero_pad(if hint_showing(m) { 1 } else { 0 }, 2)}"
+    } else {
+        "${prefix}${RocText.zero_pad(m.cursor, 2)}${RocText.zero_pad(m.held, 2)}"
+    }
     List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
@@ -417,6 +574,12 @@ history_step : Model, Str -> Model
 history_step = |m, cmd_text|
     if cmd_text == "bot" {
         { ..m, bot: !m.bot, history: List.append(m.history, "bot") }
+    } else if cmd_text == "next" {
+        { ..m, history: List.append(m.history, "next") }
+    } else if Str.starts_with(cmd_text, "hint ") {
+        # Recompute the hint at this exact position: same cursor, same
+        # held stone, same canonical tape entry, no move made.
+        apply_hint(m)
     } else {
         apply_algebraic(m, cmd_text, Bool.False)
     }
@@ -428,24 +591,42 @@ restore = |text| {
     } else {
         bytes = Str.to_utf8(text)
         size = List.len(bytes)
-        if size < 6 or size > 66 or size % 2 != 0 {
+        head = RocText.text_of(List.take_first(bytes, 2))
+        hinted = head == "M3" or head == "M4"
+        header = if hinted { 12 } else { 6 }
+        if size < header or size > header + 60 or size % 2 != 0 {
+            init(0)
+        } else if head != "M1" and head != "M2" and !hinted {
             init(0)
         } else {
-            head = RocText.text_of(List.take_first(bytes, 2))
-            if head != "M1" and head != "M2" {
+            bot_flag = head == "M2" or head == "M4"
+            actions = List.map_with_index(List.repeat("", (size - header) / 2), |_slot, i| number(bytes, header + i * 2))
+            replay = replay_moves(actions, bot_flag)
+            cursor = number(bytes, 2)
+            # Hint entries are rebuilt around the move tape: at the end
+            # when the hint line is showing, before it otherwise. Counts
+            # per side (hence score) and the showing flag are exact; the
+            # original interleaving is not, same fidelity as bot toggles.
+            hint_entries = if hinted {
+                List.concat(List.repeat("hint A", number(bytes, 6)), List.repeat("hint B", number(bytes, 8)))
+            } else {
+                []
+            }
+            history = if !hinted {
+                replay.history
+            } else if number(bytes, 10) == 1 {
+                List.concat(replay.history, hint_entries)
+            } else {
+                List.concat(hint_entries, replay.history)
+            }
+            candidate = { ..replay, cursor, held: number(bytes, 4), history }
+            frozen = replay.outcome != "in_progress"
+                and (candidate.cursor != replay.cursor or candidate.held != replay.held)
+            if cursor >= 9 or frozen or !valid_hand(candidate) or snapshot(candidate) != text
+                or (hinted and number(bytes, 6) + number(bytes, 8) > 99) {
                 init(0)
             } else {
-                bot_flag = head == "M2"
-                actions = List.map_with_index(List.repeat("", (size - 6) / 2), |_slot, i| number(bytes, 6 + i * 2))
-                replay = replay_moves(actions, bot_flag)
-                cursor = number(bytes, 2)
-                candidate = { ..replay, cursor, held: number(bytes, 4) }
-                frozen = replay.outcome != "in_progress" and replay != candidate
-                if cursor >= 9 or frozen or !valid_hand(candidate) or snapshot(candidate) != text {
-                    init(0)
-                } else {
-                    candidate
-                }
+                candidate
             }
         }
     }
@@ -540,4 +721,109 @@ expect {
         and bot_res.board == bot_m.board
         and List.len(moved_res.moves) == 1
         and moved_res.board == moved_m.board
+}
+
+# Live score and the button row show in view; score and hints in records.
+expect {
+    placed = update(init(0), 1, "a1")
+    Str.contains(view(init(0)), "Score A 0  B 0  Hints 0")
+        and Str.contains(view(init(0)), "[Hint] [Undo] [Bot] [Next] [Reset]")
+        and !Str.contains(view(init(0)), "Danger")
+        and live_score(placed, "A") == 115
+        and Str.contains(view(placed), "Score A 115  B 0")
+        and Str.contains(records(placed), "\"score_a\":115")
+        and Str.contains(records(placed), "\"hints_used\":0")
+}
+
+# A hint names a legal move, moves the cursor onto it, and costs 25 points
+# charged to the side that bought it; X then plays the hinted move.
+expect {
+    hinted = update(init(0), 1, "hint")
+    played = update(hinted, 1, "x")
+    List.any(legal_codes(init(0)), |code| code == 4)
+        and hinted.cursor == 4
+        and hints_used(hinted, "A") == 1
+        and live_score(hinted, "A") == live_score(init(0), "A") - 25
+        and Str.contains(view(hinted), "Hint: place b2")
+        and played.moves == [4]
+        and live_score(played, "A") == 115
+        and !Str.contains(view(played), "Hint:")
+}
+
+# Danger warning: A threatens the top row, B is warned and B's hint blocks.
+expect {
+    threat = List.fold(["a1", "b1", "a2"], init(0), |m, c| update(m, 1, c))
+    hinted = update(threat, 1, "hint")
+    has_winning_move(threat, "A")
+        and Str.contains(view(threat), "Danger: A can win next")
+        and hinted.cursor == 2
+        and hints_used(hinted, "B") == 1
+        and Str.contains(view(hinted), "Hint: place a3")
+}
+
+# A sliding hint holds the stone to move, so X completes the mill.
+expect {
+    placed = replay_moves([0, 3, 1, 8, 5, 6], Bool.False)
+    hinted = update(placed, 1, "hint")
+    hinted.cursor == 2
+        and hinted.held == 5
+        and Str.contains(view(hinted), "Hint: move b3 a3")
+        and update(hinted, 1, "x").outcome == "A"
+}
+
+# Next before the end is a notice; after a win it rematches with the bot
+# setting preserved (bot stays on B), while reset still clears it.
+expect {
+    early = update(init(0), 1, "next")
+    bot_finish = update(finish, 1, "bot")
+    rematched = update(bot_finish, 1, "next")
+    List.is_empty(early.moves)
+        and Str.contains(view(early), "finish this match first")
+        and update(early, 1, "next") == early
+        and update(finish, 1, "next") == init(0)
+        and rematched.bot
+        and List.is_empty(rematched.moves)
+        and rematched.outcome == "in_progress"
+        and rematched.history == ["bot"]
+        and snapshot(rematched) == "M20009"
+}
+
+# Old M1/M2 snapshots restore exactly as before.
+expect {
+    bot_m = update(update(init(0), 1, "bot"), 1, "a1")
+    restore("M1020900030108050656") == finish
+        and snapshot(bot_m) == "M204090004"
+        and restore("M204090004") == bot_m
+        and restore("M10009") == init(0)
+}
+
+# Hinted games snapshot as M3/M4 and restore with counts, cursor, score,
+# and showing flag intact; the hint tape entry also replays via HistorySave.
+expect {
+    hinted = update(init(0), 1, "hint")
+    played = update(hinted, 1, "x")
+    bot_hinted = update(update(update(init(0), 1, "bot"), 1, "a1"), 1, "hint")
+    tape = restore(HistorySave.write(0, hinted.history, compute_hash(hinted)))
+    snapshot(hinted) == "M30409010001"
+        and restore(snapshot(hinted)) == hinted
+        and restore(snapshot(played)) == played
+        and Str.starts_with(snapshot(bot_hinted), "M4")
+        and restore(snapshot(bot_hinted)) == bot_hinted
+        and hints_used(tape, "A") == 1
+        and tape.cursor == 4
+        and tape.board == hinted.board
+}
+
+# Arrow, ^v<>, button-label, and uppercase aliases canonicalise.
+expect {
+    m = play("sd")
+    update(m, 1, "^") == update(m, 1, "w")
+        and update(m, 1, "v") == update(m, 1, "s")
+        and update(m, 1, "<") == update(m, 1, "a")
+        and update(m, 1, ">") == update(m, 1, "d")
+        and update(m, 1, "UP") == update(m, 1, "w")
+        and update(m, 1, "←") == update(m, 1, "a")
+        and update(init(0), 1, "[Hint]") == update(init(0), 1, "hint")
+        and update(init(0), 1, "[Next]") == update(init(0), 1, "next")
+        and update(update(init(0), 1, "a1"), 1, "[Undo]") == init(0)
 }

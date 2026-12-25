@@ -7,7 +7,18 @@
 # volley's wind added to the horizontal speed every step. A shell that lands
 # within one column of a cannon destroys it; any other landing digs a crater.
 # The computer answers each of your shots in the same wind, aiming wide at
-# first and closer every volley. Win within 20 volleys.
+# first and closer every volley; the view shows its aim offset and warns
+# when it is dialled in, and warns before a shot that would land on your
+# own cannon or leave the field. Near misses score live points and the
+# closest miss is tracked. Win a round to bank your score and take [Next]:
+# a new field, a tighter enemy aim and fewer volleys. Lose and [Retry]
+# replays the round with banked score kept; Reset starts over.
+#
+# Controls are the on-screen buttons ([Angle+] [Angle-] [Power-] [Power+]
+# [Fire] [Level] [Next] [Retry] [Reset]), the keys W/S, A/D, X, V, N, R, or
+# plain words (fire, angle+, power-, level, next, retry, restart); every
+# alias canonicalises to the same single tape character, so snapshots stay
+# in the original AW1 format and old snapshots restore unchanged.
 import kit.Tape
 import rng.Rng
 import kit.Record
@@ -17,6 +28,7 @@ Model : {
     seed : U64, difficulty : U64, heights : List(U64), rng : U64, wind : U64,
     angle : U64, power : U64, volley : U64, trail : List(U64),
     cpu_angle : U64, cpu_power : U64, points : U64, phase : Str, notice : Str, path : Str,
+    round : U64, total : U64, best : U64,
 }
 
 Game := {}.{
@@ -58,7 +70,7 @@ max_steps = 400
 
 ## Accepted inputs before the run ends.
 max_path : U64
-max_path = 600
+max_path = 2400
 
 seed_count : U64
 seed_count = 90
@@ -155,7 +167,8 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, heights, rng: wind.rng, wind: wind.index,
         angle: 6, power: 20, volley: 1, trail: [], cpu_angle: 0, cpu_power: 0, points: 0,
-        phase: "in_progress", notice: "Set angle and power, then fire at the cannon on the right.", path: "",
+        phase: "in_progress", notice: "Set angle and power, then fire at the cannon on the right (column 37; you are column 4).", path: "",
+        round: 1, total: 0, best: missing,
     }
 }
 
@@ -164,18 +177,46 @@ init = |seed| start(seed, 2)
 
 ## ---- play ----------------------------------------------------------------------
 
+## Rounds escalate past the chosen level: the seed and difficulty fields
+## stay the snapshot header's origin values, while the effective level,
+## the enemy spread and the volley limit all tighten with the round.
+effective_difficulty : Model -> U64
+effective_difficulty = |m| {
+    raised = m.difficulty + m.round - 1
+    if raised > 3 { 3 } else { raised }
+}
+
 level : Model -> Str
-level = |m| Record.level_name(m.difficulty)
+level = |m| Record.level_name(effective_difficulty(m))
+
+round_limit : Model -> U64
+round_limit = |m| {
+    cut = (m.round - 1) * 2
+    if cut > 6 { volley_limit - 6 } else { volley_limit - cut }
+}
+
+## How wide of your cannon the enemy aims on volley one; it closes by one
+## column every volley, so offset 1 means the next reply can kill.
+cpu_spread : Model -> U64
+cpu_spread = |m| {
+    raised = m.difficulty + m.round - 1
+    if raised == 1 { 8 } else if raised == 2 { 6 } else if raised == 3 { 4 } else if raised == 4 { 3 } else { 2 }
+}
+
+cpu_offset : Model -> U64
+cpu_offset = |m| {
+    spread = cpu_spread(m)
+    if spread > m.volley - 1 { spread - (m.volley - 1) } else { 0 }
+}
 
 Pick : { distance : U64, angle : U64, power : U64 }
 
 ## The computer picks the angle and power whose landing is closest to its
-## aim point. The aim starts 8, 6 or 4 columns wide (Easy, Normal, Hard) on
-## a seeded side and closes by one column every volley.
+## aim point. The aim starts `cpu_spread` columns wide on a seeded side
+## and closes by one column every volley.
 cpu_pick : Model, List(U64) -> { rng : U64, pick : Pick }
 cpu_pick = |m, heights| {
-    spread = if m.difficulty == 1 { 8 } else if m.difficulty == 2 { 6 } else { 4 }
-    off = if spread > m.volley - 1 { spread - (m.volley - 1) } else { 0 }
+    off = cpu_offset(m)
     side = Rng.park_miller_sample(m.rng, 2)
     aim = if side.index == 0 { own_column + off } else if own_column > off { own_column - off } else { 0 }
     chosen = List.fold(RocList.indices(13), { distance: 999, angle: 6, power: 20 }, |best, a|
@@ -190,38 +231,44 @@ cpu_pick = |m, heights| {
 }
 
 winning : Model, Str -> Model
-winning = |m, why| { ..m, phase: "won", points: 300 + 20 * (volley_limit - m.volley), notice: "WIN! ${why}" }
+winning = |m, why| { ..m, phase: "won", points: m.points + 300 + 20 * (round_limit(m) - m.volley), notice: "WIN! ${why} Next banks this score into round ${(m.round + 1).to_str()} on a new field with a tighter enemy aim; Reset starts over." }
 
 fire : Model -> Model
 fire = |m0| {
     m = { ..m0, path: "${m0.path}x" }
     shot = flight(m.heights, own_column, m.angle, m.power, m.wind, Bool.False)
+    gap_rival = if shot.impact == missing { missing } else { gap(shot.impact, rival_column) }
+    bonus = if gap_rival <= 15 and gap_rival > 1 { (16 - gap_rival) * 5 } else { 0 }
+    best = if gap_rival < m.best { gap_rival } else { m.best }
+    scored = { ..m, best, points: m.points + bonus }
     if shot.impact != missing and near(shot.impact, rival_column) {
-        winning({ ..m, trail: shot.trail }, "Direct hit on the enemy cannon.")
+        winning({ ..scored, trail: shot.trail }, "Direct hit on the enemy cannon.")
     } else if shot.impact != missing and near(shot.impact, own_column) {
-        { ..m, trail: shot.trail, phase: "lost", notice: "Your shell came down on your own cannon. Reset to retry." }
+        { ..scored, trail: shot.trail, phase: "lost", notice: "Your shell came down on your own cannon. Retry this round or Reset." }
     } else {
-        dug = if shot.impact == missing { m.heights } else { crater(m.heights, shot.impact) }
-        answer = cpu_pick(m, dug)
-        reply = flight(dug, rival_column, answer.pick.angle, answer.pick.power, m.wind, Bool.True)
-        after = { ..m, trail: List.concat(shot.trail, reply.trail), cpu_angle: answer.pick.angle, cpu_power: answer.pick.power }
+        dug = if shot.impact == missing { scored.heights } else { crater(scored.heights, shot.impact) }
+        answer = cpu_pick(scored, dug)
+        reply = flight(dug, rival_column, answer.pick.angle, answer.pick.power, scored.wind, Bool.True)
+        after = { ..scored, trail: List.concat(shot.trail, reply.trail), cpu_angle: answer.pick.angle, cpu_power: answer.pick.power }
         if reply.impact != missing and near(reply.impact, own_column) {
-            { ..after, heights: dug, phase: "lost", notice: "The enemy shell found your cannon. Reset to retry." }
+            { ..after, heights: dug, phase: "lost", notice: "The enemy shell found your cannon. Retry this round or Reset." }
         } else if reply.impact != missing and near(reply.impact, rival_column) {
             winning({ ..after, heights: dug }, "The enemy shelled itself.")
         } else {
             heights = if reply.impact == missing { dug } else { crater(dug, reply.impact) }
             gust = Rng.park_miller_sample(answer.rng, 7)
             settled = { ..after, heights, rng: gust.rng, wind: gust.index }
-            if m.volley >= volley_limit {
-                { ..settled, phase: "lost", notice: "Out of shells. Reset to retry." }
+            if scored.volley >= round_limit(scored) {
+                { ..settled, phase: "lost", notice: "Out of shells. Retry this round or Reset." }
             } else {
-                missed = if shot.impact == missing { "Your shell left the field." } else {
-                    off = gap(shot.impact, rival_column)
-                    close = if off <= 3 { " CLOSE!" } else { "" }
-                    "Your shell landed in column ${(shot.impact + 1).to_str()}, ${off.to_str()} from the enemy.${close}"
-                }
-                { ..settled, volley: m.volley + 1, notice: "${missed} The enemy fired back." }
+                missed = if shot.impact == missing { "Your shell left the field." }
+                    else if shot.impact < rival_column { "Your shell landed in column ${(shot.impact + 1).to_str()}, ${gap_rival.to_str()} short of the enemy cannon." }
+                    else { "Your shell landed in column ${(shot.impact + 1).to_str()}, ${gap_rival.to_str()} past the enemy cannon." }
+                scored_text = if bonus > 0 { " Near miss: +${bonus.to_str()} points." } else { "" }
+                replied = if reply.impact == missing { "The enemy shell left the field." }
+                    else { "Enemy shell landed in column ${(reply.impact + 1).to_str()}, ${gap(reply.impact, own_column).to_str()} from your cannon." }
+                close = if reply.impact != missing and gap(reply.impact, own_column) <= 2 { " WARNING: the enemy is ranging in on you!" } else { "" }
+                { ..settled, volley: scored.volley + 1, notice: "${missed}${scored_text} ${replied}${close}" }
             }
         }
     }
@@ -229,7 +276,7 @@ fire = |m0| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of moves. Reset to retry." } } else { m }
+capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of moves. Reset to start over." } } else { m }
 
 adjust : Model, Str -> Model
 adjust = |m, key|
@@ -237,29 +284,45 @@ adjust = |m, key|
     else if key == "s" and m.angle > 0 { { ..m, angle: m.angle - 1, path: "${m.path}s" } }
     else if key == "d" and m.power < 30 { { ..m, power: m.power + 1, path: "${m.path}d" } }
     else if key == "a" and m.power > 10 { { ..m, power: m.power - 1, path: "${m.path}a" } }
-    else if key == "h" and m.power < 30 { { ..m, power: if m.power + 5 > 30 { 30 } else { m.power + 5 }, path: "${m.path}h" } }
-    else if key == "g" and m.power > 10 { { ..m, power: if m.power < 15 { 10 } else { m.power - 5 }, path: "${m.path}g" } }
     else { m }
 
-## Buttons, words and capitals canonicalise to the tape byte, so the
-## default deck, text box and terminal all drive the same replay.
-canon : Str -> Str
-canon = |key|
-    if key == "W" or key == "up" or key == "angle+" { "w" }
-    else if key == "S" or key == "down" or key == "angle-" { "s" }
-    else if key == "D" or key == "right" or key == "power+" { "d" }
-    else if key == "A" or key == "left" or key == "power-" { "a" }
-    else if key == "X" or key == "fire" or key == "FIRE" or key == "shoot" { "x" }
-    else if key == "V" or key == "level" { "v" }
-    else if key == "power+5" { "h" }
-    else if key == "power-5" { "g" }
+## Buttons, plain words and capitals all canonicalise to the one tape
+## character the game has always recorded, so the path (and therefore the
+## AW1 snapshot) is identical however the input was spelled.
+canonical : Str -> Str
+canonical = |key|
+    if key == "w" or key == "W" or key == "angle+" or key == "Angle+" or key == "[Angle+]" or key == "up" or key == "Up" or key == "raise" { "w" }
+    else if key == "s" or key == "S" or key == "angle-" or key == "Angle-" or key == "[Angle-]" or key == "down" or key == "Down" or key == "lower" { "s" }
+    else if key == "d" or key == "D" or key == "power+" or key == "Power+" or key == "[Power+]" or key == "right" or key == "Right" or key == "stronger" { "d" }
+    else if key == "a" or key == "A" or key == "power-" or key == "Power-" or key == "[Power-]" or key == "left" or key == "Left" or key == "weaker" { "a" }
+    else if key == "x" or key == "X" or key == "fire" or key == "Fire" or key == "[Fire]" or key == "shoot" or key == "Shoot" or key == "enter" or key == "space" { "x" }
+    else if key == "v" or key == "V" or key == "level" or key == "Level" or key == "[Level]" or key == "difficulty" { "v" }
+    else if key == "n" or key == "N" or key == "next" or key == "Next" or key == "[Next]" or key == "continue" { "n" }
+    else if key == "r" or key == "R" or key == "retry" or key == "Retry" or key == "[Retry]" { "r" }
+    else if key == "reset" or key == "Reset" or key == "[Reset]" or key == "restart" or key == "Restart" { "reset" }
     else { key }
+
+## A fresh field for `round`, derived from the origin seed so the snapshot
+## header never changes; only the appended "n"/"r" tape character records
+## the transition, and old tapes (which contain neither) replay as before.
+round_model : Model, U64, U64, Str, Str -> Model
+round_model = |m, round, total, path, notice| {
+    base = start(m.seed + (round - 1) * 17, m.difficulty)
+    { ..base, seed: m.seed, round, total, path, notice }
+}
+
+next_round : Model -> Model
+next_round = |m| round_model(m, m.round + 1, m.total + m.points, "${m.path}n", "Round ${(m.round + 1).to_str()}: new field, tighter enemy aim, fewer volleys. Banked score ${(m.total + m.points).to_str()}.")
+
+retry_round : Model -> Model
+retry_round = |m| round_model(m, m.round, m.total, "${m.path}r", "Round ${m.round.to_str()} again: same field, banked score ${m.total.to_str()} kept.")
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    key = canon(raw)
+    key = canonical(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
+    else if key == "n" and m.phase == "won" and Str.count_utf8_bytes(m.path) < max_path { next_round(m) }
+    else if key == "r" and m.phase == "lost" and Str.count_utf8_bytes(m.path) < max_path { retry_round(m) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "x" { capped(fire(m)) }
@@ -273,9 +336,33 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 wind_text : Model -> Str
 wind_text = |m|
-    if m.wind > 3 { "Wind ${Str.join_with(List.repeat(">", m.wind - 3), "")} ${(m.wind - 3).to_str()}" }
-    else if m.wind < 3 { "Wind ${Str.join_with(List.repeat("<", 3 - m.wind), "")} ${(3 - m.wind).to_str()}" }
+    if m.wind > 3 { "Wind ${Str.join_with(List.repeat(">", m.wind - 3), "")} ${(m.wind - 3).to_str()} (pushes right)" }
+    else if m.wind < 3 { "Wind ${Str.join_with(List.repeat("<", 3 - m.wind), "")} ${(3 - m.wind).to_str()} (pushes left)" }
     else { "Wind calm" }
+
+angle_bar : Model -> Str
+angle_bar = |m| "${Str.join_with(List.repeat("-", m.angle), "")}*${Str.join_with(List.repeat("-", 12 - m.angle), "")}"
+
+power_bar : Model -> Str
+power_bar = |m| "${Str.join_with(List.repeat("-", m.power - 10), "")}*${Str.join_with(List.repeat("-", 30 - m.power), "")}"
+
+## One warning at a time, most urgent first: a shot that would land on
+## your own cannon, an enemy reply that can kill, a shot off the field.
+warning_text : Model -> Str
+warning_text = |m| {
+    impact = if m.phase == "in_progress" { flight(m.heights, own_column, m.angle, m.power, m.wind, Bool.False).impact } else { missing }
+    if impact != missing and near(impact, own_column) { "\nWARNING: that shot lands on your own cannon - change angle or power." }
+    else if m.phase == "in_progress" and cpu_offset(m) <= 1 { "\nWARNING: enemy aim is dialled in - this may be your last volley." }
+    else if m.phase == "in_progress" and impact == missing { "\nWARNING: that shot leaves the field." }
+    else { "" }
+}
+
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "won" { "[Next] [Reset]" }
+    else if m.phase == "lost" { "[Retry] [Reset]" }
+    else if m.path == "" { "[Angle+] [Angle-] [Power-] [Power+] [Fire] [Level]" }
+    else { "[Angle+] [Angle-] [Power-] [Power+] [Fire]" }
 
 square : Model, U64, U64 -> Str
 square = |m, row, col| {
@@ -293,11 +380,14 @@ field = |m| Str.join_with(List.map(RocList.indices(rows), |k| Str.join_with(List
 view : Model -> Str
 view = |m| {
     reply = if m.volley == 1 and m.cpu_power == 0 { "" } else { "  Enemy ${degrees(m.cpu_angle).to_str()} deg, power ${m.cpu_power.to_str()}" }
-    aim = "Angle ${degrees(m.angle).to_str()} deg  Power ${m.power.to_str()}${reply}"
-    hint = if m.phase != "in_progress" { "[next] new field  [reset] retry" } else if m.path == "" { "[angle-][angle+] [power-][power+] [FIRE]  W/S angle  A/D power  G/H power -/+5  X fire  V level" } else { "[angle-][angle+] [power-][power+] [FIRE]  W/S angle  A/D power  G/H power -/+5  X fire" }
-    danger = if m.phase == "in_progress" and m.volley >= 18 { "  LAST VOLLEYS!" } else { "" }
-    prize = if m.phase == "won" { m.points } else { 300 + 20 * (volley_limit - m.volley) }
-    "ARTILLERY DUEL  ${level(m)}  Volley ${m.volley.to_str()} of ${volley_limit.to_str()}  ${wind_text(m)}  Win pays ${prize.to_str()}${danger}\n${field(m)}\n${aim}\n${m.notice}\n${hint}"
+    aim = "Angle ${degrees(m.angle).to_str()} deg  Power ${m.power.to_str()}${reply}  (${angle_bar(m)}) (${power_bar(m)})"
+    closest = if m.best == missing { "none yet" } else { "${m.best.to_str()} columns" }
+    progress = "Closest miss: ${closest}  Enemy aim offset: ${cpu_offset(m).to_str()}${warning_text(m)}"
+    hint = if m.phase == "won" { "N next round  Reset restart" }
+        else if m.phase == "lost" { "R retry round  Reset restart" }
+        else if m.path == "" { "W/S angle  A/D power  X fire  V level before play" }
+        else { "W/S angle  A/D power  X fire" }
+    "ARTILLERY DUEL  ${level(m)}  Round ${m.round.to_str()}  Volley ${m.volley.to_str()} of ${round_limit(m).to_str()}  Score ${(m.total + m.points).to_str()}  ${wind_text(m)}\n${field(m)}\n${aim}\n${progress}\n${m.notice}\n${button_row(m)}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -305,8 +395,8 @@ layout = |m, _width, _height| view(m)
 
 records : Model -> Str
 records = |m| Record.completion({
-    app_id: "artillery-wind", title: "Artillery Duel", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.points,
-    fields: [{ name: "volley", value: m.volley }],
+    app_id: "artillery-wind", title: "Artillery Duel", phase: m.phase, level: level(m), difficulty: effective_difficulty(m), score: m.total + m.points,
+    fields: [{ name: "volley", value: m.volley }, { name: "round", value: m.round }, { name: "closest", value: m.best }],
 })
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -314,9 +404,12 @@ records = |m| Record.completion({
 play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
-# The header holds the seed and the level; the tape holds every accepted
-# input, so restore recomputes the terrain, the craters and the computer's
-# answers.
+# The header holds the origin seed and level; the tape holds every accepted
+# input as its canonical character, so restore recomputes the terrain, the
+# craters, the computer's answers and any round transitions ("n"/"r").
+# The format is unchanged (AW1): snapshots taken before buttons, aliases,
+# live scoring and rounds contain none of the new characters and restore
+# exactly as they did.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("AW1", m.seed, m.difficulty, m.path)
 
@@ -367,13 +460,45 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(
 expect init(95) == init(5) and restore(snapshot(play(init(5), "v"))) == play(init(5), "v")
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("AW1104") == init(0) and restore("AW1002") == init(0) and restore("AW1") == init(0) and restore("bad") == init(0)
-expect Str.contains(view(init(0)), "Wind <<< 3") and Str.contains(view(init(0)), "Angle 45 deg  Power 20") and Str.contains(view(init(0)), "V level")
+expect Str.contains(view(init(0)), "Wind <<< 3") and Str.contains(view(init(0)), "Angle 45 deg  Power 20") and Str.contains(view(init(0)), "V level before play")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
-expect update(init(0), 1, "FIRE") == update(init(0), 1, "x") and update(init(0), 1, "power+5").power == 25 and update(init(0), 1, "power-5").power == 15
+
+## Buttons and plain words canonicalise to the recorded tape characters.
+expect update(init(0), 1, "[Fire]") == play(init(0), "x") and update(init(0), 1, "fire") == play(init(0), "x") and update(init(0), 1, "Shoot") == play(init(0), "x")
+expect update(init(0), 1, "[Angle+]") == play(init(0), "w") and update(init(0), 1, "angle-") == play(init(0), "s") and update(init(0), 1, "Power+") == play(init(0), "d") and update(init(0), 1, "power-") == play(init(0), "a")
+expect update(init(0), 1, "level") == play(init(0), "v") and update(init(0), 1, "W") == play(init(0), "w") and snapshot(update(init(0), 1, "fire")) == snapshot(play(init(0), "x"))
+expect Str.contains(view(init(0)), "[Angle+] [Angle-] [Power-] [Power+] [Fire] [Level]") and Str.contains(view(play(init(0), "x")), "[Fire]") and Str.contains(view(play(init(0), "x")), "[Level]") == Bool.False
+## Reset keeps the chosen level instead of dropping back to Normal.
+expect update(play(init(0), "v"), 1, "reset") == start(0, 3) and update(play(init(0), route_zero), 1, "restart") == init(0)
+
+## Live score and progress: 35 degrees at full power lands 15 short.
 expect {
-    done = play(init(0), route_zero)
-    nxt = update(done, 1, "next")
-    nxt.phase == "in_progress" and nxt.seed == 1 and nxt.difficulty == done.difficulty and update(init(0), 1, "next") == init(0)
+    near_miss = play(init(0), "ssddddddddddx")
+    near_miss.points == 5 and near_miss.best == 15 and Str.contains(view(near_miss), "Score 5") and Str.contains(view(near_miss), "Closest miss: 15 columns")
 }
-expect update(play(start(0, 3), "x"), 1, "reset").difficulty == 3
-expect Str.contains(view(init(0)), "[FIRE]") and Str.contains(play(init(0), "x").notice, "from the enemy")
+expect play(init(0), route_zero).best <= 1 and Str.contains(view(init(0)), "Score 0") and Str.contains(view(init(0)), "Closest miss: none yet")
+
+## Warnings: self-hit aim, enemy dialled in, and none at the start.
+expect Str.contains(view(play(init(0), "aaaaaaaaaa")), "WARNING: that shot lands on your own cannon")
+expect Str.contains(view({ ..init(0), volley: 6 }), "WARNING: enemy aim is dialled in")
+expect Str.contains(view(init(0)), "WARNING") == Bool.False and Str.contains(view(init(0)), "Enemy aim offset: 6")
+
+## Win, then [Next]: score banked, round 2 escalates, snapshot replays.
+expect {
+    won = play(init(0), route_zero)
+    round_two = update(won, 1, "[Next]")
+    won.phase == "won" and Str.contains(view(won), "[Next] [Reset]")
+        and round_two.phase == "in_progress" and round_two.round == 2 and round_two.total == 640 and round_two.points == 0 and round_two.volley == 1
+        and round_two.seed == 0 and round_two.difficulty == 2 and cpu_spread(round_two) == 4 and cpu_spread(init(0)) == 6
+        and Str.contains(view(round_two), "Round 2") and Str.contains(view(round_two), "Volley 1 of 18") and Str.contains(view(round_two), "Score 640")
+        and restore(snapshot(round_two)) == round_two and update(init(0), 1, "next") == init(0)
+}
+## Lose, then [Retry]: same round and field, and the route wins from there.
+expect {
+    lost = play(init(0), "aaaaaaaaaax")
+    retried = update(lost, 1, "retry")
+    lost.phase == "lost" and Str.contains(view(lost), "[Retry] [Reset]")
+        and retried.phase == "in_progress" and retried.round == 1 and retried.volley == 1 and retried.heights == init(0).heights
+        and restore(snapshot(retried)) == retried and play(retried, route_zero).phase == "won"
+        and update(init(0), 1, "retry") == init(0)
+}

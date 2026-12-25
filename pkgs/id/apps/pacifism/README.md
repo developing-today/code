@@ -3,7 +3,8 @@
 A platform-agnostic Roc Geometry Wars Pacifism / Shepard arcade game built on deterministic fixed-point integer physics.
 No weapons: fly through the center of explosive gates to detonate pursuing chasers and chain your multiplier while avoiding lethal gate posts.
 
-- Deterministic fixed-point simulation logic: `game/Game.roc` (`app.toml` declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`)
+- App manifest (`app.toml`): `id = "pacifism"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pacifism"`, `wasm_bundle = "web/pacifism-web.wasm"`
+- Deterministic fixed-point simulation logic: `game/Game.roc` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`, `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
 - `roc-world` target: `program/main.roc`
 - `roc-web-wasm` target: `web/main.roc` (`web/pacifism-web.wasm`)
 - `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
@@ -55,3 +56,7 @@ Your choices survive a restart and travel with the checkpoint. Older saves open 
 For verification on Fleet, run `roc test game/main.roc` (13 inline `expect` tests in `game/Game.roc`), build both `web/build.sh` and `program/build.sh`, then run `node test-pilots.mjs` from this directory.
 
 A host may also pass one complete IDSP1 JSON string as a player event to install a Studio skin. Use a stock hero as the base, keep the eight frames, use indexed colors and limit the serialized patch to 24 KiB. C returns to the built-in collection. The game saves a custom patch with the checkpoint and verifies it against the installed catalog on restore.
+
+## Pause, next run, danger
+
+`pause`/`p` freezes the clock (the tick subscription drops while paused or lost; the checkpoint carries the pause). `next`/`n` starts a fresh seed with the same mode, walls, curve, pilot and palette; `restart` replays this seed and now keeps Shepard mode. Keyboard flight resolves gate/post/chaser contact on the press, like the stick. The footer shows button rows and a `DANGER chaser close!` warning when a chaser is within three cells.

@@ -31,11 +31,12 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 
 ## The graph index
 
-| Item         | Value                                                      |
-| ------------ | ---------------------------------------------------------- |
-| Backing      | redb.                                                      |
-| Tables       | `graph_spo`, `graph_pos`, `graph_osp`, `graph_index_meta`. |
-| Sort profile | `address-asc/v1`.                                          |
+| Item           | Value                                                                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | redb (`crates/id-store/src/graph_index/`).                                                                                                                                                               |
+| Schema version | `INDEX_SCHEMA = 2` (stored under `schema` in `graph_index_meta`; schema `1` is rejected with `IndexError::UnsupportedSchema(1)`).                                                                        |
+| Tables: 8      | Primary triple indexes: `graph_spo`, `graph_pos`, `graph_osp`; secondary covering indexes: `graph_type_time`, `graph_author_seq`, `graph_willow_3d`; incremental tombstones: `graph_retractions`; metadata: `graph_index_meta` (11 meta keys covering schema plus per-family counts and BLAKE3 digests). |
+| Sort profile   | `address-asc/v1` (big-endian `u64` key encoding across secondary indexes; `Null` vs `Int(u32)` assertion/whole-record retraction keys; O(log N) zig-zag seek on `graph_willow_3d`).                      |
 
 ## The blob object and migration store (`id-store::blob_object_store`)
 
@@ -265,6 +266,14 @@ The hosted Worker's `UserDO` (see [The hosted Worker API](hosted-worker.md)) use
 | `meta`, `kv`, `blobs`, `blob_content`, `blob_content_unknown`, `usage_meter`                                                                                                                                                                                                                           | Core object state: metadata, per-user KV, blob references, SHA-256-to-BLAKE3 content-hash mapping (`blob_content` and trigger-maintained `blob_content_unknown`), and trigger-maintained per-plane `kv`/`blobs`/`bridge` usage counters (`usage_meter`).                                                                                                                                                                                     |
 | `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, `bridge_event_count`, `bridge_author_tops`, `bridge_author_tops_state`, `bridge_heads_version`, `bridge_log_offsets`, `bridge_consumer_groups`, `bridge_range_buckets`, `bridge_range_index_state`, `bridge_ws_sessions` | The bridge store: signed-object sync peer state (mirroring the native event store's table roles), trigger-maintained event counter (`bridge_event_count`), per-author highest-sequence index (`bridge_author_tops`, `bridge_author_tops_state`) and heads-change counter (`bridge_heads_version`), dense tenant-wide commit order and fan-out consumer-group cursors (`bridge_log_offsets`, `bridge_consumer_groups`, #22870), range-reconciliation index (`bridge_range_buckets`, `bridge_range_index_state`), and persisted bridge WebSocket session state (`bridge_ws_sessions`). |
 | `sync_coord`, `sync_coord_heads`                                                                                                                                                                                                                                                                       | Per-`(tenant_id, peer_id)` live sync session ownership and per-`(tenant_id, peer_id, author)` watermark rows (`sync_coord_heads`, #30582), committed alongside tenant data.                                                                                                                                                                                                                                                                |
+
+Three sibling SQLite-backed Durable Objects live in `pkgs/id/hosted-worker/src/` (`wrangler.toml` and `wrangler.deploy.toml`):
+
+| Durable Object | Migration | Tables | Role |
+| --- | --- | --- | --- |
+| `TenantOpsDO` (`TENANT_OPS`, `src/tenant-ops.ts`, #12797) | `v2` | `ops_meta`, `ops_journal`, `consumed_door_proofs` | Per-tenant provisioning lifecycle journal and single-use door proof ledger (plus local tenancy migrations in scaffold tests). |
+| `PublicPlaneDO` (`PUBLIC_PLANE`, `src/public-plane-do.ts`, #12807) | `v3` | `content_reference`, `reference_outbox`, `reference_index_entry`, `reference_index_cursor`, `reference_index_location`, `reference_index_reconciliation`, `gc_epoch`, `gc_candidate`, `gc_sequence`, `gc_audit`, `gc_erasure_note`, `publication_cdn_epoch`, `publish_index_entry` | Per-jurisdiction public reference store, derived index, publication CDN epoch, publish index, and GC sweeper state. |
+| `BlobHolderDO` (`BLOB_HOLDERS`, `src/blob-holder.ts`, #29536) | `v4` | `blob_holder_meta` plus `ReferenceStore` (`content_reference`, `reference_outbox`), `ReferenceIndex` (`reference_index_*`), and `GcSweeper` (`gc_*`) tables | Per-jurisdiction, two-hex-shard plaintext blob holder ledger (`<jurisdiction>:<two hex>`) for deferred R2 GC. |
 
 Two related proof-of-concept schemas, neither a production format:
 

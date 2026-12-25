@@ -1160,6 +1160,60 @@ split_words_lower = |raw| {
 # Command Dispatcher
 # ---------------------------------------------------------------------------
 
+# Exit gate position in a room (every room has exactly one 'E').
+exit_coord : RoomDef -> Coord
+exit_coord = |room| {
+    found = List.fold([0, 1, 2, 3, 4, 5, 6, 7, 8], { x: 0, y: 0 }, |acc, y|
+        List.fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], acc, |a, x|
+            if room_byte(room, x, y) == 69 { { x, y } } else { a }))
+    found
+}
+
+grade_label : Model -> Str
+grade_label = |m| {
+    cleared = List.len(m.cleared_rooms)
+    if cleared == 12 and m.deaths == 0 { "S" }
+    else if cleared == 12 { "A" }
+    else if cleared >= 8 { "B" }
+    else if cleared >= 4 { "C" }
+    else if cleared >= 1 { "D" }
+    else { "-" }
+}
+
+# Hazard on a neighbouring cell next tick: name it before stepping.
+danger_line : Model -> Str
+danger_line = |m| {
+    room = get_room(m.room_id)
+    tick = m.attempt_tick + 1
+    spots = [
+        { x: m.px - 1, y: m.py, dir: "left" },
+        { x: m.px + 1, y: m.py, dir: "right" },
+        { x: m.px, y: m.py - 1, dir: "up" },
+        { x: m.px, y: m.py + 1, dir: "down" },
+    ]
+    hits = List.keep_if(spots, |sp| match hazard_at(room, tick, sp.x, sp.y) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    })
+    if List.is_empty(hits) {
+        ""
+    } else {
+        "DANGER next tick: ${Str.join_with(List.map(hits, |sp| sp.dir), "/")}"
+    }
+}
+
+hint_line : Model -> Str
+hint_line = |m| {
+    room = get_room(m.room_id)
+    exit = exit_coord(room)
+    dx = exit.x - m.px
+    dy = exit.y - m.py
+    horiz = if dx > 0 { "${I64.to_str(dx)} right" } else if dx < 0 { "${I64.to_str(0 - dx)} left" } else { "aligned x" }
+    vert = if dy > 0 { "${I64.to_str(dy)} down" } else if dy < 0 { "${I64.to_str(0 - dy)} up" } else { "aligned y" }
+    dash = if m.dashes > 0 { "dash ready" } else { "dash empty - find * or B" }
+    "Exit ${horiz}, ${vert}; par ${U64.to_str(room.par)}t, tick ${U64.to_str(m.attempt_tick)}; ${dash}. ${danger_line(m)}"
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     words = split_words_lower(raw)
@@ -1170,22 +1224,26 @@ update = |m, _pid, raw| {
                 Ok(a) => a
                 Err(_) => ""
             }
-            if cmd == "left" or cmd == "l" or cmd == "a" {
+            if cmd == "left" or cmd == "l" or cmd == "a" or cmd == "<" {
                 step_move(m, -1, 0, "run", "left")
-            } else if cmd == "right" or cmd == "r" or cmd == "d" {
+            } else if cmd == "right" or cmd == "r" or cmd == "d" or cmd == ">" {
                 step_move(m, 1, 0, "run", "right")
-            } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "jump" {
+            } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "jump" or cmd == "^" {
                 step_move(m, 0, -1, "jump", "up")
-            } else if cmd == "down" or cmd == "s" {
+            } else if cmd == "down" or cmd == "s" or cmd == "v" {
                 step_move(m, 0, 1, "fall", "down")
             } else if cmd == "dash" or cmd == "space" {
                 step_dash(m)
             } else if cmd == "wait" or cmd == "." {
                 step_move(m, 0, 0, "wait", "wait")
+            } else if cmd == "hint" or cmd == "?" {
+                { ..m, notice: hint_line(m) }
             } else if cmd == "wipe" or cmd == "reset" {
                 init(m.seed)
             } else if cmd == "retry" {
                 cmd_retry(m)
+            } else if cmd == "next" and m.phase == "won" {
+                init(m.seed + 1)
             } else if cmd == "next" {
                 cmd_next(m)
             } else if cmd == "room" {
@@ -1356,13 +1414,16 @@ view_play = |m, room| {
     dash_str = if m.dashes > 0 { "READY" } else { "EMPTY" }
     ghost_count = List.len(active_timeline(m).attempts)
     header = "ECHO SPIRE  Room ${U64.to_str(room.id)}/12: ${room.name}  par ${U64.to_str(room.par)}  best ${best_str}"
-    stats = "Score ${U64.to_str(score(m))}  Tick ${U64.to_str(m.attempt_tick)}  Dash:${dash_str}  Cleared:${U64.to_str(List.len(m.cleared_rooms))}/12  Att:${U64.to_str(m.attempts)}  Deaths:${U64.to_str(m.deaths)}  Ghosts:${U64.to_str(ghost_count)}${if m.phase == "won" { "  APEX CLEARED - wipe to play again" } else { "" }}"
+    stats = "Score ${U64.to_str(score(m))}  Grade ${grade_label(m)}  Tick ${U64.to_str(m.attempt_tick)}  Dash:${dash_str}  Cleared:${U64.to_str(List.len(m.cleared_rooms))}/12  Att:${U64.to_str(m.attempts)}  Deaths:${U64.to_str(m.deaths)}  Ghosts:${U64.to_str(ghost_count)}${if m.phase == "won" { "  APEX CLEARED - wipe to play again" } else { "" }}"
     grid = Str.join_with(
         List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |y| render_play_row(m, room, y)),
         "\n",
     )
-    hint = "WASD/l/r/u/d  dash/space  wait/. | room <unlocked>  retry  next  overlay  wipe"
-    "${header}\n${stats}\n${grid}\n${m.notice}\n${hint}"
+    hint = "WASD/arrows  dash/space  wait/. | room <unlocked>  retry  next  overlay  wipe"
+    buttons = "[^] [<] [v] [>] [dash] [wait] [hint] [retry] [next]"
+    danger = danger_line(m)
+    danger_row = if danger == "" { "" } else { "\n${danger}" }
+    "${header}\n${stats}\n${grid}\n${m.notice}${danger_row}\n${hint}\n${buttons}"
 }
 
 view : Model -> Str
@@ -1681,3 +1742,16 @@ expect {
         Str.contains(view(init(0)), "Score 0") and
         score({ ..init(0), cleared_rooms: [1], deaths: 3 }) < score({ ..init(0), cleared_rooms: [1] })
 }
+
+# Lane RY oracles: arrows canonicalise, hint points at the exit,
+# grade/buttons/danger surface in the view.
+expect update(init(0), 1, ">").px == update(init(0), 1, "right").px
+expect update(init(0), 1, "^").py == update(init(0), 1, "up").py
+expect {
+    hinted = update(init(0), 1, "hint")
+    Str.contains(hinted.notice, "Exit") and hinted.history == init(0).history
+}
+expect Str.contains(view(init(0)), "[dash]") and Str.contains(view(init(0)), "Grade -")
+expect grade_label({ ..init(0), cleared_rooms: [1, 2, 3, 4] }) == "C"
+
+expect update({ ..init(0), phase: "won" }, 1, "next") == init(1)

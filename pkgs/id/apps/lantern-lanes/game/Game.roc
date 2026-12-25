@@ -192,11 +192,30 @@ roll = |m, code|
         if last { { ..moved, outcome: winner(moved) } } else { moved }
     }
 
+# Buttons, arrows, words and capitals all canonicalise to the
+# single-letter keys, so the turn tape stays canonical.
+canon : Str -> Str
+canon = |key|
+    if key == "<" or key == "left" or key == "A" { "a" }
+    else if key == ">" or key == "right" or key == "D" { "d" }
+    else if key == "^" or key == "up" or key == "power" or key == "W" { "w" }
+    else if key == "down" or key == "spin" or key == "S" { "s" }
+    else if key == "roll" or key == "enter" or key == "space" or key == "X" { "x" }
+    else if key == "auto" or key == "B" { "b" }
+    else if key == "cpu" or key == "C" { "c" }
+    else if key == "humans" or key == "U" { "u" }
+    else if key == "skill" or key == "V" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key| {
+update = |m, pid, raw| {
     s = m.shot
+    key = canon(raw)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
+    else if key == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "next" or key == "rematch" {
+        if playing(m) { m } else { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } }
+    }
     else if !playing(m) { m }
     else if key == "u" and List.is_empty(m.turns) { { ..m, humans: m.humans % 4 + 1 } }
     else if key == "v" and List.is_empty(m.turns) { { ..m, difficulty: m.difficulty % 3 + 1 } }
@@ -316,12 +335,13 @@ view = |m| {
     scores = List.fold(seats, "", |s, i| "${s}P${i.to_str()} ${card(m, i).total.to_str()}  ")
     cards = List.fold(seats, "", |s, i| "${s}\nP${i.to_str()}  ${card(m, i).marks}")
     hint =
-        if !playing(m) { "Reset to bowl again." }
-        else if cpu(m) { "C computer roll" }
-        else if List.is_empty(m.turns) { "U humans  V skill\nA/D aim  W power  S spin  X roll  B auto" }
-        else { "A/D aim  W power  S spin  X roll  B auto" }
+        if !playing(m) { "[next] rematch, new lane  [reset] same lane" }
+        else if cpu(m) { "[cpu] computer roll" }
+        else if List.is_empty(m.turns) { "[humans] [skill] before play\n[<] [>] [power] [spin] [roll] [auto]" }
+        else { "[<] [>] [power] [spin] [roll] [auto]" }
+    leader = if playing(m) and List.any(m.cards, |c| c.total > 0) { "  Leader: ${winner(m)}" } else { "" }
     controls = if playing(m) { "\nBall ${m.ball.to_str()}  Power ${m.shot.power.to_str()}  Spin ${spin}" } else { "" }
-    "LANTERN LANES  ${who}  ${m.frame.to_str()}/10\n${board}\n${scores}\n${setup}${controls}\n${m.notice}\n${hint}${cards}"
+    "LANTERN LANES  ${who}  ${m.frame.to_str()}/10\n${board}\n${scores}${leader}\n${setup}${controls}\n${m.notice}\n${hint}${cards}"
 }
 
 play : Model, Str -> Model
@@ -380,7 +400,9 @@ expect {
     final.outcome == "draw" and card(final, 1).total == 300 and card(final, 4).total == 300
     and final.frame == 10 and final.ball == 3 and List.len(final.turns) == 48
     and restore(snapshot(final)) == final and play(final, "cxb") == final
-    and update(final, 1, "reset") == init(0)
+    and update(final, 1, "reset").humans == 4 and update(final, 1, "reset").seed == 0
+    and update(final, 1, "next").seed == 1 and update(final, 1, "next").humans == 4
+    and playing(update(final, 1, "next")) and update(init(0), 1, "next") == init(0)
     and restore("${snapshot(final)}00") == init(0)
 }
 
@@ -403,4 +425,14 @@ expect {
     and restore("L1010102B7") == base and restore("L1010102190") == base
     and restore("${human}00") == base
     and pair(109) == "A9" and pair(116) == "B6" and encode(decode(116)) == 116
+}
+
+# Buttons/arrows/words drive the same shot as the letter keys.
+expect {
+    start = init(0)
+    update(start, 1, "left") == play(start, "a") and update(start, 1, "<") == play(start, "a")
+    and update(start, 1, "power") == play(start, "w") and update(start, 1, "spin") == play(start, "s")
+    and update(start, 1, "roll") == play(start, "x") and update(start, 1, "X") == play(start, "x")
+    and Str.contains(view(start), "[roll]") and Str.contains(view(play(start, "aawsx")), "Leader: p1")
+    and update(play(start, "uu"), 1, "reset").humans == 3
 }

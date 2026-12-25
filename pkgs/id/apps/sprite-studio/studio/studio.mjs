@@ -3,7 +3,7 @@ import {kenneyCatalog} from '../../../../id-explorer/graph/kenney/catalog.mjs';
 import {matches,searchWords,createCatalog} from '../../../../id-explorer/graph/sdk.mjs';
 import {discussionURL} from '../../../../id-explorer/community/discussion.mjs';
 import {readShelf,keepDrawing,deleteDrawing} from './shelf.mjs';
-import {spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
+import {spriteAuthor,spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
 import {art,palettes} from '../../../packages/id-sprites/web/art.mjs';
 import {Library,validate,verified,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
 import {paint,paintAtlas,shade,effects,fromPixels,decodeImage} from '../../../packages/id-sprites/web/paint.mjs';
@@ -188,6 +188,8 @@ function previews(token){
   return {append,pump};
 }
 
+const graphKey=/^content\/raw-blake3-256\.[a-f0-9]{64}$/i;
+const shaKey=/^(?:sha256:)?([a-f0-9]{64})$/i;
 function browse(){
   const token=++browsing;
   const group=$('group').value,query=$('search').value.trim().toLowerCase();
@@ -199,6 +201,26 @@ function browse(){
   $('resetSearch').hidden=!query&&!slug&&group==='all';
   for(const id of ['bulkTools','choices','packTools','playPack','packFilter','retry','pages'])$(id).hidden=true;
   $('caption').textContent='';
+  // Revisions are looked up directly, outside the name and tag index.
+  // Wait for an explicit tap or Enter before making any graph request.
+  const byId=graphKey.test(query);
+  if((byId&&online&&group!=='saved')||shaKey.test(query)){
+    $('count').textContent=byId?'Graph ID':'SHA-256';
+    $('caption').textContent='Tap to open or press Enter.';
+    const row=el('div'),button=el('button',byId?'Open graph sprite':'Look up SHA-256');
+    row.className='pack';
+    button.type='button';
+    button.onclick=guard(async()=>{
+      if(token!==browsing||$('search').value.trim().toLowerCase()!==query)return;
+      button.disabled=true;
+      try{await openSearch();}
+      catch(error){
+        if(token===browsing)$('caption').textContent=error.message;
+      }finally{button.disabled=false;}
+    });
+    row.append(button);grid.append(row);
+    return;
+  }
   const local=listing||group==='external'||slug?[]:(
     group==='saved'?[...saved.values()]:group==='all'?[...saved.values(),...stock]:
       stock.filter(s=>s.name.startsWith(group+'/'))).filter(s=>matches(s,words));
@@ -248,8 +270,7 @@ function browse(){
     if(packsOnly)for(const p of collections.slice(start,start+size))packCard(p);
     else for(const s of localPage.concat(remotePage))card(s);
     if(!total)grid.append(el('small',group==='pinned'&&!pinned.size?
-      'Open a pack and tap + My packs to keep it here.':/^(sha256:)?[0-9a-f]{64}$/.test(query)?
-      'Press Enter to look up this hash':'No matches. Try fewer words or reset the filters.'));
+      'Open a pack and tap + My packs to keep it here.':'No matches. Try fewer words or reset the filters.'));
     grid.scrollTop=0;
     previewsForPage.pump();
     $('bulkTools').hidden=!remotePage.length&&!picking;
@@ -851,24 +872,30 @@ $('search').oninput=()=>{
   typing=setTimeout(resetCatalog,40);
 };
 $('search').onkeydown=guard(async e=>{
-  if(e.key!=='Enter')return;
+  if(e.key!=='Enter'||e.isComposing)return;
+  e.preventDefault();
+  await openSearch();
+});
+async function openSearch(){
   const value=$('search').value.trim();
   if(!value)return;
-  const previous=selection;
-  const pin=/^(?:sha256:)?([a-f0-9]{64})$/i.exec(value)?.[1]?.toLowerCase();
-  if(!pin&&!lib.entries.has(value)&&!/^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(value)&&!value.startsWith('kenney/')){
+  const previous=selection,group=$('group').value;
+  const current=()=>selection===previous && $('search').value.trim()===value && $('group').value===group;
+  const pin=shaKey.exec(value)?.[1]?.toLowerCase();
+  if(!pin&&!lib.entries.has(value)&&!graphKey.test(value)&&!value.startsWith('kenney/')){
     resetCatalog();$('search').blur();return;
   }
   if(pin || lib.entries.has(value) || !online || $('group').value==='saved'){
     const entry=await lib.resolve(pin?'sha256:'+pin:value).catch(error=>{
-      if(!pin || !online || $('group').value==='saved')throw error;
+      if(!pin || !online || group==='saved')throw error;
     });
-    if(selection!==previous)return;
+    if(!current())return;
     if(entry){select(entry);return;}
   }
-  const {sprite:entry,id}=await createCatalog().resolve(pin?'sha256:'+pin:value);
-  if(selection===previous)select(entry,entry,undefined,id,true);
-});
+  const key=pin?'sha256:'+pin:graphKey.test(value)?value.toLowerCase():value;
+  const {sprite:entry,id}=await createCatalog().resolve(key);
+  if(current())select(entry,entry,undefined,id,true);
+}
 // Publication is explicit. A linked drawing stays separate from local names,
 // so opening an untrusted link cannot shadow a built-in or a device save.
 const resumeKey='id.sprite-studio.signin';
@@ -972,8 +999,8 @@ async function gallery(pages){
         if(token!==pageToken)return;
         const pic=el('canvas');paint(pic,s);
         b.replaceChildren(pic,el('span',s.name),el('small',s.slot+' · '+s.frames.length+' frames'));
-        const credit=el('small','By '+String(item.actor).slice(0,12)+'…');
-        credit.title=String(item.actor);b.append(credit);
+        const credit=el('small','By '+spriteAuthor(item.actor));
+        b.append(credit);
         b.disabled=false;
         b.onclick=()=>{
           select(s,s,undefined,item.id,true);

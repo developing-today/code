@@ -287,6 +287,44 @@ Backoff := {}.{
             if q > 1000 { 1000 } else { q }
         }
     }
+
+    ## True when attempt `used` is within `policy.retries` and its delay has
+    ## reached `policy.ceiling` (including zero-ceiling immediate policies).
+    is_capped : Policy, U64 -> Bool
+    is_capped = |policy, used| match next(policy, used) {
+        Decision.Stop => Bool.False
+        Decision.Wait(delay) => delay >= policy.ceiling
+    }
+
+    ## Combine `next` with `with_full_jitter`, returning `Decision.Stop` once exhausted.
+    next_with_full_jitter : Policy, U64, U64 -> Decision
+    next_with_full_jitter = |policy, used, seed| match next(policy, used) {
+        Decision.Stop => Decision.Stop
+        Decision.Wait(delay) => Decision.Wait(with_full_jitter(delay, seed))
+    }
+
+    ## Combine `next` with `with_equal_jitter`, returning `Decision.Stop` once exhausted.
+    next_with_equal_jitter : Policy, U64, U64 -> Decision
+    next_with_equal_jitter = |policy, used, seed| match next(policy, used) {
+        Decision.Stop => Decision.Stop
+        Decision.Wait(delay) => Decision.Wait(with_equal_jitter(delay, seed))
+    }
+
+    ## Time-weighted retry progress in permille (`0..1000`) without U64 overflow.
+    ## Returns `1000` when `total_wait(policy) == 0` or `elapsed_wait >= total_wait`.
+    wait_progress_permille : Policy, U64 -> U64
+    wait_progress_permille = |policy, used| {
+        total = total_wait(policy)
+        elapsed = elapsed_wait(policy, used)
+        if total == 0 or elapsed >= total {
+            1000
+        } else if elapsed <= 18446744073709551615 / 1000 {
+            (elapsed * 1000) / total
+        } else {
+            q = elapsed / (total / 1000)
+            if q > 1000 { 1000 } else { q }
+        }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -524,3 +562,28 @@ expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 1) == 
 expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 4) == 1000
 expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 10) == 1000
 expect Backoff.progress_permille({ initial: 1, ceiling: 10, retries: 10000000000000000000 }, 5000000000000000000) == 500
+expect !Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 0)
+expect !Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 1)
+expect Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 2)
+expect !Backoff.is_capped({ initial: 5, ceiling: 19, retries: 4 }, 4)
+expect Backoff.is_capped({ initial: 5, ceiling: 0, retries: 2 }, 0)
+expect match Backoff.next_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 1, 7) {
+    Decision.Wait(delay) => delay == 7
+    Decision.Stop => Bool.False
+}
+expect match Backoff.next_with_full_jitter({ initial: 5, ceiling: 19, retries: 4 }, 4, 7) {
+    Decision.Stop => Bool.True
+    Decision.Wait(_) => Bool.False
+}
+expect match Backoff.next_with_equal_jitter({ initial: 10, ceiling: 100, retries: 4 }, 1, 0) {
+    Decision.Wait(delay) => delay == 10
+    Decision.Stop => Bool.False
+}
+expect match Backoff.next_with_equal_jitter({ initial: 10, ceiling: 100, retries: 4 }, 1, 10) {
+    Decision.Wait(delay) => delay == 20
+    Decision.Stop => Bool.False
+}
+expect Backoff.wait_progress_permille(Backoff.none, 0) == 1000
+expect Backoff.wait_progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.wait_progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 2) == 283
+expect Backoff.wait_progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 4) == 1000

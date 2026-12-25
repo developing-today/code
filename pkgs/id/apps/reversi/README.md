@@ -27,7 +27,7 @@ new game.
 
 `app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/reversi-web.wasm"`,
-`route = "/reversi"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 44 `expect` tests and `stdio/main.roc` contains 6 `expect` tests (50 total).
+`route = "/reversi"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 47 `expect` tests and `stdio/main.roc` contains 6 `expect` tests (53 total).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
