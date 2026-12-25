@@ -8,6 +8,8 @@ Guide the tug (`@`) through four intersecting streams of rock. Pick up all four 
 | `x`             | Stop both axes on the next tick                     |
 | `tick`          | Advance one frame on hosts without a clock          |
 | `reset`         | Restart with the same rock orbits                   |
+| `^ < v >`       | Button thrust (same as `w a s d`); `stop` = `x`     |
+| `next`          | After docking, sail new rock orbits                 |
 
 The tug waits for your first input. Time then advances every 350 ms on clocked hosts. Only the last order before each tick counts. A burn or stop uses one of 24 fuel units. Let go to coast for free. Plan around the rocks (`O`) and their next positions (`+`). Deliver everything in 120 ticks before fuel runs dry.
 
