@@ -299,7 +299,7 @@ impl Relations {
             .unwrap_or_default()
     }
     fn term(&self, key: &[u8]) -> Term {
-        self.terms.get(key).cloned().unwrap_or(Term::Typed {
+        self.terms.get(key).cloned().unwrap_or_else(|| Term::Typed {
             type_tag: 0,
             bytes: key.to_vec(),
         })
