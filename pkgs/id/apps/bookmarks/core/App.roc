@@ -107,6 +107,9 @@ init = |_seed| { marks: [], next_id: 1, selected: 0, clipping: 0, importing: Boo
 
 ## ---- update ----------------------------------------------------------------
 
+help_text : Str
+help_text = "Commands: add <url> [title] | title <n> <text> | note <n> <text> | tag <n> <tag...> | untag <n> <tag...> | clip <n> | open <n> | unread <n> | list [unread] | tags | tagged <tag> | find <text> | remove <n> | export | import | graph [export] | reset | clear | help"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
@@ -135,6 +138,8 @@ update = |model, _pid, raw_ev| {
             "export" => export(model)
             "graph" => export_graph(model, lower(arg))
             "import" => mode(model, 0, Bool.True, [], "IMPORT paste a bookmark file; end or </DL> finishes, cancel stops")
+            "help" | "usage" => say(model, help_text)
+            "reset" | "clear" => init(0)
             _ => say(model, "ERROR unknown command ${cmd.command}")
         }
     }
@@ -749,7 +754,7 @@ layout = |model, _w, _h| {
                 Ui.text("Save links, clip the page text so it outlives the page, and search it all. * marks unread."),
                 Ui.card("Saved", [Ui.list("unordered", items)]),
             ],
-            List.concat(detail, [Ui.text("Status: ${model.last_msg}")]),
+            List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)]),
         )),
     ])
     Ui.render_json(
@@ -759,6 +764,8 @@ layout = |model, _w, _h| {
             Ui.action("tags", "tags", "List tags"),
             Ui.action("export", "export", "Export a bookmark file"),
             Ui.action("import", "import", "Import a bookmark file"),
+            Ui.action("reset", "reset", "Reset bookmarks"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -1058,5 +1065,27 @@ expect {
     and !Line.has_escape(exported)
     and Str.contains(rec, "\"graph_records\":\"id.bookmarks/v1:mark:1\\ttype\\t\\\"bookmark\\\"")
     and Str.contains(rec, "\"app_id\":\"bookmarks\"")
+}
+
+## UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.
+expect {
+    m_added = run(["add https://a.example/ Alpha", "tag 1 docs", "open 1"])
+    m_help = update(m_added, 1, "help")
+    m_usage = update(m_added, 1, "usage")
+    m_after = update(m_help, 1, "add https://b.example/ Beta")
+    m_reset = update(m_added, 1, "reset")
+    m_clear = update(update(m_added, 1, "clip 1"), 1, "clear")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.marks == m_added.marks
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.marks == []
+    and m_reset.next_id == 1
+    and m_reset.selected == 0
+    and m_reset.last_msg == "READY bookmarks"
+    and m_clear.last_msg == "CLIP 1 lines"
+    and update(m_added, 1, "clear").marks == []
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
 }
 

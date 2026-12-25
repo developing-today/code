@@ -657,10 +657,10 @@ expect {
     g = board(4, 3)
     opened = update(g, 0, "hint")
     safe = List.keep_if(RocList.range(0, List.len(opened.cells)), |i| !(is_mine(opened, i)) and !(List.get(opened.revealed, i) ?? Bool.False))
-    spot = |i| {
+    reveal_cell = |i| {
         cell = List.get(opened.cells, i) ?? { a: 0, b: 0 }
         "reveal ${(cell.b + 1).to_str()} ${(cell.a - row_start(3, cell.b) + 1).to_str()}"
     }
-    done = play(opened, List.map(safe, spot))
+    done = play(opened, List.map(safe, reveal_cell))
     done.status == "won" and update(done, 0, "next").radius == 4 and update(done, 0, "next").seed == 5
 }

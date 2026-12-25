@@ -134,6 +134,9 @@ empty_model = {
 wants : Model -> Str
 wants = |_model| "{}"
 
+help_text : Str
+help_text = "Commands: encode <text> | encode_d1 <uri> | validate_d1 <uri> | format svg|halfblock|ascii | decode_roundtrip | corrupt_decode | resolve <uri> <auth> <lapsed> | reset | clear | help | quit"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
@@ -148,6 +151,8 @@ update = |model, _pid, raw_ev| {
             "corrupt_decode" => cmd_corrupt_decode(model)
             "format" => cmd_format(model, split.rest)
             "resolve" => cmd_resolve(model, split.rest)
+            "help" | "usage" => with_msg(model, help_text)
+            "reset" | "clear" => init(0)
             "quit" => with_msg(model, "BYE")
             _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
         }
@@ -997,6 +1002,7 @@ layout = |model, _width, _height| {
                     Ui.text(preview),
                 ]),
                 Ui.note(model.last_msg),
+                Ui.text(help_text),
             ]),
         ]),
         [
@@ -1005,6 +1011,8 @@ layout = |model, _width, _height| {
             Ui.action("fmt_svg", "format svg", "SVG"),
             Ui.action("decode_rt", "decode_roundtrip", "Decode Roundtrip"),
             Ui.action("corrupt_dec", "corrupt_decode", "Corrupt Decode"),
+            Ui.action("reset", "reset", "Reset QR"),
+            Ui.action("help", "help", "Show Help"),
         ],
     )
     Ui.render_json(doc)
@@ -1450,4 +1458,26 @@ expect {
     and right_decoded.last_error == ""
     and left_decoded.last_decoded == "same-qr-input"
     and right_decoded.last_decoded == "same-qr-input"
+}
+
+# 9. UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.
+expect {
+    m_mod = update(update(init(0), 1, "encode custom-payload"), 1, "format ascii")
+    m_help = update(m_mod, 1, "help")
+    m_usage = update(m_mod, 1, "usage")
+    m_after = update(m_help, 1, "format svg")
+    m_reset = update(m_mod, 1, "reset")
+    m_clear = update(m_mod, 1, "clear")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.payload == "custom-payload"
+    and m_help.format == "ascii"
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.payload == default_d1_obj_uri
+    and m_reset.format == "halfblock"
+    and m_reset.last_error == ""
+    and m_reset.last_decoded == ""
+    and m_clear.payload == default_d1_obj_uri
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
 }

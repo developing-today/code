@@ -154,37 +154,89 @@ commit = |m, i|
         finish_turn(landed, move)
     }
 
-# Rotate the starting candidate to break ties reproducibly. Easy
-# takes that candidate outright. Other levels score every legal move.
+# Rotate the starting candidate to break ties reproducibly, then
+# take the best-rated legal move at the given level. Callers guard
+# that choices is non-empty (true while a match is in progress).
+best_index : Model, U64 -> U64
+best_index = |m, level| {
+    count = List.len(m.choices)
+    start = (m.seed + List.len(m.turns) * 13 + m.seat * 7) % count
+    order = List.map_with_index(m.choices, |_move, i| (start + i) % count)
+    best = List.fold(order, { index: start, rating: 0 }, |acc, i| {
+        value = rate(m.board, m.seat, at(m.choices, i), level)
+        if value > acc.rating { { index: i, rating: value } } else { acc }
+    })
+    best.index
+}
+
+# Easy takes the rotated candidate outright; other levels play the
+# best-rated move at their own level.
 auto_play : Model -> Model
 auto_play = |m| {
     count = List.len(m.choices)
     start = (m.seed + List.len(m.turns) * 13 + m.seat * 7) % count
-    if m.difficulty == 1 {
-        commit(m, start)
-    } else {
-        order = List.map_with_index(m.choices, |_move, i| (start + i) % count)
-        best = List.fold(order, { index: start, rating: 0 }, |acc, i| {
-            value = rate(m.board, m.seat, at(m.choices, i), m.difficulty)
-            if value > acc.rating { { index: i, rating: value } } else { acc }
-        })
-        commit(m, best.index)
-    }
+    if m.difficulty == 1 { commit(m, start) }
+    else { commit(m, best_index(m, m.difficulty)) }
 }
 
+# Every alias folds to one canonical command before dispatch, so
+# hosts may send single keys, capitals or whole words interchangeably.
+canonical : Str -> Str
+canonical = |key|
+    if key == "a" or key == "A" or key == "left" { "left" }
+    else if key == "d" or key == "D" or key == "right" { "right" }
+    else if key == "x" or key == "X" or key == "play" or key == "drop" or key == "confirm" or key == "enter" { "play" }
+    else if key == "b" or key == "B" or key == "auto" { "auto" }
+    else if key == "c" or key == "C" or key == "cpu" or key == "advance" { "cpu" }
+    else if key == "u" or key == "U" or key == "humans" or key == "players" { "humans" }
+    else if key == "v" or key == "V" or key == "level" or key == "difficulty" { "level" }
+    else if key == "h" or key == "H" or key == "hint" { "hint" }
+    else if key == "z" or key == "Z" or key == "undo" or key == "back" { "undo" }
+    else if key == "n" or key == "N" or key == "next" { "next" }
+    else if key == "r" or key == "R" or key == "reset" or key == "restart" { "reset" }
+    else { key }
+
+# Restart keeps the chosen setup; only the board clears. Next does
+# the same with the following seed once a match has finished, plays
+# the pending CPU move on a CPU turn, and waits on a human turn.
+restart : Model -> Model
+restart = |m| { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
+
+next_match : Model -> Model
+next_match = |m|
+    if cpu(m) { auto_play(m) }
+    else if playing(m) { m }
+    else { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } }
+
+# Undo replays the transcript without its last move, so the result
+# is always a canonical, snapshot-restorable position -- including
+# taking back the winning drop. No move played means no-op.
+undo : Model -> Model
+undo = |m|
+    if List.len(m.turns) == 0 { m }
+    else {
+        keep = List.sublist(m.turns, { start: 0, len: List.len(m.turns) - 1 })
+        List.fold(keep, restart(m), commit)
+    }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, key| {
+    command = canonical(key)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
+    else if command == "reset" { restart(m) }
+    else if command == "next" { next_match(m) }
+    else if command == "undo" { undo(m) }
     else if !playing(m) { m }
-    else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
-    else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { auto_play(m) } else { m } }
-    else if key == "b" { auto_play(m) }
-    else if key == "x" { commit(m, m.cursor) }
-    else if key == "a" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
-    else if key == "d" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
+    else if command == "humans" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
+    else if command == "level" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
+    else if cpu(m) { if command == "cpu" { auto_play(m) } else { m } }
+    else if command == "hint" { { ..m, cursor: best_index(m, 3) } }
+    else if command == "auto" { auto_play(m) }
+    else if command == "play" { commit(m, m.cursor) }
+    else if command == "left" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
+    else if command == "right" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
     else { m }
+}
 
 status : Model -> Str
 status = |m|
@@ -195,6 +247,24 @@ status = |m|
     else if m.outcome == "p2" { "B wins" }
     else if m.outcome == "p3" { "C wins" }
     else { "D wins" }
+
+# Live warning: a winning drop for the seat to play outranks the
+# warning that a rival wins on the next drop unless blocked.
+warning : Model -> Str
+warning = |m|
+    if !playing(m) { "" }
+    else if List.any(m.choices, |move| longest(m.board, m.seat, move) >= 4) {
+        "Winning drop available for ${mark(m.seat)}.\n"
+    } else if List.any(m.choices, |move| threat(m.board, m.seat, move)) {
+        "Warning: a rival can win on the next drop - block it.\n"
+    } else { "" }
+
+leader : Model -> Str
+leader = |m| {
+    best = List.fold(seats, 0, |acc, side| if score(m, side) > acc { score(m, side) } else { acc })
+    winners = List.keep_if(seats, |side| score(m, side) == best)
+    if List.len(winners) == 1 { "p${at(winners, 0).to_str()}" } else { "tie" }
+}
 
 view : Model -> Str
 view = |m| {
@@ -211,12 +281,13 @@ view = |m| {
         })
         "${acc}\n${cells}"
     })
-    scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
-    help = if !playing(m) { "reset for another match" }
-        else if cpu(m) { "C computer move" }
-        else { "A/D choose   X play   B auto" }
+    scores = List.fold(seats, "Score ", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
+    tally = "${scores}| ${List.len(m.turns).to_str()} moves, ${(49 - List.len(m.turns)).to_str()} squares left"
+    help = if !playing(m) { "[N Next match] [Reset Restart] [Z Undo] - reset for another match" }
+        else if cpu(m) { "[C Next CPU] [Z Undo] [Reset Restart]" }
+        else { "[A/D Move] [X Drop] [H Hint] [Z Undo] [B Auto]" }
     hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
-    "QUARRY FOUR   ${status(m)}\n${setup}${grid}\n${scores}\nDrop four in a line to win.\n${hint}${help}"
+    "QUARRY FOUR   ${status(m)}\n${setup}${grid}\n${tally}\nDrop four in a line to win.\n${warning(m)}${hint}${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -228,10 +299,12 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 records : Model -> Str
 records = |m| {
     next_cpu = if cpu(m) { "true" } else { "false" }
+    danger = if playing(m) and List.any(m.choices, |move| threat(m.board, m.seat, move)) { "true" } else { "false" }
+    hint_column = if playing(m) and !cpu(m) { at(m.choices, best_index(m, 3)) % 7 + 1 } else { 0 }
     points = List.fold(seats, "", |s, side| "${s}\"p${side.to_str()}\":${score(m, side).to_str()},")
     summary = "Quarry Four / ${status(m)} / ${List.len(m.turns).to_str()} moves"
     result = "{\"app_id\":\"quarry-four\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score(m, 1).to_str()},\"outcome\":\"${m.outcome}\",\"summary\":\"${summary}\"}"
-    "{${points}\"score\":${score(m, 1).to_str()},\"turns\":${List.len(m.turns).to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"app_result\":${result}}"
+    "{${points}\"score\":${score(m, 1).to_str()},\"turns\":${List.len(m.turns).to_str()},\"moves_left\":${(49 - List.len(m.turns)).to_str()},\"outcome\":\"${m.outcome}\",\"leader\":\"${leader(m)}\",\"hint_column\":${hint_column.to_str()},\"threat\":${danger},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"app_result\":${result}}"
 }
 
 snapshot : Model -> Str
@@ -344,4 +417,59 @@ expect {
     and restore("${snapshot(last)}00") == init(0)
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
     and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
+}
+
+# Hint points at a block, then at the winning drop, without playing
+# either. Undo takes back the win and restores a canonical position.
+expect {
+    hot = { ..init(9), humans: 4 }
+    danger = List.fold([0,1,2,3,0,1,2,3,0,1,2], hot, commit)
+    hinted = update(danger, 1, "hint")
+    winning = commit(danger, 3)
+    final = update(update(winning, 1, "h"), 1, "play")
+    undone = update(final, 1, "undo")
+    danger.seat == 4 and Str.contains(view(danger), "Warning")
+    and Str.contains(records(danger), "\"threat\":true")
+    and hinted.cursor == 0 and hinted.turns == danger.turns and hinted.board == danger.board
+    and Str.contains(view(winning), "Winning drop")
+    and update(winning, 1, "H").cursor == 0 and final.outcome == "p1"
+    and playing(undone) and undone.seat == 1 and List.len(undone.turns) == 12
+    and restore(snapshot(undone)) == undone and update(init(9), 1, "z") == init(9)
+}
+
+# Aliases fold to the canonical commands; live score shows in view
+# and records; restart keeps the setup, next advances the seed.
+expect {
+    m = { ..init(9), humans: 4, difficulty: 3 }
+    right = update(m, 1, "right")
+    played = update(m, 1, "drop")
+    finished = List.fold([0,1,2,3,0,1,2,3,0,1,2,3,0], m, commit)
+    next = update(finished, 1, "n")
+    update(m, 1, "D") == right and update(right, 1, "left") == m
+    and update(m, 1, "A").cursor == 6 and List.len(played.turns) == 1
+    and Str.contains(view(played), "Score A 1") and Str.contains(view(played), "[H Hint]")
+    and Str.contains(records(played), "\"p1\":1")
+    and Str.contains(records(played), "\"leader\":\"p1\"")
+    and Str.contains(records(played), "\"moves_left\":48")
+    and Str.contains(records(played), "\"outcome\":\"in_progress\"")
+    and update(played, 1, "next") == played and update(played, 1, "restart") == m
+    and finished.outcome == "p1" and update(finished, 1, "reset") == m
+    and next.seed == 10 and next.humans == 4 and next.difficulty == 3
+    and List.len(next.turns) == 0 and restore(snapshot(next)) == next
+}
+
+# A mixed human/CPU match played to completion through word aliases
+# round-trips, then next and undo both stay snapshot-canonical.
+expect {
+    start = { ..init(6), humans: 2, difficulty: 1 }
+    last = List.fold(List.repeat("", 49), start, |m, _| update(m, 1, if cpu(m) { "advance" } else { "auto" }))
+    next = update(last, 1, "next")
+    undone = update(last, 1, "back")
+    !playing(last) and restore(snapshot(last)) == last
+    and Str.contains(view(last), "[N Next match]")
+    and Str.contains(records(last), "\"outcome\":\"${last.outcome}\"")
+    and next.seed == 7 and next.humans == 2 and next.difficulty == 1
+    and List.len(next.turns) == 0 and restore(snapshot(next)) == next
+    and List.len(undone.turns) + 1 == List.len(last.turns)
+    and restore(snapshot(undone)) == undone
 }

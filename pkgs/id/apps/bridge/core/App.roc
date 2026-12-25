@@ -35,6 +35,9 @@ Model : {
     tricks_taken : List(U64),
     dummy_visible : Bool,
     play_calls : List(Str),
+    cpu : Bool,
+    score_ns : U64,
+    score_ew : U64,
     last_msg : Str,
 }
 
@@ -63,7 +66,7 @@ seat_names : List(Str)
 seat_names = ["n", "e", "s", "w"]
 
 help_text : Str
-help_text = "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help"
+help_text = "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | hint | cpu | next | new <seed> | help | quit"
 
 init : U64 -> Model
 init = |seed| deal({
@@ -91,9 +94,14 @@ init = |seed| deal({
     tricks_taken: [0, 0, 0, 0],
     dummy_visible: Bool.False,
     play_calls: [],
+    cpu: Bool.False,
+    score_ns: 0,
+    score_ew: 0,
     last_msg: "",
 })
 
+## Dealing the next hand preserves seed, viewer, cpu mode and the cumulative
+## duplicate scores through the record spread; only per-hand state resets.
 deal : Model -> Model
 deal = |m| {
     hand_no = m.hand_no + 1
@@ -147,10 +155,13 @@ update = |m, _pid, raw| {
         "new" => {
             value = parse_u64(List.first(cmd.args) ?? "0")
             if value == 0 { { ..m, last_msg: "ERROR: invalid_seed" } }
-            else { deal({ ..m, seed: value % 1000000007, hand_no: 0 }) }
+            else { cpu_loop(deal({ ..m, seed: value % 1000000007, hand_no: 0, score_ns: 0, score_ew: 0 })) }
         }
-        "bid" => handle_bid(m, List.first(cmd.args) ?? "")
-        "play" => handle_play(m, List.first(cmd.args) ?? "")
+        "bid" => after_action(handle_bid(m, List.first(cmd.args) ?? ""))
+        "play" => after_action(handle_play(m, List.first(cmd.args) ?? ""))
+        "hint" => { ..m, last_msg: hint_text(m) }
+        "cpu" => toggle_cpu(m)
+        "next" => handle_next(m)
         "help" => { ..m, last_msg: help_text }
         "quit" => { ..m, last_msg: "BYE bridge" }
         _ => { ..m, last_msg: "ERROR: unknown_command" }
@@ -222,7 +233,7 @@ handle_bid = |m, raw_call| {
         }
         if closed {
             if m.highest_contract == 0 {
-                { ..next, last_msg: "AUCTION CLOSED: PASSED OUT" }
+                { ..next, last_msg: "AUCTION CLOSED: PASSED OUT; type next for the next hand" }
             } else {
                 start_play(next)
             }
@@ -298,6 +309,72 @@ first_declarer = |calls, i, dealer, contract, partnership| {
     }
 }
 
+contract_level : U64 -> U64
+contract_level = |contract| if contract == 0 { 0 } else { (contract - 1) / 5 + 1 }
+
+contract_strain : U64 -> U64
+contract_strain = |contract| if contract == 0 { 4 } else { (contract - 1) % 5 }
+
+tricks_needed : U64 -> U64
+tricks_needed = |contract| if contract == 0 { 0 } else { 6 + contract_level(contract) }
+
+## Duplicate vulnerability rotates by hand number: hand 1 none, 2 NS,
+## 3 EW, 4 both, then repeats.
+vul_ns : U64 -> Bool
+vul_ns = |hand_no| hand_no % 4 == 2 or hand_no % 4 == 0
+
+vul_ew : U64 -> Bool
+vul_ew = |hand_no| hand_no % 4 == 3 or hand_no % 4 == 0
+
+vul_text : U64 -> Str
+vul_text = |hand_no|
+    if vul_ns(hand_no) and vul_ew(hand_no) { "both" }
+    else if vul_ns(hand_no) { "NS" }
+    else if vul_ew(hand_no) { "EW" }
+    else { "none" }
+
+declarer_vulnerable : Model -> Bool
+declarer_vulnerable = |m| if m.declarer % 2 == 0 { vul_ns(m.hand_no) } else { vul_ew(m.hand_no) }
+
+## Duplicate contract scoring. Points go to exactly one side: declarer's
+## side when the contract makes, the defenders when it goes down. The
+## cumulative totals therefore only ever grow.
+contract_score : U64, U64, U64, Bool, Bool -> { ns : U64, ew : U64 }
+contract_score = |contract, doubled, declarer_tricks, vulnerable, declarer_ns| {
+    if contract == 0 or contract > 35 {
+        { ns: 0, ew: 0 }
+    } else {
+        level = contract_level(contract)
+        strain = contract_strain(contract)
+        needed = tricks_needed(contract)
+        if declarer_tricks >= needed {
+            base = if strain < 2 { 20 * level } else if strain < 4 { 30 * level } else { 40 + 30 * (level - 1) }
+            multiplier = if doubled == 1 { 2 } else if doubled == 2 { 4 } else { 1 }
+            trick_score = base * multiplier
+            game_bonus = if trick_score >= 100 { if vulnerable { 500 } else { 300 } } else { 50 }
+            slam_bonus =
+                if level == 6 { if vulnerable { 750 } else { 500 } }
+                else if level == 7 { if vulnerable { 1500 } else { 1000 } }
+                else { 0 }
+            insult = if doubled == 1 { 50 } else if doubled == 2 { 100 } else { 0 }
+            over_each =
+                if doubled == 0 { if strain < 2 { 20 } else { 30 } }
+                else if doubled == 1 { if vulnerable { 200 } else { 100 } }
+                else if vulnerable { 400 } else { 200 }
+            points = trick_score + game_bonus + slam_bonus + insult + (declarer_tricks - needed) * over_each
+            if declarer_ns { { ns: points, ew: 0 } } else { { ns: 0, ew: points } }
+        } else {
+            under = needed - declarer_tricks
+            doubled_penalty = if vulnerable { 200 + 300 * (under - 1) } else { 100 + 200 * (under - 1) }
+            penalty =
+                if doubled == 0 { under * (if vulnerable { 100 } else { 50 }) }
+                else if doubled == 1 { doubled_penalty }
+                else { 2 * doubled_penalty }
+            if declarer_ns { { ns: 0, ew: penalty } } else { { ns: penalty, ew: 0 } }
+        }
+    }
+}
+
 handle_play : Model, Str -> Model
 handle_play = |m, raw_card| {
     seat = seat_index(m.viewer)
@@ -336,7 +413,15 @@ handle_play = |m, raw_card| {
             winner = trick_winner(cards, players, List.get(cards, 0) ?? 0, m.highest_contract)
             counts = increment_at(m.tricks_taken, winner)
             if List.len(all_cards) >= 52 {
-                { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "HAND COMPLETE; SCORING AND REVEAL REMAIN" }
+                scored = { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner }
+                declarer_tricks = side_tricks(scored, m.declarer % 2)
+                needed = tricks_needed(m.highest_contract)
+                points = contract_score(m.highest_contract, m.doubled, declarer_tricks, declarer_vulnerable(m), m.declarer % 2 == 0)
+                total_ns = m.score_ns + points.ns
+                total_ew = m.score_ew + points.ew
+                result = if declarer_tricks >= needed { "made ${U64.to_str(declarer_tricks - needed)}" } else { "down ${U64.to_str(needed - declarer_tricks)}" }
+                suffix = if m.doubled == 1 { " X" } else if m.doubled == 2 { " XX" } else { "" }
+                { ..scored, score_ns: total_ns, score_ew: total_ew, last_msg: "HAND COMPLETE: ${call_text(m.highest_contract)}${suffix} by ${seat_name(m.declarer)} ${result}, NS +${U64.to_str(points.ns)} EW +${U64.to_str(points.ew)}, totals NS ${U64.to_str(total_ns)} EW ${U64.to_str(total_ew)}" }
             } else {
                 { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "TRICK WON ${seat_name(winner)}; NEXT ${seat_name(turn_actor(next, winner))}" }
             }
@@ -350,6 +435,166 @@ handle_play = |m, raw_card| {
 turn_actor : Model, U64 -> U64
 turn_actor = |m, table_seat| if m.dummy_visible and table_seat == (m.declarer + 2) % 4 { m.declarer } else { table_seat }
 
+## Tricks taken by a partnership: parity 0 is NS (seats n/s), 1 is EW.
+side_tricks : Model, U64 -> U64
+side_tricks = |m, parity|
+    (List.get(m.tricks_taken, parity) ?? 0) + (List.get(m.tricks_taken, parity + 2) ?? 0)
+
+## Solo CPU mode: the human is south and the other seats act inside update.
+## CPU seats always pass in the auction, so a solo contract is always
+## declared by south with north as the human-played dummy.
+toggle_cpu : Model -> Model
+toggle_cpu = |m|
+    if m.cpu {
+        { ..m, cpu: Bool.False, last_msg: "CPU off" }
+    } else {
+        cpu_loop({ ..m, cpu: Bool.True, viewer: "s", last_msg: "CPU on" })
+    }
+
+## After a human bid or play, let CPU seats act until it is the human's
+## turn again or the hand ends. A rejected command changes nothing.
+after_action : Model -> Model
+after_action = |m| if Str.starts_with(m.last_msg, "ERROR:") { m } else { cpu_loop(m) }
+
+cpu_should_act : Model -> Bool
+cpu_should_act = |m|
+    m.cpu and (
+        (!m.auction_closed and m.auction_turn != 2)
+        or (m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 and turn_actor(m, m.play_turn) != 2)
+    )
+
+cpu_loop : Model -> Model
+cpu_loop = |m|
+    if cpu_should_act(m) {
+        next = cpu_step(m)
+        if Str.starts_with(next.last_msg, "ERROR:") { next } else { cpu_loop(next) }
+    } else {
+        m
+    }
+
+cpu_step : Model -> Model
+cpu_step = |m| {
+    acted =
+        if !m.auction_closed {
+            handle_bid({ ..m, viewer: seat_name(m.auction_turn) }, "pass")
+        } else {
+            handle_play({ ..m, viewer: seat_name(turn_actor(m, m.play_turn)) }, card_name(cpu_card(m)))
+        }
+    { ..acted, viewer: m.viewer }
+}
+
+## The card a CPU seat (or a hint for the controlled hand) chooses: follow
+## suit if able; duck under partner's winning card; otherwise play the
+## cheapest card that wins the trick, or the lowest legal card. On lead,
+## the lowest non-trump card. "Lowest" compares rank first.
+cpu_card : Model -> U64
+cpu_card = |m| {
+    table_seat = m.play_turn
+    dummy_seat = (m.declarer + 2) % 4
+    owner = if m.dummy_visible and table_seat == dummy_seat { dummy_seat } else { table_seat }
+    hand = List.get(m.hands, owner) ?? []
+    legal = legal_cards(m, hand)
+    trump_suit = contract_strain(m.highest_contract)
+    if List.len(m.trick_cards) == 0 {
+        non_trump = List.keep_if(legal, |card| card / 13 != trump_suit)
+        lowest_card(if List.len(non_trump) > 0 { non_trump } else { legal })
+    } else {
+        lead_suit = (List.get(m.trick_cards, 0) ?? 0) / 13
+        winner = trick_winner(m.trick_cards, m.trick_players, List.get(m.trick_cards, 0) ?? 0, m.highest_contract)
+        if winner == (table_seat + 2) % 4 {
+            lowest_card(legal)
+        } else {
+            best = List.fold(m.trick_cards, 0, |acc, card| if card_strength(card, lead_suit, trump_suit) > acc { card_strength(card, lead_suit, trump_suit) } else { acc })
+            winners = List.keep_if(legal, |card| card_strength(card, lead_suit, trump_suit) > best)
+            if List.len(winners) > 0 { cheapest_winner(winners, lead_suit, trump_suit) } else { lowest_card(legal) }
+        }
+    }
+}
+
+legal_cards : Model, List(U64) -> List(U64)
+legal_cards = |m, hand| {
+    if List.len(m.trick_cards) == 0 {
+        hand
+    } else {
+        lead_suit = (List.get(m.trick_cards, 0) ?? 0) / 13
+        following = List.keep_if(hand, |card| card / 13 == lead_suit)
+        if List.len(following) > 0 { following } else { hand }
+    }
+}
+
+card_strength : U64, U64, U64 -> U64
+card_strength = |card, lead_suit, trump_suit|
+    if trump_suit < 4 and card / 13 == trump_suit { 100 + card % 13 }
+    else if card / 13 == lead_suit { card % 13 + 1 }
+    else { 0 }
+
+lowest_card : List(U64) -> U64
+lowest_card = |cards|
+    List.fold(cards, 99, |best, card|
+        if best == 99 or card % 13 < best % 13 or (card % 13 == best % 13 and card < best) { card } else { best })
+
+cheapest_winner : List(U64), U64, U64 -> U64
+cheapest_winner = |cards, lead_suit, trump_suit|
+    List.fold(cards, 99, |best, card|
+        if best == 99 or card_strength(card, lead_suit, trump_suit) < card_strength(best, lead_suit, trump_suit) { card } else { best })
+
+handle_next : Model -> Model
+handle_next = |m|
+    if hand_complete(m) or (m.auction_closed and m.highest_contract == 0) {
+        cpu_loop(deal(m))
+    } else {
+        { ..m, last_msg: "ERROR: hand_not_complete" }
+    }
+
+## A hint reads only the viewer's own hand (or the hand they control in
+## play), so it leaks nothing about the hidden hands.
+hint_text : Model -> Str
+hint_text = |m| {
+    seat = seat_index(m.viewer)
+    if seat >= 4 {
+        "HINT: switch to a seat (as n|e|s|w) for a hint"
+    } else if hand_complete(m) or (m.auction_closed and m.highest_contract == 0) {
+        "HINT: hand over; type next for the next hand"
+    } else if m.auction_closed {
+        actor = turn_actor(m, m.play_turn)
+        if actor == seat {
+            "HINT: play ${card_name(cpu_card(m))}"
+        } else {
+            "HINT: waiting for ${seat_name(actor)} to play"
+        }
+    } else {
+        hand = List.get(m.hands, seat) ?? []
+        points = hand_hcp(hand)
+        longest = longest_suit(hand)
+        suggestion =
+            if points < 12 { "pass" }
+            else if points >= 15 and points <= 17 and balanced(hand) { "1NT" }
+            else { "1${suit_letter(longest.suit)}" }
+        context = if m.highest_contract > 0 { "; current contract ${call_text(m.highest_contract)} to beat" } else { "" }
+        "HINT: ${U64.to_str(points)} HCP, longest ${suit_letter(longest.suit)} (${U64.to_str(longest.count)}); suggest ${suggestion}${context}"
+    }
+}
+
+hand_hcp : List(U64) -> U64
+hand_hcp = |hand|
+    List.fold(hand, 0, |sum, card| sum + (if card % 13 == 12 { 4 } else if card % 13 == 11 { 3 } else if card % 13 == 10 { 2 } else if card % 13 == 9 { 1 } else { 0 }))
+
+suit_count : List(U64), U64 -> U64
+suit_count = |hand, suit| List.len(List.keep_if(hand, |card| card / 13 == suit))
+
+## Longest suit, ties going to the higher suit so a major is suggested
+## over a minor of the same length.
+longest_suit : List(U64) -> { suit : U64, count : U64 }
+longest_suit = |hand|
+    List.fold(RocList.indices(4), { suit: 0, count: 0 }, |acc, suit|
+        if suit_count(hand, suit) >= acc.count { { suit, count: suit_count(hand, suit) } } else { acc })
+
+balanced : List(U64) -> Bool
+balanced = |hand| List.all(RocList.indices(4), |suit| suit_count(hand, suit) >= 2 and suit_count(hand, suit) <= 5)
+
+suit_letter : U64 -> Str
+suit_letter = |suit| List.get(["C", "D", "H", "S"], suit) ?? "?"
+
 replace_at : List(List(U64)), U64, List(U64) -> List(List(U64))
 replace_at = |items, index, value| List.map(RocList.indices(List.len(items)), |i| if i == index { value } else { List.get(items, i) ?? [] })
 
@@ -362,9 +607,7 @@ trick_winner = |cards, players, first_card, contract| {
     trump_suit = (contract - 1) % 5
     best = List.fold(RocList.indices(List.len(cards)), { index: 0, strength: 0 }, |acc, i| {
         card = List.get(cards, i) ?? 0
-        suit = card / 13
-        rank = card % 13
-        strength = if trump_suit < 4 and suit == trump_suit { 100 + rank } else if suit == lead_suit { rank + 1 } else { 0 }
+        strength = card_strength(card, lead_suit, trump_suit)
         if strength > acc.strength { { index: i, strength } } else { acc }
     })
     List.get(players, best.index) ?? 0
@@ -402,7 +645,33 @@ projection = |m| {
     } else {
         []
     }
-    List.concat(List.concat(before_reveal, reveal), [m.last_msg])
+    status = [
+        contract_line(m),
+        "score: NS ${U64.to_str(m.score_ns)} EW ${U64.to_str(m.score_ew)}; vulnerability: ${vul_text(m.hand_no)}",
+        "cpu: ${if m.cpu { "on (you are south)" } else { "off" }}",
+        "[bid pass] [hint] [cpu] [next] [help]",
+    ]
+    List.concat(List.concat(List.concat(before_reveal, reveal), status), [m.last_msg])
+}
+
+contract_line : Model -> Str
+contract_line = |m| {
+    suffix = if m.doubled == 1 { " X" } else if m.doubled == 2 { " XX" } else { "" }
+    if m.auction_closed and m.highest_contract == 0 {
+        "contract: passed out; type next"
+    } else if m.highest_contract == 0 {
+        "contract: none"
+    } else if !m.auction_closed {
+        "contract: ${call_text(m.highest_contract)}${suffix} by ${seat_name(m.highest_bidder)} (auction open); needs ${U64.to_str(tricks_needed(m.highest_contract))} tricks"
+    } else {
+        needed = tricks_needed(m.highest_contract)
+        declarer_tricks = side_tricks(m, m.declarer % 2)
+        defender_tricks = side_tricks(m, (m.declarer + 1) % 2)
+        needs_more = if needed > declarer_tricks { needed - declarer_tricks } else { 0 }
+        to_set = 14 - needed
+        defenders_need = if needs_more == 0 or to_set <= defender_tricks { 0 } else { to_set - defender_tricks }
+        "contract: ${call_text(m.highest_contract)}${suffix} by ${seat_name(m.declarer)}; needs ${U64.to_str(needed)} tricks; tricks NS ${U64.to_str(side_tricks(m, 0))} EW ${U64.to_str(side_tricks(m, 1))}; declarer side needs ${U64.to_str(needs_more)} more; defenders need ${U64.to_str(defenders_need)} to set"
+    }
 }
 
 visible_hand : Model, U64, U64 -> Str
@@ -450,6 +719,11 @@ records = |m| {
     { key: "played_players", value: RocJson.Array(List.map(m.played_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "tricks_taken", value: RocJson.Array(List.map(m.tricks_taken, |count| RocJson.Number(U64.to_str(count)))) },
     { key: "dummy_visible", value: RocJson.Bool(m.dummy_visible) },
+    { key: "score_ns", value: RocJson.Number(U64.to_str(m.score_ns)) },
+    { key: "score_ew", value: RocJson.Number(U64.to_str(m.score_ew)) },
+    { key: "cpu", value: RocJson.Bool(m.cpu) },
+    { key: "vulnerability", value: RocJson.String(vul_text(m.hand_no)) },
+    { key: "tricks_needed", value: RocJson.Number(U64.to_str(tricks_needed(m.highest_contract))) },
     ]
     reveal = if hand_complete(m) {
         [
@@ -471,12 +745,13 @@ wants = |_m| "{}"
 is_notice : Str, Str -> Bool
 is_notice = |viewer, msg|
     msg == "VIEWER ${viewer}" or msg == help_text or msg == "BYE bridge"
+    or msg == "CPU on" or msg == "CPU off" or Str.starts_with(msg, "HINT ") or Str.starts_with(msg, "HINT:")
     or List.any(seat_names, |seat| msg == "ERROR: not_your_turn ${seat}")
     or List.any([
         "invalid_viewer", "invalid_seed", "unknown_command", "auction_closed",
         "spectator_cannot_bid", "invalid_call", "bid_not_higher", "double_without_contract",
         "already_doubled", "double_same_partnership", "invalid_redouble", "hand_complete",
-        "no_contract", "spectator_cannot_play", "invalid_card", "card_not_in_hand", "must_follow_suit",
+        "no_contract", "spectator_cannot_play", "invalid_card", "card_not_in_hand", "must_follow_suit", "hand_not_complete",
     ], |reason| msg == "ERROR: ${reason}")
 
 snapshot : Model -> Str
@@ -484,7 +759,11 @@ snapshot = |m| {
     fields = [
         { key: "v", value: RocJson.String("BRIDGE2") },
         { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
+        { key: "hand_no", value: RocJson.Number(U64.to_str(m.hand_no)) },
         { key: "viewer", value: RocJson.String(m.viewer) },
+        { key: "cpu", value: RocJson.Bool(m.cpu) },
+        { key: "score_ns", value: RocJson.Number(U64.to_str(m.score_ns)) },
+        { key: "score_ew", value: RocJson.Number(U64.to_str(m.score_ew)) },
         { key: "auction_calls", value: RocJson.from_strings(m.auction_calls) },
         { key: "play_calls", value: RocJson.from_strings(m.play_calls) },
     ]
@@ -506,12 +785,22 @@ restore = |raw| {
                 seed = RocJson.get_u64_or(obj, "seed", 1000000007)
                 viewer = RocJson.get_string_or(obj, "viewer", "n")
                 version = RocJson.get_string_or(obj, "v", "")
-                if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+                hand_no = RocJson.get_u64_or(obj, "hand_no", 1)
+                saved_cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
+                # A sentinel default tells a legacy save without cumulative
+                # scores (keep the replayed totals) from a saved zero.
+                saved_score_ns = RocJson.get_u64_or(obj, "score_ns", 999999999)
+                saved_score_ew = RocJson.get_u64_or(obj, "score_ew", 999999999)
+                if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or hand_no == 0 or hand_no > 10000 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
                     init(0)
                 } else {
                     # A positive multiple of the modulus saves a zero remainder.
                     # init(0) has a different meaning: choose the default deal.
-                    first = init(if seed == 0 { 1000000007 } else { seed })
+                    # Replay runs with cpu off so recorded CPU calls do not
+                    # act twice; cpu and cumulative scores are applied from
+                    # the snapshot afterwards, overriding any score the
+                    # replayed final play added again.
+                    first = advance_hands(init(if seed == 0 { 1000000007 } else { seed }), hand_no - 1)
                     replayed = List.fold(RocJson.get_array_or(obj, "auction_calls", []), { model: first, valid: Bool.True }, |acc, value| {
                         call = RocJson.as_string_or(value, "")
                         acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
@@ -525,14 +814,24 @@ restore = |raw| {
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
                     notice = RocJson.get_string_or(obj, "notice", "")
+                    restored = {
+                        ..played.model,
+                        viewer,
+                        cpu: saved_cpu,
+                        score_ns: if saved_score_ns == 999999999 { played.model.score_ns } else { saved_score_ns },
+                        score_ew: if saved_score_ew == 999999999 { played.model.score_ew } else { saved_score_ew },
+                    }
                     if !played.valid { init(0) }
-                    else if is_notice(viewer, notice) { { ..played.model, viewer, last_msg: notice } }
-                    else { { ..played.model, viewer } }
+                    else if is_notice(viewer, notice) { { ..restored, last_msg: notice } }
+                    else { restored }
                 }
             }
         }
     }
 }
+
+advance_hands : Model, U64 -> Model
+advance_hands = |m, extra| if extra == 0 { m } else { advance_hands(deal(m), extra - 1) }
 
 cards_text : List(U64) -> Str
 cards_text = |cards| Str.join_with(List.map(cards, card_name), " ")
@@ -849,4 +1148,109 @@ expect {
     Str.contains(w.last_msg, "PASSED OUT")
     and w.highest_contract == 0
     and w.auction_closed
+}
+
+## Duplicate scoring oracle: game/part-score/slam bonuses, doubled insult
+## and undertrick penalties, and the vulnerability rotation by hand number.
+## Contract ranks: 1C=1, 3NT=15, 4H=18, 4S=19, 6S=29.
+expect {
+    three_nt = contract_score(15, 0, 9, Bool.False, Bool.True)
+    four_spades_over = contract_score(19, 0, 11, Bool.False, Bool.True)
+    one_club = contract_score(1, 0, 7, Bool.False, Bool.True)
+    six_spades_vul = contract_score(29, 0, 12, Bool.True, Bool.True)
+    four_hearts_doubled_down = contract_score(18, 1, 8, Bool.False, Bool.True)
+    three_nt_down_vul = contract_score(15, 0, 8, Bool.True, Bool.False)
+    one_nt_redoubled = contract_score(5, 2, 7, Bool.False, Bool.False)
+    three_nt.ns == 400 and three_nt.ew == 0
+    and four_spades_over.ns == 450 and four_spades_over.ew == 0
+    and one_club.ns == 70 and one_club.ew == 0
+    and six_spades_vul.ns == 1430 and six_spades_vul.ew == 0
+    and four_hearts_doubled_down.ns == 0 and four_hearts_doubled_down.ew == 300
+    and three_nt_down_vul.ns == 100 and three_nt_down_vul.ew == 0
+    and one_nt_redoubled.ns == 0 and one_nt_redoubled.ew == 560
+    and vul_text(1) == "none" and vul_text(2) == "NS" and vul_text(3) == "EW"
+    and vul_text(4) == "both" and vul_text(5) == "none"
+}
+
+## Scoring lands in the cumulative totals on the 52nd card, next deals the
+## following hand (NS vulnerable) keeping those totals, and a snapshot of
+## the snapshot carries the saved totals (restore replays reachable
+## auctions/plays and applies them without re-adding).
+expect {
+    dealt = init(53)
+    state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51), tricks_taken: [6, 0, 0, 0] }
+    completed = update(state, 0, "play 5C")
+    following = update(completed, 0, "next")
+    Str.contains(completed.last_msg, "HAND COMPLETE: 1C by n made 0, NS +70 EW +0, totals NS 70 EW 0")
+    and completed.score_ns == 70 and completed.score_ew == 0
+    and Str.contains(snapshot(completed), "\"score_ns\":70")
+    and following.hand_no == 2 and following.score_ns == 70 and following.score_ew == 0
+    and List.len(following.auction_calls) == 0 and List.len(following.played_cards) == 0
+    and Str.contains(Str.join_with(projection(following), "\n"), "vulnerability: NS")
+    and Str.contains(Str.join_with(projection(following), "\n"), "[bid pass] [hint] [cpu] [next] [help]")
+    and Str.contains(records(following), "\"score_ns\":70")
+    and Str.contains(records(following), "\"vulnerability\":\"NS\"")
+    and Str.contains(records(following), "\"tricks_needed\":0")
+    and Str.contains(update(dealt, 0, "next").last_msg, "ERROR: hand_not_complete")
+}
+
+## Next also follows a passed-out auction, preserving cumulative scores.
+expect {
+    n = update(init(29), 0, "bid pass")
+    e = update({ ..n, viewer: "e" }, 0, "bid pass")
+    s = update({ ..e, viewer: "s" }, 0, "bid pass")
+    w = update({ ..s, viewer: "w", score_ns: 400, score_ew: 100 }, 0, "bid pass")
+    following = update(w, 0, "next")
+    Str.contains(w.last_msg, "PASSED OUT")
+    and Str.contains(w.last_msg, "next")
+    and following.hand_no == 2
+    and following.score_ns == 400 and following.score_ew == 100
+    and !following.auction_closed and following.highest_contract == 0
+    and List.all(following.hands, |hand| List.len(hand) == 13)
+}
+
+## Solo CPU oracle: turning cpu on makes the human south, CPU seats pass
+## around to south, south's 1NT is passed out by the CPU seats, west leads,
+## and control returns to south to play dummy. The snapshot round-trips
+## cpu mode and scores, and toggling cpu off is a saved notice.
+expect {
+    cpu_on = update(init(17), 0, "cpu")
+    hinted = update(cpu_on, 0, "hint")
+    bid = update(cpu_on, 0, "bid 1NT")
+    play_hint = update(bid, 0, "hint")
+    restored = restore(snapshot(bid))
+    cpu_off = update(bid, 0, "cpu")
+    cpu_on.cpu and cpu_on.viewer == "s"
+    and cpu_on.auction_turn == 2 and List.len(cpu_on.auction_calls) == 2
+    and Str.contains(hinted.last_msg, "HINT:")
+    and Str.contains(hinted.last_msg, "HCP")
+    and bid.auction_closed and bid.declarer == 2
+    and List.len(bid.played_cards) == 1 and bid.played_players == [3]
+    and bid.dummy_visible and turn_actor(bid, bid.play_turn) == 2
+    and Str.contains(play_hint.last_msg, "HINT: play")
+    and restored.cpu and restored.score_ns == bid.score_ns and restored.score_ew == bid.score_ew
+    and restored.played_cards == bid.played_cards and restored.declarer == 2
+    and view(restored) == view(bid)
+    and snapshot(restored) == snapshot(bid)
+    and !cpu_off.cpu and cpu_off.last_msg == "CPU off"
+    and view(restore(snapshot(cpu_off))) == view(cpu_off)
+    and snapshot(restore(snapshot(cpu_off))) == snapshot(cpu_off)
+}
+
+## Hint oracle: only the viewer's own hand counts. Ten HCP with five spades
+## suggests pass; a balanced 17 suggests 1NT.
+expect {
+    weak = { ..init(17), viewer: "s", hands: [[], [], [51, 50, 49, 48, 39, 0, 1, 2, 13, 14, 15, 26, 27], []] }
+    update(weak, 0, "hint").last_msg == "HINT: 10 HCP, longest S (5); suggest pass"
+}
+
+expect {
+    strong = { ..init(17), viewer: "s", hands: [[], [], [51, 50, 39, 38, 37, 26, 24, 13, 14, 0, 1, 2, 3], []] }
+    Str.contains(update(strong, 0, "hint").last_msg, "17 HCP")
+    and Str.contains(update(strong, 0, "hint").last_msg, "suggest 1NT")
+}
+
+expect {
+    weak = { ..init(17), viewer: "spectator", hands: [[], [], [51, 50, 49, 48, 39, 0, 1, 2, 13, 14, 15, 26, 27], []] }
+    Str.contains(update(weak, 0, "hint").last_msg, "HINT:")
 }
