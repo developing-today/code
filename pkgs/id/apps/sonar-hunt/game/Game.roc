@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import lib.Viewer
 import live.Seed
@@ -126,12 +127,6 @@ abs_diff = |a, b| if a > b { a - b } else { b - a }
 manhattan : U64, U64, U64, U64 -> U64
 manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
     Ok(res) => res
@@ -139,7 +134,7 @@ draw_range = |st, bound| match Seed.bounded(st, bound) {
 }
 
 col_letter : U64 -> Str
-col_letter = |x| bytes_to_str([65 + x.to_u8_wrap()])
+col_letter = |x| RocText.text_of([65 + x.to_u8_wrap()])
 
 coord_label : U64, U64 -> Str
 coord_label = |x, y| "${col_letter(x)}${(y + 1).to_str()}"
@@ -999,7 +994,7 @@ json_extract_str = |bs, key_quoted| {
                 if (List.get(bs, p2) ?? 0) != 34 {
                     ""
                 } else {
-                    bytes_to_str(read_until_quote(bs, p2 + 1, n, []))
+                    RocText.text_of(read_until_quote(bs, p2 + 1, n, []))
                 }
             }
         }
@@ -1149,7 +1144,7 @@ update = |m, pid, raw| {
     # player events carry no case-sensitive stored fields.)
     trimmed = trim_end(trim_start(Str.to_utf8(raw)))
     cmd_bytes = List.map(trimmed, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    cmd = bytes_to_str(cmd_bytes)
+    cmd = RocText.text_of(cmd_bytes)
     if cmd == "reset" or cmd == "restart" or cmd == "[reset]" {
         # Restart same seed, preserving mode + difficulty (snapshot header
         # already carries both, tape empties, restore stays exact).
@@ -1502,7 +1497,7 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| {
     hash = state_hash(m)
-    "SH1|${m.seed.to_str()}|${m.mode.to_str()}|${m.difficulty.to_str()}|${hash}|${bytes_to_str(m.tape)}"
+    "SH1|${m.seed.to_str()}|${m.mode.to_str()}|${m.difficulty.to_str()}|${hash}|${RocText.text_of(m.tape)}"
 }
 
 split_byte : List(U8), U8 -> List(List(U8))
@@ -1563,7 +1558,7 @@ decode_tape_cmds = |tape, pos, len, acc|
     } else {
         b = List.get(tape, pos) ?? 0
         if b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 or b == 104 {
-            decode_tape_cmds(tape, pos + 1, len, List.append(acc, bytes_to_str([b])))
+            decode_tape_cmds(tape, pos + 1, len, List.append(acc, RocText.text_of([b])))
         } else if b == 86 and pos + 1 < len {
             v = List.get(tape, pos + 1) ?? 0
             cmd = if v == 49 { "as p1" } else if v == 50 { "as p2" } else if v == 48 { "as spectator" } else { "" }
@@ -1674,7 +1669,7 @@ restore = |raw| {
                                         }
                                         update(st, replay_pid, c)
                                     })
-                                    expected_hash = bytes_to_str(hash_b)
+                                    expected_hash = RocText.text_of(hash_b)
                                     if state_hash(replayed) == expected_hash and replayed.tape == tape_b {
                                         replayed
                                     } else {
@@ -1696,7 +1691,7 @@ restore = |raw| {
 # --- tests (>= 28 real expects) --------------------------------------------
 
 play_keys : Model, Str -> Model
-play_keys = |m, keys| List.fold(Str.to_utf8(keys), m, |st, b| update(st, 1, bytes_to_str([b])))
+play_keys = |m, keys| List.fold(Str.to_utf8(keys), m, |st, b| update(st, 1, RocText.text_of([b])))
 
 # 1: Seeded bathymetry generates 10..14 thermal ridges across seeds 0, 7, 42
 expect {

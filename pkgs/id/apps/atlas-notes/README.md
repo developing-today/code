@@ -6,9 +6,9 @@ Find a remembered note, inspect its match and permitted one-hop links, and open 
 
 - **App**: `id = "atlas-notes"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program**: `kind = "local-service"`, `source = "serve.py"`
-- **CLI Interface**: 27 commands (`reader`, `publish`, `grant`, `revoke`, `search`, `inspect`, `open`, `date`, `save-date`, `cancel-date`, `export`, `graph`, `cite`, `resolve`, `card`, `review`, `confirm`, `cancel`, `cards`, `reveal`, `deck`, `copy-answer`, `forget`, `remember`, `miss`, `day`, `progress`)
+- **CLI Interface**: 33 commands (`reader`, `publish`, `grant`, `revoke`, `search`, `inspect`, `open`, `date`, `save-date`, `cancel-date`, `export`, `graph`, `cite`, `resolve`, `card`, `review`, `confirm`, `cancel`, `cards`, `reveal`, `deck`, `copy-answer`, `forget`, `remember`, `miss`, `day`, `progress`, `challenge`, `answer`, `hint`, `next`, `challenge-snapshot`, `challenge-restore`)
 - **Web Interface**: `mode = "direct"`, `route = "/atlas-notes"`, `assets = ["web/index.html", "web/ui.js"]`
-- **Resources & Platforms**: `files = ["notebook.json", "basic_html.py", "citation.py", "study_transfer.py", "provider.py", "stdio/main.py"]`, `supported = []`
+- **Resources & Platforms**: `files = ["notebook.json", "basic_html.py", "citation.py", "study_transfer.py", "provider.py", "stdio/main.py", "challenge.py"]`, `supported = []`
 
 ## Run the app
 
@@ -27,6 +27,33 @@ id-atlas-notes text --port 18690
 In the browser, keep the Reader A ID session selected and choose **Create Reader A sample notes**. In the terminal, enter `publish`. Both actions require a current Reader A session and publish `note-a@r2` and `note-b@r1`. Reader A can grant Reader B access to `note-a@r2` with **Grant note-a@r2 to Reader B** or the terminal command `grant`. Search for `orchard`, inspect the first hit and open it. Reader A sees both revisions. Switch to Reader B and search again: the grant makes `note-a@r2` visible while `note-b@r1` stays hidden. Reader A can revoke the grant in the browser or with the terminal command `revoke`; Reader B's old result then refuses to open, and a fresh search returns no revisions. The opened note reads “The orchard ledger records spring grafts.” Searching for `quasarzz` returns an empty list.
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
+
+
+## Arcade challenge
+
+A local eight-round quiz about the access model above — grants, revocation,
+citations, Study Card reveal and plaintext copies — with escalating points,
+a streak bonus, three lives, and a letter grade on a win or a loss. It never
+touches your notes, session or grants, so the tool above works exactly as
+before whether or not a game is running.
+
+In the browser use the **Arcade challenge** button row (**Start challenge**,
+**Answer**, **Hint**, **Next**, **Restart**; a hint halves that round). In
+the terminal:
+
+    challenge
+    answer orchard
+    next
+    hint
+    challenge-snapshot
+    challenge-restore {"score":250,"round":2}
+
+Surviving all eight rounds wins; losing all three lives ends the game.
+**Save snapshot** / `challenge-snapshot` writes the game as JSON and
+**Restore snapshot** / `challenge-restore JSON` resumes it, including legacy
+snapshots that only carry `score` (and optionally `round`). Run
+`python3 verify_challenge.py` for the win, lose, snapshot and legacy-restore
+checks.
 
 ## Write and reopen a local notebook
 

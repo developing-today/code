@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Commands
 import kit.Panel
 import graph.Graph
@@ -260,12 +261,6 @@ without_cr = |text| {
     if (List.last(bytes) ?? 0) == 13 { Str.from_utf8_lossy(List.drop_last(bytes, 1)) } else { text }
 }
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 escaped_byte_len : U8 -> U64
 escaped_byte_len = |b|
     if b == 34 or b == 92 or b == 10 or b == 13 or b == 9 or b == 8 or b == 12 { 2 }
@@ -314,7 +309,7 @@ paste_line = |model, line| {
         } else if count >= max_lines {
             fail(model, "A diff can have up to ${max_lines.to_str()} lines here. The paste was dropped and the previous diff is kept.")
         } else {
-            next_pending = List.append(model.pending, bytes_to_str(bytes))
+            next_pending = List.append(model.pending, RocText.text_of(bytes))
             if !(lines_fit_snapshot_and_graph(next_pending)) {
                 fail(model, "Line ${(count + 1).to_str()} exceeds the ${max_snapshot_bytes.to_str()}-byte snapshot limit (after JSON escaping). The paste was dropped and the previous diff is kept.")
             } else {
@@ -1061,7 +1056,7 @@ decode_diff_lines = |arr|
                 Ok(s) => {
                     bs = Str.to_utf8(s)
                     if List.len(bs) <= max_line_bytes and !List.any(bs, |b| b < 32 and b != 9) {
-                        Ok(List.append(out, bytes_to_str(bs)))
+                        Ok(List.append(out, RocText.text_of(bs)))
                     } else {
                         Err(Bad)
                     }

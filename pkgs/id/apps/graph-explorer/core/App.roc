@@ -2115,8 +2115,8 @@ bytes_lt = |a, b, idx| {
     } else if idx >= lb {
         Bool.False
     } else {
-        ba = byte_at(a, idx)
-        bb = byte_at(b, idx)
+        ba = RocText.byte_at(a, idx)
+        bb = RocText.byte_at(b, idx)
         if ba != bb { ba < bb } else { bytes_lt(a, b, idx + 1) }
     }
 }
@@ -2148,7 +2148,7 @@ parse_u64_bytes = |bytes, idx, len, acc| {
     if idx >= len {
         Ok(acc)
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             parse_u64_bytes(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64())
         } else {
@@ -2180,20 +2180,17 @@ split_first_word = |s| {
 
 skip_sp : List(U8), U64, U64 -> U64
 skip_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 or byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 or RocText.byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
 
 skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 and byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
 lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 lower_ascii : Str -> Str
 lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Unit Expect Tests -----------------------------------------------------
 

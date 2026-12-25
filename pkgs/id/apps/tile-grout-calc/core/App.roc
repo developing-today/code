@@ -369,41 +369,7 @@ active_entry : Model, Str, Str -> Workspace.Entry
 active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
 
 handle_pin : Model, List(Str) -> Model
-handle_pin = |model, words| {
-    slot = Commands.arg(words, 1)
-    if List.len(words) == 2 and slot == "clear" {
-        workspace = Workspace.clear_slots(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
-    } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(Commands.arg(words, 2), 0)
-        if seq == 0 or seq == Portions.invalid {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
-        } else {
-            side = if slot == "a" { SlotA } else { SlotB }
-            label = if slot == "a" { "A" } else { "B" }
-            match Workspace.pin_recent(model.workspace, side, seq) {
-                Err(HistoryEntryNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "History entry #${seq.to_str()} not found." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned #${seq.to_str()} to slot ${label}." }
-            }
-        }
-    } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a|b <seq>, or pin clear." }
-    } else {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
-        } else {
-            entry = active_entry(model, current, summary_text(model))
-            if slot == "a" {
-                workspace = Workspace.pin_slot_a(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
-            } else {
-                workspace = Workspace.pin_slot_b(model.workspace, entry)
-                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
-            }
-        }
-    }
-}
+handle_pin = |model, words| WorkspaceCommands.pin_history(model, words, snapshot(model), |current| active_entry(model, current, summary_text(model)))
 
 format_slot : Str, Workspace.Slot -> Str
 format_slot = |label, slot| Workspace.format_slot(label, slot)

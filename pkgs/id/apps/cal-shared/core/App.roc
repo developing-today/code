@@ -1495,7 +1495,7 @@ parse_dash_date = |text| {
     y = digits(bytes, 0, 4)
     m = digits(bytes, 5, 2)
     d = digits(bytes, 8, 2)
-    shaped = List.len(bytes) == 10 and byte_at(bytes, 4) == 45 and byte_at(bytes, 7) == 45
+    shaped = List.len(bytes) == 10 and RocText.byte_at(bytes, 4) == 45 and RocText.byte_at(bytes, 7) == 45
     if shaped and y.ok and m.ok and d.ok and y.value >= 1 and m.value >= 1 and m.value <= 12 and d.value >= 1 and d.value <= days_in_month(y.value, m.value) {
         { ok: Bool.True, value: day_number(y.value, m.value, d.value) }
     } else {
@@ -1508,7 +1508,7 @@ parse_hhmm = |text| {
     bytes = Str.to_utf8(text)
     hour = digits(bytes, 0, 2)
     minute = digits(bytes, 3, 2)
-    if List.len(bytes) == 5 and byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
+    if List.len(bytes) == 5 and RocText.byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
         { ok: Bool.True, value: hour.value * 60 + minute.value }
     } else {
         { ok: Bool.False, value: 0 }
@@ -1545,14 +1545,11 @@ bytes_lt = |a, b, idx| {
     } else if idx >= List.len(a) {
         Bool.True
     } else {
-        x = byte_at(a, idx)
-        y = byte_at(b, idx)
+        x = RocText.byte_at(a, idx)
+        y = RocText.byte_at(b, idx)
         if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.

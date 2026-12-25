@@ -943,7 +943,7 @@ eval_literal = |raw| {
     } else {
         bytes = Str.to_utf8(t)
         len = List.len(bytes)
-        if len >= 2 and byte_at(bytes, 0) == 34 and byte_at(bytes, len - 1) == 34 {
+        if len >= 2 and RocText.byte_at(bytes, 0) == 34 and RocText.byte_at(bytes, len - 1) == 34 {
             Text(RocText.text_of(List.sublist(bytes, { start: 1, len: len - 2 })))
         } else {
             match parse_fp_bytes(bytes, 0, len) {
@@ -992,7 +992,7 @@ tokenize_loop = |bytes, idx, len, acc| {
     if idx >= len {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             tokenize_loop(bytes, idx + 1, len, acc)
         } else if b == 43 {
@@ -1041,11 +1041,11 @@ scan_string_lit = |bytes, idx, len, quote, acc| {
     if idx >= len {
         { ok: Bool.False, text: "", next: len }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == quote {
             { ok: Bool.True, text: RocText.text_of(acc), next: idx + 1 }
         } else if b == 92 and idx + 1 < len {
-            scan_string_lit(bytes, idx + 2, len, quote, List.append(acc, byte_at(bytes, idx + 1)))
+            scan_string_lit(bytes, idx + 2, len, quote, List.append(acc, RocText.byte_at(bytes, idx + 1)))
         } else {
             scan_string_lit(bytes, idx + 1, len, quote, List.append(acc, b))
         }
@@ -1055,7 +1055,7 @@ scan_string_lit = |bytes, idx, len, quote, acc| {
 scan_number_lit : List(U8), U64, U64 -> U64
 scan_number_lit = |bytes, idx, len| {
     i1 = scan_digits(bytes, idx, len)
-    if i1 < len and byte_at(bytes, i1) == 46 {
+    if i1 < len and RocText.byte_at(bytes, i1) == 46 {
         scan_digits(bytes, i1 + 1, len)
     } else {
         i1
@@ -1064,11 +1064,11 @@ scan_number_lit = |bytes, idx, len| {
 
 scan_digits : List(U8), U64, U64 -> U64
 scan_digits = |bytes, idx, len|
-    if idx < len and is_digit(byte_at(bytes, idx)) { scan_digits(bytes, idx + 1, len) } else { idx }
+    if idx < len and is_digit(RocText.byte_at(bytes, idx)) { scan_digits(bytes, idx + 1, len) } else { idx }
 
 scan_ident : List(U8), U64, U64 -> U64
 scan_ident = |bytes, idx, len|
-    if idx < len and is_ident_char(byte_at(bytes, idx)) { scan_ident(bytes, idx + 1, len) } else { idx }
+    if idx < len and is_ident_char(RocText.byte_at(bytes, idx)) { scan_ident(bytes, idx + 1, len) } else { idx }
 
 # --- Dependency Extraction -------------------------------------------------
 
@@ -1628,7 +1628,7 @@ parse_fp_bytes = |bytes, start, end_i| {
     if start >= end_i {
         Err(BadNum)
     } else {
-        first = byte_at(bytes, start)
+        first = RocText.byte_at(bytes, start)
         neg = first == 45
         idx0 = if first == 45 or first == 43 { start + 1 } else { start }
         if idx0 >= end_i {
@@ -1649,7 +1649,7 @@ parse_fp_whole = |bytes, idx, end_i, whole, saw_digit, neg| {
             Err(BadNum)
         }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if is_digit(b) {
             parse_fp_whole(bytes, idx + 1, end_i, whole * 10 + (b - 48).to_i64(), Bool.True, neg)
         } else if b == 46 {
@@ -1671,7 +1671,7 @@ parse_fp_frac = |bytes, idx, end_i, whole, frac, digits, saw_any, neg| {
             Err(BadNum)
         }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if is_digit(b) {
             next_frac = if digits < 6 { frac * 10 + (b - 48).to_i64() } else { frac }
             next_digits = if digits < 6 { digits + 1 } else { digits }
@@ -1726,7 +1726,7 @@ trim_trailing_zeros = |s| {
 
 trim_tz_loop : List(U8), U64 -> U64
 trim_tz_loop = |bytes, end_i|
-    if end_i > 1 and byte_at(bytes, end_i - 1) == 48 { trim_tz_loop(bytes, end_i - 1) } else { end_i }
+    if end_i > 1 and RocText.byte_at(bytes, end_i - 1) == 48 { trim_tz_loop(bytes, end_i - 1) } else { end_i }
 
 val_to_str : CellVal -> Str
 val_to_str = |v| match v {
@@ -1755,17 +1755,17 @@ parse_cell_coord = |s| {
     if len < 2 or len > 3 {
         Err(InvalidCell)
     } else {
-        c0 = upper_byte(byte_at(bytes, 0))
+        c0 = upper_byte(RocText.byte_at(bytes, 0))
         if c0 < 65 or c0 > 90 {
             Err(InvalidCell)
         } else {
-            d1 = byte_at(bytes, 1)
+            d1 = RocText.byte_at(bytes, 1)
             if d1 < 49 or d1 > 57 {
                 Err(InvalidCell)
             } else if len == 2 {
                 Ok({ col: c0, row: (d1 - 48).to_u64() })
             } else {
-                d2 = byte_at(bytes, 2)
+                d2 = RocText.byte_at(bytes, 2)
                 if d2 < 48 or d2 > 57 {
                     Err(InvalidCell)
                 } else {
@@ -2050,11 +2050,11 @@ split_first_word = |s| {
 
 skip_sp : List(U8), U64, U64 -> U64
 skip_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 or byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 or RocText.byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
 
 skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 and byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_str : Str -> Str
 trim_spaces_str = |s| {
@@ -2067,7 +2067,7 @@ trim_spaces_str = |s| {
 
 trim_sp_end : List(U8), U64 -> U64
 trim_sp_end = |bytes, end_i|
-    if end_i > 0 and (byte_at(bytes, end_i - 1) == 32 or byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
+    if end_i > 0 and (RocText.byte_at(bytes, end_i - 1) == 32 or RocText.byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
 
 drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {
@@ -2099,9 +2099,6 @@ is_ident_start = |b| (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
 
 is_ident_char : U8 -> Bool
 is_ident_char = |b| is_ident_start(b) or is_digit(b)
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Unit Expect Tests -----------------------------------------------------
 

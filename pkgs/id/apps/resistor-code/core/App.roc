@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Commands
 import kit.Panel
 
@@ -427,9 +428,6 @@ parse_nat = |text| {
     if parsed.ok and parsed.count > 0 { parsed.value } else { 999999999 }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 ends_with_bytes : List(U8), List(U8) -> Bool
 ends_with_bytes = |bytes, suffix| {
     if List.len(bytes) < List.len(suffix) {
@@ -437,7 +435,7 @@ ends_with_bytes = |bytes, suffix| {
     } else {
         offset = List.len(bytes) - List.len(suffix)
         checked = List.fold(suffix, { index: 0, ok: Bool.True }, |acc, b| {
-            { index: acc.index + 1, ok: acc.ok and byte_at(bytes, offset + acc.index) == b }
+            { index: acc.index + 1, ok: acc.ok and RocText.byte_at(bytes, offset + acc.index) == b }
         })
         checked.ok
     }

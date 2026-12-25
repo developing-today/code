@@ -16,36 +16,39 @@ The app is pure: it reads no clock and no random source. Each round's tiles are 
 
 A match is thirteen rounds. `new <seed> <players> <rounds>` starts a match for two to four seats and, for a shorter game, fewer rounds (still starting from the 12-12). After the last round the lowest total wins, and equal lowest totals tie.
 
-`solo` (or `cpu`) makes every seat after `p1` a computer seat and puts the viewer on `p1`; `solo` again returns to hotseat. A computer seat plays its highest-pip legal tile (a small bonus for its own train and for doubles), choosing from its own hand and the public trains only, and its moves are recorded like a human seat's. `hint` names your best play (or draw, pass, or who you are waiting for), `auto` makes that move for you, and `next` starts another match (seed + 1, same players and rounds, cpu mode and viewer kept) once one is done. The table view names the leader (lowest score), warns about any seat down to one tile, and carries a `[Solo] [Hint] [Auto] [Draw] [Pass] [Next]` button row.
+`solo` (or `cpu`) makes every seat after `p1` a computer seat and puts the viewer on `p1`; `solo` again returns to hotseat. A computer seat plays its highest-pip legal tile (a small bonus for its own train and for doubles), choosing from its own hand and the public trains only, and its moves are recorded like a human seat's. `hint` names your best play with the pips it sheds and how many legal plays you have (or draw, pass, or who you are waiting for), `auto` makes that move for you, and `next` starts another match (seed + 1, same players and rounds, cpu mode and viewer kept) once one is done. `rematch` (or `again`) instead escalates the table — two more rounds up to the full thirteen, then one more seat up to four — and a p1 win streak (shown in the view, records and status line, reset by a loss or tie) carries across both. The table view states the goal (lowest total after the last round, and how many rounds remain), your standing (gap to the leader and the pips your hand risks), your playable tiles on your turn, the leader, a result line with the winning margin once done, warnings for a seat down to one tile, a double waiting to be covered, a low boneyard and the final round, and carries a `[Solo] [Hint] [Auto] [Draw] [Pass] [Rematch] [Next] [Help]` button row. Play, draw and pass messages report tiles left, one-tile warnings, whether a draw opened a play (never naming the drawn tile), and a train opening.
 
 ## Hidden information
 
 Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as spectator`.
 
-- A seat sees its own hand. Other hands appear only as tile counts, and the boneyard only as a count. A spectator sees no hand at all.
+- A seat sees its own hand, its standing and its playable tiles. Other hands appear only as tile counts, and the boneyard only as a count. A spectator sees no hand, standing or playable line at all.
 - In solo mode the viewer is `p1` or spectator: `as` a computer seat is refused (`cpu_seat_hidden`), so a computer hand is never shown.
 - The trains, their markers, the double waiting to be covered and the scores are public.
-- Records carry the trains, counts, scores and the journal, never a tile in a hand or in the boneyard. A drawn tile is never named outside its own hand.
+- Records carry the trains, counts, scores and the journal, never a tile in a hand or in the boneyard. A drawn tile is never named outside its own hand. When a new round is dealt the journal drops the lines that named a tile (plays and the old centre), since the redealt set may hide those tiles again; draws, passes and round scores stay.
 - A snapshot is the seed, the number of seats and rounds, and the accepted moves. A restore replays them, so every hand is always the one the seed dealt, and a move list that does not replay is refused.
 
 ## Commands
 
 | Command                           | Effect                                             |
 | --------------------------------- | -------------------------------------------------- |
-| `solo`, `cpu`                     | Toggle computer seats after `p1` (viewer becomes `p1`) |
-| `as p1\|p2\|p3\|p4\|spectator`    | Choose the viewer                                  |
-| `play <tile> [mine\|mex\|p1..p4]` | Play a tile on a train (your own by default)       |
-| `draw`                            | Draw from the boneyard when you have no play       |
-| `pass`                            | End a turn with no play and put out your marker    |
-| `hint`                            | Name your best play, or draw / pass / waiting      |
-| `auto`                            | Make your best play, or draw, or pass              |
-| `next`                            | After a match is done, start another (seed + 1)    |
-| `new <seed> [players] [rounds]`   | Start a new match for 2 to 4 seats, 1 to 13 rounds |
-| `help`, `quit`                    | Show the commands, or end the session              |
+| `solo`, `cpu` (`single`, `computer`) | Toggle computer seats after `p1` (viewer becomes `p1`) |
+| `as p1\|p2\|p3\|p4\|spectator` (`watch`) | Choose the viewer                             |
+| `play <tile> [mine\|mex\|mexican\|p1..p4]` (`put`/`place`/`lay`/`drop`; `me`/`my`/`own` for your train, `centre`/`middle` for the Mexican train) | Play a tile on a train (your own by default) |
+| `draw` (`d`)                      | Draw from the boneyard when you have no play       |
+| `pass` (`skip`)                   | End a turn with no play and put out your marker    |
+| `hint` (`suggest`)                | Name your best play and pips shed, or draw / pass / waiting |
+| `auto` (`autopilot`)              | Make your best play, or draw, or pass              |
+| `rematch` (`again`, `replay`)     | After a match is done, escalate: +2 rounds to 13, then +1 seat to 4 (seed + 1, streak kept) |
+| `next`                            | After a match is done, start another at the same table (seed + 1, streak kept) |
+| `new <seed> [players] [rounds]`   | Start a new match for 2 to 4 seats, 1 to 13 rounds (streak reset) |
+| `help` (`?`, `h`, `commands`), `quit` | Show the commands, or end the session          |
 
-Records and snapshots carry a `cpu` flag; a snapshot from before cpu mode has none and restores with it off. Computer moves are in the snapshot's move list, so restore replays a solo match exactly.
+Aliases are canonicalised before anything is recorded: `put 12/3 mexican` is kept in the move list as `play 12-3 mex`, so snapshots only ever hold canonical moves.
 
-Tiles are written as two pips with a dash, either way round: `12-5` or `5-12`.
+Records and snapshots carry `cpu` and `streak`; a snapshot from before either has none and restores with cpu off and streak 0. Computer moves are in the snapshot's move list, so restore replays a solo match exactly.
+
+Tiles are written as two pips, either way round, with a dash or another separator: `12-5`, `5-12`, `12/5`, `12.5`, `12x5`.
 
 ## Build and test
 
@@ -63,4 +66,4 @@ bash apps/mexican-train/stdio/build.sh
 - **Manifest:** `pkgs/id/apps/mexican-train/app.toml` (`id = "mexican-train"`, `version = "0.1.0"`, `route = "/mexican-train"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mexican-train-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (21 `expect` checks via `roc test pkgs/id/apps/mexican-train/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (25 `expect` checks via `roc test pkgs/id/apps/mexican-train/core/main.roc`)

@@ -118,7 +118,7 @@ canonical_event : Str -> Str
 canonical_event = |ev| {
     bytes = Str.to_utf8(ev)
     i = skip_spaces(bytes, 0, List.len(bytes))
-    if i < List.len(bytes) and byte_at(bytes, i) == 123 {
+    if i < List.len(bytes) and RocText.byte_at(bytes, i) == 123 {
         ev
     } else {
         canonical_line(ev)
@@ -144,8 +144,8 @@ canonical_line = |raw| {
 clean_command_word : List(U8) -> Str
 clean_command_word = |word_bytes| {
     len = List.len(word_bytes)
-    start = if len > 0 and byte_at(word_bytes, 0) == 91 { 1 } else { 0 }
-    end = if len > start and byte_at(word_bytes, len - 1) == 93 { len - 1 } else { len }
+    start = if len > 0 and RocText.byte_at(word_bytes, 0) == 91 { 1 } else { 0 }
+    end = if len > start and RocText.byte_at(word_bytes, len - 1) == 93 { len - 1 } else { len }
     inner = if end > start { List.sublist(word_bytes, { start: start, len: end - start }) } else { [] }
     RocText.text_of(List.map(inner, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 }
@@ -661,14 +661,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Expect tests ----------------------------------------------------------
 
