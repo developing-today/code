@@ -5,9 +5,9 @@ import android.net.Uri;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebView;
-
 import org.json.JSONException;
 import org.json.JSONObject;
+
 
 /**
  * Origin-scoped {@code WebMessagePort} audio bridge ({@code id.audio/v1}) connecting
@@ -16,17 +16,14 @@ import org.json.JSONObject;
 final class AudioBridge {
     static final String PROTOCOL = "id.audio/v1";
     static final int MAX_MESSAGE_CHARS = 4096;
-
     private final Activity activity;
     private final LaunchpadAudio audio;
     private WebMessagePort port;
     private String boundOrigin;
-
     AudioBridge(Activity activity, LaunchpadAudio audio) {
         this.activity = activity;
         this.audio = audio;
     }
-
     void attach(WebView view, String url) {
         if (view == null || audio == null || url == null || port != null) return;
         String targetOrigin = resolveOrigin(url);
@@ -50,26 +47,24 @@ final class AudioBridge {
             detach();
         }
     }
-
     static String resolveOrigin(String url) {
         if (url == null) return null;
         if (url.startsWith(OfflineAssets.ROOT)) return "https://appassets.androidplatform.net";
         if (HostedLinks.page(url) && !HostedLinks.handoff(url)) return Catalog.ORIGIN;
         return null;
     }
-
+    static double finiteOrDefault(double value, double fallback) {
+        return Double.isFinite(value) ? value : fallback;
+    }
     static boolean isAcceptablePayload(String raw) {
         return raw != null && !raw.isEmpty() && raw.length() <= MAX_MESSAGE_CHARS;
     }
-
     boolean isAttached() {
         return port != null;
     }
-
     String boundOrigin() {
         return boundOrigin;
     }
-
     void detach() {
         WebMessagePort old = port;
         port = null;
@@ -78,14 +73,12 @@ final class AudioBridge {
             try { old.close(); } catch (RuntimeException ignored) {}
         }
     }
-
     void sendPrefs(AudioPreferences prefs) {
         if (port == null || prefs == null) return;
         try {
             post(new JSONObject().put("type", "setPrefs").put("prefs", prefs.toWebPrefsJson()));
         } catch (JSONException ignored) {}
     }
-
     private void sendHello() {
         try {
             post(new JSONObject()
@@ -95,7 +88,6 @@ final class AudioBridge {
                     .put("origin", boundOrigin));
         } catch (JSONException ignored) {}
     }
-
     private void post(JSONObject payload) {
         WebMessagePort p = port;
         if (p == null) return;
@@ -105,7 +97,6 @@ final class AudioBridge {
             detach();
         }
     }
-
     private void handleMessage(String raw) {
         if (!isAcceptablePayload(raw)) return;
         try {
@@ -136,7 +127,8 @@ final class AudioBridge {
                         JSONObject p = msg.optJSONObject("prefs");
                         if (p != null) {
                             AudioPreferences updated = AudioPreferences.decode(p.toString());
-                            if (updated != null && activity != null) {
+                            if (updated != null && activity != null
+                                    && !activity.isFinishing() && !activity.isDestroyed()) {
                                 activity.runOnUiThread(() -> audio.updatePreferences(updated));
                             }
                         }
@@ -145,5 +137,30 @@ final class AudioBridge {
                 default -> {}
             }
         } catch (JSONException ignored) {}
+    }
+    static final int MAX_MESSAGE_LENGTH = 4096;
+    static boolean isWithinMessageLimit(String raw) {
+        return raw != null && !raw.isEmpty() && raw.length() <= MAX_MESSAGE_LENGTH;
+    }
+    static boolean isSupportedMessageType(String type) {
+        if (type == null) return false;
+        return switch (type) {
+            case "cue", "tone", "music", "haptic", "prefs" -> true;
+            default -> false;
+        };
+    }
+    static boolean isMusicStartState(String state) {
+        return "start".equals(state) || "stage".equals(state);
+    }
+    static boolean isMusicStopState(String state) {
+        return "stop".equals(state);
+    }
+    static double clampGain(double value, double fallback) {
+        double safe = finiteOrDefault(value, fallback);
+        return Math.max(0.0, Math.min(1.0, safe));
+    }
+    static double clampIntensity(double value, double fallback) {
+        double safe = finiteOrDefault(value, fallback);
+        return Math.max(0.1, Math.min(1.0, safe));
     }
 }

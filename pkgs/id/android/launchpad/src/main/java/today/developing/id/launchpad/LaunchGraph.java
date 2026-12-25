@@ -13,10 +13,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
-
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+
 
 /** A read-only projection. Graph identity never depends on display labels. */
 final class LaunchGraph {
@@ -24,43 +24,9 @@ final class LaunchGraph {
     static final Pattern ROOM = Pattern.compile("[a-z0-9][a-z0-9_-]{0,47}");
     private static final Pattern ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final String API = "/try/graph/api?";
-    static final int MAX_PACK_BYTES = (8 << 20);
-    static final int MAX_PAGE_CACHE_BYTES = (2 << 20);
-    static final int MAX_PACK_OBJECTS = 250;
     private static final String PACK = "id.graph-pack/v1\n";
-    static final int MAX_PACK_OBJECTS = 250;
-    static final int MAX_PAGE_CACHE_BYTES = 2 << 20;
     private static final char[] HEX_CHARS = "0123456789abcdef".toCharArray();
-
-    static boolean isValidRoomName(String name) {
-        return name != null && ROOM.matcher(name).matches();
-    }
-
-    static boolean isValidContentId(String id) {
-        return id != null && ID.matcher(id).matches();
-    }
-
-    static boolean isSupportedPackHeader(String header) {
-        return PACK.equals(header) || "id.graph-pack/v2\n".equals(header);
-    }
-
-    static String shortContentId(String id) {
-        return isValidContentId(id) ? id.substring(id.length() - 8) : "";
-    }
-
-    static String roomKey(String name) {
-        return "room:" + name;
-    }
-
-    static String packKey(String id) {
-        return "pack:" + id;
-    }
-
-    static String postKey(String room, String id) {
-        return "post:" + room + ":" + id;
-    }
     final Map<String, Node> nodes = new LinkedHashMap<>();
-
     static final class Node {
         final String key, kind, title;
         String detail = "", path = "", request = "", listing = "";
@@ -91,7 +57,6 @@ final class LaunchGraph {
             return launchable != null;
         }
     }
-
     static final class Edge {
         final String label;
         final Node target;
@@ -106,16 +71,13 @@ final class LaunchGraph {
                     + (count == 1 ? " loaded connection" : " loaded connections");
         }
     }
-
     private static void pair(Node a, String to, Node b, String from) {
         a.link(to, b);
         b.link(from, a);
     }
-
     private Node node(String key, String kind, String title) {
         return nodes.computeIfAbsent(key, ignored -> new Node(key, kind, title));
     }
-
     static String encode(String s) {
         try {
             return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
@@ -123,35 +85,16 @@ final class LaunchGraph {
             throw new AssertionError(impossible);
         }
     }
-
     private Node publisher(String name) {
         Node n = node("publisher:" + name, name.startsWith("g-") ? "Group" : "Publisher", name);
         n.path = "/try/store/?publisher=" + encode(name);
         return n;
     }
-
     private static String roomPath(String room) {
         if ("connections".equals(room)) return "/try/graph/";
         String app = "chat".equals(room) ? "irc" : "phpbb";
         return "/try/player/?app=" + app + "&room=" + room;
     }
-
-    static boolean isValidRoomName(String name) {
-        return name != null && ROOM.matcher(name).matches();
-    }
-
-    static boolean isValidContentId(String id) {
-        return id != null && ID.matcher(id).matches();
-    }
-
-    int nodeCount() {
-        return nodes.size();
-    }
-
-    boolean containsNode(String key) {
-        return key != null && nodes.containsKey(key);
-    }
-
     Node room(String name) {
         if (name == null || !ROOM.matcher(name).matches()) throw new IllegalArgumentException("Invalid room");
         Node room = node("room:" + name, "Public room", "#" + name);
@@ -159,7 +102,6 @@ final class LaunchGraph {
         room.request = API + "room=" + name;
         return room;
     }
-
     LaunchGraph(JSONArray listings) {
         Node home = node(ROOT, "Explore", "ID graph");
         home.detail = "Follow a connection, search loaded items or enter #room to visit a public room.";
@@ -223,7 +165,6 @@ final class LaunchGraph {
             }
         }
     }
-
     List<Edge> search(String input) {
         String query = input == null ? "" : input.trim().toLowerCase(Locale.ROOT);
         List<Edge> results = new ArrayList<>();
@@ -241,14 +182,12 @@ final class LaunchGraph {
         }
         return results;
     }
-
     Node resolve(Node n) {
         if (n == null || n.key == null) throw new IllegalArgumentException("Invalid node");
         if (nodes.containsKey(n.key)) return nodes.get(n.key);
         if (!n.key.startsWith("room:")) throw new IllegalArgumentException("Unknown node");
         return room(n.key.substring("room:".length()));
     }
-
     /** Return a native graph key, never a URL or executable app action. */
     static String shared(String text) {
         try {
@@ -271,7 +210,6 @@ final class LaunchGraph {
             return null;
         }
     }
-
     /** Rebuild public routes after process death without persisting downloaded contents. */
     Node destination(String key) {
         Node existing = nodes.get(key);
@@ -286,7 +224,6 @@ final class LaunchGraph {
             return post(parts[1], parts[2], "");
         return null;
     }
-
     private Node collection(String id, String title) {
         Node n = node(packKey(id), "Collection", title + " · " + shortContentId(id));
         n.request = API + "pack=" + encode(id) + "&full=0";
@@ -294,7 +231,6 @@ final class LaunchGraph {
         n.link("In room", room("connections"));
         return n;
     }
-
     private Node post(String room, String id, String text) {
         Node n = node(postKey(room, id), "Public post", "Post · " + shortContentId(id));
         n.request = API + "room=" + room + "&thread=" + encode(id);
@@ -302,7 +238,6 @@ final class LaunchGraph {
         if (!text.isEmpty()) n.detail = text;
         return n;
     }
-
     private Node event(String room, JSONObject item) {
         if (item == null) return null;
         String id = item.optString("id");
@@ -322,7 +257,6 @@ final class LaunchGraph {
         n.link("In room", room(room));
         return n;
     }
-
     void addPage(Node selected, JSONObject page, boolean older) throws JSONException {
         JSONArray items = page.getJSONArray("items");
         String room = selected.key.split(":", 3)[1];
@@ -338,7 +272,6 @@ final class LaunchGraph {
         selected.cursor = page.optLong("next", 0);
         selected.loaded = true;
     }
-
     /** The API checks the canonical digest. Only parse references, never blobs. */
     static JSONObject readPack(byte[] bytes) throws IOException, JSONException {
         if (bytes == null || bytes.length < PACK.length() + 4 || bytes.length > MAX_PACK_BYTES + PACK.length() + 4)
@@ -346,7 +279,7 @@ final class LaunchGraph {
         String header = new String(bytes, 0, PACK.length(), StandardCharsets.US_ASCII);
         ByteBuffer buf = ByteBuffer.wrap(bytes);
         buf.position(PACK.length());
-        if (!isSupportedPackHeader(header) ||
+        if ((!PACK.equals(header) && !"id.graph-pack/v2\n".equals(header)) ||
                 buf.getInt() != buf.remaining()) throw new IOException("Invalid references");
         JSONObject body = new JSONObject(StandardCharsets.UTF_8.newDecoder().decode(buf).toString());
         JSONObject objects = body.getJSONObject("objects");
@@ -369,7 +302,6 @@ final class LaunchGraph {
         }
         return objects;
     }
-
     // Scope collection membership to the selected root. A shared object may have
     // different surrounding edges in another collection.
     void addPack(Node pack, JSONObject objects) throws JSONException {
@@ -403,7 +335,6 @@ final class LaunchGraph {
         }
         pack.loaded = true;
     }
-
     private static java.io.File pageCacheFile(java.io.File cacheRoot, String key) {
         if (cacheRoot == null || key == null || key.isEmpty()) return null;
         try {
@@ -420,7 +351,6 @@ final class LaunchGraph {
             return null;
         }
     }
-
     static void savePageCache(java.io.File cacheRoot, String key, JSONObject page) {
         if (page == null) return;
         java.io.File target = pageCacheFile(cacheRoot, key);
@@ -441,7 +371,6 @@ final class LaunchGraph {
             tmp.delete();
         }
     }
-
     static JSONObject loadPageCache(java.io.File cacheRoot, String key) {
         java.io.File target = pageCacheFile(cacheRoot, key);
         if (target == null || !target.isFile() || target.length() > MAX_PAGE_CACHE_BYTES) return null;
@@ -452,17 +381,44 @@ final class LaunchGraph {
             return null;
         }
     }
-
-    /** Total number of indexed nodes currently in this graph projection. */
+    static final int MAX_PACK_BYTES = (8 << 20);
+    static final int MAX_PAGE_CACHE_BYTES = (2 << 20);
+    static final int MAX_PACK_OBJECTS = 250;
+    static boolean isValidRoomName(String name) {
+        return name != null && ROOM.matcher(name).matches();
+    }
+    static boolean isValidContentId(String id) {
+        return id != null && ID.matcher(id).matches();
+    }
     int nodeCount() {
         return nodes.size();
     }
-
+    boolean containsNode(String key) {
+        return key != null && nodes.containsKey(key);
+    }
+    static boolean clearPageCache(java.io.File cacheRoot, String key) {
+        java.io.File target = pageCacheFile(cacheRoot, key);
+        return target != null && target.isFile() && target.delete();
+    }
+    static boolean isSupportedPackHeader(String header) {
+        return PACK.equals(header) || "id.graph-pack/v2\n".equals(header);
+    }
+    static String shortContentId(String id) {
+        return isValidContentId(id) ? id.substring(id.length() - 8) : "";
+    }
+    static String roomKey(String name) {
+        return "room:" + name;
+    }
+    static String packKey(String id) {
+        return "pack:" + id;
+    }
+    static String postKey(String room, String id) {
+        return "post:" + room + ":" + id;
+    }
     /** True when a node with the given canonical {@code key} is indexed. */
     boolean hasNode(String key) {
         return key != null && nodes.containsKey(key);
     }
-
     /** Ordered list of indexed nodes whose {@code kind} equals the requested value. */
     List<Node> nodesByKind(String kind) {
         List<Node> matches = new ArrayList<>();
@@ -472,7 +428,6 @@ final class LaunchGraph {
         }
         return matches;
     }
-
     /** Count of indexed nodes whose remote page or pack contents have been loaded. */
     int loadedCount() {
         int count = 0;
@@ -481,14 +436,8 @@ final class LaunchGraph {
         }
         return count;
     }
-
     /** True when {@code id} matches the canonical {@code content/raw-blake3-256.<64hex>} format. */
     static boolean isValidGraphId(String id) {
         return id != null && ID.matcher(id).matches();
-    }
-
-    /** True when {@code name} is a valid public room slug. */
-    static boolean isValidRoomName(String name) {
-        return name != null && ROOM.matcher(name).matches();
     }
 }
