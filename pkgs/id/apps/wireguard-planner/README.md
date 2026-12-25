@@ -14,7 +14,8 @@ allow phone 10.6.0.0/25
 
 This interface takes the subnet's first address. A peer added without an
 address gets the next free one. Each peer starts with its own address as a
-`/32`.
+`/32`. Changing the subnet is refused while a peer would fall outside it
+or land on its network, interface or broadcast address.
 
 | Command                          | What it does                                     |
 | -------------------------------- | ------------------------------------------------ |
@@ -49,12 +50,14 @@ make each key on its own device with `wg genkey` and `wg pubkey`. IPv4 only.
 Type `play` (or tap **play**) to start an 8-job campaign over the same
 arithmetic the planner uses — peer addresses, network sizes, usable
 hosts, the next free address, AllowedIPs prefix routing, and the
-default ListenPort. The jobs rotate through four seed variants (the
-prefixes, counts and peer layout change), and quitting, finishing or
-restarting advances the rotation, so answers memorised from a past run
-do not repeat. Answers are exact — too low leaves an address uncounted,
-too high invents one — and a finished campaign earns a grade from S
-to F.
+default ListenPort. Each job has four variants (the prefixes, counts
+and peer layout change), mixed from the seed and a campaign cycle
+that quitting, finishing or restarting advances — so cycling `reset`
+or `quit` a few times cannot bring back the same run to replay
+memorised answers or refund hints. Answers are exact — too low leaves
+an address uncounted, too high invents one — and a finished campaign
+earns a grade from S to F: a win always grades at least D, and a loss
+at most D, however many points were banked.
 
 - Answer with `answer <n>` (aliases `guess`, `submit`), a bare number,
   or `+` / `-` (arrows and `wasd` work too) to move your pick by the
@@ -83,14 +86,19 @@ to F.
   current state are listed, and every bracketed token typed verbatim
   works on the button deck, in the text box and in the terminal.
 - The planner, the worked example and planner help are paused mid-job
-  so none of them can answer for you; quit first. Using the planner
-  after a win or loss clears the campaign into the next rotation. A
-  campaign rides along in snapshots as a trailing `game …` line, with
-  an additive `wg2 <seed> <step> <prev-step>` line for the rotation;
-  legacy snapshots without either line restore unchanged, and idle
-  snapshots at the defaults are byte-identical to legacy ones.
-  Restored campaigns and plans are validated, so a forged snapshot
-  cannot claim a win, grade, score or plan the game never awards.
+  so none of them can answer for you; quit first. A planner command
+  that succeeds after a win or loss clears the campaign into the next
+  rotation, while a failed or malformed one changes nothing but the
+  message — junk cannot wipe a finished grade. A campaign rides along
+  in snapshots as a trailing `game …` line, with an additive
+  `wg2 <seed> <step> <prev-step>` line for the rotation and an
+  additive `wg3 <cycle>` line for the campaign cycle; legacy
+  snapshots without either line restore unchanged (cycle 0, original
+  jobs), and idle snapshots at the defaults are byte-identical to
+  legacy ones. Restored campaigns and plans are validated against
+  the game's own invariants, so a forged snapshot cannot claim a win
+  whose final pick never landed, a loss on the exact answer, or a
+  grade, score or plan the game never awards.
 
 ## Platforms, build, and test
 
@@ -103,7 +111,7 @@ adapter route `/wireguard-planner`) targets `roc-world`, `roc-web-wasm`,
 `roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
 
 ```sh
-roc test core/main.roc        # 36 in-source expect checks
+roc test core/main.roc        # 40 in-source expect checks
 bash program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
 bash web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)

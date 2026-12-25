@@ -14,7 +14,8 @@ The same text commands work on every surface (ASCII case-insensitive, tabs
 count as spaces, trimmed, capped at 400 UTF-8 bytes). Every rejected command
 shows a `Notice:` explaining why and is free: no tick, no history entry, no
 score change. A non-click or off-board pointer release is not a command
-attempt and stays silent.
+attempt and stays silent; brace-led text that is not valid JSON is junk
+and gets the unknown-command notice.
 
 - `step` or `step N` (1 to 100) advances the board.
 - `wire X Y`, `head X Y`, `tail X Y`, `erase X Y` set one cell.
@@ -25,15 +26,20 @@ attempt and stays silent.
 - `probe X Y` watches a cell; the last 48 ticks of its state are shown.
   Moving the probe resets the pulse count, and goal pulses only ever count
   at the preset's target probe, so chasing an electron with the probe earns
-  nothing. Painting a head/tail (or cycling into one) within two cells of
-  the target probe is refused: electrons must travel there.
+  nothing. On the delivery presets, painting a head/tail (or cycling into
+  one) is source-only (`X` 0 to 4, where each preset's electron starts and
+  a repeat pulse is repainted): injecting an electron partway down the
+  wire to mint a pulse near the target is refused, so electrons must
+  travel there. The blank board is unrestricted.
 - `load blank|wire|clock|diode` loads a preset as a fresh run (level 1,
   banked score cleared), and `clear` loads the blank board the same way, so
   the easiest preset cannot be replayed at a high level for banked points.
   `hint` (or `help`) toggles a preset-specific hint; showing it during a
-  challenge costs 100 points once and caps the grade at B, and it does not
-  stay shown after a restart/load. `restart` retries the current challenge
-  at the same level, keeping banked score. `next` is locked until a win;
+  challenge costs 100 points once and caps the grade at B. `restart`
+  retries the current challenge at the same level, keeping banked score;
+  it hides the hint but does not refund it (the cost and grade cap stay
+  for that challenge, since the knowledge does too) — only abandoning the
+  run with `load`/`reset` clears it, along with the banked score. `next` is locked until a win;
   then it banks the score, raises the level (one more pulse demanded, five
   more wire on blank, capped at 100 so the goal always fits the board) and
   moves to the next preset. `reset` returns to the seeded preset at level 1
@@ -79,8 +85,8 @@ history nor score.
 
 - `0` — `blank`: empty board with no active probe (`probe` is `null` in `records`).
 - `1` — `wire`: one electron running down a wire, probe at `(21, 1)`.
-- `2` — `clock`: a loop sending a pulse down its output wire every 14 ticks, probe at `(20, 2)`.
-- `3` — `diode`: two diodes (upper electron passes, lower is blocked), probe at `(19, 2)`.
+- `2` — `clock`: a loop with an output wire, probe at `(20, 2)`.
+- `3` — `diode`: two diode structures, probe at `(19, 2)`.
 
 The rules use no randomness, so the seed and the command list fix every later state.
 
@@ -103,7 +109,11 @@ The rules use no randomness, so the seed and the command list fix every later st
   restore with no notice. Legacy version-1 snapshots (no `legacy` field)
   still restore: they replay unblocked as pre-arcade labs, so histories that
   stepped past a goal or a budget reproduce exactly, and the restored lab
-  keeps stepping freely (including the old `load`/`next` freedoms).
+  keeps stepping freely (including the old `load`/`next` freedoms and
+  unrestricted electron injection). A legacy lab never banks score or
+  raises the level on `next` — the pre-arcade lab had neither — so a
+  fabricated or flag-flipped legacy snapshot is a free sandbox, not a
+  progression farm, and its `WIN!` line says so.
   Invalid snapshots restore a fresh `init(0)` lab.
 - **Records:** `records` emits `app_id`, `seed`, `preset`, `width` (`24`),
   `height` (`12`), `tick`, `board`, `heads`, `tails`, `conductors`, `probe`
@@ -129,7 +139,7 @@ node pkgs/id/apps/wireworld-lab/test-web.mjs
 - `web/build.sh` outputs `web/wireworld-lab-web.wasm` (exercised by `test-web.mjs`).
 - `stdio/build.sh` outputs `stdio/wireworld-lab-stdio`.
 
-All rules, transitions, and 43 inline `expect` tests live in `game/Game.roc`,
+All rules, transitions, and 45 inline `expect` tests live in `game/Game.roc`,
 including playing a win (and the escalated next level) and a loss to
 completion both by text commands and by button labels alone, the
 anti-farming rules, and restoring legacy version-1 and version-2 snapshots;
@@ -139,5 +149,7 @@ keeps its own small stepper rather than the `id-sim-sdk`, `id-scene` and
 
 `test-web.mjs` steps every preset against an independent oracle to its
 win/lose verdict, checks the terminal freeze with its refusal notice,
-button-only win/lose play, the locked `next`, fresh-run `load`, paid hint,
-probe-chase and near-probe refusals, and verifies replay and restores.
+button-only win/lose play, the locked `next`, fresh-run `load`, the paid
+hint that restart does not refund, probe-chase and source-only injection
+refusals, a fabricated legacy snapshot banking nothing, and verifies
+replay and restores.

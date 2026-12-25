@@ -36,12 +36,12 @@ Cidr : { base : U64, bits : U64 }
 ## placeholders for them.
 Peer : { name : Str, address : U64, allowed : List(Cidr), endpoint : Str, keepalive : U64 }
 
-Model : { subnet : [Unset, Net(Cidr)], port : U64, peers : List(Peer), showing : [Summary, Config], message : Str, ok : Bool, game_level : U64, game_score : U64, game_lives : U64, game_tries : U64, game_pick : U64, game_hints : U64, game_streak : U64, game_status : U64, game_seed : U64, game_step : U64, prev_step : U64, prev_level : U64, prev_score : U64, prev_lives : U64, prev_tries : U64, prev_pick : U64, prev_hints : U64, prev_streak : U64, prev_status : U64, has_prev : Bool }
+Model : { subnet : [Unset, Net(Cidr)], port : U64, peers : List(Peer), showing : [Summary, Config], message : Str, ok : Bool, game_level : U64, game_score : U64, game_lives : U64, game_tries : U64, game_pick : U64, game_hints : U64, game_streak : U64, game_status : U64, game_seed : U64, game_cycle : U64, game_step : U64, prev_step : U64, prev_level : U64, prev_score : U64, prev_lives : U64, prev_tries : U64, prev_pick : U64, prev_hints : U64, prev_streak : U64, prev_status : U64, has_prev : Bool }
 
 title = "WireGuard Peer Planner"
 app_id = "wireguard-planner"
 help = "Enter subnet and the tunnel network, like subnet 10.9.0.0/24; this interface takes its first address. Then peer <name> [address], allow <name> <cidr,cidr…>, endpoint <name> <host:port>, keepalive <name> <seconds|off>, remove <name>, listen <port>, and config or summary to switch views. IPv4 only."
-game_help = "Challenge: play the 8-job arcade campaign for a grade from S to F (answer <n> or a bare number, + / - moves your pick by the step, step cycles 1/10/100/1000/10000, answer commits, hint, undo restores only the pick, score, next, quit). Jobs rotate with the seed, so a past run does not repeat."
+game_help = "Challenge: play the 8-job arcade campaign for a grade from S to F (answer <n> or a bare number, + / - moves your pick by the step, step cycles 1/10/100/1000/10000, answer commits, hint, undo restores only the pick, score, next, quit). Jobs are mixed from the seed, so cycling reset or quit does not bring back the same run."
 
 limit : U64
 limit = 512
@@ -98,7 +98,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |seed| { subnet: Unset, port: 51820, peers: [], showing: Summary, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, game_seed: seed % 1000000, game_step: 1, prev_step: 1, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False }
+init = |seed| { subnet: Unset, port: 51820, peers: [], showing: Summary, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, game_seed: seed % 1000000, game_cycle: 0, game_step: 1, prev_step: 1, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False }
 
 ## ASCII lower-casing for command words; peer names keep their case.
 lower_str : Str -> Str
@@ -144,24 +144,24 @@ handle_help = |model| if model.game_status == 1 {
     { ..model, ok: Bool.True, message: "${help} ${game_help}" }
 }
 
-## Reset idle clears the plan but keeps the seed rotation; reset
+## Reset idle clears the plan but keeps the seed and cycle; reset
 ## during or after a campaign restarts it in the next rotation and
 ## keeps the plan, so reset is never a free replay of the same jobs.
 handle_reset : Model -> Model
 handle_reset = |model| if model.game_status == 0 {
-    { ..init(model.game_seed), message: "Planner cleared. Type play for the 8-job challenge, or example for the worked plan." }
+    { ..init(model.game_seed), game_cycle: model.game_cycle, message: "Planner cleared. Type play for the 8-job challenge, or example for the worked plan." }
 } else {
-    restarted = start_campaign({ ..model, game_seed: next_seed(model.game_seed) })
+    restarted = start_campaign({ ..model, game_seed: next_seed(model.game_seed), game_cycle: next_seed(model.game_cycle) })
     { ..restarted, message: "Campaign restarted in a new rotation; your plan is kept. ${restarted.message}" }
 }
 
 ## The worked example would answer early jobs, so it loads only
-## while idle, and it keeps the seed rotation.
+## while idle, and it keeps the seed and cycle.
 handle_example : Model -> Model
 handle_example = |model| if model.game_status != 0 {
     notice(model, "the example is locked during a campaign - quit or finish first, so it cannot answer a job.")
 } else {
-    List.fold([["subnet", "10.6.0.0/24"], ["peer", "laptop", "10.6.0.2"], ["allow", "laptop", "10.6.0.0/24"], ["peer", "phone"], ["allow", "phone", "10.6.0.0/25"]], init(model.game_seed), apply_plan)
+    List.fold([["subnet", "10.6.0.0/24"], ["peer", "laptop", "10.6.0.2"], ["allow", "laptop", "10.6.0.0/24"], ["peer", "phone"], ["allow", "phone", "10.6.0.0/25"]], { ..init(model.game_seed), game_cycle: model.game_cycle }, apply_plan)
 }
 
 notice : Model, Str -> Model
@@ -171,8 +171,10 @@ next_seed : U64 -> U64
 next_seed = |seed| (seed + 1) % 1000000
 
 ## Game commands route first. Mid-job the planner is paused so a stale
-## plan can never answer a job; after a win or loss, using the planner
-## clears the campaign.
+## plan can never answer a job; after a win or loss, a planner command
+## that succeeds clears the campaign, while a failed or malformed one
+## is junk: it changes nothing but the message, so it cannot wipe a
+## finished grade or advance the seed rotation.
 apply : Model, List(Str) -> Model
 apply = |model, raw_words| {
     words = match List.first(raw_words) {
@@ -220,7 +222,12 @@ apply = |model, raw_words| {
         } else if model.game_status == 0 {
             apply_plan(model, words)
         } else if is_plan_verb(Commands.arg(words, 0)) {
-            apply_plan(clear_game(model), words)
+            attempted = apply_plan(clear_game(model), words)
+            if attempted.ok {
+                attempted
+            } else {
+                { ..model, ok: Bool.False, message: attempted.message }
+            }
         } else {
             notice(model, "unknown command '${Commands.arg(words, 0)}' - type next to play again, quit to leave, or a planner command like subnet.")
         }
@@ -368,7 +375,7 @@ set_subnet : Model, Str -> Model
 set_subnet = |model, text| match cidr_of(text) {
     Err(e) => Commands.fail(model, e)
     Ok(net) => {
-        outside = List.keep_if(model.peers, |p| !contains(net, p.address) or p.address == net.base + 1 or p.address + 1 == net.base + size_of(net))
+        outside = List.keep_if(model.peers, |p| !contains(net, p.address) or p.address == net.base or p.address == net.base + 1 or p.address + 1 == net.base + size_of(net))
         if net.bits < 8 or net.bits > 30 {
             Commands.fail(model, "Use a tunnel subnet from /8 to /30; a /31 or /32 has no room for this interface and a peer.")
         } else {
@@ -647,7 +654,7 @@ restore_base = |text| {
             showing = if showing_line == "view config" { Ok(Config) } else if showing_line == "view summary" { Ok(Summary) } else { Err(Invalid) }
             peers = parse_peers(List.drop_first(parts, 6))
             match (subnet, port, showing, peers) {
-                (Ok(s), Ok(p), Ok(v), Ok(list)) if Str.starts_with(message_line, "message ") => Ok({ subnet: s, port: p, showing: v, peers: list, ok: ok_line == "ok 1", message: after(message_line, "message "), game_seed: 0, game_step: 1, prev_step: 1, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False })
+                (Ok(s), Ok(p), Ok(v), Ok(list)) if Str.starts_with(message_line, "message ") => Ok({ subnet: s, port: p, showing: v, peers: list, ok: ok_line == "ok 1", message: after(message_line, "message "), game_seed: 0, game_cycle: 0, game_step: 1, prev_step: 1, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_pick: 1, game_hints: 0, game_streak: 0, game_status: 0, prev_level: 0, prev_score: 0, prev_lives: 0, prev_tries: 0, prev_pick: 1, prev_hints: 0, prev_streak: 0, prev_status: 0, has_prev: Bool.False })
                 _ => Err(Invalid)
             }
         }
@@ -721,10 +728,12 @@ peers_valid = |net, peers, index| match List.get(peers, index) {
 }
 
 ## --- Challenge campaign ---------------------------------------------------
-## Eight escalating tunnel jobs in four seed rotations: the prefix,
-## counts and peer layout change with the seed, and quitting,
-## finishing or restarting advances the rotation, so memorised
-## answers from a past run do not repeat. Exact answers only: too low
+## Eight escalating tunnel jobs, each in four variants mixed from
+## the seed (see job_variant): the prefix, counts and peer layout
+## change with the seed, and quitting, finishing or restarting
+## advances it, so cycling reset or quit a few times cannot bring
+## back the same run to replay memorised answers or refund hints.
+## Exact answers only: too low
 ## leaves an address uncounted, too high invents one. Peer addresses
 ## are the subnet size minus network, broadcast and this interface;
 ## usable hosts are the size minus network and broadcast;
@@ -749,8 +758,32 @@ game_amount = |text| {
     }
 }
 
-variant : Model -> U64
-variant = |model| model.game_seed % 4
+## Each job's variant is the seed rotation plus an offset mixed
+## from a different slice of the campaign cycle, which counts how
+## many campaigns have been quit, finished or restarted. Advancing
+## four times - which used to cycle straight back to the identical
+## campaign, replaying memorised answers with hints refunded -
+## still changes jobs 3 and 8; the full mix only repeats after 1024
+## advances. Cycle 0 is the plain rotation (every job in variant
+## seed%4), so legacy snapshots restore with their jobs unchanged.
+## Job 7 is the one fixed fact and ignores its variant.
+job_variant : U64, U64, U64 -> U64
+job_variant = |seed, cycle, level| {
+    offset = if level == 3 {
+        (cycle // 4) % 4
+    } else if level == 4 {
+        (cycle // 16) % 4
+    } else if level == 5 {
+        (cycle // 64) % 4
+    } else if level == 6 {
+        (cycle // 256) % 4
+    } else if level == 8 {
+        ((cycle // 4) + (cycle // 256)) % 4
+    } else {
+        0
+    }
+    (seed % 4 + offset) % 4
+}
 
 tries_for : U64 -> U64
 tries_for = |level| if level >= 7 { 2 } else { 3 }
@@ -822,11 +855,12 @@ job_hint = |level, which| if which == 1 {
 max_score_before : U64 -> U64
 max_score_before = |level| if level <= 1 { 0 } else if level == 2 { 125 } else if level == 3 { 285 } else if level == 4 { 480 } else if level == 5 { 710 } else if level == 6 { 975 } else if level == 7 { 1275 } else if level == 8 { 1585 } else { 1930 }
 
+## A win always grades at least D and a loss at most D: clearing
+## every job badly (max hints and misses, 505 points) must not grade
+## below losing on job 7 with a banked score (1215 points).
 grade : Model -> Str
 grade = |m| if m.game_status == 2 {
-    if m.game_score >= 1750 { "S" } else if m.game_score >= 1500 { "A" } else if m.game_score >= 1200 { "B" } else if m.game_score >= 900 { "C" } else if m.game_score >= 600 { "D" } else { "F" }
-} else if m.game_score >= 1200 {
-    "C"
+    if m.game_score >= 1750 { "S" } else if m.game_score >= 1500 { "A" } else if m.game_score >= 1200 { "B" } else if m.game_score >= 900 { "C" } else { "D" }
 } else if m.game_score >= 800 {
     "D"
 } else {
@@ -860,7 +894,7 @@ game_undo = |m| if m.game_status != 1 or m.prev_status != 1 or m.prev_level != m
     }
 }
 
-## Clearing a started campaign advances the seed rotation; clearing
+## Clearing a started campaign advances the seed and cycle; clearing
 ## an idle model (planner use) leaves it where it is.
 clear_game : Model -> Model
 clear_game = |m| { ..m,
@@ -873,6 +907,7 @@ clear_game = |m| { ..m,
     game_streak: 0,
     game_status: 0,
     game_seed: if m.game_status == 0 { m.game_seed } else { next_seed(m.game_seed) },
+    game_cycle: if m.game_status == 0 { m.game_cycle } else { next_seed(m.game_cycle) },
     game_step: 1,
     prev_step: 1,
     prev_level: 0,
@@ -920,7 +955,7 @@ handle_next = |model, words| {
     } else if model.game_status == 0 {
         start_campaign(model)
     } else {
-        start_campaign({ ..model, game_seed: next_seed(model.game_seed) })
+        start_campaign({ ..model, game_seed: next_seed(model.game_seed), game_cycle: next_seed(model.game_cycle) })
     }
 }
 
@@ -1023,7 +1058,7 @@ handle_answer = |model, words| {
 settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
-    exact = job_answer(variant(model), level)
+    exact = job_answer(job_variant(model.game_seed, model.game_cycle, level), level)
     if pick == exact {
         base_award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak
         deduction = 15 * model.game_hints * (model.game_hints + 1) / 2
@@ -1129,7 +1164,7 @@ game_lines = |m| {
     if m.game_status == 1 {
         head = [
             "GOAL: clear 8/8 tunnel jobs. Job ${m.game_level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
-            job_prompt(variant(m), m.game_level),
+            job_prompt(job_variant(m.game_seed, m.game_cycle, m.game_level), m.game_level),
             "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)} (step ${m.game_step.to_str()}). Answer the exact count!",
         ]
         if m.game_tries == 1 and m.game_lives == 1 {
@@ -1169,15 +1204,18 @@ display_lines = |m| if m.game_status == 0 {
     List.append(game_lines(m), button_row(m))
 }
 
-## Beyond the kit ranges: a win only at job 8, a loss only at 0 lives
-## and 0 tries, a running job always has lives and tries left (at
-## most 2 tries on jobs 7-8), the streak cannot exceed jobs cleared,
-## and no score above what the jobs before this one could have paid
-## (1930 for a perfect campaign) - so a forged snapshot cannot claim
-## a win, a grade or a score the game never awards. Numbers must be
-## written canonically, as the game itself writes them.
-game_valid : List(Str) -> Bool
-game_valid = |words| {
+## Beyond the kit ranges: a win only at job 8 with the exact final
+## pick for this seed and a score the final job's hints still allow,
+## a loss only at 0 lives and 0 tries with a pick that actually
+## missed, a running job always has lives and tries left (at most 2
+## tries on jobs 7-8, and a spent try means the streak is broken),
+## the streak cannot exceed jobs cleared, and no score above what
+## the jobs before this one could have paid (1930 for a perfect
+## campaign) - so a forged snapshot cannot claim a win, a grade or a
+## score the game never awards. Numbers must be written canonically,
+## as the game itself writes them.
+game_valid : List(Str), U64, U64 -> Bool
+game_valid = |words, seed, cycle| {
     level = game_amount(Commands.arg(words, 1))
     score = game_amount(Commands.arg(words, 2))
     lives = game_amount(Commands.arg(words, 3))
@@ -1203,19 +1241,19 @@ game_valid = |words| {
         and game_amount(Commands.arg(words, 16)) <= 3
         and game_amount(Commands.arg(words, 17)) <= 1
         and (if status == 1 {
-            lives >= 1 and lives <= 3 and tries >= 1 and tries <= tries_for(level) and streak < level and score <= max_score_before(level)
+            lives >= 1 and lives <= 3 and tries >= 1 and tries <= tries_for(level) and streak < level and score <= max_score_before(level) and (tries == tries_for(level) or streak == 0)
         } else if status == 2 {
-            level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 2 and streak >= 1 and streak <= 8 and score <= 1930
+            level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 2 and streak >= 1 and streak <= 8 and pick == job_answer(job_variant(seed, cycle, 8), 8) and score + 15 * hints * (hints + 1) / 2 <= 1930 and (tries == 2 or streak == 1)
         } else {
-            lives == 0 and tries == 0 and streak == 0 and score <= max_score_before(level)
+            lives == 0 and tries == 0 and streak == 0 and score <= max_score_before(level) and pick != job_answer(job_variant(seed, cycle, level), level)
         })
 }
 
 ## Undo data is sanitised on restore: prev counts as an uncommitted
 ## pick only when every settled field matches the current state, so
 ## neither a forged nor a legacy snapshot can refund a miss or hint.
-with_game : Model, List(Str), U64, U64, U64 -> Model
-with_game = |m, words, seed, step, prev_step| {
+with_game : Model, List(Str), U64, U64, U64, U64 -> Model
+with_game = |m, words, seed, cycle, step, prev_step| {
     read = { ..m,
         game_level: game_amount(Commands.arg(words, 1)),
         game_score: game_amount(Commands.arg(words, 2)),
@@ -1226,6 +1264,7 @@ with_game = |m, words, seed, step, prev_step| {
         game_streak: game_amount(Commands.arg(words, 7)),
         game_status: game_amount(Commands.arg(words, 8)),
         game_seed: seed,
+        game_cycle: cycle,
         game_step: step,
         prev_step,
         prev_level: game_amount(Commands.arg(words, 9)),
@@ -1267,21 +1306,29 @@ split_game = |text| {
 
 ## Snapshots: the legacy base, then an additive "wg2 <seed> <step>
 ## <prev-step>" line whenever the rotation or step is not the legacy
-## default (and always during a campaign), then the campaign line.
-## Legacy snapshots without wg2 restore with seed 0 and step 1;
-## idle snapshots at the defaults stay byte-identical to legacy.
+## default (and always during a campaign), an additive "wg3 <cycle>"
+## line whenever the campaign cycle is not 0, then the campaign
+## line. Legacy snapshots without wg2 restore with seed 0, cycle 0
+## and step 1, and snapshots without wg3 restore with cycle 0, so
+## their jobs are unchanged; idle snapshots at the defaults stay
+## byte-identical to legacy.
 snapshot : Model -> Str
 snapshot = |model| {
     base = snapshot_base(model)
-    wg2 = if model.game_status != 0 or model.game_seed != 0 or model.game_step != 1 or model.prev_step != 1 {
+    wg2 = if model.game_status != 0 or model.game_seed != 0 or model.game_cycle != 0 or model.game_step != 1 or model.prev_step != 1 {
         "\nwg2 ${model.game_seed.to_str()} ${model.game_step.to_str()} ${model.prev_step.to_str()}"
     } else {
         ""
     }
-    if model.game_status == 0 {
-        "${base}${wg2}"
+    wg3 = if model.game_cycle != 0 {
+        "\nwg3 ${model.game_cycle.to_str()}"
     } else {
-        "${base}${wg2}\n${Campaign.text(model)}"
+        ""
+    }
+    if model.game_status == 0 {
+        "${base}${wg2}${wg3}"
+    } else {
+        "${base}${wg2}${wg3}\n${Campaign.text(model)}"
     }
 }
 
@@ -1293,26 +1340,30 @@ restore = |text| {
     } else if List.len(wg2_parts) == 2 {
         base = Commands.arg(wg2_parts, 0)
         rest = split_game(Commands.arg(wg2_parts, 1))
-        wg2_words = Str.split_on(rest.base, " ")
+        wg_lines = Str.split_on(rest.base, "\n")
+        wg2_words = Str.split_on(Commands.arg(wg_lines, 0), " ")
+        wg3_words = if List.len(wg_lines) == 2 { Str.split_on(Commands.arg(wg_lines, 1), " ") } else { [] }
         seed = game_amount(Commands.arg(wg2_words, 0))
         step = game_amount(Commands.arg(wg2_words, 1))
         prev_step = game_amount(Commands.arg(wg2_words, 2))
+        cycle = if List.len(wg3_words) == 2 { game_amount(Commands.arg(wg3_words, 1)) } else { 0 }
         wg2_ok = List.len(wg2_words) == 3
             and List.all(wg2_words, |w| w == game_amount(w).to_str())
             and seed <= 999999
             and step_valid(step)
             and step_valid(prev_step)
+            and (List.len(wg_lines) == 1 or (List.len(wg_lines) == 2 and List.len(wg3_words) == 2 and Commands.arg(wg3_words, 0) == "wg3" and Commands.arg(wg3_words, 1) == cycle.to_str() and cycle >= 1 and cycle <= 999999))
             and snapshot_base(restore_base(base)) == base
         if !wg2_ok {
             init(0)
         } else if List.is_empty(rest.game_words) {
             if step == 1 and prev_step == 1 {
-                { ..restore_base(base), game_seed: seed }
+                { ..restore_base(base), game_seed: seed, game_cycle: cycle }
             } else {
                 init(0)
             }
-        } else if game_valid(rest.game_words) {
-            with_game(restore_base(base), rest.game_words, seed, step, prev_step)
+        } else if game_valid(rest.game_words, seed, cycle) {
+            with_game(restore_base(base), rest.game_words, seed, cycle, step, prev_step)
         } else {
             init(0)
         }
@@ -1320,8 +1371,8 @@ restore = |text| {
         parts = split_game(text)
         if List.is_empty(parts.game_words) {
             restore_base(parts.base)
-        } else if game_valid(parts.game_words) and snapshot_base(restore_base(parts.base)) == parts.base {
-            with_game(restore_base(parts.base), parts.game_words, 0, 1, 1)
+        } else if game_valid(parts.game_words, 0, 0) and snapshot_base(restore_base(parts.base)) == parts.base {
+            with_game(restore_base(parts.base), parts.game_words, 0, 0, 1, 1)
         } else {
             init(0)
         }
@@ -1544,4 +1595,75 @@ expect {
         and forged_win.game_status == 0 and forged_win.game_score == 0
         and forged_score.game_status == 0 and forged_score.game_score == 0
         and forged_plan.peers == [] and forged_plan.subnet == Unset
+}
+
+## A peer cannot become the new subnet's network address (that plan
+## could not even snapshot-restore), and junk planner verbs after a
+## win change nothing but the message: only a planner command that
+## succeeds clears the finished campaign into the next rotation.
+expect {
+    based = enter(init(0), ["subnet 10.6.0.0/24", "peer a"])
+    refused = update(based, 1, "subnet 10.6.0.2/30")
+    won = enter(init(0), ["play", "answer 253", "answer 128", "answer 2", "answer 3", "answer 25", "answer 14", "answer 51820", "answer 65534"])
+    junked = update(won, 1, "subnet x")
+    malformed = update(won, 1, "config now")
+    planned = update(won, 1, "subnet 10.6.0.0/24")
+    !refused.ok and refused.peers == based.peers and refused.subnet == based.subnet
+        and Str.contains(refused.message, "not a peer address in 10.6.0.2/30")
+        and restore(snapshot(based)) == based
+        and !junked.ok and junked.game_status == 2 and junked.game_score == 1930 and junked.game_seed == 0 and junked.game_cycle == 0
+        and !malformed.ok and malformed.game_status == 2 and Str.contains(malformed.message, "NOTICE:")
+        and planned.game_status == 0 and planned.game_seed == 1 and planned.game_cycle == 1
+}
+
+## Cycling reset four times no longer brings back the identical
+## campaign: jobs 1-2 repeat but job 3 has moved, so the memorised
+## answer misses and the new one clears. The cycle rides snapshots
+## as an additive wg3 line, while a legacy wg2 snapshot (no wg3,
+## seed past the rotation) restores byte-identically at cycle 0
+## with its original jobs.
+expect {
+    cycled = enter(init(0), ["play", "reset", "reset", "reset", "reset"])
+    replayed = enter(cycled, ["answer 253", "answer 128", "answer 2"])
+    corrected = update(replayed, 1, "answer 6")
+    quit = update(cycled, 1, "quit")
+    legacy_text = "${snapshot(fixture)}\nwg2 5 1 1\ngame 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0"
+    legacy = restore(legacy_text)
+    cycled.game_seed == 4 and cycled.game_cycle == 4 and cycled.game_status == 1
+        and replayed.game_level == 3 and replayed.game_tries == 2
+        and corrected.game_level == 4
+        and restore(snapshot(cycled)) == cycled
+        and Str.contains(snapshot(cycled), "\nwg3 4\n")
+        and restore(snapshot(quit)) == quit
+        and legacy.game_seed == 5 and legacy.game_cycle == 0 and legacy.game_status == 1
+        and snapshot(legacy) == legacy_text
+        and update(legacy, 1, "answer 125").game_level == 2
+}
+
+## Forged snapshots that pass the old ranges but break the game's
+## own invariants are refused: a win whose final pick never landed,
+## a perfect score claimed alongside three spent hints, a loss on
+## the exact answer, and a spent try with the streak still standing.
+expect {
+    forged_win_pick = restore("${snapshot(fixture)}\nwg2 0 1 1\ngame 8 1930 3 2 1 0 8 2 0 0 0 0 1 0 0 0 0")
+    forged_win_hints = restore("${snapshot(fixture)}\nwg2 0 1 1\ngame 8 1930 3 2 65534 3 8 2 0 0 0 0 1 0 0 0 0")
+    forged_loss_pick = restore("${snapshot(fixture)}\nwg2 0 1 1\ngame 1 0 0 0 253 0 0 3 0 0 0 0 1 0 0 0 0")
+    forged_streak = restore("${snapshot(fixture)}\nwg2 0 1 1\ngame 2 125 3 2 1 0 1 1 0 0 0 0 1 0 0 0 0")
+    forged_win_pick.game_status == 0 and forged_win_hints.game_status == 0
+        and forged_loss_pick.game_status == 0 and forged_streak.game_status == 0
+}
+
+## Grades stay coherent at the extremes, played to completion both
+## ways: clearing every job with max hints and misses wins at 505
+## points and grades D (never F), while banking a near-perfect score
+## and then losing on job 7 grades D too (never above a win).
+expect {
+    low_win = enter(init(0), ["play", "hint", "hint", "hint", "answer 1", "answer 1", "answer 253", "hint", "hint", "hint", "answer 1", "answer 1", "answer 128", "hint", "hint", "hint", "answer 1", "answer 1", "answer 2", "hint", "hint", "hint", "answer 1", "answer 1", "answer 3", "hint", "hint", "hint", "answer 1", "answer 1", "answer 25", "hint", "hint", "hint", "answer 1", "answer 1", "answer 14", "hint", "hint", "hint", "answer 1", "answer 51820", "hint", "hint", "hint", "answer 1", "answer 65534"])
+    high_loss = enter(init(0), ["play", "answer 253", "answer 128", "answer 2", "answer 3", "answer 25", "answer 14", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"])
+    low_win.game_status == 2 and low_win.game_score == 505 and grade(low_win) == "D"
+        and Str.contains(view(low_win), "YOU WIN")
+        and high_loss.game_status == 3 and high_loss.game_score == 1215 and grade(high_loss) == "D"
+        and Str.contains(view(high_loss), "GAME OVER")
+        and restore(snapshot(low_win)) == low_win
+        and restore(snapshot(high_loss)) == high_loss
 }
