@@ -1,3 +1,4 @@
+import foundation.JsonString
 import Seed
 
 ## Deterministic id.run/v1 lifecycle state machine distinguishing play from next_tick.
@@ -196,7 +197,7 @@ TickLoop := {}.{
         Str.join_with([
             "{\"schema\":\"id.run/v1\"",
             "\"seq\":${U64.to_str(state.seq)}",
-            "\"kind\":${quote_json(kind)}",
+            "\"kind\":${JsonString.quote(kind)}",
             "\"mode\":\"${step_mode_label(state.last_step_mode)}\"",
             "\"tick\":${U64.to_str(state.tick)}",
             "\"round\":${U64.to_str(state.round)}",
@@ -223,31 +224,6 @@ TickLoop := {}.{
     can_step_next_tick : State -> Bool
     can_step_next_tick = |state| is_paused(state)
 }
-
-quote_json : Str -> Str
-quote_json = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
 
 expect {
     s0 = TickLoop.start(7, Bool.False)
