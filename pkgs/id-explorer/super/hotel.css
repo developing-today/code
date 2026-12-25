@@ -196,6 +196,7 @@ small {
   padding: 9px;
 }
 #hud svg,
+#controls #talk svg,
 #commands svg,
 #stick svg {
   fill: none;
