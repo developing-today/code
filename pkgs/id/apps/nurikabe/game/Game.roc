@@ -811,15 +811,15 @@ records = |model| {
 
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
-snapshot : Model -> Str
-snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
+snapshot_body : Model -> Str
+snapshot_body = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 ## Current snapshots verify against hash. If that fails, a legacy snapshot
 ## (written before levels, hints taped as plain sea marks, reset untaped)
 ## still restores by verifying against legacy_hash; its campaign state is
 ## whatever replaying its tape derives. Anything else falls back to init(0).
-restore : Str -> Model
-restore = |text| {
+restore_body : Str -> Model
+restore_body = |text| {
     rebuilt = HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
     if rebuilt != init(0) or text == snapshot(init(0)) {
         rebuilt
@@ -827,6 +827,21 @@ restore = |text| {
         HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, legacy_hash)
     }
 }
+
+## The message line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "message", RocJson.String(model.message))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = { ..model, message: RocJson.string_field_or(text, "message", model.message) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
+}
+
 
 # --- small helpers -------------------------------------------------------------------
 

@@ -896,7 +896,7 @@ restore = |text| match RocJson.decode(text) {
             abandoned = !m.won and RocJson.get_bool_or(doc, "abandoned", Bool.False)
             lost = !m.won and (abandoned or mistakes >= mistake_limit)
             saved_notice = RocJson.get_string_or(doc, "notice", "")
-            notice = if saved_notice == "" or List.len(Str.to_utf8(saved_notice)) > 400 { m.notice } else { saved_notice }
+            notice = if saved_notice == "" or List.len(Str.to_utf8(saved_notice)) > 1024 { m.notice } else { saved_notice }
             consistent = clues_fit and replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(m.cells) and RocJson.has_number_u64(doc, "mistakes")
             if consistent {
                 { ..m, mistakes, hints_total, undos_total, abandoned, lost, notice }

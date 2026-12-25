@@ -9,6 +9,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// The snapshot keeps the message line so a restored world publishes the same
+// records (#32066); a refused command may change only that line.
+const withoutStatus = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.message;
+  return JSON.stringify(doc);
+};
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/skyscrapers-puzzle-web.wasm", import.meta.url));
 const M = (1n << 64n) - 1n;
@@ -317,7 +325,7 @@ async function drive(seed, commands, label) {
     const before = app.snapshot();
     app.update(1, cmd);
     const res = apply(ref, cmd);
-    if (!res.ok) assert.equal(app.snapshot(), before, `${label}: refused ${cmd} changed the snapshot`);
+    if (!res.ok) assert.equal(withoutStatus(app.snapshot()), withoutStatus(before), `${label}: refused ${cmd} changed the snapshot`);
     ref = res.model;
     agree(app, ref, `${label} after ${cmd}`);
   }
@@ -361,7 +369,7 @@ for (const seed of [0, 1, 6, 34, 42, 2026]) {
   app.update(1, "a1 1");
   assert.match(app.records().message, /^NOTICE:/, `seed ${seed}: solved grid refusal is loud`);
   app.update(1, "undo");
-  assert.equal(app.snapshot(), before, `seed ${seed}: a solved grid must not change`);
+  assert.equal(withoutStatus(app.snapshot()), withoutStatus(before), `seed ${seed}: a solved grid must not change`);
 }
 // Several new puzzles (forfeits while playing), reset and illegal input.
 await drive(3, ["new", "a1 2", "new", "b2 3", "new", "new", "reset", "c3 4"], "new and reset");
@@ -370,7 +378,7 @@ const app = await WebWasmApp.instantiate(bytes, 9n);
 for (const bad of ["", "f1 2", "a6 2", "a1 6", "a1 0", "5", "clear a1", "note a1 6", "note a1", "select z9", "undo", "reset", "next", "retry", "fly", click(5, 4), click(21, 4), click(7, 3), click(7, 9)]) {
   const before = app.snapshot();
   app.update(1, bad);
-  assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
+  assert.equal(withoutStatus(app.snapshot()), withoutStatus(before), `illegal command changed state: ${bad}`);
   assert.match(app.records().message, /^(ERROR|NOTICE):/, `illegal command not loud: ${bad}`);
 }
 assert.ok(app.view().includes("SKYSCRAPERS 5x5"));

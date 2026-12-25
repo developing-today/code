@@ -44,6 +44,9 @@ pub mod provider;
 /// Small blobs put into a joined world (#32029).
 pub mod blobs;
 
+/// A host's public world directory, read before joining (#32081).
+pub mod directory;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
