@@ -14,7 +14,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const ARCADE_SCHEMA = "id.arcade-bundle/v1";
 export const ARCADE_WIDTH = 160;
@@ -477,11 +482,11 @@ function createInitialState(parsed) {
 }
 
 export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Arcade system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(
+    systemDescriptor,
+    "makecode-arcade",
+    "MakeCode Arcade",
+  );
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(ARCADE_PIXELS * 4);
 
@@ -1228,4 +1233,14 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       });
     },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "makecode-arcade",
+    "MakeCode Arcade",
+    MAKECODE_ARCADE_SYSTEM_DESCRIPTOR,
+  );
+  return createMakeCodeArcadeAdapter(descriptor);
 }

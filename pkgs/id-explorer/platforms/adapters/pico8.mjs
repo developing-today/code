@@ -15,7 +15,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WIDTH = 128;
 const HEIGHT = 128;
@@ -2230,11 +2235,7 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
 // ---------- Adapter ----------
 
 export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
-  const validDesc = validateSystemDescriptor(systemDescriptor);
-  if (!validDesc.ok) {
-    throw new Error(`Invalid PICO-8 system descriptor: ${validDesc.errors.join("; ")}`);
-  }
-  const descriptor = validDesc.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "pico8", "PICO-8");
 
   const rgbaOut = new Uint8Array(FB_PIXELS * 4);
   let loaded = false;
@@ -3468,4 +3469,14 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     getAudioEvents: () => Object.freeze(state ? state.audioEvents.map((e) => Object.freeze({ ...e })) : []),
     getTraceEntries: () => Object.freeze(state ? [...state.traceEntries] : []),
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "pico8",
+    "PICO-8",
+    PICO8_SYSTEM_DESCRIPTOR,
+  );
+  return createPico8Adapter(descriptor);
 }

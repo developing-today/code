@@ -28,12 +28,12 @@ Combining `Automerge 3.0`, `automerge-repo v3.0-alpha` (`Subduction` + `Sediment
 
 The evaluated stack separates CRDT state, content-addressed delta synchronization, transport framing, and decentralized group authorization into four composable Rust-first layers:
 
-| Layer | Crate / Package | Primary Responsibility | State & Wire Model |
-| :--- | :--- | :--- | :--- |
-| **CRDT Engine** | `Automerge 3.0` | Conflict-free JSON/text document state & `Automerge.maskAuthor` privacy | Columnar compressed change graphs; author actor IDs masked before share |
-| **Storage & Strata** | `sedimentree_core`, `sedimentree_fs_storage` | Probabilistic depth-stratified commit tree (leading-zero-byte hash strata) | 32-byte doc IDs; loose commits + async compaction; single-read parallel loads |
-| **Sync & Transport** | `subduction_core`, `subduction_iroh`, `subduction_websocket`, `subduction_http_longpoll`, `subduction_wasm` | Stateful/stateless delta sync over pluggable transports + relay fan-out | Multiplexed stream sync; `pushwork@3.0.0-sk.0` relay-only sync server |
-| **Authorization & E2EE** | `keyhive_core v0.10.0` (`@keyhive/keyhive v0.6.0`), `keyhive_content` | `BeeKEM` CGKA, `Keyline` capability graph, causal encryption | Classical X25519 + Ed25519; custom canonical codec replacing `bincode`/`serde` |
+| Layer                    | Crate / Package                                                                                             | Primary Responsibility                                                     | State & Wire Model                                                             |
+| :----------------------- | :---------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| **CRDT Engine**          | `Automerge 3.0`                                                                                             | Conflict-free JSON/text document state & `Automerge.maskAuthor` privacy    | Columnar compressed change graphs; author actor IDs masked before share        |
+| **Storage & Strata**     | `sedimentree_core`, `sedimentree_fs_storage`                                                                | Probabilistic depth-stratified commit tree (leading-zero-byte hash strata) | 32-byte doc IDs; loose commits + async compaction; single-read parallel loads  |
+| **Sync & Transport**     | `subduction_core`, `subduction_iroh`, `subduction_websocket`, `subduction_http_longpoll`, `subduction_wasm` | Stateful/stateless delta sync over pluggable transports + relay fan-out    | Multiplexed stream sync; `pushwork@3.0.0-sk.0` relay-only sync server          |
+| **Authorization & E2EE** | `keyhive_core v0.10.0` (`@keyhive/keyhive v0.6.0`), `keyhive_content`                                       | `BeeKEM` CGKA, `Keyline` capability graph, causal encryption               | Classical X25519 + Ed25519; custom canonical codec replacing `bincode`/`serde` |
 
 ### Key Question 1: Transport Binding (`Subduction` over `Iroh 1.0` QUIC vs. `WebTransport` Relays)
 
@@ -66,13 +66,13 @@ The evaluated stack separates CRDT state, content-addressed delta synchronizatio
 
 ## Trade-Offs, Failure Modes & Benchmarks
 
-| Dimension | Strengths | Failure Modes & Operational Risks |
-| :--- | :--- | :--- |
-| **Sedimentree Compaction** | Loose commits keep write latency low; depth-based leading-zero-byte strata allow O(log N) set reconciliation | Boundary-condition bugs in stratum splitting (`#325`, `#326`); uncompacted loose-commit growth increases initial hydration round trips |
-| **BeeKEM Revocation** | Partition-tolerant concurrent revocation without a central MLS Delivery Service | Post-compromise security (PCS) degrades during prolonged network partitions; multi-epoch key retention increases memory/CPU on mobile |
-| **Cryptography Posture** | Deterministic canonical codec prevents cross-platform signature verification failures | Classical-only (X25519 + Ed25519); no post-quantum KEM hybrid yet; un-audited pre-alpha status |
-| **Wasm / Mobile Footprint** | `subduction_wasm` + `automerge_subduction_wasm` share core Rust logic | Rust `>= 1.91` toolchain requirement; large combined Wasm bundle size when bundling Automerge + Keyhive + Subduction together |
-| **Relay Fan-Out** | `pushwork@3.0.0-sk.0` enables untrusted blind relays | Relay upstream-fetch races (`#334`) and wire-limit truncation (`#348`) can stall cold-start sync if unmonitored |
+| Dimension                   | Strengths                                                                                                    | Failure Modes & Operational Risks                                                                                                      |
+| :-------------------------- | :----------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sedimentree Compaction**  | Loose commits keep write latency low; depth-based leading-zero-byte strata allow O(log N) set reconciliation | Boundary-condition bugs in stratum splitting (`#325`, `#326`); uncompacted loose-commit growth increases initial hydration round trips |
+| **BeeKEM Revocation**       | Partition-tolerant concurrent revocation without a central MLS Delivery Service                              | Post-compromise security (PCS) degrades during prolonged network partitions; multi-epoch key retention increases memory/CPU on mobile  |
+| **Cryptography Posture**    | Deterministic canonical codec prevents cross-platform signature verification failures                        | Classical-only (X25519 + Ed25519); no post-quantum KEM hybrid yet; un-audited pre-alpha status                                         |
+| **Wasm / Mobile Footprint** | `subduction_wasm` + `automerge_subduction_wasm` share core Rust logic                                        | Rust `>= 1.91` toolchain requirement; large combined Wasm bundle size when bundling Automerge + Keyhive + Subduction together          |
+| **Relay Fan-Out**           | `pushwork@3.0.0-sk.0` enables untrusted blind relays                                                         | Relay upstream-fetch races (`#334`) and wire-limit truncation (`#348`) can stall cold-start sync if unmonitored                        |
 
 ---
 
@@ -87,16 +87,19 @@ The evaluated stack separates CRDT state, content-addressed delta synchronizatio
 ## Epistemic Separation: Verified Facts vs. Vendor Claims vs. Speculation
 
 ### Verified Facts (Primary Documentation & Source Code)
+
 - `inkandswitch/subduction` is a MIT/Apache-2.0 Rust workspace (`Rust >= 1.91`) containing `sedimentree_core`, `sedimentree_fs_storage`, `subduction_crypto`, `subduction_core`, `subduction_iroh`, `subduction_websocket`, `subduction_hyper`, `subduction_http_longpoll`, `subduction_tokio`, `subduction_wasm`, `automerge_subduction_wasm`, and `subduction_cli`, plus NixOS/Home Manager flake modules, with an explicit warning not to use it in production yet ([Subduction GitHub](https://github.com/inkandswitch/subduction)).
 - `automerge-repo v3.0.0-alpha.1` (Nov 2026) adopts Sedimentree/Subduction with 32-byte doc IDs, loose commits + later compaction, single-read parallel loads, `Repo.query()`, `DocHandle.hasHeads`, and `Automerge.maskAuthor` ([Automerge Blog — Nov 2026](https://automerge.org/blog/2026-november/)).
 - `@keyhive/keyhive v0.6.0` / `keyhive_core v0.10.0` introduces `Keyline`, `keyhive_content` causal encryption, and a custom canonical codec replacing `bincode`/`serde`, removing "World Public"; `subduction_keyhive` currently lags on `keyhive_core v0.7.0` (`#323`) ([Automerge Blog — Nov 2026](https://automerge.org/blog/2026-november/)).
 - `Keyhive` uses classical X25519 (`BeeKEM`) + Ed25519 (no post-quantum hybrid), is Apache-2.0 licensed, and is pre-alpha / un-audited ([Evolu Comparison](https://www.evolu.dev/docs/comparison)).
 
 ### Vendor Claims (Project Authors' Roadmap & Performance Framing)
+
 - Automerge authors report that Sedimentree loose commits plus deferred compaction and single-read parallel loads substantially reduce cold-start and incremental sync overhead compared to `automerge-repo v2` ([Automerge Blog — Nov 2026](https://automerge.org/blog/2026-november/)).
 - Authors position `pushwork@3.0.0-sk.0` as a viable relay-only blind sync server pattern for multi-device collaboration.
 
 ### Speculation & Open Engineering Questions
+
 - **Wasm/Mobile `BeeKEM` Latency**: Independent, reproducible benchmarks of `keyhive_core v0.10.0` concurrent 50-member revocations on mid-range Android `arm64` and Safari Wasm have not yet been published; latency budgets for `id` mobile workspaces remain to be measured in-repo.
 - **`subduction_keyhive` Convergence Timeline**: Whether `subduction_keyhive` upgrades cleanly to `keyhive_core v0.10.0+` without breaking wire compatibility with `automerge-repo v3.0.0-alpha.1` is unconfirmed until `#323` lands.
 

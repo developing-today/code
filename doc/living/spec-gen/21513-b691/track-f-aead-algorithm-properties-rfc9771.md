@@ -1,7 +1,7 @@
 # RFC 9771: Properties of Authenticated Encryption with Associated Data (AEAD) Algorithms
 
 - **Batch**: `21513-b691` (Track F, cells `F913-F915`)
-- **Primary Source**: [RFC 9771](https://www.rfc-editor.org/info/rfc9771/) -- *Properties of Authenticated Encryption with Associated Data (AEAD) Algorithms*, A. Bozhko, Ed., Crypto Forum Research Group (CFRG), IRTF Stream, Informational, May 2025.
+- **Primary Source**: [RFC 9771](https://www.rfc-editor.org/info/rfc9771/) -- _Properties of Authenticated Encryption with Associated Data (AEAD) Algorithms_, A. Bozhko, Ed., Crypto Forum Research Group (CFRG), IRTF Stream, Informational, May 2025.
 - **Refs**: `#21513`, `#18437`, `#20785`
 
 ## 1. Scope and Conventional AEAD Baseline
@@ -9,6 +9,7 @@
 RFC 9771 establishes a shared vocabulary for additional properties of nonce-based AEAD algorithms (building on RFC 5116) so that algorithm specifications and protocol designs using AEAD primitives (such as TLS 1.3, IPsec ESP, QUIC, and `pkgs/id` encrypted envelopes) state exact security and implementation requirements without folklore ambiguity.
 
 Under the conventional RFC 5116 interface:
+
 - **Authenticated Encryption**: deterministic mapping `(K, N, A, P) -> C`, where `K` is a fixed-length secret key, `N` is a nonce that MUST be unique per invocation under a given `K`, `A` is associated data (authenticated only), and `P` is plaintext (encrypted and authenticated). By default in RFC 9771, the authentication tag is treated as part of `C`.
 - **Authenticated Decryption**: deterministic mapping `(K, N, A, C) -> P | FAIL`, returning `FAIL` if integrity verification fails.
 - **Conventional Properties (Section 4.2)** under an active, nonce-respecting adversary in a single-key setting:
@@ -19,24 +20,25 @@ Under the conventional RFC 5116 interface:
 ## 2. Classification of Additional Properties (Section 4.1)
 
 RFC 9771 partitions non-conventional AEAD properties into three classes:
+
 1. **Security properties (Section 4.3)**: address extended threats or stronger adversarial capabilities beyond a single-key, nonce-respecting adversary. Only properties with a published game-based formalization are catalogued.
 2. **Implementation properties (Section 4.4)**: enable efficient execution in specific hardware, memory, or streaming regimes without altering the standard AEAD interface.
 3. **Additional functionality properties (Appendix A)**: extend the conventional AEAD interface itself (for example, Incremental AEAD with Append/Chop operations, or Robust Authenticated Encryption such as AEZ with caller-selected ciphertext stretch), requiring redefinition of conventional security notions for the new class.
 
 ## 3. Security Properties Matrix (Section 4.3)
 
-| Property | Formal Notion(s) | Key Guarantee & Distinctions | Reference Examples / Uses |
-| :--- | :--- | :--- | :--- |
-| Blockwise Security (4.3.1) | `D-LORS-BCPA`, `B-INT-CTXT`, `OAE1` / `OAE2` | Security holds when an adversary adaptively chooses later plaintext blocks from earlier ciphertext blocks. | Deoxys, SAEF; streaming & constrained devices |
-| Full Commitment (4.3.2) | `CMT-4` (or restricted `CMT`) | Hard to find distinct `(K, N, A, P)` tuples yielding the same ciphertext; restrictions MUST be stated explicitly. | Ascon, committing GCM / GCM-SIV; message franking |
-| Key Commitment (4.3.3) | `CMT-1` | Hard to find distinct keys encrypting tuples to the same ciphertext. Follows from Full Commitment, not vice versa. | Ascon, generic transforms; PAKE, envelope encryption, key rotation |
-| Leakage Resistance (4.3.4) | `CIL1`, `CIML2`, `CCAL1`, `CCAmL2` | Security despite side-channel leakage; MUST NOT require full masking of every primitive; mild implementation assumptions SHOULD be listed; confidentiality still needs fresh nonces. | Ascon, TEDT; smart cards & IoT |
-| Multi-user Security (4.3.5) | `mu-ind` (also multi-user key recovery) | Advantage degrades slower than linearly with user count; nonce randomization helps counter-based modes. | AES-GCM (with randomized nonces), ChaCha20-Poly1305, AES-GCM-SIV, AEGIS |
-| Nonce Hiding (4.3.6) | `AE2` | Ciphertext conceals the nonce; decryption does not take `N` as an external input. | Hide-Nonce (HN) transforms; privacy-sensitive transports |
-| Nonce Misuse (4.3.7) | Resilience: CPA/authenticity/CCA resilience; Resistance: `MRAE` | Resilience protects fresh-nonce messages after repeats; Resistance (stronger, e.g. SIV) protects all non-identical `(N, A, P)` messages. | Resilience: ChaCha20-Poly1305; Resistance: AES-GCM-SIV, Deoxys-II |
-| Quantum Security (4.3.8) | `Q1` (classical oracle access) vs `Q2` (superposition queries) | `Q1` covers post-quantum "harvest now, decrypt later"; `Q2` implies `Q1`, not vice versa. | `Q1`: AES-GCM, ChaCha20-Poly1305, OCB, MGM, AES-GCM-SIV, AEGIS; `Q2`: QCB |
-| Reforgeability Resilience (4.3.9) | `j-Int-CTXT` | Finding one forgery does not make subsequent forgeries easy. | Deoxys, AEGIS, Ascon; short-tag VoIP/streaming |
-| RUP Integrity (4.3.10) | `INT-RUP` (confidentiality: Plaintext Awareness) | Integrity holds even when unverified plaintext is released on decryption failure. | GCM, GCM-RUP; bounded-memory streaming |
+| Property                          | Formal Notion(s)                                                | Key Guarantee & Distinctions                                                                                                                                                         | Reference Examples / Uses                                                 |
+| :-------------------------------- | :-------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
+| Blockwise Security (4.3.1)        | `D-LORS-BCPA`, `B-INT-CTXT`, `OAE1` / `OAE2`                    | Security holds when an adversary adaptively chooses later plaintext blocks from earlier ciphertext blocks.                                                                           | Deoxys, SAEF; streaming & constrained devices                             |
+| Full Commitment (4.3.2)           | `CMT-4` (or restricted `CMT`)                                   | Hard to find distinct `(K, N, A, P)` tuples yielding the same ciphertext; restrictions MUST be stated explicitly.                                                                    | Ascon, committing GCM / GCM-SIV; message franking                         |
+| Key Commitment (4.3.3)            | `CMT-1`                                                         | Hard to find distinct keys encrypting tuples to the same ciphertext. Follows from Full Commitment, not vice versa.                                                                   | Ascon, generic transforms; PAKE, envelope encryption, key rotation        |
+| Leakage Resistance (4.3.4)        | `CIL1`, `CIML2`, `CCAL1`, `CCAmL2`                              | Security despite side-channel leakage; MUST NOT require full masking of every primitive; mild implementation assumptions SHOULD be listed; confidentiality still needs fresh nonces. | Ascon, TEDT; smart cards & IoT                                            |
+| Multi-user Security (4.3.5)       | `mu-ind` (also multi-user key recovery)                         | Advantage degrades slower than linearly with user count; nonce randomization helps counter-based modes.                                                                              | AES-GCM (with randomized nonces), ChaCha20-Poly1305, AES-GCM-SIV, AEGIS   |
+| Nonce Hiding (4.3.6)              | `AE2`                                                           | Ciphertext conceals the nonce; decryption does not take `N` as an external input.                                                                                                    | Hide-Nonce (HN) transforms; privacy-sensitive transports                  |
+| Nonce Misuse (4.3.7)              | Resilience: CPA/authenticity/CCA resilience; Resistance: `MRAE` | Resilience protects fresh-nonce messages after repeats; Resistance (stronger, e.g. SIV) protects all non-identical `(N, A, P)` messages.                                             | Resilience: ChaCha20-Poly1305; Resistance: AES-GCM-SIV, Deoxys-II         |
+| Quantum Security (4.3.8)          | `Q1` (classical oracle access) vs `Q2` (superposition queries)  | `Q1` covers post-quantum "harvest now, decrypt later"; `Q2` implies `Q1`, not vice versa.                                                                                            | `Q1`: AES-GCM, ChaCha20-Poly1305, OCB, MGM, AES-GCM-SIV, AEGIS; `Q2`: QCB |
+| Reforgeability Resilience (4.3.9) | `j-Int-CTXT`                                                    | Finding one forgery does not make subsequent forgeries easy.                                                                                                                         | Deoxys, AEGIS, Ascon; short-tag VoIP/streaming                            |
+| RUP Integrity (4.3.10)            | `INT-RUP` (confidentiality: Plaintext Awareness)                | Integrity holds even when unverified plaintext is released on decryption failure.                                                                                                    | GCM, GCM-RUP; bounded-memory streaming                                    |
 
 ## 4. Implementation Properties Matrix (Section 4.4)
 

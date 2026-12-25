@@ -117,6 +117,7 @@ pub mod lease;
 pub mod lease_bridge;
 pub mod lease_delegation;
 pub mod lease_map;
+pub mod lease_renewal;
 pub mod lease_signed;
 pub mod localization;
 pub mod localization_bundle;

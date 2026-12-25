@@ -57,9 +57,9 @@ Canonical machine-readable configuration lives in [`pkgs/id/benchmarks/vm/alerti
 
 | Budget Class | Target Full Frame / Action   | Guest CPU p95 Ceiling | Silent Tick Skip                |
 | ------------ | ---------------------------- | --------------------- | ------------------------------- |
-| `60hz`       | `<= 16.7 ms`                 | `< 10.0 ms`           | Forbidden (`ticksSkipped == 0`) |
-| `30hz`       | `<= 33.3 ms`                 | `< 20.0 ms`           | Forbidden (`ticksSkipped == 0`) |
-| `turn`       | `<= 250.0 ms` action latency | `< 150.0 ms`          | Forbidden (`ticksSkipped == 0`) |
+| `60hz`       | `<= 16.7 ms`                 | `<= 10.0 ms`          | Forbidden (`ticksSkipped == 0`) |
+| `30hz`       | `<= 33.3 ms`                 | `<= 20.0 ms`          | Forbidden (`ticksSkipped == 0`) |
+| `turn`       | `<= 250.0 ms` action latency | `<= 150.0 ms`         | Forbidden (`ticksSkipped == 0`) |
 
 Additional alerting & regression gates:
 

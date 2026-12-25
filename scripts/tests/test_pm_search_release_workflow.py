@@ -48,9 +48,7 @@ class PmSearchReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("- pm-search-door", SHARED)
         self.assertIn("pm-search-door)", SHARED)
         self.assertIn('dir="pkgs/pm-search/worker"', SHARED)
-        self.assertIn(
-            'build="bun test && npm run deploy -- --dry-run"', SHARED
-        )
+        self.assertIn('build="bun test && npm run deploy -- --dry-run"', SHARED)
         self.assertIn(
             "https://pm-search-door.developing-today.workers.dev/health", SHARED
         )
@@ -58,7 +56,9 @@ class PmSearchReleaseWorkflowTest(unittest.TestCase):
         self.assertIn(
             "https://pm-search-door.developing-today.workers.dev/version", SHARED
         )
-        self.assertIn("return env.VERSION || env.CF_VERSION_METADATA?.id ||", WORKER_SOURCE)
+        self.assertIn(
+            "return env.VERSION || env.CF_VERSION_METADATA?.id ||", WORKER_SOURCE
+        )
         self.assertTrue((ROOT / "pkgs/pm-search/worker/test/version.test.js").is_file())
 
 
