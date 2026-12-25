@@ -365,8 +365,8 @@ proptest! {
         let served = serve(&cap, &snap2, &q1, Profile::default(), now);
         let served_p = serve_path(&pcap, &snap2, &q1, Profile::default(), now);
         if now >= expires_at {
-            prop_assert!(matches!(served, Err(ServeError::Expired { .. })));
-            prop_assert!(matches!(served_p, Err(ServeError::Expired { .. })));
+            prop_assert!(matches!(served, Err(ServeError::Expired { .. })), "expected Err(ServeError::Expired)");
+            prop_assert!(matches!(served_p, Err(ServeError::Expired { .. })), "expected Err(ServeError::Expired)");
         } else {
             prop_assert!(served.is_ok());
             prop_assert!(served_p.is_ok());

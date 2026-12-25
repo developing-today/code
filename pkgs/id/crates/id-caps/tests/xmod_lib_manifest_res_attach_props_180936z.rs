@@ -106,7 +106,7 @@ proptest! {
         prop_assert!(matches!(
             cycle_rec.outcome,
             ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })
-        ));
+        ), "expected ResolutionOutcome::Refused");
 
         let missing_req = ImportRequest {
             manifest_hash: "hash-missing".to_owned(),
@@ -116,7 +116,7 @@ proptest! {
         prop_assert!(matches!(
             missing_rec.outcome,
             ResolutionOutcome::Refused(ResolutionRefusal::UnknownManifest { .. })
-        ));
+        ), "expected ResolutionOutcome::Refused");
     }
 
     #[test]
@@ -146,7 +146,7 @@ proptest! {
             prop_assert!(matches!(
                 rec.outcome,
                 ResolutionOutcome::Refused(ResolutionRefusal::PinConflict { .. })
-            ));
+            ), "expected ResolutionOutcome::Refused");
         }
     }
 

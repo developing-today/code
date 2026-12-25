@@ -201,12 +201,12 @@ proptest! {
         prop_assert!(Namespace::new(&ns).is_ok());
         prop_assert_eq!(Namespace::new(""), Err(NameError::Empty));
         let too_long_ns = "a".repeat(MAX_NAMESPACE_LEN + 1);
-        prop_assert!(matches!(Namespace::new(&too_long_ns), Err(NameError::TooLong { .. })));
+        prop_assert!(matches!(Namespace::new(&too_long_ns), Err(NameError::TooLong { .. })), "expected Err(NameError::TooLong)");
 
         prop_assert!(ObjectKind::new(&kind).is_ok());
         prop_assert_eq!(ObjectKind::new(""), Err(NameError::Empty));
         let too_long_kind = "k".repeat(MAX_KIND_LEN + 1);
-        prop_assert!(matches!(ObjectKind::new(&too_long_kind), Err(NameError::TooLong { .. })));
+        prop_assert!(matches!(ObjectKind::new(&too_long_kind), Err(NameError::TooLong { .. })), "expected Err(NameError::TooLong)");
 
         let parsed = CreationRights::from_bits(bits);
         prop_assert_eq!(parsed.is_some(), bits <= CreationRights::ALL.bits());
@@ -271,7 +271,7 @@ proptest! {
         prop_assert!(matches!(
             cap.attenuate(&wider_quota),
             Err(AttenuateError::LargerQuota { .. })
-        ));
+        ), "expected Err(AttenuateError::LargerQuota)");
         let later_expiry = Attenuation {
             expires_at: Some(expires_at.saturating_add(1)),
             ..Attenuation::default()
@@ -279,7 +279,7 @@ proptest! {
         prop_assert!(matches!(
             cap.attenuate(&later_expiry),
             Err(AttenuateError::LaterExpiry { .. })
-        ));
+        ), "expected Err(AttenuateError::LaterExpiry)");
 
         // Narrowing preserves grant id and shares quota in CreationLedger.
         let narrow = Attenuation {
@@ -313,7 +313,7 @@ proptest! {
         prop_assert_eq!(ledger.used(cap.grant), quota);
         // Next creation using parent cap is also denied because grant quota is shared.
         let denied = ledger.authorize(&cap, &req, expires_at - 1);
-        prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted(_))));
+        prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted(_))), "expected Err(CreationDenial::QuotaExhausted)");
         prop_assert_eq!(ledger.exhaustion_events().len(), 1);
     }
 }

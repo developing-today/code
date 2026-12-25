@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             effect,
             LockEffect::Unchanged | LockEffect::Tightened
-        ));
+        ), "expected LockEffect::Unchanged");
 
         let self_effect = assess_effect(Some(&base), Some(&base));
         prop_assert_eq!(self_effect, LockEffect::Unchanged);

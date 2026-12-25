@@ -265,7 +265,7 @@ proptest! {
         // ws.send requires strictly one of text or data.
         let msg = "a".repeat(text_len);
         let ok_text = validate_ws_send(&json!({ "socket": socket, "text": msg }));
-        prop_assert!(matches!(ok_text, Ok(ref s) if s.socket == socket && matches!(s.payload, WsPayload::Text(_))));
+        prop_assert!(matches!(ok_text, Ok(ref s) if s.socket == socket && matches!(s.payload, WsPayload::Text(_))), "expected Ok(ref)");
         prop_assert!(validate_ws_send(&json!({ "socket": socket })).is_err());
         prop_assert!(validate_ws_send(&json!({ "socket": socket, "text": "x", "data": "eA==" })).is_err());
 

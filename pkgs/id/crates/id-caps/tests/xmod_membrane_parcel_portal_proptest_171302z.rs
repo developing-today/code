@@ -264,7 +264,7 @@ proptest! {
         // Self-portal is always refused even if granted.
         grants_a.grant(&world_a);
         let self_res = check_portal_message(&grants_a, &grants_a, &world_a, &world_a, 1);
-        prop_assert!(matches!(self_res, Err(PortalRefusal::SenderNotGranted { .. })));
+        prop_assert!(matches!(self_res, Err(PortalRefusal::SenderNotGranted { .. })), "expected Err(PortalRefusal::SenderNotGranted)");
 
         // Ungranted sender fails with SenderNotGranted even for oversize payload.
         let oversize = MAX_PORTAL_MESSAGE_BYTES + oversize_delta;

@@ -105,7 +105,7 @@ proptest! {
         prop_assert!(matches!(
             cap.attenuate(expires_at.saturating_add(widen)),
             Err(AttenuateError::LaterExpiry { .. })
-        ));
+        ), "expected Err(AttenuateError::LaterExpiry)");
 
         let graph_sens = sensitivity_from_idx(graph_sens_idx);
         let clearance = sensitivity_from_idx(clearance_idx);
@@ -150,21 +150,21 @@ proptest! {
         prop_assert!(matches!(
             serve(&cap, &query, &snapshot, &Profile::INITIAL, now_exp),
             Err(ServeError::Expired)
-        ));
+        ), "expected Err(ServeError::Expired)");
 
         // Wrong query digest fails closed.
         let now_ok = expires_at - 1;
         prop_assert!(matches!(
             serve(&cap, &other_query, &snapshot, &Profile::INITIAL, now_ok),
             Err(ServeError::DigestMismatch)
-        ));
+        ), "expected Err(ServeError::DigestMismatch)");
 
         // Snapshot with a mutated frontier on the cap's graph fails closed.
         let mutated_snap = Snapshot::new(vec![assertion(gid, 99), assertion(other_gid, 2)]);
         prop_assert!(matches!(
             serve(&cap, &query, &mutated_snap, &Profile::INITIAL, now_ok),
             Err(ServeError::FrontierMismatch)
-        ));
+        ), "expected Err(ServeError::FrontierMismatch)");
     }
 
     /// `CeilingQueryCap` enforces monotonic expiry and freshness-frontier
@@ -201,7 +201,7 @@ proptest! {
         prop_assert!(matches!(
             cap.attenuate(expires_at.saturating_add(widen_exp), lower_frontier.clone()),
             Err(CeilingAttenuateError::LaterExpiry { .. })
-        ));
+        ), "expected Err(CeilingAttenuateError::LaterExpiry)");
 
         // Raising ceiling fails closed with RaisedCeiling.
         prop_assert_eq!(
@@ -230,7 +230,7 @@ proptest! {
             now_ok,
         )
         .unwrap_err();
-        prop_assert!(matches!(above_err, CeilingServeError::AboveCeiling));
+        prop_assert!(matches!(above_err, CeilingServeError::AboveCeiling), "expected CeilingServeError::AboveCeiling");
         prop_assert!(above_err.is_frontier_refusal());
 
         let exp_err = serve_within_ceiling(
@@ -242,7 +242,7 @@ proptest! {
             att_exp,
         )
         .unwrap_err();
-        prop_assert!(matches!(exp_err, CeilingServeError::Expired));
+        prop_assert!(matches!(exp_err, CeilingServeError::Expired), "expected CeilingServeError::Expired");
         prop_assert!(exp_err.is_cap_refusal());
     }
 
@@ -270,10 +270,10 @@ proptest! {
         prop_assert!(matches!(
             serve_path(&path_cap, &other_query, &snapshot, &Profile::INITIAL, now_ok),
             Err(ServeError::DigestMismatch)
-        ));
+        ), "expected Err(ServeError::DigestMismatch)");
         prop_assert!(matches!(
             serve_path(&path_cap, &query, &snapshot, &Profile::INITIAL, expires_at),
             Err(ServeError::Expired)
-        ));
+        ), "expected Err(ServeError::Expired)");
     }
 }

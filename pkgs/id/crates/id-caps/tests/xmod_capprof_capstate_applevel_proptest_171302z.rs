@@ -190,7 +190,7 @@ proptest! {
             prop_assert!(matches!(
                 CapStateEvent::from_json(&bad_kind_json),
                 Err(CapStateError::WrongKind(k)) if k == wrong_kind
-            ));
+            ), "expected Err(CapStateError::WrongKind)");
         }
 
         // Unsupported version -> UnsupportedVersion.
@@ -200,7 +200,7 @@ proptest! {
             prop_assert!(matches!(
                 CapStateEvent::from_json(&bad_ver_json),
                 Err(CapStateError::UnsupportedVersion(v)) if v == bad_version
-            ));
+            ), "expected Err(CapStateError::UnsupportedVersion)");
         }
 
         // Granted optional clause carrying reason -> rejected as Json error.
@@ -217,7 +217,7 @@ proptest! {
             prop_assert!(matches!(
                 CapStateEvent::from_json(&bad_opt_json),
                 Err(CapStateError::Json(_))
-            ));
+            ), "expected Err(CapStateError::Json)");
         }
     }
 

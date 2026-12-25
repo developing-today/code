@@ -252,7 +252,7 @@ proptest! {
         widening_ceiling.caps.insert("http.fetch".to_owned(), BTreeMap::new());
         let err = narrow_client_offers(&gemini, Some(&widening_ceiling), &PROVIDER_REGISTRY)
             .expect_err("unoffered capability must fail closed as widening");
-        prop_assert!(matches!(err, SessionSynthError::ClientOfferWidening { .. }));
+        prop_assert!(matches!(err, SessionSynthError::ClientOfferWidening { .. }), "expected SessionSynthError::ClientOfferWidening");
 
         let set_a = CapOfferSet::from_names(a_caps.iter().copied());
         let set_b = CapOfferSet::from_names(b_caps.iter().copied());
@@ -320,7 +320,7 @@ proptest! {
             prop_assert!(matches!(
                 server_out.verdict,
                 SynthVerdict::Start | SynthVerdict::StartDegraded
-            ));
+            ), "expected SynthVerdict::Start");
             prop_assert!(server_out.agreement.is_some());
         }
     }

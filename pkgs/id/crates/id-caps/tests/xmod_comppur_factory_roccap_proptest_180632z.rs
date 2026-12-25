@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             embed_call,
             Err(ref err) if err.code == ISOLATION_BOUNDARY_VIOLATION
-        ));
+        ), "expected Err(ref)");
         let integrate_call =
             check_cross_boundary_call(CompositionMode::Integrate, &host_name, &slot_name, cap_choice);
         prop_assert!(integrate_call.is_ok());
@@ -99,7 +99,7 @@ proptest! {
             &BTreeSet::new(),
             &BTreeSet::new(),
         );
-        prop_assert!(matches!(isolated, CompositionLedgers::Isolated { .. }));
+        prop_assert!(matches!(isolated, CompositionLedgers::Isolated { .. }), "expected CompositionLedgers::Isolated");
     }
 
     /// `verify_factory_discreetness` enforces strict fail-closed check ordering:
@@ -161,7 +161,7 @@ proptest! {
     ) {
         let empty = make_doc(&[], &[]);
         let pure_res = compose_capability_declarations(&empty, PurityLevel::L1Pure);
-        prop_assert!(matches!(pure_res, Ok(None)));
+        prop_assert!(matches!(pure_res, Ok(None)), "expected Ok(None)");
 
         let impure_empty = compose_capability_declarations(&empty, non_pure);
         prop_assert!(impure_empty.is_err());

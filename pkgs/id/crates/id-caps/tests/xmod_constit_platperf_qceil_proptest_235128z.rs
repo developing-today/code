@@ -183,7 +183,7 @@ proptest! {
 
         let signed = SignedPlatformPerformanceEvidence::sign(ev, &key);
         let status = classify_performance_evidence(&decl, Some(&signed));
-        prop_assert!(matches!(status, Ok(PerformanceEvidenceStatus::Measured(_))));
+        prop_assert!(matches!(status, Ok(PerformanceEvidenceStatus::Measured(_))), "expected Ok(PerformanceEvidenceStatus::Measured)");
 
         // Absent evidence classifies as Unknown.
         prop_assert_eq!(

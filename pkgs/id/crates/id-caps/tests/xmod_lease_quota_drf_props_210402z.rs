@@ -213,7 +213,7 @@ proptest! {
             prop_assert!(matches!(
                 table.negotiate_for_scope(scope, Some(policy.min_ttl_ms - 1), true),
                 Err(LeasePolicyError::RequestedTtlBelowMin { .. })
-            ));
+            ), "expected Err(LeasePolicyError::RequestedTtlBelowMin)");
         }
 
         let clamped = table
@@ -224,11 +224,11 @@ proptest! {
         prop_assert!(matches!(
             table.validate_batch_size(scope, 0),
             Err(LeasePolicyError::BatchSizeOutOfBounds { .. })
-        ));
+        ), "expected Err(LeasePolicyError::BatchSizeOutOfBounds)");
         prop_assert!(matches!(
             table.validate_batch_size(scope, policy.max_batch_size + over_batch),
             Err(LeasePolicyError::BatchSizeOutOfBounds { .. })
-        ));
+        ), "expected Err(LeasePolicyError::BatchSizeOutOfBounds)");
     }
 
     /// `QuotaCapToken::attenuate` rejects resource widening, TTL widening,
@@ -463,7 +463,7 @@ proptest! {
                 prop_assert!(matches!(
                     sched.advance_fence_epoch(&lease_a.lease_id(), epoch),
                     Err(QuotaCapError::FenceEpochRegression { .. })
-                ));
+                ), "expected Err(QuotaCapError::FenceEpochRegression)");
             }
         }
         prop_assert!(sched.conservation_invariant_holds());

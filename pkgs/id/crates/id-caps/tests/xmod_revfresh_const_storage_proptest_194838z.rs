@@ -106,7 +106,7 @@ proptest! {
             let r = dec.refusal().unwrap();
             prop_assert!(r.is_frontier_mismatch());
             prop_assert!(!r.is_temporal());
-            prop_assert!(matches!(r, FreshnessRefusal::Behind { .. }));
+            prop_assert!(matches!(r, FreshnessRefusal::Behind { .. }), "expected FreshnessRefusal::Behind");
         } else if let Some(max_age) = ab.max_age_secs() {
             match confirmed_at {
                 None => prop_assert_eq!(dec.refusal(), Some(&FreshnessRefusal::NeverConfirmed)),

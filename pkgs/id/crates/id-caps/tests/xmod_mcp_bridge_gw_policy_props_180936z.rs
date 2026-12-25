@@ -64,7 +64,7 @@ proptest! {
         prop_assert!(matches!(
             BridgeSession::start(&with_forbidden),
             Err(BridgeError::ForbiddenTool { .. })
-        ));
+        ), "expected Err(BridgeError::ForbiddenTool)");
 
         // Mutating definitions mid-session must fail verification and terminate the session.
         let mut mutated = defs;
@@ -72,7 +72,7 @@ proptest! {
         prop_assert!(matches!(
             session.verify_definitions(&mutated),
             Err(BridgeError::DefinitionMismatch { .. })
-        ));
+        ), "expected Err(BridgeError::DefinitionMismatch)");
         prop_assert!(session.is_terminated());
     }
 

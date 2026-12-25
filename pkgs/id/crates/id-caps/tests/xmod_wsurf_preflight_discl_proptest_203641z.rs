@@ -128,7 +128,7 @@ proptest! {
             0,
             t0,
         );
-        prop_assert!(matches!(bad, Err(SurfaceError::WrongModel)));
+        prop_assert!(matches!(bad, Err(SurfaceError::WrongModel)), "expected Err(SurfaceError::WrongModel)");
 
         // Two sequential appends advance revision 0 -> 1 -> 2.
         let Ok(rev1) = surfaces.edit_document(
@@ -231,7 +231,7 @@ proptest! {
         // Unknown requested capability is always rejected.
         let bad_req = BTreeSet::from([unknown_cap]);
         let err = CapabilityDisclosure::from_scan(bad_req, None);
-        prop_assert!(matches!(err, Err(DisclosureError::UnknownRequested(_))));
+        prop_assert!(matches!(err, Err(DisclosureError::UnknownRequested(_))), "expected Err(DisclosureError::UnknownRequested)");
 
         // Missing scan yields state "unknown", never certified-empty.
         let req = BTreeSet::from([known_cap.clone()]);

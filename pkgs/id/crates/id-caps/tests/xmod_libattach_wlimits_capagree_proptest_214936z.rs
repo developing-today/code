@@ -71,7 +71,7 @@ proptest! {
                 declares_migration: false,
             },
         );
-        prop_assert!(matches!(unauth, Err(AttachRefusal::NotAuthorized { .. })));
+        prop_assert!(matches!(unauth, Err(AttachRefusal::NotAuthorized { .. })), "expected Err(AttachRefusal::NotAuthorized)");
 
         // Widening beyond (entity held ∩ world ceiling) is refused even for owner.
         let widen = reg.attach(
@@ -236,7 +236,7 @@ proptest! {
         prop_assert!(matches!(
             bad_insp.verify(),
             Err(InspectionError::UngrantedCapabilityInvoked { .. })
-        ));
+        ), "expected Err(InspectionError::UngrantedCapabilityInvoked)");
 
         // Shortfall remediation always produces at least one hint for an atom.
         let atom = ShortfallNode::Atom {
