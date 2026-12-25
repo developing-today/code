@@ -136,40 +136,4 @@ final class GoogleExchange {
     static boolean isRetryableError(String code) {
         return "google_keys".equals(code) || "google_time".equals(code) || "google_nonce".equals(code);
     }
-    private static <T> T post(JSONObject command, Reply<T> reply) throws IOException, JSONException {
-        HttpsURLConnection request = (HttpsURLConnection) new URL(Catalog.STORE + "auth").openConnection();
-        try {
-            request.setInstanceFollowRedirects(false);
-            request.setUseCaches(false);
-            request.setConnectTimeout(8000);
-            request.setReadTimeout(15000);
-            request.setRequestMethod("POST");
-            request.setDoOutput(true);
-            request.setRequestProperty("Origin", Catalog.ORIGIN);
-            request.setRequestProperty("Content-Type", "application/json");
-            byte[] payload = command.toString().getBytes(StandardCharsets.UTF_8);
-            request.setFixedLengthStreamingMode(payload.length);
-            try (OutputStream stream = request.getOutputStream()) {
-                stream.write(payload);
-            }
-            int status = request.getResponseCode();
-            if (status != 200 && status < 400) throw new IOException("Sign-in unavailable");
-            try (InputStream stream = status == 200 ? request.getInputStream() : request.getErrorStream()) {
-                if (stream == null) throw new IOException("Missing reply");
-                ByteArrayOutputStream result = new ByteArrayOutputStream();
-                byte[] chunk = new byte[1024];
-                int n;
-                while ((n = stream.read(chunk)) != -1) {
-                    if (result.size() + n > MAX_REPLY_BYTES) throw new IOException("Invalid reply");
-                    result.write(chunk, 0, n);
-                }
-                JSONObject body = new JSONObject(result.toString("UTF-8"));
-                // Map provider errors locally. Never echo exception strings, credentials or server bodies.
-                if (status != 200) throw new Rejected(body.optString("code", ""));
-                return reply.parse(body, request.getHeaderField("Set-Cookie"));
-            }
-        } finally {
-            request.disconnect();
-        }
-    }
 }

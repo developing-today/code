@@ -9,23 +9,6 @@ final class ViewerControlsVisibility {
         if (previous == null || next == null) return false;
         return !stripFragment(previous).equals(stripFragment(next));
     }
-    ViewerControlsVisibility(Scheduler scheduler, Listener listener) {
-        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
-        this.listener = Objects.requireNonNull(listener, "listener");
-    }
-    boolean isFullScreen() { return fullScreen; }
-    boolean hasOpenMenus() { return openMenus > 0; }
-    int openMenuCount() { return openMenus; }
-    /** Resets the idle hide timer during active full-screen interaction, showing controls if hidden. */
-    void onUserInteraction() {
-        if (!fullScreen) return;
-        setVisible(true);
-        scheduleHide();
-    }
-    /** Cancels any pending delayed hide callback during Activity/View teardown. */
-    void dispose() {
-        cancelHide();
-    }
     /** True when both URLs are non-null and resolve to the same document (reload or fragment navigation). */
     static boolean sameDocument(String previous, String next) {
         if (previous == null || next == null) return false;

@@ -128,9 +128,6 @@ public final class TiltNavigation implements TiltSensor.Listener {
         armed = false;
         return rate > 0 ? Action.RIGHT : Action.LEFT;
     }
-    @Override public void onDiscontinuity() {
-        reset();
-    }
     @Override public void onSample(TiltSensor.Sample sample) {
         Action action = accept(sample, rotation.degrees());
         if (action != null) navigator.navigate(action);

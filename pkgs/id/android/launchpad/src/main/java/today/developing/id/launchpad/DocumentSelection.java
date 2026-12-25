@@ -119,16 +119,6 @@ final class DocumentSelection {
         }
         return false;
     }
-    static <T> boolean allReadable(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
-        if (item == null || readable == null || !isWithinBounds(multiple, count)) {
-            return false;
-        }
-        for (int i = 0; i < count; i++) {
-            T value = item.apply(i);
-            if (value == null || !readable.test(value)) return false;
-        }
-        return true;
-    }
     static <T> int countReadable(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
         return collectReadablePrefix(multiple, count, item, readable).size();
     }
