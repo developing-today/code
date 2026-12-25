@@ -23,4 +23,4 @@ Evaluating a `return` expression performs three ordered effects:
 
 - **Diverging Type (`!`)**: Because a `return` expression never produces a value at its own evaluation site, its type is the never type `!`, which coerces to any expected type in branches (`if`/`match` arms, `let ... else`, or loop bodies).
 - **Return Target Boundary**: `return` always targets the innermost enclosing function or closure body (including `async` blocks/functions), never a labeled block or loop expression (which use `break`).
-- Primary Source: The Rust Reference, *Return expressions* (`[expr.return]`).
+- Primary Source: The Rust Reference, _Return expressions_ (`[expr.return]`).

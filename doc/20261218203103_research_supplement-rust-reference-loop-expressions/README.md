@@ -29,4 +29,4 @@ Rust defines four loop expression forms (`ExpressionWithBlock`):
   2. Verify `let _: ! = loop { if cond { break return; } };` still has diverging type `!` because every associated `break` operand diverges.
   3. Verify shadowed labels (`'a: loop { 'a: loop { break 'a; } break 'a; }`) exit the inner loop first and then the outer loop without ambiguity.
   4. Verify `'blk: { if early { break 'blk 10; } 20 }` evaluates to `10` or `20` cleanly, and `continue 'blk` is rejected as invalid on a labeled block.
-- **Primary Source**: The Rust Reference, *Loop expressions* -- https://doc.rust-lang.org/reference/expressions/loop-expr.html
+- **Primary Source**: The Rust Reference, _Loop expressions_ -- https://doc.rust-lang.org/reference/expressions/loop-expr.html

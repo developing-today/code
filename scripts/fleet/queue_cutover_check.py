@@ -195,16 +195,19 @@ def live_checks(read):
     # coverage here. The independent timer report retains its stronger checks.
     snapshots = {s["repo"]: s for s in read(SNAPSHOTS)}
     missing = sorted(
-        repo for repo in REPOS
+        repo
+        for repo in REPOS
         if not valid_head(snapshots.get(repo, {}).get("head_sha"))
     )
-    lease, = read(LEASES)
+    (lease,) = read(LEASES)
     return {
         "leases": lease,
         "missing_heads": missing,
         "sparse_quarantines": read(QUARANTINES),
-        "consistent": not missing and not lease["missing_or_mismatched"]
-        and not lease["orphaned"] and lease["claimed"] == lease["leases"],
+        "consistent": not missing
+        and not lease["missing_or_mismatched"]
+        and not lease["orphaned"]
+        and lease["claimed"] == lease["leases"],
     }
 
 
@@ -221,9 +224,14 @@ def main(argv=None):
             return parity._read_d1(sql, cf)
         except parity.ParityError as exc:
             labels = {
-                TASKS: "tasks", TRANSITIONS: "transitions", DRAIN: "drain",
-                REFRESH: "refresh", WATERMARK: "watermark", SNAPSHOTS: "heads",
-                LEASES: "lease consistency", QUARANTINES: "quarantines",
+                TASKS: "tasks",
+                TRANSITIONS: "transitions",
+                DRAIN: "drain",
+                REFRESH: "refresh",
+                WATERMARK: "watermark",
+                SNAPSHOTS: "heads",
+                LEASES: "lease consistency",
+                QUARANTINES: "quarantines",
             }
             raise parity.ParityError(f"{labels.get(sql, 'unknown')}: {exc}") from None
 
@@ -237,7 +245,9 @@ def main(argv=None):
         print("live_queue", json.dumps(live))
         if not live["consistent"]:
             sys.exit("D1 lease or snapshot head check failed")
-        if any(row["blocked"] > row["external_waits"] for row in live["sparse_quarantines"]):
+        if any(
+            row["blocked"] > row["external_waits"] for row in live["sparse_quarantines"]
+        ):
             print("::warning::In-range priorities still have sparse-scale quarantines")
         elif live["sparse_quarantines"]:
             print("Only external waits retain the historical sparse priority error")

@@ -8,6 +8,7 @@ separate, and unsigned/invalid derived artifacts are rejected
 before indexing. Pure core; live embedder wiring stays with the
 umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -26,8 +27,7 @@ class VectorJob:
 
 
 def _identity(j):
-    return (j.content_id, j.provider, j.model, j.revision,
-            j.preprocess)
+    return (j.content_id, j.provider, j.model, j.revision, j.preprocess)
 
 
 def validate(items) -> list:
@@ -43,13 +43,14 @@ def validate(items) -> list:
         if it.indexed and not it.valid:
             f.append(f"{p} invalid derived artifact indexed")
         if it.vectors_stored > 1:
-            f.append(f"{p} duplicate delivery stored "
-                     f"{it.vectors_stored} vectors for one pipeline "
-                     f"identity")
+            f.append(
+                f"{p} duplicate delivery stored "
+                f"{it.vectors_stored} vectors for one pipeline "
+                f"identity"
+            )
         ident = _identity(it)
         if ident in seen:
-            f.append(f"{p} duplicate job for full pipeline identity "
-                     f"{ident[1:]}")
+            f.append(f"{p} duplicate job for full pipeline identity {ident[1:]}")
         seen[ident] = it
     return f
 
@@ -57,8 +58,7 @@ def validate(items) -> list:
 def _self_check():
     assert validate([VectorJob("c1")]) == []
     assert validate([VectorJob("c1"), VectorJob("c1")])
-    assert validate([VectorJob("c1"),
-                     VectorJob("c1", revision="r2")]) == []
+    assert validate([VectorJob("c1"), VectorJob("c1", revision="r2")]) == []
     assert validate([VectorJob("c1", signed=False)])
     print("vectorization_pipeline_guard self-check OK")
 

@@ -61,7 +61,7 @@ pub enum Scope {
 }
 
 /// What one plane permits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanePolicy {
     /// Jurisdictions permitted for this plane.
     pub jurisdictions: BTreeSet<Jurisdiction>,
@@ -71,15 +71,6 @@ pub struct PlanePolicy {
     pub resources: BTreeSet<ResourceId>,
 }
 
-impl Default for PlanePolicy {
-    fn default() -> Self {
-        Self {
-            jurisdictions: BTreeSet::new(),
-            evidence_sources: BTreeSet::new(),
-            resources: BTreeSet::new(),
-        }
-    }
-}
 
 /// Per-plane residency policy. A plane not listed in `planes` permits nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

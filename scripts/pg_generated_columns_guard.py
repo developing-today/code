@@ -11,6 +11,7 @@ primary key, or foreign key (those need STORED).  Pure
 decision core; live migration linting stays with the
 umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class GeneratedColumn:
     name: str
-    kind: str = "stored"           # "stored" | "virtual"
+    kind: str = "stored"  # "stored" | "virtual"
     expression_immutable: bool = True
     uses_subquery: bool = False
     references_generated: bool = False
@@ -40,50 +41,49 @@ def validate(columns) -> list:
             findings.append(f"{col.name}: duplicate generated column")
         names.add(col.name)
         if col.kind not in ("stored", "virtual"):
-            findings.append(
-                f"{col.name}: kind {col.kind!r} is not "
-                f"STORED or VIRTUAL")
+            findings.append(f"{col.name}: kind {col.kind!r} is not STORED or VIRTUAL")
             continue
         if not col.expression_immutable:
             findings.append(
                 f"{col.name}: generation expression must be "
-                f"immutable (no volatile/stable functions)")
+                f"immutable (no volatile/stable functions)"
+            )
         if col.uses_subquery:
             findings.append(
-                f"{col.name}: generation expression may not "
-                f"contain a subquery")
+                f"{col.name}: generation expression may not contain a subquery"
+            )
         if col.references_generated:
             findings.append(
                 f"{col.name}: generation expression may not "
-                f"reference another generated column")
+                f"reference another generated column"
+            )
         if col.references_self:
             findings.append(
-                f"{col.name}: generation expression may not "
-                f"reference itself")
+                f"{col.name}: generation expression may not reference itself"
+            )
         if col.has_default or col.is_identity:
             findings.append(
-                f"{col.name}: a generated column cannot also "
-                f"have a DEFAULT or identity")
+                f"{col.name}: a generated column cannot also have a DEFAULT or identity"
+            )
         if col.trigger_assigns:
             findings.append(
-                f"{col.name}: triggers may not assign to a "
-                f"generated column")
-        if col.kind == "virtual" and (col.indexed
-                                      or col.in_primary_key
-                                      or col.in_foreign_key):
+                f"{col.name}: triggers may not assign to a generated column"
+            )
+        if col.kind == "virtual" and (
+            col.indexed or col.in_primary_key or col.in_foreign_key
+        ):
             findings.append(
                 f"{col.name}: VIRTUAL generated columns cannot "
                 f"back an index, primary key, or foreign key; "
-                f"use STORED")
+                f"use STORED"
+            )
     return findings
 
 
 def _self_check() -> None:
     assert validate([GeneratedColumn("total", indexed=True)]) == []
-    assert validate([GeneratedColumn("v", kind="virtual",
-                                     indexed=True)])
-    assert validate([GeneratedColumn("x",
-                                     expression_immutable=False)])
+    assert validate([GeneratedColumn("v", kind="virtual", indexed=True)])
+    assert validate([GeneratedColumn("x", expression_immutable=False)])
     print("pg_generated_columns_guard self-check ok")
 
 

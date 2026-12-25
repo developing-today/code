@@ -171,8 +171,8 @@ impl LaunchpadScope {
             SourceClass::Graph => facts.sensitivity <= Sensitivity::Internal,
             SourceClass::Other => false,
         };
-        let by_owner =
-            facts.sensitivity <= Sensitivity::Private && facts.owners.iter().any(|o| o == &self.user);
+        let by_owner = facts.sensitivity <= Sensitivity::Private
+            && facts.owners.iter().any(|o| o == &self.user);
         by_source || by_owner
     }
 
@@ -211,7 +211,8 @@ impl CandidateFacts {
         source_unit: Option<&str>,
         owners: Vec<String>,
     ) -> CandidateFacts {
-        let class: EffectiveClassification = chunk_classification(detail.eff_sensitivity.as_deref());
+        let class: EffectiveClassification =
+            chunk_classification(detail.eff_sensitivity.as_deref());
         CandidateFacts {
             sensitivity: class.sensitivity,
             excluded: class.is_excluded(),
@@ -239,11 +240,7 @@ mod tests {
         LaunchpadScope::new(ALICE).expect("alice is a well-formed identity")
     }
 
-    fn facts(
-        sensitivity: Sensitivity,
-        source: SourceClass,
-        owners: &[&str],
-    ) -> CandidateFacts {
+    fn facts(sensitivity: Sensitivity, source: SourceClass, owners: &[&str]) -> CandidateFacts {
         CandidateFacts {
             sensitivity,
             excluded: false,
@@ -267,12 +264,24 @@ mod tests {
         // Oracle: the design supplement's derivation table —
         // provenance first, then client, then kind; conflicts and
         // unknowns are no class.
-        assert_eq!(source_class(Some("github-comments"), None, None), SourceClass::Github);
+        assert_eq!(
+            source_class(Some("github-comments"), None, None),
+            SourceClass::Github
+        );
         assert_eq!(source_class(Some("id"), None, None), SourceClass::Graph);
-        assert_eq!(source_class(None, Some("github_objects"), None), SourceClass::Github);
+        assert_eq!(
+            source_class(None, Some("github_objects"), None),
+            SourceClass::Github
+        );
         assert_eq!(source_class(None, None, Some("id-leg")), SourceClass::Graph);
-        assert_eq!(source_class(Some("github"), Some("id"), None), SourceClass::Other);
-        assert_eq!(source_class(Some("work-engineering"), None, None), SourceClass::Other);
+        assert_eq!(
+            source_class(Some("github"), Some("id"), None),
+            SourceClass::Other
+        );
+        assert_eq!(
+            source_class(Some("work-engineering"), None, None),
+            SourceClass::Other
+        );
         assert_eq!(source_class(None, None, None), SourceClass::Other);
         assert_eq!(source_class(Some(""), Some("  "), None), SourceClass::Other);
     }
@@ -288,7 +297,11 @@ mod tests {
         assert!(s.admits(&facts(Sensitivity::Public, SourceClass::Graph, &[])));
         // (c) the user's own data, up to private.
         assert!(s.admits(&facts(Sensitivity::Private, SourceClass::Other, &[ALICE])));
-        assert!(s.admits(&facts(Sensitivity::Internal, SourceClass::Other, &[ALICE, BOB])));
+        assert!(s.admits(&facts(
+            Sensitivity::Internal,
+            SourceClass::Other,
+            &[ALICE, BOB]
+        )));
     }
 
     #[test]
@@ -299,7 +312,11 @@ mod tests {
         assert!(!s.admits(&facts(Sensitivity::Private, SourceClass::Other, &[BOB])));
         assert!(!s.admits(&facts(Sensitivity::Private, SourceClass::Other, &[])));
         // The secret tier, however it is dressed.
-        assert!(!s.admits(&facts(Sensitivity::Sensitive, SourceClass::Github, &[ALICE])));
+        assert!(!s.admits(&facts(
+            Sensitivity::Sensitive,
+            SourceClass::Github,
+            &[ALICE]
+        )));
         assert!(!s.admits(&facts(Sensitivity::Sensitive, SourceClass::Other, &[ALICE])));
         // GitHub data that is not public is not public data.
         assert!(!s.admits(&facts(Sensitivity::Internal, SourceClass::Github, &[])));

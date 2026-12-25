@@ -580,7 +580,7 @@ is_note_prefix = |bytes| {
     if List.len(bytes) < 5 {
         Bool.False
     } else {
-        lower5 = lowercase_bytes(List.sublist(bytes, { start: 0, len: 5 }))
+        lower5 = RocText.lowercase_bytes(List.sublist(bytes, { start: 0, len: 5 }))
         RocText.byte_at(lower5, 0) == 110
         and RocText.byte_at(lower5, 1) == 111
         and RocText.byte_at(lower5, 2) == 116
@@ -891,7 +891,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(RocText.lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (RocText.byte_at(bytes, end_cmd) == 32 or RocText.byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -998,10 +998,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 parse_i64_or : Str, I64 -> I64
 parse_i64_or = |s, fallback| {
@@ -1047,8 +1044,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
         }
     }
 }
-
-
 
 # =========================================================================
 # Inline Expect Tests

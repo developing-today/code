@@ -60,7 +60,10 @@ function makeRangeBucket() {
     },
     async list({ prefix }) {
       return {
-        objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).sort().map((key) => ({ key })),
+        objects: [...objects.keys()]
+          .filter((k) => k.startsWith(prefix))
+          .sort()
+          .map((key) => ({ key })),
         truncated: false,
       };
     },
@@ -117,7 +120,7 @@ test("R2ObjectPlaneAdapter rejects empty capabilityKey and cross-partition capab
     expiresAt: FUTURE,
   });
   await assert.rejects(
-    adapter.read(euCap, { now: NOW }),
+    adapter.read(contentId, euCap, { now: NOW }),
     (err: unknown) => err instanceof FailClosed && err.status === 403,
   );
   assert.equal(getCalls(), 0);
@@ -132,31 +135,29 @@ test("R2ObjectPlaneAdapter publishes authenticated Merkle outboard for >16 KiB o
   const payload = Uint8Array.from({ length: size }, (_, i) => (i * 17 + 3) & 0xff);
   const contentId = await sha256Hex(payload);
 
-  const receipt = await adapter.stage(payload);
-  await adapter.publish(receipt, { contentId, sizeBytes: payload.byteLength });
+  const receipt = await adapter.putStaged(payload, { now: NOW });
+  await adapter.publish(receipt.stagingId, contentId, { now: NOW });
 
   const outboardKey = `objects/${US_PRIVATE.jurisdiction}/${US_PRIVATE.tier}/${contentId}.outboard`;
   const outboard = objects.get(outboardKey);
   assert.ok(outboard && outboard.byteLength > R2_OUTBOARD_HEADER_BYTES);
 
+  // Read across the chunk 1 -> chunk 2 boundary (rangeEnd is exclusive).
+  const rangeOffset = R2_OUTBOARD_CHUNK_BYTES - 128;
+  const rangeLength = 512;
   const cap = await mintReadCapability(KEY, {
     partition: US_PRIVATE,
     contentId,
     expiresAt: FUTURE,
+    rangeStart: rangeOffset,
+    rangeEnd: rangeOffset + rangeLength,
   });
-
-  // Read across chunk 1 -> chunk 2 boundary.
-  const rangeOffset = R2_OUTBOARD_CHUNK_BYTES - 128;
-  const rangeLength = 512;
-  const sliced = await adapter.read(cap, { now: NOW, range: { start: rangeOffset, end: rangeOffset + rangeLength - 1 } });
+  const sliced = await adapter.read(contentId, cap, { now: NOW });
   assert.deepEqual(sliced.bytes, payload.subarray(rangeOffset, rangeOffset + rangeLength));
 
   // Tamper with outboard magic bytes and confirm range read fails closed.
   const corrupted = outboard.slice();
   corrupted[0] ^= 0xff;
   objects.set(outboardKey, corrupted);
-  await assert.rejects(
-    adapter.read(cap, { now: NOW, range: { start: rangeOffset, end: rangeOffset + rangeLength - 1 } }),
-    (err: unknown) => err instanceof FailClosed,
-  );
+  await assert.rejects(adapter.read(contentId, cap, { now: NOW }), (err: unknown) => err instanceof FailClosed);
 });

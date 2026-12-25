@@ -9,6 +9,7 @@ as fresh, a failed launch journaled as success, or duplicate
 receipt ids are findings. Pure core; the live amd-6 dispatch
 stack stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -40,8 +41,10 @@ def validate(items) -> list:
         if not r.task_id or not r.session_id:
             f.append(f"{p} receipt missing task/session binding")
         if r.journaled_outcome != r.launch_outcome:
-            f.append(f"{p} launch outcome {r.launch_outcome} journaled as "
-                     f"{r.journaled_outcome}")
+            f.append(
+                f"{p} launch outcome {r.launch_outcome} journaled as "
+                f"{r.journaled_outcome}"
+            )
         if r.age_s > MAX_RECEIPT_AGE_S and r.presented_fresh:
             f.append(f"{p} stale receipt ({r.age_s}s) presented as fresh")
         if r.age_s < 0:
@@ -55,9 +58,12 @@ def _sound():
 
 def _self_check():
     assert validate([_sound()]) == []
-    assert validate([Receipt("launch-1", "", "", False, "failed",
-                             "launched", 99999, True),
-                     Receipt("launch-1")])
+    assert validate(
+        [
+            Receipt("launch-1", "", "", False, "failed", "launched", 99999, True),
+            Receipt("launch-1"),
+        ]
+    )
     print("dispatch_launch_journal_guard self-check OK")
 
 

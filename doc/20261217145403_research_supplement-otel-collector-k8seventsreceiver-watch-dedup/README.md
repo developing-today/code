@@ -39,4 +39,4 @@ Kubernetes API servers retain cluster `Event` objects for only a short window (t
 - Confirm `k8seventsreceiver` is never deployed as a DaemonSet without namespace/node partitioning.
 - Verify `storage` + `k8s_leader_elector` deployments use `ReadWriteMany` persistence rather than `hostPath` or `ReadWriteOnce`.
 - Tune `dedup_interval` and `kube_api_qps`/`kube_api_burst` for high-churn clusters to prevent log-volume spikes and API client throttling.
-  - OpenTelemetry Collector Contrib, *Kubernetes Events Receiver (`k8seventsreceiver`)*: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md
+  - OpenTelemetry Collector Contrib, _Kubernetes Events Receiver (`k8seventsreceiver`)_: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/k8seventsreceiver/README.md

@@ -54,4 +54,4 @@ Peers exchange `NAT_DETECTION_SOURCE_IP` and `NAT_DETECTION_DESTINATION_IP` noti
   2. Enforce `Critical = 1` rejection with `UNSUPPORTED_CRITICAL_PAYLOAD` vs. `Critical = 0` skip semantics.
   3. Verify `Message ID` replay rejection and window bounds across retransmissions and IKE SA rekey resets.
   4. Verify `NON_FIRST_FRAGMENTS_ALSO` / non-ESP marker (`0x00000000`) framing separation on UDP port 4500.
-- **Primary Source**: C. Kaufman, P. Hoffman, Y. Nir, P. Eronen, T. Kivinen, *Internet Key Exchange Protocol Version 2 (IKEv2)*, RFC 7296, October 2014 -- https://www.rfc-editor.org/rfc/rfc7296
+- **Primary Source**: C. Kaufman, P. Hoffman, Y. Nir, P. Eronen, T. Kivinen, _Internet Key Exchange Protocol Version 2 (IKEv2)_, RFC 7296, October 2014 -- https://www.rfc-editor.org/rfc/rfc7296

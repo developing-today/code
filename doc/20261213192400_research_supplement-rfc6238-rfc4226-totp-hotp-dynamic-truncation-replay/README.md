@@ -40,8 +40,8 @@ This supplement synthesizes the HMAC-based One-Time Password (`HOTP`) dynamic tr
 
 - [RFC 6238: TOTP: Time-Based One-Time Password Algorithm -- RFC Editor](https://www.rfc-editor.org/info/rfc6238/)
 - [RFC 4226: HOTP: An HMAC-Based One-Time Password Algorithm -- RFC Editor](https://www.rfc-editor.org/info/rfc4226/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Same-window TOTP replay | Accepting any code within the current `+/-1` time step without recording consumption | Persist the last accepted time-step counter per token and reject any submission with `T <= last_accepted_T` |
-| Online brute-force guessing against 6-digit space | Omitting attempt throttling or allowing wide clock-drift windows | Enforce strict per-account exponential backoff/lockout and keep drift tolerance to minimal adjacent steps |
-| Undersized or predictable shared keys | Deriving keys from weak PRNGs or short ASCII strings | Generate CSPRNG keys sized to the HMAC digest length (20 bytes for SHA-1, 32 for SHA-256, 64 for SHA-512) |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Same-window TOTP replay | Accepting any code within the current `+/-1` time step without recording consumption | Persist the last accepted time-step counter per token and reject any submission with `T <= last_accepted_T` |
+  | Online brute-force guessing against 6-digit space | Omitting attempt throttling or allowing wide clock-drift windows | Enforce strict per-account exponential backoff/lockout and keep drift tolerance to minimal adjacent steps |
+  | Undersized or predictable shared keys | Deriving keys from weak PRNGs or short ASCII strings | Generate CSPRNG keys sized to the HMAC digest length (20 bytes for SHA-1, 32 for SHA-256, 64 for SHA-512) |

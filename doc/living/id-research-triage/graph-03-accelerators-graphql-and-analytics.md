@@ -55,14 +55,14 @@
 - **Problem statement**: Live census records 17 stale closed `blockedBy` edges, 18 open issues parented to closed issues, and missing prose-to-native dependency edges.
 - **Acceptance criteria**:
   1. Execute and verify the graph-hygiene remediation script against the live issue dependency graph.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0221` | 3 | **Clustered -> Packet G3-B** | AI over notes (`#5842`) treating the model strictly as a reader inside the asker's computed read set. |
-| `IDEA-0228` | 3 | **Clustered -> Packet G3-A** | Embedding model generation migration at a pinned frontier with atomic generation-pointer switch. |
-| `IDEA-0235` | 3 | **Clustered -> Packet G3-D** | Graph-hygiene remediation toolkit (`PR-09`: prune 17 stale closed `blockedBy`, reparent 18 open issues on closed parents, add missing edges). |
-| `IDEA-0237` | 3 | **Deduped -> open `#21541`** | Kitty graphics extensions (unicode placeholders, animation frames, sixel, additional codecs) are tracked under `#21541`. |
-| `IDEA-0240` | 3 | **Clustered -> Packet G3-A** | Ranking statistics must not leak private rows (authorized-local BM25, partitioned scopes, or versioned public weighting). |
-| `IDEA-0442` | 3 | **Deduped -> open `#21500`** | GraphBLAS/SuiteSparse optional analytics accelerator evaluation is covered by `#21500`. |
-| `IDEA-0445` | 3 | **Clustered -> Packet G3-C** | Evaluate existing Rust Falcor implementation against ID's path-set navigation design before building bespoke. |
-| `IDEA-0557` | 3 | **Deduped -> open `#21500`** | Capability-masked `GraphAcceleratorPort` for SuiteSparse:GraphBLAS and Differential Dataflow is verbatim `#21500`. |
-| `IDEA-0646` | 2 | **Clustered -> Packet G3-A** | Capability-partitioned Tantivy, FTS5, and vector graph search with zero authority/BM25/ANN leakage (`#13583`). |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0221` | 3 | **Clustered -> Packet G3-B** | AI over notes (`#5842`) treating the model strictly as a reader inside the asker's computed read set. |
+     | `IDEA-0228` | 3 | **Clustered -> Packet G3-A** | Embedding model generation migration at a pinned frontier with atomic generation-pointer switch. |
+     | `IDEA-0235` | 3 | **Clustered -> Packet G3-D** | Graph-hygiene remediation toolkit (`PR-09`: prune 17 stale closed `blockedBy`, reparent 18 open issues on closed parents, add missing edges). |
+     | `IDEA-0237` | 3 | **Deduped -> open `#21541`** | Kitty graphics extensions (unicode placeholders, animation frames, sixel, additional codecs) are tracked under `#21541`. |
+     | `IDEA-0240` | 3 | **Clustered -> Packet G3-A** | Ranking statistics must not leak private rows (authorized-local BM25, partitioned scopes, or versioned public weighting). |
+     | `IDEA-0442` | 3 | **Deduped -> open `#21500`** | GraphBLAS/SuiteSparse optional analytics accelerator evaluation is covered by `#21500`. |
+     | `IDEA-0445` | 3 | **Clustered -> Packet G3-C** | Evaluate existing Rust Falcor implementation against ID's path-set navigation design before building bespoke. |
+     | `IDEA-0557` | 3 | **Deduped -> open `#21500`** | Capability-masked `GraphAcceleratorPort` for SuiteSparse:GraphBLAS and Differential Dataflow is verbatim `#21500`. |
+     | `IDEA-0646` | 2 | **Clustered -> Packet G3-A** | Capability-partitioned Tantivy, FTS5, and vector graph search with zero authority/BM25/ANN leakage (`#13583`). |

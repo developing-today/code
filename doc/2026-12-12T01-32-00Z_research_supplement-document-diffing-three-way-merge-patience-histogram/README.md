@@ -69,8 +69,8 @@ minimum-cost tree edits over AST nodes:
    disconnected plain-text imports or offline snapshots outside the live CRDT stream.
 4. Reserve **AST-aware structural diffing** as an optional, node-budgeted view for
    structured frontmatter/code documents with automatic Histogram fallback.
-| Algorithm | Core Heuristic | Complexity | Human Readability on Prose/Code | Rust Crate Support |
-| --- | --- | --- | --- | --- |
-| **Myers O(ND)** | Shortest edit script (SES) via greedy diagonal search | O((N+M)D) | Fast and minimal, but can split logical blocks across repeated braces/blank lines | `similar`, `imara-diff` |
-| **Patience** | Anchors LCS strictly on lines appearing *uniquely* once in both inputs, then recurses | O(N log N) typical | High readability on structured code/headings; avoids matching common blank lines | `similar` |
-| **Histogram** | Generalizes Patience by preferring lowest-occurrence lines (not only unique ones) | Faster than Patience in practice | Best default balance of speed and readable block alignment (Git's modern preferred alternative) | `imara-diff` |
+   | Algorithm | Core Heuristic | Complexity | Human Readability on Prose/Code | Rust Crate Support |
+   | --- | --- | --- | --- | --- |
+   | **Myers O(ND)** | Shortest edit script (SES) via greedy diagonal search | O((N+M)D) | Fast and minimal, but can split logical blocks across repeated braces/blank lines | `similar`, `imara-diff` |
+   | **Patience** | Anchors LCS strictly on lines appearing _uniquely_ once in both inputs, then recurses | O(N log N) typical | High readability on structured code/headings; avoids matching common blank lines | `similar` |
+   | **Histogram** | Generalizes Patience by preferring lowest-occurrence lines (not only unique ones) | Faster than Patience in practice | Best default balance of speed and readable block alignment (Git's modern preferred alternative) | `imara-diff` |

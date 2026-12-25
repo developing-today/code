@@ -7,6 +7,7 @@ last-success age; repeats escalate; consumers degrade explicitly
 instead of reading stale quota as fresh. Live wiring stays with
 the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -38,22 +39,43 @@ def validate(items) -> list:
             f.append(f"{p} last-success age cannot be negative")
         failing = r.consecutive_failures > 0
         if failing and r.failure_kind not in FAILURE_KINDS:
-            f.append(f"{p} producer failing with unnamed/unknown failure kind {r.failure_kind!r}")
+            f.append(
+                f"{p} producer failing with unnamed/unknown failure kind {r.failure_kind!r}"
+            )
         if r.consecutive_failures >= ESCALATE_AFTER_FAILURES and not r.escalated:
-            f.append(f"{p} {r.consecutive_failures} consecutive failures without escalation")
-        if r.last_success_age_hours > MAX_LAST_SUCCESS_AGE_HOURS and not r.consumer_degraded:
-            f.append(f"{p} last success {r.last_success_age_hours}h ago over {MAX_LAST_SUCCESS_AGE_HOURS}h bound, consumers not degraded")
+            f.append(
+                f"{p} {r.consecutive_failures} consecutive failures without escalation"
+            )
+        if (
+            r.last_success_age_hours > MAX_LAST_SUCCESS_AGE_HOURS
+            and not r.consumer_degraded
+        ):
+            f.append(
+                f"{p} last success {r.last_success_age_hours}h ago over {MAX_LAST_SUCCESS_AGE_HOURS}h bound, consumers not degraded"
+            )
         if r.last_success_age_hours > MAX_LAST_SUCCESS_AGE_HOURS and r.reported_healthy:
             f.append(f"{p} reported healthy with stale quota production")
-        if failing and r.reported_healthy and r.consecutive_failures >= ESCALATE_AFTER_FAILURES:
+        if (
+            failing
+            and r.reported_healthy
+            and r.consecutive_failures >= ESCALATE_AFTER_FAILURES
+        ):
             f.append(f"{p} reported healthy while producer failure is escalated")
     return f
 
 
 def _self_check():
     assert validate([QuotaProducer("meta-quota")]) == []
-    assert validate([QuotaProducer("meta-quota", consecutive_failures=4,
-                                    failure_kind="unknown", reported_healthy=False)])
+    assert validate(
+        [
+            QuotaProducer(
+                "meta-quota",
+                consecutive_failures=4,
+                failure_kind="unknown",
+                reported_healthy=False,
+            )
+        ]
+    )
     print("meta_quota_producer_guard self-check OK")
 
 

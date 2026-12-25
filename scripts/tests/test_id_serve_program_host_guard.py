@@ -1,7 +1,9 @@
 import sys, unittest
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import id_serve_program_host_guard as guard
+
 
 class TestGuard(unittest.TestCase):
     def test_good_record_passes(self):
@@ -39,13 +41,14 @@ class TestGuard(unittest.TestCase):
 
     def test_rule_6_hosted_gate_named(self):
         record = dict(guard.GOOD)
-        record["hosted_gate_named"] = ''
+        record["hosted_gate_named"] = ""
         self.assertTrue(guard.validate(record))
 
     def test_rule_7_tests_at_named_layer(self):
         record = dict(guard.GOOD)
         record["tests_at_named_layer"] = False
         self.assertTrue(guard.validate(record))
+
 
 if __name__ == "__main__":
     unittest.main()

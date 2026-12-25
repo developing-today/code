@@ -24,6 +24,7 @@
     "bricks",
     "bridge",
     "bridge-builder",
+    "bubble-keep",
     "bulls-and-cows",
     "burrow",
     "burrow-bell",
@@ -54,6 +55,7 @@
     "cryptogram",
     "cube-drills",
     "daily-lexicon",
+    "date-business-days",
     "deck-delver",
     "default-view",
     "defender-scroll",
@@ -69,6 +71,7 @@
     "eights",
     "elevator-dispatch",
     "ember-engine-idle",
+    "ember-quest",
     "emberhold",
     "epidemic-grid",
     "euchre-table",
@@ -88,6 +91,7 @@
     "ghost-armada",
     "gilded-draw",
     "gin-rummy",
+    "girder-climb",
     "glimmer-otter",
     "gravity-slalom",
     "guildhall-frontier",
@@ -224,13 +228,8 @@
     "word-search",
     "yacht"
   ],
-  "hasSettings": [
-    "pacifism"
-  ],
-  "hasPauseNextTick": [
-    "asteroids",
-    "defender-scroll"
-  ],
+  "hasSettings": ["pacifism"],
+  "hasPauseNextTick": ["asteroids", "defender-scroll"],
   "impure": [
     "ant-colony-sim",
     "asteroids",
@@ -241,6 +240,7 @@
     "bomber-arena",
     "bricks",
     "bridge-builder",
+    "bubble-keep",
     "burrow-bell",
     "cal-personal",
     "cave-copter",
@@ -254,11 +254,13 @@
     "dockyard-dash",
     "domino-topple",
     "drift-salvage",
+    "ember-quest",
     "falling-sand-lab",
     "file-explorer",
     "fish-tank-sim",
     "gauntlet-crawl",
     "gemini-viewer",
+    "girder-climb",
     "glass-orchard",
     "gopher-viewer",
     "gravity-slalom",
@@ -320,10 +322,7 @@
     "vector-tank",
     "volt-vault"
   ],
-  "unsetPurity": [
-    "atlas-notes",
-    "meeting-planner"
-  ],
+  "unsetPurity": ["atlas-notes", "meeting-planner"],
   "resultKind": {
     "completion": [
       "abyss-ledger",
@@ -518,24 +517,23 @@
       "skyscrapers-puzzle",
       "tangram"
     ],
-    "sandbox": [
-      "boids-flock",
-      "falling-sand-lab",
-      "wireworld-lab"
-    ],
+    "sandbox": ["boids-flock", "falling-sand-lab", "wireworld-lab"],
     "score": [
       "anagram-arena",
       "asteroids",
       "bricks",
+      "bubble-keep",
       "canasta",
       "cart-runner",
       "chain-blobs",
       "craps",
       "defender-scroll",
+      "ember-quest",
       "fifteen-puzzle",
       "freecell",
       "futoshiki",
       "ghost-armada",
+      "girder-climb",
       "gravity-slalom",
       "hanabi",
       "heirloom-bazaar",
@@ -565,18 +563,16 @@
       "vector-tank",
       "yacht"
     ],
-    "solo": [
-      "patience"
-    ],
-    "time_trial": [
-      "stunt-bike-trials"
-    ]
+    "solo": ["patience"],
+    "time_trial": ["stunt-bike-trials"]
   },
   "lineModeOff": [
     "ant-colony-sim",
     "atlas-notes",
     "bricks",
+    "bubble-keep",
     "defender-scroll",
+    "ember-quest",
     "light-trails",
     "meeting-planner",
     "pacifism",
@@ -623,21 +619,7 @@
       "challenge-snapshot",
       "challenge-restore"
     ],
-    "codenames": [
-      "as",
-      "clue",
-      "guess",
-      "end",
-      "reveal"
-    ],
-    "meeting-planner": [
-      "plan",
-      "calendar",
-      "draft",
-      "portable",
-      "review",
-      "prune-expired",
-      "serve"
-    ]
+    "codenames": ["as", "clue", "guess", "end", "reveal"],
+    "meeting-planner": ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]
   }
 }

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b662` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A877-A879`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9636, *The Time Zone Information Format (TZif)* (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9636/
+- **Primary Source**: IETF RFC 9636, _The Time Zone Information Format (TZif)_ (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9636/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary
