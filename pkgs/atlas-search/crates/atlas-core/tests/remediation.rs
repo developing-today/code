@@ -886,13 +886,18 @@ fn record_applied_rejects_unknown_duplicate_and_out_of_order_ids() {
 fn progress_round_trips_so_an_interrupted_run_can_resume() {
     let (_report, plan) = seeded_report(4);
     let mut progress = PurgeProgress::new(&plan).expect("progress");
+    let path = temp_path("progress");
+    write_progress(&path, &progress).expect("write initial progress");
+    assert_eq!(
+        read_progress(&path).expect("read initial progress"),
+        progress
+    );
+
     progress
         .record_applied(&plan, &[1, 2])
         .expect("first batch");
-
-    let path = temp_path("progress");
-    write_progress(&path, &progress).expect("write progress");
-    let resumed = read_progress(&path).expect("read progress");
+    write_progress(&path, &progress).expect("atomically replace progress");
+    let resumed = read_progress(&path).expect("read updated progress");
     assert_eq!(resumed, progress);
     assert_eq!(resumed.next_batch(2), vec![3, 4]);
 

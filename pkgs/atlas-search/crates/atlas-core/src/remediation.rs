@@ -24,6 +24,7 @@ use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -391,8 +392,12 @@ pub fn verify_post_purge(
     })
 }
 
-/// Persist trace-safe progress without replacing an existing record.
+/// Persist or atomically replace a trace-safe progress checkpoint. The temp
+/// file is created next to the target with mode 0600 and renamed into place,
+/// so interruption cannot leave a half-written resume record.
 pub fn write_progress(path: &Path, progress: &PurgeProgress) -> Result<()> {
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
     if progress.format != PURGE_PROGRESS_FORMAT
         || progress.applied_source_ids.len() > progress.candidate_source_ids.len()
         || progress.applied_source_ids
@@ -402,15 +407,53 @@ pub fn write_progress(path: &Path, progress: &PurgeProgress) -> Result<()> {
     }
     let json = serde_json::to_vec_pretty(progress)
         .map_err(|e| Error::backend(format!("remediation: serialize purge progress: {e}")))?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut file = options
-        .open(path)
-        .map_err(|e| Error::backend(format!("remediation: create {}: {e}", path.display())))?;
-    file.write_all(&json)
-        .map_err(|e| Error::backend(format!("remediation: write {}: {e}", path.display())))
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::fatal("purge progress path must name a file"))?;
+
+    for _ in 0..64 {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(
+            ".{}.{}.{}.tmp",
+            name.to_string_lossy(),
+            std::process::id(),
+            sequence
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = match options.open(&temp) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(Error::backend(format!(
+                    "remediation: create {}: {error}",
+                    temp.display()
+                )));
+            }
+        };
+        if let Err(error) = file.write_all(&json).and_then(|()| file.sync_all()) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(Error::backend(format!(
+                "remediation: write {}: {error}",
+                temp.display()
+            )));
+        }
+        drop(file);
+        if let Err(error) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(Error::backend(format!(
+                "remediation: replace {}: {error}",
+                path.display()
+            )));
+        }
+        return Ok(());
+    }
+    Err(Error::backend(
+        "remediation: could not allocate a unique progress checkpoint file",
+    ))
 }
 
 /// Read and validate a resumable progress record.
