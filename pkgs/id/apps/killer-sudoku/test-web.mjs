@@ -9,6 +9,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// The snapshot keeps the notice line so a restored world publishes the same
+// records (#32066); a refused command may change only that line.
+const withoutStatus = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.notice;
+  return JSON.stringify(doc);
+};
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/killer-sudoku-web.wasm", import.meta.url));
 
@@ -93,7 +101,7 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   for (const bad of [`place ${spot(given)} 5`, `clear ${spot(given)}`, `place ${spot(empties[0])} 0`, "place 10 1 1", `clear ${spot(empties[0])}`, "7", "nonsense", click("primary", 9, 0)]) {
     const before = game.snapshot();
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    assert.equal(withoutStatus(game.snapshot()), withoutStatus(before), `illegal move changed state: ${bad}`);
     assert.match(game.view(), /Notice: REJECTED:/, `illegal move not loud: ${bad}`);
   }
 
@@ -137,7 +145,7 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   assert.match(game.view(), /^Buttons: \[next\] \[undo\] \[reset\]$/m);
   const after = game.snapshot();
   game.update(1, click("secondary", e % 9, Math.floor(e / 9)));
-  assert.equal(game.snapshot(), after, "moves after the win are rejected");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(after), "moves after the win are rejected");
   played += 1;
 }
 console.log(`Killer Sudoku web WASM solved and won ${played} seeded deals from the givens and cages alone`);
