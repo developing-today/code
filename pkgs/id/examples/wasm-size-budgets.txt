@@ -16,6 +16,7 @@ case-slug-convert 524288 # measured 420312 bytes, 2026-12-23
 checklist 589824 # measured 492816 bytes, 2026-12-23
 chess 589824 # measured 507585 bytes, 2026-12-25
 chomper-maze 983040 # measured 865993 bytes, 2026-12-23
+colony 524288 # measured 457774 bytes, 2026-12-25
 compost-ratio 720896 # measured 628835 bytes, 2026-12-23
 core-arena 458752 # measured 414702 bytes, 2026-12-23
 cribbage 589824 # measured 497279 bytes, 2026-12-25
@@ -26,12 +27,15 @@ dice-notation-lab 524288 # measured 433079 bytes, 2026-12-24
 diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
 dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
-fence-post-calc 524288 # measured 466684 bytes, 2026-12-24
+fence-post-calc 786432 # measured 697291 bytes, 2026-12-25
+floor-pack 720896 # measured 606400 bytes, 2026-12-25
 frame-mitre-calc 655360 # measured 592729 bytes, 2026-12-25
 futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 gin-rummy 524288 # measured 458250 bytes, 2026-12-25
+grade-gpa-calc 589824 # measured 513492 bytes, 2026-12-25
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23
+hearts 524288 # measured 420345 bytes, 2026-12-25
 heirloom-bazaar 2818048 # measured 2529373 bytes, 2026-12-25
 hex-tactics 655360 # measured 560223 bytes, 2026-12-25
 holdem 786432 # measured 663546 bytes, 2026-12-23
