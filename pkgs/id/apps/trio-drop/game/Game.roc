@@ -11,9 +11,9 @@ import lib.RocText
 # drops the same pieces. A piece falls one row every few host ticks (ten at
 # first, one fewer for each level, never fewer than two); a level is five
 # cleared rows. When it cannot fall any further it locks in place, every
-# full row clears, and the next piece appears at the top. The game ends
-# when a new piece has no room. Clearing one, two or three rows at once
-# scores 100, 300 or 500 times the level plus one; each soft-dropped row
+# full row clears, and the next piece appears at the top. The round is
+# lost when a new piece has no room. Clearing one, two or three rows at
+# once scores 100, 300 or 500 times the level plus the round; each soft-dropped row
 # scores 1 and each hard-dropped row 2.
 #
 # Movement is the witness for held-key timing: a tap moves the piece one
@@ -21,21 +21,18 @@ import lib.RocText
 # delayed auto shift) and then moves it one column every tick (the auto
 # repeat rate) until it is released. Only the key pressed last is held.
 #
-# GOAL: clear fifteen lines to win before the well tops out. Topping out
-# loses. Either ending is graded (S/A/B/C for a win by score, B/C/D/F for a
-# loss by lines cleared), and the view always shows the goal, the stack
-# danger, and a state-aware `Buttons: [...]` row. "next" after an ending
-# deals a fresh well from the next seed; "reset" retries the same seed.
+# The goal is to clear 12 lines before the well fills; winning deals a
+# harder next round (three more lines, faster fall, richer clears), while
+# losing retries the round on a new well. Reset replays the same seed and
+# round. A hint suggests a landing column for 25 points, once per piece.
 #
-# Inputs: "a"/"left"/"<" and "d"/"right"/">" taps, "left+"/"right+" and
-# "left-"/"right-" for a key going down and up, "w"/"rotate"/"turn" to turn
-# clockwise (nudging off a wall or a block when it has to), "s"/"down" for a
-# soft drop, "x"/"drop" for a hard drop, "p"/"pause"/"resume", "hint",
-# "time.tick" events (or "tick"), "reset" and "next". Every button label
-# works exactly as typed, bracketed ("[Drop]") or not, in any case, and so
-# do the word aliases, so buttons, a text box and a terminal all drive the
-# same commands. Every rejected command (unknown, blocked, paused, or after
-# the ending) sets a notice in the view instead of failing silently.
+# Inputs (case-insensitive, bracketed button labels included): "a"/"left"
+# and "d"/"right" taps, "left+"/"right+" and "left-"/"right-" for a key
+# going down and up, "w"/"rotate"/"turn" to turn clockwise (nudging off a
+# wall or a block when it has to), "s"/"down" for a soft drop, "x"/"drop"
+# for a hard drop, "hint", "pause", "help", "time.tick" events (or
+# "tick"), "next" after the round, and "reset". Anything else is answered
+# with a notice and moves nothing.
 
 Model : {
     seed : U64,
@@ -53,6 +50,9 @@ Model : {
     score : U64,
     ticks : U64,
     phase : Str,
+    round : U64,
+    hinted : U64,
+    debt : U64,
     notice : Str,
 }
 
@@ -90,10 +90,6 @@ repeat_rate = 1
 spawn_x : U64
 spawn_x = 2
 
-## Lines to clear to win; a level (and faster gravity) every five.
-goal_lines : U64
-goal_lines = 15
-
 rows : List(U64)
 rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
 
@@ -124,192 +120,207 @@ shape = |kind, rot|
     }
 
 init : U64 -> Model
-init = |seed| {
+init = |seed| init_round(seed, 1)
+
+init_round : U64, U64 -> Model
+init_round = |seed, round| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
     first = Rng.step(start)
     second = Rng.step(first)
-    { seed: seed, rng: second, board: empty_board, kind: kind_of(first), upcoming: kind_of(second), rot: 0, px: spawn_x, py: 0, held: "", hold: 0, fall: 0, lines: 0, score: 0, ticks: 0, phase: "play", notice: "" }
+    { seed: seed, rng: second, board: empty_board, kind: kind_of(first), upcoming: kind_of(second), rot: 0, px: spawn_x, py: 0, held: "", hold: 0, fall: 0, lines: 0, score: 0, ticks: 0, phase: "play", round: round, hinted: 0, debt: 0, notice: "" }
 }
 
 kind_of : U64 -> Str
 kind_of = |n| if n % 2 == 0 { "I" } else { "L" }
 
+## Lines to clear to win the round: twelve in round 1, three more a round.
+target : Model -> U64
+target = |model| 9 + 3 * model.round
+
+## Rounds won so far, counting this one once it is won.
+wins : Model -> U64
+wins = |model|
+    if model.phase == "won" {
+        model.round
+    } else if model.round == 0 {
+        0
+    } else {
+        model.round - 1
+    }
+
+## Letter grade for a finished round: S/A/B/C by score against the line
+## target on a win, D for a loss that got halfway there, else F.
+grade : Model -> Str
+grade = |model|
+    if model.phase == "play" {
+        "-"
+    } else if model.phase == "won" {
+        if model.score >= 200 * target(model) {
+            "S"
+        } else if model.score >= 150 * target(model) {
+            "A"
+        } else if model.score >= 100 * target(model) {
+            "B"
+        } else {
+            "C"
+        }
+    } else if model.lines * 2 >= target(model) {
+        "D"
+    } else {
+        "F"
+    }
+
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
-    host = match RocJson.decode(trimmed) {
-        Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { "tick" } else { "host" }
-        Err(_) => ""
-    }
-    if host == "tick" {
-        command(model, "tick")
-    } else if host == "host" {
-        reject(model, "Ignored host event — not a move. Use the Buttons below.")
-    } else {
-        command(model, normalize(trimmed))
-    }
-}
-
-## A command as typed: surrounding brackets come off ("[Drop]" is "Drop")
-## and case folds, so button labels and word aliases all match.
-normalize : Str -> Str
-normalize = |ev| {
-    bytes = Str.to_utf8(ev)
-    inner = if List.len(bytes) >= 2 and byte_str(bytes, 0) == "[" and byte_str(bytes, List.len(bytes) - 1) == "]" {
-        RocText.trim(RocText.text_of(List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 })))
-    } else {
-        ev
-    }
-    RocText.text_of(List.map(Str.to_utf8(inner), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-}
-
-## A rejected command changes nothing but the notice, so it is never silent.
-reject : Model, Str -> Model
-reject = |model, message| { ..model, notice: message }
-
-end_notice : Model -> Str
-end_notice = |model|
-    if model.phase == "won" {
-        "You already won — Next for a new seed, Reset to replay this seed."
-    } else {
-        "Game over — Next for a new seed, Reset to retry this seed."
-    }
-
-command : Model, Str -> Model
-command = |model, action|
-    if action == "reset" or action == "restart" or action == "retry" {
-        { ..init(model.seed), notice: "Reset — same seed, fresh well. Clear 15 lines to win." }
-    } else if action == "next" or action == "new" {
-        if model.phase == "over" or model.phase == "won" {
-            { ..init(model.seed + 1), notice: "Next well — new seed. Clear 15 lines to win." }
-        } else {
-            reject(model, "Next unlocks after a win or game over — Reset retries this seed, or keep playing.")
+    # Only a braced host event is JSON; "[Left]" is a button label, not an
+    # array, and must reach the word commands below.
+    decoded = if byte_at(Str.to_utf8(trimmed), 0) == 123 {
+        match RocJson.decode(trimmed) {
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { "tick" } else { "json" }
+            Err(_) => "json"
         }
-    } else if action == "hint" or action == "help" or action == "?" {
-        { ..model, notice: hint_text(model) }
-    } else if action == "pause" or action == "p" {
-        if model.phase != "play" {
-            reject(model, end_notice(model))
-        } else if model.held == "pause" {
-            { ..model, held: "", hold: 0, notice: "Resumed — gravity is running again." }
+    } else {
+        normalize(trimmed)
+    }
+    if decoded == "reset" {
+        init_round(model.seed, model.round)
+    } else if decoded == "next" {
+        if model.phase == "won" {
+            init_round(model.seed + 1, model.round + 1)
+        } else if model.phase == "over" {
+            init_round(model.seed + 1, model.round)
         } else {
-            { ..model, held: "pause", hold: 0, notice: "PAUSED — Resume to continue, Reset to retry this seed." }
+            { ..model, notice: "Next deals a new well only after the round ends — finish this one, or Reset to retry it." }
         }
-    } else if action == "resume" {
-        if model.phase != "play" {
-            reject(model, end_notice(model))
-        } else if model.held == "pause" {
-            { ..model, held: "", hold: 0, notice: "Resumed — gravity is running again." }
-        } else {
-            reject(model, "Not paused — Pause freezes gravity, Hint suggests a column.")
-        }
+    } else if decoded == "help" {
+        { ..model, notice: "Goal: clear ${target(model).to_str()} lines before the well fills. Left/Right move, Turn rotates, Down soft-drops, Drop hard-drops, Hint (-25, once a piece) suggests a landing, Pause freezes, Reset retries this round, Next deals a new well after the round." }
     } else if model.phase != "play" {
-        reject(model, end_notice(model))
-    } else if model.held == "pause" {
-        reject(model, "PAUSED — Resume or Reset; moves and ticks are frozen.")
+        if decoded == "tick" {
+            model
+        } else {
+            { ..model, notice: "The round is over — Next deals a new well, Reset retries this one." }
+        }
+    } else if decoded == "json" {
+        { ..model, notice: "That host event is not a tick, so nothing moved." }
     } else {
-        act(model, action)
+        act(model, decoded)
+    }
+}
+
+## Commands are case-insensitive words; a bracketed button label such as
+## "[Left]" is the same command as "left".
+normalize : Str -> Str
+normalize = |text| {
+    bytes = Str.to_utf8(RocText.trim(text))
+    inner = if List.len(bytes) >= 2 and byte_at(bytes, 0) == 91 and byte_at(bytes, List.len(bytes) - 1) == 93 {
+        RocText.text_of(List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 }))
+    } else {
+        text
+    }
+    lowered = List.map(Str.to_utf8(RocText.trim(inner)), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    RocText.text_of(lowered)
+}
+
+byte_at : List(U8), U64 -> U64
+byte_at = |bytes, index|
+    match List.get(bytes, index) {
+        Ok(b) => b.to_u64()
+        Err(_) => 0
     }
 
 act : Model, Str -> Model
 act = |model, action|
-    if action == "tick" {
+    if action == "p" or action == "pause" {
+        if model.held == "pause" { { ..model, held: "", hold: 0, notice: "" } } else { { ..model, held: "pause", hold: 0, notice: "Paused — Pause resumes, Reset retries this round." } }
+    } else if model.held == "pause" {
+        if action == "tick" { model } else { { ..model, notice: "Paused — Pause resumes, Reset retries this round." } }
+    } else if action == "tick" {
         tick(model)
     } else if action == "a" or action == "left" or action == "<" {
-        shift(model, Bool.True)
+        moved = shift(model, Bool.True)
+        if moved.px == model.px { { ..model, notice: "Blocked — no room to move left." } } else { { ..moved, notice: "" } }
     } else if action == "d" or action == "right" or action == ">" {
-        shift(model, Bool.False)
+        moved = shift(model, Bool.False)
+        if moved.px == model.px { { ..model, notice: "Blocked — no room to move right." } } else { { ..moved, notice: "" } }
     } else if action == "w" or action == "rotate" or action == "turn" or action == "up" {
-        rotate(model)
-    } else if action == "s" or action == "down" or action == "soft" {
-        soft_drop(model)
-    } else if action == "x" or action == "drop" or action == "hard" or action == "space" {
-        hard_drop(model)
+        turned = rotate(model)
+        if turned.rot == model.rot and turned.px == model.px { { ..model, notice: "Blocked — no room to turn here." } } else { { ..turned, notice: "" } }
+    } else if action == "s" or action == "down" or action == "soft-drop" or action == "soft drop" {
+        dropped = soft_drop(model)
+        if dropped.py == model.py { { ..model, notice: "Blocked — the piece is resting; Drop locks it." } } else { { ..dropped, notice: "" } }
+    } else if action == "x" or action == "drop" or action == "hard-drop" or action == "hard drop" {
+        hard_drop({ ..model, notice: "" })
+    } else if action == "hint" {
+        hint(model)
     } else if action == "left+" {
-        shift({ ..model, held: "left", hold: 0 }, Bool.True)
+        { ..shift({ ..model, held: "left", hold: 0 }, Bool.True), notice: "" }
     } else if action == "right+" {
-        shift({ ..model, held: "right", hold: 0 }, Bool.False)
+        { ..shift({ ..model, held: "right", hold: 0 }, Bool.False), notice: "" }
+    } else if (action == "left-" and model.held == "left") or (action == "right-" and model.held == "right") {
+        { ..model, held: "", hold: 0 }
     } else if action == "left-" or action == "right-" {
-        if (action == "left-" and model.held == "left") or (action == "right-" and model.held == "right") {
-            { ..model, held: "", hold: 0, notice: "" }
-        } else {
-            reject(model, "That key was not held — only the last key pressed repeats.")
-        }
+        model
     } else if action == "" {
-        reject(model, "Empty command — try < > Turn Down Drop Pause Hint Reset.")
+        { ..model, notice: "No command given — the Buttons row lists what works." }
     } else {
-        reject(model, "Unknown command — try < > Turn Down Drop Pause Hint Reset (words work too, any case).")
+        { ..model, notice: "Unknown command — one at a time: Left, Right, Turn, Down, Drop, Hint, Pause, Help." }
     }
 
-## The lowest column and the next piece, as a hint that moves nothing.
-hint_text : Model -> Str
-hint_text = |model|
-    if model.phase == "won" {
-        "Hint: you cleared 15 lines and won — Next deals a new seed, Reset replays this one for a better grade."
-    } else if model.phase == "over" {
-        "Hint: the well topped out at ${model.lines.to_str()}/15 lines — Next deals a new seed, Reset retries this one. Keep the stack flat and low."
+## A hint names a landing column for this piece: the turn and column whose
+## drop clears the most rows, then leaves the stack lowest. It costs 25
+## points (taken from the next points scored when the score cannot cover
+## it yet) and only once per piece, so it cannot be farmed for free.
+hint : Model -> Model
+hint = |model|
+    if model.hinted == 1 {
+        { ..model, notice: "Hint already used for this piece — Drop it and the next piece can be hinted." }
     } else {
-        lowest = List.fold(columns, 0, |best, x| if column_height(model.board, x) < column_height(model.board, best) { x } else { best })
-        height = column_height(model.board, lowest)
-        column_number = lowest + 1
-        direction = if lowest < model.px {
-            "move left (<) toward it"
-        } else if lowest > model.px {
-            "move right (>) toward it"
+        best = List.fold(
+            [0, 1, 2, 3],
+            { rot: model.rot, px: model.px, value: 0, cleared: 0, found: Bool.False },
+            |acc, rot| List.fold(columns, acc, |so_far, px| hint_at(model, so_far, rot, px)),
+        )
+        if !best.found {
+            { ..model, notice: "No landing to suggest for this piece." }
         } else {
-            "you are over it"
+            turns = (best.rot + 4 - model.rot) % 4
+            clears = if best.cleared == 0 { "" } else { " (clears ${best.cleared.to_str()})" }
+            paid = if model.score >= 25 {
+                { ..model, score: model.score - 25 }
+            } else {
+                { ..model, score: 0, debt: model.debt + (25 - model.score) }
+            }
+            { ..paid, hinted: 1, notice: "Hint (-25): turn ${turns.to_str()}, column ${(best.px + 1).to_str()}, then Drop${clears}." }
         }
-        "Hint: column ${column_number.to_str()} is lowest (height ${height.to_str()}/14) — ${direction}; the ghost (:) shows where this piece lands, and next is ${model.upcoming}. Clear 15 lines to win."
     }
 
-## How tall the locked stack is in one column (0 when empty).
-column_height : List(U64), U64 -> U64
-column_height = |b, x|
-    List.fold(rows, 0, |found, y| if found == 0 and at(b, y * well_width + x) == 1 { well_depth - y } else { found })
-
-## How tall the tallest locked stack is (0 when the well is empty).
-stack_height : List(U64) -> U64
-stack_height = |b|
-    List.fold(columns, 0, |tallest, x| if column_height(b, x) > tallest { column_height(b, x) } else { tallest })
-
-danger_text : Model -> Str
-danger_text = |model| {
-    height = stack_height(model.board)
-    rows_clear = well_depth - height
-    if height >= 11 {
-        "DANGER: HIGH — stack height ${height.to_str()}/14, only ${rows_clear.to_str()} rows clear; clear lines now!"
-    } else if height >= 8 {
-        "DANGER: rising — stack height ${height.to_str()}/14; keep the top flat."
+hint_at : Model, { rot : U64, px : U64, value : U64, cleared : U64, found : Bool }, U64, U64 -> { rot : U64, px : U64, value : U64, cleared : U64, found : Bool }
+hint_at = |model, so_far, rot, px|
+    if fits(model, model.kind, rot, px, model.py) {
+        landed = drop_row_at(model, rot, px, model.py)
+        placed = List.fold(shape(model.kind, rot), model.board, |b, c| set_at(b, (landed + c.cy) * well_width + px + c.cx, 1))
+        cleared = List.count_if(rows, |y| row_full(placed, y))
+        weight = List.fold(rows, 0, |acc, y| acc + (14 - y) * List.count_if(columns, |x| at(placed, y * well_width + x) == 1))
+        value = cleared * 1000 + 1000 - (if weight > 1000 { 1000 } else { weight })
+        if !so_far.found or value > so_far.value {
+            { rot: rot, px: px, value: value, cleared: cleared, found: Bool.True }
+        } else {
+            so_far
+        }
     } else {
-        "DANGER: low — stack height ${height.to_str()}/14."
+        so_far
     }
-}
 
-## Ending grade: a win grades by score, a loss by lines cleared.
-grade_of : Model -> Str
-grade_of = |model|
-    if model.phase == "won" {
-        if model.score >= 4000 {
-            "S"
-        } else if model.score >= 3200 {
-            "A"
-        } else if model.score >= 2400 {
-            "B"
-        } else {
-            "C"
-        }
-    } else if model.phase == "over" {
-        if model.lines >= 12 {
-            "B"
-        } else if model.lines >= 9 {
-            "C"
-        } else if model.lines >= 5 {
-            "D"
-        } else {
-            "F"
-        }
+## Points scored, less any hint debt still owed, capped at the six digits
+## a snapshot holds.
+gain : Model, U64 -> Model
+gain = |model, points|
+    if points >= model.debt {
+        total = model.score + points - model.debt
+        { ..model, score: if total > 999999 { 999999 } else { total }, debt: 0 }
     } else {
-        "-"
+        { ..model, debt: model.debt - points }
     }
 
 ## Whether `kind` turned `rot` fits with its box at column `x`, row `y`.
@@ -329,14 +340,14 @@ shift : Model, Bool -> Model
 shift = |model, leftward|
     if leftward {
         if model.px > 0 and fits(model, model.kind, model.rot, model.px - 1, model.py) {
-            { ..model, px: model.px - 1, notice: "" }
+            { ..model, px: model.px - 1 }
         } else {
-            reject(model, "Blocked on the left — wall or stack. Turn, go right, or Drop.")
+            model
         }
     } else if fits(model, model.kind, model.rot, model.px + 1, model.py) {
-        { ..model, px: model.px + 1, notice: "" }
+        { ..model, px: model.px + 1 }
     } else {
-        reject(model, "Blocked on the right — wall or stack. Turn, go left, or Drop.")
+        model
     }
 
 ## Turn clockwise in place, else one column left, else one column right.
@@ -344,36 +355,39 @@ rotate : Model -> Model
 rotate = |model| {
     turned = (model.rot + 1) % 4
     if fits(model, model.kind, turned, model.px, model.py) {
-        { ..model, rot: turned, notice: "" }
+        { ..model, rot: turned }
     } else if model.px > 0 and fits(model, model.kind, turned, model.px - 1, model.py) {
-        { ..model, rot: turned, px: model.px - 1, notice: "" }
+        { ..model, rot: turned, px: model.px - 1 }
     } else if fits(model, model.kind, turned, model.px + 1, model.py) {
-        { ..model, rot: turned, px: model.px + 1, notice: "" }
+        { ..model, rot: turned, px: model.px + 1 }
     } else {
-        reject(model, "Blocked: no room to turn here — move sideways or Drop.")
+        model
     }
 }
 
 soft_drop : Model -> Model
 soft_drop = |model|
     if fits(model, model.kind, model.rot, model.px, model.py + 1) {
-        { ..model, py: model.py + 1, score: model.score + 1, fall: 0, notice: "" }
+        { ..gain(model, 1), py: model.py + 1, fall: 0 }
     } else {
-        reject(model, "Already landed — Drop locks it here, or move sideways before gravity locks it.")
+        model
     }
 
 hard_drop : Model -> Model
 hard_drop = |model| {
     landed = drop_row(model, model.py)
     dropped = landed - model.py
-    lock({ ..model, py: landed, score: model.score + 2 * dropped })
+    lock({ ..gain(model, 2 * dropped), py: landed })
 }
 
 ## The lowest row the piece can fall to from row `y`.
 drop_row : Model, U64 -> U64
-drop_row = |model, y|
-    if fits(model, model.kind, model.rot, model.px, y + 1) {
-        drop_row(model, y + 1)
+drop_row = |model, y| drop_row_at(model, model.rot, model.px, y)
+
+drop_row_at : Model, U64, U64, U64 -> U64
+drop_row_at = |model, rot, px, y|
+    if fits(model, model.kind, rot, px, y + 1) {
+        drop_row_at(model, rot, px, y + 1)
     } else {
         y
     }
@@ -382,11 +396,11 @@ drop_row = |model, y|
 ## piece falls a row when its gravity count comes up, locking if it cannot.
 tick : Model -> Model
 tick = |model| {
-    counted = { ..model, ticks: model.ticks + 1 }
+    counted = { ..model, ticks: if model.ticks >= 99999999 { 99999999 } else { model.ticks + 1 } }
     repeated = if model.held == "" {
         counted
     } else {
-        hold = model.hold + 1
+        hold = if model.hold >= 99 { 99 } else { model.hold + 1 }
         waited = { ..counted, hold: hold }
         due = hold >= delayed_shift and (hold - delayed_shift) % repeat_rate == 0
         if due { shift(waited, model.held == "left") } else { waited }
@@ -404,11 +418,12 @@ tick = |model| {
 level : Model -> U64
 level = |model| model.lines / 5
 
-## Ticks per row of fall: ten, one fewer a level, never fewer than two.
+## Ticks per row of fall: ten in round 1, one fewer a level and a round,
+## never fewer than two.
 gravity : Model -> U64
 gravity = |model| {
-    lv = level(model)
-    if lv >= 8 { 2 } else { 10 - lv }
+    speed = level(model) + model.round
+    if speed >= 9 { 2 } else { 11 - speed }
 }
 
 ## Write the piece into the well, clear full rows, score them, and bring in
@@ -423,21 +438,16 @@ lock = |model| {
     kept = List.keep_if(rows, |y| !row_full(placed, y))
     cleared = well_depth - List.len(kept)
     rebuilt = List.fold(kept, List.repeat(0, cleared * well_width), |acc, y| List.concat(acc, List.sublist(placed, { start: y * well_width, len: well_width })))
-    points = clear_points(cleared) * (level(model) + 1)
+    points = clear_points(cleared) * (level(model) + model.round)
     next_rng = Rng.step(model.rng)
-    spawned = { ..model, board: rebuilt, lines: model.lines + cleared, score: model.score + points, kind: model.upcoming, upcoming: kind_of(next_rng), rng: next_rng, rot: 0, px: spawn_x, py: 0, fall: 0 }
-    if spawned.lines >= goal_lines {
-        won = { ..spawned, phase: "won", held: "", hold: 0 }
-        { ..won, notice: "YOU WIN — ${won.lines.to_str()} lines cleared, score ${won.score.to_str()}, grade ${grade_of(won)}. Next for a new seed, Reset to replay this seed." }
+    new_lines = model.lines + cleared
+    spawned = { ..gain(model, points), board: rebuilt, lines: if new_lines > 9999 { 9999 } else { new_lines }, kind: model.upcoming, upcoming: kind_of(next_rng), rng: next_rng, rot: 0, px: spawn_x, py: 0, fall: 0, hinted: 0, notice: "" }
+    if new_lines >= target(model) {
+        { ..spawned, phase: "won", held: "", hold: 0 }
     } else if fits(spawned, spawned.kind, 0, spawn_x, 0) {
-        if cleared > 0 {
-            { ..spawned, notice: "Cleared ${cleared.to_str()} line(s) for ${points.to_str()} points — ${spawned.lines.to_str()}/15 lines to win." }
-        } else {
-            { ..spawned, notice: "" }
-        }
+        spawned
     } else {
-        over = { ..spawned, phase: "over", held: "", hold: 0 }
-        { ..over, notice: "Game over — the well topped out at ${over.lines.to_str()}/15 lines, grade ${grade_of(over)}. Next for a new seed, Reset to retry this seed." }
+        { ..spawned, phase: "over", held: "", hold: 0 }
     }
 }
 
@@ -494,25 +504,19 @@ view = |model| {
             "${acc}|${squares}|\n"
         },
     )
-    phase_text = if model.phase == "won" {
-        " YOU WIN"
-    } else if model.phase == "over" {
-        " GAME OVER"
-    } else if model.held == "pause" {
-        " PAUSED"
+    status = "next ${model.upcoming} lines ${model.lines.to_str()}/${target(model).to_str()} level ${level(model).to_str()} score ${model.score.to_str()} round ${model.round.to_str()} wins ${wins(model).to_str()}"
+    goal = "GOAL: clear ${target(model).to_str()} lines before the well fills (round ${model.round.to_str()})"
+    danger = if model.phase == "play" and List.any([0, 1, 2, 3], |y| List.any(columns, |x| at(model.board, y * well_width + x) == 1)) {
+        "\nDANGER: the stack is near the top — clear a row or the next piece may not fit!"
     } else {
         ""
     }
-    status = "next ${model.upcoming} lines ${model.lines.to_str()}/15 level ${level(model).to_str()} score ${model.score.to_str()} grade ${grade_of(model)}${phase_text}"
-    notice_line = if model.notice == "" { "" } else { "Notice: ${model.notice}\n" }
-    buttons = if model.phase != "play" {
-        "Buttons: [Next] [Reset] [Hint]"
-    } else if model.held == "pause" {
-        "Buttons: [Resume] [Hint] [Reset]"
-    } else {
-        "Buttons: [<] [>] [Turn] [Down] [Drop] [Pause] [Hint] [Reset]"
-    }
-    "${lines_text}+------+\nGOAL: clear 15 lines to win before the well tops out (a level every 5 lines, gravity speeds up)\n${status}\n${danger_text(model)}\n${notice_line}${buttons}"
+    notice = if model.notice == "" { "" } else { "\n${model.notice}" }
+    tail = if model.phase == "won" { "YOU WIN — grade ${grade(model)}! Next deals round ${(model.round + 1).to_str()} (clear ${(target(model) + 3).to_str()} lines, faster fall).\nButtons: [Next] [Reset] [Help]" }
+        else if model.phase == "over" { "GAME OVER — grade ${grade(model)} (${model.lines.to_str()}/${target(model).to_str()} lines). Next retries round ${model.round.to_str()} on a new well.\nButtons: [Next] [Reset] [Help]" }
+        else if model.held == "pause" { "PAUSED\nButtons: [Pause] [Reset] [Help]" }
+        else { "Buttons: [Left] [Right] [Turn] [Down] [Drop] [Hint] [Pause] [Help]" }
+    "${goal}\n${lines_text}+------+\n${status}${danger}${notice}\n${tail}"
 }
 
 ## Subscribes to the host tick clock while the game is on.
@@ -526,7 +530,7 @@ layout = |model, _width, _height| view(model)
 records : Model -> Str
 records = |model| {
     summary = if model.phase == "won" {
-        "Won: ${model.score.to_str()} points, ${model.lines.to_str()} lines"
+        "You win: ${model.score.to_str()} points, ${model.lines.to_str()} lines, grade ${grade(model)}"
     } else if model.phase == "over" {
         "Game over: ${model.score.to_str()} points, ${model.lines.to_str()} lines"
     } else {
@@ -541,28 +545,19 @@ records = |model| {
         { key: "next", value: RocJson.String(model.upcoming) },
         { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
-        { key: "grade", value: RocJson.String(grade_of(model)) },
-        { key: "goal_lines", value: RocJson.Number(goal_lines.to_str()) },
     ])
 }
 
-## A snapshot is fixed width: the phase (p, o, or w for a win), the piece, its turn, its
+## A snapshot is fixed width: the phase (p, o or w), the piece, its turn, its
 ## column, its row as two digits, the next piece, the held key (-, l or r),
 ## the held ticks and the gravity count as two digits each, the lines as
 ## four digits, the score as six, the ticks as eight, the well as 84 digits
 ## of 0 and 1 row by row, then the generator state and the seed as twenty
-## digits each. A non-empty notice is appended after a "|" (additive only:
-## a legacy 154-character snapshot with no suffix still restores, with an
-## empty notice).
+## digits each, then an additive v2 suffix (round, hinted, hint debt and
+## the notice). Legacy snapshots without the suffix still restore.
 snapshot : Model -> Str
 snapshot = |model| {
-    phase = if model.phase == "over" {
-        "o"
-    } else if model.phase == "won" {
-        "w"
-    } else {
-        "p"
-    }
+    phase = if model.phase == "over" { "o" } else if model.phase == "won" { "w" } else { "p" }
     held = if model.held == "left" {
         "l"
     } else if model.held == "right" {
@@ -573,18 +568,20 @@ snapshot = |model| {
         "-"
     }
     well = List.fold(model.board, "", |acc, n| "${acc}${n.to_str()}")
-    base = "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
-    if model.notice == "" { base } else { "${base}|${model.notice}" }
+    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}v2${RocText.zero_pad(model.round, 2)}${model.hinted.to_str()}${RocText.zero_pad(model.debt, 2)}|${model.notice}"
 }
 
 ## A snapshot is only taken back if play could leave it: known pieces and
 ## keys, a turn the piece has, a falling piece that fits the well while the
 ## game is on, no full row, the gravity count under the level's gravity,
-## and the next piece the one the generator state last drew. Anything else
-## restores a new game.
+## the generator state and both pieces exactly where the seed and the
+## locked-piece count leave them, and a score those locks could have
+## earned. Anything else restores a new game.
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    legacy = len == 154
     phase_code = byte_str(bytes, 0)
     kind = byte_str(bytes, 1)
     rot = digit_at(bytes, 2)
@@ -600,22 +597,22 @@ restore = |text| {
     board = List.map(List.sublist(bytes, { start: 30, len: 84 }), |b| if b == 49 { 1 } else { 0 })
     rng = number_at(bytes, 114, 20)
     seed = number_at(bytes, 134, 20)
+    # Additive v2 suffix: round, hinted, hint debt, then the notice. A
+    # legacy 154-char snapshot restores as round 1 with no hint taken.
+    round = if legacy { 1 } else { number_at(bytes, 156, 2) }
+    hinted = if legacy { 0 } else { digit_at(bytes, 158) }
+    debt = if legacy { 0 } else { number_at(bytes, 159, 2) }
+    notice = if len > 162 { RocText.text_of(List.drop_first(bytes, 162)) } else { "" }
+    suffix_ok = legacy or (len >= 162 and byte_str(bytes, 154) == "v" and byte_str(bytes, 155) == "2" and byte_str(bytes, 161) == "|" and List.all(List.sublist(bytes, { start: 156, len: 5 }), |b| b >= 48 and b <= 57) and round >= 1 and round <= 99 and hinted <= 1 and debt <= 25 and List.len(Str.to_utf8(notice)) <= 320 and !List.any(List.drop_first(bytes, 162), |b| b == 10 or b == 13))
     phase = if phase_code == "o" {
         "over"
-    } else if phase_code == "w" {
-        "won"
     } else if phase_code == "p" {
         "play"
+    } else if phase_code == "w" and !legacy {
+        "won"
     } else {
         ""
     }
-    total = List.len(bytes)
-    notice = if total > 155 and byte_str(bytes, 154) == "|" {
-        RocText.text_of(List.drop_first(bytes, 155))
-    } else {
-        ""
-    }
-    length_ok = total == 154 or (total > 155 and total <= 400 and byte_str(bytes, 154) == "|")
     held = if held_code == "l" {
         "left"
     } else if held_code == "r" {
@@ -625,18 +622,32 @@ restore = |text| {
     } else {
         ""
     }
-    candidate = { seed: seed, rng: rng, board: board, kind: kind, upcoming: upcoming, rot: rot, px: px, py: py, held: held, hold: hold, fall: fall, lines: lines, score: score, ticks: ticks, phase: phase, notice: notice }
+    candidate = { seed: seed, rng: rng, board: board, kind: kind, upcoming: upcoming, rot: rot, px: px, py: py, held: held, hold: hold, fall: fall, lines: lines, score: score, ticks: ticks, phase: phase, round: round, hinted: hinted, debt: debt, notice: notice }
     digits_ok = List.all(List.sublist(bytes, { start: 8, len: 22 }), |b| b >= 48 and b <= 57) and List.all(List.sublist(bytes, { start: 114, len: 40 }), |b| b >= 48 and b <= 57)
-    well_ok = List.all(List.sublist(bytes, { start: 30, len: 84 }), |b| b == 48 or b == 49) and !List.any(rows, |y| row_full(board, y))
-    kinds_ok = (kind == "I" or kind == "L") and upcoming == kind_of(rng) and rot <= 3 and px <= 9
-    held_ok = (held_code == "-" or held_code == "l" or held_code == "r" or held_code == "p") and (held != "" or hold == 0)
-    shape_ok = length_ok and phase != "" and digits_ok and well_ok and kinds_ok and held_ok and rng != 0
-    play_ok = if phase == "play" {
-        fits(candidate, kind, rot, px, py) and fall < gravity(candidate)
-    } else if phase == "won" {
-        held == "" and fall == 0 and lines >= goal_lines
+    cells = List.count_if(board, |n| n == 1)
+    pieces = (cells + 6 * lines) / 3
+    # The piece sequence is drawn from the seed, one step per lock, so the
+    # generator state and both pieces must be exactly where `pieces` locks
+    # leave them; the score must be one those locks and drops could earn.
+    seed_start = if seed == 0 { 2685821657736338717 } else { seed }
+    first = Rng.step(seed_start)
+    dealt_rng = List.fold(List.repeat(0, pieces), Rng.step(first), |acc, _n| Rng.step(acc))
+    dealt_kind = if pieces == 0 {
+        kind_of(first)
     } else {
-        held == "" and fall == 0 and !fits(candidate, kind, 0, spawn_x, 0)
+        kind_of(List.fold(List.repeat(0, pieces - 1), Rng.step(first), |acc, _n| Rng.step(acc)))
+    }
+    score_ok = score <= 200 * lines * (lines / 5 + round) + 26 * pieces + 100
+    well_ok = List.all(List.sublist(bytes, { start: 30, len: 84 }), |b| b == 48 or b == 49) and !List.any(rows, |y| row_full(board, y)) and cells % 3 == 0
+    kinds_ok = (kind == "I" or kind == "L") and upcoming == kind_of(rng) and kind == dealt_kind and rng == dealt_rng and rot <= 3 and px <= 9
+    held_ok = (held_code == "-" or held_code == "l" or held_code == "r" or held_code == "p") and (held != "" or hold == 0) and (held != "pause" or hold == 0)
+    shape_ok = (legacy or len >= 162) and suffix_ok and phase != "" and digits_ok and well_ok and kinds_ok and held_ok and score_ok and rng != 0
+    play_ok = if phase == "play" {
+        fits(candidate, kind, rot, px, py) and fall < gravity(candidate) and (legacy or lines < target(candidate))
+    } else if phase == "won" {
+        held == "" and fall == 0 and rot == 0 and px == spawn_x and py == 0 and lines >= target(candidate)
+    } else {
+        held == "" and fall == 0 and rot == 0 and px == spawn_x and py == 0 and !fits(candidate, kind, 0, spawn_x, 0) and (legacy or lines < target(candidate))
     }
     if shape_ok and play_ok { candidate } else { init(0) }
 }
@@ -699,7 +710,7 @@ tick_list : U64 -> List(Str)
 tick_list = |n| List.repeat("tick", n)
 
 expect init(1).kind == "L" and init(2).kind == "I" and init(1).px == 2 and init(1).phase == "play"
-expect view(init(1)) == "|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:...|\n|..::..|\n+------+\nGOAL: clear 15 lines to win before the well tops out (a level every 5 lines, gravity speeds up)\nnext L lines 0/15 level 0 score 0 grade -\nDANGER: low — stack height 0/14.\nButtons: [<] [>] [Turn] [Down] [Drop] [Pause] [Hint] [Reset]"
+expect view(init(1)) == "GOAL: clear 12 lines before the well fills (round 1)\n|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:...|\n|..::..|\n+------+\nnext L lines 0/12 level 0 score 0 round 1 wins 0\nButtons: [Left] [Right] [Turn] [Down] [Drop] [Hint] [Pause] [Help]"
 expect update(init(1), 1, tick_ev) == run(1, ["tick"]) and wants(init(1)) == "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 # Taps move one column and stop at the walls.
@@ -715,7 +726,7 @@ expect run(1, List.concat(["right+", "left+"], tick_list(4))).px == 0 and run(1,
 # Gravity: a row every ten ticks at level 0; soft and hard drops score.
 expect run(1, tick_list(9)).py == 0 and run(1, tick_list(10)).py == 1 and run(1, tick_list(10)).fall == 0
 expect run(1, ["s", "s"]).py == 2 and run(1, ["s", "s"]).score == 2
-expect view(run(1, ["x"])) == "|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:...|\n|..::..|\n|..#...|\n|..##..|\n+------+\nGOAL: clear 15 lines to win before the well tops out (a level every 5 lines, gravity speeds up)\nnext L lines 0/15 level 0 score 24 grade -\nDANGER: low — stack height 2/14.\nButtons: [<] [>] [Turn] [Down] [Drop] [Pause] [Hint] [Reset]"
+expect view(run(1, ["x"])) == "GOAL: clear 12 lines before the well fills (round 1)\n|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:...|\n|..::..|\n|..#...|\n|..##..|\n+------+\nnext L lines 0/12 level 0 score 24 round 1 wins 0\nButtons: [Left] [Right] [Turn] [Down] [Drop] [Hint] [Pause] [Help]"
 expect run(1, ["x"]).score == 24 and run(1, ["x"]).kind == "L"
 
 # Turning nudges off the wall when it has to; a bar at the wall stands up.
@@ -731,20 +742,20 @@ game = ["a", "a", "x", "tick", "tick", "tick", "w", "w", "a", "x", "tick", "tick
 played : Model
 played = run(5, game)
 
-expect played.lines == 12 and played.score == 2806 and played.phase == "play" and level(played) == 2
-expect Str.contains(view(played), "|..@@@.|\n") and Str.contains(view(played), "|...###|\n+------+\nGOAL: clear 15 lines to win before the well tops out (a level every 5 lines, gravity speeds up)\nnext I lines 12/15 level 2 score 2806 grade -\nDANGER: low — stack height 1/14.\n") and Str.contains(view(played), "Buttons: [<] [>] [Turn] [Down] [Drop] [Pause] [Hint] [Reset]")
-expect Str.contains(snapshot(played), "pI0200I-00030012002806000000750000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005")
-expect Str.contains(records(played), "\"summary\":\"In progress (2806 points, 12 lines)\"")
+expect played.lines == 12 and played.score == 2806 and played.phase == "won" and level(played) == 2 and grade(played) == "S" and wins(played) == 1
+expect view(played) == "GOAL: clear 12 lines before the well fills (round 1)\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|...###|\n+------+\nnext I lines 12/12 level 2 score 2806 round 1 wins 1\nYOU WIN — grade S! Next deals round 2 (clear 15 lines, faster fall).\nButtons: [Next] [Reset] [Help]"
+expect snapshot(played) == "wI0200I-00000012002806000000720000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005v201000|"
+expect Str.contains(records(played), "\"summary\":\"You win: 2806 points, 12 lines, grade S\"") and Str.contains(records(played), "\"outcome\":\"finished\"")
 
 # Hard drops at the spawn column stack up until a new piece has no room.
 over_game : Model
 over_game = run(1, List.repeat("x", 7))
 
 expect over_game.phase == "over" and run(1, List.repeat("x", 6)).phase == "play"
-expect view(over_game) == "|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n+------+\nGOAL: clear 15 lines to win before the well tops out (a level every 5 lines, gravity speeds up)\nnext L lines 0/15 level 0 score 84 grade F GAME OVER\nDANGER: HIGH — stack height 14/14, only 0 rows clear; clear lines now!\nNotice: Game over — the well topped out at 0/15 lines, grade F. Next for a new seed, Reset to retry this seed.\nButtons: [Next] [Reset] [Hint]"
-expect update(over_game, 1, "x").score == over_game.score and update(over_game, 1, "x").phase == "over" and Str.contains(update(over_game, 1, "x").notice, "Game over — Next") and Str.contains(update(over_game, 1, tick_ev).notice, "Game over — Next")
+expect view(over_game) == "GOAL: clear 12 lines before the well fills (round 1)\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n+------+\nnext L lines 0/12 level 0 score 84 round 1 wins 0\nGAME OVER — grade F (0/12 lines). Next retries round 1 on a new well.\nButtons: [Next] [Reset] [Help]"
+expect update(over_game, 1, "tick") == over_game and update(over_game, 1, tick_ev) == over_game and Str.contains(update(over_game, 1, "x").notice, "round is over")
 expect Str.contains(records(over_game), "\"summary\":\"Game over: 84 points, 0 lines\"") and Str.contains(records(over_game), "\"outcome\":\"finished\"")
-expect update(over_game, 1, "reset") == { ..init(1), notice: "Reset — same seed, fresh well. Clear 15 lines to win." }
+expect update(over_game, 1, "reset") == init(1)
 
 # Snapshots round-trip, and states play could not leave restore a new game.
 expect restore(snapshot(init(1))) == init(1) and restore(snapshot(played)) == played and restore(snapshot(over_game)) == over_game
@@ -772,57 +783,52 @@ expect {
         Str.contains(completed, "\"cohort\":\"default\"") and
         Str.contains(completed, "\"provenance\":\"self_reported\"") and
         Str.contains(completed, "\"ticks\":0") and
-        Str.contains(records(played), "\"ranked\":false") and
+        Str.contains(records(played), "\"ranked\":true") and
         records(restore(snapshot(over_game))) == completed
 }
 
 # Quarter fixes: pause freezes ticks/actions and round-trips; clock stops
 # when over/paused; next deals a fresh well only after game over.
-expect run(1, ["p", "tick", "tick", "x", "a"]).px == run(1, ["p"]).px and run(1, ["p", "tick", "tick", "x", "a"]).ticks == 0 and run(1, ["p", "tick", "tick", "x", "a"]).score == 0 and Str.contains(run(1, ["p", "x"]).notice, "PAUSED") and run(1, ["p", "p", "tick"]).ticks == 1
+expect run(1, ["p", "tick", "tick", "x", "a"]) == run(1, ["p"]) and run(1, ["p", "p", "tick"]).ticks == 1
 expect restore(snapshot(run(1, ["p"]))) == run(1, ["p"]) and Str.contains(wants(run(1, ["p"])), "\"subscribe\":[]") and Str.contains(wants(over_game), "\"subscribe\":[]")
-expect update(over_game, 1, "next") == { ..init(2), notice: "Next well — new seed. Clear 15 lines to win." } and run(1, ["next"]).phase == "play" and run(1, ["next"]).score == 0 and Str.contains(run(1, ["next"]).notice, "Next unlocks") and Str.contains(view(run(1, ["p"])), "PAUSED") and Str.contains(view(run(1, ["p"])), "Buttons: [Resume] [Hint] [Reset]")
+expect update(over_game, 1, "next") == init(2) and Str.contains(run(1, ["next"]).notice, "only after the round ends") and Str.contains(view(run(1, ["p"])), "PAUSED")
 
-# Arcade pass: every button label works exactly as typed, bracketed or
-# capitalised, and word aliases drive the same commands.
-expect update(init(1), 1, "<") == run(1, ["a"]) and update(init(1), 1, ">") == run(1, ["d"]) and update(init(1), 1, "Turn") == run(1, ["w"]) and update(init(1), 1, "Down").py == 1 and update(init(1), 1, "Drop") == run(1, ["x"])
-expect update(init(1), 1, "[DROP]") == run(1, ["x"]) and update(init(1), 1, "[Left]") == run(1, ["a"]) and update(init(1), 1, "[Turn]").rot == 1 and run(1, ["RIGHT+"]).held == "right" and run(1, ["RIGHT+"]).px == 3
-expect run(1, ["Pause"]).held == "pause" and run(1, ["Pause", "Resume"]).held == "" and Str.contains(run(1, ["Pause", "[resume]"]).notice, "Resumed") and Str.contains(run(1, ["Resume"]).notice, "Not paused")
-expect run(1, ["Hint"]).px == 2 and run(1, ["Hint"]).score == 0 and Str.contains(run(1, ["Hint"]).notice, "column 1 is lowest") and Str.contains(run(1, ["hint"]).notice, "15 lines to win")
-expect run(5, ["x", "x", "Reset"]).seed == 5 and run(5, ["x", "x", "Reset"]).score == 0 and run(5, ["x", "x", "Reset"]).phase == "play"
+# Arcade-quarter regressions: the declared Buttons row is verbatim in the
+# view and every label is a command the game accepts, case-insensitively
+# and bracketed, from the text box exactly as from a button.
+expect Str.contains(view(init(1)), "Buttons: [Left] [Right] [Turn] [Down] [Drop] [Hint] [Pause] [Help]") and Str.contains(view(over_game), "Buttons: [Next] [Reset] [Help]") and Str.contains(view(run(1, ["[Pause]"])), "Buttons: [Pause] [Reset] [Help]")
+expect run(1, ["[Left]", "[TURN]", "Drop"]) == run(1, ["a", "w", "x"]) and run(1, ["LEFT", "Right", "DOWN"]).px == 2 and run(1, ["LEFT", "Right", "DOWN"]).py == 1
+expect run(1, ["[Pause]", "Left"]).px == 2 and Str.contains(run(1, ["[Pause]", "Left"]).notice, "Paused") and run(1, ["[Pause]", "[Pause]", "Left"]).px == 1
 
-# No silent rejections: unknown, empty, host events and blocked moves all
-# leave the game untouched but say why.
-expect Str.contains(run(1, ["bogus"]).notice, "Unknown command") and run(1, ["bogus"]).px == 2 and run(1, ["bogus"]).score == 0 and Str.contains(run(1, [""]).notice, "Empty command") and Str.contains(run(1, ["[bogus]"]).notice, "Unknown command")
-expect Str.contains(update(init(1), 1, "{\"cap\":\"presence\"}").notice, "Ignored host event") and update(init(1), 1, "{\"cap\":\"presence\"}").px == 2
-expect run(1, ["a", "a", "a"]).px == 0 and Str.contains(run(1, ["a", "a", "a"]).notice, "Blocked on the left") and Str.contains(run(1, ["d", "d", "d"]).notice, "Blocked on the right")
-expect run(2, ["w", "d", "d", "d", "d", "d", "Turn"]).rot == 1 and Str.contains(run(2, ["w", "d", "d", "d", "d", "d", "Turn"]).notice, "no room to turn")
-expect run(1, List.repeat("s", 13)).py == 12 and Str.contains(run(1, List.repeat("s", 13)).notice, "Already landed")
-expect Str.contains(view(run(1, List.repeat("x", 6))), "DANGER: HIGH") and grade_of(over_game) == "F"
+# Invalid input is answered, moves nothing and consumes no tick or score;
+# blocked moves and a resting soft drop explain themselves too.
+expect run(1, ["bogus"]).px == 2 and run(1, ["bogus"]).score == 0 and run(1, ["bogus"]).ticks == 0 and Str.contains(run(1, ["bogus"]).notice, "Unknown command")
+expect Str.contains(run(1, ["left now"]).notice, "Unknown command") and Str.contains(run(1, [""]).notice, "No command") and Str.contains(run(1, ["help"]).notice, "Goal: clear 12 lines") and run(1, ["help"]).px == 2
+expect run(1, ["a", "a", "a"]).px == 0 and Str.contains(run(1, ["a", "a", "a"]).notice, "no room to move left")
+expect Str.contains(view(run(1, List.repeat("x", 6))), "DANGER: the stack is near the top") and run(1, List.repeat("x", 6)).phase == "play"
 
-# Clearing a line reports the points and progress toward the goal.
-clear_start : Model
-clear_start = restore("pI0300I-00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001110000000000000000000000200000000000000000007")
+# Hints cost 25 once per piece: at score 0 the cost is debt taken from the
+# next points scored, a second hint on the same piece is refused free of
+# extra charge, and a covered hint is paid from the score at once.
+expect run(1, ["hint"]).notice == "Hint (-25): turn 0, column 1, then Drop." and run(1, ["hint"]).debt == 25 and run(1, ["hint"]).score == 0
+expect run(1, ["hint", "hint"]).debt == 25 and Str.contains(run(1, ["hint", "hint"]).notice, "already used")
+expect run(1, ["hint", "x"]).score == 0 and run(1, ["hint", "x"]).debt == 1 and run(1, ["hint", "x"]).hinted == 0
+expect run(1, ["x", "x", "hint"]).score == 19 and run(1, ["x", "x", "hint"]).debt == 0
 
-expect clear_start.lines == 0 and clear_start.phase == "play" and update(clear_start, 1, "[Drop]").lines == 1 and update(clear_start, 1, "[Drop]").score == 126 and Str.contains(update(clear_start, 1, "[Drop]").notice, "Cleared 1 line(s) for 100 points — 1/15")
+# Win and lose both finish the round; Next after a win escalates (round 2
+# asks 15 lines and falls a row every nine ticks), Next after a loss
+# retries the round on a new well, and Reset preserves seed and round.
+expect update(played, 1, "[Next]").round == 2 and target(update(played, 1, "next")) == 15 and update(played, 1, "next").seed == 6
+expect List.fold(tick_list(9), update(played, 1, "next"), |m, ev| update(m, 1, ev)).py == 1 and List.fold(tick_list(8), update(played, 1, "next"), |m, ev| update(m, 1, ev)).py == 0
+expect update(update(played, 1, "next"), 1, "reset") == update(played, 1, "next") and update(over_game, 1, "next").round == 1
+expect Str.contains(records(over_game), "\"ranked\":true") and grade(over_game) == "F"
 
-# Win to completion: at 14 lines one more clear reaches the 15-line goal,
-# grades the run, stops the clock, and Next/Reset preserve the setup rule.
-win_start : Model
-win_start = restore("pI0300I-00000014003000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001110000000000000000000000200000000000000000007")
-
-won_game : Model
-won_game = update(win_start, 1, "[Drop]")
-
-expect win_start.lines == 14 and win_start.phase == "play" and won_game.phase == "won" and won_game.lines == 15 and won_game.score == 3326 and grade_of(won_game) == "A"
-expect Str.contains(view(won_game), "YOU WIN") and Str.contains(view(won_game), "lines 15/15") and Str.contains(view(won_game), "Buttons: [Next] [Reset] [Hint]") and Str.contains(wants(won_game), "\"subscribe\":[]")
-expect Str.contains(records(won_game), "\"summary\":\"Won: 3326 points, 15 lines\"") and Str.contains(records(won_game), "\"outcome\":\"finished\"")
-expect Str.contains(update(won_game, 1, "Drop").notice, "already won") and update(won_game, 1, "[Next]").seed == 8 and update(won_game, 1, "[Next]").phase == "play" and update(won_game, 1, "Reset").seed == 7 and update(won_game, 1, "Reset").score == 0
-expect restore(snapshot(won_game)) == won_game
-
-# Legacy snapshots (154 chars, no notice suffix) still restore exactly,
-# and a notice round-trips through the additive suffix.
-expect {
-    legacy_played = restore("pI0200I-00030012002806000000750000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005")
-    legacy_played.score == 2806 and legacy_played.lines == 12 and legacy_played.notice == "" and snapshot(legacy_played) == "pI0200I-00030012002806000000750000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005"
-}
-expect restore(snapshot(run(1, ["bogus"]))) == run(1, ["bogus"])
+# Snapshots: the v2 suffix round-trips round, hint and notice; a legacy
+# 154-char snapshot still restores (grandfathered at 12 lines in play);
+# forged score or lines that the seed and locks cannot account for are
+# refused, as is a held key held past the two-digit snapshot width.
+expect restore(snapshot(run(1, ["hint"]))) == run(1, ["hint"]) and restore(snapshot(update(played, 1, "next"))) == update(played, 1, "next")
+expect restore("pI0200I-00030012002806000000750000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005").phase == "play" and restore("pI0200I-00030012002806000000750000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005").lines == 12
+expect restore("pL0200L-00000000999999000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000115299299883385350500000000000000000001v201000|") == init(0)
+expect restore("pL0200L-00000012000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000115299299883385350500000000000000000001v201000|") == init(0)
+expect run(1, List.concat(["right+"], tick_list(150))).hold == 99 and restore(snapshot(run(1, List.concat(["right+"], tick_list(150))))) == run(1, List.concat(["right+"], tick_list(150)))
