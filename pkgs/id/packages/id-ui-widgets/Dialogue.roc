@@ -105,7 +105,6 @@ Dialogue := {}.{
         }
     }
 
-
     ## Report whether the given choice ID is currently focused in the projected panel.
     is_focused : Panel, Str -> Bool
     is_focused = |panel, id| match panel.focus {
@@ -124,13 +123,18 @@ Dialogue := {}.{
     }
 }
 
+}
+
+is_enabled : Dialogue.Choice -> Bool
 is_enabled = |choice| match choice.availability {
     Dialogue.Availability.Enabled => Bool.True
     _ => Bool.False
 }
 
+text_ok : Str, U64 -> Bool
 text_ok = |raw, limit| List.len(Str.to_utf8(raw)) <= limit and Str.trim(raw) != ""
 
+validate : Str, List(Dialogue.Choice) -> Try({}, Dialogue.Failure)
 validate = |prompt, choices| {
     if !text_ok(prompt, 512) { Err(Dialogue.Failure.BadPrompt) }
     else if List.len(choices) > Dialogue.max_choices { Err(Dialogue.Failure.TooManyChoices) }

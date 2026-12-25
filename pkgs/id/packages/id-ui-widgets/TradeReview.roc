@@ -30,7 +30,9 @@ TradeReview := {}.{
         (Err(reason), _) => Err(reason)
         (_, Err(reason)) => Err(reason)
         (Ok(_), Ok(_)) => {
-            if same_terms(old.reviewed, current) {
+            viewed = old.reviewed
+            if viewed.trade_id == current.trade_id and viewed.revision == current.revision and
+                same_side(viewed.give, current.give) and same_side(viewed.receive, current.receive) {
                 Ok({})
             } else { Err(Failure.ChangedOffer) }
         }
@@ -97,9 +99,11 @@ TradeReview := {}.{
     is_removed = |change| change.previous > 0 and change.current == 0
 }
 
+units_for : List(TradeReview.Line), Str -> U64
 units_for = |lines, item_id| List.fold_until(lines, 0.U64, |_, line|
     if line.item == item_id { Break(line.units) } else { Continue(0.U64) })
 
+side_difference : List(TradeReview.Line), List(TradeReview.Line) -> List(TradeReview.Change)
 side_difference = |before, after| {
     changed = List.fold(before, [], |result, old_line| {
         amount = units_for(after, old_line.item)
@@ -108,12 +112,7 @@ side_difference = |before, after| {
     })
     List.fold(after, changed, |result, new_line| if units_for(before, new_line.item) != 0 { result }
         else { List.append(result, { item: new_line.item, previous: 0, current: new_line.units }) })
-    ## Look up a line item by item ID on one side of a trade offer.
-    find_line : List(Line), Str -> Try(Line, [NotFound])
-    find_line = |lines, item_id| match List.find_first(lines, |line| line.item == item_id) {
-        Ok(line) => Ok(line)
-        Err(_) => Err(NotFound)
-    }
+}
 
     ## Return the unit quantity for an item ID on a trade side, or 0 when absent.
     units_for_item : List(Line), Str -> U64
@@ -136,8 +135,10 @@ side_difference = |before, after| {
             and same_side(left.receive, right.receive)
 }
 
-valid_id = |id| List.len(Str.to_utf8(id)) <= TradeReview.max_id_bytes and Str.trim(id) != ""
+valid_id : Str -> Bool
+valid_id = |id| List.len(Str.to_utf8(id)) <= 48 and Str.trim(id) != ""
 
+validate : TradeReview.Offer -> Try({}, TradeReview.Failure)
 validate = |offer| {
     if !valid_id(offer.trade_id) { Err(TradeReview.Failure.BadTradeId) }
     else { match validate_side(offer.give) {
@@ -146,11 +147,12 @@ validate = |offer| {
     } }
 }
 
+validate_side : List(TradeReview.Line) -> Try({}, TradeReview.Failure)
 validate_side = |lines| {
     size = List.len(lines)
     if size == 0 { Err(TradeReview.Failure.EmptySide) }
-    else if size > TradeReview.max_items_per_side { Err(TradeReview.Failure.TooManyItems) }
-    else if List.any(lines, |line| !valid_id(line.item) or line.units == 0 or line.units > TradeReview.max_units_per_line) {
+    else if size > 16 { Err(TradeReview.Failure.TooManyItems) }
+    else if List.any(lines, |line| !valid_id(line.item) or line.units == 0 or line.units > 999) {
         Err(TradeReview.Failure.BadLine)
     } else {
         ids = List.fold(lines, Dict.empty(), |seen, line| Dict.insert(seen, line.item, Bool.True))
@@ -158,6 +160,7 @@ validate_side = |lines| {
     }
 }
 
+same_side : List(TradeReview.Line), List(TradeReview.Line) -> Bool
 same_side = |reviewed, current| List.len(reviewed) == List.len(current) and
     List.all(reviewed, |a| List.any(current, |b| a.item == b.item and a.units == b.units))
 
@@ -262,4 +265,41 @@ expect {
             (Err(TradeReview.Failure.BadTradeId), Err(TradeReview.Failure.BadLine), Err(TradeReview.Failure.BadLine)) => Bool.True
             _ => Bool.False
         }
+}
+
+expect {
+    offer = {
+        trade_id: "trade-99",
+        revision: 1,
+        give: [{ item: "ore", units: 4 }, { item: "wood", units: 2 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reordered = {
+        ..offer,
+        give: [{ item: "wood", units: 2 }, { item: "ore", units: 4 }],
+    }
+    revised = {
+        trade_id: "trade-99",
+        revision: 2,
+        give: [{ item: "ore", units: 5 }, { item: "clay", units: 3 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
+    reviewed = TradeReview.review(offer) ?? crash "valid offer"
+    same_diff = TradeReview.difference(reviewed, reordered) ?? crash "same diff"
+    changed_diff = TradeReview.difference(reviewed, revised) ?? crash "changed diff"
+    added_change = { item: "clay", previous: 0, current: 3 }
+    removed_change = { item: "wood", previous: 2, current: 0 }
+    modified_change = { item: "ore", previous: 4, current: 5 }
+    TradeReview.is_unchanged(same_diff)
+        and TradeReview.change_count(same_diff) == 0
+        and !TradeReview.has_side_changes(same_diff)
+        and !TradeReview.is_unchanged(changed_diff)
+        and TradeReview.change_count(changed_diff) == 3
+        and TradeReview.has_side_changes(changed_diff)
+        and TradeReview.is_added(added_change)
+        and !TradeReview.is_removed(added_change)
+        and TradeReview.is_removed(removed_change)
+        and !TradeReview.is_added(removed_change)
+        and !TradeReview.is_added(modified_change)
+        and !TradeReview.is_removed(modified_change)
 }

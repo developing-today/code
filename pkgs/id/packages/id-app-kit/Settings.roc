@@ -27,7 +27,7 @@ Settings := {}.{
     ## against the declared schema, validating every field and type cleanly.
     apply_patch : List(Field), List(Entry), Str -> Try(List(Entry), [InvalidSettings, UnknownField(Str), InvalidValue(Str)])
     apply_patch = |schema, current, raw| {
-        if Str.count_utf8_bytes(raw) > max_patch_bytes {
+        if Str.count_utf8_bytes(raw) > 4096 {
             Err(InvalidSettings)
         } else {
             trimmed = Str.trim(raw)
@@ -129,19 +129,6 @@ Settings := {}.{
     is_default : List(Field), List(Entry) -> Bool
     is_default = |schema, entries| List.is_empty(Settings.dirty_keys(schema, entries))
 
-    ## Count how many declared schema fields currently differ from their default value.
-    dirty_count : List(Field), List(Entry) -> U64
-    dirty_count = |schema, entries| List.len(Settings.dirty_keys(schema, entries))
-
-    ## Report whether the schema declares a field with the given key.
-    has_field : List(Field), Str -> Bool
-    has_field = |schema, key| List.any(schema, |field| field.key == key)
-
-    ## Return schema-ordered keys of fields that affect cohort identity.
-    cohort_keys : List(Field) -> List(Str)
-    cohort_keys = |schema|
-        List.map(List.keep_if(schema, |field| field.affects_cohort), |field| field.key)
-
     ## Reset one declared schema field back to its default while preserving other entries.
     reset_field : List(Field), List(Entry), Str -> Try(List(Entry), [UnknownField(Str)])
     reset_field = |schema, current, key| match find_field(schema, key) {
@@ -153,7 +140,6 @@ Settings := {}.{
     }
 
     ## Report whether a key is declared in the settings schema.
-    ## True when `key` is declared in the settings schema.
     has_field : List(Field), Str -> Bool
     has_field = |schema, key| match find_field(schema, key) {
         Ok(_) => Bool.True
@@ -165,7 +151,7 @@ Settings := {}.{
     field_count : List(Field) -> U64
     field_count = |schema| List.len(schema)
 
-    ## Return schema-ordered keys for fields that affect leaderboard/run cohort identity.
+    ## Return schema-ordered keys that contribute to cohort identity.
     cohort_keys : List(Field) -> List(Str)
     cohort_keys = |schema| List.fold(schema, [], |acc, field|
         if field.affects_cohort { List.append(acc, field.key) } else { acc }
@@ -183,11 +169,11 @@ Settings := {}.{
     dirty_count = |schema, entries| List.len(Settings.dirty_keys(schema, entries))
 
     ## Reset every declared schema field back to its default value in schema order.
-    ## Reset every declared schema field back to its default value.
     reset_all : List(Field) -> List(Entry)
     reset_all = |schema| Settings.defaults(schema)
 }
 
+default_value : Settings.FieldKind -> Settings.SettingValue
 default_value = |kind| match kind {
     BoolField(b) => BoolVal(b)
     IntRangeField(spec) => IntVal(spec.default)
@@ -195,6 +181,7 @@ default_value = |kind| match kind {
     TextField(spec) => StrVal(spec.default)
 }
 
+settings_roc_json : List(Settings.Entry) -> RocJson
 settings_roc_json = |entries| {
     ordered = sort_entries(entries)
     RocJson.Object(List.map(ordered, |entry| {
@@ -207,6 +194,7 @@ settings_roc_json = |entries| {
     }))
 }
 
+encode_field_json : Settings.Field -> RocJson
 encode_field_json = |field| {
     base = [
         { key: "key", value: RocJson.String(field.key) },
@@ -238,6 +226,7 @@ encode_field_json = |field| {
     RocJson.Object(List.concat(base, extra))
 }
 
+apply_json_patch : List(Settings.Field), List(Settings.Entry), Str -> Try(List(Settings.Entry), [InvalidSettings, UnknownField(Str), InvalidValue(Str)])
 apply_json_patch = |schema, baseline, raw| match RocJson.decode(raw) {
     Err(_) => Err(InvalidSettings)
     Ok(doc) => match RocJson.as_object(doc) {
@@ -261,6 +250,7 @@ apply_json_patch = |schema, baseline, raw| match RocJson.decode(raw) {
     }
 }
 
+apply_kv_patch : List(Settings.Field), List(Settings.Entry), Str -> Try(List(Settings.Entry), [InvalidSettings, UnknownField(Str), InvalidValue(Str)])
 apply_kv_patch = |schema, baseline, raw| {
     words = Tokens.words(raw)
     if List.is_empty(words) {
@@ -294,6 +284,7 @@ apply_kv_patch = |schema, baseline, raw| {
     }
 }
 
+validate_json_value : Settings.FieldKind, RocJson -> Try(Settings.SettingValue, [BadVal])
 validate_json_value = |kind, raw| match kind {
     BoolField(_) => match RocJson.as_bool(raw) {
         Ok(b) => Ok(BoolVal(b))
@@ -316,6 +307,7 @@ validate_json_value = |kind, raw| match kind {
     }
 }
 
+validate_str_value : Settings.FieldKind, Str -> Try(Settings.SettingValue, [BadVal])
 validate_str_value = |kind, raw| match kind {
     BoolField(_) =>
         if raw == "true" { Ok(BoolVal(Bool.True)) }
@@ -333,6 +325,7 @@ validate_str_value = |kind, raw| match kind {
         else { Err(BadVal) }
 }
 
+parse_i64 : Str -> Try(I64, [InvalidInt])
 parse_i64 = |text| {
     if Str.starts_with(text, "-") {
         rest = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), 1))
@@ -352,6 +345,7 @@ parse_i64 = |text| {
     }
 }
 
+split_kv : Str -> Try({ key : Str, value : Str }, [InvalidPair])
 split_kv = |word| {
     bytes = Str.to_utf8(word)
     idx = find_byte(bytes, 61, 0, List.len(bytes))
@@ -364,12 +358,14 @@ split_kv = |word| {
     }
 }
 
+find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, target, i, n| {
     if i >= n { n }
     else if (List.get(bytes, i) ?? 0) == target { i }
     else { find_byte(bytes, target, i + 1, n) }
 }
 
+has_duplicate_json_keys : List({ key : Str, value : RocJson }) -> Bool
 has_duplicate_json_keys = |pairs| {
     List.fold(pairs, { seen: [], dup: Bool.False }, |acc, pair| {
         if acc.dup {
@@ -382,37 +378,45 @@ has_duplicate_json_keys = |pairs| {
     }).dup
 }
 
+sync_with_schema : List(Settings.Field), List(Settings.Entry) -> List(Settings.Entry)
 sync_with_schema = |schema, entries| List.map(schema, |field| match find_entry(entries, field.key) {
     Ok(entry) => entry
     Err(_) => { key: field.key, value: default_value(field.kind) }
 })
 
+upsert_entry : List(Settings.Entry), Str, Settings.SettingValue -> List(Settings.Entry)
 upsert_entry = |entries, key, value| List.map(entries, |entry|
     if entry.key == key { { key, value } } else { entry }
 )
 
+find_field : List(Settings.Field), Str -> Try(Settings.Field, [Missing])
 find_field = |schema, key| match List.find_first(schema, |f| f.key == key) {
     Ok(f) => Ok(f)
     Err(_) => Err(Missing)
 }
 
+find_entry : List(Settings.Entry), Str -> Try(Settings.Entry, [Missing])
 find_entry = |entries, key| match List.find_first(entries, |e| e.key == key) {
     Ok(e) => Ok(e)
     Err(_) => Err(Missing)
 }
 
+value_label : Settings.SettingValue -> Str
 value_label = |val| match val {
     BoolVal(b) => if b { "true" } else { "false" }
     IntVal(v) => I64.to_str(v)
     StrVal(s) => s
 }
 
+sort_entries : List(Settings.Entry) -> List(Settings.Entry)
 sort_entries = |entries| List.fold(entries, [], insert_sorted)
 
+insert_sorted : List(Settings.Entry), Settings.Entry -> List(Settings.Entry)
 insert_sorted = |sorted, entry| {
     insert_at(sorted, entry, 0, List.len(sorted))
 }
 
+insert_at : List(Settings.Entry), Settings.Entry, U64, U64 -> List(Settings.Entry)
 insert_at = |sorted, entry, idx, n| {
     if idx >= n {
         List.append(sorted, entry)
@@ -426,8 +430,10 @@ insert_at = |sorted, entry, idx, n| {
     }
 }
 
+str_less : Str, Str -> Bool
 str_less = |a, b| bytes_less(Str.to_utf8(a), Str.to_utf8(b), 0)
 
+bytes_less : List(U8), List(U8), U64 -> Bool
 bytes_less = |left, right, idx| {
     la = List.len(left)
     lb = List.len(right)
@@ -520,4 +526,30 @@ expect {
         and Settings.dirty_count(schema, base) == 0
         and Settings.dirty_count(schema, cosmetic) == 1
         and Settings.compute_cohort(schema, cosmetic) == Settings.compute_cohort(schema, base)
+}
+
+# Unit expectations for has_field, cohort_keys, affects_cohort, dirty_count, and reset_all.
+expect {
+    schema : List(Settings.Field)
+    schema = [
+        { key: "sound", label: "Sound", kind: BoolField(Bool.True), affects_cohort: Bool.False },
+        { key: "speed", label: "Speed", kind: IntRangeField({ default: 2, min: 1, max: 5 }), affects_cohort: Bool.True },
+        { key: "mode", label: "Mode", kind: EnumField({ default: "classic", options: ["classic", "timed"] }), affects_cohort: Bool.True },
+    ]
+    base = Settings.defaults(schema)
+    patched = match Settings.apply_patch(schema, base, "sound=false speed=4") {
+        Ok(next) => next
+        Err(_) => base
+    }
+    wiped = Settings.reset_all(schema)
+    Settings.has_field(schema, "speed") and
+        Settings.has_field(schema, "unknown") == Bool.False and
+        Settings.cohort_keys(schema) == ["speed", "mode"] and
+        Settings.affects_cohort(schema, "mode") and
+        Settings.affects_cohort(schema, "sound") == Bool.False and
+        Settings.affects_cohort(schema, "missing") == Bool.False and
+        Settings.dirty_count(schema, base) == 0 and
+        Settings.dirty_count(schema, patched) == 2 and
+        Settings.dirty_count(schema, wiped) == 0 and
+        Settings.is_default(schema, wiped)
 }

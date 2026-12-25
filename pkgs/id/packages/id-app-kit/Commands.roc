@@ -104,7 +104,7 @@ Commands := {}.{
     ## or JSON control objects ({"cmd":"pause"}, {"cap":"time.tick",...}).
     parse_host_control : Str -> HostControl
     parse_host_control = |raw| {
-        if Str.count_utf8_bytes(raw) > max_control_bytes {
+        if Str.count_utf8_bytes(raw) > 4096 {
             Unknown
         } else {
             trimmed = Str.trim(Line.sanitize(raw))
@@ -125,36 +125,14 @@ Commands := {}.{
         _ => Bool.True
     }
 
-    ## Report whether a decoded host control changes session lifecycle state.
-    is_lifecycle_control : HostControl -> Bool
-    is_lifecycle_control = |control| match control {
-        Pause => Bool.True
-        Resume => Bool.True
-        Restart(_) => Bool.True
-        _ => Bool.False
-    }
-
-    ## Report whether a decoded host control advances simulation or frame stepping.
-    is_step_control : HostControl -> Bool
-    is_step_control = |control| match control {
-        NextTick => Bool.True
-        Tick(_) => Bool.True
-        FrameStep(_) => Bool.True
-        _ => Bool.False
-    }
-
-    ## For apps in which missing and empty arguments are equivalent.
-    arg : List(Str), U64 -> Str
-    arg = |words, index| Tokens.arg(words, index)
-
-    ## True when a parsed host control is recognized (anything other than Unknown).
+    ## Report whether a parsed host control is recognized (not Unknown).
     is_known_control : HostControl -> Bool
     is_known_control = |control| match control {
         Unknown => Bool.False
         _ => Bool.True
     }
 
-    ## True when a host control advances simulation or frame time.
+    ## Report whether a host control advances simulation or frame state.
     is_step_control : HostControl -> Bool
     is_step_control = |control| match control {
         NextTick => Bool.True
@@ -163,7 +141,7 @@ Commands := {}.{
         _ => Bool.False
     }
 
-    ## True when a host control transitions run lifecycle state.
+    ## Report whether a host control changes app run lifecycle (pause, resume, restart).
     is_lifecycle_control : HostControl -> Bool
     is_lifecycle_control = |control| match control {
         Pause => Bool.True
@@ -172,7 +150,7 @@ Commands := {}.{
         _ => Bool.False
     }
 
-    ## Canonical snake_case label for logging, telemetry, and cross-host parity.
+    ## Canonical wire name for a decoded HostControl value.
     control_name : HostControl -> Str
     control_name = |control| match control {
         Pause => "pause"
@@ -184,8 +162,13 @@ Commands := {}.{
         FrameStep(_) => "frame"
         Unknown => "unknown"
     }
+
+    ## For apps in which missing and empty arguments are equivalent.
+    arg : List(Str), U64 -> Str
+    arg = |words, index| Tokens.arg(words, index)
 }
 
+parse_json_control : Str -> Commands.HostControl
 parse_json_control = |raw| match RocJson.decode(raw) {
     Err(_) => Unknown
     Ok(doc) => {
@@ -268,6 +251,7 @@ parse_json_control = |raw| match RocJson.decode(raw) {
     }
 }
 
+parse_text_control : Str -> Commands.HostControl
 parse_text_control = |trimmed| {
     if Str.starts_with(trimmed, "settings ") {
         rest = Str.trim(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(trimmed), 9)))
@@ -297,6 +281,7 @@ parse_text_control = |trimmed| {
     }
 }
 
+json_u64 : RocJson -> Try(U64, [InvalidUint])
 json_u64 = |value| match RocJson.as_number(value) {
     Ok(num) => canonical_u64(num)
     Err(_) => match RocJson.as_string(value) {
@@ -305,11 +290,13 @@ json_u64 = |value| match RocJson.as_number(value) {
     }
 }
 
+canonical_u64 : Str -> Try(U64, [InvalidUint])
 canonical_u64 = |text| match Decimal.parse(text, 0) {
     Ok(v) if v.to_str() == text => Ok(v)
     _ => Err(InvalidUint)
 }
 
+parse_line : Str -> [Reset, Example, Submit(List(Str))]
 parse_line = |line| {
     text = Str.trim(Line.sanitize(line))
     if text == "reset" {
@@ -322,6 +309,7 @@ parse_line = |line| {
 }
 
 ## A host can supply a line with or without its final LF or CRLF.
+without_terminator : List(U8) -> List(U8)
 without_terminator = |bytes| {
     if (List.last(bytes) ?? 0) == 10 {
         body = List.drop_last(bytes, 1)
@@ -356,3 +344,39 @@ expect Commands.read("a\nb", 32) == Multiline
 expect Commands.read("abcdef", 4) == TooLong
 expect Commands.read("reset\r\n", 32) == Reset
 expect Commands.read("example", 32) == Example
+
+# HostControl classification and canonical naming expectations.
+expect Commands.is_known_control(Commands.parse_host_control("pause")) == Bool.True
+expect Commands.is_known_control(Commands.parse_host_control("not_a_cmd")) == Bool.False
+expect Commands.is_step_control(Commands.parse_host_control("next_tick")) == Bool.True
+expect Commands.is_step_control(Commands.parse_host_control("tick 16")) == Bool.True
+expect Commands.is_step_control(Commands.parse_host_control("frame 1 2 3")) == Bool.True
+expect Commands.is_step_control(Commands.parse_host_control("pause")) == Bool.False
+expect Commands.is_lifecycle_control(Commands.parse_host_control("pause")) == Bool.True
+expect Commands.is_lifecycle_control(Commands.parse_host_control("resume")) == Bool.True
+expect Commands.is_lifecycle_control(Commands.parse_host_control("restart 42")) == Bool.True
+expect Commands.is_lifecycle_control(Commands.parse_host_control("tick 16")) == Bool.False
+expect Commands.control_name(Commands.parse_host_control("{\"cmd\":\"resume\"}")) == "resume"
+expect Commands.control_name(Commands.parse_host_control("settings mode=timed")) == "settings"
+expect Commands.control_name(Commands.parse_host_control("invalid")) == "unknown"
+
+# Parity: JSON tick/time.tick rejects malformed dt/interval values like text `tick <dt>`.
+expect Commands.parse_host_control("{\"cmd\":\"tick\"}") == Tick(0)
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":16}") == Tick(16)
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"bad\"}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"01\"}") == Unknown
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":\"bad\"}") == Unknown
+
+# Parity: JSON settings control requires a non-empty nested object when `settings` is present.
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":{\"mode\":\"timed\"}}") == SettingsDelta("{\"mode\":\"timed\"}")
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":{}}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":123}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":null}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":[]}") == Unknown
+
+seed_zero : U64
+seed_zero = 0
+
+host_participant : U64
+host_participant = 0

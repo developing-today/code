@@ -1,18 +1,11 @@
 ## Helpers for the world capability protocol.
 ##
-## A world program answers the server with `wants(model)`: a v1 JSON object
-## (`"v":1` optional for compatibility, must be `1` when present) with
-## `subscribe` and `requests` (bounds per `ABI.md`: 64 KiB total document, at
-## most 64 subscriptions, 64 requests, 4 distinct `time.tick` intervals, 8 KiB
-## serialized `args`, and 1–64 byte request IDs and capability names).
-##
-## Each request carries a program-chosen `id`; the server answers under
-## participant `0` with `{"cap":"result","id":...,"ok":true,"value":...}` or
-## `{"cap":"result","id":...,"ok":false,"error":...}` using stable refusal
-## codes (`cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`,
-## `outside_ceiling`, `result_too_large`). Apps otherwise re-derive the same
-## bookkeeping — ids, pending lists, result matching, argument documents — in
-## every program. This module keeps that in one place.
+## A world program answers the server with `wants(model)`: a JSON object with
+## `subscribe` and `requests`. Each request carries a program-chosen `id`; the
+## server answers with `{"cap":"result","id":...,"ok":true,"value":...}` or
+## `{"cap":"result","id":...,"ok":false,"error":...}`. Apps otherwise re-derive
+## the same bookkeeping — ids, pending lists, result matching, argument
+## documents — in every program. This module keeps that in one place.
 ##
 ## Everything here is pure; the app owns its model and decides when to send.
 ##
@@ -50,11 +43,9 @@ RocCap := {
 	empty : RocCap
 	empty = { next: 0, pending: [] }
 
-	## Reserve the next request id under `cap`. Build the document with one of
-	## the `*_request` helpers (`chat_request`, `now_request`, `players_request`,
-	## `world_request`, `history_request`, `records_request`,
-	## `schedule_at_request`, `schedule_cancel_request`), then pass it to
-	## `attach` so `requests` can re-announce it after replay.
+	## Reserve the next request id under `cap`. Build the document with
+	## `chat_request`/`now_request`/`players_request`/`world_request`, then pass
+	## it to `attach` so `requests` can re-announce it after replay.
 	issue : RocCap, Str -> { session : RocCap, id : Str }
 	issue = |session, cap| {
 		id = Str.concat("r", session.next.to_str())
@@ -239,9 +230,6 @@ RocCap := {
 	## Whether a specific request `id` is currently outstanding.
 	is_pending : RocCap, Str -> Bool
 	is_pending = |session, id| List.any(session.pending, |entry| entry.id == id)
-	## The number of outstanding requests in this session.
-	pending_count : RocCap -> U64
-	pending_count = |session| List.len(session.pending)
 
 	## Whether request `id` is currently outstanding.
 	has_pending : RocCap, Str -> Bool
@@ -271,6 +259,8 @@ RocCap := {
 	pending_for_cap = |session, cap|
 		List.map(List.keep_if(session.pending, |entry| entry.cap == cap), |entry| entry.id)
 
+	## Encode `wants_document` to JSON text, falling back to an empty wants
+	## envelope if encoding exceeds the output budget.
 	wants_json : List(Str), RocCap -> Str
 	wants_json = |subscriptions, session| match RocJson.encode(wants_document(subscriptions, session)) {
 		Ok(text) => text
@@ -468,3 +458,4 @@ expect RocCap.beat_subscription(Bool.False, 250) == "{\"v\":1,\"subscribe\":[],\
 expect RocCap.is_beat("tick") and RocCap.is_beat("time.tick")
 expect RocCap.is_beat("{\"cap\":\"time.tick\"}") and !RocCap.is_beat("{\"cap\":\"chat.say\"}")
 expect !RocCap.is_beat("hello")
+

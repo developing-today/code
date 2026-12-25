@@ -27,10 +27,10 @@ Equipment := {}.{
     ## or a gear item supplied for a different slot rather than masking it.
     project : List(Slot), List(Gear), List(Assignment) -> Try(List(Row), Failure)
     project = |slots, inventory, assignments| {
-        if List.len(slots) > max_slots or List.len(inventory) > max_inventory or List.len(assignments) > max_slots {
+        if List.len(slots) > 12 or List.len(inventory) > 48 or List.len(assignments) > 12 {
             Err(Failure.TooManyRows)
-        } else if List.any(slots, |slot| !valid_text(slot.id, max_id_bytes) or !valid_text(slot.label, max_label_bytes)) or
-            List.any(inventory, |gear| !valid_text(gear.id, max_id_bytes) or !valid_text(gear.label, max_label_bytes)) {
+        } else if List.any(slots, |slot| !valid_text(slot.id, 48) or !valid_text(slot.label, 160)) or
+            List.any(inventory, |gear| !valid_text(gear.id, 48) or !valid_text(gear.label, 160)) {
             Err(Failure.BadText)
         } else {
             slot_ids = List.fold(slots, Dict.empty(), |known, slot| Dict.insert(known, slot.id, Bool.True))
@@ -133,6 +133,7 @@ Equipment := {}.{
     }
 }
 
+valid_text : Str, U64 -> Bool
 valid_text = |text, cap| List.len(Str.to_utf8(text)) <= cap and Str.trim(text) != ""
 
 expect {

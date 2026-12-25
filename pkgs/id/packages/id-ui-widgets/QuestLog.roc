@@ -151,10 +151,7 @@ QuestLog := {}.{
     ## Count of pinned rows currently displayed on the projected page.
     pinned_count : Page -> U64
     pinned_count = |page| List.len(List.keep_if(page.rows, |entry| entry.pinned))
-
-    ## Count how many rows on the current page are pinned.
-    pinned_count : Page -> U64
-    pinned_count = |page| List.fold(page.rows, 0, |count, entry| if entry.pinned { count + 1 } else { count })
+}
 
     ## Look up a quest entry by ID within a projected page.
     find_on_page : Page, Str -> Try(Entry, [NotFound])
@@ -178,6 +175,7 @@ OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, c
 
 AdjacentRow := { entry : QuestLog.Entry, index : U64 }.{}
 
+adjacent_index : List(QuestLog.Entry), Str, QuestLog.Direction -> Try(AdjacentRow, QuestLog.NavigateFailure)
 adjacent_index = |matches, anchor, direction| {
     count = List.len(matches)
     indexed = List.map_with_index(matches, |entry, i| { entry, i })
@@ -196,6 +194,7 @@ adjacent_index = |matches, anchor, direction| {
     }
 }
 
+ordered_quests : List(QuestLog.Entry), QuestLog.Filter, U64 -> Try(OrderedQuests, QuestLog.Failure)
 ordered_quests = |entries, filter, limit| {
     if List.len(entries) > QuestLog.max_entries { Err(QuestLog.Failure.TooManyEntries) }
     else if limit == 0 or limit > QuestLog.max_page_size { Err(QuestLog.Failure.BadPageSize) }
@@ -227,6 +226,7 @@ ordered_quests = |entries, filter, limit| {
     }
 }
 
+project_page : OrderedQuests, U64, U64 -> QuestLog.Page
 project_page = |ordered, offset, limit| {
     total_matches = List.len(ordered.matches)
     start = if offset > total_matches { total_matches } else { offset }
@@ -235,16 +235,18 @@ project_page = |ordered, offset, limit| {
         total_matches, remaining: total_matches - start - List.len(rows) }
 }
 
+is_current : QuestLog.Status -> Bool
 is_current = |status| match status {
     QuestLog.Status.Active | QuestLog.Status.Ready => Bool.True
     _ => Bool.False
 }
 
+valid : QuestLog.Entry -> Bool
 valid = |entry| {
     id_bytes = List.len(Str.to_utf8(entry.id))
     title_bytes = List.len(Str.to_utf8(entry.title))
-    id_bytes > 0 and id_bytes <= QuestLog.max_id_bytes and title_bytes > 0 and title_bytes <= QuestLog.max_title_bytes and
-        entry.objectives_total <= QuestLog.max_objectives and entry.objectives_done <= entry.objectives_total
+    id_bytes > 0 and id_bytes <= 64 and title_bytes > 0 and title_bytes <= 160 and
+        entry.objectives_total <= 99 and entry.objectives_done <= entry.objectives_total
 }
 
 expect {
@@ -325,4 +327,23 @@ expect {
             Err(QuestLog.LocateFailure.Projection(QuestLog.Failure.BadPageSize)) => Bool.True
             _ => Bool.False
         }
+}
+
+expect {
+    secret : QuestLog.Entry
+    secret = { id: "q0", title: "Secret", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 0 }
+    active : QuestLog.Entry
+    active = { id: "q1", title: "Main", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 1, objectives_total: 4 }
+    ready : QuestLog.Entry
+    ready = { id: "q2", title: "Pinned", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 2, objectives_total: 2 }
+    page = QuestLog.project([secret, active, ready], QuestLog.Filter.All, 0, 10) ?? crash "all page"
+    QuestLog.is_hidden(secret)
+        and !QuestLog.is_ready(secret)
+        and QuestLog.progress_percent(secret) == 0
+        and QuestLog.objectives_remaining(active) == 3
+        and QuestLog.progress_percent(active) == 25
+        and QuestLog.is_ready(ready)
+        and QuestLog.objectives_remaining(ready) == 0
+        and QuestLog.progress_percent(ready) == 100
+        and QuestLog.pinned_count(page) == 1
 }
