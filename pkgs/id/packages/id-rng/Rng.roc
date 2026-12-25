@@ -406,25 +406,6 @@ Rng := {}.{
         }
     }
 
-    ## Choose a single element from a non-empty list using `draw_index`.
-    choose : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList])
-    choose = |state, items| match List.get(items, 0) {
-        Err(_) => Err(EmptyList)
-        Ok(fallback) => match draw_index(state, List.len(items)) {
-            Err(_) => Err(EmptyList)
-            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
-        }
-    }
-
-    ## Deal an entire deck without replacement using unbiased rejection sampling.
-    ## Full-deck companion to `balanced_deal_prefix` (matching `legacy_deal_order`).
-    balanced_deal_order : U64, List(a) -> Try({ state : U64, cards : List(a) }, [TooManyCards, RejectionLimitAt(U64)])
-    balanced_deal_order = |state, items| match balanced_deal_prefix(state, items, List.len(items)) {
-        Ok(result) => Ok({ state: result.state, cards: result.cards })
-        Err(TooManyCards) => Err(TooManyCards)
-        Err(RejectionLimitAt(index)) => Err(RejectionLimitAt(index))
-        Err(TooManyDraws) => Err(TooManyCards)
-    }
 }
 
 expect {

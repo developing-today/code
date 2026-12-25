@@ -125,27 +125,9 @@ RocText := {}.{
 			text
 		}
 
-	## Whether `text` contains only ASCII whitespace (or is empty).
-	is_blank : Str -> Bool
-	is_blank = |text| trim(text) == ""
-
 	## Split on newlines and keep only lines that contain non-whitespace text.
 	non_empty_lines : Str -> List(Str)
 	non_empty_lines = |text| List.keep_if(lines(text), |line| !is_blank(line))
-	ends_with = |text, suffix| has_suffix_bytes(Str.to_utf8(text), Str.to_utf8(suffix))
-
-	## `text` without `suffix` when it ends with it, otherwise `text`.
-	drop_suffix : Str, Str -> Str
-	drop_suffix = |text, suffix| {
-		haystack = Str.to_utf8(text)
-		needle = Str.to_utf8(suffix)
-		if has_suffix_bytes(haystack, needle) {
-			text_of(List.sublist(haystack, { start: 0, len: List.len(haystack) - List.len(needle) }))
-		} else {
-			text_of(haystack)
-		}
-	}
-
 	## Whether `text` contains `needle`.
 	contains : Str, Str -> Bool
 	contains = |text, needle| Str.contains(text, needle)
