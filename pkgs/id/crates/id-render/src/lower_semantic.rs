@@ -1362,7 +1362,8 @@ fn lower_html_node(
                     "<div class=\"id-split\" data-direction=\"{}\">",
                     escape_html(dir)
                 );
-                write_html_wrapped("div", &open, None, children, opts, out);
+                lower_html_body(None, children, opts, out);
+                out.push_str("</div>");
             }
             "status-bar" => {
                 out.push_str("<footer class=\"id-status-bar\" role=\"status\">");
@@ -2296,15 +2297,19 @@ fn lower_gopher_node(
                     sanitize_gopher_field(fb)
                 );
             }
-            "divider" => out_lines.push(format!("{pad}---")),
+            "divider" => out.push_str("i---\tfake\t(NULL)\t0\r\n"),
             _ => {
                 if let Some(title) = attr_non_empty(attrs, "title") {
-                    out_lines.push(format!("{pad}== {} ==", strip_ansi_and_ctrl(title)));
+                    let _ = write!(
+                        out,
+                        "i=== {} ===\tfake\t(NULL)\t0\r\n",
+                        sanitize_gopher_field(title)
+                    );
                 }
                 if let Some(t) = text {
-                    let clean = strip_ansi_and_ctrl(t);
+                    let clean = sanitize_gopher_field(t);
                     if !clean.trim().is_empty() {
-                        out_lines.push(format!("{pad}{clean}"));
+                        let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
                     }
                 }
                 for child in children {
@@ -2956,6 +2961,52 @@ mod tests {
                 c as u32
             );
         }
+    }
+
+    #[test]
+    fn split_emits_one_balanced_wrapper_for_both_direction_spellings() {
+        for key in ["dir", "direction"] {
+            let node = SemanticDocNode::Element {
+                kind: "split".into(),
+                attrs: BTreeMap::from([(key.into(), "v".into())]),
+                text: None,
+                children: vec![SemanticDocNode::Text("A & B".into())],
+            };
+            let mut out = String::new();
+            lower_html_node(&node, &HtmlLowerOptions::default(), &mut out);
+            assert_eq!(
+                out,
+                "<div class=\"id-split\" data-direction=\"v\">A &amp; B</div>"
+            );
+        }
+    }
+
+    #[test]
+    fn gopher_fallback_emits_one_info_record_per_field_and_divider() {
+        let doc = SemanticDoc {
+            title: String::new(),
+            actions: vec![],
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::from([("title".into(), "A\tB".into())]),
+                text: Some("C\r\nD".into()),
+                children: vec![SemanticDocNode::Element {
+                    kind: "divider".into(),
+                    attrs: BTreeMap::new(),
+                    text: None,
+                    children: vec![],
+                }],
+            },
+        };
+        assert_eq!(
+            lower_semantic_gopher(&doc, &GopherLowerOptions::default()),
+            concat!(
+                "i=== A B ===\tfake\t(NULL)\t0\r\n",
+                "iC D\tfake\t(NULL)\t0\r\n",
+                "i---\tfake\t(NULL)\t0\r\n",
+                ".\r\n"
+            )
+        );
     }
 
     #[test]
