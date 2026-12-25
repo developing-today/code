@@ -41,6 +41,11 @@ Model : {
     seed_count : U64,
     age_years : U64,
     viability_percent : U64,
+    challenge_round : U64,
+    challenge_score : U64,
+    challenge_attempts : U64,
+    challenge_round_attempts : U64,
+    challenge_done : Bool,
     message : Str,
     ok : Bool,
 }
@@ -51,7 +56,7 @@ ShiftResult : { ok : Bool, value : Recurrence.Date }
 
 title = "Seed Germination Planner"
 app_id = "seed-germination-planner"
-help = "plan LAST-FROST WEEKS GERMINATION-DAYS MATURITY-DAYS SEEDS VIABILITY AGE. Example: plan 2026-04-15 8 7 65 50 85 2"
+help = "plan LAST-FROST WEEKS GERMINATION-DAYS MATURITY-DAYS SEEDS VIABILITY AGE. Example: plan 2026-04-15 8 7 65 50 85 2. Or type challenge for a 3-round goal loop, then hint and next."
 
 init : U64 -> Model
 init = |_seed| {
@@ -66,7 +71,12 @@ init = |_seed| {
     seed_count: 0,
     age_years: 0,
     viability_percent: 0,
-    message: "Use help or try the worked example.",
+    challenge_round: 0,
+    challenge_score: 0,
+    challenge_attempts: 0,
+    challenge_round_attempts: 0,
+    challenge_done: Bool.False,
+    message: "Use help, try the worked example, or type challenge.",
     ok: Bool.True,
 }
 
@@ -79,31 +89,120 @@ panel = |model| { app_id, title, lines: lines(model), message: model.message, ok
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
+button_row = "[Challenge] [Hint] [Next] [Help] [Reset]"
+
 layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| Panel.render(panel(model), [
-    { id: "example", action: "example", label: "Try worked example" },
-    { id: "help", action: "help", label: "How to use" },
-    { id: "reset", action: "reset", label: "Clear plan" },
-])
+layout = |model, _width, _height| {
+    rendered = Panel.render(panel(model), [
+        { id: "challenge", action: "challenge", label: "Start challenge" },
+        { id: "hint", action: "hint", label: "Get a hint" },
+        { id: "next", action: "next", label: "Bank round / next" },
+        { id: "example", action: "example", label: "Try worked example" },
+        { id: "help", action: "help", label: "How to use" },
+        { id: "reset", action: "reset", label: "Clear plan" },
+    ])
+    "${rendered}\n${button_row}"
+}
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n${button_row}"
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 lines : Model -> List(Str)
-lines = |model| if !model.planned {
-    []
-} else {
-    [
-        "Last frost: ${format_date(model.last_frost)}",
-        "Indoor sow date: ${format_date(model.sow_date)} (${model.indoor_weeks.to_str()} weeks before last frost)",
-        "Expected germination: ${format_date(model.germination_date)} (${model.germination_days.to_str()} days after sowing)",
-        "Approximate maturity: ${format_date(model.maturity_date)} (${model.maturity_days.to_str()} days after last frost)",
-        "Expected seedlings: ${expected_seedlings(model).to_str()} of ${model.seed_count.to_str()}",
-        "Packet age: ${model.age_years.to_str()} years; current viability: ${model.viability_percent.to_str()}%",
-    ]
+lines = |model| {
+    base = if !model.planned {
+        []
+    } else {
+        [
+            "Last frost: ${format_date(model.last_frost)}",
+            "Indoor sow date: ${format_date(model.sow_date)} (${model.indoor_weeks.to_str()} weeks before last frost)",
+            "Expected germination: ${format_date(model.germination_date)} (${model.germination_days.to_str()} days after sowing)",
+            "Approximate maturity: ${format_date(model.maturity_date)} (${model.maturity_days.to_str()} days after last frost)",
+            "Expected seedlings: ${expected_seedlings(model).to_str()} of ${model.seed_count.to_str()}",
+            "Packet age: ${model.age_years.to_str()} years; current viability: ${model.viability_percent.to_str()}%",
+        ]
+    }
+    List.concat(base, challenge_lines(model))
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if model.challenge_round == 0 {
+        []
+    } else if model.challenge_done {
+        verdict = if model.challenge_score >= 200 { "You win! Type challenge to play again, or reset." } else { "You lose this time. Type challenge to retry." }
+        [
+            "Challenge complete: score ${model.challenge_score.to_str()} pts, grade ${grade_text(model.challenge_score)}",
+            verdict,
+        ]
+    } else {
+        status = if !model.planned {
+            "Status: enter a plan to chase the goal; hint helps."
+        } else if target_met(model) {
+            "Status: target met! Type next to bank ${bank_points(model).to_str()} pts."
+        } else if model.viability_percent < 60 {
+            "Danger: viability under 60% wastes seed; raise it or sow more."
+        } else {
+            "Warning: target not met yet (${expected_seedlings(model).to_str()} seedlings). Try hint."
+        }
+        [
+            "Challenge round ${model.challenge_round.to_str()}/3: score ${model.challenge_score.to_str()} pts, attempts ${model.challenge_attempts.to_str()}",
+            "Goal: ${goal_text(model.challenge_round)}",
+            status,
+        ]
+    }
+}
+
+goal_text : U64 -> Str
+goal_text = |round_num| match round_num {
+    1 => "40+ seedlings, 80%+ viability, 6+ weeks indoors"
+    2 => "90+ seedlings, 90%+ viability, germ. 7d-, maturity 70d-"
+    _ => "180+ seedlings, 95%+ viability, 10+ wks, maturity 60d-, age 1-"
+}
+
+hint_text : U64 -> Str
+hint_text = |round_num| match round_num {
+    1 => "Hint: example wins: plan 2026-04-15 8 7 65 50 85 2, then next."
+    2 => "Hint: sow more fresh seed: plan 2026-04-15 8 7 65 100 90 2, then next."
+    _ => "Hint: go big and fresh: plan 2026-04-15 10 7 60 200 95 1, then next."
+}
+
+base_points : U64 -> U64
+base_points = |round_num| match round_num {
+    1 => 100
+    2 => 150
+    _ => 200
+}
+
+bank_points : Model -> U64
+bank_points = |model| {
+    extra = if model.challenge_round_attempts > 1 { model.challenge_round_attempts - 1 } else { 0 }
+    penalty = extra * 10
+    base = base_points(model.challenge_round)
+    if penalty + 25 >= base { 25 } else { base - penalty }
+}
+
+grade_text : U64 -> Str
+grade_text = |score| {
+    if score >= 400 { "S" }
+    else if score >= 300 { "A" }
+    else if score >= 200 { "B" }
+    else { "C" }
+}
+
+target_met : Model -> Bool
+target_met = |model| {
+    if !model.planned or model.challenge_round == 0 or model.challenge_done {
+        Bool.False
+    } else if model.challenge_round == 1 {
+        expected_seedlings(model) >= 40 and model.viability_percent >= 80 and model.indoor_weeks >= 6
+    } else if model.challenge_round == 2 {
+        expected_seedlings(model) >= 90 and model.viability_percent >= 90 and model.germination_days <= 7 and model.maturity_days <= 70
+    } else {
+        expected_seedlings(model) >= 180 and model.viability_percent >= 95 and model.indoor_weeks >= 10 and model.maturity_days <= 60 and model.age_years <= 1
+    }
 }
 
 update : Model, U64, Str -> Model
@@ -119,9 +218,78 @@ update = |model, _process_id, raw| match Commands.read(raw, 160) {
 example : Model -> Model
 example = |model| apply(model, ["plan", "2026-04-15", "8", "7", "65", "50", "85", "2"])
 
+start_challenge : Model -> Model
+start_challenge = |model| {
+    ..model,
+    challenge_round: 1,
+    challenge_score: 0,
+    challenge_attempts: 0,
+    challenge_round_attempts: 0,
+    challenge_done: Bool.False,
+    ok: Bool.True,
+    message: "Challenge round 1/3: ${goal_text(1)}. Enter a plan, or type hint.",
+}
+
+show_hint : Model -> Model
+show_hint = |model| {
+    if model.challenge_round == 0 {
+        { ..model, ok: Bool.True, message: "Hint: type challenge to start, or example for a worked plan." }
+    } else if model.challenge_done {
+        { ..model, ok: Bool.True, message: "Hint: type challenge to play again for a better grade." }
+    } else {
+        { ..model, ok: Bool.True, message: hint_text(model.challenge_round) }
+    }
+}
+
+next_round : Model -> Model
+next_round = |model| {
+    if model.challenge_round == 0 {
+        Commands.fail(model, "No challenge yet. Type challenge to start round 1.")
+    } else if model.challenge_done {
+        { ..model, ok: Bool.True, message: "Challenge complete: grade ${grade_text(model.challenge_score)}. Type challenge to retry." }
+    } else if !target_met(model) {
+        penalized = if model.challenge_score >= 10 { model.challenge_score - 10 } else { 0 }
+        {
+            ..model,
+            challenge_score: penalized,
+            ok: Bool.False,
+            message: "Warning: goal not met, -10 pts. Goal: ${goal_text(model.challenge_round)}. Try hint.",
+        }
+    } else {
+        banked = model.challenge_score + bank_points(model)
+        if model.challenge_round >= 3 {
+            verdict = if banked >= 200 { "You win!" } else { "You lose this time." }
+            {
+                ..model,
+                challenge_score: banked,
+                challenge_round_attempts: 0,
+                challenge_done: Bool.True,
+                ok: Bool.True,
+                message: "${verdict} Final score ${banked.to_str()} pts, grade ${grade_text(banked)}.",
+            }
+        } else {
+            upcoming = model.challenge_round + 1
+            {
+                ..model,
+                challenge_round: upcoming,
+                challenge_score: banked,
+                challenge_round_attempts: 0,
+                ok: Bool.True,
+                message: "Round banked! Score ${banked.to_str()} pts. Round ${upcoming.to_str()}/3: ${goal_text(upcoming)}",
+            }
+        }
+    }
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if Commands.arg(words, 0) != "plan" or List.len(words) != 8 {
+    if Commands.arg(words, 0) == "challenge" and List.len(words) == 1 {
+        start_challenge(model)
+    } else if Commands.arg(words, 0) == "hint" and List.len(words) == 1 {
+        show_hint(model)
+    } else if Commands.arg(words, 0) == "next" and List.len(words) == 1 {
+        next_round(model)
+    } else if Commands.arg(words, 0) != "plan" or List.len(words) != 8 {
         Commands.fail(model, help)
     } else {
         frost = parse_date(Commands.arg(words, 1))
@@ -142,7 +310,8 @@ apply = |model, words| {
             if !sow.ok or !germ_date.ok or !maturity_date.ok {
                 Commands.fail(model, "The schedule falls outside the supported calendar range.")
             } else {
-                {
+                in_challenge = model.challenge_round > 0 and !model.challenge_done
+                candidate = {
                     planned: Bool.True,
                     last_frost: frost.value,
                     sow_date: sow.value,
@@ -154,8 +323,22 @@ apply = |model, words| {
                     seed_count: seeds.value,
                     age_years: age.value,
                     viability_percent: viability.value,
+                    challenge_round: model.challenge_round,
+                    challenge_score: model.challenge_score,
+                    challenge_attempts: if in_challenge { model.challenge_attempts + 1 } else { model.challenge_attempts },
+                    challenge_round_attempts: if in_challenge { model.challenge_round_attempts + 1 } else { model.challenge_round_attempts },
+                    challenge_done: model.challenge_done,
                     message: "Current viability is the packet's estimated germination rate at its recorded age.",
                     ok: Bool.True,
+                }
+                if in_challenge and target_met(candidate) {
+                    { ..candidate, message: "Target met! Type next to bank ${bank_points(candidate).to_str()} pts." }
+                } else if in_challenge and viability.value < 60 {
+                    { ..candidate, message: "Danger: low viability. Goal: ${goal_text(model.challenge_round)}. Try hint." }
+                } else if in_challenge {
+                    { ..candidate, message: "Warning: goal not met yet. Goal: ${goal_text(model.challenge_round)}. Try hint." }
+                } else {
+                    candidate
                 }
             }
         }
@@ -272,18 +455,66 @@ four_digits = |value| {
 two_digits : U64 -> Str
 two_digits = |value| if value < 10 { "0${value.to_str()}" } else { value.to_str() }
 
+challenge_suffix : Model -> Str
+challenge_suffix = |model| {
+    done_text = if model.challenge_done { "1" } else { "0" }
+    "challenge ${model.challenge_round.to_str()} ${model.challenge_score.to_str()} ${model.challenge_attempts.to_str()} ${model.challenge_round_attempts.to_str()} ${done_text}"
+}
+
 snapshot : Model -> Str
-snapshot = |model| if !model.planned { "" } else {
-    "plan ${format_date(model.last_frost)} ${model.indoor_weeks.to_str()} ${model.germination_days.to_str()} ${model.maturity_days.to_str()} ${model.seed_count.to_str()} ${model.viability_percent.to_str()} ${model.age_years.to_str()}"
+snapshot = |model| {
+    if model.challenge_round == 0 {
+        if !model.planned { "" } else {
+            "plan ${format_date(model.last_frost)} ${model.indoor_weeks.to_str()} ${model.germination_days.to_str()} ${model.maturity_days.to_str()} ${model.seed_count.to_str()} ${model.viability_percent.to_str()} ${model.age_years.to_str()}"
+        }
+    } else if !model.planned {
+        challenge_suffix(model)
+    } else {
+        "plan ${format_date(model.last_frost)} ${model.indoor_weeks.to_str()} ${model.germination_days.to_str()} ${model.maturity_days.to_str()} ${model.seed_count.to_str()} ${model.viability_percent.to_str()} ${model.age_years.to_str()} ${challenge_suffix(model)}"
+    }
+}
+
+with_challenge_fields : Model, List(Str), U64 -> Model
+with_challenge_fields = |base, words, offset| {
+    round_num = parse_number(Commands.arg(words, offset + 1))
+    score = parse_number(Commands.arg(words, offset + 2))
+    attempts = parse_number(Commands.arg(words, offset + 3))
+    round_attempts = parse_number(Commands.arg(words, offset + 4))
+    done = parse_number(Commands.arg(words, offset + 5))
+    if round_num.ok and score.ok and attempts.ok and round_attempts.ok and done.ok and round_num.value >= 1 and round_num.value <= 3 and score.value <= 450 and done.value <= 1 {
+        {
+            ..base,
+            challenge_round: round_num.value,
+            challenge_score: score.value,
+            challenge_attempts: attempts.value,
+            challenge_round_attempts: round_attempts.value,
+            challenge_done: done.value == 1,
+            message: "Plan restored.",
+            ok: Bool.True,
+        }
+    } else {
+        init(0)
+    }
 }
 
 restore : Str -> Model
 restore = |text| {
-    if text == "" or !Str.starts_with(text, "plan ") {
+    words = Str.split_on(text, " ")
+    if text == "" {
         init(0)
-    } else {
+    } else if Str.starts_with(text, "plan ") and List.len(words) == 8 {
         restored = update(init(0), 1, text)
         if restored.ok and snapshot(restored) == text { { ..restored, message: "Plan restored." } } else { init(0) }
+    } else if Str.starts_with(text, "plan ") and List.len(words) == 14 and Commands.arg(words, 8) == "challenge" {
+        plan_text = "plan ${Commands.arg(words, 1)} ${Commands.arg(words, 2)} ${Commands.arg(words, 3)} ${Commands.arg(words, 4)} ${Commands.arg(words, 5)} ${Commands.arg(words, 6)} ${Commands.arg(words, 7)}"
+        planned_model = update(init(0), 1, plan_text)
+        restored = with_challenge_fields(planned_model, words, 8)
+        if planned_model.ok and snapshot(restored) == text { restored } else { init(0) }
+    } else if Str.starts_with(text, "challenge ") and List.len(words) == 6 {
+        restored = with_challenge_fields(init(0), words, 0)
+        if snapshot(restored) == text { restored } else { init(0) }
+    } else {
+        init(0)
     }
 }
 
@@ -322,3 +553,40 @@ expect !update(init(0), 1, "plan 2026-04-15 53 7 65 50 85 2").ok
 expect !update(init(0), 1, "plan 2026-04-15 8 7 65 50 101 2").ok
 expect snapshot(update(fixture, 1, "plan 2026-02-29 8 7 65 50 85 2")) == snapshot(fixture)
 expect snapshot(update(fixture, 1, "reset")) == ""
+
+## Challenge loop: start, hint, known-good escalating sequence, grade, restore.
+challenge_start = update(init(0), 1, "challenge")
+expect challenge_start.challenge_round == 1
+expect Str.contains(stdio_view(challenge_start), "Challenge round 1/3: score 0 pts")
+expect Str.contains(view(challenge_start), "[Challenge] [Hint] [Next] [Help] [Reset]")
+expect Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
+expect Str.contains(update(challenge_start, 1, "hint").message, "plan 2026-04-15 8 7 65 50 85 2")
+expect !update(challenge_start, 1, "next").ok
+round1_plan = update(challenge_start, 1, "plan 2026-04-15 8 7 65 50 85 2")
+expect target_met(round1_plan)
+expect Str.contains(round1_plan.message, "Target met!")
+round2 = update(round1_plan, 1, "next")
+expect round2.challenge_round == 2
+expect round2.challenge_score == 100
+round2_plan = update(round2, 1, "plan 2026-04-15 8 7 65 100 90 2")
+expect target_met(round2_plan)
+round3 = update(round2_plan, 1, "next")
+expect round3.challenge_round == 3
+expect round3.challenge_score == 250
+round3_plan = update(round3, 1, "plan 2026-04-15 10 7 60 200 95 1")
+expect target_met(round3_plan)
+challenge_won = update(round3_plan, 1, "next")
+expect challenge_won.challenge_done
+expect challenge_won.challenge_score == 450
+expect grade_text(challenge_won.challenge_score) == "S"
+expect Str.contains(stdio_view(challenge_won), "Challenge complete: score 450 pts, grade S")
+expect Str.contains(challenge_won.message, "You win!")
+expect snapshot(restore(snapshot(round2_plan))) == snapshot(round2_plan)
+expect restore(snapshot(round2_plan)).challenge_score == 100
+expect snapshot(restore(snapshot(challenge_start))) == snapshot(challenge_start)
+expect snapshot(restore("plan 2026-04-15 8 7 65 50 85 2")) == "plan 2026-04-15 8 7 65 50 85 2"
+expect lines(restore("plan 2026-04-15 8 7 65 50 85 2")) == lines(fixture)
+weak_plan = update(challenge_start, 1, "plan 2026-04-15 2 7 65 10 40 5")
+expect !target_met(weak_plan)
+expect Str.contains(weak_plan.message, "Danger:")
+expect Str.contains(stdio_view(weak_plan), "Danger:")

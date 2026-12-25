@@ -35,12 +35,15 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   pack from R2. Read-only by construction: there is no receive-pack.
 - **Schedule**: `github-backup-rehost.timer`, daily 03:20 + 30m
   randomized delay (`Persistent=true`) on the laptop (after the 00:00
-  fetch, 01:30 R2 bundles and 02:15 mirror sync; before the 04:10
-  freshness probe). Registry row in `doc/fleet-schedule-registry.md`
-  (recorded as installed-but-disabled 2026-12-05 until the local mirror
-  plan covers all four fleet repos; note that
-  `../systemd/install-units.sh` currently enables all seven
-  `github-backup-*` timers unconditionally).
+  fetch, 02:15 mirror sync, and 02:30 Drive bundles via
+  `github-backup-drive.timer`, which replaced the retired 01:30
+  `github-backup-r2.timer` in `nixos/home/github-backup.nix`; before
+  the 04:10 freshness probe). Registry row in
+  `doc/fleet-schedule-registry.md` (recorded as installed-but-disabled
+  2026-12-05 until the local mirror plan covers all four fleet repos;
+  note that `../systemd/install-units.sh` still enables the legacy
+  seven `github-backup-*` timers unconditionally, including the retired
+  `github-backup-r2.timer`).
 - **Credentials**: the publisher uses a dedicated Object Read & Write
   R2 token scoped to `fleet-git-rehost` (`cloudflare.r2-rehost-*`). The
   `supabase-backups` bundle token cannot write this bucket.

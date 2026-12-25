@@ -17,6 +17,7 @@ Multi-platform Roc deterministic daily quote app (`roc-world`, `roc-web-wasm`, `
 - `add <text>`
 - `next`
 - `prev`
+- `quiz` / `play`, `hint`, `help`, `reset` (alias of `reset_corpus`) — the declared button row shown in the view/layout and stdio output is `[quiz] [hint] [next] [prev] [help] [reset]`, and every bracketed word is an accepted command
 - `clear_corpus`
 - `reset_corpus`
 - `oversize`
@@ -53,8 +54,11 @@ bash stdio/build.sh
 
 `play` starts a 10-round quiz: a quote is shown without its author and
 four author choices are offered as `[1]`-`[4]` buttons (guess by number
-or by author name). Correct pays 100 + streak bonus, `hint` (-25) reveals
-the author's initials, `skip` passes. Score 600+ wins (S/A/B/C/D grade);
+or by author name); `quiz` is an alias for `play`. Correct pays 100 +
+streak bonus (a `STREAK xN on fire!` callout appears at streak 3+),
+`hint` (-25) reveals the author's initials, `skip` passes, and a
+`DANGER` line warns near the end when the score is below winning pace.
+Score 600+ wins (`QUIZ WON`/`QUIZ LOST`, S/A/B/C/D grade);
 `play` again rematches. Authors are masked in the corpus list and banner
 while a quiz is live so the answer cannot leak. Quiz state is in
 records/snapshot (legacy snapshots restore with the quiz off).
