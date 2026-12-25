@@ -157,7 +157,10 @@ export function readJob(line) {
 
 /** The commands a filled-in job sends. */
 export function jobCommands({ commands, fields }, values = fields.map(field => field.start)) {
-  const clean = i => fields[i].large ? String(values[i]).replaceAll("\r", "") : String(values[i]).trim();
+  const clean = i => {
+    const raw = values[i] ?? "";
+    return fields[i].large ? String(raw).replaceAll("\r", "") : String(raw).trim();
+  };
   return commands.flatMap(pieces => {
     const many = pieces.find(piece => typeof piece === "number" && fields[piece].lines);
     const build = line => {
