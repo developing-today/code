@@ -195,9 +195,9 @@ Page := {}.{
     is_full : Window, U64 -> Bool
     is_full = |w, size| size > 0 and Page.count(w) == size
 
-    ## True when the inclusive row range `[first, last]` is non-empty and completely inside this window.
+    ## True when the inclusive row range `[low, high]` is non-empty and completely inside this window.
     contains_range : Window, U64, U64 -> Bool
-    contains_range = |w, first, last| first <= last and first >= w.start and last < w.end
+    contains_range = |w, low, high| low <= high and low >= w.start and high < w.end
 }
 
 expect match Page.window(0, 10, 0) {
