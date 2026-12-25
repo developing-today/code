@@ -55,6 +55,9 @@ pub const BUNDLE_HTML_PATH: &str = "/v1/apps/{app}/bundle.html";
 
 /// Hex digits of the content hash carried in asset URLs.
 const HASH_LEN: usize = 16;
+const MAX_CLIENT_ASSET_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CLIENT_ASSETS: usize = 128;
+const MAX_CLIENT_ASSETS_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How a multi-page app's pages reach the client (§4.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +118,99 @@ fn content_hash(bytes: &[u8]) -> String {
 /// Fails when the app has no folder, the path is not declared, or the
 /// file cannot be read or resolves outside the folder.
 pub fn read_asset(manifest: &RunManifest, path: &str) -> std::io::Result<Asset> {
+    read_asset_with_limit(manifest, path, MAX_CLIENT_ASSET_BYTES)
+}
+
+fn read_confined(root: &FsPath, path: &str, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+
+    let root = root.canonicalize()?;
+    let file = root.join(path).canonicalize()?;
+    if !file.starts_with(&root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{path:?} resolves outside the app folder"),
+        ));
+    }
+    let mut input = std::fs::File::open(file)?;
+    let mut bytes = Vec::new();
+    input
+        .by_ref()
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{path:?} exceeds the {max_bytes}-byte asset limit"),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Read every declared asset of `manifest`, in manifest order.
+///
+/// # Errors
+///
+/// Fails when any asset cannot be read.
+pub fn read_assets(manifest: &RunManifest) -> std::io::Result<Vec<Asset>> {
+    read_assets_with_limits(
+        manifest,
+        MAX_CLIENT_ASSETS,
+        MAX_CLIENT_ASSET_BYTES,
+        MAX_CLIENT_ASSETS_TOTAL_BYTES,
+    )
+}
+
+fn read_assets_with_limits(
+    manifest: &RunManifest,
+    max_assets: usize,
+    max_asset_bytes: u64,
+    max_total_bytes: u64,
+) -> std::io::Result<Vec<Asset>> {
+    read_assets_with_limits_and(
+        manifest,
+        max_assets,
+        max_asset_bytes,
+        max_total_bytes,
+        read_asset_with_limit,
+    )
+}
+
+fn read_assets_with_limits_and<F>(
+    manifest: &RunManifest,
+    max_assets: usize,
+    max_asset_bytes: u64,
+    max_total_bytes: u64,
+    mut read_asset: F,
+) -> std::io::Result<Vec<Asset>>
+where
+    F: FnMut(&RunManifest, &str, u64) -> std::io::Result<Asset>,
+{
+    if manifest.client_side.len() > max_assets {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("app declares more than {max_assets} client assets"),
+        ));
+    }
+
+    let mut total_bytes = 0_u64;
+    manifest
+        .client_side
+        .iter()
+        .map(|path| {
+            let remaining = max_total_bytes.saturating_sub(total_bytes);
+            let asset = read_asset(manifest, path, max_asset_bytes.min(remaining))?;
+            total_bytes = total_bytes.saturating_add(asset.bytes.len() as u64);
+            Ok(asset)
+        })
+        .collect()
+}
+
+fn read_asset_with_limit(
+    manifest: &RunManifest,
+    path: &str,
+    max_bytes: u64,
+) -> std::io::Result<Asset> {
     if !manifest.client_side.iter().any(|declared| declared == path) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -125,7 +221,7 @@ pub fn read_asset(manifest: &RunManifest, path: &str) -> std::io::Result<Asset> 
         .root
         .as_deref()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "app has no folder"))?;
-    let bytes = read_confined(root, path)?;
+    let bytes = read_confined(root, path, max_bytes)?;
     let hash = content_hash(&bytes);
     Ok(Asset {
         entry: AssetEntry {
@@ -138,31 +234,6 @@ pub fn read_asset(manifest: &RunManifest, path: &str) -> std::io::Result<Asset> 
     })
 }
 
-fn read_confined(root: &FsPath, path: &str) -> std::io::Result<Vec<u8>> {
-    let root = root.canonicalize()?;
-    let file = root.join(path).canonicalize()?;
-    if !file.starts_with(&root) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!("{path:?} resolves outside the app folder"),
-        ));
-    }
-    std::fs::read(file)
-}
-
-/// Read every declared asset of `manifest`, in manifest order.
-///
-/// # Errors
-///
-/// Fails when any asset cannot be read.
-pub fn read_assets(manifest: &RunManifest) -> std::io::Result<Vec<Asset>> {
-    manifest
-        .client_side
-        .iter()
-        .map(|path| read_asset(manifest, path))
-        .collect()
-}
-
 /// The manifest as served, with its assets listed when the app has a
 /// folder to serve them from.
 ///
@@ -170,15 +241,22 @@ pub fn read_assets(manifest: &RunManifest) -> std::io::Result<Vec<Asset>> {
 ///
 /// Fails when an asset cannot be read.
 pub fn manifest_document(manifest: &RunManifest) -> std::io::Result<serde_json::Value> {
-    let mut document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
+    let document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
     // A manifest with no app folder (one built in code) serves no files.
     if manifest.root.is_none() {
         return Ok(document);
     }
-    let assets: Vec<AssetEntry> = read_assets(manifest)?
+    let assets = read_assets(manifest)?
         .into_iter()
         .map(|asset| asset.entry)
         .collect();
+    document_with_assets(document, assets)
+}
+
+fn document_with_assets(
+    mut document: serde_json::Value,
+    assets: Vec<AssetEntry>,
+) -> std::io::Result<serde_json::Value> {
     if let Some(object) = document.as_object_mut() {
         object.insert(
             "assets".to_owned(),
@@ -305,11 +383,14 @@ struct BundleParams {
 ///
 /// Fails when an asset cannot be read.
 pub fn bundle_files(manifest: &RunManifest) -> std::io::Result<Vec<(String, Vec<u8>)>> {
-    let mut files: Vec<(String, Vec<u8>)> = read_assets(manifest)?
+    let assets = read_assets(manifest)?;
+    let entries = assets.iter().map(|asset| asset.entry.clone()).collect();
+    let mut files: Vec<(String, Vec<u8>)> = assets
         .into_iter()
         .map(|asset| (asset.entry.path, asset.bytes))
         .collect();
-    let document = manifest_document(manifest)?;
+    let document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
+    let document = document_with_assets(document, entries)?;
     let json = serde_json::to_vec_pretty(&document).map_err(std::io::Error::other)?;
     files.push(("manifest.json".to_owned(), json));
     Ok(files)
@@ -991,6 +1072,51 @@ mod tests {
                 std::io::ErrorKind::PermissionDenied
             );
         }
+    }
+
+    #[test]
+    fn asset_reads_enforce_individual_total_and_count_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("small-a"), b"1234").unwrap();
+        std::fs::write(dir.path().join("small-b"), b"5678").unwrap();
+        std::fs::write(dir.path().join("too-large"), b"12345").unwrap();
+        let mut manifest = demo_app(dir.path());
+
+        manifest.client_side = vec!["too-large".to_owned()];
+        assert_eq!(
+            read_assets_with_limits(&manifest, 4, 4, 8)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+
+        manifest.client_side = vec!["small-a".to_owned(), "small-b".to_owned()];
+        let mut read_count = 0;
+        let assets =
+            read_assets_with_limits_and(&manifest, 2, 8, 8, |manifest, path, max_bytes| {
+                read_count += 1;
+                read_asset_with_limit(manifest, path, max_bytes)
+            })
+            .unwrap();
+        assert_eq!(read_count, 2);
+        assert_eq!(assets.len(), 2);
+
+        assert_eq!(
+            read_assets_with_limits(&manifest, 4, 8, 7)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            read_assets_with_limits(&manifest, 1, 8, 16)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            read_assets_with_limits(&manifest, 2, 8, 8).unwrap().len(),
+            2
+        );
     }
 
     #[test]
