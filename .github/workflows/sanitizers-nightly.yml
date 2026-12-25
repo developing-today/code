@@ -75,6 +75,7 @@ jobs:
         env:
           RUSTFLAGS: "-Zsanitizer=${{ matrix.sanitizer }}"
           RUSTDOCFLAGS: "-Zsanitizer=${{ matrix.sanitizer }}"
+          RUST_TEST_THREADS: ${{ matrix.sanitizer == 'thread' && '1' || '' }}
         run: >
           cargo +nightly test
           -Z build-std
