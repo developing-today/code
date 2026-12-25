@@ -71,6 +71,14 @@ before claiming the Crown is safe — it respawns on re-entry.
 - **`records.mml`** & **`records.music`** — Four distinct valid MML tracks (`overworld`, `dungeon`, `boss`, `victory`), valid `MUSIC_THEMES` values (`"retro8bit"`, `"cavern"`, `"boss"`, `"harbor"`), adaptive `intensity`, and `boss` flag.
 - **Embedded sprites** — `Game.palette` (33-color Grove palette), `Game.sprites` (14 crisp 8×8 indexed pixel-matrix frames), and `Game.sprite_manifest_json`. No dependency on gitignored `id-sprites/Gallery.roc`.
 
+## Manifest & Wants Contract (`app.toml`)
+
+- **App:** `id = "ember-quest"`, `version = "0.1.0"`, `primary_genre = "adventure"`, `genres = ["adventure", "action", "rpg"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/ember-quest"`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/ember-quest-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and `help_open == 0`, `Game.program.wants` emits `{"v":1,"subscribe":["time.tick:300"],"requests":[]}`; otherwise it emits `{}`.
+
 ## Verification
 
 ```bash
