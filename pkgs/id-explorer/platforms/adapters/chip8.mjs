@@ -144,6 +144,8 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
     targetHz: 60,
     width: 64,
     height: 32,
+    planes: 1,
+    audioPatternBytes: 0,
   },
   capabilities: {
     display: "framebuffer",
@@ -229,6 +231,85 @@ function parseJsonObject(raw) {
   }
 }
 
+function isStrictHexBytes(value, expectedBytes) {
+  return (
+    typeof value === "string" &&
+    value.length === expectedBytes * 2 &&
+    (value.length === 0 || /^[0-9a-fA-F]+$/.test(value))
+  );
+}
+
+function validateV3SnapshotFields(snapDoc, snapProfile) {
+  const hasOwn = (key) => Object.prototype.hasOwnProperty.call(snapDoc, key);
+  let hires = false;
+  if (hasOwn("hires")) {
+    if (typeof snapDoc.hires !== "boolean") {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason: "Snapshot v_ver 3 field 'hires' must be a boolean",
+      };
+    }
+    hires = snapDoc.hires;
+  }
+  if (hasOwn("planes")) {
+    if (
+      typeof snapDoc.planes !== "number" ||
+      !Number.isInteger(snapDoc.planes) ||
+      snapDoc.planes < 0 ||
+      snapDoc.planes > 3
+    ) {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason: "Snapshot v_ver 3 field 'planes' must be an integer 0..3",
+      };
+    }
+  }
+  if (hasOwn("pitch")) {
+    if (
+      typeof snapDoc.pitch !== "number" ||
+      !Number.isInteger(snapDoc.pitch) ||
+      snapDoc.pitch < 0 ||
+      snapDoc.pitch > 255
+    ) {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason: "Snapshot v_ver 3 field 'pitch' must be an integer 0..255",
+      };
+    }
+  }
+  if (hasOwn("fb2")) {
+    const expectedFb2Bytes = snapProfile === XOCHIP_PROFILE_ID ? (hires ? 1024 : 256) : 0;
+    if (!isStrictHexBytes(snapDoc.fb2, expectedFb2Bytes)) {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason:
+          expectedFb2Bytes === 0
+            ? `Snapshot v_ver 3 field 'fb2' must be empty for profile '${snapProfile}'`
+            : `Snapshot v_ver 3 field 'fb2' must be ${expectedFb2Bytes} bytes of even-length hex`,
+      };
+    }
+  }
+  if (hasOwn("rpl") && !isStrictHexBytes(snapDoc.rpl, 16)) {
+    return {
+      ok: false,
+      code: "invalid_snapshot",
+      reason: "Snapshot v_ver 3 field 'rpl' must be 16 bytes of even-length hex",
+    };
+  }
+  if (hasOwn("audio_pattern") && !isStrictHexBytes(snapDoc.audio_pattern, 16)) {
+    return {
+      ok: false,
+      code: "invalid_snapshot",
+      reason: "Snapshot v_ver 3 field 'audio_pattern' must be 16 bytes of even-length hex",
+    };
+  }
+  return { ok: true };
+}
+
 function parseKeyCode(key) {
   if (typeof key === "number" && Number.isInteger(key) && key >= 0 && key <= 15) {
     return key;
@@ -257,7 +338,12 @@ export function createChip8Adapter({
   profileId = null,
 } = {}) {
   const baseDesc = descriptor ?? CHIP8_SYSTEM_DESCRIPTOR;
-  const lockedProfile = profileId !== null && SUPPORTED_PROFILE_SET.has(profileId) ? profileId : null;
+  if (profileId !== null && !SUPPORTED_PROFILE_SET.has(profileId)) {
+    throw new RangeError(
+      `Unsupported CHIP-8 profile: '${String(profileId)}' (supported: ${CHIP8_SUPPORTED_PROFILES.join(", ")})`,
+    );
+  }
+  const lockedProfile = profileId !== null ? profileId : null;
   const tier =
     typeof executionTier === "string" && executionTier.trim()
       ? executionTier.trim().slice(0, 32)
@@ -404,6 +490,18 @@ export function createChip8Adapter({
         ok: false,
         code: err,
         reason: `Game.roc refused cartridge load (${err})`,
+      };
+    }
+    if (
+      rec?.has_cart !== true ||
+      rec?.cart_id !== nextCartId ||
+      rec?.cart_profile !== check.profileId
+    ) {
+      lastErrorCode = "load_failed";
+      return {
+        ok: false,
+        code: "load_failed",
+        reason: `Game.roc did not confirm cartridge load for '${nextCartId}' (${check.profileId})`,
       };
     }
     activeProfileId = check.profileId;
@@ -715,6 +813,12 @@ export function createChip8Adapter({
         code: "profile_mismatch",
         reason: `Snapshot profile '${snapProfile}' does not match envelope profile '${v.profileId}'`,
       };
+    }
+    if (snapDoc.v_ver === 3) {
+      const v3Check = validateV3SnapshotFields(snapDoc, snapProfile);
+      if (!v3Check.ok) {
+        return v3Check;
+      }
     }
     let decodedCartRom = null;
     if (

@@ -29,10 +29,9 @@ import { sha256Hex } from "./sha256.mjs";
 import { deepFreeze } from "./system-registry.mjs";
 import {
   CHIP8_DEFAULT_TICKRATE,
-  CHIP8_MAX_ROM_BYTES,
   CHIP8_PROFILE_ID,
-  CHIP8_SYSTEM_DESCRIPTOR,
   CHIP8_SYSTEM_ID,
+  buildChip8Descriptor,
   createChip8Adapter,
 } from "./adapters/chip8.mjs";
 
@@ -113,18 +112,38 @@ function normalizeEntries(input) {
   throw new TypeError("CHIP-8 manifest must be an array or an object with a 'cartridges' array");
 }
 
-function createChip8RegistryShim() {
-  return Object.freeze({
-    get: (systemId) => (systemId === CHIP8_SYSTEM_ID ? CHIP8_SYSTEM_DESCRIPTOR : null),
-  });
+function validateChip8ManifestEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return { ok: false, errors: ["manifest entry must be a plain object"] };
+  }
+  if (entry.systemId !== CHIP8_SYSTEM_ID) {
+    return {
+      ok: false,
+      errors: [`manifest systemId '${String(entry.systemId)}' does not match system '${CHIP8_SYSTEM_ID}'`],
+    };
+  }
+  if (!getChip8Profile(entry.profileId)) {
+    return {
+      ok: false,
+      errors: [`unsupported CHIP-8 profileId '${String(entry.profileId)}'`],
+    };
+  }
+  return validateCartridgeManifest(entry, buildChip8Descriptor(entry.profileId));
 }
 
 /**
  * Create a validated CHIP-8 Cartridge Catalog from manifest.json or entry array.
+ * Each entry is validated against its own profile descriptor (chip8 / superchip / xochip).
  */
 export function createChip8Catalog(manifestOrEntries = []) {
   const entries = normalizeEntries(manifestOrEntries);
-  return createCartridgeCatalog(entries, createChip8RegistryShim());
+  for (const raw of entries) {
+    const res = validateChip8ManifestEntry(raw);
+    if (!res.ok) {
+      throw new Error(`Invalid cartridge manifest '${raw?.cartridgeId}': ${res.errors.join("; ")}`);
+    }
+  }
+  return createCartridgeCatalog(entries, null);
 }
 
 /**
@@ -611,6 +630,6 @@ export function createChip8Console({
     saveCurrent,
     restoreSave,
     getConsoleState,
-    validateManifestEntry: (entry) => validateCartridgeManifest(entry, CHIP8_SYSTEM_DESCRIPTOR),
+    validateManifestEntry: validateChip8ManifestEntry,
   });
 }

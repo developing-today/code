@@ -18,6 +18,7 @@ import {
 import {
   CHIP8_PROFILES,
   buildChip8DeepLink,
+  createChip8Catalog,
   createChip8Console,
 } from "../chip8-console.mjs";
 import { buildSaveKey, createSaveEnvelope } from "../save-envelope.mjs";
@@ -231,6 +232,7 @@ function createLifecycleHostSpy() {
       JSON.stringify({
         v_ver: state.cart_profile === "chip8" ? 2 : 3,
         ...state,
+        rpl: "00".repeat(16),
       }),
     restore(raw) {
       const doc = JSON.parse(raw);
@@ -840,5 +842,250 @@ test("oracle (M3-B2 #31680): adapter supports superchip/xochip dynamic describe(
   assert.equal(freshXo.getDiagnostics().cycles, 4);
   assert.equal(freshXo.resetSameRom().ok, true);
   assert.equal(freshXo.getDiagnostics().cycles, 0);
+});
+
+test("oracle (M3-B2 fix-up): multi-profile catalog, constructor fail-closed, descriptor parity, load check, superchip v3 round-trip, and v3 tamper rejection", () => {
+  // Static descriptor matches buildChip8Descriptor('chip8') limits.
+  assert.equal(CHIP8_SYSTEM_DESCRIPTOR.limits.planes, 1);
+  assert.equal(CHIP8_SYSTEM_DESCRIPTOR.limits.audioPatternBytes, 0);
+
+  // Constructor fails closed on unknown profileId (no silent fallback to chip8).
+  assert.throws(
+    () => createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "chip16" }),
+    RangeError,
+  );
+  assert.throws(
+    () => createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "" }),
+    RangeError,
+  );
+
+  // Multi-profile catalog accepts chip8, superchip, and 4000B xochip entries.
+  const schipRom = new Uint8Array([0x00, 0xff, 0x00, 0xfd]);
+  const xoRom = new Uint8Array(4000);
+  xoRom[0] = 0x00;
+  xoRom[1] = 0xff;
+  const makeEntry = (slug, profileId, bytes) => {
+    const digest = sha256Hex(bytes);
+    return {
+      ...cartA,
+      cartridgeId: `chip8/${slug}`,
+      profileId,
+      title: slug,
+      sha256: digest,
+      sizeBytes: bytes.byteLength,
+      deepLink: `/try/system/chip8/cart/${slug}/?sha256=${digest.slice(0, 12)}`,
+    };
+  };
+  const schipEntry = makeEntry("schip-test", "superchip", schipRom);
+  const xoEntry = makeEntry("xo-big-test", "xochip", xoRom);
+  const mixedCatalog = createChip8Catalog([cartA, schipEntry, xoEntry]);
+  assert.equal(mixedCatalog.list().length, 3);
+  assert.equal(mixedCatalog.get(schipEntry.cartridgeId).profileId, "superchip");
+  assert.equal(mixedCatalog.get(xoEntry.cartridgeId).sizeBytes, 4000);
+
+  // Unknown profileId fails closed.
+  assert.throws(
+    () => createChip8Catalog([{ ...schipEntry, cartridgeId: "chip8/bad-prof", profileId: "chip16" }]),
+    /unsupported CHIP-8 profileId/i,
+  );
+
+  // insertCartridge refuses superchip while chip8 profile is active.
+  const consoleUi = createChip8Console({
+    manifest: [cartA, schipEntry, xoEntry],
+    host: createLifecycleHostSpy(),
+  });
+  assert.equal(
+    consoleUi.insertCartridge({ cartridgeId: schipEntry.cartridgeId, romBytes: schipRom }).code,
+    "profile_mismatch",
+  );
+  assert.equal(consoleUi.selectProfile("superchip").ok, true);
+  assert.equal(
+    consoleUi.insertCartridge({ cartridgeId: schipEntry.cartridgeId, romBytes: schipRom }).ok,
+    true,
+  );
+
+  // load() fails closed if host silently drops LoadHex.
+  const droppingHost = {
+    ...createLifecycleHostSpy(),
+    dispatch() {},
+    records: () => JSON.stringify({ has_cart: false, cart_id: "", cart_profile: "chip8", error: null }),
+  };
+  const droppingAdapter = createChip8Adapter({ host: droppingHost });
+  assert.equal(droppingAdapter.load(romA, { cartId: cartA.cartridgeId }).code, "load_failed");
+  assert.equal(droppingAdapter.getDiagnostics().loaded, false);
+
+  // superchip v_ver 3 snapshot round-trip.
+  const scSpy = createLifecycleHostSpy();
+  const scAdapter = createChip8Adapter({ host: scSpy, profileId: "superchip" });
+  assert.equal(scAdapter.load(schipRom, { cartId: schipEntry.cartridgeId, profileId: "superchip" }).ok, true);
+  scAdapter.step(2);
+  const scSnap = scAdapter.snapshot();
+  assert.equal(scSnap.ok, true);
+  assert.equal(scSnap.envelope.stateVersion, 3);
+  assert.equal(scSnap.envelope.profileId, "superchip");
+  const scFresh = createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "superchip" });
+  assert.equal(scFresh.restore(scSnap.envelope).ok, true);
+  assert.equal(scFresh.getDiagnostics().cycles, 2);
+
+  // Tampered v_ver 3 fields are rejected pre-call with invalid_snapshot without touching host.
+  let restoreCalls = 0;
+  const xoSpy = createLifecycleHostSpy();
+  const origXoRestore = xoSpy.restore;
+  xoSpy.restore = (raw) => {
+    restoreCalls += 1;
+    return origXoRestore(raw);
+  };
+  const xoAdapter = createChip8Adapter({ host: xoSpy, profileId: "xochip" });
+  assert.equal(xoAdapter.load(xoRom, { cartId: xoEntry.cartridgeId, profileId: "xochip" }).ok, true);
+  xoAdapter.step(3);
+  const baseXoDoc = {
+    v_ver: 3,
+    cart_profile: "xochip",
+    cart_id: xoEntry.cartridgeId,
+    cart_digest: xoEntry.sha256,
+    cart_rom: "00FF",
+    hires: false,
+    planes: 1,
+    pitch: 64,
+    fb2: "00".repeat(256),
+    rpl: "00".repeat(16),
+    audio_pattern: "00".repeat(16),
+  };
+  const tamperedCases = [
+    { fb2: "ZZZZ".padEnd(512, "0") },
+    { fb2: "00".repeat(1024) }, // lores expects 256B
+    { hires: true, fb2: "00".repeat(256) }, // hires expects 1024B
+    { audio_pattern: "00".repeat(8) },
+    { audio_pattern: "GG".repeat(16) },
+    { planes: 4 },
+    { planes: -1 },
+    { planes: 1.5 },
+    { rpl: "00" },
+    { rpl: "ZZ".repeat(16) },
+    { hires: "true" },
+    { pitch: 256 },
+    { pitch: -1 },
+  ];
+  for (const patch of tamperedCases) {
+    const env = createSaveEnvelope({
+      systemId: "chip8",
+      profileId: "xochip",
+      cartId: xoEntry.cartridgeId,
+      sha256: xoEntry.sha256,
+      stateVersion: 3,
+      payload: { vmSnapshot: JSON.stringify({ ...baseXoDoc, ...patch }) },
+    });
+    const res = xoAdapter.restore(env);
+    assert.equal(res.ok, false, JSON.stringify(patch));
+    assert.equal(res.code, "invalid_snapshot", JSON.stringify(patch));
+  }
+  assert.equal(restoreCalls, 0);
+  assert.equal(xoAdapter.getDiagnostics().cycles, 3);
+});
+
+test("oracle (M3-B2 fix-up): live chip8-stdio handles 65024B XO-CHIP, rejects 65025B, round-trips 16KB & mem[0xFFFF], bounds F000 PC, and rejects tampered v3 restore", (t) => {
+  if (!fs.existsSync(stdioBinary)) {
+    t.skip("chip8-stdio not built locally");
+    return;
+  }
+  const runStdio = (lines) => {
+    const proc = spawnSync(stdioBinary, [], {
+      input: lines.join("\n") + "\nquit\n",
+      encoding: "utf8",
+      timeout: 30000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    assert.equal(proc.status, 0, proc.stderr);
+    return proc.stdout.trim().split("\n");
+  };
+
+  // 1. 65,024 B valid XO-CHIP accepted; 65,025 B refused with rom_too_large.
+  const ok65024 = "00".repeat(65024);
+  const bad65025 = "00".repeat(65025);
+  const outSize = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: ok65024, id: "xo/max", profile: "xochip" }),
+    "records",
+    JSON.stringify({ kind: "LoadHex", hex: bad65025, id: "xo/over", profile: "xochip" }),
+    "records",
+  ]);
+  const maxLoadLine = outSize.find((l) => l.startsWith("OK "));
+  assert.match(maxLoadLine, /error=none/);
+  const recLines = outSize.filter((l) => l.startsWith("{"));
+  const maxRec = JSON.parse(recLines[0]);
+  assert.equal(maxRec.mem_size, 65536);
+  assert.equal(maxRec.max_rom_bytes, 65024);
+  assert.equal(maxRec.has_cart, true);
+  assert.equal(JSON.parse(recLines[1]).error, "rom_too_large");
+
+  // 2. 16,000 B XO-CHIP ROM snapshot -> Eject -> restore succeeds cleanly.
+  const rom16k = "00".repeat(16000);
+  const out16kSnap = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: rom16k, id: "xo/16k", profile: "xochip" }),
+    "snapshot",
+  ]);
+  const snap16k = out16kSnap.find((l) => l.startsWith("{"));
+  assert.ok(snap16k && snap16k.includes('"v_ver":3'));
+  const out16kRestore = runStdio([
+    JSON.stringify({ kind: "Eject" }),
+    `restore ${snap16k}`,
+    "records",
+  ]);
+  assert.match(out16kRestore.find((l) => l.startsWith("OK pc=")), /error=none/);
+  const restored16kRec = JSON.parse(out16kRestore.find((l) => l.startsWith("{")));
+  assert.equal(restored16kRec.cart_id, "xo/16k");
+  assert.equal(restored16kRec.mem_size, 65536);
+
+  // 3. mem[0xFFFF] write (F000FFFF60AA5002) snapshot -> Eject -> restore succeeds cleanly.
+  const outFfff = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: "F000FFFF60AA5002", id: "xo/ffff", profile: "xochip" }),
+    JSON.stringify({ kind: "Step", count: 3 }),
+    "snapshot",
+  ]);
+  const snapFfff = outFfff.find((l) => l.startsWith("{"));
+  assert.ok(snapFfff);
+  const snapFfffDoc = JSON.parse(snapFfff);
+  assert.equal(snapFfffDoc.mem.slice(0xffff * 2, 0xffff * 2 + 2).toUpperCase(), "AA");
+  const outFfffRestore = runStdio([
+    JSON.stringify({ kind: "Eject" }),
+    `restore ${snapFfff}`,
+    "records",
+  ]);
+  assert.match(outFfffRestore.find((l) => l.startsWith("OK pc=")), /error=none/);
+  assert.equal(JSON.parse(outFfffRestore.find((l) => l.startsWith("{"))).cart_id, "xo/ffff");
+
+  // 4. F000 at pc = 65532, 65533, 65534 halts cleanly with pc_out_of_bounds (no crash).
+  for (const [pc, steps] of [[65532, 2], [65533, 1], [65534, 1]]) {
+    const mem = new Uint8Array(65536);
+    mem[pc] = 0xf0;
+    mem[pc + 1] = 0x00;
+    const memHex = Array.from(mem, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const boundarySnap = JSON.stringify({
+      ...snapFfffDoc,
+      mem: memHex,
+      pc,
+      cycles: 0,
+      halted: false,
+      running: false,
+      error: "",
+    });
+    const out = runStdio([
+      `restore ${boundarySnap}`,
+      JSON.stringify({ kind: "Step", count: steps }),
+      "records",
+    ]);
+    const rec = JSON.parse(out.find((l) => l.startsWith("{")));
+    assert.equal(rec.halted, true, `pc=${pc}`);
+    assert.equal(rec.error, "pc_out_of_bounds", `pc=${pc}`);
+  }
+
+  // 5. Tampered v_ver 3 restore returns ERR invalid_snapshot non-destructively.
+  const tamperedSnap = JSON.stringify({ ...snapFfffDoc, planes: 9 });
+  const outTampered = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: "6042", id: "xo/keep", profile: "xochip" }),
+    `restore ${tamperedSnap}`,
+    "records",
+  ]);
+  assert.ok(outTampered.includes("ERR invalid_snapshot"));
+  assert.equal(JSON.parse(outTampered.find((l) => l.startsWith("{"))).cart_id, "xo/keep");
 });
 

@@ -168,6 +168,9 @@ bigfontset = [
     0xFF, 0xFF, 0xC0, 0xC0, 0xFC, 0xFC, 0xC0, 0xC0, 0xC0, 0xC0, # F
 ]
 
+max_json_bytes : U64
+max_json_bytes = 524288
+
 is_valid_profile : Str -> Bool
 is_valid_profile = |p| p == "chip8" or p == "superchip" or p == "xochip"
 
@@ -241,9 +244,15 @@ update = |model, pid, ev|
     if pid == 0 {
         model
     } else {
-        match RocJson.decode(ev) {
+        trimmed = trim_ascii(ev)
+        match RocJson.decode_bounded(ev, max_json_bytes) {
             Ok(cmd) => apply_json(model, cmd)
-            Err(_) => apply_text(model, ev)
+            Err(_) =>
+                if Str.starts_with(trimmed, "{") {
+                    { ..model, error: "invalid_command_json" }
+                } else {
+                    apply_text(model, ev)
+                }
         }
     }
 
@@ -1335,9 +1344,108 @@ restore_into_impl = |current, text| {
     }
 }
 
+decode_strict_hex_exact : Str, U64 -> Try(List(U8), {})
+decode_strict_hex_exact = |text, expected_len| {
+    raw = Str.to_utf8(text)
+    if List.len(raw) != expected_len * 2 {
+        Err({})
+    } else {
+        res = List.fold(raw, Ok({ bytes: [], waiting: Bool.False, hi: 0.U8 }), |state, byte|
+            match state {
+                Err(_) => Err({})
+                Ok(acc) =>
+                    match hex_val(byte) {
+                        Err(_) => Err({})
+                        Ok(nib) =>
+                            if acc.waiting {
+                                Ok({ bytes: List.append(acc.bytes, acc.hi * 16 + nib), waiting: Bool.False, hi: 0.U8 })
+                            } else {
+                                Ok({ ..acc, waiting: Bool.True, hi: nib })
+                            }
+                    }
+            })
+        match res {
+            Ok(acc) => if acc.waiting or List.len(acc.bytes) != expected_len { Err({}) } else { Ok(acc.bytes) }
+            Err(_) => Err({})
+        }
+    }
+}
+
+parse_strict_u64_range : RocJson, U64 -> Try(U64, {})
+parse_strict_u64_range = |val, max_val|
+    match RocJson.as_number(val) {
+        Err(_) => Err({})
+        Ok(text) => {
+            bytes = Str.to_utf8(text)
+            all_digits = !List.is_empty(bytes) and List.all(bytes, |b| b >= 48 and b <= 57)
+            if !all_digits {
+                Err({})
+            } else {
+                match U64.from_str(text) {
+                    Ok(n) => if n <= max_val { Ok(n) } else { Err({}) }
+                    Err(_) => Err({})
+                }
+            }
+        }
+    }
+
+validate_v3_bool : RocJson, Str, Bool -> Try(Bool, {})
+validate_v3_bool = |doc, key, fallback|
+    if !RocJson.has_key(doc, key) {
+        Ok(fallback)
+    } else {
+        match RocJson.get_bool(doc, key) {
+            Ok(b) => Ok(b)
+            Err(_) => Err({})
+        }
+    }
+
+validate_v3_u8_range : RocJson, Str, U64, U8 -> Try(U8, {})
+validate_v3_u8_range = |doc, key, max_val, fallback|
+    if !RocJson.has_key(doc, key) {
+        Ok(fallback)
+    } else {
+        match parse_strict_u64_range(RocJson.get_or_null(doc, key), max_val) {
+            Ok(n) => Ok(n.to_u8_wrap())
+            Err(_) => Err({})
+        }
+    }
+
+validate_v3_hex_exact : RocJson, Str, U64 -> Try(List(U8), {})
+validate_v3_hex_exact = |doc, key, expected_len|
+    if !RocJson.has_key(doc, key) {
+        Ok(List.repeat(0, expected_len))
+    } else {
+        match RocJson.get_string(doc, key) {
+            Ok(s) => decode_strict_hex_exact(s, expected_len)
+            Err(_) => Err({})
+        }
+    }
+
+validate_v3_fb2 : RocJson, Str, U64 -> Try(List(U8), {})
+validate_v3_fb2 = |doc, profile, packed_fb_len|
+    if !RocJson.has_key(doc, "fb2") {
+        if profile == "xochip" { Ok(List.repeat(0, packed_fb_len * 8)) } else { Ok([]) }
+    } else {
+        match RocJson.get_string(doc, "fb2") {
+            Err(_) => Err({})
+            Ok(s) =>
+                if profile == "xochip" {
+                    match decode_strict_hex_exact(s, packed_fb_len) {
+                        Ok(bytes) => Ok(unpack_fb(bytes))
+                        Err(_) => Err({})
+                    }
+                } else if s == "" {
+                    Ok([])
+                } else {
+                    Err({})
+                }
+        }
+    }
+
 restore : Str -> Model
 restore = |text|
-    match RocJson.decode(text) {
+    match RocJson.decode_bounded(text, max_json_bytes) {
         Err(_) => { ..init(0), error: "invalid_snapshot" }
         Ok(doc) => {
             ver = u64_field(doc, "v_ver", 0)
@@ -1357,89 +1465,106 @@ restore = |text|
                         Err(TooLarge) => { ..init(0), error: "rom_too_large" }
                         Err(InvalidHex) => { ..init(0), error: "invalid_rom_hex" }
                         Ok(cart_rom) => {
-                            raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
-                            padded_mem = pad_or_trim_u8(raw_mem, ms, 0)
-                            raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
-                            v_regs = pad_or_trim_u8(raw_v, 16, 0)
-                            raw_stack = List.take_first(
-                                List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % ms),
-                                max_stack,
-                            )
-                            raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
-                            hires =
-                                if ver == 3 and (resolved_profile == "superchip" or resolved_profile == "xochip") {
-                                    RocJson.get_bool_or(doc, "hires", Bool.False)
+                            hires_res =
+                                if ver == 3 {
+                                    validate_v3_bool(doc, "hires", Bool.False)
                                 } else {
-                                    Bool.False
+                                    Ok(Bool.False)
                                 }
-                            target_fb_len = if hires { hires_len } else { fb_len }
-                            packed_fb_len = target_fb_len / 8
-                            raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), packed_fb_len, 0))
-                            raw_fb2 =
-                                if resolved_profile == "xochip" {
-                                    if ver == 3 {
-                                        unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb2", "")), packed_fb_len, 0))
-                                    } else {
-                                        List.repeat(0, target_fb_len)
+                            planes_res =
+                                if ver == 3 {
+                                    validate_v3_u8_range(doc, "planes", 3, 1)
+                                } else {
+                                    Ok(1)
+                                }
+                            pitch_res =
+                                if ver == 3 {
+                                    validate_v3_u8_range(doc, "pitch", 255, default_pitch)
+                                } else {
+                                    Ok(default_pitch)
+                                }
+                            rpl_res =
+                                if ver == 3 {
+                                    validate_v3_hex_exact(doc, "rpl", rpl_len)
+                                } else {
+                                    Ok(List.repeat(0, rpl_len))
+                                }
+                            audio_res =
+                                if ver == 3 {
+                                    validate_v3_hex_exact(doc, "audio_pattern", audio_pattern_len)
+                                } else {
+                                    Ok(List.repeat(0, audio_pattern_len))
+                                }
+                            match (hires_res, planes_res, pitch_res, rpl_res, audio_res) {
+                                (Ok(raw_hires), Ok(raw_planes), Ok(raw_pitch), Ok(raw_rpl), Ok(raw_audio)) => {
+                                    hires =
+                                        if ver == 3 and (resolved_profile == "superchip" or resolved_profile == "xochip") {
+                                            raw_hires
+                                        } else {
+                                            Bool.False
+                                        }
+                                    target_fb_len = if hires { hires_len } else { fb_len }
+                                    packed_fb_len = target_fb_len / 8
+                                    fb2_res =
+                                        if ver == 3 {
+                                            validate_v3_fb2(doc, resolved_profile, packed_fb_len)
+                                        } else if resolved_profile == "xochip" {
+                                            Ok(List.repeat(0, target_fb_len))
+                                        } else {
+                                            Ok([])
+                                        }
+                                    match fb2_res {
+                                        Err(_) => { ..init(0), error: "invalid_snapshot" }
+                                        Ok(raw_fb2) => {
+                                            raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
+                                            padded_mem = pad_or_trim_u8(raw_mem, ms, 0)
+                                            raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
+                                            v_regs = pad_or_trim_u8(raw_v, 16, 0)
+                                            raw_stack = List.take_first(
+                                                List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % ms),
+                                                max_stack,
+                                            )
+                                            raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
+                                            raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), packed_fb_len, 0))
+                                            planes = if ver == 3 and resolved_profile == "xochip" { raw_planes } else { 1 }
+                                            pitch = if ver == 3 and resolved_profile == "xochip" { raw_pitch } else { default_pitch }
+                                            halted = RocJson.get_bool_or(doc, "halted", Bool.False)
+                                            raw_running = if ver >= 2 { RocJson.get_bool_or(doc, "running", Bool.False) } else { Bool.False }
+                                            running = raw_running and !halted and !List.is_empty(cart_rom)
+                                            {
+                                                mem: padded_mem,
+                                                v: v_regs,
+                                                i: u64_field(doc, "i", 0) % ms,
+                                                pc: u64_field(doc, "pc", rom_base) % ms,
+                                                stack: raw_stack,
+                                                dt: (u64_field(doc, "dt", 0) % 256).to_u8_wrap(),
+                                                st: (u64_field(doc, "st", 0) % 256).to_u8_wrap(),
+                                                keys: raw_keys,
+                                                fb: raw_fb,
+                                                cycles: u64_field(doc, "cycles", 0),
+                                                halted: halted,
+                                                error: RocJson.get_string_or(doc, "error", ""),
+                                                rng: u64_field(doc, "rng", 2685821657736338717),
+                                                demo: u64_field(doc, "demo", 0) % 4,
+                                                cart_id: if ver >= 2 { RocJson.get_string_or(doc, "cart_id", "") } else { "" },
+                                                cart_digest: if ver >= 2 { RocJson.get_string_or(doc, "cart_digest", "") } else { "" },
+                                                cart_profile: resolved_profile,
+                                                cart_rom: cart_rom,
+                                                cart_seed: if ver >= 2 { u64_field(doc, "cart_seed", u64_field(doc, "rng", 2685821657736338717)) } else { u64_field(doc, "rng", 2685821657736338717) },
+                                                running: running,
+                                                tickrate: clamp_tickrate(if ver >= 2 { u64_field(doc, "tickrate", default_tickrate) } else { default_tickrate }),
+                                                hires: hires,
+                                                fb2: raw_fb2,
+                                                planes: planes,
+                                                rpl: raw_rpl,
+                                                audio_pattern: raw_audio,
+                                                pitch: pitch,
+                                            }
+                                        }
                                     }
-                                } else {
-                                    []
                                 }
-                            planes =
-                                if ver == 3 and resolved_profile == "xochip" {
-                                    (u64_field(doc, "planes", 1) % 4).to_u8_wrap()
-                                } else {
-                                    1
-                                }
-                            raw_rpl =
-                                if ver == 3 {
-                                    pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "rpl", "")), rpl_len, 0)
-                                } else {
-                                    List.repeat(0, rpl_len)
-                                }
-                            raw_audio =
-                                if ver == 3 {
-                                    pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "audio_pattern", "")), audio_pattern_len, 0)
-                                } else {
-                                    List.repeat(0, audio_pattern_len)
-                                }
-                            pitch =
-                                if ver == 3 and resolved_profile == "xochip" {
-                                    (u64_field(doc, "pitch", default_pitch.to_u64()) % 256).to_u8_wrap()
-                                } else {
-                                    default_pitch
-                                }
-                            halted = RocJson.get_bool_or(doc, "halted", Bool.False)
-                            raw_running = if ver >= 2 { RocJson.get_bool_or(doc, "running", Bool.False) } else { Bool.False }
-                            running = raw_running and !halted and !List.is_empty(cart_rom)
-                            {
-                                mem: padded_mem,
-                                v: v_regs,
-                                i: u64_field(doc, "i", 0) % ms,
-                                pc: u64_field(doc, "pc", rom_base) % ms,
-                                stack: raw_stack,
-                                dt: (u64_field(doc, "dt", 0) % 256).to_u8_wrap(),
-                                st: (u64_field(doc, "st", 0) % 256).to_u8_wrap(),
-                                keys: raw_keys,
-                                fb: raw_fb,
-                                cycles: u64_field(doc, "cycles", 0),
-                                halted: halted,
-                                error: RocJson.get_string_or(doc, "error", ""),
-                                rng: u64_field(doc, "rng", 2685821657736338717),
-                                demo: u64_field(doc, "demo", 0) % 4,
-                                cart_id: if ver >= 2 { RocJson.get_string_or(doc, "cart_id", "") } else { "" },
-                                cart_digest: if ver >= 2 { RocJson.get_string_or(doc, "cart_digest", "") } else { "" },
-                                cart_profile: resolved_profile,
-                                cart_rom: cart_rom,
-                                cart_seed: if ver >= 2 { u64_field(doc, "cart_seed", u64_field(doc, "rng", 2685821657736338717)) } else { u64_field(doc, "rng", 2685821657736338717) },
-                                running: running,
-                                tickrate: clamp_tickrate(if ver >= 2 { u64_field(doc, "tickrate", default_tickrate) } else { default_tickrate }),
-                                hires: hires,
-                                fb2: raw_fb2,
-                                planes: planes,
-                                rpl: raw_rpl,
-                                audio_pattern: raw_audio,
-                                pitch: pitch,
+
+                                _ => { ..init(0), error: "invalid_snapshot" }
                             }
                         }
                     }
@@ -1561,7 +1686,7 @@ write_bytes = |mem, offset, data|
         })
 
 encode_or_crash = |value|
-    match RocJson.encode(value) {
+    match RocJson.encode_document(value) {
         Ok(text) => text
         Err(_) => crash "chip8 attempted to encode an invalid JSON value"
     }
@@ -2175,5 +2300,30 @@ expect {
     and get_u8(sk_4.v, 1) == 0x55 and sk_4.i == 0
     and get_u8(sk_5.v, 2) == 0x66 and sk_5.i == 0
     and get_u8(sk_9.v, 2) == 0x77 and sk_9.i == 0
+}
+
+# Oracle (M3-B2 fix-up): malformed JSON command fails closed without running apply_text;
+# tampered v_ver 3 fields fail closed with invalid_snapshot.
+expect {
+    base = update(init(1), 1, "{\"kind\":\"LoadHex\",\"hex\":\"6042\",\"profile\":\"chip8\"}")
+    bad_cmd = update(base, 1, "{not json")
+    bad_hires = restore("{\"v_ver\":3,\"cart_profile\":\"superchip\",\"hires\":\"yes\"}")
+    bad_planes = restore("{\"v_ver\":3,\"cart_profile\":\"xochip\",\"planes\":4}")
+    bad_pitch = restore("{\"v_ver\":3,\"cart_profile\":\"xochip\",\"pitch\":256}")
+    bad_rpl = restore("{\"v_ver\":3,\"cart_profile\":\"xochip\",\"rpl\":\"ZZ\"}")
+    bad_audio = restore("{\"v_ver\":3,\"cart_profile\":\"xochip\",\"audio_pattern\":\"00\"}")
+    bad_fb2_hex = restore("{\"v_ver\":3,\"cart_profile\":\"xochip\",\"hires\":false,\"fb2\":\"ZZZZ\"}")
+    bad_fb2_len = restore("{\"v_ver\":3,\"cart_profile\":\"xochip\",\"hires\":false,\"fb2\":\"00\"}")
+    bad_fb2_schip = restore("{\"v_ver\":3,\"cart_profile\":\"superchip\",\"fb2\":\"00\"}")
+    bad_cmd.error == "invalid_command_json"
+    and bad_cmd.cart_rom == base.cart_rom
+    and bad_hires.error == "invalid_snapshot"
+    and bad_planes.error == "invalid_snapshot"
+    and bad_pitch.error == "invalid_snapshot"
+    and bad_rpl.error == "invalid_snapshot"
+    and bad_audio.error == "invalid_snapshot"
+    and bad_fb2_hex.error == "invalid_snapshot"
+    and bad_fb2_len.error == "invalid_snapshot"
+    and bad_fb2_schip.error == "invalid_snapshot"
 }
 
