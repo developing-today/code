@@ -448,6 +448,22 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_world_paths_stay_beneath_the_snapshot_root() {
+        // Oracle: Path::starts_with compares path components, so an absolute
+        // or parent-traversal world name must never resolve outside `root`.
+        let root = tempfile::TempDir::new().unwrap();
+        for world in ["/outside", "../outside"] {
+            let path = world_snapshot_dir(root.path(), world);
+            assert!(path.starts_with(root.path()), "{world:?} escaped to {path:?}");
+        }
+
+        assert_eq!(
+            world_snapshot_dir(root.path(), "alpha"),
+            root.path().join("alpha")
+        );
+    }
+
+    #[test]
     fn policies_below_the_floor_or_keeping_nothing_are_refused() {
         assert!(SnapshotPolicy::OFF.validate().is_ok());
         assert!(policy(3_600, 3, None).validate().is_ok());
