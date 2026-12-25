@@ -266,10 +266,16 @@ await drive(3, ["gas", "step 30", "restart", "lean forward", "step 120", "lean b
 
 // Illegal input never changes state.
 const app = await WebWasmApp.instantiate(bytes, 5n);
-for (const bad of ["", "step 0", "step 1001", "course 0", "course 4", "course 1", "lean", "lean sideways", "tick", "pause", "retry", "coast", "lean center", "fly", "{\"cap\":\"other\"}"]) {
+for (const bad of ["", "step 0", "step 1001", "course 0", "course 4", "course 1", "lean", "lean sideways", "tick", "pause", "retry", "coast", "lean center", "fly", "gas please", "next", "{\"cap\":\"other\"}"]) {
   const before = app.snapshot();
   app.update(1, bad);
   assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
 }
 assert.ok(app.view().includes("STUNT BIKE TRIALS"));
+// Rejected input is loud in the view even though the snapshot is untouched,
+// and the declared buttons / goal / danger lines are always present.
+app.update(1, "gas please");
+assert.ok(app.view().includes("NOTICE:"), "invalid input should produce a NOTICE line");
+assert.ok(app.view().includes("Buttons: [gas]"), "view should declare its buttons");
+assert.ok(app.view().includes("GOAL:") && app.view().includes("DANGER:"), "view should carry GOAL and DANGER lines");
 console.log(`Stunt Bike Trials web WASM matched the reference after ${checked} commands across 4 seeds and 3 courses`);

@@ -11,6 +11,10 @@ use id_sync::federation::slices::b17_query_grants::{
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #[test]
     fn b16_scoped_ledger_reserve_use_close_conserves_budget(
@@ -68,12 +72,12 @@ proptest! {
             if spend > 0 {
                 let mut delta = Vector::new();
                 delta.insert(Dimension::Work, spend);
-                ledger.record_use(&res_id, &delta, now).expect("record_use within reservation");
+                ledger.record_use(&res_id, &delta, now).map_err(failed("record_use within reservation"))?;
             }
             prop_assert_eq!(ledger.spent(&Scope::Node, Dimension::Work), spend);
             prop_assert_eq!(ledger.held(&Scope::Node, Dimension::Work), want - spend);
 
-            let returned = ledger.close(&res_id).expect("close reservation");
+            let returned = ledger.close(&res_id).map_err(failed("close reservation"))?;
             prop_assert!(!ledger.is_open(&res_id));
             prop_assert_eq!(ledger.held(&Scope::Node, Dimension::Work), 0);
             prop_assert_eq!(ledger.spent(&Scope::Node, Dimension::Work), spend);
@@ -122,7 +126,7 @@ proptest! {
         if child_work > parent_work {
             prop_assert_eq!(res, Err(AllocError::Exhausted(Dimension::Work)));
         } else {
-            let child_grant = res.expect("valid child allocation");
+            let child_grant = res.map_err(failed("valid child allocation"))?;
             prop_assert_eq!(child_grant.request_id, RequestId(req_id));
             prop_assert_eq!(child_grant.deadline, deadline);
             prop_assert_eq!(
