@@ -134,6 +134,40 @@ class = "ecs-frame-locked"
             _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
             self.assertTrue(any("fixed_bytecode_vm = false" in e for e in errs))
 
+    def test_import_extractor_handles_indented_and_skips_triple_quoted_strings(self):
+        # Oracle: indented imports (including hyphenated module names) are
+        # captured, while import-like text inside """ multiline strings is ignored.
+        sample = (
+            "  import foo.bar-baz\n"
+            "doc = \"\"\"\n"
+            "import fake.InsideString\n"
+            "  import also.Fake\n"
+            "\"\"\"\n"
+            "import real.Mod\n"
+        )
+        self.assertEqual(
+            MOD.extract_roc_imports(sample),
+            ["foo.bar-baz", "real.Mod"],
+        )
+
+    def test_profile_gaps_rejects_bool_players_and_float_frame_rate(self):
+        # Oracle: Python bool is a subclass of int and 60.0 == 60; profile_gaps
+        # must reject non-integer players=True and frame_rate_hz=60.0.
+        profile = MOD.load("minimal-profile.toml")
+        wasm4 = MOD.load("wasm4.toml")
+        self.assertEqual(MOD.profile_gaps(profile, wasm4), [])
+
+        bool_players = MOD.load("wasm4.toml")
+        bool_players["components"]["input"]["players"] = True
+        self.assertIn("gamepads outside the bounds", MOD.profile_gaps(profile, bool_players))
+
+        float_hz = MOD.load("wasm4.toml")
+        float_hz["components"]["display"]["frame_rate_hz"] = 60.0
+        self.assertIn(
+            "display frame rate is not the profile step rate",
+            MOD.profile_gaps(profile, float_hz),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -134,3 +134,39 @@ test("property loop: buildSaveKey stays bijective across random valid ids and di
     keys.add(key);
   }
 });
+
+test("save-envelope accepts non-circular DAG payloads, validates maxEntries, and freezes validated output (oracle: Contract #4 hardening)", () => {
+  const shared = { x: 1, y: 2 };
+  const dagPayload = { left: shared, right: shared };
+  const env = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/dag",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: dagPayload,
+  });
+  assert.deepEqual(env.payload, { left: { x: 1, y: 2 }, right: { x: 1, y: 2 } });
+
+  const mutable = {
+    schema: SAVE_SCHEMA,
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/dag",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { nested: { count: 1 } },
+  };
+  const checked = validateSaveEnvelope(mutable);
+  assert.equal(checked.ok, true);
+  assert.equal(Object.isFrozen(checked.value), true);
+  assert.equal(Object.isFrozen(checked.value.payload), true);
+  assert.equal(Object.isFrozen(checked.value.payload.nested), true);
+  assert.throws(() => {
+    checked.value.payload.nested.count = 999;
+  }, TypeError);
+
+  assert.throws(() => createMemorySaveStore({ maxEntries: 0 }), RangeError);
+  assert.throws(() => createMemorySaveStore({ maxEntries: -5 }), RangeError);
+  assert.throws(() => createMemorySaveStore({ maxEntries: 1.5 }), RangeError);
+});

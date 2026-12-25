@@ -32,7 +32,38 @@ const REQUIRED_KEYS = Object.freeze([
 ]);
 
 const ALLOWED_KEY_SET = new Set(REQUIRED_KEYS);
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
+
+function hasDangerousOwnKey(obj) {
+  return Object.getOwnPropertyNames(obj).some((k) => DANGEROUS_KEYS.has(k));
+}
+
+function isValidCalendarDate(str) {
+  if (typeof str !== "string" || !DATE_RE.test(str)) return false;
+  const [yStr, mStr, dStr] = str.split("-");
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function clonePlain(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(clonePlain);
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    out[key] = clonePlain(value[key]);
+  }
+  return out;
+}
 
 function cloneEntry(entry) {
   return {
@@ -50,7 +81,7 @@ function cloneEntry(entry) {
     sizeBytes: entry.sizeBytes,
     description: entry.description,
     licenseEvidence: entry.licenseEvidence,
-    quirks: [...entry.quirks],
+    quirks: clonePlain(entry.quirks),
     keyMap: { ...entry.keyMap },
     deepLink: entry.deepLink,
   };
@@ -69,13 +100,15 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     return { ok: false, errors: ["manifest entry must be a plain object"] };
   }
 
-  for (const key of Object.keys(entry)) {
-    if (!ALLOWED_KEY_SET.has(key)) {
+  for (const key of Object.getOwnPropertyNames(entry)) {
+    if (DANGEROUS_KEYS.has(key)) {
+      errors.push(`forbidden property: ${key}`);
+    } else if (!ALLOWED_KEY_SET.has(key)) {
       errors.push(`unexpected property: ${key}`);
     }
   }
   for (const key of REQUIRED_KEYS) {
-    if (!(key in entry)) {
+    if (!Object.prototype.hasOwnProperty.call(entry, key)) {
       errors.push(`missing required field: ${key}`);
     }
   }
@@ -121,8 +154,20 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     }
   }
 
-  if (typeof entry.releaseDate !== "string" || !DATE_RE.test(entry.releaseDate)) {
-    errors.push("releaseDate must match YYYY-MM-DD");
+  if (isNonEmptyString(entry.upstreamUrl)) {
+    let parsedUrl = null;
+    try {
+      parsedUrl = new URL(entry.upstreamUrl);
+    } catch {
+      parsedUrl = null;
+    }
+    if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+      errors.push("upstreamUrl must be a valid http:// or https:// URL");
+    }
+  }
+
+  if (!isValidCalendarDate(entry.releaseDate)) {
+    errors.push("releaseDate must be a valid YYYY-MM-DD calendar date");
   }
 
   const spdxRes = checkSpdxPolicy(entry.spdx);
@@ -139,16 +184,17 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     errors.push("sizeBytes must be a positive integer");
   }
 
-  if (!Array.isArray(entry.quirks) || entry.quirks.some((q) => typeof q !== "string")) {
-    errors.push("quirks must be an array of strings");
+  if (!entry.quirks || typeof entry.quirks !== "object" || Array.isArray(entry.quirks)) {
+    errors.push("quirks must be a plain object");
+  } else if (hasDangerousOwnKey(entry.quirks)) {
+    errors.push("quirks contains forbidden key (__proto__, constructor, or prototype)");
   }
 
-  if (
-    !entry.keyMap ||
-    typeof entry.keyMap !== "object" ||
-    Array.isArray(entry.keyMap) ||
-    Object.values(entry.keyMap).some((v) => typeof v !== "string")
-  ) {
+  if (!entry.keyMap || typeof entry.keyMap !== "object" || Array.isArray(entry.keyMap)) {
+    errors.push("keyMap must be a string-to-string object");
+  } else if (hasDangerousOwnKey(entry.keyMap)) {
+    errors.push("keyMap contains forbidden key (__proto__, constructor, or prototype)");
+  } else if (Object.values(entry.keyMap).some((v) => typeof v !== "string")) {
     errors.push("keyMap must be a string-to-string object");
   }
 

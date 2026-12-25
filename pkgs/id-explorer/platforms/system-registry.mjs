@@ -29,8 +29,15 @@ export const ALLOWED_STEP_MODES = Object.freeze([
   "turn",
 ]);
 
+export const ALLOWED_DISPLAY_MODES = Object.freeze([
+  "framebuffer",
+  "tile-text",
+  "text-stream",
+]);
+
 const ALLOWED_STATUS_SET = new Set(ALLOWED_SYSTEM_STATUSES);
 const ALLOWED_STEP_MODE_SET = new Set(ALLOWED_STEP_MODES);
+const ALLOWED_DISPLAY_MODE_SET = new Set(ALLOWED_DISPLAY_MODES);
 
 export const ALLOWED_SPDX_TOKENS = Object.freeze([
   "CC0-1.0",
@@ -187,8 +194,19 @@ export function validateSystemDescriptor(descriptor) {
     errors.push("capabilities must be an object");
   } else {
     const c = d.capabilities;
-    if (!isNonEmptyString(c.display)) errors.push("capabilities.display must be a non-empty string");
-    if (!isNonEmptyString(c.input)) errors.push("capabilities.input must be a non-empty string");
+    if (!ALLOWED_DISPLAY_MODE_SET.has(c.display)) {
+      errors.push(`capabilities.display must be one of: ${ALLOWED_DISPLAY_MODES.join(", ")}`);
+    }
+    if (c.displayFormat !== undefined && !isNonEmptyString(c.displayFormat)) {
+      errors.push("capabilities.displayFormat must be a non-empty string when provided");
+    }
+    if (
+      !Array.isArray(c.input) ||
+      c.input.length === 0 ||
+      c.input.some((item) => !isNonEmptyString(item))
+    ) {
+      errors.push("capabilities.input must be a non-empty array of strings");
+    }
     if (!ALLOWED_STEP_MODE_SET.has(c.stepMode)) {
       errors.push(`capabilities.stepMode must be one of: ${ALLOWED_STEP_MODES.join(", ")}`);
     }
@@ -283,8 +301,9 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       height: 160,
     },
     capabilities: {
-      display: "framebuffer-2bpp-4color",
-      input: "gamepad-4x6+pointer",
+      display: "framebuffer",
+      displayFormat: "2bpp-4color",
+      input: ["gamepad-4", "mouse"],
       stepMode: "frame",
       audio: "tone",
       save: true,

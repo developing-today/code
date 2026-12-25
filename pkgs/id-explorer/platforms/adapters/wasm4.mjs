@@ -342,6 +342,13 @@ export function validateWasm4Binary(input, { maxRomBytes = MAX_ROM_BYTES } = {})
               reason: `disallowed memory import 'env.${fieldRes.value}'`,
             };
           }
+          if (hasMemoryImport) {
+            return {
+              ok: false,
+              code: "duplicate_memory_import",
+              reason: "WASM-4 module must not import env.memory more than once",
+            };
+          }
           if (state.pos >= sectionEnd) {
             return { ok: false, code: "truncated_limits", reason: "unexpected EOF in memory limits" };
           }
@@ -392,8 +399,9 @@ export function validateWasm4Binary(input, { maxRomBytes = MAX_ROM_BYTES } = {})
 
   return {
     ok: true,
+    profileId: "default",
+    digest: sha256Hex(bytes),
     sizeBytes: bytes.length,
-    sha256: sha256Hex(bytes),
     hasMemoryImport,
     importedFuncs,
   };
@@ -405,19 +413,13 @@ export function validateWasm4Binary(input, { maxRomBytes = MAX_ROM_BYTES } = {})
 export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
   const descriptor = systemDescriptor;
 
-  let memory = null;
-  let memBytes = null;
-  let memView = null;
-  let instance = null;
+  let activeState = null;
+  let runtimeEnv = null;
   let pinnedRomBytes = null;
   let loadedCartId = null;
   let loadedSha256 = null;
-  let disk = new Uint8Array(DISK_BYTES);
-  let prevFb = new Uint8Array(FB_BYTES);
-  let prevPalette = new Uint32Array(4);
   let rgbaOut = new Uint8Array(WIDTH * HEIGHT * 4);
 
-  let frameCount = 0;
   let loadMs = 0;
   let frameMs = 0;
   let guestMs = 0;
@@ -427,274 +429,311 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
   let paused = false;
   let loaded = false;
   let lastErrorCode = null;
-  let audioEvents = [];
-  let traceEntries = [];
   let textDecoder = new TextDecoder("utf-8");
 
-  function setPixel(x, y, color) {
-    if (color === 0 || x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
-    const paletteIdx = (color - 1) & 3;
-    const idx = y * WIDTH + x;
-    const byteIdx = FB_ADDR + (idx >> 2);
-    const shift = (idx & 3) << 1;
-    memBytes[byteIdx] = (memBytes[byteIdx] & ~(0x03 << shift)) | (paletteIdx << shift);
-  }
+  function createRuntimeEnv(state) {
+    function setPixel(x, y, color) {
+      if (color === 0 || x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT) return;
+      const paletteIdx = (color - 1) & 3;
+      const idx = y * WIDTH + x;
+      const byteIdx = FB_ADDR + (idx >> 2);
+      const shift = (idx & 3) << 1;
+      state.memBytes[byteIdx] = (state.memBytes[byteIdx] & ~(0x03 << shift)) | (paletteIdx << shift);
+    }
 
-  function getDrawColors() {
-    const dc = memView.getUint16(DRAW_COLORS_ADDR, true);
-    return [dc & 0xf, (dc >> 4) & 0xf, (dc >> 8) & 0xf, (dc >> 12) & 0xf];
-  }
+    function getDrawColors() {
+      const dc = state.memView.getUint16(DRAW_COLORS_ADDR, true);
+      return [dc & 0xf, (dc >> 4) & 0xf, (dc >> 8) & 0xf, (dc >> 12) & 0xf];
+    }
 
-  function hline(x, y, len) {
-    if (len <= 0 || y < 0 || y >= HEIGHT) return;
-    const [c0] = getDrawColors();
-    if (c0 === 0) return;
-    const start = Math.max(0, x);
-    const end = Math.min(WIDTH, x + len);
-    for (let px = start; px < end; px++) setPixel(px, y, c0);
-  }
+    function hline(x, y, len) {
+      if (len <= 0 || y < 0 || y >= HEIGHT) return;
+      const [c0] = getDrawColors();
+      if (c0 === 0) return;
+      const start = Math.max(0, x);
+      const end = Math.min(WIDTH, x + len);
+      for (let px = start; px < end; px++) setPixel(px, y, c0);
+    }
 
-  function vline(x, y, len) {
-    if (len <= 0 || x < 0 || x >= WIDTH) return;
-    const [c0] = getDrawColors();
-    if (c0 === 0) return;
-    const start = Math.max(0, y);
-    const end = Math.min(HEIGHT, y + len);
-    for (let py = start; py < end; py++) setPixel(x, py, c0);
-  }
+    function vline(x, y, len) {
+      if (len <= 0 || x < 0 || x >= WIDTH) return;
+      const [c0] = getDrawColors();
+      if (c0 === 0) return;
+      const start = Math.max(0, y);
+      const end = Math.min(HEIGHT, y + len);
+      for (let py = start; py < end; py++) setPixel(x, py, c0);
+    }
 
-  function line(x1, y1, x2, y2) {
-    const [c0] = getDrawColors();
-    if (c0 === 0) return;
-    let dx = Math.abs(x2 - x1);
-    let dy = -Math.abs(y2 - y1);
-    const sx = x1 < x2 ? 1 : -1;
-    const sy = y1 < y2 ? 1 : -1;
-    let err = dx + dy;
-    let cx = x1;
-    let cy = y1;
-    const maxSteps = WIDTH + HEIGHT + 4096;
-    for (let step = 0; step < maxSteps; step++) {
-      setPixel(cx, cy, c0);
-      if (cx === x2 && cy === y2) break;
-      const e2 = 2 * err;
-      if (e2 >= dy) {
-        err += dy;
-        cx += sx;
-      }
-      if (e2 <= dx) {
-        err += dx;
-        cy += sy;
+    function line(x1, y1, x2, y2) {
+      const [c0] = getDrawColors();
+      if (c0 === 0) return;
+      let dx = Math.abs(x2 - x1);
+      let dy = -Math.abs(y2 - y1);
+      const sx = x1 < x2 ? 1 : -1;
+      const sy = y1 < y2 ? 1 : -1;
+      let err = dx + dy;
+      let cx = x1;
+      let cy = y1;
+      const maxSteps = WIDTH + HEIGHT + 4096;
+      for (let step = 0; step < maxSteps; step++) {
+        setPixel(cx, cy, c0);
+        if (cx === x2 && cy === y2) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) {
+          err += dy;
+          cx += sx;
+        }
+        if (e2 <= dx) {
+          err += dx;
+          cy += sy;
+        }
       }
     }
-  }
 
-  function rect(x, y, width, height) {
-    if (width <= 0 || height <= 0) return;
-    const [fillColor, strokeColor] = getDrawColors();
-    if (fillColor !== 0) {
+    function rect(x, y, width, height) {
+      if (width <= 0 || height <= 0) return;
+      const [fillColor, strokeColor] = getDrawColors();
+      if (fillColor !== 0) {
+        const x0 = Math.max(0, x);
+        const y0 = Math.max(0, y);
+        const x1 = Math.min(WIDTH, x + width);
+        const y1 = Math.min(HEIGHT, y + height);
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) setPixel(px, py, fillColor);
+        }
+      }
+      if (strokeColor !== 0) {
+        const xStart = Math.max(0, x);
+        const xEnd = Math.min(WIDTH, x + width);
+        const topY = y;
+        const botY = y + height - 1;
+        if (topY >= 0 && topY < HEIGHT) {
+          for (let px = xStart; px < xEnd; px++) setPixel(px, topY, strokeColor);
+        }
+        if (botY >= 0 && botY < HEIGHT && botY !== topY) {
+          for (let px = xStart; px < xEnd; px++) setPixel(px, botY, strokeColor);
+        }
+        const yStart = Math.max(0, y + 1);
+        const yEnd = Math.min(HEIGHT, y + height - 1);
+        const leftX = x;
+        const rightX = x + width - 1;
+        if (leftX >= 0 && leftX < WIDTH) {
+          for (let py = yStart; py < yEnd; py++) setPixel(leftX, py, strokeColor);
+        }
+        if (rightX >= 0 && rightX < WIDTH && rightX !== leftX) {
+          for (let py = yStart; py < yEnd; py++) setPixel(rightX, py, strokeColor);
+        }
+      }
+    }
+
+    function oval(x, y, width, height) {
+      if (width <= 0 || height <= 0) return;
+      const [fillColor, strokeColor] = getDrawColors();
+      if (fillColor === 0 && strokeColor === 0) return;
+      const rx = width / 2;
+      const ry = height / 2;
+      const cx = x + rx;
+      const cy = y + ry;
       const x0 = Math.max(0, x);
       const y0 = Math.max(0, y);
       const x1 = Math.min(WIDTH, x + width);
       const y1 = Math.min(HEIGHT, y + height);
+      const irx = Math.max(0, rx - 1);
+      const iry = Math.max(0, ry - 1);
       for (let py = y0; py < y1; py++) {
-        for (let px = x0; px < x1; px++) setPixel(px, py, fillColor);
-      }
-    }
-    if (strokeColor !== 0) {
-      for (let px = x; px < x + width; px++) {
-        setPixel(px, y, strokeColor);
-        setPixel(px, y + height - 1, strokeColor);
-      }
-      for (let py = y + 1; py < y + height - 1; py++) {
-        setPixel(x, py, strokeColor);
-        setPixel(x + width - 1, py, strokeColor);
-      }
-    }
-  }
-
-  function oval(x, y, width, height) {
-    if (width <= 0 || height <= 0) return;
-    const [fillColor, strokeColor] = getDrawColors();
-    if (fillColor === 0 && strokeColor === 0) return;
-    const rx = width / 2;
-    const ry = height / 2;
-    const cx = x + rx;
-    const cy = y + ry;
-    const x0 = Math.max(0, x);
-    const y0 = Math.max(0, y);
-    const x1 = Math.min(WIDTH, x + width);
-    const y1 = Math.min(HEIGHT, y + height);
-    const irx = Math.max(0, rx - 1);
-    const iry = Math.max(0, ry - 1);
-    for (let py = y0; py < y1; py++) {
-      for (let px = x0; px < x1; px++) {
-        const dx = px + 0.5 - cx;
-        const dy = py + 0.5 - cy;
-        const outer = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
-        if (outer <= 1.0) {
-          const inner =
-            irx > 0 && iry > 0
-              ? (dx * dx) / (irx * irx) + (dy * dy) / (iry * iry)
-              : 2.0;
-          if (inner <= 1.0) {
-            if (fillColor !== 0) setPixel(px, py, fillColor);
-          } else if (strokeColor !== 0) {
-            setPixel(px, py, strokeColor);
-          } else if (fillColor !== 0) {
-            setPixel(px, py, fillColor);
+        for (let px = x0; px < x1; px++) {
+          const dx = px + 0.5 - cx;
+          const dy = py + 0.5 - cy;
+          const outer = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+          if (outer <= 1.0) {
+            const inner =
+              irx > 0 && iry > 0
+                ? (dx * dx) / (irx * irx) + (dy * dy) / (iry * iry)
+                : 2.0;
+            if (inner <= 1.0) {
+              if (fillColor !== 0) setPixel(px, py, fillColor);
+            } else if (strokeColor !== 0) {
+              setPixel(px, py, strokeColor);
+            } else if (fillColor !== 0) {
+              setPixel(px, py, fillColor);
+            }
           }
         }
       }
     }
-  }
 
-  function blitSub(ptr, dstX, dstY, width, height, srcX, srcY, stride, flags) {
-    if (width <= 0 || height <= 0 || stride <= 0 || ptr < 0 || ptr >= WASM_PAGE_BYTES) return;
-    const colors = getDrawColors();
-    const bpp2 = (flags & BLIT_2BPP) !== 0;
-    const flipX = (flags & BLIT_FLIP_X) !== 0;
-    const flipY = (flags & BLIT_FLIP_Y) !== 0;
-    const rotate = (flags & BLIT_ROTATE) !== 0;
+    function blitSub(ptr, dstX, dstY, width, height, srcX, srcY, stride, flags) {
+      if (
+        width <= 0 ||
+        height <= 0 ||
+        stride <= 0 ||
+        ptr < 0 ||
+        ptr >= WASM_PAGE_BYTES ||
+        srcX < 0 ||
+        srcY < 0
+      ) {
+        return;
+      }
+      const colors = getDrawColors();
+      const bpp2 = (flags & BLIT_2BPP) !== 0;
+      if (
+        colors[0] === 0 &&
+        colors[1] === 0 &&
+        (!bpp2 || (colors[2] === 0 && colors[3] === 0))
+      ) {
+        return;
+      }
+      const flipX = (flags & BLIT_FLIP_X) !== 0;
+      const flipY = (flags & BLIT_FLIP_Y) !== 0;
+      const rotate = (flags & BLIT_ROTATE) !== 0;
 
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const sx = srcX + x;
-        const sy = srcY + y;
-        const bitIdx = sy * stride + sx;
-        let paletteIdx;
-        if (bpp2) {
-          const byteOffset = ptr + (bitIdx >> 2);
-          if (byteOffset >= WASM_PAGE_BYTES) continue;
-          const shift = 6 - ((bitIdx & 3) << 1);
-          paletteIdx = (memBytes[byteOffset] >> shift) & 3;
-        } else {
-          const byteOffset = ptr + (bitIdx >> 3);
-          if (byteOffset >= WASM_PAGE_BYTES) continue;
-          const shift = 7 - (bitIdx & 7);
-          paletteIdx = (memBytes[byteOffset] >> shift) & 1;
+      // Clip destination coordinates to screen bounds so arbitrarily large
+      // width/height values only iterate over visible screen pixels.
+      const txMin = Math.max(0, -dstX);
+      const tyMin = Math.max(0, -dstY);
+      const txMax = Math.min(rotate ? height : width, WIDTH - dstX);
+      const tyMax = Math.min(rotate ? width : height, HEIGHT - dstY);
+      if (txMin >= txMax || tyMin >= tyMax) return;
+
+      const maxBitIdx = (WASM_PAGE_BYTES - ptr) * (bpp2 ? 4 : 8);
+
+      for (let ty = tyMin; ty < tyMax; ty++) {
+        for (let tx = txMin; tx < txMax; tx++) {
+          let u = tx;
+          let v = ty;
+          if (rotate) {
+            u = width - 1 - ty;
+            v = tx;
+          }
+          const x = flipX ? width - 1 - u : u;
+          const y = flipY ? height - 1 - v : v;
+          const sx = srcX + x;
+          const sy = srcY + y;
+          const bitIdx = sy * stride + sx;
+          if (bitIdx < 0 || bitIdx >= maxBitIdx) continue;
+          let paletteIdx;
+          if (bpp2) {
+            const byteOffset = ptr + Math.floor(bitIdx / 4);
+            if (byteOffset < 0 || byteOffset >= WASM_PAGE_BYTES) continue;
+            const shift = 6 - ((bitIdx & 3) << 1);
+            paletteIdx = (state.memBytes[byteOffset] >> shift) & 3;
+          } else {
+            const byteOffset = ptr + Math.floor(bitIdx / 8);
+            if (byteOffset < 0 || byteOffset >= WASM_PAGE_BYTES) continue;
+            const shift = 7 - (bitIdx & 7);
+            paletteIdx = (state.memBytes[byteOffset] >> shift) & 1;
+          }
+          const drawColor = colors[paletteIdx];
+          if (drawColor === 0) continue;
+          setPixel(dstX + tx, dstY + ty, drawColor);
         }
-        const drawColor = colors[paletteIdx];
-        if (drawColor === 0) continue;
-
-        let tx = flipX ? width - 1 - x : x;
-        let ty = flipY ? height - 1 - y : y;
-        if (rotate) {
-          const nx = ty;
-          const ny = width - 1 - tx;
-          tx = nx;
-          ty = ny;
-        }
-        setPixel(dstX + tx, dstY + ty, drawColor);
       }
     }
-  }
 
-  function blit(ptr, dstX, dstY, width, height, flags) {
-    blitSub(ptr, dstX, dstY, width, height, 0, 0, width, flags);
-  }
+    function blit(ptr, dstX, dstY, width, height, flags) {
+      blitSub(ptr, dstX, dstY, width, height, 0, 0, width, flags);
+    }
 
-  function drawChar(code, x, y) {
-    const [fg, bg] = getDrawColors();
-    const upper = code >= 0x61 && code <= 0x7a ? code - 0x20 : code;
-    const glyph = FONT_5X7[upper] || FONT_5X7[0x3f];
-    for (let row = 0; row < 8; row++) {
-      const bits = row < 7 ? glyph[row] : 0;
-      for (let col = 0; col < 8; col++) {
-        const lit = col >= 1 && col <= 5 && ((bits >> (5 - col)) & 1) === 1;
-        if (lit) {
-          if (fg !== 0) setPixel(x + col, y + row, fg);
-        } else if (bg !== 0) {
-          setPixel(x + col, y + row, bg);
+    function drawChar(code, x, y) {
+      const [fg, bg] = getDrawColors();
+      const upper = code >= 0x61 && code <= 0x7a ? code - 0x20 : code;
+      const glyph = FONT_5X7[upper] || FONT_5X7[0x3f];
+      for (let row = 0; row < 8; row++) {
+        const bits = row < 7 ? glyph[row] : 0;
+        for (let col = 0; col < 8; col++) {
+          const lit = col >= 1 && col <= 5 && ((bits >> (5 - col)) & 1) === 1;
+          if (lit) {
+            if (fg !== 0) setPixel(x + col, y + row, fg);
+          } else if (bg !== 0) {
+            setPixel(x + col, y + row, bg);
+          }
         }
       }
     }
-  }
 
-  function drawString(str, x, y) {
-    let cx = x;
-    let cy = y;
-    for (let i = 0; i < str.length; i++) {
-      const ch = str.charCodeAt(i);
-      if (ch === 10) {
-        cx = x;
-        cy += 8;
-        continue;
+    function drawString(str, x, y) {
+      let cx = x;
+      let cy = y;
+      for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        if (ch === 10) {
+          cx = x;
+          cy += 8;
+          continue;
+        }
+        drawChar(ch, cx, cy);
+        cx += 8;
       }
-      drawChar(ch, cx, cy);
-      cx += 8;
     }
-  }
 
-  function readCString(ptr) {
-    if (ptr < 0 || ptr >= WASM_PAGE_BYTES) return "";
-    let end = ptr;
-    const limit = Math.min(WASM_PAGE_BYTES, ptr + MAX_TRACE_BYTES);
-    while (end < limit && memBytes[end] !== 0) end++;
-    return textDecoder.decode(memBytes.subarray(ptr, end));
-  }
-
-  function readSliceString(ptr, len) {
-    if (ptr < 0 || len <= 0 || ptr >= WASM_PAGE_BYTES) return "";
-    const safeEnd = Math.min(WASM_PAGE_BYTES, ptr + Math.min(len, MAX_TRACE_BYTES));
-    return textDecoder.decode(memBytes.subarray(ptr, safeEnd));
-  }
-
-  function readUtf16String(ptr, lenBytes) {
-    if (ptr < 0 || lenBytes <= 0 || ptr >= WASM_PAGE_BYTES) return "";
-    const safeLen = Math.min(lenBytes, MAX_TRACE_BYTES, WASM_PAGE_BYTES - ptr);
-    let out = "";
-    for (let i = 0; i + 1 < safeLen; i += 2) {
-      out += String.fromCharCode(memView.getUint16(ptr + i, true));
+    function readCString(ptr) {
+      if (ptr < 0 || ptr >= WASM_PAGE_BYTES) return "";
+      let end = ptr;
+      const limit = Math.min(WASM_PAGE_BYTES, ptr + MAX_TRACE_BYTES);
+      while (end < limit && state.memBytes[end] !== 0) end++;
+      return textDecoder.decode(state.memBytes.subarray(ptr, end));
     }
-    return out;
-  }
 
-  function pushTrace(msg) {
-    const clipped = msg.length > MAX_TRACE_BYTES ? msg.slice(0, MAX_TRACE_BYTES) : msg;
-    traceEntries.push(clipped);
-    if (traceEntries.length > MAX_TRACE_ENTRIES) {
-      traceEntries.shift();
+    function readSliceString(ptr, len) {
+      if (ptr < 0 || len <= 0 || ptr >= WASM_PAGE_BYTES) return "";
+      const safeEnd = Math.min(WASM_PAGE_BYTES, ptr + Math.min(len, MAX_TRACE_BYTES));
+      return textDecoder.decode(state.memBytes.subarray(ptr, safeEnd));
     }
-  }
 
-  function recordTone(frequency, duration, volume, flags) {
-    const freq1 = frequency & 0xffff;
-    const freq2 = (frequency >>> 16) & 0xffff;
-    const ev = {
-      frame: frameCount,
-      freq1,
-      freq2: freq2 || freq1,
-      duration: duration >>> 0,
-      volume: volume >>> 0,
-      channel: flags & 0x03,
-      mode: (flags >>> 2) & 0x03,
-      pan: (flags >>> 4) & 0x03,
-    };
-    audioEvents.push(ev);
-    if (audioEvents.length > MAX_AUDIO_EVENTS) {
-      audioEvents.shift();
+    function readUtf16String(ptr, lenBytes) {
+      if (ptr < 0 || lenBytes <= 0 || ptr >= WASM_PAGE_BYTES) return "";
+      const safeLen = Math.min(lenBytes, MAX_TRACE_BYTES, WASM_PAGE_BYTES - ptr);
+      let out = "";
+      for (let i = 0; i + 1 < safeLen; i += 2) {
+        out += String.fromCharCode(state.memView.getUint16(ptr + i, true));
+      }
+      return out;
     }
-  }
 
-  function diskr(destPtr, size) {
-    const clamped = Math.max(0, Math.min(DISK_BYTES, size >>> 0));
-    if (destPtr < 0 || destPtr + clamped > WASM_PAGE_BYTES) return 0;
-    memBytes.set(disk.subarray(0, clamped), destPtr);
-    return clamped;
-  }
+    function pushTrace(msg) {
+      const clipped = msg.length > MAX_TRACE_BYTES ? msg.slice(0, MAX_TRACE_BYTES) : msg;
+      state.traceEntries.push(clipped);
+      if (state.traceEntries.length > MAX_TRACE_ENTRIES) {
+        state.traceEntries.shift();
+      }
+    }
 
-  function diskw(srcPtr, size) {
-    const clamped = Math.max(0, Math.min(DISK_BYTES, size >>> 0));
-    if (srcPtr < 0 || srcPtr + clamped > WASM_PAGE_BYTES) return 0;
-    disk.set(memBytes.subarray(srcPtr, srcPtr + clamped), 0);
-    return clamped;
-  }
+    function recordTone(frequency, duration, volume, flags) {
+      const freq1 = frequency & 0xffff;
+      const freq2 = (frequency >>> 16) & 0xffff;
+      const ev = {
+        frame: state.frameCount,
+        freq1,
+        freq2: freq2 || freq1,
+        duration: duration >>> 0,
+        volume: volume >>> 0,
+        channel: flags & 0x03,
+        mode: (flags >>> 2) & 0x03,
+        pan: (flags >>> 4) & 0x03,
+      };
+      state.audioEvents.push(ev);
+      if (state.audioEvents.length > MAX_AUDIO_EVENTS) {
+        state.audioEvents.shift();
+      }
+    }
 
-  function buildImports() {
-    return {
+    function diskr(destPtr, size) {
+      const clamped = Math.max(0, Math.min(DISK_BYTES, size >>> 0));
+      if (destPtr < 0 || destPtr + clamped > WASM_PAGE_BYTES) return 0;
+      state.memBytes.set(state.disk.subarray(0, clamped), destPtr);
+      return clamped;
+    }
+
+    function diskw(srcPtr, size) {
+      const clamped = Math.max(0, Math.min(DISK_BYTES, size >>> 0));
+      if (srcPtr < 0 || srcPtr + clamped > WASM_PAGE_BYTES) return 0;
+      state.disk.set(state.memBytes.subarray(srcPtr, srcPtr + clamped), 0);
+      return clamped;
+    }
+
+    const imports = {
       env: {
-        memory,
+        memory: state.memory,
         blit,
         blitSub,
         line,
@@ -703,49 +742,63 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         oval,
         rect,
         text: (ptr, x, y) => drawString(readCString(ptr >>> 0), x | 0, y | 0),
-        textUtf8: (ptr, len, x, y) => drawString(readSliceString(ptr >>> 0, len >>> 0), x | 0, y | 0),
-        textUtf16: (ptr, len, x, y) => drawString(readUtf16String(ptr >>> 0, len >>> 0), x | 0, y | 0),
+        textUtf8: (ptr, len, x, y) => {
+          if (len <= 0) return;
+          drawString(readSliceString(ptr >>> 0, len), x | 0, y | 0);
+        },
+        textUtf16: (ptr, len, x, y) => {
+          if (len <= 0) return;
+          drawString(readUtf16String(ptr >>> 0, len), x | 0, y | 0);
+        },
         tone: recordTone,
         diskr,
         diskw,
         trace: (ptr) => pushTrace(readCString(ptr >>> 0)),
-        traceUtf8: (ptr, len) => pushTrace(readSliceString(ptr >>> 0, len >>> 0)),
-        traceUtf16: (ptr, len) => pushTrace(readUtf16String(ptr >>> 0, len >>> 0)),
+        traceUtf8: (ptr, len) => {
+          if (len <= 0) return;
+          pushTrace(readSliceString(ptr >>> 0, len));
+        },
+        traceUtf16: (ptr, len) => {
+          if (len <= 0) return;
+          pushTrace(readUtf16String(ptr >>> 0, len));
+        },
         tracef: (ptr) => pushTrace(readCString(ptr >>> 0)),
       },
     };
-  }
 
-  function initDefaultRegisters() {
-    memBytes.fill(0);
-    for (let i = 0; i < 4; i++) {
-      memView.setUint32(PALETTE_ADDR + i * 4, DEFAULT_PALETTE[i], true);
-    }
-    memView.setUint16(DRAW_COLORS_ADDR, 0x1203, true);
-    prevFb.fill(0);
-    prevPalette.fill(0);
-  }
-
-  function checkAndSnapshotDirty() {
-    let dirty = false;
-    for (let i = 0; i < 4; i++) {
-      const p = memView.getUint32(PALETTE_ADDR + i * 4, true);
-      if (p !== prevPalette[i]) {
-        dirty = true;
-        prevPalette[i] = p;
+    function initDefaultRegisters() {
+      state.memBytes.fill(0);
+      for (let i = 0; i < 4; i++) {
+        state.memView.setUint32(PALETTE_ADDR + i * 4, DEFAULT_PALETTE[i], true);
       }
+      state.memView.setUint16(DRAW_COLORS_ADDR, 0x1203, true);
+      state.prevFb.fill(0);
+      state.prevPalette.fill(0);
     }
-    const fbSlice = memBytes.subarray(FB_ADDR, FB_ADDR + FB_BYTES);
-    if (!dirty) {
-      for (let i = 0; i < FB_BYTES; i++) {
-        if (fbSlice[i] !== prevFb[i]) {
+
+    function checkAndSnapshotDirty() {
+      let dirty = false;
+      for (let i = 0; i < 4; i++) {
+        const p = state.memView.getUint32(PALETTE_ADDR + i * 4, true);
+        if (p !== state.prevPalette[i]) {
           dirty = true;
-          break;
+          state.prevPalette[i] = p;
         }
       }
+      const fbSlice = state.memBytes.subarray(FB_ADDR, FB_ADDR + FB_BYTES);
+      if (!dirty) {
+        for (let i = 0; i < FB_BYTES; i++) {
+          if (fbSlice[i] !== state.prevFb[i]) {
+            dirty = true;
+            break;
+          }
+        }
+      }
+      state.prevFb.set(fbSlice);
+      return dirty;
     }
-    prevFb.set(fbSlice);
-    return dirty;
+
+    return { imports, initDefaultRegisters, checkAndSnapshotDirty };
   }
 
   function compileAndInstantiate(bytes, { preserveDisk = false } = {}) {
@@ -766,6 +819,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
 
     // Defense-in-depth import allowlist check via WebAssembly.Module.imports().
     const runtimeImports = WebAssembly.Module.imports(mod);
+    let sawMemory = false;
     for (const imp of runtimeImports) {
       if (imp.module !== "env") {
         lastErrorCode = "disallowed_import_module";
@@ -775,7 +829,18 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
           reason: `disallowed module import '${imp.module}.${imp.name}'`,
         };
       }
-      if (imp.kind === "memory" && imp.name === "memory") continue;
+      if (imp.kind === "memory" && imp.name === "memory") {
+        if (sawMemory) {
+          lastErrorCode = "duplicate_memory_import";
+          return {
+            ok: false,
+            code: "duplicate_memory_import",
+            reason: "WASM-4 module must not import env.memory more than once",
+          };
+        }
+        sawMemory = true;
+        continue;
+      }
       if (imp.kind === "function" && WASM4_ALLOWED_FUNC_IMPORTS.has(imp.name)) continue;
       lastErrorCode = "disallowed_import";
       return {
@@ -797,69 +862,85 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       };
     }
 
-    memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-    memBytes = new Uint8Array(memory.buffer);
-    memView = new DataView(memory.buffer);
-    initDefaultRegisters();
-    if (!preserveDisk) {
-      disk = new Uint8Array(DISK_BYTES);
-    }
-    audioEvents = [];
-    traceEntries = [];
-    frameCount = 0;
-    frameMs = 0;
-    guestMs = 0;
-    abiMs = 0;
-    budgetMisses = 0;
-    frameDirty = false;
-    paused = false;
-    lastErrorCode = null;
+    // Build all next runtime state in local staging so a trapping start()
+    // or instantiation failure leaves any previously loaded cartridge intact.
+    const nextMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+    const nextState = {
+      memory: nextMemory,
+      memBytes: new Uint8Array(nextMemory.buffer),
+      memView: new DataView(nextMemory.buffer),
+      instance: null,
+      disk: preserveDisk && activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
+      prevFb: new Uint8Array(FB_BYTES),
+      prevPalette: new Uint32Array(4),
+      audioEvents: [],
+      traceEntries: [],
+      frameCount: 0,
+    };
+    const nextEnv = createRuntimeEnv(nextState);
+    nextEnv.initDefaultRegisters();
 
     try {
-      instance = new WebAssembly.Instance(mod, buildImports());
-      if (typeof instance.exports.start === "function") {
-        instance.exports.start();
+      nextState.instance = new WebAssembly.Instance(mod, nextEnv.imports);
+      if (typeof nextState.instance.exports.start === "function") {
+        nextState.instance.exports.start();
       }
     } catch {
-      instance = null;
-      memory = null;
-      memBytes = null;
-      memView = null;
-      loaded = false;
       lastErrorCode = "wasm_trap";
       return { ok: false, code: "wasm_trap", reason: "guest trapped during start()" };
     }
 
+    const nextDirty = nextEnv.checkAndSnapshotDirty();
+    activeState = nextState;
+    runtimeEnv = nextEnv;
     pinnedRomBytes = new Uint8Array(bytes);
-    loadedSha256 = validation.sha256;
+    loadedSha256 = validation.digest;
     loaded = true;
-    frameDirty = checkAndSnapshotDirty();
+    frameDirty = nextDirty;
+    frameMs = 0;
+    guestMs = 0;
+    abiMs = 0;
+    budgetMisses = 0;
+    paused = false;
+    lastErrorCode = null;
     loadMs = performance.now() - startMs;
-    return { ok: true, sha256: loadedSha256, sizeBytes: bytes.length };
+    return { ok: true, digest: loadedSha256, sizeBytes: bytes.length };
   }
 
   function executeOneFrame() {
-    if (!loaded || !instance) {
-      return { ok: false, ran: false, code: "not_loaded", frameCount, frameDirty: false };
+    if (!loaded || !activeState || !activeState.instance || !runtimeEnv) {
+      return {
+        ok: false,
+        ran: false,
+        code: "not_loaded",
+        frameCount: activeState ? activeState.frameCount : 0,
+        frameDirty: false,
+      };
     }
     const t0 = performance.now();
-    const sysFlags = memBytes[SYSTEM_FLAGS_ADDR];
+    const sysFlags = activeState.memBytes[SYSTEM_FLAGS_ADDR];
     if ((sysFlags & SYSTEM_PRESERVE_FRAMEBUFFER) === 0) {
-      memBytes.fill(0, FB_ADDR, FB_ADDR + FB_BYTES);
+      activeState.memBytes.fill(0, FB_ADDR, FB_ADDR + FB_BYTES);
     }
     const tGuest0 = performance.now();
     try {
-      if (typeof instance.exports.update === "function") {
-        instance.exports.update();
+      if (typeof activeState.instance.exports.update === "function") {
+        activeState.instance.exports.update();
       }
     } catch {
       paused = true;
       lastErrorCode = "wasm_trap";
-      return { ok: false, ran: false, code: "wasm_trap", frameCount, frameDirty: false };
+      return {
+        ok: false,
+        ran: false,
+        code: "wasm_trap",
+        frameCount: activeState.frameCount,
+        frameDirty: false,
+      };
     }
     const tGuest1 = performance.now();
-    frameCount += 1;
-    frameDirty = checkAndSnapshotDirty();
+    activeState.frameCount += 1;
+    frameDirty = runtimeEnv.checkAndSnapshotDirty();
     const tEnd = performance.now();
 
     guestMs = tGuest1 - tGuest0;
@@ -868,7 +949,15 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     if (frameMs > BUDGET_MS) {
       budgetMisses += 1;
     }
-    return { ok: true, ran: true, frameCount, frameDirty, guestMs, abiMs, frameMs };
+    return {
+      ok: true,
+      ran: true,
+      frameCount: activeState.frameCount,
+      frameDirty,
+      guestMs,
+      abiMs,
+      frameMs,
+    };
   }
 
   return Object.freeze({
@@ -885,8 +974,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       return res;
     },
     runFrame() {
-      if (!loaded) return { ok: false, ran: false, code: "not_loaded", frameCount, frameDirty: false };
-      if (paused) return { ok: true, ran: false, frameCount, frameDirty: false };
+      if (!loaded || !activeState) {
+        return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      }
+      if (paused) {
+        return { ok: true, ran: false, frameCount: activeState.frameCount, frameDirty: false };
+      }
       return executeOneFrame();
     },
     step() {
@@ -894,11 +987,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       return executeOneFrame();
     },
     tickTimer() {
-      if (!loaded) return { ok: false, frameCount };
-      return { ok: true, frameCount };
+      if (!loaded || !activeState) return { ok: false, frameCount: 0 };
+      return { ok: true, frameCount: activeState.frameCount };
     },
     setInput(input = {}) {
-      if (!loaded || !memBytes) return;
+      if (!loaded || !activeState) return;
+      const { memBytes, memView } = activeState;
       if (typeof input.gamepad1 === "number") memBytes[GAMEPAD1_ADDR] = input.gamepad1 & 0xff;
       if (typeof input.gamepad2 === "number") memBytes[GAMEPAD1_ADDR + 1] = input.gamepad2 & 0xff;
       if (typeof input.gamepad3 === "number") memBytes[GAMEPAD1_ADDR + 2] = input.gamepad3 & 0xff;
@@ -910,27 +1004,33 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       }
     },
     keyDown(key) {
-      if (!loaded || !memBytes) return false;
+      if (!loaded || !activeState) return false;
       const mask = KEY_TO_BUTTON[key];
       if (!mask) return false;
-      memBytes[GAMEPAD1_ADDR] |= mask;
+      activeState.memBytes[GAMEPAD1_ADDR] |= mask;
       return true;
     },
     keyUp(key) {
-      if (!loaded || !memBytes) return false;
+      if (!loaded || !activeState) return false;
       const mask = KEY_TO_BUTTON[key];
       if (!mask) return false;
-      memBytes[GAMEPAD1_ADDR] &= ~mask;
+      activeState.memBytes[GAMEPAD1_ADDR] &= ~mask;
       return true;
     },
     sendText() {
       // WASM-4 has no text console stdin.
       return { ok: false, reason: "wasm4 does not accept text stream input" };
     },
+    /**
+     * Decode the current 160x160 2bpp framebuffer into RGBA pixels.
+     * NOTE: The returned `rgba` Uint8Array is a reused scratch buffer;
+     * callers that retain frame pixels across frames MUST copy it.
+     */
     getFrame() {
-      if (!loaded || !memBytes) {
+      if (!loaded || !activeState) {
         return { width: WIDTH, height: HEIGHT, rgba: new Uint8Array(WIDTH * HEIGHT * 4), dirty: false };
       }
+      const { memBytes, memView } = activeState;
       const p0 = memView.getUint32(PALETTE_ADDR, true);
       const p1 = memView.getUint32(PALETTE_ADDR + 4, true);
       const p2 = memView.getUint32(PALETTE_ADDR + 8, true);
@@ -965,27 +1065,19 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       return compileAndInstantiate(pinnedRomBytes, { preserveDisk });
     },
     eject() {
-      memory = null;
-      memBytes = null;
-      memView = null;
-      instance = null;
+      activeState = null;
+      runtimeEnv = null;
       pinnedRomBytes = null;
       loadedCartId = null;
       loadedSha256 = null;
-      disk = new Uint8Array(DISK_BYTES);
-      prevFb.fill(0);
-      prevPalette.fill(0);
       rgbaOut.fill(0);
-      audioEvents = [];
-      traceEntries = [];
-      frameCount = 0;
       frameDirty = false;
       paused = false;
       loaded = false;
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !memBytes || !loadedSha256) {
+      if (!loaded || !activeState || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
       }
       const envelope = createSaveEnvelope({
@@ -995,16 +1087,16 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         sha256: loadedSha256,
         stateVersion: 1,
         payload: {
-          memoryBase64: bytesToBase64(memBytes),
-          diskBase64: bytesToBase64(disk),
-          frameCount,
+          memoryBase64: bytesToBase64(activeState.memBytes),
+          diskBase64: bytesToBase64(activeState.disk),
+          frameCount: activeState.frameCount,
           paused,
         },
       });
       return { ok: true, envelope };
     },
     restore(envelope) {
-      if (!loaded || !memBytes || !loadedSha256) {
+      if (!loaded || !activeState || !runtimeEnv || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "load matching cartridge before restoring" };
       }
       const check = validateSaveEnvelope(envelope, {
@@ -1029,6 +1121,22 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "save payload missing memory/disk buffers" };
       }
+      if (!Number.isInteger(p.frameCount) || p.frameCount < 0) {
+        lastErrorCode = "invalid_payload";
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: "save payload frameCount must be a non-negative integer",
+        };
+      }
+      if (typeof p.paused !== "boolean") {
+        lastErrorCode = "invalid_payload";
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: "save payload paused must be a boolean",
+        };
+      }
       let nextMem;
       let nextDisk;
       try {
@@ -1047,29 +1155,37 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         };
       }
       // Atomic copy after all checks pass.
-      memBytes.set(nextMem);
-      disk.set(nextDisk);
-      if (Number.isInteger(p.frameCount) && p.frameCount >= 0) frameCount = p.frameCount;
-      if (typeof p.paused === "boolean") paused = p.paused;
-      frameDirty = checkAndSnapshotDirty();
+      activeState.memBytes.set(nextMem);
+      activeState.disk.set(nextDisk);
+      activeState.frameCount = p.frameCount;
+      paused = p.paused;
+      frameDirty = runtimeEnv.checkAndSnapshotDirty();
       lastErrorCode = null;
       return { ok: true };
     },
     getDiagnostics() {
       return Object.freeze({
+        runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
+        guestHash: loaded ? loadedSha256 : null,
         executionTier: "browser-wasm-sync",
-        frameCount,
+        frameCount: activeState ? activeState.frameCount : 0,
         loadMs,
         frameMs,
         guestMs,
         abiMs,
+        renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        memoryBytes: memory ? memory.buffer.byteLength : 0,
+        fuelUsed: 0,
+        memBytes: activeState ? activeState.memory.buffer.byteLength : 0,
+        cycles: 0,
+        timers: 0,
+        audioUnderruns: 0,
+        halted: !loaded || paused,
         frameDirty,
-        audioEvents: audioEvents.length,
+        audioEvents: activeState ? activeState.audioEvents.length : 0,
         paused,
         loaded,
         stepMode: "frame",
@@ -1078,8 +1194,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       });
     },
     // Introspection helpers for tests and host UI (never included in getDiagnostics()).
-    getAudioEvents: () => Object.freeze(audioEvents.map((ev) => Object.freeze({ ...ev }))),
-    getTraceEntries: () => Object.freeze([...traceEntries]),
-    getDiskBuffer: () => new Uint8Array(disk),
+    getAudioEvents: () =>
+      Object.freeze(
+        activeState ? activeState.audioEvents.map((ev) => Object.freeze({ ...ev })) : []
+      ),
+    getTraceEntries: () => Object.freeze(activeState ? [...activeState.traceEntries] : []),
+    getDiskBuffer: () =>
+      activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
   });
 }

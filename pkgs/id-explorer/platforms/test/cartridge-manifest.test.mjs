@@ -68,3 +68,30 @@ test("createCartridgeCatalog supports lookup, system filtering, search, and reje
     /Duplicate cartridgeId/
   );
 });
+
+test("validateCartridgeManifest rejects non-object quirks, dangerous keys, non-http(s) URLs, and invalid calendar dates (oracle: Contract #2 security hardening)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  assert.equal(validateCartridgeManifest({ ...base, quirks: [] }, wasm4).ok, false);
+  const protoKeyMap = JSON.parse(`{"__proto__":{"polluted":"yes"},"ArrowUp":"Up"}`);
+  assert.equal(validateCartridgeManifest({ ...base, keyMap: protoKeyMap }, wasm4).ok, false);
+  const protoQuirks = JSON.parse(`{"__proto__":{"polluted":"yes"}}`);
+  assert.equal(validateCartridgeManifest({ ...base, quirks: protoQuirks }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, upstreamUrl: "javascript:alert(1)" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, upstreamUrl: "ftp://example.org/rom" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, releaseDate: "9999-99-99" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, releaseDate: "2026-02-30" }, wasm4).ok,
+    false
+  );
+});

@@ -31,6 +31,9 @@ test("defaultRegistry exposes immutable wasm4 pilot descriptor (oracle: Contract
   assert.equal(wasm4.limits.targetHz, 60);
   assert.equal(wasm4.limits.maxRomBytes, 65536);
   assert.equal(wasm4.limits.maxMemoryBytes, 65536);
+  assert.equal(wasm4.capabilities.display, "framebuffer");
+  assert.equal(wasm4.capabilities.displayFormat, "2bpp-4color");
+  assert.deepEqual(wasm4.capabilities.input, ["gamepad-4", "mouse"]);
   assert.equal(wasm4.capabilities.stepMode, "frame");
   assert.equal(wasm4.capabilities.save, true);
   assert.equal(wasm4.capabilities.resetSameRom, true);
@@ -38,6 +41,7 @@ test("defaultRegistry exposes immutable wasm4 pilot descriptor (oracle: Contract
   assert.equal(Object.isFrozen(wasm4), true);
   assert.equal(Object.isFrozen(wasm4.limits), true);
   assert.equal(Object.isFrozen(wasm4.capabilities), true);
+  assert.equal(Object.isFrozen(wasm4.capabilities.input), true);
   assert.equal(Object.isFrozen(wasm4.license), true);
   assert.throws(() => {
     wasm4.limits.width = 999;
@@ -53,6 +57,16 @@ test("validateSystemDescriptor rejects non-kebab ids, bad routes, enums, and lim
 
   const badStatus = validateSystemDescriptor(sampleDescriptor({ status: "shipped" }));
   assert.equal(badStatus.ok, false);
+
+  const badDisplay = validateSystemDescriptor(
+    sampleDescriptor({ capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, display: "vector" } })
+  );
+  assert.equal(badDisplay.ok, false);
+
+  const badInput = validateSystemDescriptor(
+    sampleDescriptor({ capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, input: "gamepad" } })
+  );
+  assert.equal(badInput.ok, false);
 
   const badStep = validateSystemDescriptor(
     sampleDescriptor({ capabilities: { ...BUILTIN_SYSTEMS[0].capabilities, stepMode: "cycle" } })

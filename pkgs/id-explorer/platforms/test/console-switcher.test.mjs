@@ -120,3 +120,116 @@ test("consoleSwitcher saves prior cart, ejects cleanly, isolates saves, and refu
   assert.equal(ejectCalls, 2);
   assert.equal(switcher.getState().adapter.getDiskBuffer()[0], 2);
 });
+
+test("consoleSwitcher fails closed when validate() omits digest (oracle: Contract #3 fail-closed digest check)", () => {
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    adapterFactories: {
+      wasm4: (sys) => {
+        const inner = createWasm4Adapter(sys);
+        return {
+          ...inner,
+          validate: () => ({ ok: true, profileId: "default" }), // missing digest!
+        };
+      },
+    },
+  });
+  const res = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/beacon",
+    romBytes: beaconBytes,
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "digest_mismatch");
+  assert.equal(switcher.getState().adapter, null);
+});
+
+test("consoleSwitcher switchTo() is atomic on missing-export WASM and trapping start() (oracle: active cart preservation)", () => {
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  // Valid header-only WASM with no start/update exports.
+  const noExportsWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  // Valid WASM exporting start() that executes unreachable (0x00).
+  const trapWasm = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type () -> ()
+    0x03, 0x02, 0x01, 0x00, // func 0 type 0
+    0x07, 0x09, 0x01, 0x05, 0x73, 0x74, 0x61, 0x72, 0x74, 0x00, 0x00, // export "start"
+    0x0a, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0b, // code: unreachable
+  ]);
+
+  let ejectCalls = 0;
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    adapterFactories: {
+      wasm4: (sys) => {
+        const inner = createWasm4Adapter(sys);
+        return {
+          ...inner,
+          eject: () => {
+            ejectCalls += 1;
+            return inner.eject();
+          },
+        };
+      },
+    },
+  });
+
+  assert.equal(
+    switcher.switchTo({ systemId: "wasm4", cartridgeId: "wasm4/beacon", romBytes: beaconBytes }).ok,
+    true
+  );
+  switcher.getState().adapter.runFrame();
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, 1);
+
+  const noExpRes = switcher.switchTo({ systemId: "wasm4", cartridgeId: null, romBytes: noExportsWasm });
+  assert.equal(noExpRes.ok, false);
+  assert.equal(noExpRes.code, "missing_entrypoints");
+  assert.equal(ejectCalls, 0);
+  assert.equal(switcher.getState().cartridge?.cartridgeId, "wasm4/beacon");
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, 1);
+
+  const trapRes = switcher.switchTo({ systemId: "wasm4", cartridgeId: null, romBytes: trapWasm });
+  assert.equal(trapRes.ok, false);
+  assert.equal(trapRes.code, "wasm_trap");
+  assert.equal(ejectCalls, 0);
+  assert.equal(switcher.getState().cartridge?.cartridgeId, "wasm4/beacon");
+  assert.equal(switcher.getState().adapter.getDiagnostics().frameCount, 1);
+});
+
+test("consoleSwitcher surfaces saveError on store_full instead of silently dropping save failure (oracle: save store error propagation)", async () => {
+  const { createMemorySaveStore } = await import("../save-envelope.mjs");
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  const tinyStore = createMemorySaveStore({ maxEntries: 1 });
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    saveStore: tinyStore,
+    adapterFactories: { wasm4: (sys) => createWasm4Adapter(sys) },
+  });
+
+  assert.equal(
+    switcher.switchTo({ systemId: "wasm4", cartridgeId: "wasm4/beacon", romBytes: beaconBytes }).ok,
+    true
+  );
+  // First switch saves beacon (fills maxEntries=1).
+  const s1 = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/counter-save",
+    romBytes: counterBytes,
+  });
+  assert.equal(s1.ok, true);
+  assert.equal(s1.saveError, undefined);
+  assert.equal(tinyStore.size(), 1);
+
+  // Second switch cannot save counter-save -> saveError.code must be store_full!
+  const s2 = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/beacon",
+    romBytes: beaconBytes,
+  });
+  assert.equal(s2.ok, true);
+  assert.equal(s2.saveError?.code, "store_full");
+});

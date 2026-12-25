@@ -20,6 +20,11 @@ Authoritative policy (#31678 C3, #31691 C2, doc/2026-11-10_design_id5977_license
     non-empty `sourceOfferUrl` or `correspondingSourceNote`.
   - CC-BY-SA-3.0 / CC-BY-SA-4.0 entries must declare
     `copyleftFamily = "weak-cc-by-sa"`.
+  - Dual `MPL-2.0 AND CC-BY-SA-*` entries may declare either `"weak-mpl2"` or
+    `"weak-cc-by-sa"` and must satisfy BOTH MPL-2.0 source evidence
+    (`sourceOfferUrl` or `correspondingSourceNote`) AND CC-BY-SA share-alike
+    acknowledgment (`shareAlikeNote` or mentioning CC-BY-SA / share-alike in
+    `evidence`).
   - Every notice JSON must conform to schema "id.license-notice/v1" with full
     license text (inline `licenseText` or verified repo-relative `licenseFile`).
 """
@@ -188,13 +193,16 @@ def _is_nonempty_str(value: Any) -> bool:
 
 
 def resolve_license_text(entry: dict[str, Any], label: str, repo_root: Path) -> str:
-    """Return non-empty license text from inline licenseText or repo-relative licenseFile."""
-    inline = entry.get("licenseText")
-    if _is_nonempty_str(inline):
-        return inline.strip()
+    """Return non-empty license text from inline licenseText or repo-relative licenseFile.
 
-    rel_file = entry.get("licenseFile")
-    if _is_nonempty_str(rel_file):
+    Always validates `licenseFile` whenever the key is present (even if inline
+    `licenseText` is also supplied) so path traversal cannot hide beside inline text.
+    """
+    file_text: str | None = None
+    if "licenseFile" in entry:
+        rel_file = entry.get("licenseFile")
+        if not _is_nonempty_str(rel_file):
+            raise PolicyError(f"{label}: licenseFile must be a non-empty string when present")
         candidate = (repo_root / rel_file).resolve()
         try:
             candidate.relative_to(repo_root.resolve())
@@ -202,10 +210,15 @@ def resolve_license_text(entry: dict[str, Any], label: str, repo_root: Path) -> 
             raise PolicyError(f"{label}: licenseFile {rel_file!r} escapes repo root") from exc
         if not candidate.is_file():
             raise PolicyError(f"{label}: licenseFile {rel_file!r} does not exist")
-        text = candidate.read_text(encoding="utf-8").strip()
-        if not text:
+        file_text = candidate.read_text(encoding="utf-8").strip()
+        if not file_text:
             raise PolicyError(f"{label}: licenseFile {rel_file!r} is empty")
-        return text
+
+    inline = entry.get("licenseText")
+    if _is_nonempty_str(inline):
+        return inline.strip()
+    if file_text is not None:
+        return file_text
 
     raise PolicyError(f"{label}: must provide non-empty 'licenseText' or valid 'licenseFile'")
 
@@ -248,17 +261,15 @@ def validate_notice(
     has_mpl = "MPL-2.0" in leaves
     has_cc_sa = any(tok.startswith("CC-BY-SA-") for tok in leaves)
 
-    if has_mpl:
+    if has_mpl and has_cc_sa:
+        if copyleft_family not in ("weak-mpl2", "weak-cc-by-sa"):
+            raise PolicyError(
+                f"{label}: dual MPL-2.0 + CC-BY-SA entry must declare copyleftFamily "
+                "'weak-mpl2' or 'weak-cc-by-sa'"
+            )
+    elif has_mpl:
         if copyleft_family != "weak-mpl2":
             raise PolicyError(f"{label}: MPL-2.0 entry must declare copyleftFamily='weak-mpl2'")
-        if not (
-            _is_nonempty_str(entry.get("sourceOfferUrl"))
-            or _is_nonempty_str(entry.get("correspondingSourceNote"))
-        ):
-            raise PolicyError(
-                f"{label}: MPL-2.0 entry requires non-empty 'sourceOfferUrl' or "
-                "'correspondingSourceNote'"
-            )
     elif has_cc_sa:
         if copyleft_family != "weak-cc-by-sa":
             raise PolicyError(
@@ -268,6 +279,28 @@ def validate_notice(
         raise PolicyError(
             f"{label}: permissive/public-domain SPDX {spdx!r} must declare copyleftFamily='none'"
         )
+
+    if has_mpl:
+        if not (
+            _is_nonempty_str(entry.get("sourceOfferUrl"))
+            or _is_nonempty_str(entry.get("correspondingSourceNote"))
+        ):
+            raise PolicyError(
+                f"{label}: MPL-2.0 entry requires non-empty 'sourceOfferUrl' or "
+                "'correspondingSourceNote'"
+            )
+    if has_cc_sa and has_mpl:
+        ev_lower = entry["evidence"].lower()
+        if not (
+            _is_nonempty_str(entry.get("shareAlikeNote"))
+            or "cc-by-sa" in ev_lower
+            or "share-alike" in ev_lower
+            or "sharealike" in ev_lower
+        ):
+            raise PolicyError(
+                f"{label}: dual MPL-2.0 + CC-BY-SA entry requires share-alike compliance "
+                "acknowledgment (non-empty 'shareAlikeNote' or CC-BY-SA mention in 'evidence')"
+            )
 
     license_text = resolve_license_text(entry, label, repo_root)
 
@@ -306,6 +339,7 @@ def load_and_validate_notices(
 
     records: list[dict[str, Any]] = []
     errors: list[str] = []
+    seen_pairs: dict[tuple[str, str], str] = {}
 
     for path in files:
         label = path.name
@@ -315,12 +349,29 @@ def load_and_validate_notices(
             errors.append(f"{label}: failed to parse JSON ({exc})")
             continue
         try:
-            records.append(validate_notice(data, label, repo_root=repo_root))
+            rec = validate_notice(data, label, repo_root=repo_root)
         except PolicyError as exc:
             errors.append(str(exc))
+            continue
+        pair = (rec["systemId"], rec["component"])
+        if pair in seen_pairs:
+            errors.append(
+                f"{label}: duplicate (systemId, component) pair {pair!r} "
+                f"(already declared in {seen_pairs[pair]})"
+            )
+            continue
+        seen_pairs[pair] = label
+        records.append(rec)
 
     records.sort(key=lambda r: (r["systemId"], r["component"], r["spdx"]))
     return records, errors
+
+
+def _markdown_fence(text: str) -> str:
+    """Return a backtick fence strictly longer than any backtick run in text (min 3)."""
+    runs = re.findall(r"`+", text)
+    max_run = max((len(r) for r in runs), default=2)
+    return "`" * max(3, max_run + 1)
 
 
 def render_third_party_notices(records: list[dict[str, Any]]) -> str:
@@ -354,12 +405,13 @@ def render_third_party_notices(records: list[dict[str, Any]]) -> str:
             lines.append(
                 f"- **Corresponding source note:** {rec['correspondingSourceNote']}"
             )
+        fence = _markdown_fence(rec["licenseText"])
         lines.extend(
             [
                 "",
-                "```text",
+                f"{fence}text",
                 rec["licenseText"],
-                "```",
+                fence,
                 "",
             ]
         )
@@ -367,6 +419,12 @@ def render_third_party_notices(records: list[dict[str, Any]]) -> str:
     body = "\n".join(lines)
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     return f"{body}---\nIntegrity SHA-256: `{digest}`\n"
+
+
+def _nonempty_path(raw: str) -> Path:
+    if not raw.strip():
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(raw)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -387,13 +445,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--notices-dir",
-        type=Path,
+        type=_nonempty_path,
         default=DEFAULT_NOTICES_DIR,
         help=f"Directory containing id.license-notice/v1 JSON files (default: {DEFAULT_NOTICES_DIR}).",
     )
     parser.add_argument(
         "--output",
-        type=Path,
+        type=_nonempty_path,
         default=None,
         help="Path to THIRD_PARTY_NOTICES.md (optional for --check; defaults to <notices-dir>/THIRD_PARTY_NOTICES.md for --write-notices).",
     )

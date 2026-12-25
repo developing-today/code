@@ -255,6 +255,85 @@ class CheckLicensesTests(unittest.TestCase):
             self.assertEqual(check_drift.returncode, 1)
             self.assertIn("stale", check_drift.stderr)
 
+    def test_duplicate_system_component_pair_rejected(self):
+        # Oracle: no two notice files may share the same (systemId, component).
+        with tempfile.TemporaryDirectory() as tmp:
+            notices = Path(tmp)
+            (notices / "first.json").write_text(
+                json.dumps(valid_notice(systemId="wasm4", component="dup")),
+                encoding="utf-8",
+            )
+            (notices / "second.json").write_text(
+                json.dumps(valid_notice(systemId="wasm4", component="dup")),
+                encoding="utf-8",
+            )
+            _, errors = MOD.load_and_validate_notices(notices)
+            self.assertTrue(any("duplicate (systemId, component)" in e for e in errors))
+
+    def test_dual_mpl2_and_cc_by_sa_requires_both_obligations(self):
+        # Oracle: MPL-2.0 AND CC-BY-SA-4.0 enforces both MPL source evidence
+        # and CC-BY-SA share-alike acknowledgment independently.
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(
+                    spdx="MPL-2.0 AND CC-BY-SA-4.0",
+                    copyleftFamily="weak-mpl2",
+                    sourceOfferUrl="https://example.org/source.tar.gz",
+                ),
+                "dual-missing-sa.json",
+            )
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(
+                    spdx="MPL-2.0 AND CC-BY-SA-4.0",
+                    copyleftFamily="weak-cc-by-sa",
+                    evidence="CC-BY-SA assets included.",
+                ),
+                "dual-missing-mpl-source.json",
+            )
+        ok = MOD.validate_notice(
+            valid_notice(
+                spdx="MPL-2.0 AND CC-BY-SA-4.0",
+                copyleftFamily="weak-mpl2",
+                sourceOfferUrl="https://example.org/source.tar.gz",
+                evidence="MPL-2.0 source and CC-BY-SA-4.0 share-alike compliance verified.",
+            ),
+            "dual-ok.json",
+        )
+        self.assertEqual(ok["copyleftFamily"], "weak-mpl2")
+
+    def test_inline_license_text_with_traversing_license_file_rejected(self):
+        # Oracle: co-present licenseFile is always validated against repo_root.
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(
+                    licenseText="MIT License text",
+                    licenseFile="../../../../etc/passwd",
+                ),
+                "sneaky.json",
+            )
+
+    def test_empty_output_cli_argument_exits_2(self):
+        # Oracle (#3352): empty --output "" is a CLI usage error (exit 2).
+        for mode in ("--check", "--write-notices"):
+            res = subprocess.run(
+                [sys.executable, "-B", str(SCRIPT), mode, "--output", ""],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2, msg=res.stderr)
+
+    def test_markdown_fence_expands_around_inner_triple_backticks(self):
+        # Oracle: CommonMark fenced code block must use a fence longer than
+        # any backtick sequence contained inside licenseText.
+        rec = MOD.validate_notice(
+            valid_notice(licenseText="Header\n```\ninside\n```\nFooter"),
+            "fence.json",
+        )
+        rendered = MOD.render_third_party_notices([rec])
+        self.assertIn("````text\nHeader\n```\ninside\n```\nFooter\n````", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

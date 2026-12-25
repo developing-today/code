@@ -127,14 +127,29 @@ export function createConsoleSwitcher({
   let activeCart = null;
 
   function saveCurrentIfActive() {
-    if (!activeAdapter || !activeSystem || !activeCart) return null;
-    if (!activeSystem.capabilities.save) return null;
-    const snap = activeAdapter.snapshot();
-    if (snap && snap.ok && snap.envelope) {
-      saveStore.put(snap.envelope);
-      return snap.envelope;
+    if (!activeAdapter || !activeSystem || !activeCart) {
+      return { ok: true, envelope: null, skipped: true };
     }
-    return null;
+    if (!activeSystem.capabilities.save) {
+      return { ok: true, envelope: null, skipped: true };
+    }
+    const snap = activeAdapter.snapshot();
+    if (!snap || !snap.ok || !snap.envelope) {
+      return {
+        ok: false,
+        code: snap?.code || "snapshot_failed",
+        reason: snap?.reason || "failed to snapshot active cartridge",
+      };
+    }
+    const putRes = saveStore.put(snap.envelope);
+    if (!putRes || !putRes.ok) {
+      return {
+        ok: false,
+        code: putRes?.code || "save_failed",
+        reason: putRes?.reason || "failed to persist save envelope",
+      };
+    }
+    return { ok: true, envelope: snap.envelope, key: putRes.key };
   }
 
   return Object.freeze({
@@ -152,7 +167,7 @@ export function createConsoleSwitcher({
       return Object.freeze(catalog.findBySystem(sys.systemId, sys.profileId));
     },
     /**
-     * Switch to a target system and cartridge bytes (validated BEFORE tearing down current).
+     * Switch to a target system and cartridge bytes (validated AND loaded BEFORE tearing down current).
      */
     switchTo({ systemId, cartridgeId = null, romBytes }) {
       const targetSys = registry.get(systemId);
@@ -206,34 +221,42 @@ export function createConsoleSwitcher({
         };
       }
 
-      if (targetCart && validation.sha256 && validation.sha256 !== targetCart.sha256) {
+      if (targetCart) {
+        if (typeof validation.digest !== "string" || validation.digest !== targetCart.sha256) {
+          return {
+            ok: false,
+            code: "digest_mismatch",
+            reason: `ROM digest '${String(validation.digest)}' does not match manifest '${targetCart.sha256}'`,
+          };
+        }
+      }
+
+      // Load new ROM on nextAdapter BEFORE saving/pausing/ejecting activeAdapter.
+      let loadRes;
+      try {
+        loadRes = nextAdapter.load(romBytes, {
+          cartId: targetCart ? targetCart.cartridgeId : `${targetSys.systemId}/custom`,
+        });
+      } catch (err) {
         return {
           ok: false,
-          code: "digest_mismatch",
-          reason: `ROM sha256 '${validation.sha256}' does not match manifest '${targetCart.sha256}'`,
+          code: "load_failed",
+          reason: err instanceof Error ? err.message : "adapter threw during load()",
         };
       }
-
-      // Persist prior save and cleanly stop/eject prior adapter.
-      saveCurrentIfActive();
-      if (activeAdapter) {
-        activeAdapter.pause();
-        activeAdapter.eject();
-      }
-
-      // Load new ROM.
-      const loadRes = nextAdapter.load(romBytes, {
-        cartId: targetCart ? targetCart.cartridgeId : `${targetSys.systemId}/custom`,
-      });
       if (!loadRes || !loadRes.ok) {
-        activeAdapter = null;
-        activeSystem = null;
-        activeCart = null;
         return {
           ok: false,
           code: loadRes?.code || "load_failed",
           reason: loadRes?.reason || "adapter failed to load ROM",
         };
+      }
+
+      // Persist prior save (capturing any store error cleanly) and stop/eject prior adapter.
+      const saveRes = saveCurrentIfActive();
+      if (activeAdapter) {
+        activeAdapter.pause();
+        activeAdapter.eject();
       }
 
       activeSystem = targetSys;
@@ -242,7 +265,7 @@ export function createConsoleSwitcher({
         cartridgeId: `${targetSys.systemId}/custom`,
         systemId: targetSys.systemId,
         profileId: targetSys.profileId,
-        sha256: validation.sha256,
+        sha256: validation.digest,
       });
 
       // Automatically restore an existing matching save if one is present.
@@ -260,6 +283,7 @@ export function createConsoleSwitcher({
         system: activeSystem,
         cartridge: activeCart,
         restored,
+        ...(saveRes.ok ? {} : { saveError: { code: saveRes.code, reason: saveRes.reason } }),
       };
     },
     saveActive: () => saveCurrentIfActive(),

@@ -32,7 +32,7 @@ bounded host interfaces without widening host capabilities.
 ## 3. Bounded Audio Ring Buffer
 
 - Audio events emitted during guest execution (e.g. WASM-4 `tone()`) are
-  appended to a **bounded ring buffer** (256 events max per frame for WASM-4).
+  appended to a **bounded ring buffer** (rolling 256-event buffer across frames for WASM-4).
 - Audio playback is optional and **muted-safe**: adapters execute identically in
   headless Node, CI, and browser environments with no audio device.
 
@@ -77,10 +77,16 @@ All saves and checkpoints use `save-envelope.mjs`:
 `getDiagnostics()` may only emit the allowlisted primitive keys enforced by
 `validateDiagnostics()` in `adapter-contract.mjs`:
 
-`systemId`, `profileId`, `executionTier`, `frameCount`, `loadMs`, `frameMs`,
-`guestMs`, `abiMs`, `budgetMs`, `budgetMisses`, `memoryBytes`, `frameDirty`,
-`audioEvents`, `paused`, `loaded`, `stepMode`, `instructionStep`,
+`runtimeId`, `systemId`, `profileId`, `guestHash`, `executionTier`, `frameCount`,
+`loadMs`, `frameMs`, `guestMs`, `abiMs`, `renderMs`, `budgetMs`, `budgetMisses`,
+`fuelUsed`, `memBytes`, `cycles`, `pc`, `timers`, `audioUnderruns`, `halted`,
+`frameDirty`, `audioEvents`, `paused`, `loaded`, `stepMode`, `instructionStep`,
 `lastErrorCode`.
+
+Note on Contract #1–#3 alignments: system descriptors use `capabilities.display`
+(`"framebuffer" | "tile-text" | "text-stream"`) and `capabilities.input` (`string[]`);
+cartridge manifests use `quirks` as a plain object `{}`; `validate()` returns
+`digest` (and `profileId`).
 
 Raw ROM bytes, save blobs, `trace` strings, transcripts, and usernames are
 strictly forbidden in diagnostics.

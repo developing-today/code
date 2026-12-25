@@ -16,25 +16,25 @@ function assertNoDangerousKeys(value, seen = new Set()) {
   if (value === null || typeof value !== "object") return { ok: true };
   if (seen.has(value)) return { ok: false, code: "circular_payload", reason: "payload contains circular reference" };
   seen.add(value);
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const res = assertNoDangerousKeys(item, seen);
+  try {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const res = assertNoDangerousKeys(item, seen);
+        if (!res.ok) return res;
+      }
+      return { ok: true };
+    }
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (DANGEROUS_KEYS.has(key)) {
+        return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+      }
+      const res = assertNoDangerousKeys(value[key], seen);
       if (!res.ok) return res;
     }
     return { ok: true };
+  } finally {
+    seen.delete(value);
   }
-  for (const key of Object.keys(value)) {
-    if (DANGEROUS_KEYS.has(key)) {
-      return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
-    }
-    const res = assertNoDangerousKeys(value[key], seen);
-    if (!res.ok) return res;
-  }
-  // Check own non-enumerable or prototype-assigned __proto__ cleanly.
-  if (Object.prototype.hasOwnProperty.call(value, "__proto__")) {
-    return { ok: false, code: "forbidden_key", reason: "forbidden key '__proto__' in save envelope" };
-  }
-  return { ok: true };
 }
 
 function safeClone(value) {
@@ -171,7 +171,7 @@ export function validateSaveEnvelope(blob, expected = {}) {
     };
   }
 
-  return { ok: true, value: blob };
+  return { ok: true, value: deepFreeze(safeClone(blob)) };
 }
 
 /**
@@ -232,6 +232,9 @@ export function migrateSaveEnvelope(blob, { currentVersion, migrations = {} } = 
  * Refuses mismatched/invalid envelopes without overwriting prior valid saves.
  */
 export function createMemorySaveStore({ maxEntries = 128 } = {}) {
+  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+    throw new RangeError("maxEntries must be a positive integer");
+  }
   const map = new Map();
   return Object.freeze({
     put(envelope) {

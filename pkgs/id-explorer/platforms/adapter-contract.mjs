@@ -24,17 +24,26 @@ export const REQUIRED_ADAPTER_METHODS = Object.freeze([
 ]);
 
 export const ALLOWED_DIAGNOSTIC_KEYS = Object.freeze([
+  "runtimeId",
   "systemId",
   "profileId",
+  "guestHash",
   "executionTier",
   "frameCount",
   "loadMs",
   "frameMs",
   "guestMs",
   "abiMs",
+  "renderMs",
   "budgetMs",
   "budgetMisses",
-  "memoryBytes",
+  "fuelUsed",
+  "memBytes",
+  "cycles",
+  "pc",
+  "timers",
+  "audioUnderruns",
+  "halted",
   "frameDirty",
   "audioEvents",
   "paused",
@@ -118,8 +127,13 @@ export function assertAdapterContract(adapter) {
     throw new Error(`adapter.getDiagnostics() invalid: ${diagRes.errors.join("; ")}`);
   }
 
-  if (desc.capabilities.stepMode === "frame" && diag.instructionStep === true) {
-    throw new Error("frame-step adapter must not falsely claim instructionStep === true");
+  if (
+    (desc.capabilities.stepMode === "frame" || desc.capabilities.stepMode === "turn") &&
+    diag.instructionStep === true
+  ) {
+    throw new Error(
+      `${desc.capabilities.stepMode}-step adapter must not falsely claim instructionStep === true`
+    );
   }
   if (diag.systemId !== desc.systemId || diag.profileId !== desc.profileId) {
     throw new Error("adapter diagnostics identity does not match describe()");

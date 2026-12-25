@@ -58,7 +58,8 @@
     },
     "upstreamUrl": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "pattern": "^https?://"
     },
     "upstreamRevision": {
       "type": "string",
@@ -81,10 +82,8 @@
       "minLength": 1
     },
     "quirks": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
+      "type": "object",
+      "additionalProperties": true
     },
     "keyMap": {
       "type": "object",

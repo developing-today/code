@@ -67,8 +67,19 @@ def discover_platform_files(directory=HERE):
 
 
 def extract_roc_imports(game_src):
-    """Return sorted unique module paths from top-level Roc import statements."""
-    return sorted(set(re.findall(r"^import\s+([\w.]+)", game_src, re.MULTILINE)))
+    """Return sorted unique module paths from Roc import statements outside triple-quoted strings."""
+    imports = set()
+    in_triple = False
+    for line in game_src.splitlines():
+        stripped = line.lstrip()
+        if not in_triple and not stripped.startswith("#"):
+            m = re.match(r"^\s*import\s+([\w.-]+)", line)
+            if m:
+                imports.add(m.group(1))
+        scan = line if in_triple else line.split("#", 1)[0]
+        if scan.count('"""') % 2 == 1:
+            in_triple = not in_triple
+    return sorted(imports)
 
 
 def check_format(decl, label):
@@ -217,11 +228,13 @@ def profile_gaps(profile, decl):
         and 0 < colors <= b["framebuffer_max_colors"]
     ):
         gaps.append("display outside the framebuffer bounds")
-    if disp.get("frame_rate_hz") != profile["step"]["hz"]:
+    frame_rate_hz = disp.get("frame_rate_hz")
+    if not is_int(frame_rate_hz) or frame_rate_hz != profile["step"]["hz"]:
         gaps.append("display frame rate is not the profile step rate")
     pad = comps.get("input", {})
+    players = pad.get("players", 0)
     if pad.get("kind") != "gamepad" or not (
-        b["gamepads_min"] <= pad.get("players", 0) <= b["gamepads_max"]
+        is_int(players) and b["gamepads_min"] <= players <= b["gamepads_max"]
     ):
         gaps.append("gamepads outside the bounds")
     audio = comps.get("audio", {})
