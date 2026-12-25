@@ -193,36 +193,6 @@ RunEnvelope := {}.{
     is_ranked : RunMeta, AppResult -> Bool
     is_ranked = |meta, result| gated_result(meta, result).leaderboard_eligible
 
-    ## True when a run has been assisted or adjusted, disqualifying ranked offers.
-    is_assisted_or_adjusted : RunMeta -> Bool
-    is_assisted_or_adjusted = |meta| meta.next_tick_assisted or meta.adjusted
-
-    ## True when a WantsSpec subscribes to at least one host world capability.
-    has_wants : WantsSpec -> Bool
-    has_wants = |spec| spec.time_tick_ms > 0 or spec.players or spec.time_now or spec.schedule
-
-    ## True when a ScorePlan carries an actionable Offer rather than Pending or PrivateOnly.
-    is_offer : ScorePlan -> Bool
-    is_offer = |plan| match plan {
-        Offer(_) => Bool.True
-        _ => Bool.False
-    }
-    ## Convenience subscription spec requesting only periodic ticks at `ms` milliseconds.
-    wants_tick : U64 -> WantsSpec
-    wants_tick = |ms| { ..wants_none, time_tick_ms: ms }
-
-    ## Whether a capability subscription spec requests no host subscriptions.
-    wants_is_empty : WantsSpec -> Bool
-    wants_is_empty = |spec| spec.time_tick_ms == 0 and !spec.players and !spec.time_now and !spec.schedule
-
-    ## Return a copy of `meta` with its `paused` flag updated.
-    mark_paused : RunMeta, Bool -> RunMeta
-    mark_paused = |meta, paused| { ..meta, paused }
-
-    ## Return a copy of `meta` with its `offline` flag updated.
-    mark_offline : RunMeta, Bool -> RunMeta
-    mark_offline = |meta, offline| { ..meta, offline }
-
     ## Effects are descriptions, never posts. The host still needs an enabled
     ## service, a fresh completion, an authenticated player and explicit consent.
     ScoreOffer : { app_id : Str, metric : Str, cohort : Str, score : U64 }
@@ -480,50 +450,6 @@ expect {
             decoded.payload == "state-v1"
         Err(_) => Bool.False
     }
-}
-
-expect {
-    meta = RunEnvelope.solo_run("arcade-dash", 9, 12)
-    finished = RunEnvelope.solo_points(meta, 500, Bool.True, "cleared")
-    in_progress = RunEnvelope.solo_points(meta, 100, Bool.False, "running")
-    assisted = { ..meta, next_tick_assisted: Bool.True }
-    adjusted = { ..meta, adjusted: Bool.True }
-    pool_meta = RunEnvelope.solo_run("pool", 9, 12)
-    pool_res = RunEnvelope.solo_points(pool_meta, 500, Bool.True, "frame")
-
-    RunEnvelope.is_ranked(meta, finished) and
-    !RunEnvelope.is_ranked(meta, in_progress) and
-    !RunEnvelope.is_ranked(assisted, finished) and
-    !RunEnvelope.is_ranked(pool_meta, pool_res) and
-    !RunEnvelope.is_assisted_or_adjusted(meta) and
-    RunEnvelope.is_assisted_or_adjusted(assisted) and
-    RunEnvelope.is_assisted_or_adjusted(adjusted) and
-    RunEnvelope.is_offer(RunEnvelope.score_plan(meta, finished)) and
-    !RunEnvelope.is_offer(RunEnvelope.score_plan(meta, in_progress)) and
-    !RunEnvelope.is_offer(RunEnvelope.score_plan(assisted, finished))
-}
-
-expect !RunEnvelope.has_wants(RunEnvelope.wants_none) and
-    RunEnvelope.has_wants({ ..RunEnvelope.wants_none, time_tick_ms: 250 }) and
-    RunEnvelope.has_wants({ ..RunEnvelope.wants_none, players: Bool.True })
-expect RunEnvelope.wants_is_empty(RunEnvelope.wants_none)
-expect !RunEnvelope.wants_is_empty(RunEnvelope.wants_tick(250))
-expect RunEnvelope.wants_is_empty(RunEnvelope.wants_tick(0))
-
-expect {
-    meta = RunEnvelope.solo_run("arcade-app", 99, 10)
-    finished = RunEnvelope.solo_points(meta, 500, Bool.True, "cleared")
-    in_progress = RunEnvelope.solo_points(meta, 100, Bool.False, "playing")
-    offline_meta = RunEnvelope.mark_offline(meta, Bool.True)
-    paused_meta = RunEnvelope.mark_paused(meta, Bool.True)
-    pool_meta = RunEnvelope.solo_run("pool", 99, 10)
-    pool_res = RunEnvelope.solo_points(pool_meta, 500, Bool.True, "racked")
-    RunEnvelope.is_ranked(meta, finished) and
-    !RunEnvelope.is_ranked(meta, in_progress) and
-    !RunEnvelope.is_ranked(offline_meta, finished) and
-    paused_meta.paused and
-    !meta.paused and
-    !RunEnvelope.is_ranked(pool_meta, pool_res)
 }
 
 expect RunEnvelope.is_excluded_app("pool")

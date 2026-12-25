@@ -15,10 +15,6 @@ Settings := {}.{
     SettingValue : [BoolVal(Bool), IntVal(I64), StrVal(Str)]
     Entry : { key : Str, value : SettingValue }
 
-    ## Hard upper bound on UTF-8 bytes accepted by apply_patch.
-    max_patch_bytes : U64
-    max_patch_bytes = 4096
-
     ## Materialize the default Entry list in schema order.
     defaults : List(Field) -> List(Entry)
     defaults = |schema| List.map(schema, |field| { key: field.key, value: default_value(field.kind) })
@@ -145,11 +141,6 @@ Settings := {}.{
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
-
-    ## Return schema-ordered keys that contribute to cohort identity.
-    ## Number of declared fields in the settings schema.
-    field_count : List(Field) -> U64
-    field_count = |schema| List.len(schema)
 
     ## Return schema-ordered keys that contribute to cohort identity.
     cohort_keys : List(Field) -> List(Str)
@@ -480,52 +471,6 @@ expect {
         Settings.dirty_keys(schema, after_reset) == ["sound"] and
         Settings.get_int(after_reset, "speed", 0) == 2 and
         unknown_err
-}
-
-# Unit expectations for has_field, cohort_keys, affects_cohort, dirty_count, and reset_all.
-# Unit expectations for schema introspection helpers and reset_all.
-# Unit expectations for max_patch_bytes, has_field, cohort_keys, and dirty_count.
-expect {
-    schema : List(Settings.Field)
-    schema = [
-        { key: "sound", label: "Sound", kind: BoolField(Bool.True), affects_cohort: Bool.False },
-        { key: "speed", label: "Speed", kind: IntRangeField({ default: 2, min: 1, max: 5 }), affects_cohort: Bool.True },
-        { key: "mode", label: "Mode", kind: EnumField({ default: "classic", options: ["classic", "timed"] }), affects_cohort: Bool.True },
-    ]
-    base = Settings.defaults(schema)
-    patched = match Settings.apply_patch(schema, base, "sound=false speed=4") {
-        Ok(next) => next
-        Err(_) => base
-    }
-    wiped = Settings.reset_all(schema)
-    Settings.has_field(schema, "speed") and
-        Settings.has_field(schema, "unknown") == Bool.False and
-        Settings.cohort_keys(schema) == ["speed", "mode"] and
-        Settings.affects_cohort(schema, "mode") and
-        Settings.affects_cohort(schema, "sound") == Bool.False and
-        Settings.affects_cohort(schema, "missing") == Bool.False and
-        Settings.dirty_count(schema, base) == 0 and
-        Settings.dirty_count(schema, patched) == 2 and
-        Settings.dirty_count(schema, wiped) == 0 and
-        Settings.is_default(schema, wiped)
-    reset_entries = Settings.reset_all(schema)
-    Settings.field_count(schema) == 3 and
-        Settings.has_field(schema, "speed") == Bool.True and
-        Settings.has_field(schema, "unknown") == Bool.False and
-        Settings.cohort_keys(schema) == ["speed", "mode"] and
-        Settings.is_default(schema, reset_entries) == Bool.True and
-        Settings.compute_cohort(schema, reset_entries) == "mode=classic|speed=2"
-    cosmetic = match Settings.apply_patch(schema, base, "sound=false") {
-        Ok(next) => next
-        Err(_) => base
-    }
-    Settings.max_patch_bytes == 4096
-        and Settings.has_field(schema, "speed")
-        and !Settings.has_field(schema, "unknown")
-        and Settings.cohort_keys(schema) == ["speed", "mode"]
-        and Settings.dirty_count(schema, base) == 0
-        and Settings.dirty_count(schema, cosmetic) == 1
-        and Settings.compute_cohort(schema, cosmetic) == Settings.compute_cohort(schema, base)
 }
 
 # Unit expectations for has_field, cohort_keys, affects_cohort, dirty_count, and reset_all.
