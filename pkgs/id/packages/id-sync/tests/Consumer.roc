@@ -11,6 +11,8 @@ import sync.ConflictPolicy
 import sync.DeltaBatch
 import sync.Tombstone
 import sync.LeaseClock
+import sync.Backpressure
+import sync.RetryWindow
 
 Consumer := {}.{}
 
@@ -446,3 +448,7 @@ expect Tombstone.new("", 1000, 1) == Err(EmptyKey)
 
 ## LeaseClock: one public behaviour each, through the package.
 expect LeaseClock.init(0, 1000, 0) == Err(InvalidTtl)
+
+## Backpressure, RetryWindow: one public behaviour each, through the package.
+expect Backpressure.init(0, 80, 100) == Err(InvalidWatermarks)
+expect RetryWindow.init(0, 10_000, 3) == Err(InvalidConfig)
