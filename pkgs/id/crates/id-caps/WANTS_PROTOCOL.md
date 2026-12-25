@@ -200,15 +200,15 @@ Decision precedence enforced by `CapLedger::decide_for(cap, actor_permits)`:
    `granted`).
 7. Otherwise → `Deny(CapError::denied())`.
 
-## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 63 entries)
+## 4. Production Catalog (`PRODUCTION_CATALOG_ENTRIES`: 75 entries)
 
-Total: **50 runtime providers** (requests, subscriptions, events) +
+Total: **62 runtime providers** (requests, subscriptions, events) +
 **13 `PlatformModule`s**. Note: the tables below group entries by
 `ProviderKind` for readability; in `PRODUCTION_CATALOG_ENTRIES`
 (`world_caps/catalog.rs`), the 13 `PlatformModule` entries appear at slice
 indices `28..=40` between `speech.synthesize` and `layout.self`.
 
-### 4.1 Runtime providers (50)
+### 4.1 Runtime providers (62)
 
 | Capability                  | Kind         | Default ceiling   |
 | --------------------------- | ------------ | ----------------- |
@@ -262,6 +262,18 @@ indices `28..=40` between `speech.synthesize` and `layout.self`.
 | `clipboard.write`           | Request      | Excluded          |
 | `fs.sandbox.read`           | Request      | Excluded          |
 | `fs.sandbox.write`          | Request      | Excluded          |
+| `display.framebuffer`       | Request      | Excluded          |
+| `input.gamepad`             | Request      | Excluded          |
+| `input.keypad`              | Request      | Excluded          |
+| `input.pointer`             | Request      | Excluded          |
+| `input.keyboard`            | Request      | Excluded          |
+| `audio.tone`                | Request      | Excluded          |
+| `audio.beep`                | Request      | Excluded          |
+| `storage.disk`              | Request      | Excluded          |
+| `program.cartridge`         | Request      | Excluded          |
+| `timer.delay`               | Request      | Excluded          |
+| `timer.sound`               | Request      | Excluded          |
+| `netplay.rollback`          | Request      | Excluded          |
 
 ### 4.2 Platform modules (13)
 

@@ -1,0 +1,54 @@
+{
+  "schema": "id.vm-alerting-thresholds/v1",
+  "schemaVersion": 1,
+  "issueRef": "#31724",
+  "frameBudgets": {
+    "60hz": {
+      "fullFrameMs": 16.7,
+      "guestP95Ms": 10.0,
+      "actionLatencyMs": null
+    },
+    "30hz": {
+      "fullFrameMs": 33.3,
+      "guestP95Ms": 20.0,
+      "actionLatencyMs": null
+    },
+    "turn": {
+      "fullFrameMs": 250.0,
+      "guestP95Ms": 150.0,
+      "actionLatencyMs": 250.0
+    }
+  },
+  "phaseThresholdsMs": {
+    "coldLaunchMs": 500.0,
+    "validateMs": 25.0,
+    "compileMs": 250.0,
+    "snapshotMs": 25.0,
+    "restoreMs": 25.0,
+    "inputToVisibleMs": 16.7
+  },
+  "regression": {
+    "repeatedP95ThresholdPct": 10.0,
+    "minConsecutiveSamples": 3,
+    "minAbsoluteDeltaMs": 0.05
+  },
+  "memoryAndFuel": {
+    "maxModuleBytes": 16777216,
+    "maxMemoryBytes": 67108864,
+    "maxFuelPerFrame": 10000000,
+    "maxAudioUnderruns": 0
+  },
+  "remotePhases": {
+    "workerMs": 50.0,
+    "doMs": 100.0,
+    "d1Ms": 75.0,
+    "queueMs": 250.0,
+    "networkMs": 150.0,
+    "wallVsCpuNote": "Wall time includes queue, network, DO serialization, and D1 I/O waits. Never equate wall time with CPU time; unmeasured local runs emit state='unknown' and null phase values."
+  },
+  "physicalPendingTargets": [
+    "android-webview-midrange",
+    "android-webview-lowend",
+    "desktop-arm64"
+  ]
+}

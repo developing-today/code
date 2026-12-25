@@ -68,7 +68,7 @@ for(const el of [canvas,...document.querySelectorAll('nav button')]){
   el.onpointerdown=e=>{
     if(paused)return
     if(el.id==="action")tap=true
-    e.preventDefault();el.setPointerCapture(e.pointerId)
+    e.preventDefault();try{el.setPointerCapture?.(e.pointerId)}catch{}
     pointers.set(e.pointerId,{id:el.id,x:e.clientX,start:e.clientX})
   }
   el.onpointermove=e=>{const p=pointers.get(e.pointerId);if(p)p.x=e.clientX}

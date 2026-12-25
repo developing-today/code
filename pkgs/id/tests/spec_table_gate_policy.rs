@@ -1,19 +1,18 @@
 //! Spec-derived test table: `GatePolicy` evaluation (issue #20793).
 //!
-//! Oracle: `crates/id-core/src/admission_gate.rs` — the `GatePolicy`
-//! docs ("A policy admitting only `domains` (an empty set admits
-//! every domain) with the default payload budget", "Whether `domain`
-//! is admitted (every domain is, when the admitted set is empty)",
-//! "Narrows the payload budget") and the gate's stage-5 code (domain
-//! admitted by the policy and payload within budget, in that order;
-//! refusal is `AdmissionRejection::Policy`), plus
+//! The `GatePolicy` contract in `crates/id-core/src/admission_gate.rs`
+//! requires a nonempty signing domain made of graphic ASCII bytes.
+//! The domain set restricts valid names. Its empty form admits all
+//! valid names, and explicit membership cannot admit an invalid name.
+//! Stage 5 checks domain admission before the payload budget and
+//! returns `AdmissionRejection::Policy` for either refusal. See also
 //! `crates/id-core/src/hash_profile.rs`
 //! (`DEFAULT_MAX_CONTENT_BYTES = 64 << 30` is the default budget a
 //! deployment may only narrow — "Mechanism, not behaviour — a
 //! deployment narrows it, never widens it past the hard budget").
 //!
 //! Every row's expectation is derivable from that text alone:
-//! domain admission is exact set membership (no wildcard, prefix or
+//! a nonempty allowlist uses exact membership (no wildcard, prefix or
 //! case-folding rule exists in the contract, so none is expected),
 //! and the size budget admits `payload_length == max` and refuses
 //! `payload_length == max + 1` (the stage-5 comparison is `>`).
@@ -44,15 +43,15 @@ fn key(seed: u8) -> SigningKey {
 
 /// (policy domains, queried domain, expected admission, contract note)
 const DOMAIN_ROWS: &[(&[&str], &str, bool, &str)] = &[
-    // Empty admitted set admits every domain.
-    (&[], "id/anything", true, "empty set admits every domain"),
-    (
-        &[],
-        "",
-        true,
-        "empty set admits every domain, even the empty string",
-    ),
-    (&[], "id/a", true, "empty set admits every domain"),
+    // An empty allowlist still enforces domain syntax.
+    (&[], "id/anything", true, "valid wildcard match"),
+    (&[], "", false, "empty domain"),
+    (&[], "!~", true, "graphic ASCII endpoints"),
+    (&[], "id/a b", false, "embedded space"),
+    (&[], "id/é", false, "non-ASCII domain"),
+    (&[""], "", false, "listed empty domain"),
+    (&["id/a\n"], "id/a\n", false, "listed control character"),
+    (&[], "id/a", true, "valid wildcard match"),
     // Singleton set: exact membership only.
     (&["id/a"], "id/a", true, "exact member"),
     (
@@ -107,7 +106,7 @@ fn gate_policy_domain_table() {
     // The default policy is the empty-set policy.
     let default = GatePolicy::default();
     assert!(default.admits_domain("id/anything"));
-    assert!(default.admits_domain(""));
+    assert!(!default.admits_domain(""));
 }
 
 #[test]
@@ -239,7 +238,7 @@ const STAGE5_ROWS: &[(&str, u64, &[&str], &str, usize, bool, &str)] = &[
         "id/unlisted",
         16,
         true,
-        "empty admitted set admits every domain at the gate too",
+        "empty admitted set admits every valid domain at the gate too",
     ),
     (
         "both-violations",

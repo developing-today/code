@@ -81,7 +81,9 @@ never removal candidates. A supervised removal pass consumes the
 index and re-verifies the gate immediately before each
 `git worktree remove` — the inventory itself removes nothing.
 
-`systemd/worktree-inventory.timer` runs it weekly (report-only) so a
+`systemd/worktree-inventory.timer` (user systemd, weekly at
+`OnCalendar=Sun *-*-* 05:41:00` + `RandomizedDelaySec=10m`,
+`Persistent=true`) runs it weekly (report-only) so a
 disk-pressure event starts from the latest report instead of a fresh
 `du` dig. Installed by `systemd/install-units.sh` alongside the
 janitor; registered in `doc/fleet-schedule-registry.md`.
