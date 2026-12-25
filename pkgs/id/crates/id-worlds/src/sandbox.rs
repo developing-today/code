@@ -4657,6 +4657,32 @@ mod tests {
         assert_eq!(world.records().unwrap().unwrap(), br#"{"count":2}"#);
     }
 
+    // Exact wire records for the first round of a duo match (Game.roc).
+    const TIC_EMPTY: &str = concat!(
+        r#"{"board":"---------","plays":0,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
+        r#""summary":"Round 1 in progress (0 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
+    );
+    const TIC_OPENING: &str = concat!(
+        r#"{"board":"X--------","plays":1,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
+        r#""summary":"Round 1 in progress (1 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
+    );
+    const TIC_WON: &str = concat!(
+        r#"{"board":"XXXOO----","plays":5,"winner":"X","x_wins":1,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":100,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"X","score":1,"#,
+        r#""summary":"X takes round 1; match X 1 - 0 O, draws 0"}}"#,
+    );
+
     #[test]
     fn checked_in_tic_tac_toe_plays_a_full_game() {
         let wasm = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
@@ -4665,19 +4691,13 @@ mod tests {
         let records = |world: &mut WorldInstance| {
             String::from_utf8(world.records().unwrap().unwrap()).unwrap()
         };
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_EMPTY);
 
         // X plays 0, O plays 3, X 1, O 4, X 2 — top row for X.
         for (participant, cell) in [(1u64, "0"), (2, "3"), (1, "1"), (2, "4"), (1, "2")] {
             world.update(participant, cell.as_bytes()).unwrap();
         }
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_WON);
         assert!(
             String::from_utf8(world.view().unwrap())
                 .unwrap()
@@ -4686,10 +4706,7 @@ mod tests {
 
         // Once the game is won, further moves change nothing.
         world.update(2, b"5").unwrap();
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_WON);
 
         // Occupied cells, off-board cells, and non-digits are all ignored.
         let mut world = runner.instantiate(7).unwrap();
@@ -4697,10 +4714,7 @@ mod tests {
         world.update(2, b"0").unwrap();
         world.update(2, b"9").unwrap();
         world.update(2, b"banana").unwrap();
-        assert_eq!(
-            records(&mut world),
-            r#"{"board":"X--------","plays":1,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (1 plays)"}}"#
-        );
+        assert_eq!(records(&mut world), TIC_OPENING);
     }
 
     #[test]
@@ -4737,30 +4751,34 @@ mod tests {
                 .contains("count=0")
         );
 
-        // Tic-tac-toe: the board alone carries the ply count and the winner.
+        // Tic-tac-toe: the T2 snapshot carries the board and match score.
         let wasm = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
         let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
         let mut live = runner.instantiate(7).unwrap();
         for (participant, cell) in [(1u64, "0"), (2, "3"), (1, "1"), (2, "4"), (1, "2")] {
             live.update(participant, cell.as_bytes()).unwrap();
         }
-        assert_eq!(live.snapshot().unwrap().unwrap(), b"XXXOO----");
+        let snapshot = live.snapshot().unwrap().unwrap();
+        assert_eq!(snapshot, b"T2XXXOO----1001XD");
         let mut restored = runner.instantiate(7).unwrap();
-        restored.restore(b"XXXOO----").unwrap();
+        restored.restore(&snapshot).unwrap();
         assert_eq!(restored.records().unwrap(), live.records().unwrap());
         restored.update(2, b"5").unwrap();
         assert_eq!(
             restored.records().unwrap().unwrap(),
-            br#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
+            TIC_WON.as_bytes(),
             "the restored game is still won"
         );
-        assert_eq!(live.snapshot_via_trait(), Some("XXXOO----".to_owned()));
+        assert_eq!(live.snapshot_via_trait().as_deref(), Some("T2XXXOO----1001XD"));
+
+        // A pre-match board must migrate to the same single-win duo state.
+        let mut legacy = runner.instantiate(7).unwrap();
+        legacy.restore(b"XXXOO----").unwrap();
+        assert_eq!(legacy.records().unwrap(), live.records().unwrap());
+        assert_eq!(legacy.snapshot().unwrap().unwrap(), snapshot);
         let mut bad = runner.instantiate(7).unwrap();
         bad.restore(b"short").unwrap();
-        assert_eq!(
-            bad.records().unwrap().unwrap(),
-            br#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
-        );
+        assert_eq!(bad.records().unwrap().unwrap(), TIC_EMPTY.as_bytes());
     }
 
     #[test]
@@ -6504,7 +6522,7 @@ mod tests {
         ("tic-tac-toe", GuestCall::Update, 100_000), // baseline 7839
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
-        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 — #18751 app_result output (verdict 7371951482)
+        ("tic-tac-toe", GuestCall::Records, 1_000_000), // baseline 773719 — match, assists and series (#31741)
         ("tic-tac-toe", GuestCall::Wants, 100_000),   // baseline 1664
         ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
         ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204
