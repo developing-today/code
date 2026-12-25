@@ -913,8 +913,8 @@ records = |model| {
 ## the moves; the tiles left, selection, shuffles and end flags are kept as
 ## checks, and the campaign fields ride along additively. Faces are not
 ## stored, so covered faces stay out of saves too.
-snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(
+snapshot_body : Model -> Str
+snapshot_body = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -940,8 +940,8 @@ snapshot = |model| RocJson.encode_or(
 ## canonical), and any move that does not apply, or a check field that
 ## disagrees with the replay, restores a fresh seed-zero game. The
 ## notice is re-derived by the replay, never read from the snapshot.
-restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
+restore_body : Str -> Model
+restore_body = |text| match RocJson.decode(text) {
     Ok(doc) => {
         level = RocJson.get_number_u64_or(doc, "level", 1)
         banked = RocJson.get_number_u64_or(doc, "banked", 0)
@@ -965,6 +965,21 @@ restore = |text| match RocJson.decode(text) {
     }
     Err(_) => init(0)
 }
+
+## The notice line rides along in the snapshot, so a world host that restores
+## the snapshot publishes the same records (#32066). Older snapshots without
+## it restore as before, and a refused one still restores the fresh game.
+snapshot : Model -> Str
+snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+
+restore : Str -> Model
+restore = |text| {
+    model = restore_body(text)
+    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
+    # A refused snapshot restores the fresh game as it is.
+    if snapshot(kept) == text { kept } else { model }
+}
+
 
 ## ---- helpers -------------------------------------------------------------------
 

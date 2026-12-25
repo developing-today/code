@@ -1,1 +1,1 @@
-package [Viewport, Camera, Grid, StepClock, Animation] {}
+package [Viewport, Camera, Grid, StepClock, Animation] { foundation: "../id-foundation/package.roc" }

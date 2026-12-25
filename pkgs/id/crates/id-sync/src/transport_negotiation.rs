@@ -102,11 +102,13 @@ impl PeerMemory {
         }
     }
 
-    /// The transport remembered for `peer`, if it is still fresh under `policy` at `now`.
+    /// The transport remembered for `peer`, if it is still fresh and listed in `policy`.
     #[must_use]
     pub fn fresh_success(&self, peer: &str, policy: &FallbackPolicy, now: u64) -> Option<&str> {
         let (transport, at) = self.peers.get(peer)?.last_good.as_ref()?;
-        (now.saturating_sub(*at) <= policy.memory_ttl_ms).then_some(transport.as_str())
+        (now.saturating_sub(*at) <= policy.memory_ttl_ms
+            && policy.order.iter().any(|allowed| allowed == transport))
+        .then_some(transport.as_str())
     }
 
     /// When `transport` may be tried for `peer` again, under `policy`.
@@ -345,6 +347,27 @@ mod tests {
             &NegotiationState::Connected("wss".to_owned())
         );
         assert_eq!(negotiation.probes(), 1, "no probing theatre");
+    }
+
+    #[test]
+    fn a_policy_change_does_not_reuse_a_removed_transport() {
+        let mut memory = PeerMemory::new();
+        memory.remember_success("peer", "wss", 100);
+        let mut policy = policy();
+        policy.order = vec!["iroh-relay".to_owned(), "iroh-direct".to_owned()];
+
+        assert_eq!(memory.fresh_success("peer", &policy, 101), None);
+        assert_eq!(
+            memory.plan("peer", &policy, 101),
+            vec!["iroh-relay", "iroh-direct"]
+        );
+        let mut negotiation = Negotiation::start("peer", &policy, &memory, 101);
+        assert_eq!(negotiation.next_probe(101).unwrap().transport, "iroh-relay");
+
+        policy.order.clear();
+        let mut negotiation = Negotiation::start("peer", &policy, &memory, 102);
+        assert_eq!(negotiation.state(), &NegotiationState::Exhausted);
+        assert_eq!(negotiation.next_probe(102), None);
     }
 
     #[test]

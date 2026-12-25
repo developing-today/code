@@ -721,6 +721,18 @@ bonus_for_loop = |loop|
     else if loop == 5 { 3000 }
     else { 2500 }
 
+# S-F run grade from score alone (computed, never stored: snapshot unchanged).
+# One clean loop banks roughly 25k+ (stage clears + rivets + pickups), so S
+# demands a near-full loop; F is a scoreless/short run.
+grade_for_score : U64 -> Str
+grade_for_score = |score|
+    if score >= 25000 { "S" }
+    else if score >= 18000 { "A" }
+    else if score >= 12000 { "B" }
+    else if score >= 7000 { "C" }
+    else if score >= 3000 { "D" }
+    else { "F" }
+
 start_stage : U64, U64, U64, U64, U64, U64, U64, List(Str), Str -> Model
 start_stage = |seed, rng, st, loop, lives, score, ticks, cues, notice| {
     sp = stage_spawn(st)
@@ -835,20 +847,20 @@ try_walk = |m, dx| {
     nx = clamp_x(m.px + dx)
     facing = if dx < 0 { "<" } else { ">" }
     if nx == m.px {
-        { ..m, facing, notice: "Edge of the girder - no further that way." }
+        { ..m, notice: "ERROR: Edge of the girder - no further that way." }
     } else if m.climbing {
         # Dismount sideways if a girder is directly underneath.
         if floor_under(m, nx, m.py) {
             { ..m, px: nx, facing, climbing: Bool.False, fall_start_y: m.py, notice: "" }
         } else {
-            { ..m, facing, notice: "No girder beside the ladder - climb to a deck first." }
+            { ..m, notice: "ERROR: No girder beside the ladder - climb to a deck first." }
         }
     } else if m.jump_ticks > 0 {
         # Horizontal air steering during a jump.
         if !has_girder(m.stage, nx, m.py, m.rivets) or m.py <= 1 {
             { ..m, px: nx, facing, notice: "" }
         } else {
-            { ..m, facing, notice: "Girder overhead blocks that drift." }
+            { ..m, notice: "ERROR: Girder overhead blocks that drift." }
         }
     } else if floor_under(m, nx, m.py) {
         { ..m, px: nx, facing, fall_start_y: m.py, notice: "" }
@@ -858,9 +870,13 @@ try_walk = |m, dx| {
     } else if floor_under(m, nx, m.py + 1) {
         # Step 1-row downward girder slope smoothly.
         { ..m, px: nx, py: m.py + 1, facing, fall_start_y: m.py + 1, notice: "" }
-    } else {
-        # Walk off ledge: grant coyote time!
+    } else if floor_under(m, m.px, m.py) {
+        # Walk off ledge: grant coyote time (only from solid ground, so
+        # repeated sideways steps cannot re-grant it and walk across a pit).
         { ..m, px: nx, facing, coyote_ticks: 2, fall_start_y: m.py, notice: "" }
+    } else {
+        # Already airborne: drift one column; gravity in the tick decides.
+        { ..m, px: nx, facing, notice: "" }
     }
 }
 
@@ -868,7 +884,7 @@ try_jump : Model -> Model
 try_jump = |m| {
     grounded = floor_under(m, m.px, m.py)
     if m.climbing {
-        { ..m, notice: "Can't jump from a ladder - climb to a girder first." }
+        { ..m, notice: "ERROR: Can't jump from a ladder - climb to a girder first." }
     } else if m.jump_ticks == 0 and (grounded or m.coyote_ticks > 0) {
         {
             ..m,
@@ -889,9 +905,9 @@ try_climb : Model, I64 -> Model
 try_climb = |m, dy|
     if m.hammer_ticks > 0 {
         # Classic arcade risk-reward: cannot climb ladders while wielding a hammer!
-        { ..m, notice: "Hammer active — ladders locked!" }
+        { ..m, notice: "ERROR: Hammer active — ladders locked!" }
     } else if m.jump_ticks > 0 {
-        { ..m, notice: "Mid-jump - land first, then climb." }
+        { ..m, notice: "ERROR: Mid-jump - land first, then climb." }
     } else if dy < 0 and can_climb_up(m.stage, m.ticks, m.px, m.py) {
         ny = m.py - 1
         still_on = can_climb_up(m.stage, m.ticks, m.px, ny)
@@ -901,7 +917,7 @@ try_climb = |m, dy|
         still_on = can_climb_down(m.stage, m.ticks, m.px, ny)
         { ..m, py: ny, climbing: still_on and !floor_under(m, m.px, ny), fall_start_y: ny, notice: "" }
     } else {
-        { ..m, notice: "No climbable ladder here - find an H ladder (broken : / retracted . won't hold)." }
+        { ..m, notice: "ERROR: No climbable ladder here - find an H ladder (broken : / retracted . won't hold)." }
     }
 
 # --- hazard movement & AI ----------------------------------------------------
@@ -1359,7 +1375,7 @@ check_stage_clear = |m|
                 sc.score,
                 m.ticks,
                 cues,
-                "Iron Ape defeated! +${clear_pts.to_str()} — Loop ${next_loop.to_str()}!",
+                "Iron Ape defeated! +${clear_pts.to_str()} — Loop ${next_loop.to_str()}! Grade:${grade_for_score(sc.score)}",
             )
             { ..next_m, best_score: sc.best_score }
         } else {
@@ -1591,6 +1607,25 @@ hint_for = |m|
         "Hint: ${goal_line(m)} Broken ladders (:) cannot be climbed; grab a T hammer to smash barrels."
     }
 
+# A successful move/climb/jump advances the world exactly one tick (hazards,
+# bonus clock, hammer, elevators, conveyors), so button/text-only play faces
+# the same danger and clock as real-time time.tick play; walking the whole
+# stage with the world frozen is not possible. Blocked input (notice only,
+# no position/climb/jump change) and a stage/loop clear do not tick.
+advance_after_action : Model, Model -> Model
+advance_after_action = |before, after| {
+    acted = after.px != before.px
+        or after.py != before.py
+        or after.climbing != before.climbing
+        or after.jump_ticks != before.jump_ticks
+        or after.jump_buffer != before.jump_buffer
+    if acted and after.phase == "playing" and after.stage == before.stage and after.loop == before.loop {
+        tick(after)
+    } else {
+        after
+    }
+}
+
 handle_token : Model, Str -> Model
 handle_token = |m, tok|
     if tok == "r" or tok == "R" or tok == "reset" or tok == "Reset" or tok == "RESET" or tok == "restart" or tok == "Restart" or tok == "RESTART" or tok == "[Restart]" {
@@ -1621,19 +1656,23 @@ handle_token = |m, tok|
                 { ..m, paused: Bool.True, notice: "Paused - [Pause] or [Next] resumes." }
             }
         } else if m.show_help {
-            { ..m, notice: "Help is open - [Next] or [Help] closes it first." }
+            { ..m, notice: "ERROR: Help is open - [Next] or [Help] closes it first." }
         } else {
-            { ..m, notice: "Game over - [Next] or [Restart] starts a fresh climb." }
+            { ..m, notice: "ERROR: Game over - [Next] or [Restart] starts a fresh climb." }
         }
     } else if tok == "resume" or tok == "Resume" or tok == "RESUME" {
-        { ..m, paused: Bool.False, show_help: Bool.False, notice: "Resumed." }
+        if m.paused or m.show_help {
+            { ..m, paused: Bool.False, show_help: Bool.False, notice: "Resumed." }
+        } else {
+            { ..m, notice: "ERROR: Not paused - nothing to resume." }
+        }
     } else if m.phase != "playing" or m.paused or m.show_help {
         if m.phase != "playing" {
-            { ..m, notice: "Game over - [Next] or [Restart] starts a fresh climb." }
+            { ..m, notice: "ERROR: Game over - [Next] or [Restart] starts a fresh climb." }
         } else if m.show_help {
-            { ..m, notice: "Help is open - [Next] or [Help] closes it first." }
+            { ..m, notice: "ERROR: Help is open - [Next] or [Help] closes it first." }
         } else {
-            { ..m, notice: "Paused - [Pause] or [Next] resumes." }
+            { ..m, notice: "ERROR: Paused - [Pause] or [Next] resumes." }
         }
     } else if tok == "tick" or tok == "Tick" or tok == "TICK" or tok == "wait" or tok == "Wait" or tok == "WAIT" {
         tick(m)
@@ -1642,30 +1681,30 @@ handle_token = |m, tok|
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
-        check_stage_clear(m4)
+        advance_after_action(m, check_stage_clear(m4))
     } else if tok == "d" or tok == "D" or tok == "right" or tok == "Right" or tok == "RIGHT" or tok == "[Right]" or tok == "ArrowRight" or tok == "arrowright" or tok == "east" or tok == "East" or tok == "EAST" {
         m1 = try_walk({ ..m, show_help: Bool.False }, 1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
-        check_stage_clear(m4)
+        advance_after_action(m, check_stage_clear(m4))
     } else if tok == "w" or tok == "W" or tok == "up" or tok == "Up" or tok == "UP" or tok == "[Up]" or tok == "ArrowUp" or tok == "arrowup" or tok == "climb" or tok == "Climb" or tok == "CLIMB" {
         m1 = try_climb({ ..m, show_help: Bool.False }, -1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
-        check_stage_clear(m4)
+        advance_after_action(m, check_stage_clear(m4))
     } else if tok == "s" or tok == "S" or tok == "down" or tok == "Down" or tok == "DOWN" or tok == "[Down]" or tok == "ArrowDown" or tok == "arrowdown" {
         m1 = try_climb({ ..m, show_help: Bool.False }, 1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
-        check_stage_clear(m4)
+        advance_after_action(m, check_stage_clear(m4))
     } else if tok == " " or tok == "space" or tok == "Space" or tok == "SPACE" or tok == "j" or tok == "J" or tok == "z" or tok == "Z" or tok == "jump" or tok == "Jump" or tok == "JUMP" or tok == "[Jump]" or tok == "hop" or tok == "Hop" or tok == "HOP" {
         m1 = try_jump({ ..m, show_help: Bool.False })
-        check_pickups_and_hammers(m1)
+        advance_after_action(m, check_pickups_and_hammers(m1))
     } else {
-        { ..m, notice: "Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
+        { ..m, notice: "ERROR: Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
     }
 
 apply_key_events : Model, List(Key) -> Model
@@ -1686,7 +1725,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     fresh = { ..m, cues: [] }
     if raw == "Escape" or raw == "ESCAPE" or raw == "esc" or raw == "Esc" or raw == "ESC" {
-        if fresh.show_help { { ..fresh, show_help: Bool.False } } else { fresh }
+        if fresh.show_help { { ..fresh, show_help: Bool.False } } else { { ..fresh, notice: "ERROR: Nothing to close - [Help] opens help, [Pause] pauses." } }
     } else if raw == "tick" or raw == "Tick" or raw == "TICK" or raw == "wait" or raw == "Wait" or raw == "WAIT"
         or raw == "a" or raw == "A" or raw == "left" or raw == "Left" or raw == "LEFT" or raw == "[Left]" or raw == "ArrowLeft" or raw == "arrowleft" or raw == "west" or raw == "West" or raw == "WEST"
         or raw == "d" or raw == "D" or raw == "right" or raw == "Right" or raw == "RIGHT" or raw == "[Right]" or raw == "ArrowRight" or raw == "arrowright" or raw == "east" or raw == "East" or raw == "EAST"
@@ -1715,12 +1754,17 @@ update = |m, _pid, raw| {
         # Arrow/escape sequences and single keys only. Unknown words are ignored
         # whole, never decomposed into single-char commands (e.g. "Right" must
         # not fire R=restart, "Down" must not fire D then W).
-        apply_key_events(fresh, Key.parse(raw))
+        keys = Key.parse(raw)
+        if List.is_empty(keys) {
+            { ..fresh, notice: "ERROR: Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
+        } else {
+            apply_key_events(fresh, keys)
+        }
     } else if raw == "" {
-        fresh
+        { ..fresh, notice: "ERROR: Empty command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
     } else {
         # Unknown words are ignored whole (never decomposed) but no longer silent.
-        { ..fresh, notice: "Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
+        { ..fresh, notice: "ERROR: Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
     }
 }
 
@@ -1807,6 +1851,20 @@ build_cols = |m, y, x, acc|
         build_cols(m, y, x + 1, "${acc}${cell_glyph(m, x, y)}")
     }
 
+# Verbatim, state-aware button row: every label is exactly a typed command,
+# and only buttons that do something in the current state are declared.
+buttons_line : Model -> Str
+buttons_line = |m|
+    if m.phase == "lost" {
+        "Buttons: [Next] [Restart] [Hint] [Help]"
+    } else if m.show_help {
+        "Buttons: [Next] [Help] [Hint] [Restart]"
+    } else if m.paused {
+        "Buttons: [Next] [Pause] [Hint] [Restart] [Help]"
+    } else {
+        "Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]"
+    }
+
 view : Model -> Str
 view = |m| {
     board = build_rows(m, 0, "")
@@ -1821,13 +1879,13 @@ view = |m| {
         }
     status_line =
         if m.phase == "lost" {
-            "GAME OVER  Score:${m.score.to_str()}  Best:${m.best_score.to_str()}  ${m.notice}"
+            "GAME OVER  Score:${m.score.to_str()}  Best:${m.best_score.to_str()}  Grade:${grade_for_score(m.score)}  ${m.notice}"
         } else if m.paused {
             "PAUSED  ${m.notice}"
         } else {
             m.notice
         }
-    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Best:${m.best_score.to_str()}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${danger_tag(m)}\n${goal_line(m)}${board}\n${status_line}${help_line}\n[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]\nControls: a/d move  w/s climb  space/j/z jump  hint/next words  p pause  ? help  r restart"
+    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Best:${m.best_score.to_str()}  Grade:${grade_for_score(m.score)}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${danger_tag(m)}\n${goal_line(m)}${board}\n${status_line}${help_line}\n${buttons_line(m)}\nControls: a/d move  w/s climb  space/j/z jump  hint/next words  p pause  ? help  r restart (each successful move/climb/jump advances the world one tick; blocked input changes nothing but this notice)"
 }
 
 layout : Model, U64, U64 -> Str
@@ -1872,7 +1930,7 @@ records = |m| {
     cp = captive_pos(m.stage)
     rivets_left = List.len(m.rivets)
     scene = "{\"w\":${board_w.to_str()},\"h\":${board_h.to_str()},\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"player\":{\"x\":${m.px.to_str()},\"y\":${m.py.to_str()},\"facing\":\"${m.facing}\",\"climbing\":${if m.climbing { "true" } else { "false" }},\"jumping\":${if m.jump_ticks > 0 { "true" } else { "false" }},\"hammer\":${m.hammer_ticks.to_str()}},\"ape\":{\"x\":${ap.x.to_str()},\"y\":${ap.y.to_str()},\"pound\":${m.ape_pound.to_str()}},\"captive\":{\"x\":${cp.x.to_str()},\"y\":${cp.y.to_str()}},\"rivets\":${rivets_left.to_str()},\"elevators\":[${m.elev_a_y.to_str()},${m.elev_b_y.to_str()}],\"hazards\":${encode_scene_hazards(m.hazards)},\"hammers\":${encode_pos_array(m.hammers)},\"sprites\":\"grove-8x8\"}"
-    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"bonus\":${m.bonus.to_str()},\"rivets_left\":${rivets_left.to_str()},\"hammer_ticks\":${m.hammer_ticks.to_str()},\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"girder-climb\",\"result_kind\":\"score\",\"players\":[\"climber\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"Loop ${m.loop.to_str()} Stage ${m.stage.to_str()} (${stage_title(m.stage)})\"}}"
+    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"grade\":\"${grade_for_score(m.score)}\",\"bonus\":${m.bonus.to_str()},\"rivets_left\":${rivets_left.to_str()},\"hammer_ticks\":${m.hammer_ticks.to_str()},\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"girder-climb\",\"result_kind\":\"score\",\"players\":[\"climber\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"Loop ${m.loop.to_str()} Stage ${m.stage.to_str()} (${stage_title(m.stage)})\"}}"
 }
 
 # --- snapshot / restore (strict validated JSON roundtrip) --------------------
@@ -2110,6 +2168,54 @@ valid_rivets = |stage, rivets|
         check.ok
     }
 
+# Snapshot items must be ones the stage actually deals: no forged 5000-pt
+# pickups, off-stage hammers, duplicate items, or hazards the stage never
+# spawns (springs only Stage 3, tubs only Stage 2, barrels Stages 1/4,
+# sparks Stages 1/2/4). Legacy snapshots only ever contain dealt items.
+valid_pickups : U64, List(Pickup) -> Bool
+valid_pickups = |stage, pickups| {
+    dealt = stage_pickups(stage)
+    check = List.fold(pickups, { seen: [], ok: Bool.True }, |acc, pk|
+        if !acc.ok {
+            acc
+        } else if !List.any(dealt, |d| d.x == pk.x and d.y == pk.y and d.pts == pk.pts and d.label == pk.label) or has_pos(acc.seen, pk.x, pk.y) {
+            { ..acc, ok: Bool.False }
+        } else {
+            { seen: List.append(acc.seen, { x: pk.x, y: pk.y }), ok: Bool.True }
+        }
+    )
+    check.ok
+}
+
+valid_hammers : U64, List(Pos) -> Bool
+valid_hammers = |stage, hammers| {
+    dealt = stage_hammers(stage)
+    check = List.fold(hammers, { seen: [], ok: Bool.True }, |acc, hm|
+        if !acc.ok {
+            acc
+        } else if !has_pos(dealt, hm.x, hm.y) or has_pos(acc.seen, hm.x, hm.y) {
+            { ..acc, ok: Bool.False }
+        } else {
+            { seen: List.append(acc.seen, hm), ok: Bool.True }
+        }
+    )
+    check.ok
+}
+
+valid_hazard_kind : U64, Hazard -> Bool
+valid_hazard_kind = |stage, h|
+    if h.kind == "spring" {
+        stage == 3 and (h.dir == 0 or h.dir == 1)
+    } else if h.kind == "tub" {
+        stage == 2 and (h.dir == -1 or h.dir == 1) and h.bounce == 0
+    } else if h.kind == "barrel" {
+        (stage == 1 or stage == 4) and (h.dir == -1 or h.dir == 1) and h.bounce == 0
+    } else if h.kind == "spark" {
+        stage != 3 and (h.dir == -1 or h.dir == 1) and h.bounce == 0
+    } else {
+        Bool.False
+    }
+
 valid_model : Model -> Bool
 valid_model = |m|
     m.stage >= 1 and m.stage <= 4
@@ -2123,26 +2229,29 @@ valid_model = |m|
         and m.jump_buffer <= 2
         and m.fall_start_y >= 0 and m.fall_start_y < board_h
         and m.jump_over_count <= max_hazards
-        and m.lives <= 5
+        and m.lives <= 3
         and m.score <= max_score
         and m.best_score <= max_score
         and m.best_score >= m.score
-        and m.bonus <= 5000
+        and m.bonus <= bonus_for_loop(m.loop)
         and m.bonus_tick <= 12
         and m.hammer_ticks <= hammer_duration
-        and m.hammer_combo <= 1_000_000
+        and m.hammer_combo <= 64
         and !(m.climbing and m.hammer_ticks > 0)
         and (m.phase == "playing" or m.phase == "lost")
         and (m.phase == "lost") == (m.lives == 0)
-        and m.ape_tick <= 1000
-        and m.ape_pound <= 10
+        and m.ape_tick <= 18
+        and m.ape_pound <= 3
         and m.elev_a_y >= elev_min_y and m.elev_a_y <= elev_max_y
         and m.elev_b_y >= elev_min_y and m.elev_b_y <= elev_max_y
         and (m.elev_a_dir == -1 or m.elev_a_dir == 1)
         and (m.elev_b_dir == -1 or m.elev_b_dir == 1)
         and List.len(m.hazards) <= max_hazards
+        and List.all(m.hazards, |h| valid_hazard_kind(m.stage, h))
         and List.len(m.hammers) <= 2
+        and valid_hammers(m.stage, m.hammers)
         and List.len(m.pickups) <= 3
+        and valid_pickups(m.stage, m.pickups)
         and List.len(m.rivets) <= 8
         and valid_rivets(m.stage, m.rivets)
         and List.len(Str.to_utf8(m.notice)) <= 200
@@ -2198,11 +2307,11 @@ restore = |text|
                                                             bonus: RocJson.get_number_u64_or(doc, "bonus", 99999),
                                                             bonus_tick: RocJson.get_number_u64_or(doc, "bonus_tick", 99),
                                                             hammer_ticks: RocJson.get_number_u64_or(doc, "hammer_ticks", 99),
-                                                            hammer_combo: RocJson.get_number_u64_or(doc, "hammer_combo", 1_000_001),
+                                                            hammer_combo: RocJson.get_number_u64_or(doc, "hammer_combo", 65),
                                                             phase: RocJson.get_string_or(doc, "phase", ""),
                                                             paused: RocJson.get_bool_or(doc, "paused", Bool.False),
                                                             show_help: RocJson.get_bool_or(doc, "show_help", Bool.False),
-                                                            ape_tick: RocJson.get_number_u64_or(doc, "ape_tick", 1001),
+                                                            ape_tick: RocJson.get_number_u64_or(doc, "ape_tick", 19),
                                                             ape_pound: RocJson.get_number_u64_or(doc, "ape_pound", 99),
                                                             elev_a_y: parse_i64_field(doc, "elev_a_y", -99),
                                                             elev_b_y: parse_i64_field(doc, "elev_b_y", -99),
@@ -2281,7 +2390,8 @@ expect {
     moved.px == 14 and moved.py == 20 and floor_under(moved, moved.px, moved.py)
 }
 
-# Oracle 6: Jump arc rises 2 rows over ticks 1-2, descends 2 rows over ticks 3-4, emits "jump" cue, and lands cleanly.
+# Oracle 6: Jump arc rises 2 rows then descends 2 rows and lands cleanly;
+# the Jump action itself advances the first arc tick (move = one world tick).
 expect {
     m0 = init(1)
     j = update(m0, 1, "space")
@@ -2289,11 +2399,14 @@ expect {
     t2 = update(t1, 1, "tick")
     t3 = update(t2, 1, "tick")
     t4 = update(t3, 1, "tick")
-    j.jump_ticks == 4
+    j.jump_ticks == 3
+        and j.py == m0.py - 1
+        and j.ticks == m0.ticks + 1
         and List.contains(j.cues, "jump")
-        and t1.py == m0.py - 1
-        and t2.py == m0.py - 2
-        and t3.py == m0.py - 1
+        and t1.py == m0.py - 2
+        and t2.py == m0.py - 1
+        and t3.py == m0.py
+        and t3.jump_ticks == 0
         and t4.py == m0.py
         and t4.jump_ticks == 0
 }
@@ -2336,7 +2449,7 @@ expect {
     m = { ..init(1), stage: 3, px: 5, py: 19, coyote_ticks: 0 }
     off_ledge = update(m, 1, "d")
     jumped = update(off_ledge, 1, "j")
-    off_ledge.coyote_ticks == 2 and jumped.jump_ticks == 4 and List.contains(jumped.cues, "jump")
+    off_ledge.coyote_ticks == 1 and jumped.jump_ticks == 3 and List.contains(jumped.cues, "jump")
 }
 
 # Oracle 10: Hammer pickup grants powerup duration, emits "powerup" cue, and locks ladder climbing while grounded.
@@ -2465,7 +2578,7 @@ expect {
     pulled = update(m, 1, "d")
     List.len(pulled.rivets) == 7
         and pulled.score == 200
-        and pulled.coyote_ticks == 2
+        and pulled.coyote_ticks == 1
         and !has_girder(4, 6, 20, pulled.rivets)
         and List.contains(pulled.cues, "pickup")
 }
@@ -2786,7 +2899,8 @@ expect {
     has_pos(mid_air.rivets, 6, 20) and List.len(mid_air.rivets) == 7
 }
 
-# Oracle 42: Stage 4 rivet pull allows 2 grace ticks to step clear without instant death, then falls on tick 3.
+# Oracle 42: Stage 4 rivet pull grants coyote grace (the pulling move's own
+# tick consumes one), one more grace tick to step clear, then falls.
 expect {
     m = { ..start_stage(9, 9, 4, 1, 3, 0, 0, [], ""), px: 5, py: 19, hazards: [] }
     pulled = update(m, 1, "d")
@@ -2794,14 +2908,15 @@ expect {
     t2 = update(t1, 1, "tick")
     escaped = update(t2, 1, "d")
     dropped = update(t2, 1, "tick")
-    t1.py == 19
+    pulled.py == 19
+        and t1.py == 19
         and t1.lives == 3
-        and t2.py == 19
+        and t2.py == 20
         and t2.lives == 3
         and escaped.px == 7
         and escaped.py == 19
         and escaped.lives == 3
-        and dropped.py == 20
+        and dropped.py == 21
 }
 
 # Oracle 43: step_player_vertical does NOT award jump_over_count bonus mid-air when nt == 0 over a gap.
@@ -2839,8 +2954,9 @@ play_rep = |m, key, n|
     }
 
 # Oracle 45: WIN to completion - play Stage 4 by commands alone, pulling all
-# 8 rivets tier by tier (jumping the Iron Ape on the top girder), defeating
-# the Ape, banking rivet/pickup/clear points, and advancing to Loop 2.
+# 8 rivets tier by tier while spawned Sparks/barrels move on every action
+# tick and the bonus clock drains, defeating the Ape and advancing to Loop 2
+# with a C grade (7900: rivets + pickups + 1000 + 4100 remaining bonus).
 expect {
     s0 = { ..start_stage(9, 9, 4, 1, 3, 0, 0, [], ""), hazards: [] }
     s1 = play_rep(s0, "a", 2)
@@ -2852,25 +2968,24 @@ expect {
     s7 = play_rep(s6, "d", 18)
     s8 = play_rep(s7, "d", 3)
     s9 = play_rep(s8, "w", 5)
-    s10 = play_rep(s9, "a", 9)
-    s11 = play(play(s10, ["Jump", "tick"]), ["a", "a", "a", "a"])
-    s12 = play(s11, ["tick", "tick", "tick"])
-    won = play_rep(s12, "a", 5)
+    # Top tier: pull the x=21 rivet, drop through its gap to the y=9 tier
+    # (dodging the chasing Sparks), cross to the x=3 ladder, climb, and pull
+    # the final x=6 rivet.
+    won = play(s9, ["a", "a", "a", "tick", "Jump", "Jump", "a", "a", "a", "a", "Jump", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "w", "w", "w", "w", "w", "d", "d", "d"])
     List.len(s1.rivets) == 7
         and s3.py == 14
         and s6.py == 9
         and s9.py == 4
-        and s10.px == 15
-        and s12.px == 11
-        and s12.py == 4
+        and s9.px == 24
         and won.loop == 2
         and won.stage == 1
         and won.phase == "playing"
         and won.lives == 3
-        and won.score == 8800
-        and won.best_score == 8800
+        and won.score == 7900
+        and won.best_score == 7900
         and Str.contains(won.notice, "Iron Ape defeated")
-        and Str.contains(view(won), "[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
+        and Str.contains(won.notice, "Grade:C")
+        and Str.contains(view(won), "Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
 }
 
 # Oracle 46: LOSE to completion - bonus timeouts (and any barrel hits) burn
@@ -2882,7 +2997,8 @@ expect {
     lost.phase == "lost"
         and lost.lives == 0
         and Str.contains(view(lost), "GAME OVER")
-        and Str.contains(view(lost), "[Next]")
+        and Str.contains(view(lost), "Grade:F")
+        and Str.contains(view(lost), "Buttons: [Next] [Restart] [Hint] [Help]")
         and wants(lost) == "{}"
         and restarted.phase == "playing"
         and restarted.lives == 3
@@ -2910,12 +3026,12 @@ expect {
     on_ladder = { ..m, px: 22, py: 20 }
     climbed = update(on_ladder, 1, "Up")
     descended = update(climbed, 1, "Down")
-    Str.contains(view(m), "[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
+    Str.contains(view(m), "Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
         and Str.contains(view(m), "Goal:")
         and right.px == m.px + 1
         and right.score == 400
         and left.px == m.px
-        and jumped.jump_ticks == 4
+        and jumped.jump_ticks == 3
         and Str.contains(hinted.notice, "Hint:")
         and hinted.ticks == m.ticks
         and hinted.px == m.px
@@ -2961,8 +3077,8 @@ expect {
     unknown = update(m, 1, "foobar")
     lost_move = update({ ..m, phase: "lost", lives: 0 }, 1, "Left")
     ape_hammer = check_hazard_collisions({ ..start_stage(1, 1, 4, 1, 3, 0, 0, [], ""), px: 13, py: 4, hammer_ticks: 20, hazards: [] })
-    bracketed.px == m.px and bracketed.jump_ticks == 4
-        and caps.px == m.px and caps.jump_ticks == 4
+    bracketed.px == m.px and bracketed.jump_ticks == 3
+        and caps.px == m.px and caps.jump_ticks == 3
         and !pause_twice.paused and Str.contains(pause_twice.notice, "Resumed")
         and no_ladder.py == m.py and Str.contains(no_ladder.notice, "No climbable ladder")
         and edge.px == 0 and Str.contains(edge.notice, "Edge of the girder")
@@ -2972,4 +3088,75 @@ expect {
         and ape_hammer.lives == 2 and Str.contains(ape_hammer.notice, "Iron Ape")
         and bonus_for_loop(1) == 5000 and bonus_for_loop(2) == 4500 and bonus_for_loop(9) == 2500
         and start_stage(1, 1, 1, 3, 3, 0, 0, [], "").bonus == 4000
+}
+
+# Oracle 50: Every successful move/climb/jump advances the world one tick
+# (bonus clock included); blocked/unknown/empty input is an ERROR notice
+# with zero state change (position, facing, ticks, score all untouched).
+expect {
+    m = { ..init(1), hazards: [], facing: ">" }
+    walked = update(m, 1, "Right")
+    blocked = update({ ..m, px: 0 }, 1, "Left")
+    no_ladder = update(m, 1, "Up")
+    unknown = update(m, 1, "foobar")
+    empty = update(m, 1, "")
+    resume_noop = update(m, 1, "resume")
+    walked.px == m.px + 1
+        and walked.ticks == m.ticks + 1
+        and walked.bonus_tick == m.bonus_tick + 1
+        and blocked.px == 0 and blocked.ticks == m.ticks and blocked.facing == ">"
+        and Str.contains(blocked.notice, "ERROR:")
+        and no_ladder.py == m.py and no_ladder.ticks == m.ticks
+        and Str.contains(no_ladder.notice, "ERROR:")
+        and unknown.px == m.px and unknown.ticks == m.ticks and unknown.score == m.score
+        and Str.contains(unknown.notice, "ERROR: Unknown command")
+        and empty.ticks == m.ticks and Str.contains(empty.notice, "ERROR:")
+        and resume_noop.ticks == m.ticks and Str.contains(resume_noop.notice, "ERROR:")
+}
+
+# Oracle 51: S-F grade thresholds, state-aware Buttons rows (only live
+# buttons declared), and grade in records.
+expect {
+    m = init(1)
+    paused = update(m, 1, "Pause")
+    helped = update(m, 1, "Help")
+    lost = { ..m, phase: "lost", lives: 0, score: 700, best_score: 700 }
+    grade_for_score(25000) == "S"
+        and grade_for_score(18000) == "A"
+        and grade_for_score(12000) == "B"
+        and grade_for_score(7000) == "C"
+        and grade_for_score(3000) == "D"
+        and grade_for_score(2999) == "F"
+        and Str.contains(view(m), "Grade:F")
+        and Str.contains(view(paused), "Buttons: [Next] [Pause] [Hint] [Restart] [Help]")
+        and !Str.contains(view(paused), "[Left]")
+        and Str.contains(view(helped), "Buttons: [Next] [Help] [Hint] [Restart]")
+        and Str.contains(view(lost), "Buttons: [Next] [Restart] [Hint] [Help]")
+        and !Str.contains(view(lost), "[Jump]")
+        and Str.contains(records({ ..m, score: 26000, best_score: 26000 }), "\"grade\":\"S\"")
+}
+
+# Oracle 52: restore() rejects forged snapshots the game never deals:
+# extra lives, bonus above the loop cap, invented pickup points, off-stage
+# hammers, and hazards the stage never spawns; dealt items still roundtrip.
+expect {
+    base = init(42)
+    s4 = start_stage(42, 42, 4, 3, 3, 0, 0, [], "")
+    bad_lives = restore(snapshot({ ..base, lives: 5 }))
+    bad_bonus = restore(snapshot({ ..s4, bonus: 5000 }))
+    bad_pickup = restore(snapshot({ ..base, pickups: [{ x: 12, y: 16, pts: 5000, label: "Umbrella" }] }))
+    bad_hammer = restore(snapshot({ ..base, hammers: [{ x: 1, y: 1 }] }))
+    bad_spring = restore(snapshot({ ..base, hazards: [{ kind: "spring", x: 5, y: 4, dir: 1, bounce: 0, jumped: Bool.False }] }))
+    bad_tub = restore(snapshot({ ..base, hazards: [{ kind: "tub", x: 5, y: 4, dir: 1, bounce: 0, jumped: Bool.False }] }))
+    dup_pickup = restore(snapshot({ ..base, pickups: [{ x: 12, y: 16, pts: 300, label: "Umbrella" }, { x: 12, y: 16, pts: 300, label: "Umbrella" }] }))
+    fallback = init(0)
+    bad_lives == fallback
+        and bad_bonus == fallback
+        and bad_pickup == fallback
+        and bad_hammer == fallback
+        and bad_spring == fallback
+        and bad_tub == fallback
+        and dup_pickup == fallback
+        and restore(snapshot(base)) == base
+        and restore(snapshot(s4)) == s4
 }

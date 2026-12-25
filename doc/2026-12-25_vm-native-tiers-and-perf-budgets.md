@@ -3,6 +3,7 @@
 This document defines the portable execution-tier architecture, proposed compact dirty-region I/O contract, frame/action latency budgets, privacy-safe observability rules, and release gate checklist for Milestone M2 of Epic #31813.
 
 References:
+
 - **#31724** — Performance budgets, deterministic VM benchmark harness, and low-cardinality observability.
 - **#31691** — Shared system registry, cartridge manifest schema, and adapter runtime contract.
 - **#21467** (`scripts/platform_conformance_shortfall.py`) — Cross-platform conformance shortfall gate; reuse that shortfall/evidence contract rather than maintaining a parallel conformance framework.
@@ -16,15 +17,15 @@ All bundled runtimes, cores, adapters, and original benchmark fixtures follow th
 
 WebAssembly remains the portable baseline. Native tiers are optimizations or fallback presenters that must pass the same deterministic digest and capability-honesty checks as the reference WASM profile.
 
-| Tier (`target.tier`) | Runtime / Path | Isolation Support | Expected Role & Constraints |
-| --- | --- | --- | --- |
-| `browser-wasm` | Browser JS/Wasm JIT (and Node V8 Wasm for headless benchmarks) | `isolated`, `physical` | Primary portable web/desktop-browser target; compiles Wasm guest to native code with linear memory isolation. |
-| `wasmtime-aot` | Trusted pinned Wasmtime AOT (`id-worlds` sandbox, Cranelift) | `isolated`, `physical` | Fast native server/desktop host execution for verified pinned modules with fuel metering and pooling allocator. |
-| `wasmtime-interp` | Wasmtime interpreter mode | `isolated`, `physical` | Conservative native fallback where AOT compilation is unavailable or disallowed. |
-| `wasmi` | Wasmi portable interpreter (egui/Iced/Slint native examples) | `isolated`, `physical` | Simple portable native interpreter; avoids Cranelift dependency but may expose double-interpretation overhead on heavy emulator cores. |
-| `native` | Optional direct native core (e.g., x64musl / arm64) | `isolated`, `physical` | Opt-in only; **requires** full `#21467` conformance parity and identical final state digests vs the reference WASM guest. |
-| `tui` | Line-mode / terminal presenter | `isolated`, `physical` | Explicit `degraded` fallback mode with honest `degradedReason` and accessible text output (`renderDiagnosticsText`). |
-| `android-webview` | Android WebView WebAssembly/Canvas host | `emulated`, `physical` | Mobile deployment target. Emulator measurements must be tagged `emulated` and **never** extrapolated as `physical`. |
+| Tier (`target.tier`) | Runtime / Path                                                 | Isolation Support      | Expected Role & Constraints                                                                                                            |
+| -------------------- | -------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser-wasm`       | Browser JS/Wasm JIT (and Node V8 Wasm for headless benchmarks) | `isolated`, `physical` | Primary portable web/desktop-browser target; compiles Wasm guest to native code with linear memory isolation.                          |
+| `wasmtime-aot`       | Trusted pinned Wasmtime AOT (`id-worlds` sandbox, Cranelift)   | `isolated`, `physical` | Fast native server/desktop host execution for verified pinned modules with fuel metering and pooling allocator.                        |
+| `wasmtime-interp`    | Wasmtime interpreter mode                                      | `isolated`, `physical` | Conservative native fallback where AOT compilation is unavailable or disallowed.                                                       |
+| `wasmi`              | Wasmi portable interpreter (egui/Iced/Slint native examples)   | `isolated`, `physical` | Simple portable native interpreter; avoids Cranelift dependency but may expose double-interpretation overhead on heavy emulator cores. |
+| `native`             | Optional direct native core (e.g., x64musl / arm64)            | `isolated`, `physical` | Opt-in only; **requires** full `#21467` conformance parity and identical final state digests vs the reference WASM guest.              |
+| `tui`                | Line-mode / terminal presenter                                 | `isolated`, `physical` | Explicit `degraded` fallback mode with honest `degradedReason` and accessible text output (`renderDiagnosticsText`).                   |
+| `android-webview`    | Android WebView WebAssembly/Canvas host                        | `emulated`, `physical` | Mobile deployment target. Emulator measurements must be tagged `emulated` and **never** extrapolated as `physical`.                    |
 
 ## 3. Compact Typed I/O & Dirty-Region Binary ABI (v1 Proposal)
 
@@ -54,13 +55,14 @@ To prevent serialization bottlenecks on 60 Hz frame targets, frame-driven VM gue
 
 Canonical machine-readable configuration lives in [`pkgs/id/benchmarks/vm/alerting-thresholds.json`](../pkgs/id/benchmarks/vm/alerting-thresholds.json).
 
-| Budget Class | Target Full Frame / Action | Guest CPU p95 Ceiling | Silent Tick Skip |
-| --- | --- | --- | --- |
-| `60hz` | `<= 16.7 ms` | `< 10.0 ms` | Forbidden (`ticksSkipped == 0`) |
-| `30hz` | `<= 33.3 ms` | `< 20.0 ms` | Forbidden (`ticksSkipped == 0`) |
-| `turn` | `<= 250.0 ms` action latency | `< 150.0 ms` | Forbidden (`ticksSkipped == 0`) |
+| Budget Class | Target Full Frame / Action   | Guest CPU p95 Ceiling | Silent Tick Skip                |
+| ------------ | ---------------------------- | --------------------- | ------------------------------- |
+| `60hz`       | `<= 16.7 ms`                 | `< 10.0 ms`           | Forbidden (`ticksSkipped == 0`) |
+| `30hz`       | `<= 33.3 ms`                 | `< 20.0 ms`           | Forbidden (`ticksSkipped == 0`) |
+| `turn`       | `<= 250.0 ms` action latency | `< 150.0 ms`          | Forbidden (`ticksSkipped == 0`) |
 
 Additional alerting & regression gates:
+
 - **Phase thresholds:** `coldLaunchMs <= 500.0`, `validateMs <= 25.0`, `compileMs <= 250.0`, `snapshotMs <= 25.0`, `restoreMs <= 25.0`, `inputToVisibleMs <= 16.7`.
 - **Repeated p95 regression gate:** Fails only when **repeated** p95 samples (`minConsecutiveSamples = 3` consecutive entries in `p95SamplesMs`) exceed `max(baseline * 1.10, baseline + 0.05 ms)`. Single-sample spikes and sub-`0.05 ms` jitter do not trigger false failures.
 - **Memory & fuel caps:** `maxModuleBytes = 16,777,216` (16 MiB), `maxMemoryBytes = 67,108,864` (64 MiB), `maxFuelPerFrame = 10,000,000`, `maxAudioUnderruns = 0`.
@@ -77,6 +79,7 @@ Remote execution breaks down wall latency explicitly across five nullable fields
 ## 6. Privacy Invariants
 
 Benchmark results (`vm-result-v1.schema.json`), Rust telemetry (`id-worlds::vm_observability`), and browser/TUI diagnostic panels (`diagnostics-panel.mjs`) enforce zero collection or emission of:
+
 - ROM bytes or cartridge contents (`romBytes`, `romContents`)
 - Input transcripts (`inputTranscript`)
 - Save payloads (`savePayload`, `privateSave`)
@@ -89,6 +92,7 @@ Benchmark results (`vm-result-v1.schema.json`), Rust telemetry (`id-worlds::vm_o
 ## 7. Release Gate Checklist (`#31724`)
 
 ### Verified on Devbox (`isolated`, `local`, `2026-12-25`)
+
 Baseline file: [`pkgs/id/benchmarks/vm/baselines.json`](../pkgs/id/benchmarks/vm/baselines.json) (measured on `Intel(R) Xeon(R) CPU @ 2.30GHz`, 4 vCPUs, 16 GiB RAM, `Linux 6.18.65 x64`, `node v22.23.5`).
 
 - [x] `vm-result-v1.schema.json` Draft 2020-12 schema with `additionalProperties: false` on every object.
@@ -100,6 +104,7 @@ Baseline file: [`pkgs/id/benchmarks/vm/baselines.json`](../pkgs/id/benchmarks/vm
 - [x] `.github/workflows/vm-bench.yml` nightly (`07:17 UTC`) + manual dispatch workflow, actionlint-clean, SHA-pinned.
 
 ### `physical-pending` (NOT Verified — Never Extrapolated)
+
 - [ ] `android-webview-midrange` (`tier: android-webview`, `isolation: physical`, `status: physical-pending`, `measured: null`).
 - [ ] `android-webview-lowend` (`tier: android-webview`, `isolation: physical`, `status: physical-pending`, `measured: null`).
 - [ ] `desktop-arm64` (`tier: native`, `isolation: physical`, `status: physical-pending`, `measured: null`).

@@ -66,6 +66,7 @@ ChallengeState : {
     prev_streak : U64,
     prev_hinted : Bool,
     prev_last : Str,
+    seed : U64,
 }
 
 ChallengeRound : { task : Str, prompt : Str, answer : Str, alt : Str, clue : Str }
@@ -84,6 +85,7 @@ Model : {
     ws_rev : U64,
     ws_history : List(Str),
     game : ChallengeState,
+    seed : U64,
 }
 
 default_game : ChallengeState
@@ -109,30 +111,41 @@ default_game = {
     prev_streak: 0,
     prev_hinted: Bool.False,
     prev_last: "",
+    seed: 0,
 }
 
-button_row = "[Example] [Challenge] [Hint] [Undo] [Next] [Help] [Reset]"
+button_row = "Buttons: [example] [challenge] [help] [reset]"
 
-## State-aware declared rows: every label is a real command (lowercased by
-## the host deck / text box / terminal), so no button is ever dead.
+## Verbatim state-aware declared rows for the default-controls deck: every
+## label is exactly the command as typed in the text box / terminal, and a
+## button is shown only while that command is currently valid (no dead
+## hint/undo/next in the lab, no bank with nothing to bank, no undo before
+## a wrong answer or hint, no bank/next after a loss).
 button_row_for : Model -> Str
 button_row_for = |model| {
-    if !model.game.on {
+    game = model.game
+    if !game.on {
         button_row
-    } else if model.game.over and model.game.won and model.game.level == 1 {
-        "[Next] [Bank] [Challenge] [Lab] [Help] [Reset]"
-    } else if model.game.over {
-        "[Challenge] [Bank] [Lab] [Help] [Reset]"
-    } else if model.game.resolved {
-        "[Next] [Bank] [Status] [Lab] [Help] [Reset]"
+    } else if game.over and game.won and game.level == 1 {
+        "Buttons: [next] [bank] [status] [lab] [help] [reset]"
+    } else if game.over and game.won and game.score + game.banked > 0 {
+        "Buttons: [bank] [challenge] [status] [lab] [help] [reset]"
+    } else if game.over {
+        "Buttons: [challenge] [status] [lab] [help] [reset]"
+    } else if game.resolved and game.score > 0 {
+        "Buttons: [next] [bank] [status] [lab] [help] [reset]"
+    } else if game.resolved {
+        "Buttons: [next] [status] [lab] [help] [reset]"
+    } else if game.can_undo {
+        "Buttons: [hint] [undo] [status] [lab] [help] [reset]"
     } else {
-        "[Hint] [Undo] [Status] [Lab] [Help] [Reset]"
+        "Buttons: [hint] [status] [lab] [help] [reset]"
     }
 }
 
 title = "URL and Percent-Encoding Workbench"
 app_id = "url-codec"
-help = "Enter encode, decode, encode-form, decode-form, parse, param set/del/sort, diff, save, load, presets, unsave, history, pin or unpin. Try encode a b&c, or challenge for arcade mode: answer <text> (a), hint (h, costs points), undo (u, once/round), bank after a round, next (n), status, restart, lab/quit to exit."
+help = "Enter encode, decode, encode-form, decode-form, parse, param set/del/sort, diff, save, load, presets, unsave, history, pin or unpin. Try encode a b&c, or challenge for arcade mode: answer <text> (a), hint (h, costs points), undo (u, once/round, steep fee), bank after a round, next (n), status, restart, lab/quit to exit."
 
 max_command_bytes : U64
 max_command_bytes = 4096
@@ -173,7 +186,7 @@ view_suffix = |model| {
         } else if game.over {
             "Challenge over - enter challenge to play again or lab to exit."
         } else {
-            round_line(game.level, game.round)
+            round_line_for(game.seed, game.level, game.round)
         }
         "\n${status}\n${status2}\n${prompt_line}\n${button_row_for(model)}"
     } else {
@@ -181,8 +194,11 @@ view_suffix = |model| {
     }
 }
 
+## The host seed picks one of 15 challenge variants (3 round sets x 5
+## rotations); each new run advances it, so restart/reset cannot farm the
+## same memorised answers. Seed 0 is the original set in original order.
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     command: "",
     active_url: "",
     result: [],
@@ -193,6 +209,7 @@ init = |_seed| {
     ws_rev: 0,
     ws_history: [],
     game: default_game,
+    seed: seed % 15,
 }
 
 fail : Model, Str -> Model
@@ -208,9 +225,17 @@ run_raw : Model, Str, U64 -> Model
 run_raw = |model, raw, depth| match Commands.read(raw, max_command_bytes) {
     TooLong => fail(model, "Use at most 4096 UTF-8 bytes. Enter help for an example.")
     Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "Encode or decode a component, parse or edit URL query params, or diff two URLs. ${help}" }
-    Reset => init(0)
-    Example => example(model)
+    Help => if model.game.on {
+        { ..model, ok: Bool.True, message: "Challenge: answer <text> (a), hint (h, costs points), undo (u, once per round, steep fee), bank after a resolved round, next (n), status, restart, lab/quit to exit. Lab tools are locked until you exit." }
+    } else {
+        { ..model, ok: Bool.True, message: "Encode or decode a component, parse or edit URL query params, or diff two URLs. ${help}" }
+    }
+    Reset => init(model.seed)
+    Example => if model.game.on {
+        fail(model, "Challenge running - lab tools are locked mid-game (they would answer the round for you). Use answer <text>, hint, undo, status, restart, or lab to exit first. Nothing changed.")
+    } else {
+        example(model)
+    }
     Submit(words) => apply(model, words, depth)
 }
 
@@ -580,8 +605,29 @@ canonical_word = |word| match word {
     _ => word
 }
 
+## Only lab workbench commands may be replayed from a preset or a snapshot
+## command field; a forged preset/snapshot cannot smuggle in challenge,
+## reset, or load commands.
+is_lab_command : Str -> Bool
+is_lab_command = |cmd|
+    Str.starts_with(cmd, "encode ")
+    or Str.starts_with(cmd, "decode ")
+    or Str.starts_with(cmd, "encode-form ")
+    or Str.starts_with(cmd, "decode-form ")
+    or Str.starts_with(cmd, "parse ")
+    or Str.starts_with(cmd, "diff ")
+    or Str.starts_with(cmd, "param ")
+
 apply : Model, List(Str), U64 -> Model
-apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
+apply = |model, words, depth| {
+    cmd_word = canonical_word(Commands.arg(words, 0))
+    ## Lab tools are an oracle for the current round (decode the prompt,
+    ## encode the plaintext), so while a challenge is on only game commands
+    ## run; everything else is a named no-op that changes nothing.
+    if model.game.on and !(cmd_word == "challenge" or cmd_word == "restart" or cmd_word == "answer" or cmd_word == "hint" or cmd_word == "undo" or cmd_word == "bank" or cmd_word == "status" or cmd_word == "next" or cmd_word == "lab") {
+        fail(model, "Challenge running - lab tools are locked mid-game (they would answer the round for you). Use answer <text>, hint, undo, bank, status, next, restart, or lab to exit first. Nothing changed.")
+    } else {
+        match cmd_word {
     "encode" => {
         if List.len(words) < 2 {
             { ..model, ok: Bool.False, message: "Try encode a b&c to percent-encode a component." }
@@ -666,6 +712,8 @@ apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
             { ..model, ok: Bool.False, message: "Use save <name> with 1 to 40 letters, digits, -, _ or .." }
         } else if model.command == "" {
             { ..model, ok: Bool.False, message: "Run a URL command before saving a preset." }
+        } else if List.any(model.presets, |preset| preset.name == name and preset.command == model.command) {
+            { ..model, ok: Bool.True, message: "Preset '${name}' already saved with that command. Nothing changed." }
         } else {
             match upsert_preset(model.presets, name, model.command) {
                 Err(Full) => { ..model, ok: Bool.False, message: "At most 16 presets can be saved. Use unsave <name> first." }
@@ -682,7 +730,14 @@ apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
         } else {
             match List.find_first(model.presets, |p| p.name == name) {
                 Err(_) => fail(model, "No saved preset named '${name}'.")
-                Ok(found) => {
+                Ok(found) => if found.command == "load" or Str.starts_with(found.command, "load ") {
+                    ## A preset whose command is itself load is nested load:
+                    ## refuse it by that name (recursive/mutual presets fail
+                    ## cleanly) rather than the generic non-lab refusal below.
+                    fail(model, "Nested load is not allowed.")
+                } else if !is_lab_command(found.command) {
+                    fail(model, "Preset '${name}' is not a lab command and cannot be replayed.")
+                } else {
                     replayed = run_raw(model, found.command, depth + 1)
                     if replayed.ok {
                         { ..replayed, message: "Loaded preset '${name}': ${replayed.message}" }
@@ -730,6 +785,8 @@ apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
     "pin" => {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Enter pin on its own." }
+        } else if model.pinned {
+            { ..model, ok: Bool.True, message: "Workspace already pinned. Nothing changed." }
         } else {
             bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin")
         }
@@ -737,6 +794,8 @@ apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
     "unpin" => {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, message: "Enter unpin on its own." }
+        } else if !model.pinned {
+            { ..model, ok: Bool.True, message: "Workspace already unpinned. Nothing changed." }
         } else {
             bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin")
         }
@@ -773,7 +832,7 @@ apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
     }
     "undo" => {
         if List.len(words) != 1 {
-            fail(model, "Enter undo on its own to undo your last wrong answer or hint (once per round, -10).")
+            fail(model, "Enter undo on its own to undo your last wrong answer or hint (once per round, steep fee).")
         } else {
             undo_challenge(model)
         }
@@ -807,6 +866,8 @@ apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
         }
     }
     _ => { ..model, ok: Bool.False, message: "Unknown command '${Commands.arg(words, 0)}'. Try encode a b&c, decode a%20b%26c, parse https://x.test/p?q=1#f, challenge, or help." }
+        }
+    }
 }
 
 apply_param : Model, List(Str) -> Model
@@ -825,10 +886,14 @@ apply_param = |model, words| {
                         } else {
                             key = encode_text(Commands.arg(words, 2))
                             val = encode_text(Str.join_with(List.drop_first(words, 3), " "))
+                            if List.any(params, |param| param.key == key and param.value == val) and List.all(params, |param| param.key != key or param.value == val) {
+                                { ..model, ok: Bool.True, message: "Query parameter '${key}' already has that value. Nothing changed." }
+                            } else {
                             updated = { ..parsed, query: render_query(set_param(params, key, val)) }
                             next_url = rebuild_url(updated)
                             cmd = "parse ${next_url}"
                             bump_ws({ ..model, command: cmd, active_url: next_url, result: List.append(format_parsed_url(updated), "URL: ${next_url}"), ok: Bool.True, message: "Set query parameter '${key}'." }, Str.join_with(words, " "))
+                            }
                         }
                     }
                     "del" => {
@@ -852,6 +917,8 @@ apply_param = |model, words| {
                     "sort" => {
                         if List.len(words) != 2 {
                             { ..model, ok: Bool.False, message: "Use param sort on its own." }
+                        } else if params == sort_params(params) {
+                            { ..model, ok: Bool.True, message: "Query parameters already sorted. Nothing changed." }
                         } else {
                             updated = { ..parsed, query: render_query(sort_params(params)) }
                             next_url = rebuild_url(updated)
@@ -875,7 +942,8 @@ apply_param = |model, words| {
 ## a round costs a life and all unbanked points (`bank` after a resolved
 ## round protects them); 0 lives or finishing round 5 below goal is GAME
 ## OVER, graded D/F on progress. `undo` reverts one wrong answer or hint
-## per round for -10. Judging is exact-match after trimming, except
+## per round for a steep fee (50/60), so it can save a life but never
+## discounts a hint or buys a cheaper probe than a second attempt. Judging is exact-match after trimming, except
 ## percent-escape hex case is insignificant and form-encode rounds accept
 ## both `+` and `%20`. Challenge play never touches the lab command,
 ## presets, or history tape, so exiting restores the prior lab.
@@ -960,6 +1028,46 @@ challenge_rounds2 = [
     },
 ]
 
+## Seed variants B/C (seed % 3) for both levels, same skills and scoring;
+## seed / 3 also rotates round order, for 15 distinct runs. Seed 0 above
+## is unchanged so legacy runs and oracles keep their exact rounds.
+challenge_rounds_b : List(ChallengeRound)
+challenge_rounds_b = [
+    { task: "Decode this path:", prompt: "/docs/team%20notes%20%5Bdraft%5D.txt", answer: "/docs/team notes [draft].txt", alt: "", clue: "%20 is a space; %5B and %5D are square brackets." },
+    { task: "Decode this form query value (+ means space):", prompt: "fish+%26+chips", answer: "fish & chips", alt: "", clue: "In a form query + is a space, and %26 is &." },
+    { task: "Percent-encode this string:", prompt: "x y?z=1", answer: "x%20y%3Fz%3D1", alt: "", clue: "Space, ? and = must encode as %20, %3F and %3D." },
+    { task: "Double-encoded - give the fully decoded form:", prompt: "open%2520sesame", answer: "open sesame", alt: "", clue: "%25 is % itself, so decode twice." },
+    { task: "Encode as a form query value:", prompt: "salt & pepper", answer: "salt+%26+pepper", alt: "salt%20%26%20pepper", clue: "& must be %26; spaces may be + or %20 in a query value." },
+]
+
+challenge_rounds_c : List(ChallengeRound)
+challenge_rounds_c = [
+    { task: "Decode this path:", prompt: "/music/rock%20%26%20roll.mp3", answer: "/music/rock & roll.mp3", alt: "", clue: "%20 is a space and %26 is &." },
+    { task: "Decode this form query value (+ means space):", prompt: "good+morning%21", answer: "good morning!", alt: "", clue: "In a form query + is a space, and %21 is !." },
+    { task: "Percent-encode this string:", prompt: "p q#r", answer: "p%20q%23r", alt: "", clue: "Space and # must encode as %20 and %23." },
+    { task: "Double-encoded - give the fully decoded form:", prompt: "a%252Bb", answer: "a+b", alt: "", clue: "Decode twice: %252B -> %2B -> +." },
+    { task: "Encode as a form query value:", prompt: "tea & toast", answer: "tea+%26+toast", alt: "tea%20%26%20toast", clue: "& must be %26; spaces may be + or %20 in a query value." },
+]
+
+challenge_rounds2_b : List(ChallengeRound)
+challenge_rounds2_b = [
+    { task: "Percent-encode this string (UTF-8):", prompt: "naïve & co", answer: "na%C3%AFve%20%26%20co", alt: "", clue: "ï is two UTF-8 bytes: %C3%AF. Space %20, & %26." },
+    { task: "Decode this price tag:", prompt: "%C2%A35%20off%21", answer: "£5 off!", alt: "", clue: "%C2%A3 is the pound sign; %20 space, %21 !." },
+    { task: "Percent-encode this string:", prompt: "50% off!", answer: "50%25%20off%21", alt: "", clue: "A literal % encodes as %25; ! is %21." },
+    { task: "Double-encoded - give the fully decoded form:", prompt: "up%252Fdown%2520now", answer: "up/down now", alt: "", clue: "Decode twice: %252F -> %2F -> / and %2520 -> %20 -> space." },
+    { task: "Encode as a form query value:", prompt: "mac & cheese!", answer: "mac+%26+cheese%21", alt: "mac%20%26%20cheese%21", clue: "& is %26 and ! is %21; spaces may be + or %20." },
+]
+
+challenge_rounds2_c : List(ChallengeRound)
+challenge_rounds2_c = [
+    { task: "Percent-encode this string (UTF-8):", prompt: "résumé & CV", answer: "r%C3%A9sum%C3%A9%20%26%20CV", alt: "", clue: "Each é is two UTF-8 bytes: %C3%A9. Space %20, & %26." },
+    { task: "Decode this price tag:", prompt: "%E2%82%AC9%20deal%3F", answer: "€9 deal?", alt: "", clue: "%E2%82%AC is the euro sign; %20 space, %3F ?." },
+    { task: "Percent-encode this string:", prompt: "what? 100%", answer: "what%3F%20100%25", alt: "", clue: "? is %3F and a literal % encodes as %25." },
+    { task: "Double-encoded - give the fully decoded form:", prompt: "go%2520to%252Fhome", answer: "go to/home", alt: "", clue: "Decode twice: %2520 -> %20 -> space and %252F -> %2F -> /." },
+    { task: "Encode as a form query value:", prompt: "soup & salad!", answer: "soup+%26+salad%21", alt: "soup%20%26%20salad%21", clue: "& is %26 and ! is %21; spaces may be + or %20." },
+]
+
+
 goal_for_level : U64 -> I64
 goal_for_level = |level| if level >= 2 { 400 } else { 300 }
 
@@ -969,21 +1077,51 @@ hint_cost = |level| if level >= 2 { 35 } else { 25 }
 streak_bonus_for : U64 -> I64
 streak_bonus_for = |level| if level >= 2 { 15 } else { 10 }
 
+## Steep on purpose: undoing a hint (25/35) or probing with a wrong answer
+## then undoing must never beat just taking the hint / second attempt.
+undo_cost : U64 -> I64
+undo_cost = |level| if level >= 2 { 60 } else { 50 }
+
 round_at : U64 -> ChallengeRound
 round_at = |n| round_at_level(1, n)
 
 round_at_level : U64, U64 -> ChallengeRound
-round_at_level = |level, n| {
-    rounds = if level >= 2 { challenge_rounds2 } else { challenge_rounds }
-    match List.get(rounds, if n >= 1 { n - 1 } else { 0 }) {
+round_at_level = |level, n| round_at_seed(0, level, n)
+
+rounds_for : U64, U64 -> List(ChallengeRound)
+rounds_for = |seed, level| {
+    if level >= 2 {
+        match seed % 3 {
+            1 => challenge_rounds2_b
+            2 => challenge_rounds2_c
+            _ => challenge_rounds2
+        }
+    } else {
+        match seed % 3 {
+            1 => challenge_rounds_b
+            2 => challenge_rounds_c
+            _ => challenge_rounds
+        }
+    }
+}
+
+round_at_seed : U64, U64, U64 -> ChallengeRound
+round_at_seed = |seed, level, n| {
+    rounds = rounds_for(seed, level)
+    rotation = (seed / 3) % 5
+    index = ((if n >= 1 { n - 1 } else { 0 }) + rotation) % 5
+    match List.get(rounds, index) {
         Ok(found) => found
         Err(_) => { task: "Decode this path:", prompt: "/files/my%20report%20%28final%29.pdf", answer: "/files/my report (final).pdf", alt: "", clue: "%20 is a space." }
     }
 }
 
 round_line : U64, U64 -> Str
-round_line = |level, n| {
-    current = round_at_level(level, n)
+round_line = |level, n| round_line_for(0, level, n)
+
+round_line_for : U64, U64, U64 -> Str
+round_line_for = |seed, level, n| {
+    current = round_at_seed(seed, level, n)
     "Round ${n.to_str()}/5: ${current.task} ${current.prompt}"
 }
 
@@ -1081,17 +1219,19 @@ remember = |game| {
 
 start_challenge : Model -> Model
 start_challenge = |model| {
-    game = { ..default_game, on: Bool.True, round: 1 }
+    run_seed = model.seed
+    game = { ..default_game, on: Bool.True, round: 1, seed: run_seed }
     {
         ..model,
+        seed: (run_seed + 1) % 15,
         game,
         result: [
             "CHALLENGE MODE - reach 300 points in 5 rounds! 3 lives: failing a round costs a life and your unbanked points (bank after a round to protect them). Win to bank into Level 2 (goal 400).",
-            round_line(1, 1),
-            "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10, undo once per round (-10).",
+            round_line_for(run_seed, 1, 1),
+            "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10, undo once per round (-50). Lab tools locked until lab.",
         ],
         ok: Bool.True,
-        message: "Challenge started. ${round_line(1, 1)}",
+        message: "Challenge started. ${round_line_for(run_seed, 1, 1)}",
     }
 }
 
@@ -1118,7 +1258,7 @@ status_challenge = |model| {
     } else {
         danger = if !game.over and game.lives == 1 { " DANGER: 1 life left!" } else { "" }
         line = "Level ${game.level.to_str()} | Goal ${goal_for_level(game.level).to_str()} | Score ${game.score.to_str()} | Banked ${game.banked.to_str()} | Vault ${game.vault.to_str()} | Round ${game.round.to_str()}/5 | Streak ${game.streak.to_str()} | Lives ${game.lives.to_str()} | Tries ${game.attempts.to_str()}/3${danger}"
-        { ..model, result: [line, if game.over { "Challenge over." } else { round_line(game.level, game.round) }], ok: Bool.True, message: line }
+        { ..model, result: [line, if game.over { "Challenge over." } else { round_line_for(game.seed, game.level, game.round) }], ok: Bool.True, message: line }
     }
 }
 
@@ -1132,15 +1272,16 @@ undo_challenge = |model| {
     } else if game.undo_used {
         fail(model, "Undo already used this round. Answer, hint, or lab.")
     } else if !game.can_undo {
-        fail(model, "Nothing to undo yet this round. Undo reverts your last wrong answer or hint (-10).")
+        fail(model, "Nothing to undo yet this round. Undo reverts your last wrong answer or hint (-${undo_cost(game.level).to_str()}).")
     } else {
-        new_score = game.prev_score - 10
+        fee = undo_cost(game.level)
+        new_score = game.prev_score - fee
         {
             ..model,
             game: { ..game, score: new_score, attempts: game.prev_attempts, streak: game.prev_streak, hinted: game.prev_hinted, last_answer: game.prev_last, can_undo: Bool.False, undo_used: Bool.True },
-            result: ["Undone (-10, score ${new_score.to_str()}). Tries ${game.prev_attempts.to_str()}/3.", round_line(game.level, game.round)],
+            result: ["Undone (-${fee.to_str()}, score ${new_score.to_str()}). Tries ${game.prev_attempts.to_str()}/3.", round_line_for(game.seed, game.level, game.round)],
             ok: Bool.True,
-            message: "Undone (-10). ${round_line(game.level, game.round)}",
+            message: "Undone (-${fee.to_str()}). ${round_line_for(game.seed, game.level, game.round)}",
         }
     }
 }
@@ -1193,14 +1334,14 @@ start_level2 = |model| {
     lives = if game.lives >= 3 { 3 } else { game.lives + 1 }
     {
         ..model,
-        game: { ..default_game, on: Bool.True, round: 1, level: 2, lives, vault: vaulted },
+        game: { ..default_game, on: Bool.True, round: 1, level: 2, lives, vault: vaulted, seed: game.seed },
         result: [
             "Banked ${vaulted.to_str()} points in the vault. LEVEL 2 - reach 400 points in 5 harder rounds! Lives ${lives.to_str()}.",
-            round_line(2, 1),
-            "Reply answer <text>. 3 attempts (120/80/40), hint -35, streak bonus +15, undo once per round (-10).",
+            round_line_for(game.seed, 2, 1),
+            "Reply answer <text>. 3 attempts (120/80/40), hint -35, streak bonus +15, undo once per round (-60). Lab tools locked until lab.",
         ],
         ok: Bool.True,
-        message: "Level 2 started. Vault ${vaulted.to_str()}. ${round_line(2, 1)}",
+        message: "Level 2 started. Vault ${vaulted.to_str()}. ${round_line_for(game.seed, 2, 1)}",
     }
 }
 
@@ -1217,7 +1358,7 @@ answer_challenge = |model, words| {
         fail(model, "Use answer <text> to answer the challenge round.")
     } else {
         given = Str.join_with(List.drop_first(words, 1), " ")
-        current = round_at_level(game.level, game.round)
+        current = round_at_seed(game.seed, game.level, game.round)
         attempt_no = game.attempts + 1
         goal = goal_for_level(game.level)
         if is_correct_answer(current, given) {
@@ -1274,7 +1415,7 @@ answer_challenge = |model, words| {
             {
                 ..model,
                 game: { ..remember(game), attempts: attempt_no, last_answer: given },
-                result: ["Not quite. ${left.to_str()} attempt(s) left.${danger}${life_note}", round_line(game.level, game.round)],
+                result: ["Not quite. ${left.to_str()} attempt(s) left.${danger}${life_note}", round_line_for(game.seed, game.level, game.round)],
                 ok: Bool.False,
                 message: "Wrong answer. ${left.to_str()} attempt(s) left.${danger}${life_note}",
             }
@@ -1298,7 +1439,7 @@ hint_challenge = |model| {
     } else if game.resolved {
         fail(model, "Round already resolved - no hint needed. Enter next, or bank to protect your points.")
     } else {
-        current = round_at_level(game.level, game.round)
+        current = round_at_seed(game.seed, game.level, game.round)
         diff_note = if game.last_answer == "" {
             ""
         } else {
@@ -1308,7 +1449,7 @@ hint_challenge = |model| {
         if game.hinted {
             {
                 ..model,
-                result: ["Hint (already paid): ${current.clue}${diff_note}", round_line(game.level, game.round)],
+                result: ["Hint (already paid): ${current.clue}${diff_note}", round_line_for(game.seed, game.level, game.round)],
                 ok: Bool.True,
                 message: "Hint: ${current.clue}${diff_note}",
             }
@@ -1318,7 +1459,7 @@ hint_challenge = |model| {
             {
                 ..model,
                 game: { ..remember(game), score: new_score, hinted: Bool.True },
-                result: ["Hint (-${cost.to_str()}, score ${new_score.to_str()}): ${current.clue}${diff_note}", round_line(game.level, game.round)],
+                result: ["Hint (-${cost.to_str()}, score ${new_score.to_str()}): ${current.clue}${diff_note}", round_line_for(game.seed, game.level, game.round)],
                 ok: Bool.True,
                 message: "Hint (-${cost.to_str()}): ${current.clue}${diff_note}",
             }
@@ -1342,9 +1483,9 @@ next_challenge = |model| {
         {
             ..model,
             game: { ..game, round: next_round, attempts: 0, resolved: Bool.False, hinted: Bool.False, last_answer: "", can_undo: Bool.False, undo_used: Bool.False, prev_last: "" },
-            result: [round_line(game.level, next_round), "Reply answer <text>. 3 attempts, hint -${hint_cost(game.level).to_str()}, streak bonus +${streak_bonus_for(game.level).to_str()}."],
+            result: [round_line_for(game.seed, game.level, next_round), "Reply answer <text>. 3 attempts, hint -${hint_cost(game.level).to_str()}, streak bonus +${streak_bonus_for(game.level).to_str()}, undo -${undo_cost(game.level).to_str()}."],
             ok: Bool.True,
-            message: round_line(game.level, next_round),
+            message: round_line_for(game.seed, game.level, next_round),
         }
     }
 }
@@ -1424,9 +1565,24 @@ records = |model| {
 
 ## ---- Dual-Mode Snapshot / Restore -------------------------------------------
 
+bool_str : Bool -> Str
+bool_str = |value| if value { "1" } else { "0" }
+
+## Tamper-evident digest over the whole challenge state (including the
+## panel lines it displays and the next-run seed). Editing score/banked/
+## vault/banner in a snapshot invalidates it and the game is dropped on
+## restore; legacy snapshots without a digest still restore, bounded to
+## the reachable state space in parse_game. (No secret key exists in a
+## pure app, so this stops casual editing, not a determined re-signing.)
+challenge_digest : ChallengeState, U64, List(Str), Str, Bool -> U64
+challenge_digest = |game, model_seed, result, message, ok| {
+    canonical = "url-codec-challenge-v2|${model_seed.to_str()}|${game.seed.to_str()}|${game.level.to_str()}|${game.round.to_str()}|${game.score.to_str()}|${game.banked.to_str()}|${game.vault.to_str()}|${game.lives.to_str()}|${game.streak.to_str()}|${game.attempts.to_str()}|${bool_str(game.resolved)}|${bool_str(game.over)}|${bool_str(game.won)}|${bool_str(game.hinted)}|${game.last_answer}|${bool_str(game.can_undo)}|${bool_str(game.undo_used)}|${game.prev_score.to_str()}|${game.prev_attempts.to_str()}|${game.prev_streak.to_str()}|${bool_str(game.prev_hinted)}|${game.prev_last}|${Str.join_with(result, "\n")}|${message}|${bool_str(ok)}"
+    List.fold(Str.to_utf8(canonical), 17, |acc, b| (acc * 31 + b.to_u64() + 1) % 1000000007)
+}
+
 snapshot : Model -> Str
 snapshot = |model| {
-    if !has_workspace_state(model) and !model.game.on {
+    if !has_workspace_state(model) and !model.game.on and model.seed == 0 {
         model.command
     } else {
         base_fields = [
@@ -1446,6 +1602,13 @@ snapshot = |model| {
             },
             { key: "history", value: RocJson.from_strings(model.ws_history) },
         ]
+        ## Next-run seed rides along only when nonzero or mid-challenge, so
+        ## idle seed-0 lab snapshots stay byte-identical to the legacy form.
+        seed_fields = if model.seed != 0 or model.game.on {
+            [{ key: "seed", value: RocJson.Number(model.seed.to_str()) }]
+        } else {
+            []
+        }
         ## Challenge fields are added only while a challenge is on (including
         ## after a win/lose banner), so lab-only snapshots stay byte-identical
         ## to the legacy form and legacy snapshots restore with challenge off.
@@ -1477,16 +1640,18 @@ snapshot = |model| {
                         { key: "prev_streak", value: RocJson.Number(model.game.prev_streak.to_str()) },
                         { key: "prev_hinted", value: RocJson.Bool(model.game.prev_hinted) },
                         { key: "prev_last", value: RocJson.String(model.game.prev_last) },
+                        { key: "seed", value: RocJson.Number(model.game.seed.to_str()) },
                     ]),
                 },
                 { key: "ch_result", value: RocJson.from_strings(model.result) },
                 { key: "ch_message", value: RocJson.String(model.message) },
                 { key: "ch_ok", value: RocJson.Bool(model.ok) },
+                { key: "ch_digest", value: RocJson.Number(challenge_digest(model.game, model.seed, model.result, model.message, model.ok).to_str()) },
             ]
         } else {
             []
         }
-        doc = RocJson.Object(List.concat(base_fields, game_fields))
+        doc = RocJson.Object(List.concat(List.concat(base_fields, seed_fields), game_fields))
         match RocJson.encode(doc) {
             Ok(text) => text
             Err(_) => model.command
@@ -1548,56 +1713,106 @@ json_array = |doc, key| match RocJson.get(doc, key) {
 clamp_u64 : U64, U64, U64 -> U64
 clamp_u64 = |value, lo, hi| if value < lo { lo } else if value > hi { hi } else { value }
 
-## Legacy snapshots have no `challenge` object and restore with the game off.
-## Present-but-invalid fields are clamped into the reachable state space.
-parse_game : RocJson -> ChallengeState
-parse_game = |doc| match RocJson.get(doc, "challenge") {
+clamp_i64 : I64, I64, I64 -> I64
+clamp_i64 = |value, lo, hi| if value < lo { lo } else if value > hi { hi } else { value }
+
+## Legacy snapshots have no `challenge` object and restore with the game
+## off; first/second-pass challenge snapshots (no seed/digest) restore
+## with defaults. Every field is bounded to the reachable state space:
+## progress caps are the enumerated maxima (L1 win 300-405, L2 win
+## 400-525, campaign vault at most 405+525), a win needs a correct last
+## answer at/over goal, a failed round has 3 attempts, streak 0 and no
+## positive unbanked score, and undo is only armed in the exact shape a
+## real wrong answer or hint leaves behind (so prev_score cannot be
+## forged into points). A present-but-wrong digest drops the game.
+parse_game : RocJson, U64, List(Str), Str, Bool -> ChallengeState
+parse_game = |doc, model_seed, ch_result, ch_message, ch_ok| match RocJson.get(doc, "challenge") {
     Err(_) => default_game
     Ok(ch) => {
         on = json_bool(ch, "on") ?? Bool.False
         if !on {
             default_game
         } else {
+            seed = (json_u64(ch, "seed") ?? 0) % 15
             round_no = clamp_u64(json_u64(ch, "round") ?? 1, 1, 5)
-            score = json_i64(ch, "score") ?? 0
             attempts = clamp_u64(json_u64(ch, "attempts") ?? 0, 0, 3)
-            ## Second-pass fields default for first-pass challenge snapshots.
             level = clamp_u64(json_u64(ch, "level") ?? 1, 1, 2)
             lives = clamp_u64(json_u64(ch, "lives") ?? 3, 0, 3)
-            banked_raw = json_i64(ch, "banked") ?? 0
-            banked = if banked_raw < 0 { 0 } else { banked_raw }
-            vault_raw = json_i64(ch, "vault") ?? 0
-            vault = if vault_raw < 0 { 0 } else { vault_raw }
-            won_raw = json_bool(ch, "won") ?? Bool.False
-            won = won_raw and banked + score >= goal_for_level(level)
-            over_raw = json_bool(ch, "over") ?? Bool.False
-            resolved_raw = json_bool(ch, "resolved") ?? Bool.False
-            resolved = resolved_raw or over_raw or won or attempts >= 3
-            over = over_raw or won or lives == 0 or (round_no >= 5 and resolved)
+            goal = goal_for_level(level)
+            max_progress = if level >= 2 { 525 } else { 405 }
+            min_score = if level >= 2 { -475 } else { -375 }
+            banked = clamp_i64(json_i64(ch, "banked") ?? 0, 0, goal - 1)
+            score_clamped = clamp_i64(json_i64(ch, "score") ?? 0, min_score, max_progress)
+            vault_raw = clamp_i64(json_i64(ch, "vault") ?? 0, 0, 930)
             last_raw = json_str(ch, "last_answer") ?? ""
+            last_answer = if Str.count_utf8_bytes(last_raw) <= max_command_bytes { last_raw } else { "" }
             prev_last_raw = json_str(ch, "prev_last") ?? ""
-            {
+            prev_last = if Str.count_utf8_bytes(prev_last_raw) <= max_command_bytes { prev_last_raw } else { "" }
+            hinted = json_bool(ch, "hinted") ?? Bool.False
+            resolved_raw = json_bool(ch, "resolved") ?? Bool.False
+            over_raw = json_bool(ch, "over") ?? Bool.False
+            won_raw = json_bool(ch, "won") ?? Bool.False
+            last_correct = last_answer != "" and is_correct_answer(round_at_seed(seed, level, round_no), last_answer)
+            ## After the final bank the progress sits in the vault instead.
+            final_banked = level >= 2 and vault_raw >= 700 and score_clamped == 0 and banked == 0
+            won = won_raw and resolved_raw and attempts >= 1 and last_correct and (banked + score_clamped >= goal or final_banked)
+            vault = if level < 2 {
+                0
+            } else if final_banked and won {
+                vault_raw
+            } else {
+                clamp_i64(vault_raw, 0, 405)
+            }
+            progress_cap = if won { max_progress } else { goal - 1 }
+            score_capped = if banked + score_clamped > progress_cap { progress_cap - banked } else { score_clamped }
+            resolved_shape = attempts >= 1 and (resolved_raw or over_raw or won or attempts >= 3) and (last_correct or attempts >= 3)
+            resolved = resolved_shape or won
+            over = won or lives == 0 or (round_no >= 5 and resolved)
+            failed_round = resolved and !last_correct
+            score = if failed_round and score_capped > 0 { 0 } else { score_capped }
+            streak_clamped = clamp_u64(json_u64(ch, "streak") ?? 0, 0, round_no)
+            streak = if failed_round {
+                0
+            } else if resolved and last_correct and streak_clamped == 0 {
+                1
+            } else {
+                streak_clamped
+            }
+            undo_used = json_bool(ch, "undo_used") ?? Bool.False
+            prev_score = clamp_i64(json_i64(ch, "prev_score") ?? 0, min_score, max_progress)
+            prev_attempts = clamp_u64(json_u64(ch, "prev_attempts") ?? 0, 0, 3)
+            prev_streak = clamp_u64(json_u64(ch, "prev_streak") ?? 0, 0, 5)
+            prev_hinted = json_bool(ch, "prev_hinted") ?? Bool.False
+            shape_wrong = prev_attempts + 1 == attempts and prev_score == score and prev_hinted == hinted and prev_streak == streak
+            shape_hint = prev_attempts == attempts and hinted and !prev_hinted and prev_score == score + hint_cost(level) and prev_streak == streak and prev_last == last_answer
+            can_undo = (json_bool(ch, "can_undo") ?? Bool.False) and !undo_used and !resolved and !over and (shape_wrong or shape_hint)
+            game = {
                 on: Bool.True,
                 round: round_no,
                 score,
-                streak: clamp_u64(json_u64(ch, "streak") ?? 0, 0, 5),
+                streak,
                 attempts,
                 resolved,
                 over,
                 won,
-                hinted: json_bool(ch, "hinted") ?? Bool.False,
-                last_answer: if Str.count_utf8_bytes(last_raw) <= max_command_bytes { last_raw } else { "" },
+                hinted,
+                last_answer,
                 level,
                 lives,
                 banked,
                 vault,
-                can_undo: (json_bool(ch, "can_undo") ?? Bool.False) and !resolved and !over,
-                undo_used: json_bool(ch, "undo_used") ?? Bool.False,
-                prev_score: json_i64(ch, "prev_score") ?? 0,
-                prev_attempts: clamp_u64(json_u64(ch, "prev_attempts") ?? 0, 0, 3),
-                prev_streak: clamp_u64(json_u64(ch, "prev_streak") ?? 0, 0, 5),
-                prev_hinted: json_bool(ch, "prev_hinted") ?? Bool.False,
-                prev_last: if Str.count_utf8_bytes(prev_last_raw) <= max_command_bytes { prev_last_raw } else { "" },
+                can_undo,
+                undo_used,
+                prev_score,
+                prev_attempts,
+                prev_streak,
+                prev_hinted,
+                prev_last,
+                seed,
+            }
+            match json_u64(doc, "ch_digest") {
+                Ok(digest) if digest != challenge_digest(game, model_seed, ch_result, ch_message, ch_ok) => default_game
+                _ => game
             }
         }
     }
@@ -1632,7 +1847,8 @@ restore_json = |text| {
                     Ok(s) if s != "" and Str.count_utf8_bytes(s) <= max_command_bytes => List.append(acc, s)
                     _ => acc
                 })
-                base = if cmd == "" {
+                model_seed = (json_u64(doc, "seed") ?? 0) % 15
+                base = if cmd == "" or !is_lab_command(cmd) {
                     init(0)
                 } else {
                     replayed = update(init(0), 1, cmd)
@@ -1646,22 +1862,24 @@ restore_json = |text| {
                 } else {
                     base.active_url
                 }
-                parsed_game = parse_game(doc)
-                restored = { ..base, active_url: checked_url, presets, pinned, ws_rev, ws_history, game: parsed_game }
+                ch_result = match json_array(doc, "ch_result") {
+                    Ok(items) => List.fold(List.take_first(items, 16), [], |acc, item| match RocJson.as_string(item) {
+                        Ok(s) if Str.count_utf8_bytes(s) <= max_command_bytes => List.append(acc, s)
+                        _ => acc
+                    })
+                    Err(_) => base.result
+                }
+                ch_message = json_str(doc, "ch_message") ?? base.message
+                ch_ok = json_bool(doc, "ch_ok") ?? base.ok
+                parsed_game = parse_game(doc, model_seed, ch_result, ch_message, ch_ok)
+                restored = { ..base, active_url: checked_url, presets, pinned, ws_rev, ws_history, game: parsed_game, seed: model_seed }
                 if parsed_game.on {
-                    ch_result = match json_array(doc, "ch_result") {
-                        Ok(items) => List.fold(List.take_first(items, 16), [], |acc, item| match RocJson.as_string(item) {
-                            Ok(s) if Str.count_utf8_bytes(s) <= max_command_bytes => List.append(acc, s)
-                            _ => acc
-                        })
-                        Err(_) => restored.result
-                    }
                     {
                         ..restored,
                         command: cmd,
                         result: ch_result,
-                        message: json_str(doc, "ch_message") ?? restored.message,
-                        ok: json_bool(doc, "ch_ok") ?? restored.ok,
+                        message: ch_message,
+                        ok: ch_ok,
                     }
                 } else {
                     restored
@@ -1802,8 +2020,8 @@ expect {
     and m.game.score == 0
     and List.contains(lines(m), "Round 1/5: Decode this path: /files/my%20report%20%28final%29.pdf")
     and Str.contains(view(m), "Goal 300 | Score 0 | Banked 0 | Vault 0") and Str.contains(view(m), "Level 1 | Round 1/5 | Streak 0 | Lives 3 | Tries 0/3")
-    and Str.contains(view(m), "[Hint] [Undo] [Status] [Lab] [Help] [Reset]")
-    and Str.count_utf8_bytes("[Hint] [Undo] [Status] [Lab] [Help] [Reset]") <= 78
+    and Str.contains(view(m), "Buttons: [hint] [status] [lab] [help] [reset]")
+    and Str.count_utf8_bytes("Buttons: [hint] [status] [lab] [help] [reset]") <= 78
 }
 
 # Wrong answers consume attempts; the second wrong flags DANGER (last attempt).
@@ -1954,7 +2172,8 @@ expect {
     and Str.contains(m5.message, "Unbanked points lost: 110")
 }
 
-# Undo reverts one wrong answer or hint per round for -10, then is spent.
+# Undo reverts one wrong answer or hint per round for -50 (steep: it
+# never discounts a hint or a probe), then is spent.
 expect {
     m0 = update(init(0), 1, "challenge")
     nothing = update(m0, 1, "undo")
@@ -1965,11 +2184,11 @@ expect {
     hint_undone = update(hinted, 1, "u")
     !nothing.ok
     and undone.game.attempts == 0
-    and undone.game.score == -10
+    and undone.game.score == -50
     and !again.ok
     and Str.contains(again.message, "Undo already used")
     and hinted.game.score == -25
-    and hint_undone.game.score == -10
+    and hint_undone.game.score == -50
     and !hint_undone.game.hinted
     and restore(snapshot(undone)) == undone
 }
@@ -2062,7 +2281,7 @@ expect {
     is_correct_answer(round_at(3), "a%20b%26c%3dd")
     and is_correct_answer(round_at_level(2, 1), "caf%c3%a9%20%26%20tea")
     and Str.contains(view(init(0)), button_row)
-    and Str.contains(view(update(init(0), 1, "challenge")), "[Hint] [Undo] [Status] [Lab] [Help] [Reset]")
+    and Str.contains(view(update(init(0), 1, "challenge")), "Buttons: [hint] [status] [lab] [help] [reset]")
     and Str.count_utf8_bytes(button_row) <= 78
 }
 
@@ -2098,4 +2317,192 @@ expect {
     and old.game.score == 100
     and snapshot(example(init(0))) == "encode a b&c"
     and snapshot(init(0)) == ""
+}
+
+## ---- Third-Pass Arcade Oracles ----------------------------------------------
+
+# Buttons are verbatim commands, shown only while currently valid: no
+# hint/undo/next in the lab, undo only once armed, bank only with points
+# to bank, and no bank/next after a loss.
+expect {
+    lab = init(0)
+    m0 = update(lab, 1, "challenge")
+    wrong = update(m0, 1, "answer nope")
+    resolved = update(m0, 1, "answer /files/my report (final).pdf")
+    failed = update(update(update(m0, 1, "answer nope"), 1, "answer nope"), 1, "answer nope")
+    Str.contains(view(lab), "Buttons: [example] [challenge] [help] [reset]")
+    and !Str.contains(view(lab), "[hint]")
+    and Str.contains(view(m0), "Buttons: [hint] [status] [lab] [help] [reset]")
+    and Str.contains(view(wrong), "Buttons: [hint] [undo] [status] [lab] [help] [reset]")
+    and Str.contains(view(resolved), "Buttons: [next] [bank] [status] [lab] [help] [reset]")
+    and Str.contains(view(failed), "Buttons: [next] [status] [lab] [help] [reset]")
+    and Str.count_utf8_bytes("Buttons: [hint] [undo] [status] [lab] [help] [reset]") <= 78
+}
+
+# Lab tools are an oracle for the prompt, so they are locked mid-challenge
+# as named no-ops; help gives no lab examples either. Exiting unlocks them.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    oracle = update(m0, 1, "decode /files/my%20report%20%28final%29.pdf")
+    encoder = update(m0, 1, "encode a b&c=d")
+    example_locked = update(m0, 1, "example")
+    saver = update(m0, 1, "save cheat")
+    help_mid = update(m0, 1, "help")
+    exited = update(m0, 1, "lab")
+    !oracle.ok
+    and Str.contains(oracle.message, "lab tools are locked")
+    and oracle.game == m0.game
+    and oracle.command == m0.command
+    and !encoder.ok
+    and !example_locked.ok
+    and !saver.ok
+    and help_mid.ok
+    and !Str.contains(help_mid.message, "a%20b")
+    and update(exited, 1, "decode a%20b").ok
+    and update(m0, 1, "answer /files/my report (final).pdf").game.score == 100
+}
+
+# Seed picks the variant set and rotation; restart and reset advance to a
+# different run instead of replaying memorised answers.
+expect {
+    seeded_b = update(init(1), 1, "challenge")
+    seeded_b_done = update(seeded_b, 1, "answer /docs/team notes [draft].txt")
+    rotated = update(init(3), 1, "challenge")
+    first = update(init(0), 1, "challenge")
+    restarted = update(first, 1, "restart")
+    reset_run = update(update(first, 1, "reset"), 1, "challenge")
+    seeded_mid = update(update(init(7), 1, "challenge"), 1, "answer x%20y%3Fz%3D1")
+    List.contains(lines(seeded_b), "Round 1/5: Decode this path: /docs/team%20notes%20%5Bdraft%5D.txt")
+    and seeded_b_done.game.score == 100
+    and List.contains(lines(rotated), "Round 1/5: Decode this form query value (+ means space): hello+world%21")
+    and Str.contains(restarted.message, "/docs/team%20notes")
+    and Str.contains(reset_run.message, "/docs/team%20notes")
+    and seeded_mid.game.score == 100
+    and restore(snapshot(seeded_mid)) == seeded_mid
+}
+
+# Every seed variant's answers really are the encode/decode of its prompts
+# (checked with the workbench's own codecs, not just string equality).
+expect {
+    check_l1 = |seed| {
+        decode_text(round_at_seed(seed, 1, 1).prompt, Bool.False) == Ok(round_at_seed(seed, 1, 1).answer)
+        and decode_text(round_at_seed(seed, 1, 2).prompt, Bool.True) == Ok(round_at_seed(seed, 1, 2).answer)
+        and encode_text(round_at_seed(seed, 1, 3).prompt) == round_at_seed(seed, 1, 3).answer
+        and encode_form_text(round_at_seed(seed, 1, 5).prompt) == round_at_seed(seed, 1, 5).answer
+        and encode_text(round_at_seed(seed, 1, 5).prompt) == round_at_seed(seed, 1, 5).alt
+    }
+    check_l2 = |seed| {
+        encode_text(round_at_seed(seed, 2, 1).prompt) == round_at_seed(seed, 2, 1).answer
+        and decode_text(round_at_seed(seed, 2, 2).prompt, Bool.False) == Ok(round_at_seed(seed, 2, 2).answer)
+        and encode_text(round_at_seed(seed, 2, 3).prompt) == round_at_seed(seed, 2, 3).answer
+        and encode_form_text(round_at_seed(seed, 2, 5).prompt) == round_at_seed(seed, 2, 5).answer
+        and encode_text(round_at_seed(seed, 2, 5).prompt) == round_at_seed(seed, 2, 5).alt
+    }
+    check_l1(1) and check_l1(2) and check_l2(1) and check_l2(2)
+}
+
+# Undo cannot farm: undoing a hint costs more than the hint, and a
+# wrong-answer probe plus undo plus correct pays less than attempt two.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    hint_undone = update(update(m0, 1, "hint"), 1, "undo")
+    probe = update(update(update(m0, 1, "answer nope"), 1, "undo"), 1, "answer /files/my report (final).pdf")
+    second_try = update(update(m0, 1, "answer nope"), 1, "answer /files/my report (final).pdf")
+    hint_undone.game.score == -50
+    and probe.game.score == 50
+    and second_try.game.score == 60
+    and probe.game.score < second_try.game.score
+}
+
+# Forged snapshots: a wrong digest drops the game, prev_score cannot be
+# forged into undo points, legacy totals are bounded to reachable maxima,
+# and preset/snapshot commands cannot smuggle in game commands.
+expect {
+    tampered = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"encode a b&c\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":0,\"presets\":[],\"history\":[],\"seed\":1,\"challenge\":{\"on\":true,\"round\":2,\"score\":100,\"streak\":1,\"attempts\":0,\"resolved\":false,\"over\":false,\"won\":false,\"hinted\":false,\"last_answer\":\"\",\"level\":1,\"lives\":3,\"banked\":0,\"vault\":0,\"can_undo\":false,\"undo_used\":false,\"prev_score\":0,\"prev_attempts\":0,\"prev_streak\":0,\"prev_hinted\":false,\"prev_last\":\"\",\"seed\":0},\"ch_result\":[\"Round 2\"],\"ch_message\":\"m\",\"ch_ok\":true,\"ch_digest\":0}")
+    forged_undo = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":0,\"presets\":[],\"history\":[],\"challenge\":{\"on\":true,\"round\":1,\"score\":0,\"streak\":0,\"attempts\":1,\"resolved\":false,\"over\":false,\"won\":false,\"hinted\":false,\"last_answer\":\"nope\",\"level\":1,\"lives\":3,\"banked\":0,\"vault\":9999,\"can_undo\":true,\"undo_used\":false,\"prev_score\":9999,\"prev_attempts\":0,\"prev_streak\":0,\"prev_hinted\":false,\"prev_last\":\"\",\"seed\":0},\"ch_result\":[\"x\"],\"ch_message\":\"m\",\"ch_ok\":false}")
+    forged_total = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":0,\"presets\":[],\"history\":[],\"challenge\":{\"on\":true,\"round\":3,\"score\":9999,\"streak\":3,\"attempts\":1,\"resolved\":true,\"over\":true,\"won\":true,\"hinted\":false,\"last_answer\":\"a%20b%26c%3Dd\",\"level\":1,\"lives\":3,\"banked\":9999,\"vault\":9999,\"seed\":0},\"ch_result\":[\"WIN\"],\"ch_message\":\"m\",\"ch_ok\":true}")
+    forged_preset = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"x\",\"command\":\"challenge\"}],\"history\":[]}")
+    forged_reset = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"x\",\"command\":\"reset\"}],\"history\":[]}")
+    !tampered.game.on
+    and forged_undo.game.on
+    and !forged_undo.game.can_undo
+    and forged_undo.game.vault == 0
+    and !update(forged_undo, 1, "undo").ok
+    and forged_total.game.banked + forged_total.game.score <= 405
+    and forged_total.game.vault == 0
+    and !update(forged_preset, 1, "load x").ok
+    and !update(forged_preset, 1, "load x").game.on
+    and !update(forged_reset, 1, "load x").ok
+    and List.len(update(forged_reset, 1, "load x").presets) == 1
+}
+
+# Junk/no-op input does not mutate workspace revision or history.
+expect {
+    m0 = update(init(0), 1, "parse https://x.test/p?a=1&b=2")
+    m1 = update(m0, 1, "pin")
+    m2 = update(m1, 1, "pin")
+    m3 = update(m2, 1, "param sort")
+    m4 = update(m3, 1, "param set a 1")
+    m5 = update(m4, 1, "save demo")
+    m6 = update(m5, 1, "save demo")
+    m7 = update(update(m6, 1, "unpin"), 1, "unpin")
+    m2.ws_rev == m1.ws_rev
+    and m3.ws_rev == m1.ws_rev
+    and m4.ws_rev == m1.ws_rev
+    and m6.ws_rev == m5.ws_rev
+    and m7.ws_rev == m5.ws_rev + 1
+    and Str.contains(m2.message, "already pinned")
+    and Str.contains(m4.message, "already has that value")
+}
+
+# Grade B is reachable (305), not just S/A: two first-try, two third-try,
+# then a hinted third-try finish.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(update(m0, 1, "answer /files/my report (final).pdf"), 1, "next")
+    m2 = update(update(m1, 1, "answer hello world!"), 1, "next")
+    m3 = update(update(update(update(m2, 1, "answer nope"), 1, "answer nope"), 1, "answer a%20b%26c%3Dd"), 1, "next")
+    m4 = update(update(update(update(m3, 1, "answer nope"), 1, "answer nope"), 1, "answer hello world"), 1, "next")
+    m5 = update(update(update(update(m4, 1, "hint"), 1, "answer nope"), 1, "answer nope"), 1, "answer rock+%26+roll")
+    m5.game.score == 305
+    and m5.game.won
+    and Str.contains(m5.message, "Grade B")
+}
+
+# Button-driven win to CHAMPION (every non-answer step is a declared
+# button label), final bank vaults, and that state restores exactly.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(update(m0, 1, "status"), 1, "answer /files/my report (final).pdf")
+    m2 = update(update(m1, 1, "next"), 1, "answer hello world!")
+    m3 = update(update(m2, 1, "next"), 1, "answer a%20b%26c%3Dd")
+    l2 = update(m3, 1, "bank")
+    a1 = update(l2, 1, "answer caf%C3%A9%20%26%20tea")
+    a2 = update(update(a1, 1, "next"), 1, "answer €100 only!")
+    a3 = update(update(a2, 1, "next"), 1, "answer 100%25%20sure%3F")
+    a4 = update(update(a3, 1, "next"), 1, "answer a/b c")
+    banked = update(a4, 1, "bank")
+    Str.contains(view(m3), "Buttons: [next] [bank] [status] [lab] [help] [reset]")
+    and Str.contains(view(a4), "Buttons: [bank] [challenge] [status] [lab] [help] [reset]")
+    and Str.contains(view(banked), "Buttons: [challenge] [status] [lab] [help] [reset]")
+    and banked.game.vault == 845
+    and banked.game.won
+    and restore(snapshot(banked)) == banked
+}
+
+# Button-driven loss to GAME OVER (next between failed rounds), then the
+# challenge button starts a different variant, not the memorised one.
+expect {
+    fail_round = |m| update(update(update(m, 1, "answer nope"), 1, "answer nope"), 1, "answer nope")
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(fail_round(m0), 1, "next")
+    m2 = update(fail_round(m1), 1, "next")
+    m3 = fail_round(m2)
+    again = update(m3, 1, "challenge")
+    m3.game.over
+    and !m3.game.won
+    and m3.game.lives == 0
+    and Str.contains(view(m3), "Buttons: [challenge] [status] [lab] [help] [reset]")
+    and Str.contains(again.message, "/docs/team%20notes")
+    and restore(snapshot(m3)) == m3
 }

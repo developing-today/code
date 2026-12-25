@@ -14,11 +14,11 @@ RFC 9703 extends MPLS LSP Ping and Traceroute (RFC 8029, RFC 8287, RFC 8690) to 
 
 IANA allocated three new sub-TLVs in the "Sub-TLVs for TLV Types 1, 16, and 21" registry (Target FEC Stack TLV Type 1, Reverse-Path Target FEC Stack TLV Type 16, and Reply Path TLV Type 21):
 
-| Sub-Type | Sub-TLV Name | Fixed / Variable Length | Key Identification Fields |
-| --- | --- | --- | --- |
-| **38** | **PeerAdj SID** | 28 octets (IPv4, `Adj type=1`) or 52 octets (IPv6, `Adj type=2`) | `Adj type`, Local/Remote 4-octet ASNs, Local/Remote BGP Router IDs, Local/Remote Interface Addresses (4 or 16 octets; `0` skips incoming interface check) |
-| **39** | **PeerNode SID** | 16 octets (base format, Fig. 2) | Local/Remote 4-octet ASNs (Member-AS when BGP Confederations RFC 5065 apply), Local/Remote BGP Router IDs |
-| **40** | **PeerSet SID** | Variable (by element count) | Local ASN, Local BGP Router ID, 2-octet `No. of elements in set`, list of `(Remote ASN, Remote BGP Router ID)` pairs |
+| Sub-Type | Sub-TLV Name     | Fixed / Variable Length                                          | Key Identification Fields                                                                                                                                 |
+| -------- | ---------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **38**   | **PeerAdj SID**  | 28 octets (IPv4, `Adj type=1`) or 52 octets (IPv6, `Adj type=2`) | `Adj type`, Local/Remote 4-octet ASNs, Local/Remote BGP Router IDs, Local/Remote Interface Addresses (4 or 16 octets; `0` skips incoming interface check) |
+| **39**   | **PeerNode SID** | 16 octets (base format, Fig. 2)                                  | Local/Remote 4-octet ASNs (Member-AS when BGP Confederations RFC 5065 apply), Local/Remote BGP Router IDs                                                 |
+| **40**   | **PeerSet SID**  | Variable (by element count)                                      | Local ASN, Local BGP Router ID, 2-octet `No. of elements in set`, list of `(Remote ASN, Remote BGP Router ID)` pairs                                      |
 
 Scope exclusions: unnumbered EBGP interfaces, link-local IPv6 addresses, anycast/multicast addresses, and non-cooperating external AS domains (where OAM packets are expected to be dropped). During AS migration (RFC 7705), carrying the global ASN instead of the "local AS" will cause FEC validation failures.
 

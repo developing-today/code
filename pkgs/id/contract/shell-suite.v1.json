@@ -67,6 +67,7 @@
       "session": "sessions/android.jsonl",
       "statement": {
         "presents": [
+          "blob_stored",
           "document",
           "documents",
           "event",
@@ -75,11 +76,14 @@
           "provider_request",
           "records",
           "snapshot",
-          "view"
+          "view",
+          "worlds"
         ],
         "providers": ["client.notify"],
         "sends": [
+          "blob_put",
           "chat",
+          "directory",
           "document",
           "documents",
           "form_result",
@@ -93,7 +97,7 @@
           "records",
           "resize"
         ],
-        "workflow": ["join", "pointer", "resize", "paste"]
+        "workflow": ["join", "pointer", "resize", "paste", "chat", "records"]
       }
     }
   ],

@@ -1,0 +1,78 @@
+# Game Boy Color (CGB) homebrew platform declaration (Epic #31813, issue #31717).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT Sharp SM83 / LR35902 emulator compiled with Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly (shared core with gb.toml).
+# Supports CGB RGB555 background/object color palettes, VRAM bank 1 tile
+# attributes, 32 KiB banked WRAM, and DMG-compatible cartridges running with
+# DMG-compat palettes. Firmware-free post-boot initialization — zero proprietary
+# Nintendo boot ROM or trademarked header logo bytes.
+
+format_version = 1
+kind = "platform"
+name = "gbc"
+display_name = "Game Boy Color (CGB) Homebrew"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 160
+height = 144
+bits_per_pixel = 15
+palette_colors = 32768
+frame_rate_hz = 60
+
+[components.cpu]
+kind = "processor"
+architecture = "sm83"
+clock_hz = 4194304
+double_speed_clock_hz = 8388608
+t_cycles_per_frame = 70224
+max_fuel_per_frame = 200000
+boot_mode = "firmware-free"
+
+[components.cartridge]
+kind = "program"
+format = "gbc-or-gb"
+max_bytes = 2097152
+max_sram_bytes = 32768
+mappers = ["rom-only", "mbc1", "mbc3", "mbc5"]
+profile_id = "cgb-homebrew"
+accepts_dmg_compat = true
+
+[components.memory]
+kind = "linear-memory"
+bytes = 16777216
+wram_bytes = 32768
+vram_bytes = 16384
+
+[components.input]
+kind = "gamepad"
+players = 1
+buttons_per_pad = 8
+button_names = ["right", "left", "up", "down", "a", "b", "select", "start"]
+
+[components.storage]
+kind = "battery-sram"
+max_bytes = 32768
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.cartridge",
+  "storage.sram",
+]
+optional = []
+
+[specializations]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "bounded-step-per-cycle"

@@ -823,17 +823,21 @@ test.describe("Name-First URL Scheme", () => {
     await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("/view/{name} redirects to /edit/{name}", async ({ page, baseURL }) => {
+  test("/view/{name} keeps the read-only preview separate from the editor", async ({ page, baseURL }) => {
     const fileName = `view-test-${Date.now()}.txt`;
-    // Create file first
     const createResp = await page.request.post(`${baseURL}/api/new`, {
       data: { name: fileName },
     });
     expect(createResp.ok()).toBeTruthy();
 
-    // Navigate to /view/{name} — should redirect to /edit/{name}
-    await page.goto(`/view/${encodeURIComponent(fileName)}`);
-    await page.waitForURL(/\/edit\//, { timeout: 10_000 });
-    expect(page.url()).toContain(`/edit/${encodeURIComponent(fileName)}`);
+    // Match the server's read_only_view_renders_plain_text_without_the_editor contract.
+    const path = `/view/${encodeURIComponent(fileName)}`;
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(200);
+    expect(response?.request().redirectedFrom()).toBeNull();
+    await expect(page).toHaveURL(path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fileName);
+    await expect(page.locator("main pre")).toHaveCount(1);
+    await expect(page.locator("#editor-container, form, script")).toHaveCount(0);
   });
 });

@@ -121,6 +121,8 @@ echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
 python3 scripts/test_roc_shared_helper_guard.py
 python3 scripts/roc_shared_helper_guard.py
+python3 scripts/test_roc_package_modules.py
+python3 scripts/roc_package_modules.py
 python3 scripts/test_roc_app_host_shape.py
 python3 scripts/roc_app_host_shape.py
 python3 scripts/test_roc_changed_scope.py
