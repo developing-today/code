@@ -25,6 +25,7 @@ proptest! {
             max_batch_bytes: encoded.len(),
             max_batch_events: events.len(),
             max_event_bytes: max_event,
+            ..BridgeLimits::default()
         };
         let decoded = decode_batch(&encoded, &limits).unwrap();
         prop_assert_eq!(decoded, events);
@@ -41,6 +42,7 @@ proptest! {
             max_batch_bytes: encoded.len() + trailing.len() + 16,
             max_batch_events: events.len() + 4,
             max_event_bytes: 1024,
+            ..BridgeLimits::default()
         };
 
         // Any strict prefix is rejected as truncated.
@@ -66,6 +68,7 @@ proptest! {
             max_batch_bytes: encoded.len() - 1,
             max_batch_events: events.len() + 1,
             max_event_bytes: max_event + 1,
+            ..BridgeLimits::default()
         };
         prop_assert!(decode_batch(&encoded, &tight_bytes).is_err());
 
@@ -74,6 +77,7 @@ proptest! {
             max_batch_bytes: encoded.len() + 1,
             max_batch_events: events.len() - 1,
             max_event_bytes: max_event + 1,
+            ..BridgeLimits::default()
         };
         prop_assert!(decode_batch(&encoded, &tight_count).is_err());
 
@@ -82,6 +86,7 @@ proptest! {
             max_batch_bytes: encoded.len() + 1,
             max_batch_events: events.len() + 1,
             max_event_bytes: max_event - 1,
+            ..BridgeLimits::default()
         };
         prop_assert!(decode_batch(&encoded, &tight_event).is_err());
     }
@@ -97,6 +102,7 @@ proptest! {
             max_batch_bytes,
             max_batch_events,
             max_event_bytes,
+            ..BridgeLimits::default()
         };
         let _ = decode_batch(&raw, &limits);
     }
