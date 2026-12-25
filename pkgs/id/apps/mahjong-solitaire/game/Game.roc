@@ -344,7 +344,9 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "next" and List.len(args) == 1 {
+        if model.won or model.lost { deal(model.seed + 1) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed) }
     } else if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
@@ -429,6 +431,11 @@ next_state = |model, move| {
         i = tile_id(List.get(args, 1) ?? "")
         j = tile_id(List.get(args, 2) ?? "")
         if i == no_tile or j == no_tile { Err(Illegal) } else { remove(model, i, j) }
+    } else if command == "hint" and List.len(args) == 1 {
+        match hint_tile(model) {
+            Ok(i) => if model.selected == i { Err(Illegal) } else { Ok({ ..model, selected: i }) }
+            Err(_) => Err(Illegal)
+        }
     } else if command == "deselect" and List.len(args) == 1 {
         if model.selected == no_tile { Err(Illegal) } else { Ok({ ..model, selected: no_tile }) }
     } else if command == "undo" and List.len(args) == 1 {
@@ -449,6 +456,31 @@ next_state = |model, move| {
         Err(Illegal)
     }
 }
+
+## First free tile that has a free matching partner, for `hint`.
+hint_tile : Model -> Try(U64, [Illegal])
+hint_tile = |model| {
+    free = free_tiles(model.faces)
+    hits = List.keep_if(free, |i| List.any(free, |j| j != i and matches(List.get(model.faces, i) ?? gone, List.get(model.faces, j) ?? gone)))
+    match List.first(hits) {
+        Ok(i) => Ok(i)
+        Err(_) => Err(Illegal)
+    }
+}
+
+hints_used : Model -> U64
+hints_used = |model| List.count_if(model.history, |move| move == "hint")
+
+## Live arcade score: pairs removed pay, shuffles and hints cost.
+score : Model -> I64
+score = |model| {
+    removed = tile_count - List.len(List.keep_if(model.faces, |f| f != gone))
+    bonus = if model.won { 500 } else { 0 }
+    (removed / 2 * 100).to_i64() - (model.shuffles * 50).to_i64() - (hints_used(model) * 150).to_i64() + bonus
+}
+
+grade : Model -> Str
+grade = |model| if hints_used(model) == 0 { "S" } else if hints_used(model) <= 2 { "A" } else if hints_used(model) <= 5 { "B" } else { "C" }
 
 ## The topmost tile on the layout covering a half-tile cell, or 144.
 tile_at : List(U64), U64, U64 -> U64
@@ -519,11 +551,11 @@ view = |model| {
     free_text = Str.join_with(List.map(free, |i| "${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}"), " ")
     status =
         if model.won {
-            "CLEARED in ${List.len(model.history).to_str()} moves with ${model.shuffles.to_str()} shuffles"
+            "CLEARED in ${List.len(model.history).to_str()} moves with ${model.shuffles.to_str()} shuffles - score ${score(model).to_str()} grade ${grade(model)} - next deals again"
         } else if model.lost {
             "STUCK: no free pair matches and no shuffle can clear the rest - reset or new"
         } else if has_pair(model.faces) {
-            "${left.to_str()} tiles left - ${List.len(free).to_str()} free - shuffles ${model.shuffles.to_str()}"
+            "${left.to_str()} tiles left - ${List.len(free).to_str()} free - shuffles ${model.shuffles.to_str()} - score ${score(model).to_str()}"
         } else {
             "${left.to_str()} tiles left - no free pair matches: shuffle or undo"
         }
@@ -533,8 +565,8 @@ view = |model| {
         } else {
             "Selected ${(model.selected + 1).to_str()}:${face_code(List.get(model.faces, model.selected) ?? gone)}"
         }
-    help = "select <id>, match <id> <id>, deselect, undo, shuffle (only when stuck), reset, new <seed>"
-    Str.join_with(List.concat(List.concat(["MAHJONG SOLITAIRE turtle seed=${model.seed.to_str()}"], rows), [status, selected_line, "Free: ${free_text}", help]), "\n")
+    help = "select <id>, match <id> <id>, deselect, hint (-150), undo, shuffle (only when stuck), next after a win/loss, reset, new <seed>"
+    Str.join_with(List.concat(List.concat(["MAHJONG SOLITAIRE turtle seed=${model.seed.to_str()}"], rows), [status, selected_line, "Free: ${free_text}", help, "[Hint] [Undo] [Shuffle] [Next] [Reset]"]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -567,6 +599,8 @@ records = |model| {
             { key: "has_pair", value: RocJson.Bool(has_pair(model.faces)) },
             { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
             { key: "can_undo", value: RocJson.Bool(!(List.is_empty(model.undo))) },
+            { key: "score", value: RocJson.Number(score(model).to_str()) },
+            { key: "hints", value: RocJson.Number(hints_used(model).to_str()) },
             { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
             { key: "won", value: RocJson.Bool(model.won) },
             { key: "lost", value: RocJson.Bool(model.lost) },
@@ -812,4 +846,11 @@ expect {
     uncovered = List.len(List.keep_if(RocList.range(0, tile_count), |i| is_uncovered(g.faces, i)))
     hidden = List.len(Str.split_on(records(g), "\"face\":\"??\"")) - 1
     uncovered == 84 and hidden == 60 and !(Str.contains(snapshot(g), "\"p1\"")) and Str.contains(view(g), "MAHJONG SOLITAIRE turtle seed=6")
+}
+
+## Arcade pass: hint selects a free pair tile, live score, next, buttons.
+expect {
+    g = init(0)
+    hinted = update(g, 0, "hint")
+    hinted.selected != no_tile and is_free(hinted.faces, hinted.selected) and hints_used(hinted) == 1 and score(hinted) == -150 and update(g, 0, "next") == g and Str.contains(view(g), "[Hint] [Undo] [Shuffle] [Next] [Reset]") and restore(snapshot(hinted)) == hinted
 }

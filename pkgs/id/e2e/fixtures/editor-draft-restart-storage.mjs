@@ -75,6 +75,42 @@ try {
     assert.deepEqual(reopened, { draft: expected, same: "sync", changed: "conflict" });
   });
   console.log("ID_EDITOR_DRAFT_PROFILE_RESTART_OK");
+
+  if (process.argv[3] === "--quota") {
+    await useProfile(async (page) => {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 512 * 1024 });
+      try {
+        const { overrideActive } = await cdp.send("Storage.getUsageAndQuota", { origin });
+        assert.equal(overrideActive, true);
+        const result = await page.evaluate(async (record) => {
+          const { DraftStore } = await import("/draft-store.mjs");
+          const store = await DraftStore.open();
+          try {
+            await store.saveDraft(record.name, record.baseHash, record.doc, record.updatedAt);
+            // Incompressible synthetic bytes exceed the real per-origin cap.
+            const blocks = Array.from({ length: 32 }, () =>
+              btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32768)))),
+            ).join("");
+            let errorName;
+            try {
+              await store.saveDraft(record.name, record.baseHash, { oversized: blocks }, record.updatedAt + 1);
+            } catch (error) {
+              errorName = error.name;
+            }
+            return { errorName, saved: await store.loadDraft(record.name) };
+          } finally {
+            store.close();
+          }
+        }, expected);
+        assert.deepEqual(result, { errorName: "QuotaExceededError", saved: expected });
+      } finally {
+        await cdp.send("Storage.overrideQuotaForOrigin", { origin });
+        await cdp.detach();
+      }
+    });
+    console.log("ID_EDITOR_DRAFT_REAL_QUOTA_OK");
+  }
 } finally {
   if (server.listening) {
     const closed = once(server, "close");

@@ -1,5 +1,6 @@
 import { installIDLinks } from "../community/id-open.mjs";
-import { inspectPerson, personBadge } from "../community/people.mjs";
+import { inspectPerson, personBadge, personLabel } from "../community/people.mjs";
+import { personID } from "../player/club/identity.mjs";
 import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -185,7 +186,13 @@ function aliases(item) {
   indexCatalog();
   return namesById.get(item.id) ?? [];
 }
-const short = id => id.startsWith("u-") ? id.slice(0,10) + "…" : id;
+// Group namespaces are public names. Keep personal account keys for
+// filtering and publication, out of labels inside clickable cards.
+function publisherName(id, interactive=false) {
+  if (!personID(id)) return id === "u-"+"0".repeat(64) ? "Member" : id;
+  const viewer = data.actor.guest ? null : data.actor.id;
+  return interactive ? personBadge(id,viewer,"store") : personLabel(id,viewer,"store");
+}
 function selected() {
   const current = app.snapshot();
   return visible.find(x=>x.id === current);
@@ -1104,7 +1111,9 @@ function renderDirectory() {
     const label = el("span");
     const genreList = x.genres?.length ? x.genres : (x.primaryGenre ? [x.primaryGenre] : []);
     const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
-    label.append(el("strong",x.title),el("small",category(x)+genreHint+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
+    const info = el("small",category(x)+genreHint+" · ");
+    info.append(hasCopy(x) ? "Saved here" : publisherName(x.namespace));
+    label.append(el("strong",x.title),info);
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (direct && ((isGame(x) && group === "Games") || mode)) {
@@ -1243,6 +1252,11 @@ function shareTools(params,title,kind) {
       await navigator.clipboard.writeText(url.href);
       copy.textContent = "Copied";
     } catch {
+      // The publisher URL can contain an entire account ID.
+      if (personID(params.publisher)) {
+        copy.textContent = "Clipboard unavailable";
+        return;
+      }
       fallback.hidden = false;
       fallback.focus();
       fallback.select();
@@ -1284,7 +1298,7 @@ function discussion(room) {
         const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
         post.dir = "auto";
         const row = el("div");
-        row.append(post,document.body.hasAttribute("data-people") ? personBadge(item.actor,data.actor.guest?null:data.actor.id) : el("small",short(item.actor)));
+        row.append(post,publisherName(item.actor,true));
         list.append(row);
       }
       if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
@@ -1788,9 +1802,11 @@ function browse(prefer = app.snapshot()) {
   banner.hidden = !publisher;
   banner.replaceChildren();
   if (publisher) {
-    banner.append(el("strong","Publisher"),el("span",publisher,"path"),
+    const identity = el("span",null,"path");
+    identity.append(publisherName(publisher,true));
+    banner.append(el("strong","Publisher"),identity,
       button("All publishers",()=>filterPublisher(""),"clear-publisher"));
-    if (canShare()) banner.append(shareTools({publisher},"Publisher · "+short(publisher),"publisher"));
+    if (canShare()) banner.append(shareTools({publisher},personID(publisher) ? "Launchpad publisher" : "Publisher · "+publisher,"publisher"));
   }
   const sort = $("#catalog-sort")?.value || "recommended";
   visible = data.listings.filter(x=>
@@ -1818,15 +1834,17 @@ function browse(prefer = app.snapshot()) {
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span");
-    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only")+" · "+short(x.namespace) :
+    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       x.kind === "platform" ? "Browser platform" : category(x);
     const titleRow = el("strong",x.title);
+    const subtitle = el("small",resumable(x) ? "Resume · "+caption : caption);
+    if (x.namespace !== "id") subtitle.append(" · ",publisherName(x.namespace));
     if (isVerifiedListing(x)) {
       const badge = el("span","✓ Verified","verified-badge");
       badge.title = "Verified in Store census";
-      label.append(titleRow,badge,el("small",resumable(x) ? "Resume · "+caption : caption));
+      label.append(titleRow,badge,subtitle);
     } else {
-      label.append(titleRow,el("small",resumable(x) ? "Resume · "+caption : caption));
+      label.append(titleRow,subtitle);
     }
     b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
@@ -2024,7 +2042,9 @@ function show() {
   } else body.append(meta,title);
   if (!builtIn) {
     meta.append(el("span",x.version));
-    body.append(el("small",x.namespace+" / "+x.name,"path"));
+    const path = el("small",null,"path");
+    path.append(publisherName(x.namespace,true)," / "+x.name);
+    body.append(path);
   }
   body.append(el("p",x.description,"desc"));
   const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(g => isValidGenreFilterSlug(g)))];
@@ -2307,7 +2327,11 @@ function groups() {
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
   for (const team of data.groups) {
     box.append(el("h3",team.namespace));
-    for (const id of team.members) box.append(el("small",id,"path"),button("Revoke",()=>change("revoke",team.namespace,id)));
+    for (const id of team.members) {
+      const who = el("small",null,"path");
+      who.append(publisherName(id,true));
+      box.append(who,button("Revoke",()=>change("revoke",team.namespace,id)));
+    }
   }
   if (!$("#modal").open) $("#modal").showModal();
 }

@@ -112,6 +112,9 @@ gems = |stage| {
     List.len(List.keep_if(Str.to_utf8(Str.concat(course.top, course.bottom)), |c| c == 42))
 }
 
+points : Model -> U64
+points = |m| (m.stars + medals(m)) * 100 + m.gold * 25 + if m.phase == "complete" { 50 } else { 0 }
+
 medals : Model -> U64
 medals = |m|
     if m.phase != "complete" { 0 }
@@ -128,7 +131,21 @@ update = |model, pid, ev|
 
 decode_action : Str -> Str
 decode_action = |text|
-    if text == "stitch" or text == "east" or text == "wait" or text == "shift" or text == "reset" or text == "next" or text == "undo" {
+    if text == "d" or text == "right" {
+        "east"
+    } else if text == "s" {
+        "stitch"
+    } else if text == "w" {
+        "wait"
+    } else if text == "a" {
+        "shift"
+    } else if text == "u" {
+        "undo"
+    } else if text == "n" {
+        "next"
+    } else if text == "r" {
+        "reset"
+    } else if text == "stitch" or text == "east" or text == "wait" or text == "shift" or text == "reset" or text == "next" or text == "undo" {
         text
     } else {
         match RocJson.decode(text) {
@@ -153,6 +170,8 @@ command = |m, text| {
         begin(m.stage, m.stars)
     } else if act == "next" and m.phase == "complete" and m.stage < 12 {
         begin(m.stage + 1, m.stars + medals(m))
+    } else if act == "next" and m.phase == "complete" {
+        begin(1, m.stars + medals(m))
     } else if act == "undo" and m.path != "" {
         replay(m.stage, m.stars, m.path, m.tick - 1)
     } else if m.phase != "crossing" {
@@ -281,12 +300,12 @@ view = |m| {
     }
     weather = if (m.tick + 1) % 3 == 0 { "Thunder next!" } else { "Clear" }
     status = "Tick ${m.tick.to_str()}/${course.par.to_str()}  ${weather}"
-    prizes = "Stars ${tally.to_str()}  Gems ${m.gold.to_str()}/${gems(m.stage).to_str()}"
+    prizes = "Stars ${tally.to_str()}  Gems ${m.gold.to_str()}/${gems(m.stage).to_str()}  Score ${points(m).to_str()}"
     with_status = Screen.put_text(board, 2, 4, status, plain)
     with_prizes = Screen.put_text(with_status, 2, 5, prizes, plain)
     with_hint = Screen.put_text(with_prizes, 2, 6, msg, plain)
-    controls = Screen.put_text(with_hint, 2, 8, "stitch   east   wait   shift", plain)
-    Screen.render_json(Screen.put_text(controls, 2, 9, "undo     reset  next", plain))
+    controls = Screen.put_text(with_hint, 2, 8, "[S stitch] [D east] [W wait] [A shift]", plain)
+    Screen.render_json(Screen.put_text(controls, 2, 9, "[U undo] [R reset] [N next]", plain))
 }
 
 lane_line : Model, U64 -> Str
@@ -348,7 +367,7 @@ records = |model| encode_or_crash(
                     value: RocJson.String(if model.phase == "complete" or model.phase == "fallen" { "completion" } else { "progress" }),
                 },
                 { key: "players", value: RocJson.Array([RocJson.String("cobbler")]) },
-                { key: "score", value: RocJson.Number(model.tick.to_str()) },
+                { key: "score", value: RocJson.Number(points(model).to_str()) },
                 { key: "outcome", value: RocJson.String(model.phase) },
                 { key: "summary", value: RocJson.String(result_summary(model)) },
             ]),
@@ -361,7 +380,7 @@ wants = |_model| "{}"
 
 snapshot : Model -> Str
 snapshot = |model|
-    if model.stage == 1 and model.path == "" {
+    if model.stage == 1 and model.path == "" and model.stars == 0 {
         legacy_snapshot(model)
     } else {
         "{\"version\":2,\"stage\":${model.stage.to_str()},\"stars\":${model.stars.to_str()},\"path\":\"${model.path}\"}"
@@ -399,7 +418,7 @@ restore = |text|
                     stage = number_field(doc, "stage")
                     stars = number_field(doc, "stars")
                     path = RocJson.get_string_or(doc, "path", "")
-                    if stage < 1 or stage > 12 or stars < stage - 1 or stars > (stage - 1) * 3 or Str.count_utf8_bytes(path) > 48 {
+                    if stage < 1 or stage > 12 or stars > 999 or Str.count_utf8_bytes(path) > 48 {
                         initial
                     } else {
                         candidate = replay(stage, stars, path, 48)
@@ -472,7 +491,16 @@ expect replay(5, 4, "eee", 48).outcome == "lightning"
 expect replay(5, 4, "eewe", 48).phase == "crossing"
 expect replay(3, 2, "eee", 48).outcome == "stone-wall"
 expect restore("{\"version\":2,\"stage\":2,\"stars\":1,\"path\":\"zzz\"}") == initial
-expect restore("{\"version\":2,\"stage\":2,\"stars\":9,\"path\":\"\"}") == initial
+expect restore("{\"version\":2,\"stage\":2,\"stars\":1000,\"path\":\"\"}") == initial
+## Lane RN: single keys/buttons, score, and next after sky 12 starts a new
+## journey keeping stars instead of dead-ending.
+expect command(initial, "s") == command(initial, "stitch") and command(initial, "d").phase == "fallen"
+expect points(welcome) == 350
+expect {
+    crown = { ..begin(12, 30), phase: "complete", gold: gems(12), tick: sky(12).par }
+    again = command(crown, "n")
+    again.stage == 1 and again.stars == 33 and restore(snapshot(again)) == again
+}
 
 # Each hand-built lane is bounded by the same finish. A column has
 # at most one sunstone, so switching between lanes cannot farm points.

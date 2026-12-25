@@ -250,6 +250,41 @@ LogicalClock := {}.{
     count_same_writer = |stamps, writer| {
         List.fold(stamps, 0.U64, |acc, stamp| if stamp.writer == writer { acc + 1 } else { acc })
     }
+
+    ## Observe a batch of remote stamps and advance by one, saturating at U64 max.
+    receive_all_saturating : Stamp, List(Stamp) -> Stamp
+    receive_all_saturating = |local, remotes| advance_saturating(merge_all(local, remotes))
+
+    ## Return all stamps in `stamps` issued by `writer` in their original order.
+    filter_writer : List(Stamp), U64 -> List(Stamp)
+    filter_writer = |stamps, writer| {
+        List.fold(stamps, [], |acc, stamp| if stamp.writer == writer { List.append(acc, stamp) } else { acc })
+    }
+
+    ## True when every adjacent pair in `stamps` strictly increases under `compare`.
+    is_strictly_increasing : List(Stamp) -> Bool
+    is_strictly_increasing = |stamps| {
+        init : { prev : [None, Some(Stamp)], ok : Bool }
+        init = { prev: None, ok: Bool.True }
+        state = List.fold(stamps, init, |acc, stamp| {
+            if !acc.ok {
+                acc
+            } else {
+                match acc.prev {
+                    None => { prev: Some(stamp), ok: Bool.True }
+                    Some(prior) => { prev: Some(stamp), ok: is_before(prior, stamp) }
+                }
+            }
+        })
+        state.ok
+    }
+
+    ## Return `latest.tick - earliest.tick` across `stamps` (`0` for empty or singleton lists).
+    tick_span : List(Stamp) -> U64
+    tick_span = |stamps| match span(stamps) {
+        Err(Empty) => 0
+        Ok(range) => range.latest.tick - range.earliest.tick
+    }
 }
 
 expect {
@@ -442,4 +477,26 @@ expect {
         and !LogicalClock.within_ticks(s1, s2, 3)
         and LogicalClock.count_same_writer([s1, s2, s3], 3) == 2
         and LogicalClock.count_same_writer([s1, s2, s3], 99) == 0
+}
+expect {
+    local = LogicalClock.from_tick(4, 7)
+    r1 = LogicalClock.from_tick(10, 2)
+    r2 = LogicalClock.from_tick(10, 9)
+    max_s = LogicalClock.from_tick(18446744073709551615, 1)
+    rec = LogicalClock.receive_all_saturating(local, [r1, r2])
+    rec_sat = LogicalClock.receive_all_saturating(local, [max_s])
+    filtered = LogicalClock.filter_writer([local, r1, LogicalClock.from_tick(12, 7)], 7)
+    rec.tick == 11
+        and rec.writer == 7
+        and rec_sat.tick == 18446744073709551615
+        and rec_sat.writer == 7
+        and List.len(filtered) == 2
+        and LogicalClock.is_strictly_increasing([])
+        and LogicalClock.is_strictly_increasing([local])
+        and LogicalClock.is_strictly_increasing([local, r1, r2])
+        and !LogicalClock.is_strictly_increasing([local, r2, r1])
+        and !LogicalClock.is_strictly_increasing([r1, r1])
+        and LogicalClock.tick_span([]) == 0
+        and LogicalClock.tick_span([local]) == 0
+        and LogicalClock.tick_span([r1, local, LogicalClock.from_tick(19, 3)]) == 15
 }

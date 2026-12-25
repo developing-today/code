@@ -25,6 +25,8 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 Every chapter provides tablet marks, multi-glyph inscriptions, and witness observations, plus a personal hypothesis journal (`note <g> <text>`).
 
+**Goal:** decode all 15 glyphs across the 3 chapters (4, then 5, then 6 glyphs — escalating dialects). You have **6 strikes**: each rejected wave costs one strike (plus a growing score penalty), and the sixth seals the ledger — a loss (`outcome: "lost"`), after which only viewing and restarting are allowed. The board header always shows the goal and strikes left, warns at 2 strikes left, prices the next wrong wave, and shows wave readiness (`drafted/needed`) plus a live score breakdown. A declared button row (`Buttons: [clues] [wave] [hint] [undo] [notes] [next] [help]`, or `[again] [new] ...` after a win/loss) sits above the preserved text box.
+
 ## Confirmation Waves
 
 - **Chapter 1** delegates directly to `Ledger.submit_for`: all 4 glyphs must be drafted and verified together with no per-glyph hint leak.
@@ -42,8 +44,10 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 | `hint` / `h`                                  | Reveal one unsolved glyph (`-40 pts`, max 3 per ledger, reveal-only — you draft it)                                     |
 | `clues` / `tablets` / `witness`               | View all observations for the active chapter                                                       |
 | `notes` / `journal`                           | Toggle the hypothesis journal view                                                                 |
-| `chapter <1\|2\|3>` / `ch` / `next`           | Switch between chapters                                                                            |
+| `chapter <1\|2\|3>` / `ch` / `next`           | Switch chapters; `next` from a finished chapter jumps to the next unsolved one                                                                            |
 | `seed <n>`                                    | Restart deterministically with seed `n` (mod `1_000_000`)                                          |
+| `again` / `retry` / `restart`                 | Restart the same seed (also the post-win/loss button)                                              |
+| `new`                                         | Fresh ledger at the next seed (flips Garden/Observatory edition)                                   |
 | `graph`                                       | Toggle `id.lexicon-ledger/v1:...` graph triples view                                               |
 | `records`                                     | Toggle raw JSON export (`view` and `stdio_program`)                                                |
 | `help` / `?` / `look` / `reset`               | Show help, return to glyph board, or reset current seed                                            |
@@ -53,7 +57,8 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 - `+50` per confirmed glyph (`15` total = `750` pts)
 - Chapter solve bonuses: `+200` (Ch 1), `+250` (Ch 2), `+300` (Ch 3)
 - Perfect campaign bonus (all 3 solved, 0 wrong waves, 0 hints): `+250` pts (perfect total: `1750` pts)
-- Penalties: `-15 × wrong_waves²`, `-40` per hint used (max 3, clamped at `0`)
+- Penalties: `-15 × wrong_waves²` (next wrong wave costs `15 × (2·wrong_waves + 1)`, shown live), `-40` per hint used (max 3, clamped at `0`)
+- Strikes: 6 wrong waves seal the ledger (`lost`); the board warns at 2 strikes left
 
 ## Export & Save Schemas
 
@@ -62,15 +67,15 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 Emits a single valid JSON object with:
 
 - `app_id`: `"lexicon-ledger"`
-- `seed`, `edition`, `active_chapter`, `chapters_solved`, `confirmed_glyphs`, `total_glyphs`, `waves_passed`, `wrong_waves`, `hints_used`, `undo_count`, `score`
+- `seed`, `edition`, `active_chapter`, `chapters_solved`, `confirmed_glyphs`, `total_glyphs`, `waves_passed`, `wrong_waves`, `strikes_left`, `hints_used`, `undo_count`, `score`
 - `ledger_snapshot`: inner `id-lexicon-ledger` `LL1:G:...` or `LL1:O:...` token
 - `graph_records`: array of `{ "subject", "predicate", "object" }` triples using `id.lexicon-ledger/v1:ledger`, `id.lexicon-ledger/v1:chapter:<1|2|3>`, and `id.lexicon-ledger/v1:glyph:ch<c>:<code>`
 - `app_result`: standard completion record (`app_id`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
 
 ### Canonical Snapshot / Restore
 
-`snapshot` emits `LL1:<seed>:<command_count>:<semicolon_separated_commands>`.
-`restore` strictly validates the `LL1` tag, canonical decimal `seed` (`< 1000000`) and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered token (including raw inner `LL1:G:...` strings) falls back cleanly to `init(0)`.
+`snapshot` emits `LL1:<seed>:<command_count>:<semicolon_separated_commands>`. Tape commands are **canonical**: word aliases typed at the text box (`g`, `assign`, `submit`, `ch`, `h`, …) normalize to the canonical verb, glyphs to their index, and words to their text (e.g. `g aln 2` records as `guess 0 water`), so equal play produces equal snapshots.
+`restore` strictly validates the `LL1` tag, canonical decimal `seed` (`< 1000000`) and `command_count`, then replays every command from `init(seed)`, accepting each step only when the recorded command is exactly the canonical form of the taped command in that state — so pre-canonicalization alias tapes still restore, while malformed or tampered tokens (including raw inner `LL1:G:...` strings, and `seed`/`reset`/`again`/`new` inside a tape) fall back cleanly to `init(0)`.
 
 ## Verification
 
@@ -92,4 +97,4 @@ Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade cat
 - **Manifest:** `pkgs/id/apps/lexicon-ledger/app.toml` (`id = "lexicon-ledger"`, `version = "0.1.0"`, `route = "/lexicon-ledger"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lexicon-ledger-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (34 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (41 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)

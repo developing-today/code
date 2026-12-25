@@ -53,3 +53,8 @@ bash apps/spider-solitaire/stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spider-solitaire-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (9 `expect` checks via `roc test pkgs/id/apps/spider-solitaire/core/main.roc`)
+
+Arcade pass: live score/grade where missing, `hint` (score cost, names or
+picks a legal move), `undo` of the last move where missing, `next` after a
+win, and a declared button row for the default-controls deck / text box /
+Quake terminal. Keyboard/text input preserved.
