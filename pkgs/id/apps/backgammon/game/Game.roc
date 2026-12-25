@@ -42,10 +42,21 @@ import lib.RocList
 # starts a fresh match at the original seed and clears the points.
 # Illegal or mistimed inputs no longer vanish silently: they set a
 # notice line saying what was wrong, leaving the board untouched. The
-# view also carries a goal/leader line (pip counts, who leads, match
-# points, and a DANGER flag when a side is within three checkers of
-# bearing off) and, at a win, a grade for the winner. Buttons:
-# [roll] [cpu] [reset] [hint] [undo] [next] on row 6.
+# view also carries a GOAL/leader line (pip counts, who leads, match
+# points, first to 5 wins the match, and a DANGER flag for each side
+# within three checkers of bearing off) and, at a win, a grade for the
+# winner. Row 6 keeps the click buttons [roll] [cpu] [reset] [hint]
+# [undo] [next], and the last line declares the state-aware deck row,
+# e.g. Buttons: [roll] [hint] [cpu] [reset] [help] before a roll, the
+# legal moves while moving, and [next] [rematch] after a win; every
+# label works exactly as typed. Typed commands are case-insensitive
+# and ignore spaces around a move's slash ("BAR / 22"); extra words
+# ("reset junk") are rejected with a notice, never acted on. "help"
+# lists the commands. Hints are limited to three per game and undo
+# never refunds them; a finished game cannot be undone. "reset" asks
+# for confirmation (type it twice) before clearing the match; any
+# other input cancels. After a match win (5+ points) "next" starts a
+# fresh match instead of carrying the points over.
 
 Model : {
     seed : U64,
@@ -67,6 +78,7 @@ Model : {
     o_points : U64,
     notice : U64,
     undo_to : Str,
+    hints : U64,
 }
 
 ## One move: `src` is a point (1-24) or 25 for the bar; `dst` is a point or
@@ -121,7 +133,7 @@ start_o = [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 3, 0, 5, 0, 0, 0, 
 init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
-    { seed: seed, rng: rng, x: start_x, o: start_o, x_bar: 0, o_bar: 0, x_off: 0, o_off: 0, turn: "X", phase: "roll", dice: [], winner: "", blocked: "", selected: 0, cpu: Bool.False, x_points: 0, o_points: 0, notice: 0, undo_to: "" }
+    { seed: seed, rng: rng, x: start_x, o: start_o, x_bar: 0, o_bar: 0, x_off: 0, o_off: 0, turn: "X", phase: "roll", dice: [], winner: "", blocked: "", selected: 0, cpu: Bool.False, x_points: 0, o_points: 0, notice: 0, undo_to: "", hints: 0 }
 }
 
 ## Wrapper: after a board-changing action that starts a turn (a roll,
@@ -132,12 +144,12 @@ init = |seed| {
 update : Model, U64, Str -> Model
 update = |model, pid, ev| {
     after = update_inner(model, pid, ev)
-    trimmed = RocText.trim(ev)
-    typed_plain = trimmed != "cpu" and trimmed != "CPU" and trimmed != "reset" and trimmed != "RESET" and trimmed != "next" and trimmed != "NEXT" and trimmed != "rematch" and trimmed != "REMATCH" and trimmed != "undo" and trimmed != "UNDO"
+    trimmed = canonical_input(ev)
+    typed_plain = trimmed != "cpu" and trimmed != "reset" and trimmed != "next" and trimmed != "rematch" and trimmed != "undo" and trimmed != "u" and trimmed != "hint" and trimmed != "h" and trimmed != "help" and trimmed != "?" and trimmed != "commands"
     click_plain = match RocJson.decode(trimmed) {
         Ok(doc) => {
             target = click_target(doc)
-            target != "cpu" and target != "reset" and target != "next" and target != "undo" and target != "hint"
+            target != "cpu" and target != "reset" and target != "next" and target != "undo" and target != "hint" and target != "help"
         }
         Err(_) => Bool.True
     }
@@ -150,40 +162,84 @@ update = |model, pid, ev| {
     }
 }
 
+## Typed input canonicalised: trimmed, lower-cased, spaces dropped, so
+## " Roll ", "BAR / 22" and "3/OFF" mean the same as their button
+## labels, while "reset junk" becomes the unknown "resetjunk" and is
+## rejected instead of wiping the match. Click JSON is left verbatim.
+canonical_input : Str -> Str
+canonical_input = |ev| {
+    trimmed = RocText.trim(ev)
+    if Str.starts_with(trimmed, "{") {
+        trimmed
+    } else {
+        lowered = List.map(Str.to_utf8(trimmed), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+        RocText.text_of(List.keep_if(lowered, |b| b != 32 and b != 9))
+    }
+}
+
 update_inner : Model, U64, Str -> Model
 update_inner = |model, _pid, ev| {
-    trimmed = RocText.trim(ev)
-    if trimmed == "reset" or trimmed == "RESET" {
-        { ..init(model.seed), cpu: model.cpu }
-    } else if trimmed == "undo" or trimmed == "UNDO" {
-        if model.undo_to == "" {
+    trimmed = canonical_input(ev)
+    if trimmed == "reset" {
+        if model.notice == 8 {
+            { ..init(model.seed), cpu: model.cpu }
+        } else {
+            { ..model, notice: 8 }
+        }
+    } else if trimmed == "undo" or trimmed == "u" {
+        if model.winner != "" {
+            { ..model, notice: 11 }
+        } else if model.undo_to == "" {
             { ..model, notice: 5 }
         } else {
-            { ..restore(model.undo_to), cpu: model.cpu, notice: 7, undo_to: "" }
+            restored = restore(model.undo_to)
+            kept_hints = if model.hints > restored.hints { model.hints } else { restored.hints }
+            { ..restored, cpu: model.cpu, hints: kept_hints, notice: 7, undo_to: "" }
         }
-    } else if trimmed == "next" or trimmed == "NEXT" or trimmed == "rematch" or trimmed == "REMATCH" {
+    } else if trimmed == "next" or trimmed == "rematch" {
         if model.winner == "" {
             { ..model, notice: 6 }
+        } else if match_winner(model) != "" {
+            { ..init(model.rng), cpu: model.cpu, notice: 13 }
         } else {
             { ..init(model.rng), cpu: model.cpu, x_points: model.x_points, o_points: model.o_points }
         }
-    } else if trimmed == "hint" or trimmed == "HINT" {
+    } else if trimmed == "help" or trimmed == "?" or trimmed == "commands" {
+        { ..model, notice: 12 }
+    } else if trimmed == "hint" or trimmed == "h" {
         if model.winner != "" {
             { ..model, notice: 4 }
+        } else if model.phase == "move" and model.hints >= 3 {
+            { ..model, notice: 10 }
+        } else if model.phase == "move" {
+            { ..model, hints: model.hints + 1, notice: 2 }
         } else {
             { ..model, notice: 2 }
         }
-    } else if trimmed == "cpu" or trimmed == "CPU" {
+    } else if trimmed == "cpu" {
         cpu_turn({ ..model, cpu: !model.cpu })
     } else if model.cpu and model.turn == "O" and model.winner == "" {
-        # Only reachable from a restored snapshot: the CPU takes its turn
-        # before any other input is acted on.
-        cpu_turn(model)
+        # Only reachable from a restored snapshot: click commands still
+        # work, a roll or a move hands the turn to the CPU, and unknown
+        # typed input is explained instead of silently spending it.
+        match RocJson.decode(trimmed) {
+            Ok(doc) => {
+                target = click_target(doc)
+                if target == "cpu" or target == "reset" or target == "hint" or target == "undo" or target == "help" or target == "next" {
+                    update_inner(model, 1, target)
+                } else if target == "" {
+                    model
+                } else {
+                    cpu_turn(model)
+                }
+            }
+            Err(_) => if trimmed == "roll" or trimmed == "r" or Str.contains(trimmed, "/") { cpu_turn(model) } else { { ..model, notice: 9 } }
+        }
     } else if model.winner != "" {
         match RocJson.decode(trimmed) {
             Ok(doc) => {
                 target = click_target(doc)
-                if target == "next" or target == "reset" or target == "undo" or target == "cpu" {
+                if target == "next" or target == "reset" or target == "undo" or target == "cpu" or target == "hint" or target == "help" {
                     update_inner(model, 1, target)
                 } else if target == "" {
                     model
@@ -191,24 +247,18 @@ update_inner = |model, _pid, ev| {
                     { ..model, notice: 4 }
                 }
             }
-            Err(_) => if trimmed == "" { model } else { { ..model, notice: 4 } }
+            Err(_) => if trimmed == "roll" or trimmed == "r" or Str.contains(trimmed, "/") { { ..model, notice: 4 } } else { { ..model, notice: 9 } }
         }
-    } else if trimmed == "roll" or trimmed == "ROLL" {
-        if model.phase == "roll" { cpu_turn(roll(model)) } else { { ..model, notice: 1 } }
+    } else if trimmed == "roll" or trimmed == "r" {
+        if model.phase == "roll" { cpu_turn(roll(model)) } else { { ..model, notice: 14 } }
     } else if model.phase != "move" {
         match RocJson.decode(trimmed) {
             Ok(doc) => {
                 target = click_target(doc)
                 if target == "roll" {
                     cpu_turn(roll(model))
-                } else if target == "cpu" {
-                    cpu_turn({ ..model, cpu: !model.cpu })
-                } else if target == "reset" {
-                    { ..init(model.seed), cpu: model.cpu }
-                } else if target == "hint" {
-                    { ..model, notice: 2 }
-                } else if target == "undo" {
-                    update_inner(model, 1, "undo")
+                } else if target == "cpu" or target == "reset" or target == "hint" or target == "undo" or target == "help" {
+                    update_inner(model, 1, target)
                 } else if target == "next" {
                     { ..model, notice: 6 }
                 } else if target == "" {
@@ -217,29 +267,23 @@ update_inner = |model, _pid, ev| {
                     { ..model, notice: 3 }
                 }
             }
-            Err(_) => if trimmed == "" { model } else { { ..model, notice: 3 } }
+            Err(_) => if Str.contains(trimmed, "/") { { ..model, notice: 3 } } else { { ..model, notice: 9 } }
         }
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) => {
                 target = click_target(doc)
-                if target == "cpu" {
-                    cpu_turn({ ..model, cpu: !model.cpu })
-                } else if target == "reset" {
-                    { ..init(model.seed), cpu: model.cpu }
-                } else if target == "hint" {
-                    { ..model, notice: 2 }
-                } else if target == "undo" {
-                    update_inner(model, 1, "undo")
+                if target == "cpu" or target == "reset" or target == "hint" or target == "undo" or target == "help" {
+                    update_inner(model, 1, target)
                 } else if target == "next" {
                     { ..model, notice: 6 }
                 } else if target == "roll" {
-                    { ..model, notice: 1 }
+                    { ..model, notice: 14 }
                 } else {
                     cpu_turn(click(model, target))
                 }
             }
-            Err(_) => cpu_turn(typed_move(model, trimmed))
+            Err(_) => if Str.contains(trimmed, "/") { cpu_turn(typed_move(model, trimmed)) } else { { ..model, notice: 9 } }
         }
     }
 }
@@ -592,15 +636,39 @@ leader = |model|
         "tied"
     }
 
-## A side within three checkers of bearing off, if any.
+## Each side within three checkers of bearing off, if any (both are
+## flagged when both are close).
 danger : Model -> Str
-danger = |model|
-    if model.winner == "" and model.x_off >= 12 {
-        " | DANGER X ${model.x_off.to_str()}/15 off"
-    } else if model.winner == "" and model.o_off >= 12 {
-        " | DANGER O ${model.o_off.to_str()}/15 off"
+danger = |model| {
+    x_part = if model.winner == "" and model.x_off >= 12 { " | DANGER X ${model.x_off.to_str()}/15 off" } else { "" }
+    o_part = if model.winner == "" and model.o_off >= 12 { " | DANGER O ${model.o_off.to_str()}/15 off" } else { "" }
+    "${x_part}${o_part}"
+}
+
+## First to five match points wins the match; "" while it is live.
+match_winner : Model -> Str
+match_winner = |model|
+    if model.x_points >= 5 {
+        "X"
+    } else if model.o_points >= 5 {
+        "O"
     } else {
         ""
+    }
+
+## The declared deck buttons for this state; every label is a command
+## that works exactly as typed. While moving, the legal moves lead.
+buttons : Model -> List(Str)
+buttons = |model|
+    if model.winner != "" {
+        ["next", "rematch", "cpu", "reset", "help"]
+    } else if model.phase == "move" {
+        hint_part = if model.hints < 3 { ["hint"] } else { [] }
+        undo_part = if model.undo_to != "" { ["undo"] } else { [] }
+        List.concat(List.map(legal(model), move_text), List.concat(hint_part, List.concat(undo_part, ["cpu", "reset", "help"])))
+    } else {
+        undo_part = if model.undo_to != "" { ["undo"] } else { [] }
+        List.concat(["roll", "hint"], List.concat(undo_part, ["cpu", "reset", "help"]))
     }
 
 ## Winner's grade: S backgammon, A gammon, then a single win graded
@@ -658,7 +726,7 @@ notice_text = |model|
             "\nhint: next for a rematch"
         }
     } else if model.notice == 3 {
-        "\n! roll first"
+        "\n! roll first - type roll or click [roll]"
     } else if model.notice == 4 {
         "\n! game over - next for a rematch, reset for a fresh match"
     } else if model.notice == 5 {
@@ -667,6 +735,20 @@ notice_text = |model|
         "\n! next is for after a win - finish this game or reset"
     } else if model.notice == 7 {
         "\nundone to the start of the turn"
+    } else if model.notice == 8 {
+        "\n! reset again to confirm - clears the match points and restarts at the original seed (any other input cancels)"
+    } else if model.notice == 9 {
+        "\n! unknown command - try roll, a move like 24/20, hint, undo, cpu, next, reset, help"
+    } else if model.notice == 10 {
+        "\n! no hints left this game (3 used) - pick from the moves list"
+    } else if model.notice == 11 {
+        "\n! game over - a finished game cannot be undone; next for a rematch, reset for a fresh match"
+    } else if model.notice == 12 {
+        "\nhelp: roll, then move like 24/20 (bar/22, 3/off); hint (3 per game), undo, cpu, next after a win, reset twice to clear the match. GOAL bear off 15; first to 5 match points wins the match"
+    } else if model.notice == 13 {
+        "\nnew match - first to 5 match points"
+    } else if model.notice == 14 {
+        "\n! already rolled - pick a move from the moves list"
     } else {
         ""
     }
@@ -729,8 +811,9 @@ view = |model| {
         ""
     }
     cpu_text = if model.cpu { "on" } else { "off" }
+    match_part = if model.winner != "" and match_winner(model) == model.winner { " match-winner=${model.winner}" } else { "" }
     status = if model.winner != "" {
-        "winner=${model.winner} ${win_kind(model)}"
+        "winner=${model.winner} ${win_kind(model)}${match_part}"
     } else if model.phase == "roll" {
         "turn ${model.turn} next=roll"
     } else {
@@ -747,8 +830,9 @@ view = |model| {
     lead = leader(model)
     pip_x = pip(model, "X")
     pip_o = pip(model, "O")
-    goal = "goal bear off 15 | leader ${lead} pip X${pip_x.to_str()} O${pip_o.to_str()} | score X${model.x_points.to_str()} O${model.o_points.to_str()}${graded}${danger(model)}"
-    "${top}\n${upper}\n${lower}\n${bottom}\n${counts}\n${dice}\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=${cpu_text}\n${status}${note}${moves}\n${goal}${notice_text(model)}"
+    goal = "GOAL bear off 15, first to 5 | leader ${lead} pip X${pip_x.to_str()} O${pip_o.to_str()} | score X${model.x_points.to_str()} O${model.o_points.to_str()}${graded}${danger(model)}"
+    deck = Str.join_with(List.map(buttons(model), |b| "[${b}]"), " ")
+    "${top}\n${upper}\n${lower}\n${bottom}\n${counts}\n${dice}\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=${cpu_text}\n${status}${note}${moves}\n${goal}${notice_text(model)}\nButtons: ${deck}"
 }
 
 ## This program wants nothing from the host.
@@ -784,6 +868,9 @@ records = |model| {
             { key: "score", value: RocJson.Object([{ key: "X", value: RocJson.Number(model.x_points.to_str()) }, { key: "O", value: RocJson.Number(model.o_points.to_str()) }]) },
             { key: "grade", value: RocJson.String(grade(model)) },
             { key: "notice", value: RocJson.Number(model.notice.to_str()) },
+            { key: "hints_left", value: RocJson.Number((3 - model.hints).to_str()) },
+            { key: "match_winner", value: RocJson.String(match_winner(model)) },
+            { key: "buttons", value: RocJson.Array(List.map(buttons(model), |b| RocJson.String(b))) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -806,11 +893,14 @@ records = |model| {
 ## seed as twenty digits each. Solo mode appends one trailing digit, 1,
 ## when cpu is on; with cpu off the snapshot is exactly the legacy
 ## 154-digit form, and a legacy snapshot restores with cpu off. Match
-## points, a notice, or an undo checkpoint append an additive suffix:
-## the cpu digit (0 or 1), ";", both point totals as two digits, the
-## notice digit, ";", then the checkpoint snapshot verbatim (itself
-## checkpoint-free, so suffixes never nest). A snapshot with none of
-## those extras stays in the legacy form byte for byte.
+## points, a notice, hints used, or an undo checkpoint append an
+## additive suffix: the cpu digit (0 or 1), ";", both point totals as
+## two digits, the notice digit, ";", then the checkpoint snapshot
+## verbatim (itself checkpoint-free, so suffixes never nest). When
+## hints were used or the notice needs two digits the suffix instead
+## carries the notice as two digits and the hint count before the
+## second ";"; older suffix snapshots still restore. A snapshot with
+## none of those extras stays in the legacy form byte for byte.
 snapshot : Model -> Str
 snapshot = |model| {
     phase = if model.phase == "move" {
@@ -823,8 +913,11 @@ snapshot = |model| {
     blocked = if model.blocked == "" { "-" } else { model.blocked }
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     padding = RocText.text_of(List.drop_last(twenty_zeros, 16 + List.len(model.dice)))
-    extras = model.x_points > 0 or model.o_points > 0 or model.notice > 0 or model.undo_to != ""
-    cpu = if extras {
+    extras = model.x_points > 0 or model.o_points > 0 or model.notice > 0 or model.undo_to != "" or model.hints > 0
+    cpu = if extras and (model.hints > 0 or model.notice > 9) {
+        cpu_digit = if model.cpu { "1" } else { "0" }
+        "${cpu_digit};${RocText.zero_pad(model.x_points, 2)}${RocText.zero_pad(model.o_points, 2)}${RocText.zero_pad(model.notice, 2)}${model.hints.to_str()};${model.undo_to}"
+    } else if extras {
         cpu_digit = if model.cpu { "1" } else { "0" }
         "${cpu_digit};${RocText.zero_pad(model.x_points, 2)}${RocText.zero_pad(model.o_points, 2)}${model.notice.to_str()};${model.undo_to}"
     } else if model.cpu {
@@ -840,8 +933,11 @@ snapshot = |model| {
 ## A snapshot is only taken back if play could leave it: fifteen checkers a
 ## side, no point shared, dice only while moving (and all alike past two),
 ## a move left to play while moving, a pick only of a checker that can
-## move, and a winner only with all fifteen off. Anything else restores a
-## new game.
+## move, a winner only with all fifteen off, at most three hints used,
+## and an undo checkpoint play could have taken from this game (same
+## seed, not itself finished or checkpointed, no notice, no more hints
+## than now, and the same match points -- or the pre-win points at a
+## win). Anything else restores a new game.
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -863,11 +959,14 @@ restore = |text| {
     rng = number_at(bytes, 114, 20)
     seed = number_at(bytes, 134, 20)
     cpu_digit = digit_at(bytes, 154)
-    has_suffix = List.len(bytes) >= 162 and byte_str(bytes, 155) == ";" and byte_str(bytes, 161) == ";"
+    has_old_suffix = List.len(bytes) >= 162 and byte_str(bytes, 155) == ";" and byte_str(bytes, 161) == ";"
+    has_new_suffix = List.len(bytes) >= 164 and byte_str(bytes, 155) == ";" and byte_str(bytes, 163) == ";"
+    has_suffix = has_old_suffix or has_new_suffix
     x_points = if has_suffix { number_at(bytes, 156, 2) } else { 0 }
     o_points = if has_suffix { number_at(bytes, 158, 2) } else { 0 }
-    notice = if has_suffix { digit_at(bytes, 160) } else { 0 }
-    undo_to = if has_suffix { RocText.text_of(List.drop_first(bytes, 162)) } else { "" }
+    notice = if has_new_suffix { number_at(bytes, 160, 2) } else if has_old_suffix { digit_at(bytes, 160) } else { 0 }
+    hints = if has_new_suffix { digit_at(bytes, 162) } else { 0 }
+    undo_to = if has_new_suffix { RocText.text_of(List.drop_first(bytes, 164)) } else if has_old_suffix { RocText.text_of(List.drop_first(bytes, 162)) } else { "" }
     phase = if phase_code == "m" {
         "move"
     } else if phase_code == "o" {
@@ -879,10 +978,19 @@ restore = |text| {
     }
     blocked = if blocked_code == "-" { "" } else { blocked_code }
     cpu = (List.len(bytes) == 155 or has_suffix) and cpu_digit == 1
-    candidate = { seed: seed, rng: rng, x: xs, o: os, x_bar: x_bar, o_bar: o_bar, x_off: x_off, o_off: o_off, turn: turn, phase: phase, dice: shown, winner: "", blocked: blocked, selected: selected, cpu: cpu, x_points: x_points, o_points: o_points, notice: notice, undo_to: undo_to }
+    candidate = { seed: seed, rng: rng, x: xs, o: os, x_bar: x_bar, o_bar: o_bar, x_off: x_off, o_off: o_off, turn: turn, phase: phase, dice: shown, winner: "", blocked: blocked, selected: selected, cpu: cpu, x_points: x_points, o_points: o_points, notice: notice, undo_to: undo_to, hints: hints }
     digits_ok = List.all(List.take_first(List.drop_first(bytes, 4), 150), |b| b >= 48 and b <= 57)
+    checkpoint_ok = if undo_to == "" {
+        Bool.True
+    } else {
+        cp = restore(undo_to)
+        won_points = win_points({ ..candidate, winner: turn })
+        points_ok = (cp.x_points == x_points and cp.o_points == o_points) or (phase == "over" and turn == "X" and cp.x_points + won_points == x_points and cp.o_points == o_points) or (phase == "over" and turn == "O" and cp.o_points + won_points == o_points and cp.x_points == x_points)
+        snapshot(cp) == undo_to and cp.seed == seed and cp.phase != "over" and cp.undo_to == "" and cp.notice == 0 and cp.hints <= hints and points_ok
+    }
     suffix_ok = if has_suffix {
-        cpu_digit <= 1 and notice <= 7 and List.all([156, 157, 158, 159, 160], |i| digit_at(bytes, i) <= 9) and (undo_to == "" or snapshot(restore(undo_to)) == undo_to)
+        digit_slots = if has_new_suffix { [156, 157, 158, 159, 160, 161, 162] } else { [156, 157, 158, 159, 160] }
+        cpu_digit <= 1 and notice <= 14 and hints <= 3 and List.all(digit_slots, |i| digit_at(bytes, i) <= 9) and checkpoint_ok
     } else {
         List.len(bytes) == 154 or (List.len(bytes) == 155 and cpu_digit <= 1)
     }
@@ -973,7 +1081,7 @@ click_target = |doc| {
     } else if y == 6 and x >= 35 and x <= 40 {
         "next"
     } else {
-        ""
+        "nowhere"
     }
 }
 
@@ -1007,14 +1115,14 @@ run : U64, List(Str) -> Model
 run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 expect init(3).phase == "roll" and init(3).dice == [] and init(3).x_off == 0 and init(3).o_bar == 0
-expect view(init(3)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice -\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=roll\ngoal bear off 15 | leader tied pip X167 O167 | score X0 O0"
+expect view(init(3)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice -\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=roll\nGOAL bear off 15, first to 5 | leader tied pip X167 O167 | score X0 O0\nButtons: [roll] [hint] [cpu] [reset] [help]"
 
 # A roll shows the dice and the legal moves; anything else is ignored.
-expect view(run(3, ["roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 4 1\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=move\nmoves 24/20 24/23 13/9 8/4 8/7 6/2 6/5\ngoal bear off 15 | leader tied pip X167 O167 | score X0 O0"
+expect view(run(3, ["roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 4 1\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=move\nmoves 24/20 24/23 13/9 8/4 8/7 6/2 6/5\nGOAL bear off 15, first to 5 | leader tied pip X167 O167 | score X0 O0\nButtons: [24/20] [24/23] [13/9] [8/4] [8/7] [6/2] [6/5] [hint] [undo] [cpu] [reset] [help]"
 expect run(3, ["roll", "1/off"]).notice == 1 and run(3, ["roll", "1/off"]).x == start_x and run(3, ["roll", "bar/22"]).notice == 1
-expect run(3, ["roll", "roll"]).notice == 1 and run(3, ["roll", "24/"]).notice == 1 and run(3, ["roll", "25/20"]).dice == [4, 1]
+expect run(3, ["roll", "roll"]).notice == 14 and run(3, ["roll", "24/"]).notice == 1 and run(3, ["roll", "25/20"]).dice == [4, 1]
 expect run(3, ["24/18"]).notice == 3 and run(3, ["bar/22"]).x == start_x and Str.contains(view(run(3, ["24/18"])), "! roll first")
-expect view(run(3, ["roll", "24/20"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  X1  .   .   .   X1  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 1\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=move\nmoves 24/23 8/7 6/5\ngoal bear off 15 | leader X pip X163 O167 | score X0 O0"
+expect view(run(3, ["roll", "24/20"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  X1  .   .   .   X1  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 1\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=move\nmoves 24/23 8/7 6/5\nGOAL bear off 15, first to 5 | leader X pip X163 O167 | score X0 O0\nButtons: [24/23] [8/7] [6/5] [hint] [undo] [cpu] [reset] [help]"
 
 # Seed 118 played by always taking the first legal move: a blot is hit to
 # the bar, which has to come back in before anything else moves.
@@ -1025,23 +1133,23 @@ played : U64 -> Model
 played = |n| run(118, List.take_first(game, n))
 
 expect played(11).x_bar + played(11).o_bar == 1 and played(10).x_bar + played(10).o_bar == 0
-expect view(played(15)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX4  .   .   O1  O3  O2  O5  X1  .   X1  .   .   \nO3  .   .   .   X3  O1  X5  .   .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice 3 2\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=move\nmoves bar/22 bar/23\ngoal bear off 15 | leader O pip X173 O134 | score X0 O0"
+expect view(played(15)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX4  .   .   O1  O3  O2  O5  X1  .   X1  .   .   \nO3  .   .   .   X3  O1  X5  .   .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice 3 2\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn X next=move\nmoves bar/22 bar/23\nGOAL bear off 15, first to 5 | leader O pip X173 O134 | score X0 O0\nButtons: [bar/22] [bar/23] [hint] [undo] [cpu] [reset] [help]"
 expect played(16).x_bar + played(16).o_bar == 0
 
 # A higher die bears off the furthest checker when none sits further out.
-expect view(played(105)) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   O2  O2  O7  .   \n.   .   .   .   X1  X1  X5  X2  X4  X2  .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O4\ndice 6\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn O next=move\nmoves 21/off\ngoal bear off 15 | leader O pip X77 O28 | score X0 O0"
+expect view(played(105)) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   O2  O2  O7  .   \n.   .   .   .   X1  X1  X5  X2  X4  X2  .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O4\ndice 6\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn O next=move\nmoves 21/off\nGOAL bear off 15, first to 5 | leader O pip X77 O28 | score X0 O0\nButtons: [21/off] [hint] [undo] [cpu] [reset] [help]"
 expect Str.starts_with(snapshot(played(106)), "Xr-0000000000204020501010000000000000000000000000000000000000000000000000000000000000000000000000102070000000005000773206528348832701700000000000000000118") and restore(snapshot(played(106))) == played(106)
 
 # A roll with no legal move passes the turn and says so.
-expect view(run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX3  X1  .   .   O3  .   O5  .   .   .   .   .   \nO5  O1  .   .   X3  X2  X5  O1  .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice -\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn O next=roll (X could not move)\ngoal bear off 15 | leader X pip X146 O153 | score X0 O0"
+expect view(run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX3  X1  .   .   O3  .   O5  .   .   .   .   .   \nO5  O1  .   .   X3  X2  X5  O1  .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice -\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nturn O next=roll (X could not move)\nGOAL bear off 15, first to 5 | leader X pip X146 O153 | score X0 O0\nButtons: [roll] [hint] [undo] [cpu] [reset] [help]"
 
 # The whole game: O bears off all fifteen before X bears off any.
 whole : Model
 whole = run(118, game)
 
 expect whole.winner == "O" and whole.phase == "over" and whole.o_off == 15 and whole.x_off == 0
-expect view(whole) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   .   .   .   .   \n.   .   .   .   .   .   .   .   X1  X8  X2  X4  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O15\ndice -\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nwinner=O gammon\ngoal bear off 15 | leader O pip X36 O0 | score X0 O2 grade=A"
-expect update(whole, 1, "roll").notice == 4 and update(whole, 1, "roll").winner == "O" and update(whole, 1, "reset") == init(118)
+expect view(whole) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   .   .   .   .   \n.   .   .   .   .   .   .   .   X1  X8  X2  X4  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O15\ndice -\n[roll] [cpu] [reset] [hint] [undo] [next] cpu=off\nwinner=O gammon\nGOAL bear off 15, first to 5 | leader O pip X36 O0 | score X0 O2 grade=A\nButtons: [next] [rematch] [cpu] [reset] [help]"
+expect update(whole, 1, "roll").notice == 4 and update(whole, 1, "roll").winner == "O" and update(update(whole, 1, "reset"), 1, "reset") == init(118) and update(whole, 1, "reset").notice == 8 and update(whole, 1, "reset").winner == "O"
 expect Str.contains(records(whole), "\"summary\":\"O wins (gammon)\"") and Str.contains(records(whole), "\"outcome\":\"O\"")
 expect Str.contains(records(run(3, ["roll"])), "\"summary\":\"In progress (off X 0, O 0)\"")
 
@@ -1081,9 +1189,9 @@ expect {
     handed_over = run(3, ["roll", "24/20", "6/5", "cpu"])
     handed_over.cpu and handed_over.turn == "X" and handed_over.phase == "roll"
 }
-expect run(3, ["cpu", "roll", "reset"]) == run(3, ["cpu"])
+expect run(3, ["cpu", "roll", "reset", "reset"]) == run(3, ["cpu"]) and run(3, ["cpu", "roll", "reset"]).notice == 8
 expect update(init(3), 1, click_release("9", "6")) == run(3, ["cpu"])
-expect update(run(3, ["cpu", "roll"]), 1, click_release("16", "6")) == run(3, ["cpu"])
+expect List.fold([click_release("16", "6"), click_release("16", "6")], run(3, ["cpu", "roll"]), |m, ev| update(m, 1, ev)) == run(3, ["cpu"]) and update(run(3, ["cpu", "roll"]), 1, click_release("16", "6")).notice == 8
 expect Str.contains(records(run(3, ["cpu"])), "\"cpu\":\"on\"") and Str.contains(records(init(3)), "\"cpu\":\"off\"")
 expect restore(snapshot(run(3, ["cpu"]))) == run(3, ["cpu"])
 expect List.len(Str.to_utf8(snapshot(run(3, ["cpu"])))) == 155 and List.len(Str.to_utf8(snapshot(init(3)))) == 154
@@ -1145,3 +1253,44 @@ expect update(run(3, ["roll", "24/20"]), 1, click_release("30", "6")).phase == "
 expect update(whole, 1, click_release("37", "6")).o_points == 2 and update(whole, 1, click_release("37", "6")).phase == "roll"
 expect restore(snapshot(run(3, ["roll", "hint"]))) == run(3, ["roll", "hint"]) and restore(snapshot(whole)) == whole
 expect restore(snapshot(update(whole, 1, "next"))) == update(whole, 1, "next")
+
+# Lane XJ pass: canonical commands, extra-word rejection, help, deck
+# buttons, hint limit, reset confirmation, final endings, match end.
+expect run(3, [" Roll "]).dice == [4, 1] and run(3, ["roll", "24 / 20"]) == run(3, ["roll", "24/20"])
+expect List.fold(["BAR / 22"], played(15), |m, ev| update(m, 1, ev)) == played(16)
+expect run(3, ["reset junk"]).notice == 9 and run(3, ["reset junk"]).x == start_x and run(3, ["roll", "hint junk"]).notice == 9 and run(3, ["roll", "hint junk"]).hints == 0
+expect run(3, ["xyz"]).notice == 9 and Str.contains(view(run(3, ["xyz"])), "! unknown command") and run(3, [""]).notice == 9
+expect run(3, ["help"]).notice == 12 and Str.contains(view(run(3, ["help"])), "help: roll") and Str.contains(view(init(3)), "Buttons: [roll] [hint] [cpu] [reset] [help]")
+expect Str.contains(view(run(3, ["roll"])), "Buttons: [24/20]") and Str.contains(view(whole), "Buttons: [next] [rematch] [cpu] [reset] [help]") and Str.contains(records(whole), "\"buttons\":[\"next\",\"rematch\"")
+expect {
+    hinted_out = run(3, ["roll", "hint", "hint", "hint", "hint"])
+    hinted_out.hints == 3 and hinted_out.notice == 10 and Str.contains(view(hinted_out), "! no hints left") and List.all(buttons(hinted_out), |b| b != "hint")
+}
+expect run(3, ["roll", "24/20", "hint", "undo"]).hints == 1 and run(3, ["hint"]).hints == 0
+expect run(3, ["roll", "reset"]).dice == [4, 1] and run(3, ["roll", "reset", "reset"]) == init(3)
+expect run(3, ["reset", "hint", "reset"]).notice == 8 and run(3, ["reset", "hint", "reset"]).x == start_x
+expect update(whole, 1, "undo").notice == 11 and update(whole, 1, "undo").winner == "O" and update(whole, 1, "undo").o_points == 2
+expect update(init(3), 1, click_release("2", "5")).notice == 3 and update(run(3, ["roll"]), 1, click_release("2", "5")).notice == 1
+expect Str.contains(view({ ..whole, winner: "", phase: "roll", x_off: 12, o_off: 13 }), "DANGER X 12/15 off | DANGER O 13/15 off")
+expect {
+    x_end = { ..init(3), phase: "move", dice: [1], x: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], o: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], x_off: 14 }
+    x_won = update(x_end, 1, "1/OFF")
+    x_won.winner == "X" and x_won.x_off == 15 and x_won.x_points == 2 and grade(x_won) == "A" and update(x_won, 1, "next").x_points == 2 and update(x_won, 1, "next").winner == ""
+}
+expect {
+    o_end = { ..init(3), turn: "O", phase: "move", dice: [1], x: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], o: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], o_off: 14 }
+    o_won = update(o_end, 1, "24/off")
+    o_won.winner == "O" and o_won.o_off == 15 and o_won.o_points == 2 and Str.contains(view(o_won), "winner=O gammon")
+}
+expect {
+    match_done = { ..whole, o_points: 5 }
+    fresh = update(match_done, 1, "next")
+    Str.contains(view(match_done), "match-winner=O") and match_winner(match_done) == "O" and fresh.o_points == 0 and fresh.x_points == 0 and fresh.notice == 13 and fresh.winner == ""
+}
+expect restore(snapshot(run(3, ["roll", "hint"]))).hints == 1 and Str.contains(records(run(3, ["roll", "hint"])), "\"hints_left\":2")
+expect {
+    base = snapshot({ ..run(3, ["roll"]), undo_to: "" })
+    forged = "${base}0;00000;${snapshot(init(999))}"
+    honest = "${base}0;00000;${snapshot(init(3))}"
+    restore(forged) == init(0) and restore(honest).undo_to == snapshot(init(3))
+}

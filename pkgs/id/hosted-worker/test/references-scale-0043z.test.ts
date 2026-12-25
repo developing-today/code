@@ -2,12 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import {
-  ReferenceStore,
-  checkAccess,
-  parseContentId,
-  type Partition,
-} from "../src/references.ts";
+import { ReferenceStore, checkAccess, parseContentId, type Partition } from "../src/references.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const WRITER_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -51,7 +46,15 @@ test("handles 250 reference creates, idempotent replays, tombstones, and paginat
   const createdIds: string[] = [];
   for (let i = 1; i <= 250; i += 1) {
     const cid = contentId(i);
-    assert.equal(parseContentId(cid.toUpperCase()), cid);
+    assert.equal(parseContentId(cid), cid);
+    // Content ids are canonical lowercase hex: an uppercase spelling is
+    // refused, not folded (references.ts parseContentId).
+    if (cid !== cid.toUpperCase()) {
+      assert.throws(
+        () => parseContentId(cid.toUpperCase()),
+        (err: unknown) => err instanceof FailClosed && err.code === "invalid_content_id",
+      );
+    }
     const first = store.createReference({ contentId: cid, refClass: "standard", createdBy: WRITER_A, now: T0 });
     assert.equal(first.created, true);
     createdIds.push(first.row.reference_id);
