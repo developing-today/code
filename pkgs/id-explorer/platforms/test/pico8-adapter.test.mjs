@@ -464,3 +464,64 @@ end`);
   assert.deepEqual(a.getTraceEntries(), ["sci_ok", "sci2_ok", "pget_nan_ok", "all_del_ok"]);
 });
 
+test("PICO-8 Round 3: clip() round-trips, deli(t, NaN), PNG framing, and duplicate vmState table keys (oracle: snapshot invariant, PICO-8 manual & PNG spec)", () => {
+  // clip(1000, 0, 10, 10) and clip(0/0, 0, 10, 10) must snapshot & restore cleanly.
+  for (const clipCall of ["clip(1000, 0, 10, 10)", "clip(0/0, 0, 10, 10)"]) {
+    const cart = encodeP8(`function _draw()\n cls(0)\n ${clipCall}\nend`);
+    const a = createPico8Adapter();
+    assert.equal(a.load(cart).ok, true);
+    assert.equal(a.runFrame().ok, true);
+    const snap = a.snapshot();
+    assert.equal(snap.ok, true, `${clipCall} snapshot failed`);
+    const wire = JSON.parse(JSON.stringify(snap.envelope));
+    assert.equal(a.restore(wire).ok, true, `${clipCall} restore failed`);
+  }
+
+  // deli({10,20,30}, 0/0) must return nil and leave #t === 3.
+  const deliCart = encodeP8(`function _init()
+ local t = {10, 20, 30}
+ local r = deli(t, 0/0)
+ if (r == nil and #t == 3) printh("deli_nan_ok") else printh("deli_nan_bad") end
+end
+function _draw() cls(0) end`);
+  const aDeli = createPico8Adapter();
+  assert.equal(aDeli.load(deliCart).ok, true);
+  assert.equal(aDeli.runFrame().ok, true);
+  assert.deepEqual(aDeli.getTraceEntries(), ["deli_nan_ok"]);
+
+  // PNG trailing bytes after IEND and duplicate IHDR must be rejected as invalid_png.
+  const adapter = createPico8Adapter();
+  const basePng = makeTestPng(160, 205, new Uint8Array(1024));
+  const trailingPng = new Uint8Array(basePng.length + 1);
+  trailingPng.set(basePng, 0);
+  trailingPng[basePng.length] = 0x42;
+  assert.equal(adapter.validate(trailingPng).code, "invalid_png");
+
+  // Insert a duplicate valid IHDR chunk immediately after the first IHDR chunk (8-byte sig + 25-byte IHDR = 33).
+  const firstIhdrChunk = basePng.slice(8, 33);
+  const dupIhdrPng = new Uint8Array(basePng.length + firstIhdrChunk.length);
+  dupIhdrPng.set(basePng.subarray(0, 33), 0);
+  dupIhdrPng.set(firstIhdrChunk, 33);
+  dupIhdrPng.set(basePng.subarray(33), 33 + firstIhdrChunk.length);
+  assert.equal(adapter.validate(dupIhdrPng).code, "invalid_png");
+
+  // Duplicate keys in vmState.tables[0] must be rejected with invalid_payload.
+  const tblCart = encodeP8("tbl = { a = 1 }\nfunction _draw()\n tbl.a = tbl.a + 1\nend");
+  const aTbl = createPico8Adapter();
+  assert.equal(aTbl.load(tblCart).ok, true);
+  assert.equal(aTbl.runFrame().ok, true);
+  const snapTbl = aTbl.snapshot();
+  assert.equal(snapTbl.ok, true);
+  const dupWire = JSON.parse(JSON.stringify(snapTbl.envelope));
+  assert.ok(dupWire.payload.vmState.tables.length >= 1 && dupWire.payload.vmState.tables[0].length >= 1);
+  dupWire.payload.vmState.tables[0].push(structuredClone(dupWire.payload.vmState.tables[0][0]));
+  assert.equal(aTbl.restore(dupWire).code, "invalid_payload");
+
+  // Oversized env vars/varargs must also be rejected with invalid_payload.
+  const bigEnvWire = JSON.parse(JSON.stringify(snapTbl.envelope));
+  if (bigEnvWire.payload.vmState.envs.length === 0) {
+    bigEnvWire.payload.vmState.envs.push({ parent: -1, vars: [], varargs: [] });
+  }
+  bigEnvWire.payload.vmState.envs[0].varargs = Array.from({ length: 4097 }, () => 0);
+  assert.equal(aTbl.restore(bigEnvWire).code, "invalid_payload");
+});

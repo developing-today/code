@@ -488,3 +488,73 @@ end`,
   assert.equal(aRst.getPmem()[0], 42);
 });
 
+test("TIC-80 Round 3: clip() round-trips, spr/map fuel & clipping, script directives, and duplicate vmState table keys (oracle: snapshot invariant, fuel/latency bounds & parser contract)", () => {
+  // clip(1000, 0, 10, 10) and clip(0/0, 0, 10, 10) must snapshot & restore cleanly.
+  for (const clipCall of ["clip(1000, 0, 10, 10)", "clip(0/0, 0, 10, 10)"]) {
+    const cart = makeTic([[TIC_CHUNK.CODE, `function TIC()\n cls(0)\n ${clipCall}\nend`]]);
+    const a = createTic80Adapter();
+    assert.equal(a.load(cart).ok, true);
+    assert.equal(a.runFrame().ok, true);
+    const snap = a.snapshot();
+    assert.equal(snap.ok, true, `${clipCall} snapshot failed`);
+    const wire = JSON.parse(JSON.stringify(snap.envelope));
+    assert.equal(a.restore(wire).ok, true, `${clipCall} restore failed`);
+  }
+
+  // spr() huge loop must hit fuel_exhausted cleanly in < 200ms.
+  const sprBomb = makeTic([[
+    TIC_CHUNK.CODE,
+    "function TIC()\n for i=1,100 do spr(0,0,0,-1,8,0,0,32,32) end\nend",
+  ]]);
+  const aSpr = createTic80Adapter();
+  assert.equal(aSpr.load(sprBomb).ok, true);
+  const tSpr0 = performance.now();
+  const sprRes = aSpr.runFrame();
+  const sprMs = performance.now() - tSpr0;
+  assert.equal(sprRes.ok, false);
+  assert.equal(sprRes.code, "fuel_exhausted");
+  assert.ok(sprMs < 200, `spr bomb took ${sprMs}ms`);
+
+  // Huge map() call must hit fuel_exhausted or finish cleanly in < 100ms.
+  const mapBomb = makeTic([[
+    TIC_CHUNK.CODE,
+    "function TIC()\n map(0,0,240,136,0,0,-1,8)\nend",
+  ]]);
+  const aMap = createTic80Adapter();
+  assert.equal(aMap.load(mapBomb).ok, true);
+  const tMap0 = performance.now();
+  const mapRes = aMap.runFrame();
+  const mapMs = performance.now() - tMap0;
+  assert.ok(mapRes.ok || mapRes.code === "fuel_exhausted");
+  assert.ok(mapMs < 100, `huge map() took ${mapMs}ms`);
+
+  // Multi-semicolon and leading-NUL script directives must be rejected.
+  const adapter = createTic80Adapter();
+  const fennelCart = makeTic([[TIC_CHUNK.CODE, ";; script: fennel\n(defn TIC [])"]]);
+  assert.equal(adapter.validate(fennelCart).code, "unsupported_script_language");
+  const nulJsCart = makeTic([[TIC_CHUNK.CODE, "\0-- script: js\nfunction TIC() {}"]]);
+  assert.equal(adapter.validate(nulJsCart).code, "unsupported_script_language");
+
+  // Duplicate keys in vmState.tables[0] must be rejected with invalid_payload.
+  const tblCart = makeTic([[
+    TIC_CHUNK.CODE,
+    "tbl = { a = 1 }\nfunction TIC()\n tbl.a = tbl.a + 1\nend",
+  ]]);
+  const aTbl = createTic80Adapter();
+  assert.equal(aTbl.load(tblCart).ok, true);
+  assert.equal(aTbl.runFrame().ok, true);
+  const snapTbl = aTbl.snapshot();
+  assert.equal(snapTbl.ok, true);
+  const dupWire = JSON.parse(JSON.stringify(snapTbl.envelope));
+  assert.ok(dupWire.payload.vmState.tables.length >= 1 && dupWire.payload.vmState.tables[0].length >= 1);
+  dupWire.payload.vmState.tables[0].push(structuredClone(dupWire.payload.vmState.tables[0][0]));
+  assert.equal(aTbl.restore(dupWire).code, "invalid_payload");
+
+  // Oversized env vars/varargs must also be rejected with invalid_payload.
+  const bigEnvWire = JSON.parse(JSON.stringify(snapTbl.envelope));
+  if (bigEnvWire.payload.vmState.envs.length === 0) {
+    bigEnvWire.payload.vmState.envs.push({ parent: -1, vars: [], varargs: [] });
+  }
+  bigEnvWire.payload.vmState.envs[0].vars = Array.from({ length: 4097 }, (_, i) => [`v${i}`, 0]);
+  assert.equal(aTbl.restore(bigEnvWire).code, "invalid_payload");
+});

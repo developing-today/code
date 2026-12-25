@@ -405,7 +405,7 @@ function findScriptLangDirective(src) {
       i += 1;
       continue;
     }
-    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f" || ch === "\v") {
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f" || ch === "\v" || ch === "\0") {
       i += 1;
       continue;
     }
@@ -427,7 +427,10 @@ function findScriptLangDirective(src) {
       continue;
     }
     if (atLineStart && ((ch === "/" && src[i + 1] === "/") || ch === ";" || ch === "#")) {
-      const startBody = ch === "/" ? i + 2 : i + 1;
+      let startBody = ch === "/" ? i + 2 : i + 1;
+      if (ch === ";") {
+        while (startBody < n && src[startBody] === ";") startBody += 1;
+      }
       const lineEnd = src.indexOf("\n", startBody);
       const end = lineEnd < 0 ? n : lineEnd;
       const m = src.slice(startBody, end).match(/^\s*script\s*:\s*([a-z0-9_-]+)/i);
@@ -1947,7 +1950,10 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
       if (rec.parent !== -1 && (!Number.isInteger(rec.parent) || rec.parent < 0 || rec.parent >= nextEnvs.length)) {
         return { ok: false, code: "invalid_payload", reason: `invalid env parent at ${i}` };
       }
-      if (!Array.isArray(rec.vars) || !Array.isArray(rec.varargs)) {
+      if (
+        !Array.isArray(rec.vars) || !Array.isArray(rec.varargs) ||
+        rec.vars.length > MAX_TABLE_ENTRIES || rec.varargs.length > MAX_TABLE_ENTRIES
+      ) {
         return { ok: false, code: "invalid_payload", reason: `invalid env vars/varargs at ${i}` };
       }
       nextEnvs[i].parent = rec.parent === -1 ? null : nextEnvs[rec.parent];
@@ -1987,6 +1993,7 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
       if (!Array.isArray(entries) || entries.length > MAX_TABLE_ENTRIES) {
         return { ok: false, code: "invalid_payload", reason: `invalid table entries at ${i}` };
       }
+      const seenKeys = new Set();
       for (const pair of entries) {
         if (!Array.isArray(pair) || pair.length !== 2) {
           return { ok: false, code: "invalid_payload", reason: `invalid table entry pair at ${i}` };
@@ -1995,9 +2002,13 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
         if (!dk.ok) return { ok: false, code: "invalid_payload", reason: dk.reason };
         const key = normKey(dk.value);
         if (key === null) return { ok: false, code: "invalid_payload", reason: "invalid table key in vmState" };
+        if (seenKeys.has(key)) {
+          return { ok: false, code: "invalid_payload", reason: `duplicate table key in vmState at table ${i}` };
+        }
+        seenKeys.add(key);
         const dv = decodeVal(pair[1]);
         if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
-        if (dv.value !== null && !nextTables[i].map.has(key)) {
+        if (dv.value !== null) {
           nextTotalEntries += 1;
           if (nextTotalEntries > MAX_TOTAL_TABLE_ENTRIES) {
             return { ok: false, code: "invalid_payload", reason: "total table entries exceed limit" };
@@ -2670,39 +2681,54 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       return (px & 1) === 0 ? (b & 0x0f) : ((b >> 4) & 0x0f);
     }
 
-    function drawSpr(id, x, y, colorkey = -1, scale = 1, flip = 0, rotate = 0, w = 1, h = 1) {
+    function drawSpr(id, x, y, colorkey = -1, scale = 1, flip = 0, rotate = 0, w = 1, h = 1, tick = null) {
+      if (
+        !Number.isFinite(id) || !Number.isFinite(x) || !Number.isFinite(y) ||
+        !Number.isFinite(colorkey) || !Number.isFinite(scale) ||
+        !Number.isFinite(flip) || !Number.isFinite(rotate) ||
+        !Number.isFinite(w) || !Number.isFinite(h)
+      ) return;
+      const b = getClipBounds();
+      if (!b) return;
       const s = Math.max(1, Math.min(8, Math.floor(scale)));
       const tw = Math.max(1, Math.min(32, Math.floor(w)));
       const th = Math.max(1, Math.min(32, Math.floor(h)));
+      const baseId = Math.floor(id);
       const ix = Math.floor(x);
       const iy = Math.floor(y);
       const ck = Math.floor(colorkey);
-      const rot = rotate & 3;
-      const flp = flip & 3;
+      const rot = Math.trunc(rotate) & 3;
+      const flp = Math.trunc(flip) & 3;
+      const fullW = tw * 8;
+      const fullH = th * 8;
+      const outW = (rot === 1 || rot === 3) ? fullH : fullW;
+      const outH = (rot === 1 || rot === 3) ? fullW : fullH;
+      const destMinX = Math.max(b.minX, ix);
+      const destMaxX = Math.min(b.maxX, ix + outW * s - 1);
+      const destMinY = Math.max(b.minY, iy);
+      const destMaxY = Math.min(b.maxY, iy + outH * s - 1);
+      if (destMinX > destMaxX || destMinY > destMaxY) return;
+      const spanW = destMaxX - destMinX + 1;
 
-      for (let ty = 0; ty < th; ty++) {
-        for (let tx = 0; tx < tw; tx++) {
-          const tileId = Math.floor(id) + ty * 16 + tx;
-          for (let py = 0; py < 8; py++) {
-            for (let px = 0; px < 8; px++) {
-              const col = getTilePixel(tileId, px, py);
-              if (col === ck) continue;
-              let dx = tx * 8 + px;
-              let dy = ty * 8 + py;
-              const fullW = tw * 8;
-              const fullH = th * 8;
-              if (flp & 1) dx = fullW - 1 - dx;
-              if (flp & 2) dy = fullH - 1 - dy;
-              if (rot === 1) { const t = dx; dx = fullH - 1 - dy; dy = t; }
-              else if (rot === 2) { dx = fullW - 1 - dx; dy = fullH - 1 - dy; }
-              else if (rot === 3) { const t = dx; dx = dy; dy = fullW - 1 - t; }
-              for (let sy = 0; sy < s; sy++) {
-                for (let sx = 0; sx < s; sx++) {
-                  putPix(ix + dx * s + sx, iy + dy * s + sy, col);
-                }
-              }
-            }
-          }
+      for (let screenY = destMinY; screenY <= destMaxY; screenY++) {
+        if (tick) tick(spanW);
+        const ry = Math.floor((screenY - iy) / s);
+        const rowOff = screenY * WIDTH;
+        for (let screenX = destMinX; screenX <= destMaxX; screenX++) {
+          const rx = Math.floor((screenX - ix) / s);
+          let fx = rx;
+          let fy = ry;
+          if (rot === 1) { fx = ry; fy = fullH - 1 - rx; }
+          else if (rot === 2) { fx = fullW - 1 - rx; fy = fullH - 1 - ry; }
+          else if (rot === 3) { fx = fullW - 1 - ry; fy = rx; }
+          if (flp & 1) fx = fullW - 1 - fx;
+          if (flp & 2) fy = fullH - 1 - fy;
+          const tx = fx >> 3;
+          const ty = fy >> 3;
+          const tileId = baseId + ty * 16 + tx;
+          const col = getTilePixel(tileId, fx & 7, fy & 7);
+          if (col === ck) continue;
+          fb[rowOff + screenX] = col & 0x0f;
         }
       }
     }
@@ -2780,27 +2806,49 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
         drawLine(luaToNumber(x3) ?? 0, luaToNumber(y3) ?? 0, luaToNumber(x1) ?? 0, luaToNumber(y1) ?? 0, c);
         return null;
       },
-      spr: ([id, x, y, ck = -1, scale = 1, flip = 0, rot = 0, w = 1, h = 1]) => {
-        drawSpr(luaToNumber(id) ?? 0, luaToNumber(x) ?? 0, luaToNumber(y) ?? 0, luaToNumber(ck) ?? -1, luaToNumber(scale) ?? 1, luaToNumber(flip) ?? 0, luaToNumber(rot) ?? 0, luaToNumber(w) ?? 1, luaToNumber(h) ?? 1);
+      spr: ([id, x, y, ck = -1, scale = 1, flip = 0, rot = 0, w = 1, h = 1], helpers) => {
+        drawSpr(luaToNumber(id) ?? 0, luaToNumber(x) ?? 0, luaToNumber(y) ?? 0, luaToNumber(ck) ?? -1, luaToNumber(scale) ?? 1, luaToNumber(flip) ?? 0, luaToNumber(rot) ?? 0, luaToNumber(w) ?? 1, luaToNumber(h) ?? 1, helpers.tick);
         return null;
       },
-      map: ([mx = 0, my = 0, mw = 30, mh = 17, sx = 0, sy = 0, ck = -1, scale = 1]) => {
-        const s = Math.max(1, Math.min(8, Math.floor(luaToNumber(scale) ?? 1)));
-        const ix = Math.floor(luaToNumber(mx) ?? 0);
-        const iy = Math.floor(luaToNumber(my) ?? 0);
-        const iw = Math.min(MAP_WIDTH, Math.max(0, Math.floor(luaToNumber(mw) ?? 30)));
-        const ih = Math.min(MAP_HEIGHT, Math.max(0, Math.floor(luaToNumber(mh) ?? 17)));
-        const ox = Math.floor(luaToNumber(sx) ?? 0);
-        const oy = Math.floor(luaToNumber(sy) ?? 0);
-        const colorkey = Math.floor(luaToNumber(ck) ?? -1);
-        for (let row = 0; row < ih; row++) {
-          for (let col = 0; col < iw; col++) {
+      map: ([mx = 0, my = 0, mw = 30, mh = 17, sx = 0, sy = 0, ck = -1, scale = 1], helpers) => {
+        const b = getClipBounds();
+        if (!b) return null;
+        const rMx = luaToNumber(mx) ?? 0;
+        const rMy = luaToNumber(my) ?? 0;
+        const rMw = luaToNumber(mw) ?? 30;
+        const rMh = luaToNumber(mh) ?? 17;
+        const rSx = luaToNumber(sx) ?? 0;
+        const rSy = luaToNumber(sy) ?? 0;
+        const rCk = luaToNumber(ck) ?? -1;
+        const rScale = luaToNumber(scale) ?? 1;
+        if (
+          !Number.isFinite(rMx) || !Number.isFinite(rMy) ||
+          !Number.isFinite(rMw) || !Number.isFinite(rMh) ||
+          !Number.isFinite(rSx) || !Number.isFinite(rSy) ||
+          !Number.isFinite(rCk) || !Number.isFinite(rScale)
+        ) return null;
+        const s = Math.max(1, Math.min(8, Math.floor(rScale)));
+        const ix = Math.floor(rMx);
+        const iy = Math.floor(rMy);
+        const iw = Math.min(MAP_WIDTH, Math.max(0, Math.floor(rMw)));
+        const ih = Math.min(MAP_HEIGHT, Math.max(0, Math.floor(rMh)));
+        const ox = Math.floor(rSx);
+        const oy = Math.floor(rSy);
+        const colorkey = Math.floor(rCk);
+        const tilePx = 8 * s;
+        const colStart = Math.max(0, -ix, Math.floor((b.minX - ox) / tilePx));
+        const colEnd = Math.min(iw - 1, MAP_WIDTH - 1 - ix, Math.floor((b.maxX - ox) / tilePx));
+        const rowStart = Math.max(0, -iy, Math.floor((b.minY - oy) / tilePx));
+        const rowEnd = Math.min(ih - 1, MAP_HEIGHT - 1 - iy, Math.floor((b.maxY - oy) / tilePx));
+        if (colStart > colEnd || rowStart > rowEnd) return null;
+        for (let row = rowStart; row <= rowEnd; row++) {
+          const ry = iy + row;
+          for (let col = colStart; col <= colEnd; col++) {
+            helpers.tick(1);
             const rx = ix + col;
-            const ry = iy + row;
-            if (rx < 0 || ry < 0 || rx >= MAP_WIDTH || ry >= MAP_HEIGHT) continue;
             const tileId = map[ry * MAP_WIDTH + rx];
             if (tileId === 0 && colorkey === 0) continue;
-            drawSpr(tileId, ox + col * 8 * s, oy + row * 8 * s, colorkey, s, 0, 0, 1, 1);
+            drawSpr(tileId, ox + col * tilePx, oy + row * tilePx, colorkey, s, 0, 0, 1, 1, helpers.tick);
           }
         }
         return null;
@@ -2856,10 +2904,18 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
         if (x === undefined || x === null) {
           clipRect.x = 0; clipRect.y = 0; clipRect.w = WIDTH; clipRect.h = HEIGHT;
         } else {
-          clipRect.x = Math.max(0, Math.floor(luaToNumber(x) ?? 0));
-          clipRect.y = Math.max(0, Math.floor(luaToNumber(y) ?? 0));
-          clipRect.w = Math.max(0, Math.min(WIDTH - clipRect.x, Math.floor(luaToNumber(w) ?? WIDTH)));
-          clipRect.h = Math.max(0, Math.min(HEIGHT - clipRect.y, Math.floor(luaToNumber(h) ?? HEIGHT)));
+          const rx = luaToNumber(x);
+          const ry = luaToNumber(y);
+          const rw = luaToNumber(w);
+          const rh = luaToNumber(h);
+          const nx = rx !== null && Number.isFinite(rx) ? Math.floor(rx) : 0;
+          const ny = ry !== null && Number.isFinite(ry) ? Math.floor(ry) : 0;
+          const nw = rw !== null && Number.isFinite(rw) ? Math.floor(rw) : WIDTH;
+          const nh = rh !== null && Number.isFinite(rh) ? Math.floor(rh) : HEIGHT;
+          clipRect.x = Math.max(0, Math.min(WIDTH, nx));
+          clipRect.y = Math.max(0, Math.min(HEIGHT, ny));
+          clipRect.w = Math.max(0, Math.min(WIDTH - clipRect.x, nw));
+          clipRect.h = Math.max(0, Math.min(HEIGHT - clipRect.y, nh));
         }
         return null;
       },

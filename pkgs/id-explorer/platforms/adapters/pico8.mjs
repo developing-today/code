@@ -289,12 +289,17 @@ function validatePngContainer(bytes) {
         return { ok: false, code: "invalid_png", reason: `invalid PNG colorType/bitDepth (${ihdrColorType}/${ihdrBitDepth})` };
       }
       sawIhdr = true;
+    } else if (type === "IHDR") {
+      return { ok: false, code: "invalid_png", reason: "duplicate PNG IHDR chunk" };
     } else if (type === "IDAT") {
       totalIdat += len;
       if (totalIdat > MAX_PNG_IDAT_BYTES) {
         return { ok: false, code: "decompression_bomb", reason: `PNG IDAT exceeds cap (${MAX_PNG_IDAT_BYTES} bytes)` };
       }
     } else if (type === "IEND") {
+      if (off !== bytes.length) {
+        return { ok: false, code: "invalid_png", reason: `unexpected trailing bytes after PNG IEND chunk (${bytes.length - off} bytes)` };
+      }
       sawIend = true;
       break;
     }
@@ -2087,7 +2092,10 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
       if (rec.parent !== -1 && (!Number.isInteger(rec.parent) || rec.parent < 0 || rec.parent >= nextEnvs.length)) {
         return { ok: false, code: "invalid_payload", reason: `invalid env parent at ${i}` };
       }
-      if (!Array.isArray(rec.vars) || !Array.isArray(rec.varargs)) {
+      if (
+        !Array.isArray(rec.vars) || !Array.isArray(rec.varargs) ||
+        rec.vars.length > MAX_TABLE_ENTRIES || rec.varargs.length > MAX_TABLE_ENTRIES
+      ) {
         return { ok: false, code: "invalid_payload", reason: `invalid env vars/varargs at ${i}` };
       }
       nextEnvs[i].parent = rec.parent === -1 ? null : nextEnvs[rec.parent];
@@ -2125,6 +2133,7 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
       if (!Array.isArray(entries) || entries.length > MAX_TABLE_ENTRIES) {
         return { ok: false, code: "invalid_payload", reason: `invalid table entries at ${i}` };
       }
+      const seenKeys = new Set();
       for (const pair of entries) {
         if (!Array.isArray(pair) || pair.length !== 2) {
           return { ok: false, code: "invalid_payload", reason: `invalid table entry pair at ${i}` };
@@ -2133,9 +2142,13 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
         if (!dk.ok) return { ok: false, code: "invalid_payload", reason: dk.reason };
         const key = normKey(dk.value);
         if (key === null) return { ok: false, code: "invalid_payload", reason: "invalid table key in vmState" };
+        if (seenKeys.has(key)) {
+          return { ok: false, code: "invalid_payload", reason: `duplicate table key in vmState at table ${i}` };
+        }
+        seenKeys.add(key);
         const dv = decodeVal(pair[1]);
         if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
-        if (dv.value !== null && !nextTables[i].map.has(key)) {
+        if (dv.value !== null) {
           nextTotalEntries += 1;
           if (nextTotalEntries > MAX_TOTAL_TABLE_ENTRIES) {
             return { ok: false, code: "invalid_payload", reason: "total table entries exceed limit" };
@@ -2532,8 +2545,9 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
         if (!isLuaTable(t)) return null;
         const len = luaTableLen(t);
         if (len === 0) return null;
-        const pos = idx === undefined || idx === null ? len : Math.floor(luaToNumber(idx) ?? len);
-        if (pos < 1 || pos > len) return null;
+        const rawPos = idx === undefined || idx === null ? len : luaToNumber(idx);
+        const pos = rawPos === null ? NaN : Math.floor(rawPos);
+        if (!Number.isFinite(pos) || pos < 1 || pos > len) return null;
         const removed = helpers.tableGet(t, pos);
         for (let j = pos; j < len; j++) helpers.tableSet(t, j, helpers.tableGet(t, j + 1));
         helpers.tableSet(t, len, null);
@@ -2646,10 +2660,18 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
         if (x === undefined || x === null) {
           clipRect.x = 0; clipRect.y = 0; clipRect.w = WIDTH; clipRect.h = HEIGHT;
         } else {
-          clipRect.x = Math.max(0, Math.floor(luaToNumber(x) ?? 0));
-          clipRect.y = Math.max(0, Math.floor(luaToNumber(y) ?? 0));
-          clipRect.w = Math.max(0, Math.min(WIDTH - clipRect.x, Math.floor(luaToNumber(w) ?? WIDTH)));
-          clipRect.h = Math.max(0, Math.min(HEIGHT - clipRect.y, Math.floor(luaToNumber(h) ?? HEIGHT)));
+          const rx = luaToNumber(x);
+          const ry = luaToNumber(y);
+          const rw = luaToNumber(w);
+          const rh = luaToNumber(h);
+          const nx = rx !== null && Number.isFinite(rx) ? Math.floor(rx) : 0;
+          const ny = ry !== null && Number.isFinite(ry) ? Math.floor(ry) : 0;
+          const nw = rw !== null && Number.isFinite(rw) ? Math.floor(rw) : WIDTH;
+          const nh = rh !== null && Number.isFinite(rh) ? Math.floor(rh) : HEIGHT;
+          clipRect.x = Math.max(0, Math.min(WIDTH, nx));
+          clipRect.y = Math.max(0, Math.min(HEIGHT, ny));
+          clipRect.w = Math.max(0, Math.min(WIDTH - clipRect.x, nw));
+          clipRect.h = Math.max(0, Math.min(HEIGHT - clipRect.y, nh));
         }
         return null;
       },
