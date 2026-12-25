@@ -198,6 +198,51 @@ class AppGenresAndIconsTest(unittest.TestCase):
             root = ET.fromstring(content)
             self.assertTrue(root.tag.endswith("svg"), f"invalid root tag in {svg_path}: {root.tag}")
 
+    def test_oracle_bespoke_game_icons_preserved_and_validated(self) -> None:
+        meta = json.loads(APP_METADATA_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(
+            icons.BESPOKE_GAME_ICON_IDS,
+            frozenset({"bubble-keep", "ember-quest", "girder-climb", "star-swarm"}),
+        )
+        self.assertTrue(
+            icons.BESPOKE_GAME_ICON_IDS.isdisjoint(icons.HANDCRAFTED_BUILTIN_IDS),
+            "BESPOKE_GAME_ICON_IDS must remain separate from HANDCRAFTED_BUILTIN_IDS",
+        )
+        self.assertEqual(
+            icons.pick_motif({"primaryGenre": "platformer", "genres": ["platformer"], "category": "game"}),
+            "platform",
+        )
+        for app_id in sorted(icons.BESPOKE_GAME_ICON_IDS):
+            self.assertIn(app_id, meta, f"{app_id} must be registered in app-metadata.json")
+            svg_path = ICONS_DIR / f"{app_id}.svg"
+            self.assertIsNone(icons.validate_handcrafted_svg(svg_path, app_id))
+            actual = svg_path.read_text(encoding="utf-8")
+            self.assertNotEqual(
+                actual,
+                icons.render_svg(meta[app_id]),
+                f"{app_id}.svg should remain bespoke, not overwritten by render_svg()",
+            )
+        for genre in ("platformer", "shooter"):
+            svg_path = GENRES_DIR / f"{genre}.svg"
+            self.assertTrue(svg_path.is_file(), f"missing genre SVG: {svg_path}")
+            self.assertTrue(ET.fromstring(svg_path.read_text(encoding="utf-8")).tag.endswith("svg"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            self.assertIsNotNone(icons.validate_handcrafted_svg(tmp_dir / "missing.svg", "missing"))
+            empty = tmp_dir / "empty.svg"
+            empty.write_text("  \n", encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(empty, "empty"))
+            bad_xml = tmp_dir / "bad.svg"
+            bad_xml.write_text("<svg", encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(bad_xml, "bad"))
+            wrong_root = tmp_dir / "root.svg"
+            wrong_root.write_text('<div aria-label="Not SVG"/>', encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(wrong_root, "root"))
+            no_label = tmp_dir / "nolabel.svg"
+            no_label.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+            self.assertIsNotNone(icons.validate_handcrafted_svg(no_label, "nolabel"))
+
     def test_oracle_enrich_screenshot_gating_and_asset_validation(self) -> None:
         manifest = {
             "app": {"name": "Shot Test", "description": "Arcade test game"},
