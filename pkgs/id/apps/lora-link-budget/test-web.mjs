@@ -27,14 +27,8 @@ const tenth = (v) => {
   const t = Math.round(Math.abs(v) * 10);
   return `${v < 0 && t > 0 ? "-" : ""}${Math.floor(t / 10).toLocaleString("en-US")}.${t % 10}`;
 };
-// A value whose tenths digit sits on a rounding edge is skipped. The
-// edge widens with the value's size: the app's logarithms agree with
-// Math.log10 to about one part in a million, which at thousands of km
-// is several hundredths of a tenth.
-const nearHalf = (v) => {
-  const tenths = Math.abs(v) * 10;
-  return Math.abs(tenths - Math.floor(tenths) - 0.5) < Math.max(1e-3, tenths * 1e-6);
-};
+const nearHalf = (v) =>
+  Math.abs(Math.abs(v) * 10 - Math.floor(Math.abs(v) * 10) - 0.5) < 1e-3;
 const fspl = (km, mhz) => 20 * Math.log10(km) + 20 * Math.log10(mhz) + 32.4478;
 
 // The worked example from #26020.
@@ -81,8 +75,18 @@ for (let i = 0; i < 150; i++) {
   const usable = budget - loss - fade;
   const range = 10 ** ((usable - 20 * Math.log10(mhz) - 32.4478) / 20) * 1000;
   const shown = out[1 + offset].replace("Free-space range: ", "");
-  if (range >= 1000 && range < 1e8 && !nearHalf(range / 1000))
-    assert.equal(shown, `${tenth(range / 1000)} km`);
+  // The app works in ten-thousandths of a dB, so a distance is good to
+  // about 12 parts per million (ln 10 / 20 x 1e-4 dB): within the shown
+  // tenth for short links, and a tenth or two off at thousands of km.
+  if (range >= 1000 && range < 1e8) {
+    assert.match(shown, /^\d{1,3}(,\d{3})*\.\d km$/);
+    const shownKm = Number(shown.replace(/,/g, "").replace(" km", ""));
+    const want = range / 1000;
+    assert.ok(
+      Math.abs(shownKm - want) <= 0.05 + want * 1.2e-5,
+      `range ${shown} vs ${want.toFixed(4)} km`,
+    );
+  }
   const pl = fspl(km, mhz);
   if (!nearHalf(pl))
     assert.equal(out[2 + offset], `At ${km} km: path loss ${tenth(pl)} dB`);

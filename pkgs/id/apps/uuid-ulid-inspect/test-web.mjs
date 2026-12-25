@@ -27,7 +27,8 @@ for (let round = 0; round < 60; round++) {
   app.update(1, "inspect " + toUuid(v7).toUpperCase());
   let lines = resultLines();
   assert.deepEqual(lines, [`UUID ${toUuid(v7)}`, "Version 7: Unix time, ordered", "Variant: RFC 4122 (RFC 9562)", `Time: ${iso(ms)}`, `Unix milliseconds: ${grouped(ms)}`, `As ULID: ${toUlid(v7)}`]);
-  assert.equal(snapshotBody(app.snapshot()), "inspect " + toUuid(v7));
+  // The v2 snapshot adds a checksum after the command.
+  assert.match(snapshotBody(app.snapshot()), new RegExp(`^v2;inspect ${toUuid(v7)};check \\d+$`));
   app.update(1, "reset");
   app.restore("inspect " + toUuid(v7));
   assert.deepEqual(resultLines(), lines);
