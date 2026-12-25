@@ -2,7 +2,7 @@
 
 ## Worker registry on 2026-12-24
 
-The [platform registry](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pm-stack/platform/workers.json) lists **33 Workers**. It marks 31 in service, with 27 released through GitHub Actions and four released manually. The other two are undeployed prototypes. These are recorded release paths and states. Check the service itself for availability.
+The [platform registry](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pm-stack/platform/workers.json) (`pm-stack/platform/workers.json`) now lists **34 Workers** (up from 33 on 2026-12-24 after registering `pm-search-door`). It marks 32 in service, with 28 released through GitHub Actions and four released manually. The other two are undeployed prototypes. These are recorded release paths and states. Check the service itself for availability.
 
 Use the source directory to find the configuration and entry point for each Worker. The two ID interfaces share one directory but have separate configurations. The mail and Bedside & Away builds generate their deployment manifests. The [registry check](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pm-stack/platform/workers.test.ts) accounts for both generators, ignores the uninstantiated room template and counts the console bootstrap configuration under the same name as the console.
 
@@ -10,6 +10,7 @@ Use the source directory to find the configuration and entry point for each Work
 | -------------------------- | ------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pm-console-edge`          | `pm-stack/console/edge`               | Actions    | Serves the PM console and queues actions for replay when the host is unavailable.                                                                          |
 | `pm-service`               | `pm-stack/pm-service`                 | Actions    | Serves the hosted dashboard and read API behind the console edge. D1 resolves the account, browser session and tenant projections.                         |
+| `pm-search-door`           | `pkgs/pm-search/worker`               | Actions    | Unified PM search door (`pm-search-door-deploy.yml`) querying Atlas, Atlas Ledger snapshots, Drive via `drive-door`, and GitHub; refreshes Drive listings in KV every 10 minutes. |
 | `pm-dispatch-hosted`       | `pm-stack/dispatch-hosted`            | Actions    | Reads dispatch jobs through the D1 gateway, records driver leases and cycles, and schedules a wake-up every 15 minutes.                                    |
 | `message-bridge`           | `pkgs/message-bridge/worker`          | Actions    | Accepts messages from the connectors and exposes their delivery history. See the Fleet book’s `concepts/bridge.md`.                                        |
 | `decision-events`          | `pm-stack/decision-events-worker`     | Actions    | Receives decision activity and streams changes to subscribers by decision set.                                                                             |
@@ -44,7 +45,7 @@ Use the source directory to find the configuration and entry point for each Work
 
 ## A configured Worker outside the registry
 
-The [unified search Worker](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pkgs/pm-search/worker/wrangler.toml) declares `pm-search-door` in `pkgs/pm-search/worker`. It has no entry in the 2026-12-24 registry above. Its configuration alone does not establish deployment status.
+The [unified search Worker](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pkgs/pm-search/worker/wrangler.toml) declares `pm-search-door` in `pkgs/pm-search/worker`. On 2026-12-24 it sat outside the registry; `pm-stack/platform/workers.json` now registers it as `in service`, deployed via GitHub Actions (`pm-search-door-deploy.yml`) at `https://pm-search-door.developing-today.workers.dev`.
 
 `POST /search` queries the configured sources. Service bindings connect it to `drive-door` and `atlas-search`. A scheduled refresh updates the Drive listings in KV every ten minutes. Without caller authentication configured, the service returns HTTP 503. This is a separate service from the dashboard’s `/search` page.
 
