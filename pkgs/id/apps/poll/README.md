@@ -22,9 +22,17 @@ The same line protocol works on every surface:
 - `unvote`: withdraw your ballot
 - `close` and `reopen`: stop or resume voting
 - `reset`: start a new, empty poll
+- `challenge`: start the arcade challenge (below)
+- `answer <n>`: guess the current challenge count (a bare number also works while a round is active)
+- `hint`: buy a hint for the current challenge round
+- `next`: bank a finished challenge set and start a harder one
 - `help`: list the commands
 
 The first participant to configure the poll owns it. Only the owner can change the setup, close, reopen or reset, and the setup is locked once the first ballot is cast so no ballot can come to mean something else. The shared records hold the counts but not who voted for what.
+
+## Arcade challenge
+
+`challenge` starts 5 escalating rounds of deterministic questions about a built-in poll described in each prompt — its method, options and every ballot, numbered from 1 as in the poll view. The answers are computed from those ballots with the same plurality, approval and instant-runoff counting as the poll itself. Each round allows 3 tries: a correct answer scores 100, 60 or 30 points by try, plus a streak bonus of 10 points per consecutive correct round already in the streak. `hint` costs 25 points (once per round) and gives a range and a first step. Reaching 300 points by the end of round 5 wins (`WIN`, otherwise `LOSE`), with a final `Grade: S/A/B/C/D` line; the last try and a short final round raise a `DANGER` warning. `next` banks a finished set's score and starts a harder set. The `[Challenge] [Hint] [Next] [Help]` button row and a goal/score/banked/round/tries/streak HUD show in both the semantic view and stdio. Challenge state is presenter state only — it casts no ballot and leaves the poll untouched — and snapshots taken before a challenge starts are byte-identical to the legacy form, with additive `challenge_*` keys riding along once one has started.
 
 ## Manifest contract (`app.toml`)
 
@@ -38,7 +46,7 @@ The first participant to configure the poll owns it. Only the owner can change t
 ## Build and test
 
 ```sh
-roc test core/main.roc  # 40 inline expects in core/App.roc
+roc test core/main.roc  # 46 inline expects in core/App.roc
 bash program/build.sh   # roc-world module for id serve
 bash web/build.sh       # standalone roc-web-wasm module
 bash stdio/build.sh     # native roc-stdio binary

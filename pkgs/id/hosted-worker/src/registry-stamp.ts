@@ -43,6 +43,16 @@ export const HDR_REGISTRY_CACHED = "x-hosted-registry-cached";
 
 const STAMP = /^[0-9a-f]{32}$/;
 
+/** True when `stamp` matches the canonical 32-character lowercase hex stamp format. */
+export function isValidRegistryStamp(stamp: string): boolean {
+  return STAMP.test(stamp);
+}
+
+/** Effective destination verify max-age for a request based on write/cache routing. */
+export function effectiveVerifyMaxAgeMs(isWrite: boolean, isCachedRoute: boolean): number {
+  return isWrite && isCachedRoute ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : REGISTRY_VERIFY_MAX_AGE_MS;
+}
+
 /** How long a destination trusts a stamp it verified before it reads
  * the central row again (#29625). This is the longest a changed row
  * can go unnoticed by an object that no writer told to drop it. */
@@ -78,6 +88,15 @@ export async function registryStamp(binding: RegistryBinding): Promise<string> {
   return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Counters for observing `RegistryStampCheck` hit rate and coalescing. */
+export interface RegistryStampCheckStats {
+  verifiedHits: number;
+  centralReads: number;
+  coalescedReads: number;
+  staleRejections: number;
+  drops: number;
+}
+
 /** The stamp a destination last verified against the central row.
  * Memory only: an evicted object starts with none and verifies its
  * first stamped request. */
@@ -86,6 +105,11 @@ export class RegistryStampCheck {
   private verifiedAt = 0;
   private dropEpoch = 0;
   private inflight: { epoch: number; promise: Promise<string | null> } | null = null;
+  private verifiedHits = 0;
+  private centralReads = 0;
+  private coalescedReads = 0;
+  private staleRejections = 0;
+  private drops = 0;
 
   /** A verified stamp is trusted for at most `maxAgeMs`; after that
    * the next stamped request is read against the central row again.
@@ -102,6 +126,18 @@ export class RegistryStampCheck {
     this.verified = null;
     this.dropEpoch++;
     this.inflight = null;
+    this.drops++;
+  }
+
+  /** Snapshot of verification hit, read, coalescing, rejection, and drop counters. */
+  stats(): RegistryStampCheckStats {
+    return {
+      verifiedHits: this.verifiedHits,
+      centralReads: this.centralReads,
+      coalescedReads: this.coalescedReads,
+      staleRejections: this.staleRejections,
+      drops: this.drops,
+    };
   }
 
   /** Check a request's stamp. A match no older than `maxAgeMs` (never
@@ -215,6 +251,38 @@ export class RegistryRowCache {
 
   delete(bindingId: string): void {
     this.rows.delete(bindingId);
+  }
+
+  /** Remove all cached entries unconditionally without altering hit/eviction counters. */
+  clear(): void {
+    this.rows.clear();
+  }
+
+  /** Proactively sweep entries whose age is at least `ttlMs` (or all entries if `ttlMs <= 0`),
+   * incrementing `expirations` for each removed entry and returning the number pruned. */
+  pruneExpired(ttlMs: number): number {
+    if (ttlMs <= 0) {
+      const removed = this.rows.size;
+      this.rows.clear();
+      this.expirations += removed;
+      return removed;
+    }
+    const now = this.now();
+    let removed = 0;
+    for (const [bindingId, entry] of this.rows) {
+      if (now - entry.at >= ttlMs) {
+        this.rows.delete(bindingId);
+        this.expirations++;
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Cache hit ratio in `[0, 1]`, or `0` when no lookups have been recorded. */
+  hitRate(): number {
+    const lookups = this.hits + this.misses;
+    return lookups === 0 ? 0 : this.hits / lookups;
   }
 
   get size(): number {

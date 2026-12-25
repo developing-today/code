@@ -191,6 +191,7 @@
     "space-invaders",
     "spades",
     "spider-solitaire",
+    "star-swarm",
     "stix-slice",
     "street-brawler",
     "stunt-bike-trials",
@@ -302,6 +303,7 @@
     "space-invaders",
     "sprite-studio",
     "ssh-viewer",
+    "star-swarm",
     "sticky-didit",
     "stunt-bike-trials",
     "switchback",
@@ -553,6 +555,7 @@
       "space-invaders",
       "spider-solitaire",
       "star-sector-bbs",
+      "star-swarm",
       "tempest-tunnel",
       "tetromino-well",
       "traffic-flow-sim",
@@ -567,6 +570,74 @@
     ],
     "time_trial": [
       "stunt-bike-trials"
+    ]
+  },
+  "lineModeOff": [
+    "ant-colony-sim",
+    "atlas-notes",
+    "bricks",
+    "defender-scroll",
+    "light-trails",
+    "meeting-planner",
+    "pacifism",
+    "paddle-ball",
+    "rhythm-lanes",
+    "space-invaders",
+    "star-swarm",
+    "trio-drop",
+    "twinstick-arena"
+  ],
+  "cliCommands": {
+    "atlas-notes": [
+      "reader",
+      "publish",
+      "grant",
+      "revoke",
+      "search",
+      "inspect",
+      "open",
+      "date",
+      "save-date",
+      "cancel-date",
+      "export",
+      "graph",
+      "cite",
+      "resolve",
+      "card",
+      "review",
+      "confirm",
+      "cancel",
+      "cards",
+      "reveal",
+      "deck",
+      "copy-answer",
+      "forget",
+      "remember",
+      "miss",
+      "day",
+      "progress",
+      "challenge",
+      "answer",
+      "hint",
+      "next",
+      "challenge-snapshot",
+      "challenge-restore"
+    ],
+    "codenames": [
+      "as",
+      "clue",
+      "guess",
+      "end",
+      "reveal"
+    ],
+    "meeting-planner": [
+      "plan",
+      "calendar",
+      "draft",
+      "portable",
+      "review",
+      "prune-expired",
+      "serve"
     ]
   }
 }

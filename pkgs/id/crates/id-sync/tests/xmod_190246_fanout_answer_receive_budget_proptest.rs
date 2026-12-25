@@ -66,7 +66,7 @@ proptest! {
         prop_assert!(matches!(
             c.plan("peer-1", vec!["local".to_owned(), "peer-1".to_owned()]),
             Err(FanoutError::DuplicatePeer(_))
-        ));
+        ), "expected Err(FanoutError::DuplicatePeer)");
         c.plan("peer-2", vec!["local".to_owned(), "peer-2".to_owned()])
             .expect("plan peer-2");
         prop_assert_eq!(c.planned_count(), 2);
@@ -76,7 +76,7 @@ proptest! {
         prop_assert!(matches!(
             c.record_status("peer-1", HopStatus::Answered, 20),
             Err(FanoutError::StatusNeedsResponse(HopStatus::Answered))
-        ));
+        ), "expected Err(FanoutError::StatusNeedsResponse)");
 
         c.record_answer(
             "peer-1",

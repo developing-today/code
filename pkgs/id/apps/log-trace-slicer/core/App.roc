@@ -1,3 +1,4 @@
+import lib.RocText
 import kit.Panel
 import graph.Graph
 import lib.RocJson
@@ -158,14 +159,11 @@ slice_str = |bs, start, end| {
     }
 }
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 13 or b == 10
-
 trim_left_idx : List(U8), U64, U64 -> U64
 trim_left_idx = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         trim_left_idx(bs, i + 1, n)
     } else {
         i
@@ -176,7 +174,7 @@ trim_right_idx : List(U8), U64, U64 -> U64
 trim_right_idx = |bs, s, e| {
     if e <= s {
         s
-    } else if is_space(List.get(bs, e - 1) ?? 0) {
+    } else if RocText.is_space(List.get(bs, e - 1) ?? 0) {
         trim_right_idx(bs, s, e - 1)
     } else {
         e
@@ -201,7 +199,7 @@ scan_non_space : List(U8), U64, U64 -> U64
 scan_non_space = |bs, i, n| {
     if i >= n {
         n
-    } else if is_space(List.get(bs, i) ?? 0) {
+    } else if RocText.is_space(List.get(bs, i) ?? 0) {
         i
     } else {
         scan_non_space(bs, i + 1, n)
@@ -443,7 +441,7 @@ scan_json_atom_end = |bs, i, n| {
         n
     } else {
         b = List.get(bs, i) ?? 0
-        if b == 44 or b == 125 or is_space(b) {
+        if b == 44 or b == 125 or RocText.is_space(b) {
             i
         } else {
             scan_json_atom_end(bs, i + 1, n)
@@ -611,7 +609,7 @@ scan_key_end = |bs, i, n| {
         n
     } else {
         b = List.get(bs, i) ?? 0
-        if b == 61 or is_space(b) {
+        if b == 61 or RocText.is_space(b) {
             i
         } else {
             scan_key_end(bs, i + 1, n)

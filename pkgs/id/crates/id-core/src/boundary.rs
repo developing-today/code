@@ -1147,13 +1147,11 @@ mod tests {
                     .filter(|sources| !sources.is_empty())
                     .collect();
                 let sources_compatible = restricted.is_empty()
-                    || restricted
+                    || !restricted
                         .iter()
                         .fold(restricted[0].clone(), |acc, sources| {
                             acc.intersection(sources).cloned().collect::<BTreeSet<String>>()
-                        })
-                        .len()
-                        > 0;
+                        }).is_empty();
 
                 match effective(Some(&server_d), Some(&world_d), Some(&user_d)) {
                     Ok(eff) => {

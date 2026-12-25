@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import sim.BitBoard
 import sim.SimSnapshot
@@ -45,12 +46,6 @@ Game := {}.{
 
 grid_cells : U64
 grid_cells = 64
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 init_round : U64, U64, U64, U64, U64 -> Model
 init_round = |seed, round, wins, rival_wins, total_score| {
@@ -284,7 +279,7 @@ update = |model, _pid, raw| {
     else if Str.contains(command, "time.tick") { advance(model) }
     else if command == "tick" or command == "." { advance(model) }
     else if Str.starts_with(command, "step ") {
-        arg = bytes_to_str(List.drop_first(Str.to_utf8(command), 5))
+        arg = RocText.text_of(List.drop_first(Str.to_utf8(command), 5))
         n = parse_step_n(Str.trim(arg))
         if n > 0 { List.fold(indices(n), model, |m, _| advance(m)) } else { model }
     }
@@ -311,7 +306,7 @@ sign_sa2 : Str -> Str
 sign_sa2 = |body| {
     bs = Str.to_utf8(body)
     chk = SimSnapshot.hex_u64(SimSnapshot.fnv1a64(bs))
-    "${bytes_to_str(bs)}|${chk}"
+    "${RocText.text_of(bs)}|${chk}"
 }
 
 snapshot : Model -> Str
@@ -349,7 +344,7 @@ is_lower_hex : List(U8) -> Bool
 is_lower_hex = |bs| List.all(bs, |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102))
 
 number_b : List(U8) -> U64
-number_b = |bs| if List.len(bs) > 20 { grid_cells } else { U64.from_str(bytes_to_str(bs)) ?? grid_cells }
+number_b = |bs| if List.len(bs) > 20 { grid_cells } else { U64.from_str(RocText.text_of(bs)) ?? grid_cells }
 
 parse_cells_b : List(U8) -> List(U64)
 parse_cells_b = |bs|
@@ -375,7 +370,7 @@ restore = |text| {
         body_b = List.sublist(bytes, { start: 0, len: sep_idx })
         if (List.get(bytes, sep_idx) ?? 0) != 124
             or !is_lower_hex(chk_b)
-            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != bytes_to_str(chk_b)
+            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != RocText.text_of(chk_b)
         {
             init(0)
         } else {
@@ -391,9 +386,9 @@ restore = |text| {
                         player: parse_snake_b(pd_b, ps_b, pb_b),
                         rival: parse_snake_b(rd_b, rs_b, rb_b),
                         pellet: number_b(pellet_b),
-                        outcome: bytes_to_str(out_b),
+                        outcome: RocText.text_of(out_b),
                     }
-                    if valid(model) and snapshot(model) == bytes_to_str(bytes) { model } else { init(0) }
+                    if valid(model) and snapshot(model) == RocText.text_of(bytes) { model } else { init(0) }
                 }
                 _ => init(0)
             }

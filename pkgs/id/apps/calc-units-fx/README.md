@@ -20,6 +20,7 @@ The same line protocol works on every surface:
 - `pinned`: go back to the pinned table
 - `units`: list unit names
 - `clear`: clear the tape
+- `play` (also `start`/`begin`/`next`/`again`), `guess <n>` or a bare `<n>`, `hint`/`clue`, `undo`, `quit`, `score`: the conversion challenge below
 
 Units: `m km cm mm um in ft yd mi nmi`, `kg g mg t lb oz st`, `s ms min h hr day wk`, `L mL gal qt` (US gallon and quart), `ha acre`, `J kJ cal kcal Wh kWh`, `W kW`, `N`, `Pa kPa bar atm`, `Hz`, `degC degF K`, and currency codes.
 
@@ -29,6 +30,10 @@ Input and arithmetic bounds enforced in `core/App.roc`:
 - Intermediate and final `Dec` magnitudes are bounded at `10^19` (`ERROR overflow`).
 - The conversion tape retains at most the `8` most recent entries.
 
+## Conversion challenge
+
+`play` starts a 6-round arcade challenge on top of the calculator: guess each conversion as a whole number within the round's tolerance — 10 mi to km (±1), 100 degC to degF (±5), 5 ft to cm (±5), 100 USD to EUR at the pinned rate (±3), 60 mi/h to km/h (±2), and 2 kWh to kJ (±100). You have 3 lives with 3 tries each; a wrong guess says higher or lower, and running out of tries costs a life. Each round allows 2 hints (the conversion rule, then a range), each −15 from that round's award of `100*level + 25*(tries-1) + 10*streak - 15*hints` — a perfect first-try run scores 2550. `undo` steps back one game move, `quit` leaves with your score, and `score` reports the state. While a round is live the calculator is paused (`GAME PAUSED …`); `help` and `reset` still work, and quitting, winning or losing hands the calculator back. With no game running the app is exactly the plain calculator.
+
 ## Currency rates
 
 The app carries the ECB euro foreign exchange reference rates of 2026-12-09 (29 currencies plus EUR) and always shows where its rates come from: `pinned ECB 2026-12-09 (offline)`, plus any codes supplied with `rate`. Currency results are shown to two decimals.
@@ -37,13 +42,13 @@ The calculator family design marks this app L5 (optional `http.fetch`, degrading
 
 ## Records and snapshots
 
-- `records` emits JSON with `app_id` (`"calc-units-fx"`), `rates_source` (`"ECB euro reference rates"`), `rates_date` (`"2026-12-09"`), `rates_mode` (`"pinned"` or `"pinned+supplied"`), `supplied` (array of `{ code, per_eur }`), and `tape` (array of `{ input, result }`).
-- `snapshot` emits JSON `{ steps, supplied, tape }`.
-- `restore` decodes JSON, falls back to `init(0)` on malformed JSON, keeps the last `8` tape entries with non-empty `input`, replays valid `supplied` overrides against the pinned table, and sets `last_msg` to `"RESTORED"`.
+- `records` emits JSON with `app_id` (`"calc-units-fx"`), `rates_source` (`"ECB euro reference rates"`), `rates_date` (`"2026-12-09"`), `rates_mode` (`"pinned"` or `"pinned+supplied"`), `supplied` (array of `{ code, per_eur }`), `tape` (array of `{ input, result }`), and `game` (`{ level, score, lives, tries, streak, status }`, status 0 = no game, 1 = playing, 2 = won, 3 = lost).
+- `snapshot` emits JSON `{ steps, supplied, tape, game_level, game_score, game_lives, game_tries, game_hints, game_streak, game_status, game_prev_*, game_has_prev }` (the `game_prev_*`/`game_has_prev` fields carry the one-step undo state).
+- `restore` decodes JSON, falls back to `init(0)` on malformed JSON, keeps the last `8` tape entries with non-empty `input`, and replays valid `supplied` overrides against the pinned table. Legacy snapshots without game keys restore as the plain calculator with `last_msg` `"RESTORED"`; a mid-challenge snapshot restores the round and re-shows its prompt (won/lost snapshots show the final score).
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 48 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 80 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-units-fx/core/main.roc

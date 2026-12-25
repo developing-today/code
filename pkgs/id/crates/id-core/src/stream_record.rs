@@ -361,7 +361,7 @@ impl StreamDescriptor {
         })?;
         let final_ref = fields
             .optional("final_ref")
-            .map(|value| content_id_from_value(value))
+            .map(content_id_from_value)
             .transpose()?;
         if state == StreamState::Completed && final_ref.is_none() {
             return Err(StreamError::malformed(
@@ -764,7 +764,7 @@ impl TerminalRecord {
             )?),
             final_ref: fields
                 .optional("final_ref")
-                .map(|value| content_id_from_value(value))
+                .map(content_id_from_value)
                 .transpose()?,
             signer: fields.digest("signer")?,
             signature,

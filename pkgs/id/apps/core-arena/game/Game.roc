@@ -1,3 +1,4 @@
+import lib.RocText
 import replay.Overlay
 import roguelike.RunHistory
 
@@ -532,12 +533,6 @@ parse_script = |raw| {
 # Pure UTF-8 ASCII helpers
 # ---------------------------------------------------------------------------
 
-as_str : List(U8) -> Str
-as_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 is_space_byte : U8 -> Bool
 is_space_byte = |b| b == 32 or b == 9 or b == 13 or b == 10
 
@@ -566,16 +561,16 @@ trim_ascii = |s| {
     bytes = Str.to_utf8(s)
     start = trim_bytes_start(bytes, 0)
     end = trim_bytes_end(bytes, List.len(bytes))
-    if end <= start { "" } else { as_str(List.sublist(bytes, { start, len: end - start })) }
+    if end <= start { "" } else { RocText.text_of(List.sublist(bytes, { start, len: end - start })) }
 }
 
 to_lower_ascii : Str -> Str
 to_lower_ascii = |s|
-    as_str(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+    RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 to_upper_ascii : Str -> Str
 to_upper_ascii = |s|
-    as_str(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+    RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 split_byte : Str, U8 -> List(Str)
 split_byte = |s, sep| split_byte_loop(Str.to_utf8(s), sep, 0, [], [])
@@ -583,11 +578,11 @@ split_byte = |s, sep| split_byte_loop(Str.to_utf8(s), sep, 0, [], [])
 split_byte_loop : List(U8), U8, U64, List(U8), List(Str) -> List(Str)
 split_byte_loop = |bytes, sep, idx, cur, out| {
     if idx >= List.len(bytes) {
-        List.append(out, as_str(cur))
+        List.append(out, RocText.text_of(cur))
     } else {
         b = List.get(bytes, idx) ?? 0
         if b == sep {
-            split_byte_loop(bytes, sep, idx + 1, [], List.append(out, as_str(cur)))
+            split_byte_loop(bytes, sep, idx + 1, [], List.append(out, RocText.text_of(cur)))
         } else {
             split_byte_loop(bytes, sep, idx + 1, List.append(cur, b), out)
         }
@@ -1382,7 +1377,7 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    as_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
