@@ -4,11 +4,11 @@
 
 Enter yearly income in dollars (0.01-999999.99), a whole rent-rule percentage (1-100), a deposit in whole months of rent (0-12), fees in dollars (0-999999.99), and a monthly saving in dollars (0.01-999999.99). The ceiling rounds down to the cent; the savings timeline rounds up to whole months. Add extra deposit months if your lease also prepays the last month.
 
-Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
+Use `example` for the sample; `reset` keeps your setup (see challenge mode). Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
 
 ## Challenge mode
 
-Type `challenge` (or tap `[Challenge]`) for a 5-round arcade game with escalating, deterministic scenarios: a rent ceiling, a move-in total, months to save, then exact-to-the-cent move-in totals. Answer each round with `answer <amount>` (e.g. `answer 1200`, `answer 10499.99`). A correct answer scores 100 x round plus a 25-point-per-streak bonus; a wrong answer loses the round, resets your streak and costs 50 points (`DANGER` feedback shows the correct amount). `hint` costs 30 points, `next` escalates to the following round (it refuses mid-round), and finishing round 5 gives an overall grade (S/A/B/C/D; a flawless run scores 1750 for grade S). The view shows a goal/score line and a `[Challenge] [Next] [Hint] [Help] [Reset]` button row. Challenge state is encoded in the snapshot as a canonical `challenge <round> <score> <streak> <wins> <phase>` suffix (omitted while idle), so snapshots round-trip mid-game and legacy snapshots still restore; the calculator itself is unchanged.
+Type `challenge` (or tap `[Challenge]`) for a 5-round arcade game with escalating scenarios dealt from the session seed: a rent ceiling, a move-in total, months to save, then exact-to-the-cent move-in totals. The view shows a `GOAL:` line, score/lives/streak/wins/hints, a `DANGER:` line on your last life, and a state-aware `Buttons:` row whose labels work typed exactly (case and brackets included). Answer each round with `answer <amount>` or a bare amount; a correct answer scores 100 x round plus a 25-point-per-streak bonus, a wrong answer costs 50 points and one of 3 lives, and finishing (or losing) the set gives a grade (S/A/B/C/D; a flawless set scores 1750). `hint` gives the formula only -- never an intermediate amount -- costs 30 points, is capped at 3 per set, and any cost you cannot pay from points earned this set becomes debt that later correct answers pay off first, so hints and wrong guesses are never free and retrying cannot refund them. While a round is active the calculator and workspace (including undo/redo and exports) are locked and their results masked, so they cannot answer for you; invalid commands and extra words get a loud `ERROR:` and cost nothing. `next` after a win banks your score into a harder set; `next` after a loss retries the set at the banked score with new numbers (debt and hints used carry over); `reset` keeps your calculator setup, workspace and banked score and restarts the set with new numbers; `quit`/`off` ends the game and also advances the numbers, so revealed answers never replay. Challenge state is encoded in the snapshot as a canonical `challenge <set> <round> <score> <lives> <streak> <wins> <banked> <phase> <hints> <debt> <seed>` suffix (a bare `seed <n>` while idle with a nonzero seed), so snapshots round-trip mid-game, older snapshot forms still restore, and inconsistent/forged suffixes are rejected; the calculator itself is unchanged.
 
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
 
@@ -21,7 +21,7 @@ Declared in `app.toml` (`id = "rent-affordability"`, `version = "0.1.0"`, `prima
 - **Build & test:** From `pkgs/id/apps/rent-affordability/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 34 inline expect checks in core/App.roc
+roc test core/main.roc  # 42 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/rent-affordability.wasm
 bash web/build.sh       # outputs web/rent-affordability-web.wasm
 bash stdio/build.sh     # outputs stdio/rent-affordability-stdio

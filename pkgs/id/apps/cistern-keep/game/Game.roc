@@ -21,6 +21,10 @@ Model : {
     # by restore replay, hints/refusals restore blank-ish (the
     # replayed advance summary), like show_help.
     note : Str,
+    # Transient reset guard: a mid-season reset must be sent twice,
+    # so one stray press cannot wipe a run. Never in the snapshot;
+    # a restored game always starts disarmed.
+    reset_armed : Bool,
 }
 
 Game := {}.{
@@ -44,6 +48,7 @@ init = |seed| {
     shift: seed % 4, pos: 0, gates: 0, tanks: [4, 4, 4, 4],
     basin: 0, night: 0, rain: 0, spilled: 0, drawn: 0,
     phase: "in_progress", dry: "", journal: "", show_help: Bool.False, note: "",
+    reset_armed: Bool.False,
 }
 
 sites : List(U64)
@@ -138,15 +143,15 @@ advance = |m| {
 normalize : Str -> Str
 normalize = |raw_key| {
     key = RocText.lowercase(Str.trim(raw_key))
-    if key == "^" or key == "up" { "w" }
-    else if key == "<" or key == "left" { "a" }
-    else if key == "v" or key == "down" { "s" }
-    else if key == ">" or key == "right" { "d" }
-    else if key == "gate" or key == "toggle" or key == "enter" or key == "x gate" or raw_key == " " { "x" }
-    else if key == "night" or key == "advance" or key == "commit" or key == "next night" or key == "z next night" { "z" }
+    if key == "^" or key == "up" or key == "arrowup" { "w" }
+    else if key == "<" or key == "left" or key == "arrowleft" { "a" }
+    else if key == "v" or key == "down" or key == "arrowdown" { "s" }
+    else if key == ">" or key == "right" or key == "arrowright" { "d" }
+    else if key == "gate" or key == "toggle" or key == "toggle gate" or key == "enter" or key == "return" or key == "space" or key == "x gate" or raw_key == " " { "x" }
+    else if key == "night" or key == "advance" or key == "advance night" or key == "commit" or key == "commit night" or key == "end night" or key == "end turn" or key == "next night" or key == "z next night" { "z" }
     else if key == "hint" or key == "tip" { "hint" }
     else if key == "restart" or key == "retry" { "reset" }
-    else if key == "new" { "next" }
+    else if key == "new" or key == "new game" or key == "play again" { "next" }
     else { key }
 }
 
@@ -185,18 +190,44 @@ remaining_need = |m, p|
         if n >= m.night { acc + (if busy(m.shift, n) == p { 2 } else { 1 }) } else { acc }
     )
 
+# Districts whose tank alone cannot cover the remaining draws, and
+# by how much in total. In the drought the basin is the only inflow
+# left, so a shortfall larger than the basin is mathematically lost,
+# and a shortfall split across two districts needs both gates open
+# (one gate alone would strand the other district).
+short_names : Model -> Str
+short_names = |m|
+    List.fold(sites, "", |acc, p|
+        if amount(m.tanks, p) < remaining_need(m, p) {
+            if acc == "" { name(p) } else { "${acc}, ${name(p)}" }
+        } else { acc }
+    )
+
+short_count : Model -> U64
+short_count = |m|
+    List.fold(sites, 0, |n, p|
+        if amount(m.tanks, p) < remaining_need(m, p) { n + 1 } else { n }
+    )
+
+shortfall : Model -> U64
+shortfall = |m|
+    List.fold(sites, 0, |acc, p|
+        if amount(m.tanks, p) < remaining_need(m, p) {
+            acc + (remaining_need(m, p) - amount(m.tanks, p))
+        } else { acc }
+    )
+
 hint_text : Model -> Str
 hint_text = |m|
     if m.phase == "dry" { "Hint: ${m.dry} went dry on night ${m.night.to_str()}. Reset retries this festival schedule; next tries a new offset. On wet nights open three gates and rest the district just before tonight's festival in the rotation." }
     else if m.phase == "survived" { "Hint: keep saved with grade ${grade(m)}. Next starts a new festival schedule; reset replays this one for a zero-spill 224." }
-    else if danger_names(m) != "" { "Hint: ${danger_names(m)} cannot pay tonight. Open that gate and rest another district - fewer open gates means a bigger share each (three open carry 2 each, two open carry 3 each)." }
+    else if danger_names(m) != "" { "Hint: ${danger_names(m)} cannot pay tonight. Open the danger gate(s) first and rest a district that can pay - fewer open gates means a bigger share each (three open carry 2 each, two open carry 3 each)." }
     else if m.night >= 8 {
-        short = List.fold(sites, "", |first, p|
-            if first == "" and amount(m.tanks, p) < remaining_need(m, p) { name(p) } else { first }
-        )
-        if short == "" { "Hint: drought math checks out - every tank covers its remaining draws. Commit the night and ride it out." }
-        else if m.basin > 0 { "Hint: ${short} is short for the drought. Open only its gate so the basin's ${m.basin.to_str()} unit(s) route there, then commit." }
-        else { "Hint: ${short} cannot cover the remaining drought draws and the basin is empty. This schedule is lost - reset and stock 5+ everywhere by night 9." }
+        if shortfall(m) == 0 { "Hint: drought math checks out - every tank covers its remaining draws. Commit the night and ride it out." }
+        else if shortfall(m) > m.basin { "Hint: ${short_names(m)} cannot cover the remaining drought draws - short ${shortfall(m).to_str()} unit(s) with only ${m.basin.to_str()} in the basin and no rain left. This schedule is lost - reset (twice) and stock 5+ everywhere by night 9." }
+        else if short_count(m) == 2 and shortfall(m) == 2 { "Hint: ${short_names(m)} are each short for the drought. Open both their gates and no others, so the basin's ${m.basin.to_str()} units split 1 each, then commit." }
+        else if short_count(m) == 1 { "Hint: ${short_names(m)} is short for the drought. Open only its gate so the basin's ${m.basin.to_str()} unit(s) route there, then commit." }
+        else { "Hint: ${short_names(m)} cannot cover the remaining drought draws and the basin cannot split to cover them all. This schedule is lost - reset (twice) and stock 5+ everywhere by night 9." }
     } else {
         rest = busy(m.shift, m.night + 3)
         if open_count(m) == 3 and !opened(m.gates, rest) { "Hint: textbook setup - three gates open, ${name(rest)} resting before tonight's festival at ${name(busy(m.shift, m.night))}. Commit the night; aim for 5+ in every tank by night 9." }
@@ -206,22 +237,54 @@ hint_text = |m|
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = normalize(raw_key)
-    if key == "reset" { init(m.shift) }
-    else if key == "help" or key == "?" { { ..m, show_help: !m.show_help } }
-    else if key == "hint" { { ..m, note: hint_text(m), show_help: Bool.False } }
+    # Feedback notes are never echoed input: a typed bracket label
+    # must not forge a second button row in the view.
+    unknown_note =
+        if m.phase == "in_progress" { "Unknown command. Use WASD or arrows to select, X gate, Z next night, hint, ? help, reset." }
+        else { "Unknown command. Season over: send next for a new schedule, reset to replay this one, hint, or ? help." }
+    # Moving keeps a hint on screen while you navigate to act on it;
+    # toggling a gate acts on it, so a hint/refusal note goes stale
+    # and clears. An armed-reset warning clears on any other command.
+    move_note = if m.reset_armed { "" } else { m.note }
+    toggle_note =
+        if m.reset_armed or Str.contains(m.note, "Hint:") or Str.contains(m.note, "Next is") { "" }
+        else { m.note }
+    # Empty submits and host JSON payloads are noise, not commands:
+    # stay silent and leave even an armed reset untouched.
+    if key == "" or Str.contains(key, "{") { m }
+    else if key == "reset" {
+        if m.phase == "in_progress" and m.night > 0 and !m.reset_armed {
+            { ..m, reset_armed: Bool.True, show_help: Bool.False, note: "Reset armed: night ${m.night.to_str()}/12 and score ${score(m).to_str()} would be lost. Send reset again to restart this schedule, or any other command to keep playing." }
+        } else {
+            init(m.shift)
+        }
+    }
+    else if key == "help" or key == "?" { { ..m, show_help: !m.show_help, reset_armed: Bool.False, note: move_note } }
+    else if key == "hint" { { ..m, note: hint_text(m), show_help: Bool.False, reset_armed: Bool.False } }
     else if key == "next" and m.phase != "in_progress" { init(m.shift + 1) }
-    else if key == "next" { { ..m, note: "Next is for after night 12 or a dry tank - finish this schedule first, or reset to restart it.", show_help: Bool.False } }
-    else if m.phase != "in_progress" { m }
-    else if key == "w" and m.pos >= 2 { { ..m, pos: m.pos - 2, show_help: Bool.False } }
-    else if key == "s" and m.pos < 2 { { ..m, pos: m.pos + 2, show_help: Bool.False } }
-    else if key == "a" and m.pos % 2 == 1 { { ..m, pos: m.pos - 1, show_help: Bool.False } }
-    else if key == "d" and m.pos % 2 == 0 { { ..m, pos: m.pos + 1, show_help: Bool.False } }
+    else if key == "next" { { ..m, note: "Next is for after night 12 or a dry tank - finish this schedule first, or reset (twice mid-season) to restart it.", show_help: Bool.False, reset_armed: Bool.False } }
+    else if key == "undo" { { ..m, note: "No undo: gates retoggle freely before you commit a night. After a committed night, reset (twice mid-season) restarts the schedule.", show_help: Bool.False, reset_armed: Bool.False } }
+    else if key == "quit" or key == "q" or key == "exit" { { ..m, note: "No quit command here: the snapshot saves the season as it stands. Finish it, reset it, or send next after the end.", show_help: Bool.False, reset_armed: Bool.False } }
+    else if m.phase != "in_progress" {
+        if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "z" {
+            { ..m, note: "Season over: gates and nights no longer move. Send next for a new schedule, reset to replay this one, or hint for advice.", show_help: Bool.False, reset_armed: Bool.False }
+        } else {
+            { ..m, note: unknown_note, show_help: Bool.False, reset_armed: Bool.False }
+        }
+    }
+    else if key == "w" and m.pos >= 2 { { ..m, pos: m.pos - 2, show_help: Bool.False, reset_armed: Bool.False, note: move_note } }
+    else if key == "s" and m.pos < 2 { { ..m, pos: m.pos + 2, show_help: Bool.False, reset_armed: Bool.False, note: move_note } }
+    else if key == "a" and m.pos % 2 == 1 { { ..m, pos: m.pos - 1, show_help: Bool.False, reset_armed: Bool.False, note: move_note } }
+    else if key == "d" and m.pos % 2 == 0 { { ..m, pos: m.pos + 1, show_help: Bool.False, reset_armed: Bool.False, note: move_note } }
+    else if key == "w" or key == "a" or key == "s" or key == "d" {
+        { ..m, note: "Edge of the panel: no district that way from ${name(m.pos)}. Selection stays on ${name(m.pos)}.", show_help: Bool.False, reset_armed: Bool.False }
+    }
     else if key == "x" {
         gates = if opened(m.gates, m.pos) { m.gates - bit(m.pos) } else { m.gates + bit(m.pos) }
-        { ..m, gates: gates, show_help: Bool.False }
+        { ..m, gates: gates, show_help: Bool.False, reset_armed: Bool.False, note: toggle_note }
     }
-    else if key == "z" { { ..advance(m), show_help: Bool.False } }
-    else { m }
+    else if key == "z" { { ..advance(m), show_help: Bool.False, reset_armed: Bool.False } }
+    else { { ..m, note: unknown_note, show_help: Bool.False, reset_armed: Bool.False } }
 }
 
 gate : Model, List(U64), U64 -> Str
@@ -229,7 +292,9 @@ gate = |m, flow, p| {
     symbol = if opened(m.gates, p) { "v" } else { "-" }
     mark = if p == m.pos { "*${symbol}*" } else { " ${symbol} " }
     fest = if m.phase == "in_progress" and p == busy(m.shift, m.night) { "*" } else { "" }
-    "${mark} ${name(p)}${fest} +${amount(flow, p).to_str()} -${need(m, p).to_str()}"
+    level = amount(m.tanks, p) + amount(flow, p)
+    after = level - least(need(m, p), level)
+    "${mark} ${name(p)}${fest} +${amount(flow, p).to_str()} -${need(m, p).to_str()} =${after.to_str()}"
 }
 
 gauge : U64 -> Str
@@ -247,32 +312,50 @@ view = |m| {
     title = "CISTERN KEEP   ${m.night.to_str()}/12 nights   SCORE ${score(m).to_str()}/224"
     goal = "Goal: pay every district for 12 nights. Rain stops after night 8 - stock 5+ in every tank for the drought. Perfect score 224 (zero spill)."
     festival = if m.phase == "in_progress" { "Festival tonight: ${name(busy(m.shift, m.night))} (draws 2)" } else { "Season over" }
-    header = "Rain +${rain.to_str()}   Basin ${m.basin.to_str()}/2   Spilled ${m.spilled.to_str()}   ${festival}"
+    left = m.basin + rain - total(flow)
+    basin_tomorrow = least(2, left)
+    spill_tonight = left - basin_tomorrow
+    basin_text =
+        if m.phase == "in_progress" { "Basin ${m.basin.to_str()}/2 -> ${basin_tomorrow.to_str()} tomorrow" }
+        else { "Basin ${m.basin.to_str()}/2" }
+    spill_text =
+        if m.phase == "in_progress" { "Spilled ${m.spilled.to_str()} (grade pace ${grade(m)})" }
+        else { "Spilled ${m.spilled.to_str()}" }
+    header = "Rain +${rain.to_str()}   ${basin_text}   ${spill_text}   ${festival}"
     row = |p| {
         gates = "${gate(m, flow, p)}    ${gate(m, flow, p + 1)}"
         bars = "${gauge(amount(m.tanks, p))}   ${gauge(amount(m.tanks, p + 1))}"
         "${gates}\n${bars}"
     }
     danger = danger_names(m)
-    spill_tonight = {
-        left = m.basin + rain - total(flow)
-        if left > 2 { left - 2 } else { 0 }
-    }
-    low_stock = List.fold(sites, "", |first, p|
-        if first == "" and amount(m.tanks, p) < 5 { name(p) } else { first }
+    low_stock = List.fold(sites, "", |acc, p|
+        if amount(m.tanks, p) < 5 {
+            if acc == "" { name(p) } else { "${acc}, ${name(p)}" }
+        } else { acc }
     )
+    stored = total(m.tanks) + m.basin
+    owed = 5 * (12 - m.night)
+    # Help is its own line below: it must never mask a verdict, a
+    # DANGER, or a warning. Win/lose-relevant warnings (drought
+    # shortfall, low stock) outrank the grade-only spill warning,
+    # and low stock plus spill are reported together, not either/or.
     report =
-        if m.show_help { "Help: turn-based puzzle. Rain enters, open gates split up to 6 evenly, basin holds 2, then districts draw (festival draws 2). Stock 5+ each before the drought. Send ? to close." }
-        else if m.phase == "dry" { "YOU LOSE - ${m.dry} went dry on night ${m.night.to_str()}. Final score ${score(m).to_str()}/224, grade ${grade(m)}. Reset retries this schedule; next tries a new festival offset." }
+        if m.phase == "dry" { "YOU LOSE - ${m.dry} went dry on night ${m.night.to_str()}. Final score ${score(m).to_str()}/224, grade ${grade(m)}. Reset retries this schedule; next tries a new festival offset." }
         else if m.phase == "survived" { "YOU WIN - keep saved! Final score ${score(m).to_str()}/224, grade ${grade(m)} (${m.spilled.to_str()} spilled). Next starts a new schedule; reset replays this one." }
-        else if danger != "" { "DANGER: ${danger} goes dry tonight - open its gate and rest another district!" }
+        else if danger != "" { "DANGER: ${danger} cannot pay tonight - open the danger gate(s) and rest another district!" }
+        else if m.night >= 8 and shortfall(m) > m.basin { "DOOMED: ${short_names(m)} short ${shortfall(m).to_str()} unit(s) for the remaining draws with only ${m.basin.to_str()} in the basin - no rain is coming. Stored ${stored.to_str()}, still owed ${owed.to_str()}. Reset (twice) to retry, or play it out." }
+        else if m.night >= 8 and shortfall(m) > 0 { "WARNING: ${short_names(m)} short ${shortfall(m).to_str()} unit(s) for the drought - route the basin's ${m.basin.to_str()} unit(s) there tonight. Stored ${stored.to_str()}, still owed ${owed.to_str()}." }
+        else if m.night == 11 { "Final night! Pay all four draws. Stored ${stored.to_str()}, still owed ${owed.to_str()}." }
+        else if m.night >= 8 { "DROUGHT: no more rain - ${(12 - m.night).to_str()} night(s) left on stored water. Stored ${stored.to_str()}, still owed ${owed.to_str()}. Festival tonight at ${name(busy(m.shift, m.night))}." }
+        else if m.night >= 6 and low_stock != "" and spill_tonight > 0 { "WARNING: ${low_stock} below drought stock (5 by night 9), and ${spill_tonight.to_str()} unit(s) will spill tonight. Wet nights left: ${(8 - m.night).to_str()}. Next double draw at ${name(busy(m.shift, m.night + 1))}." }
+        else if m.night >= 6 and low_stock != "" { "WARNING: ${low_stock} below drought stock (5 by night 9). Wet nights left: ${(8 - m.night).to_str()}. Next double draw at ${name(busy(m.shift, m.night + 1))}." }
         else if spill_tonight > 0 { "WARNING: ${spill_tonight.to_str()} unit(s) will spill tonight. Spill is the only thing between you and a perfect 224." }
-        else if m.night == 11 { "Final night! Pay all four draws." }
-        else if m.night >= 8 { "DROUGHT: no more rain - ${(12 - m.night).to_str()} night(s) left on stored water. Festival tonight at ${name(busy(m.shift, m.night))}." }
-        else if m.night >= 6 and low_stock != "" { "WARNING: ${low_stock} is below drought stock (5 by night 9). Wet nights left: ${(8 - m.night).to_str()}. Next double draw at ${name(busy(m.shift, m.night + 1))}." }
         else { "Wet season: rain through night 8, then drought. Next double draw at ${name(busy(m.shift, m.night + 1))}." }
+    help_line =
+        if m.show_help { "Help: turn-based puzzle. Rain enters, open gates split up to 6 evenly, basin holds 2, then districts draw (festival draws 2). Stock 5+ each before the drought. Hint advises; reset twice mid-season restarts; next after the end starts a new schedule. Send ? to close.\n" }
+        else { "" }
     note_line = if m.note == "" { "" } else { "${m.note}\n" }
-    rules = "+in -draw   v open   - shut   * festival (draws 2)   *v* selected\nSplit up to 6 evenly. Tanks hold 9. Three open gates carry 2 each."
+    rules = "+in -draw =after   v open   - shut   * festival (draws 2)   *v* selected\nSplit up to 6 evenly. Tanks hold 9. Three open gates carry 2 each."
     controls = "Controls: WASD/arrows select  X gate  Z next night  hint  ? help  reset  next (after the end)"
     # Declared button row for the host default-controls deck: every
     # label lowercased is a command update accepts, and square
@@ -280,7 +363,7 @@ view = |m| {
     buttons =
         if m.phase == "in_progress" { "[^] [<] [v] [>] [Gate] [Night] [Hint] [Help] [Reset]" }
         else { "[next] [Reset] [Hint] [Help]" }
-    "${title}\n${goal}\n${header}\n${row(0)}\n${row(2)}\n${report}\n${note_line}${rules}\n${controls}\n${buttons}"
+    "${title}\n${goal}\n${header}\n${row(0)}\n${row(2)}\n${report}\n${help_line}${note_line}${rules}\n${controls}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -301,6 +384,9 @@ records = |m| {
 
 # C1, weather offset, cursor, two digits per committed mask and the
 # pending setting. Cursor movement and toggles never grow the save.
+# Help, hint/refusal notes, and an armed reset are transient and
+# never enter the save, so legacy C1 saves restore exactly as before
+# and a forged save cannot smuggle any of them in.
 snapshot : Model -> Str
 snapshot = |m| "C1${m.shift.to_str()}${m.pos.to_str()}${m.journal}${mask_text(m.gates)}"
 
@@ -365,7 +451,12 @@ expect {
     high = { ..start, basin: 8, gates: 3, tanks: [9, 7, 3, 2] }
     route(high) == [0, 2, 0, 0]
 }
-expect play(init(0), "awxxq") == init(0)
+expect {
+    fumbled = play(init(0), "awxxq")
+    fumbled.pos == 0 and fumbled.gates == 0 and fumbled.night == 0
+        and snapshot(fumbled) == snapshot(init(0))
+        and Str.contains(fumbled.note, "No quit command")
+}
 expect update(init(0), 0, "{\"cap\":\"time.tick\"}") == init(0)
 expect play(init(0), "ddss").pos == 3
 expect List.all([0, 1, 2, 3], |seed| {
@@ -397,8 +488,25 @@ expect drought.night == 8 and drought.tanks == [6, 6, 6, 6] and drought.rain == 
 expect saved.night == 12 and saved.phase == "survived" and saved.tanks == [1, 1, 1, 1]
 expect saved.drawn == 60 and saved.spilled == 0 and saved.basin == 0 and balanced(saved)
 expect Str.contains(records(saved), "\"score\":224")
-expect play(saved, "dzx") == saved and update(saved, 1, "reset") == init(0)
-expect update(play(init(7), "xsz"), 1, "reset") == init(3)
+expect {
+    poked = play(saved, "dzx")
+    poked.phase == "survived" and poked.night == 12 and poked.tanks == saved.tanks
+        and snapshot(poked) == snapshot(saved)
+        and Str.contains(poked.note, "Season over")
+        and update(saved, 1, "reset") == init(0)
+}
+expect {
+    mid = play(init(7), "xsz")
+    armed = update(mid, 1, "reset")
+    armed.reset_armed and armed.night == 1 and armed.tanks == mid.tanks
+        and Str.contains(armed.note, "Reset armed")
+        and snapshot(armed) == snapshot(mid)
+        and update(armed, 1, "reset") == init(3)
+        and !update(armed, 1, "d").reset_armed
+        and update(update(armed, 1, "d"), 1, "reset").night == 1
+        and restore(snapshot(armed)) == mid
+        and update(play(init(0), "x"), 1, "reset") == init(0)
+}
 expect {
     pending = play(fourth, "xwx")
     restore(snapshot(pending)) == pending and play(restore(snapshot(pending)), "zxdxzxsxzxaxzzzzz") == saved
@@ -489,4 +597,130 @@ expect {
         and Str.contains(first_rain.note, "Night 1 done")
         and restore(snapshot(first_rain)) == first_rain
         and Str.contains(update(drought, 1, "hint").note, "drought math checks out")
+}
+
+# Every declared button label, verbatim and lowercased, is a live
+# command in the state whose row declares it - no dead buttons.
+expect {
+    start = init(0)
+    update(start, 1, "^") == play(start, "w")
+        and update(start, 1, "<") == play(start, "a")
+        and update(start, 1, "v") == play(start, "s")
+        and update(start, 1, ">") == play(start, "d")
+        and update(start, 1, "Gate") == play(start, "x")
+        and update(start, 1, "Night") == play(start, "z")
+        and update(start, 1, "Hint") == update(start, 1, "hint")
+        and update(start, 1, "Help") == update(start, 1, "help")
+        and update(start, 1, "Reset") == init(0)
+        and update(start, 1, "gate") == play(start, "x")
+        and update(start, 1, "night") == play(start, "z")
+        and update(saved, 1, "next") == init(1)
+        and update(saved, 1, "Reset") == init(0)
+        and Str.contains(update(saved, 1, "Hint").note, "Hint: keep saved")
+        and update(saved, 1, "Help").show_help
+}
+
+# Standard key names and word commands alias the keys in either
+# case; nothing a host keyboard sends is silently dead.
+expect {
+    start = init(0)
+    update(play(start, "s"), 1, "arrowup") == start
+        and update(start, 1, "ArrowDown") == play(start, "s")
+        and update(play(start, "d"), 1, "arrowleft") == start
+        and update(start, 1, "arrowright") == play(start, "d")
+        and update(start, 1, "space") == play(start, "x")
+        and update(start, 1, "return") == play(start, "x")
+        and update(start, 1, "toggle gate") == play(start, "x")
+        and update(start, 1, "end turn") == play(start, "z")
+        and update(start, 1, "commit night") == play(start, "z")
+        and update(saved, 1, "play again") == init(1)
+        and update(saved, 1, "new game") == init(1)
+}
+
+# Blocked moves, unknown words, undo, and quit all answer with a
+# note and change no puzzle state; the note never echoes input, so
+# a typed bracket label cannot forge a button row. Empty submits
+# and host payloads stay silent.
+expect {
+    start = init(0)
+    forged = update(start, 1, "[next]")
+    Str.contains(play(start, "w").note, "Edge of the panel")
+        and Str.contains(play(start, "dd").note, "Edge of the panel")
+        and play(start, "dd").pos == 1
+        and Str.contains(update(start, 1, "frobnicate").note, "Unknown command")
+        and snapshot(update(start, 1, "frobnicate")) == snapshot(start)
+        and !Str.contains(forged.note, "[")
+        and snapshot(forged) == snapshot(start)
+        and Str.contains(update(first_rain, 1, "undo").note, "No undo")
+        and update(first_rain, 1, "undo").night == 1
+        and Str.contains(update(start, 1, "quit").note, "No quit command")
+        and update(start, 1, "") == start
+        and update(start, 1, "   ") == start
+        and Str.contains(update(saved, 1, "frobnicate").note, "Season over")
+}
+
+# Help is its own line: it never masks DANGER or the verdict.
+expect {
+    dire = { ..init(0), tanks: [0, 0, 4, 4] }
+    Str.contains(view(update(dire, 1, "help")), "DANGER: Mill, Port")
+        and Str.contains(view(update(dire, 1, "help")), "Help: turn-based puzzle")
+        and Str.contains(view(update(saved, 1, "help")), "YOU WIN")
+        and Str.contains(view(update(saved, 1, "help")), "Help: turn-based puzzle")
+}
+
+# Drought shortfall: a two-district shortfall splits the basin, a
+# shortfall beyond the basin is called doomed, and the drought
+# report counts stored water against what is still owed.
+expect {
+    split = { ..init(0), night: 8, tanks: [4, 4, 6, 6], basin: 2 }
+    doomed = { ..init(0), night: 8, tanks: [3, 6, 6, 6], basin: 0 }
+    Str.contains(update(split, 1, "hint").note, "Mill, Port are each short")
+        and Str.contains(update(split, 1, "hint").note, "Open both their gates")
+        and play({ ..split, gates: 3 }, "zzzz").phase == "survived"
+        and Str.contains(view(split), "WARNING: Mill, Port short 2")
+        and Str.contains(view(split), "Stored 22, still owed 20")
+        and Str.contains(view(doomed), "DOOMED: Mill short 2")
+        and Str.contains(update(doomed, 1, "hint").note, "cannot cover")
+        and Str.contains(view(drought), "Stored 24, still owed 20")
+}
+
+# Low stock and spill are reported together, and the header/board
+# preview basin tomorrow, grade pace, and after-draw levels.
+expect {
+    late = { ..init(0), night: 6, tanks: [4, 4, 6, 6], basin: 2 }
+    Str.contains(view(late), "Mill, Port below drought stock")
+        and Str.contains(view(late), "8 unit(s) will spill tonight")
+        and Str.contains(view(init(0)), "Basin 0/2 -> 2 tomorrow")
+        and Str.contains(view(init(0)), "grade pace S")
+        and Str.contains(view({ ..init(0), spilled: 2 }), "grade pace B")
+        and Str.contains(view(init(0)), "Mill +0 -1 =3")
+        and Str.contains(view(init(0)), "Port* +0 -2 =2")
+}
+
+# A hint survives navigation but clears once a gate toggles, so it
+# never contradicts the board; a night summary survives toggling.
+expect {
+    hinted = update(init(0), 1, "hint")
+    Str.contains(update(hinted, 1, "d").note, "Hint:")
+        and update(hinted, 1, "x").note == ""
+        and update(update(init(0), 1, "next"), 1, "x").note == ""
+        and Str.contains(update(first_rain, 1, "x").note, "Night 1 done")
+}
+
+# Every seed is a real, winnable schedule: the textbook resting
+# rotation saves the keep with zero spill from all four offsets,
+# and each offset starts the festival at a different district.
+expect {
+    won0 = play(init(0), "dxsaxdxzwaxdxzxsxzaxdxzwaxsxzwxdxzxsxzaxdxzzzzz")
+    won1 = play(init(1), "xsxdxzwxsxzaxdxzwaxsxzwxdxzxsxzaxdxzwaxsxzzzzz")
+    won2 = play(init(2), "xdxsaxzxdxzwaxsxzwxdxzxsxzaxdxzwaxsxzwxdxzzzzz")
+    won3 = play(init(3), "xdxsxzwaxsxzwxdxzxsxzaxdxzwaxsxzwxdxzxsxzzzzz")
+    won0.phase == "survived" and score(won0) == 224 and restore(snapshot(won0)) == won0
+        and won1.phase == "survived" and score(won1) == 224 and restore(snapshot(won1)) == won1
+        and won2.phase == "survived" and score(won2) == 224 and restore(snapshot(won2)) == won2
+        and won3.phase == "survived" and score(won3) == 224 and restore(snapshot(won3)) == won3
+        and Str.contains(view(init(0)), "Festival tonight: Port")
+        and Str.contains(view(init(1)), "Festival tonight: Farm")
+        and Str.contains(view(init(2)), "Festival tonight: Hall")
+        and Str.contains(view(init(3)), "Festival tonight: Mill")
 }
