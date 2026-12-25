@@ -439,7 +439,7 @@ score : Model -> I64
 score = |model| {
     own = List.count_if(RocList.range(0, 81), |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != 0)
     bonus = if model.won { 500 } else { 0 }
-    (own * 10).to_i64() - (List.len(conflicts(model.cells)) * 50).to_i64() - (model.mistakes * 25).to_i64() - (hints_used(model) * 150).to_i64() + bonus
+    (own * 10).to_i64_wrap() - (List.len(conflicts(model.cells)) * 50).to_i64_wrap() - (model.mistakes * 25).to_i64_wrap() - (hints_used(model) * 150).to_i64_wrap() + bonus
 }
 
 grade : Model -> Str
