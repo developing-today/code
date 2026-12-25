@@ -22,7 +22,7 @@ cover is for trusted pass-and-play, not cryptographic secrecy.
 
 ## Platforms and build
 
-`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 35 inline `expect` tests).
+`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 39 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -33,7 +33,7 @@ bash web/build.sh
 bash stdio/build.sh
 ```
 
-Word/button controls (`left/right/bid/hint/auto/next`) mirror A/D/X/B; `hint` (after reveal only) selects the suggested bid and `next` starts a fresh auction keeping seats and level.
+Word/button controls (`left/right/bid/hint/auto/next`) mirror A/D/X/B; `hint` (after reveal only) selects the suggested bid and `next` starts a fresh auction keeping seats, one level harder (max Hard).
 
 Second pass (lane UB): `reset` keeps the humans/difficulty setup;
 `advance`/`run` plays every CPU seat in a row until a human bids; the
@@ -58,3 +58,13 @@ grade (solo), P# WINS, or DRAW. The snapshot format is unchanged;
 transient notices (help, refusals, selections) are not stored, so a
 restore shows the canonical notice for the replayed position while
 every game field round-trips exactly.
+
+Arcade pass (lane ZB): refusals are labelled `ERROR:` and change no
+game state beyond the notice itself; the finish grade runs the full
+S–F scale (38+ S, under 14 F) and multiplayer wins/draws are graded
+too, not just solo finishes. `Next` is no longer flat — it keeps the
+seats but steps the level up toward Hard, while `Reset` still
+replays the same deal at the same setup. New expects play solo
+auctions to a win and a loss using only the advertised button labels
+(`Auto`/`Advance`). Snapshot format and CPU policy are unchanged, so
+legacy snapshots restore exactly as before.

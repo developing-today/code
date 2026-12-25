@@ -1,3 +1,5 @@
+import { createVirtualStick } from "./virtual-stick.mjs";
+
 // Only repeat cursor travel, directional navigation and steering that preserves
 // queued boosts/jumps. Faultline, loomdeep, drift-salvage and action buttons
 // remain tap-only unless a game explicitly opts in.
@@ -14,6 +16,20 @@ const movement = new Map([
   ["bridge-builder", "wasd"], ["reef-rush", "wasd"], ["marble-roll", "wasd"],
   ["ribbon-rush", "wasd"], ["orbit-sweep", "ad"], ["rain-diver", "ad"],
   ["comet-rally", "ad"], ["honey-run", "wasd"], ["glimmer-otter", "wasd"],
+  // Real-time games
+  ["berzerk-rooms", "wasd"], ["bomber-arena", "wasd"], ["centipede-trail", "wasd"],
+  ["defender-scroll", "wasd"], ["night-ferryman", "wasd"],
+  ["volt-vault", "ad"], ["bellhop-peak", "ad"], ["pinwheel-pier", "ad"],
+  ["crank-castle", "adjl"], ["lemming-rescue", "ad"],
+  // Action / roguelike / tactics
+  ["lunar-lander", "ad"], ["tempest-tunnel", "ad"], ["snake-arena", "wasd"],
+  ["rogue-fov-dungeon", "wasd"], ["sonar-hunt", "wasd"], ["tide-merge", "wasd"],
+  ["territory", "hjkl"],
+  ["light-trails", ["w", "a", "s", "d", "i", "j", "k", "l", "t", "f", "g", "h", "up", "left", "down", "right"]],
+  // Command-pad directional games
+  ["tunnel-digger", "wasd"], ["chomper-maze", "wasd"],
+  ["burrow", ["w", "a", "s", "d", "walk-n", "walk-w", "walk-s", "walk-e", "dig-n", "dig-w", "dig-s", "dig-e"]],
+  ["colony", ["w", "a", "s", "d", "walk-n", "walk-w", "walk-s", "walk-e", "mine-n", "mine-w", "mine-s", "mine-e"]],
 ]);
 
 // Toggle-based continuous thrust games: press down engages, release cuts off.
@@ -78,7 +94,7 @@ export function installHold(pad, id, send, active, options = {}) {
   const win = doc.defaultView;
   const held = new Map();
   const modeOption = options?.mode ?? (() => getHoldMode());
-  const steering = mappedKeys ? !mappedKeys.includes("w") && !mappedKeys.includes("u") : false;
+  const steering = mappedKeys ? !mappedKeys.includes("w") && !mappedKeys.includes("u") && !mappedKeys.includes("k") : false;
   const initialDelay = Number.isFinite(options?.initialDelay) && options.initialDelay >= 0
     ? options.initialDelay
     : (steering ? 210 : 320);
@@ -165,9 +181,9 @@ export function installHold(pad, id, send, active, options = {}) {
   for (const button of pad.querySelectorAll("button[data-key]")) {
     const key = button.dataset.key;
     if (!button.setPointerCapture) continue;
-    if (!usingDefaultDeck && key.length !== 1) continue;
+    if (!key) continue;
 
-    if (thrustKeys && thrustKeys.includes(key)) {
+    if (thrustKeys && key.length === 1 && thrustKeys.includes(key)) {
       button.dataset.hold = "thrust";
       const LOST_TTL_MS = 400;
       const MAX_LOST_POINTERS = 2;
@@ -336,7 +352,11 @@ export function installHold(pad, id, send, active, options = {}) {
     }
 
     if (!repeatSet || !repeatSet.has(key)) continue;
-    const lane = mappedKeys && "jl".includes(key) && id !== "sokoban" ? 2 : 1;
+    const lane = id === "light-trails"
+      ? (key.length === 1 && "wasd".includes(key) ? 1
+        : key.length === 1 && "ijkl".includes(key) ? 2
+        : key.length === 1 && "tfgh".includes(key) ? 3 : 4)
+      : (mappedKeys === "adjl" && "jl".includes(key)) ? 2 : 1;
     button.dataset.hold = "";
     let handled = false;
     let lastPointer = null;
@@ -543,6 +563,16 @@ function makeStick(pad,keys) {
   return {stick,knob};
 }
 
+const arcadeSticks = new Map([
+  ["bricks", [{ mode: "2way-x", map: { w: "a", e: "d" }, className: "arcade-stick", labels: { w: "◀", e: "▶" } }]],
+  ["space-invaders", [{ mode: "2way-x", map: { w: "a", e: "d" }, className: "arcade-stick", labels: { w: "◀", e: "▶" } }]],
+  ["trio-drop", [{ mode: "2way-x", map: { w: "a", e: "d" }, className: "arcade-stick", labels: { w: "◀", e: "▶" } }]],
+  ["paddle-ball", [
+    { mode: "2way-y", map: { n: "w", s: "s" }, className: "arcade-stick arcade-stick-p1", labels: { n: "▲", s: "▼" } },
+    { mode: "2way-y", map: { n: "i", s: "k" }, className: "arcade-stick arcade-stick-p2", labels: { n: "▲", s: "▼" } },
+  ]],
+]);
+
 export function installArcade({id,pad,surface,encode,send,begin,active,response,vertical=()=>false}) {
   const repeat=arcade.get(id);
   if (!repeat) return;
@@ -553,6 +583,8 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   // Multiple sources may own the same key. Releasing a finger cannot
   // release the other finger or a keyboard direction held at the same time.
   const owners=new Map(), held=new Map();
+  const vsticks=[];
+  let stickBar=null;
   let pointer, x=0, y=0, timer;
   function resetStick() {
     pointer=undefined;
@@ -560,6 +592,10 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     if (stick) {
       delete stick.dataset.held;
       knob.style.transform="";
+    }
+    for (const entry of vsticks) {
+      entry.activeKey=null;
+      entry.ctrl.reset();
     }
   }
   function stop() {
@@ -678,6 +714,39 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
       });
     }
   }
+  if (!analog && arcadeSticks.has(id) && typeof doc?.createElement === "function" && typeof pad?.prepend === "function") {
+    stickBar = doc.createElement("div");
+    stickBar.className = "arcade-stick-bar";
+    const specs = arcadeSticks.get(id);
+    for (let idx = 0; idx < specs.length; idx += 1) {
+      const spec = specs[idx];
+      const source = `arcade-stick-${idx}`;
+      const entry = { activeKey: null, ctrl: null };
+      entry.ctrl = createVirtualStick({
+        container: stickBar,
+        mode: spec.mode,
+        labels: spec.labels,
+        className: spec.className,
+        active: () => !doc.hidden && Boolean(active() || begin()),
+        onChange(state) {
+          const nextKey = state.sector ? spec.map[state.sector] : null;
+          if (nextKey === entry.activeKey) return;
+          if (entry.activeKey) {
+            release(source);
+            entry.activeKey = null;
+          }
+          if (nextKey && keys.has(nextKey)) {
+            if (press(source, nextKey)) {
+              entry.activeKey = nextKey;
+              surface?.focus?.({ preventScroll: true });
+            }
+          }
+        },
+      });
+      vsticks.push(entry);
+    }
+    pad.prepend(stickBar);
+  }
   const lifetime=new AbortController();
   const signal=lifetime.signal;
   win.addEventListener("keydown",e=>{
@@ -691,5 +760,15 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   win.addEventListener("blur",cancel,{signal});
   win.addEventListener("pagehide",cancel,{signal});
   doc.addEventListener("visibilitychange",cancel,{signal});
-  return {cancel,destroy(){ cancel(); lifetime.abort(); }};
+  return {
+    cancel,
+    destroy(){
+      cancel();
+      lifetime.abort();
+      for (const entry of vsticks) entry.ctrl.destroy();
+      vsticks.length = 0;
+      stickBar?.remove?.();
+      stickBar = null;
+    },
+  };
 }

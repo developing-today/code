@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createToolForm, fieldType } from "../player/touch/tool-form.mjs";
+import { collectQuickActions, createToolForm, fieldType, resolveToolDescriptor } from "../player/touch/tool-form.mjs";
 import { jobCommands, readJob, safeText, tools } from "../player/touch/tools.mjs";
 
 test("a job line gives its name, fields and command", () => {
@@ -85,3 +85,25 @@ test("oracle: safeText and jobCommands safely handle throwing toString and null-
   assert.deepEqual(jobCommands(hostileJob), ["run"]);
   assert.deepEqual(jobCommands(hostileJob, ["a", "b", "c"]), ["run a   b c"]);
 });
+
+test("oracle: F19 collectQuickActions extracts 1-tap actions across single-enum semantic fallback games including tab 1/2 jobs", () => {
+  for (const [id, expectedCmd] of [
+    ["holdem", "check"],
+    ["gin-rummy", "draw"],
+    ["freecell", "auto"],
+    ["koi-koi", "koikoi"],
+    ["spider-solitaire", "deal"],
+    ["pinochle", "trump spades"],
+    ["hanabi", "seats 2"],
+    ["fifteen-puzzle", "up"],
+  ]) {
+    const desc = resolveToolDescriptor(id);
+    assert.ok(desc, `${id} should resolve descriptor`);
+    const actions = collectQuickActions(desc.jobs, desc.source);
+    assert.ok(actions.some(a => a.command === expectedCmd), `${id} should expose quick action "${expectedCmd}"`);
+    for (const a of actions) {
+      assert.ok(a.label.trim().length > 0, `${id} quick action label must be non-empty`);
+    }
+  }
+});
+
