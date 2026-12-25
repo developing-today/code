@@ -168,3 +168,76 @@ test("LIKO-12 build_fixtures.mjs enforces #3352 strict zero-arg CLI contract (or
   const res = spawnSync(process.execPath, [path.join(fixturesDir, "build_fixtures.mjs"), "--extra"], { encoding: "utf8" });
   assert.equal(res.status, 2);
 });
+
+test("LIKO-12 R2 hardening: huge circ/circfill & negative spr id bounded safely (oracle: clipping & fuel cap)", () => {
+  const disk = new TextEncoder().encode(
+    "LK12;OSGame;name=circ;\n___luacode___\nfunction _draw()\n  clear(0)\n  circfill(96, 64, 1000000000, 14)\n  circ(96, 64, 1000000000, 6)\n  spr(-1, 10, 10)\nend\n"
+  );
+  const a = createLiko12Adapter({ maxFuelPerFrame: 20000 });
+  assert.equal(a.load(disk).ok, true);
+  const t0 = performance.now();
+  assert.equal(a.runFrame().ok, true);
+  assert.ok(performance.now() - t0 < 100, "huge circfill/circ must finish quickly");
+  assert.deepEqual(pixelRgba(a.getFrame(), 96, 64), [0xda, 0xd4, 0x5e, 255]); // 14 yellow
+});
+
+test("LIKO-12 R2 hardening: string.format enforces MAX_STRING_LEN (oracle: string_limit)", () => {
+  const disk = new TextEncoder().encode(
+    'LK12;OSGame;name=fmt;\n___luacode___\nbig = "a"\nfor i = 1, 13 do big = big .. big end\nfunction _draw()\n  local s = string.format("%s%s%s", big, big, big)\nend\n'
+  );
+  const a = createLiko12Adapter();
+  assert.equal(a.load(disk).ok, true);
+  assert.equal(a.runFrame().code, "string_limit");
+});
+
+test("LIKO-12 R2 hardening: restoreState rejects oversized table entries (oracle: MAX_TABLE_ENTRIES)", () => {
+  const a = createLiko12Adapter();
+  assert.equal(a.load(scoutBytes, { cartId: "liko12/scout" }).ok, true);
+  a.runFrame();
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  const big = JSON.parse(JSON.stringify(snap.envelope));
+  big.payload.vmState.heap.push({ t: "tbl", entries: new Array(4097).fill([{ t: "num", v: 1 }, { t: "num", v: 2 }]) });
+  assert.equal(a.restore(big).ok, false);
+});
+
+test("LIKO-12 R2 hardening: cross-frame persistent tables enforce MAX_TOTAL_ALLOC (oracle: alloc_limit)", () => {
+  const disk = new TextEncoder().encode(
+    "LK12;OSGame;name=alloc;\n___luacode___\nitems = {}\nfunction _update()\n  for i = 1, 500 do\n    local t = {1,2,3,4,5,6,7,8,9,10}\n    table.insert(items, t)\n  end\nend\n"
+  );
+  const a = createLiko12Adapter({ maxFuelPerFrame: 500000 });
+  assert.equal(a.load(disk).ok, true);
+  let res;
+  for (let f = 0; f < 10; f++) {
+    res = a.runFrame();
+    if (!res.ok) break;
+  }
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "alloc_limit");
+});
+
+test("LIKO-12 R2 hardening: AST depth limits catch unary & pow chains without RangeError (oracle: ast_depth)", () => {
+  const notDisk = new TextEncoder().encode("LK12;OSGame;name=d;\n___luacode___\nx = " + "not ".repeat(150) + "true\n");
+  const powDisk = new TextEncoder().encode("LK12;OSGame;name=d;\n___luacode___\nx = " + "2^".repeat(150) + "2\n");
+  const a = createLiko12Adapter();
+  assert.equal(a.load(notDisk).code, "ast_depth");
+  assert.equal(a.load(powDisk).code, "ast_depth");
+});
+
+test("LIKO-12 R2 hardening: keyDown/keyUp ignore prototype keys and parser rejects 0x, 2^10000, unsafe metadata (oracle: sandbox edges)", () => {
+  const a = createLiko12Adapter();
+  assert.equal(a.load(scoutBytes, { cartId: "liko12/scout" }).ok, true);
+  assert.equal(a.keyDown("toString"), false);
+  assert.equal(a.keyUp("__proto__"), false);
+
+  const bareHex = new TextEncoder().encode("LK12;OSGame;name=h;\n___luacode___\nx = 0x\n");
+  assert.equal(a.load(bareHex).code, "syntax_error");
+
+  const overflowPow = new TextEncoder().encode("LK12;OSGame;name=p;\n___luacode___\nx = 2 ^ 10000\n");
+  assert.equal(a.load(overflowPow).code, "numeric_overflow");
+
+  const badMeta = new TextEncoder().encode("LK12;OSGame;author=../etc/passwd;\n___luacode___\nx = 1\n");
+  assert.equal(a.load(badMeta).code, "path_traversal");
+});
+

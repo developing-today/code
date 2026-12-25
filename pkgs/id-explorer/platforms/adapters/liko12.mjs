@@ -250,10 +250,8 @@ export function parseLk12Disk(inputBytes) {
     if (eq > 0) {
       const k = part.slice(0, eq).trim();
       const v = part.slice(eq + 1).trim();
-      if (k === "path" || k === "name" || k === "label" || k === "file" || k === "disk") {
-        if (hasUnsafePath(v)) {
-          return { ok: false, code: "path_traversal", reason: `unsafe path/name '${v}' in LK12 header` };
-        }
+      if (hasUnsafePath(k) || hasUnsafePath(v)) {
+        return { ok: false, code: "path_traversal", reason: `unsafe metadata '${k}=${v}' in LK12 header` };
       }
       metadata.set(k, v);
     } else if (/[\x00-\x1f\x7f]/.test(part)) {
@@ -419,8 +417,14 @@ function lexLua(source) {
       const start = i;
       if (ch === "0" && (source[i + 1] === "x" || source[i + 1] === "X")) {
         i += 2;
+        const hexStart = i;
         while (i < n && /[0-9a-fA-F]/.test(source[i])) i++;
-        tokens.push({ type: "NUM", value: parseInt(source.slice(start, i), 16), line });
+        if (i === hexStart) {
+          throw makeError("syntax_error", `invalid hex literal at line ${line}`);
+        }
+        const hexVal = parseInt(source.slice(hexStart, i), 16);
+        if (!Number.isFinite(hexVal)) throw makeError("syntax_error", `invalid hex literal at line ${line}`);
+        tokens.push({ type: "NUM", value: hexVal, line });
       } else {
         while (i < n && /[0-9]/.test(source[i])) i++;
         if (source[i] === "." && source[i + 1] !== ".") {
@@ -686,6 +690,7 @@ function parseLua(source) {
     return l;
   }
   function parseConcat(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const l = parseAdd(depth);
     if (peek().type === "OP" && peek().value === "..") {
       consume();
@@ -710,6 +715,7 @@ function parseLua(source) {
     return l;
   }
   function parseUnary(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const t = peek();
     if ((t.type === "KW" && t.value === "not") || (t.type === "OP" && ["-", "#", "~"].includes(t.value))) {
       consume();
@@ -718,6 +724,7 @@ function parseLua(source) {
     return parsePow(depth);
   }
   function parsePow(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const l = parsePostfix(depth);
     if (peek().type === "OP" && peek().value === "^") {
       consume();
@@ -754,6 +761,7 @@ function parseLua(source) {
     return expr;
   }
   function parsePrimary(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const t = peek();
     if (t.type === "NUM") { consume(); return { type: "Literal", value: t.value, line: t.line }; }
     if (t.type === "STR") { consume(); return { type: "Literal", value: t.value, line: t.line }; }
@@ -884,7 +892,7 @@ function createLiko12Vm(disk, maxFuel) {
   }
   function chargeAlloc(n = 1) {
     totalAlloc += n;
-    if (totalAlloc > MAX_TOTAL_ALLOC) throw makeError("memory_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
+    if (totalAlloc > MAX_TOTAL_ALLOC) throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
   }
 
   function mapColor(c) {
@@ -952,26 +960,55 @@ function createLiko12Vm(disk, maxFuel) {
     drawLine(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, col);
   }
   function drawCircleFill(cx, cy, r, col) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
     const ix = Math.trunc(cx);
     const iy = Math.trunc(cy);
     const ir = Math.trunc(r);
     if (ir < 0) return;
-    const r2 = ir * ir;
-    for (let dy = -ir; dy <= ir; dy++) {
-      for (let dx = -ir; dx <= ir; dx++) {
-        if (dx * dx + dy * dy <= r2) setPixel(ix + dx, iy + dy, col);
+    if (ix + ir < 0 || ix - ir >= WIDTH || iy + ir < 0 || iy - ir >= HEIGHT) return;
+    const rr = Math.min(ir, Math.max(WIDTH, HEIGHT) * 2);
+    const r2 = rr * rr;
+    const y0 = Math.max(0, iy - rr);
+    const y1 = Math.min(HEIGHT - 1, iy + rr);
+    const x0 = Math.max(0, ix - rr);
+    const x1 = Math.min(WIDTH - 1, ix + rr);
+    if (x0 > x1 || y0 > y1) return;
+    const c = mapColor(col);
+    const rowFuel = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
+    let wrote = false;
+    for (let py = y0; py <= y1; py++) {
+      spendFuel(rowFuel);
+      const dy = py - iy;
+      const dy2 = dy * dy;
+      const row = py * WIDTH;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px - ix;
+        if (dx * dx + dy2 <= r2) {
+          fb[row + px] = c;
+          wrote = true;
+        }
       }
     }
+    if (wrote) dirty = true;
   }
   function drawCircle(cx, cy, r, col) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
     const ix = Math.trunc(cx);
     const iy = Math.trunc(cy);
     const ir = Math.trunc(r);
     if (ir < 0) return;
+    if (ix + ir < 0 || ix - ir >= WIDTH || iy + ir < 0 || iy - ir >= HEIGHT) return;
+    if (ir > Math.max(WIDTH, HEIGHT) * 2) {
+      spendFuel(1);
+      return;
+    }
     let x = ir;
     let y = 0;
     let err = 1 - x;
-    while (x >= y) {
+    let iter = 0;
+    const maxIter = ir + 2;
+    while (x >= y && iter++ < maxIter) {
+      spendFuel(1);
       setPixel(ix + x, iy + y, col);
       setPixel(ix + y, iy + x, col);
       setPixel(ix - y, iy + x, col);
@@ -1008,7 +1045,10 @@ function createLiko12Vm(disk, maxFuel) {
   }
   function drawSprite(id, x, y, scale = 1, flipX = false, flipY = false) {
     if (!disk.sprites.length || disk.spriteW < 8 || disk.spriteH < 8) return;
-    const idx = Math.trunc(Number(id));
+    const numId = Number(id);
+    if (!Number.isFinite(numId)) return;
+    const idx = Math.trunc(numId);
+    if (idx < 0) return;
     const cols = Math.floor(disk.spriteW / 8);
     const sx0 = (idx % cols) * 8;
     const sy0 = Math.floor(idx / cols) * 8;
@@ -1098,11 +1138,23 @@ function createLiko12Vm(disk, maxFuel) {
     ["format", makeNative((a) => {
       const fmt = luaStr(a[0]);
       let idx = 1;
-      return fmt.replace(/%([sd])/g, (_, spec) => {
-        const val = a[idx++];
-        if (spec === "d") return String(Math.trunc(Number(val ?? 0)));
-        return luaStr(val);
-      });
+      let out = "";
+      for (let i = 0; i < fmt.length; i++) {
+        let piece;
+        if (fmt[i] === "%" && i + 1 < fmt.length && (fmt[i + 1] === "s" || fmt[i + 1] === "d")) {
+          const spec = fmt[i + 1];
+          i++;
+          const val = a[idx++];
+          piece = spec === "d" ? String(Math.trunc(Number(val ?? 0))) : luaStr(val);
+        } else {
+          piece = fmt[i];
+        }
+        if (out.length + piece.length > MAX_STRING_LEN) {
+          throw makeError("string_limit", `string.format output exceeds ${MAX_STRING_LEN} chars`);
+        }
+        out += piece;
+      }
+      return out;
     })],
   ]);
 
@@ -1280,7 +1332,11 @@ function createLiko12Vm(disk, maxFuel) {
       if (d === 0) throw makeError("division_by_zero", "modulo by zero");
       return ((Number(l) % d) + d) % d;
     }
-    if (op === "^") return Math.pow(Number(l), Number(r));
+    if (op === "^") {
+      const res = Math.pow(Number(l), Number(r));
+      if (!Number.isFinite(res)) throw makeError("numeric_overflow", "exponentiation overflow");
+      return res;
+    }
     if (op === "..") {
       const s = luaStr(l) + luaStr(r);
       if (s.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
@@ -1392,7 +1448,10 @@ function createLiko12Vm(disk, maxFuel) {
         throw makeError("memory_limit", "table exceeds cap");
       }
       if (val === null) obj.map.delete(target.prop);
-      else obj.map.set(target.prop, val);
+      else {
+        if (!obj.map.has(target.prop)) chargeAlloc(1);
+        obj.map.set(target.prop, val);
+      }
     } else if (target.type === "Index") {
       const obj = evalExpr(env, target.object);
       if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
@@ -1401,7 +1460,10 @@ function createLiko12Vm(disk, maxFuel) {
         throw makeError("memory_limit", "table exceeds cap");
       }
       if (val === null) obj.map.delete(k);
-      else obj.map.set(k, val);
+      else {
+        if (!obj.map.has(k)) chargeAlloc(1);
+        obj.map.set(k, val);
+      }
     } else {
       throw makeError("syntax_error", "invalid assignment target");
     }
@@ -1534,6 +1596,27 @@ function createLiko12Vm(disk, maxFuel) {
   // Preserve native globals set so user-mutated globals serialize cleanly.
   const nativeGlobalNames = new Set(initialGlobals.map(([k]) => k));
 
+  function countLiveAlloc(rootMap = globals, skipNames = nativeGlobalNames) {
+    const seen = new Set();
+    const stack = [];
+    for (const [k, v] of rootMap.entries()) {
+      if (skipNames && skipNames.has(k)) continue;
+      if (v && typeof v === "object" && v.kind === "table") stack.push(v);
+    }
+    let total = 0;
+    while (stack.length > 0) {
+      const tbl = stack.pop();
+      if (seen.has(tbl)) continue;
+      seen.add(tbl);
+      total += 1 + tbl.map.size;
+      for (const [k, v] of tbl.map.entries()) {
+        if (k && typeof k === "object" && k.kind === "table") stack.push(k);
+        if (v && typeof v === "object" && v.kind === "table") stack.push(v);
+      }
+    }
+    return total;
+  }
+
   function serializeState() {
     const heap = [];
     const objToId = new WeakMap();
@@ -1601,8 +1684,8 @@ function createLiko12Vm(disk, maxFuel) {
         const top = stack[stack.length - 1];
         if (top.edges === null) {
           const node = s.heap[top.id];
-          if (!node || node.t !== "tbl" || !Array.isArray(node.entries)) {
-            return { ok: false, code: "invalid_payload", reason: "corrupt heap table in save" };
+          if (!node || node.t !== "tbl" || !Array.isArray(node.entries) || node.entries.length > MAX_TABLE_ENTRIES) {
+            return { ok: false, code: "invalid_payload", reason: "corrupt or oversized heap table in save" };
           }
           const edges = [];
           for (const pair of node.entries) {
@@ -1685,6 +1768,11 @@ function createLiko12Vm(disk, maxFuel) {
       return { ok: false, code: "invalid_payload", reason: err.message };
     }
 
+    const nextLiveAlloc = countLiveAlloc(nextUserGlobals, null);
+    if (nextLiveAlloc > MAX_TOTAL_ALLOC) {
+      return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
+    }
+
     // Atomic commit.
     fb.set(nextFb);
     storage.set(nextStorage);
@@ -1697,6 +1785,7 @@ function createLiko12Vm(disk, maxFuel) {
       if (!nativeGlobalNames.has(k)) globals.delete(k);
     }
     for (const [k, v] of nextUserGlobals.entries()) globals.set(k, v);
+    totalAlloc = nextLiveAlloc;
     frameCount = s.frameCount;
     halted = Boolean(s.halted);
     rngState = Number.isInteger(s.rngState) ? (s.rngState >>> 0) : 0x85ebca6b;
@@ -1737,8 +1826,11 @@ function createLiko12Vm(disk, maxFuel) {
     stepFrame() {
       if (halted) return { ok: false, ran: false, code: lastError || "halted" };
       fuelUsed = 0;
-      totalAlloc = 0;
+      totalAlloc = countLiveAlloc();
       try {
+        if (totalAlloc > MAX_TOTAL_ALLOC) {
+          throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
+        }
         const upd = globals.get("_update");
         if (upd && upd.kind === "func") invoke(upd, [1 / 60]);
         const drw = globals.get("_draw");
@@ -1870,17 +1962,13 @@ export function createLiko12Adapter(options = {}) {
       return true;
     },
     keyDown(key) {
-      if (!loaded || !vm) return false;
-      const btn = KEY_TO_BTN[key];
-      if (btn === undefined) return false;
-      vm.setButton(btn, true);
+      if (!loaded || !vm || !Object.prototype.hasOwnProperty.call(KEY_TO_BTN, key)) return false;
+      vm.setButton(KEY_TO_BTN[key], true);
       return true;
     },
     keyUp(key) {
-      if (!loaded || !vm) return false;
-      const btn = KEY_TO_BTN[key];
-      if (btn === undefined) return false;
-      vm.setButton(btn, false);
+      if (!loaded || !vm || !Object.prototype.hasOwnProperty.call(KEY_TO_BTN, key)) return false;
+      vm.setButton(KEY_TO_BTN[key], false);
       return true;
     },
     sendText() {

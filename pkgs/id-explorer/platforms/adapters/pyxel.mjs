@@ -581,40 +581,51 @@ export function parsePyxapp(inputBytes) {
   // Locate End of Central Directory (EOCD) signature 0x06054b50.
   const minEocdPos = Math.max(0, bytes.length - 22 - 65535);
   let eocdPos = -1;
+  let totalEntries = 0;
+  let cdSize = 0;
+  let cdOffset = 0;
+  let lastEocdError = null;
   for (let i = bytes.length - 22; i >= minEocdPos; i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      const commentLen = view.getUint16(i + 20, true);
-      if (i + 22 + commentLen === bytes.length) {
-        eocdPos = i;
-        break;
-      }
+    if (view.getUint32(i, true) !== 0x06054b50) continue;
+    const commentLen = view.getUint16(i + 20, true);
+    if (i + 22 + commentLen !== bytes.length) continue;
+
+    const cDiskNo = view.getUint16(i + 4, true);
+    const cCdDisk = view.getUint16(i + 6, true);
+    const cEntriesOnDisk = view.getUint16(i + 8, true);
+    const cTotalEntries = view.getUint16(i + 10, true);
+    const cCdSize = view.getUint32(i + 12, true);
+    const cCdOffset = view.getUint32(i + 16, true);
+
+    if (cDiskNo !== 0 || cCdDisk !== 0 || cEntriesOnDisk !== cTotalEntries) {
+      if (!lastEocdError) lastEocdError = { ok: false, code: "unsupported_zip", reason: "multi-disk ZIP archives are rejected" };
+      continue;
     }
+    if (cTotalEntries === 0xffff || cCdSize === 0xffffffff || cCdOffset === 0xffffffff) {
+      if (!lastEocdError) lastEocdError = { ok: false, code: "unsupported_zip", reason: "ZIP64 archives are rejected" };
+      continue;
+    }
+    if (cTotalEntries === 0) {
+      if (!lastEocdError) lastEocdError = { ok: false, code: "empty_zip", reason: "ZIP archive contains no entries" };
+      continue;
+    }
+    if (cTotalEntries > MAX_ZIP_ENTRIES) {
+      if (!lastEocdError) lastEocdError = { ok: false, code: "too_many_entries", reason: `ZIP archive exceeds ${MAX_ZIP_ENTRIES} entries` };
+      continue;
+    }
+    if (cCdOffset + cCdSize > i || cCdOffset + 46 > i || view.getUint32(cCdOffset, true) !== 0x02014b50) {
+      if (!lastEocdError) lastEocdError = { ok: false, code: "corrupt_zip", reason: "central directory overlaps EOCD or invalid signature" };
+      continue;
+    }
+
+    eocdPos = i;
+    totalEntries = cTotalEntries;
+    cdSize = cCdSize;
+    cdOffset = cCdOffset;
+    break;
   }
   if (eocdPos < 0) {
-    return { ok: false, code: "corrupt_zip", reason: "missing ZIP End of Central Directory record" };
-  }
-
-  const diskNo = view.getUint16(eocdPos + 4, true);
-  const cdDisk = view.getUint16(eocdPos + 6, true);
-  const entriesOnDisk = view.getUint16(eocdPos + 8, true);
-  const totalEntries = view.getUint16(eocdPos + 10, true);
-  const cdSize = view.getUint32(eocdPos + 12, true);
-  const cdOffset = view.getUint32(eocdPos + 16, true);
-
-  if (diskNo !== 0 || cdDisk !== 0 || entriesOnDisk !== totalEntries) {
-    return { ok: false, code: "unsupported_zip", reason: "multi-disk ZIP archives are rejected" };
-  }
-  if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-    return { ok: false, code: "unsupported_zip", reason: "ZIP64 archives are rejected" };
-  }
-  if (totalEntries === 0) {
-    return { ok: false, code: "empty_zip", reason: "ZIP archive contains no entries" };
-  }
-  if (totalEntries > MAX_ZIP_ENTRIES) {
-    return { ok: false, code: "too_many_entries", reason: `ZIP archive exceeds ${MAX_ZIP_ENTRIES} entries` };
-  }
-  if (cdOffset + cdSize > eocdPos) {
-    return { ok: false, code: "corrupt_zip", reason: "central directory overlaps EOCD or exceeds file bounds" };
+    return lastEocdError || { ok: false, code: "corrupt_zip", reason: "missing ZIP End of Central Directory record" };
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -1099,7 +1110,8 @@ function lexPython(source) {
 
 // ---------- Python-subset Recursive-Descent Parser ----------
 
-function parsePython(source) {
+function parsePython(source, baseDepth = 0) {
+  if (baseDepth > MAX_AST_DEPTH) throw makeError("ast_depth", "nesting too deep");
   const tokens = lexPython(source);
   let pos = 0;
 
@@ -1144,17 +1156,18 @@ function parsePython(source) {
     return parseSimpleStmts(depth + 1);
   }
 
-  function parseParams() {
+  function parseParams(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "nesting too deep");
     expect("PUNCT", "(");
     const params = [];
     while (!(peek().type === "PUNCT" && peek().value === ")")) {
       const nameTok = expect("ID");
       let def = null;
       if (match("PUNCT", ":")) {
-        parseExpr(0); // ignore type annotation
+        parseExpr(depth + 1); // ignore type annotation
       }
       if (match("OP", "=")) {
-        def = parseExpr(0);
+        def = parseExpr(depth + 1);
       }
       params.push({ name: nameTok.value, default: def });
       if (!match("PUNCT", ",")) break;
@@ -1169,9 +1182,9 @@ function parsePython(source) {
     if (t.type === "KW" && t.value === "def") {
       consume();
       const name = expect("ID").value;
-      const params = parseParams();
+      const params = parseParams(depth + 1);
       if (match("OP", "->")) {
-        parseExpr(0); // ignore return type annotation
+        parseExpr(depth + 1); // ignore return type annotation
       }
       expect("PUNCT", ":");
       const body = parseBlock(depth + 1);
@@ -1381,6 +1394,7 @@ function parsePython(source) {
   }
 
   function parseNot(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     if (peek().type === "KW" && peek().value === "not") {
       const t = consume();
       return { type: "Unary", op: "not", arg: parseNot(depth + 1), line: t.line };
@@ -1469,6 +1483,7 @@ function parsePython(source) {
   }
 
   function parseUnary(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const t = peek();
     if (t.type === "OP" && (t.value === "-" || t.value === "+" || t.value === "~")) {
       consume();
@@ -1478,6 +1493,7 @@ function parsePython(source) {
   }
 
   function parsePow(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const base = parsePostfix(depth);
     if (peek().type === "OP" && peek().value === "**") {
       consume();
@@ -1541,7 +1557,8 @@ function parsePython(source) {
     return expr;
   }
 
-  function parseFStringParts(raw, line) {
+  function parseFStringParts(raw, line, outerDepth = 0) {
+    if (outerDepth > MAX_AST_DEPTH) throw makeError("ast_depth", "f-string too deeply nested");
     const parts = [];
     let i = 0;
     let buf = "";
@@ -1574,7 +1591,7 @@ function parsePython(source) {
         if (depth !== 0 || !exprSrc.trim()) {
           throw makeError("syntax_error", `invalid f-string interpolation at line ${line}`);
         }
-        const subProg = parsePython(exprSrc.trim());
+        const subProg = parsePython(exprSrc.trim(), outerDepth + 1);
         if (subProg.body.length !== 1 || subProg.body[0].type !== "ExprStmt") {
           throw makeError("syntax_error", `invalid f-string expression at line ${line}`);
         }
@@ -1592,6 +1609,7 @@ function parsePython(source) {
   }
 
   function parsePrimary(depth) {
+    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
     const t = peek();
     if (t.type === "NUMBER") {
       consume();
@@ -1603,7 +1621,7 @@ function parsePython(source) {
     }
     if (t.type === "FSTRING") {
       consume();
-      return parseFStringParts(t.value, t.line);
+      return parseFStringParts(t.value, t.line, depth + 1);
     }
     if (t.type === "KW" && t.value === "True") {
       consume();
@@ -1658,7 +1676,7 @@ function parsePython(source) {
   while (peek().type !== "EOF") {
     skipNewlines();
     if (peek().type === "EOF") break;
-    body.push(...parseStatement(0));
+    body.push(...parseStatement(baseDepth));
   }
   return { type: "Program", body };
 }
@@ -1761,34 +1779,92 @@ function pyTruthy(v) {
   return true;
 }
 
-function pyEqual(a, b) {
+function pyEqual(a, b, seenPairs = null, depth = 0) {
   if (a === b) return true;
   if (typeof a === "boolean" && typeof b === "number") return Number(a) === b;
   if (typeof a === "number" && typeof b === "boolean") return a === Number(b);
   if (a && b && typeof a === "object" && typeof b === "object") {
     if (a.kind === b.kind && (a.kind === "list" || a.kind === "tuple")) {
       if (a.items.length !== b.items.length) return false;
-      for (let i = 0; i < a.items.length; i++) {
-        if (!pyEqual(a.items[i], b.items[i])) return false;
+      if (depth > MAX_CALL_DEPTH) return false;
+      const pairs = seenPairs || new Map();
+      let setForA = pairs.get(a);
+      if (setForA && setForA.has(b)) return true;
+      if (!setForA) {
+        setForA = new Set();
+        pairs.set(a, setForA);
       }
-      return true;
+      setForA.add(b);
+      try {
+        for (let i = 0; i < a.items.length; i++) {
+          if (!pyEqual(a.items[i], b.items[i], pairs, depth + 1)) return false;
+        }
+        return true;
+      } finally {
+        setForA.delete(b);
+        if (setForA.size === 0) pairs.delete(a);
+      }
     }
   }
   return false;
 }
 
-function pyStr(v) {
+function pyStr(v, seen = null, depth = 0) {
   if (v === null) return "None";
   if (v === true) return "True";
   if (v === false) return "False";
   if (typeof v === "number") return String(v);
   if (typeof v === "string") return v;
-  if (v.kind === "list") return "[" + v.items.map(pyStr).join(", ") + "]";
-  if (v.kind === "tuple") return "(" + v.items.map(pyStr).join(", ") + ")";
+  if (depth > MAX_CALL_DEPTH) return "...";
+  if (v.kind === "list") {
+    const active = seen || new Set();
+    if (active.has(v)) return "[...]";
+    active.add(v);
+    try {
+      let out = "[";
+      for (let i = 0; i < v.items.length; i++) {
+        if (i > 0) out += ", ";
+        out += pyStr(v.items[i], active, depth + 1);
+        if (out.length > MAX_STRING_LEN) return out.slice(0, MAX_STRING_LEN - 4) + "...]";
+      }
+      return out + "]";
+    } finally {
+      active.delete(v);
+    }
+  }
+  if (v.kind === "tuple") {
+    const active = seen || new Set();
+    if (active.has(v)) return "(...)";
+    active.add(v);
+    try {
+      let out = "(";
+      for (let i = 0; i < v.items.length; i++) {
+        if (i > 0) out += ", ";
+        out += pyStr(v.items[i], active, depth + 1);
+        if (out.length > MAX_STRING_LEN) return out.slice(0, MAX_STRING_LEN - 4) + "...)";
+      }
+      return out + ")";
+    } finally {
+      active.delete(v);
+    }
+  }
   if (v.kind === "dict") {
-    const pairs = [];
-    for (const [k, val] of v.map.entries()) pairs.push(`${pyStr(k)}: ${pyStr(val)}`);
-    return "{" + pairs.join(", ") + "}";
+    const active = seen || new Set();
+    if (active.has(v)) return "{...}";
+    active.add(v);
+    try {
+      let out = "{";
+      let first = true;
+      for (const [k, val] of v.map.entries()) {
+        if (!first) out += ", ";
+        first = false;
+        out += `${pyStr(k, active, depth + 1)}: ${pyStr(val, active, depth + 1)}`;
+        if (out.length > MAX_STRING_LEN) return out.slice(0, MAX_STRING_LEN - 4) + "...}";
+      }
+      return out + "}";
+    } finally {
+      active.delete(v);
+    }
   }
   return `<${v.kind || "obj"}>`;
 }
@@ -1827,8 +1903,36 @@ function createPyxelVm(parsed, maxFuel) {
   function chargeAlloc(n = 1) {
     totalAlloc += n;
     if (totalAlloc > MAX_TOTAL_ALLOC) {
-      throw makeError("memory_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
+      throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
     }
+  }
+
+  function countLiveAlloc(rootMap = globals) {
+    const seen = new Set();
+    const stack = [];
+    for (const v of rootMap.values()) {
+      if (v && typeof v === "object") stack.push(v);
+    }
+    let total = 0;
+    while (stack.length > 0) {
+      const obj = stack.pop();
+      if (seen.has(obj)) continue;
+      seen.add(obj);
+      if (obj.kind === "list" || obj.kind === "tuple") {
+        total += obj.items.length;
+        for (const it of obj.items) if (it && typeof it === "object") stack.push(it);
+      } else if (obj.kind === "dict") {
+        total += obj.map.size;
+        for (const [k, v] of obj.map.entries()) {
+          if (k && typeof k === "object") stack.push(k);
+          if (v && typeof v === "object") stack.push(v);
+        }
+      } else if (obj.kind === "instance") {
+        total += obj.fields.size;
+        for (const v of obj.fields.values()) if (v && typeof v === "object") stack.push(v);
+      }
+    }
+    return total;
   }
 
   function setPixel(x, y, col) {
@@ -1897,29 +2001,56 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawCirc(cx, cy, r, col) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
     const ix = Math.trunc(cx);
     const iy = Math.trunc(cy);
     const ir = Math.trunc(r);
     if (ir < 0) return;
-    const r2 = ir * ir;
-    for (let dy = -ir; dy <= ir; dy++) {
-      for (let dx = -ir; dx <= ir; dx++) {
-        if (dx * dx + dy * dy <= r2) {
-          setPixel(ix + dx, iy + dy, col);
+    if (ix + ir < 0 || ix - ir >= screenW || iy + ir < 0 || iy - ir >= screenH) return;
+    const rr = Math.min(ir, MAX_DIM * 2);
+    const r2 = rr * rr;
+    const y0 = Math.max(0, iy - rr);
+    const y1 = Math.min(screenH - 1, iy + rr);
+    const x0 = Math.max(0, ix - rr);
+    const x1 = Math.min(screenW - 1, ix + rr);
+    if (x0 > x1 || y0 > y1) return;
+    const c = ((Math.trunc(col) % 16) + 16) % 16;
+    const rowFuel = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
+    let wrote = false;
+    for (let py = y0; py <= y1; py++) {
+      spendFuel(rowFuel);
+      const dy = py - iy;
+      const dy2 = dy * dy;
+      const row = py * screenW;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px - ix;
+        if (dx * dx + dy2 <= r2) {
+          fb[row + px] = c;
+          wrote = true;
         }
       }
     }
+    if (wrote) dirty = true;
   }
 
   function drawCircB(cx, cy, r, col) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
     const ix = Math.trunc(cx);
     const iy = Math.trunc(cy);
     const ir = Math.trunc(r);
     if (ir < 0) return;
+    if (ix + ir < 0 || ix - ir >= screenW || iy + ir < 0 || iy - ir >= screenH) return;
+    if (ir > MAX_DIM * 2) {
+      spendFuel(1);
+      return;
+    }
     let x = ir;
     let y = 0;
     let err = 1 - x;
-    while (x >= y) {
+    let iter = 0;
+    const maxIter = ir + 2;
+    while (x >= y && iter++ < maxIter) {
+      spendFuel(1);
       setPixel(ix + x, iy + y, col);
       setPixel(ix + y, iy + x, col);
       setPixel(ix - y, iy + x, col);
@@ -2175,6 +2306,10 @@ function createPyxelVm(parsed, maxFuel) {
     } else if (target.type === "Member") {
       const obj = evalExpr(env, target.object);
       if (obj && obj.kind === "instance") {
+        if (!obj.fields.has(target.attr)) {
+          if (obj.fields.size >= MAX_CONTAINER_LEN) throw makeError("alloc_limit", "instance fields exceed cap");
+          chargeAlloc(1);
+        }
         obj.fields.set(target.attr, val);
       } else {
         throw makeError("attribute_error", "cannot set attribute on value");
@@ -2188,8 +2323,11 @@ function createPyxelVm(parsed, maxFuel) {
         if (i < 0 || i >= obj.items.length) throw makeError("index_error", "list index out of range");
         obj.items[i] = val;
       } else if (obj && obj.kind === "dict") {
-        if (!obj.map.has(idx) && obj.map.size >= MAX_CONTAINER_LEN) {
-          throw makeError("memory_limit", "dict exceeds container cap");
+        if (!obj.map.has(idx)) {
+          if (obj.map.size >= MAX_CONTAINER_LEN) {
+            throw makeError("memory_limit", "dict exceeds container cap");
+          }
+          chargeAlloc(1);
         }
         obj.map.set(idx, val);
       } else {
@@ -2677,16 +2815,17 @@ function createPyxelVm(parsed, maxFuel) {
         return true;
       }
       if (node.t === "list" || node.t === "tuple") {
-        if (!Array.isArray(node.items)) return false;
+        if (!Array.isArray(node.items) || node.items.length > MAX_CONTAINER_LEN) return false;
         for (const it of node.items) if (!collectRefs(it, out)) return false;
       } else if (node.t === "dict") {
-        if (!Array.isArray(node.entries)) return false;
+        if (!Array.isArray(node.entries) || node.entries.length > MAX_CONTAINER_LEN) return false;
         for (const pair of node.entries) {
           if (!Array.isArray(pair) || pair.length !== 2) return false;
           if (!collectRefs(pair[0], out) || !collectRefs(pair[1], out)) return false;
         }
       } else if (node.t === "inst") {
-        if (!Array.isArray(node.fields)) return false;
+        if (typeof node.clsName !== "string" || !classesByName.has(node.clsName)) return false;
+        if (!Array.isArray(node.fields) || node.fields.length > MAX_CONTAINER_LEN) return false;
         for (const pair of node.fields) {
           if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") return false;
           if (!collectRefs(pair[1], out)) return false;
@@ -2795,6 +2934,11 @@ function createPyxelVm(parsed, maxFuel) {
       return { ok: false, code: "invalid_payload", reason: err.message };
     }
 
+    const nextLiveAlloc = countLiveAlloc(nextGlobals);
+    if (nextLiveAlloc > MAX_TOTAL_ALLOC) {
+      return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
+    }
+
     const nextUpdate = s.updateFn ? (funcsByName.get(s.updateFn) || null) : null;
     const nextDraw = s.drawFn ? (funcsByName.get(s.drawFn) || null) : null;
     if (s.updateFn && !nextUpdate) return { ok: false, code: "invalid_payload", reason: "unknown updateFn" };
@@ -2822,6 +2966,7 @@ function createPyxelVm(parsed, maxFuel) {
     }
     updateFn = nextUpdate;
     drawFn = nextDraw;
+    totalAlloc = nextLiveAlloc;
     dirty = true;
     lastError = null;
     return { ok: true };
@@ -2849,6 +2994,9 @@ function createPyxelVm(parsed, maxFuel) {
     getLastError: () => lastError,
     getStorage: () => new Uint8Array(storage),
     getAudioEvents: () => Object.freeze(audioEvents.map((e) => Object.freeze({ ...e }))),
+    clearKeys() {
+      keysDown.clear();
+    },
     setKey(code, pressed) {
       if (pressed) keysDown.add(code);
       else keysDown.delete(code);
@@ -2856,8 +3004,11 @@ function createPyxelVm(parsed, maxFuel) {
     stepFrame() {
       if (halted) return { ok: false, ran: false, code: lastError || "halted" };
       fuelUsed = 0;
-      totalAlloc = 0;
+      totalAlloc = countLiveAlloc();
       try {
+        if (totalAlloc > MAX_TOTAL_ALLOC) {
+          throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
+        }
         if (updateFn) invokeCallable(updateFn, []);
         if (drawFn) invokeCallable(drawFn, []);
         frameCount += 1;
@@ -2992,6 +3143,7 @@ export function createPyxelAdapter(options = {}) {
     setInput(state) {
       if (!loaded || !vm || !state || typeof state !== "object") return false;
       if (Array.isArray(state.keysDown)) {
+        vm.clearKeys();
         for (const k of state.keysDown) {
           const code = mapDomKey(k);
           if (code !== null) vm.setKey(code, true);

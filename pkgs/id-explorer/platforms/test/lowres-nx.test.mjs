@@ -184,3 +184,77 @@ test("LowRes NX build_fixtures.mjs enforces #3352 strict zero-arg CLI contract (
   const res = spawnSync(process.execPath, [path.join(fixturesDir, "build_fixtures.mjs"), "--bad"], { encoding: "utf8" });
   assert.equal(res.status, 2);
 });
+
+test("LowRes NX R2 hardening: restoreState rejects tampered dims, data types, vars, stacks, and fb indices (oracle: strict restore schema)", () => {
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  a.runFrame();
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  const badDim = JSON.parse(JSON.stringify(snap.envelope));
+  badDim.payload.vmState.arrays = [["A", { dims: [-1], isStr: false, data: [] }]];
+  assert.equal(a.restore(badDim).ok, false);
+
+  const badDim3d = JSON.parse(JSON.stringify(snap.envelope));
+  badDim3d.payload.vmState.arrays = [["A", { dims: [2, 2, 2], isStr: false, data: [0, 0, 0, 0, 0, 0, 0, 0] }]];
+  assert.equal(a.restore(badDim3d).ok, false);
+
+  const badElem = JSON.parse(JSON.stringify(snap.envelope));
+  badElem.payload.vmState.arrays = [["A", { dims: [1], isStr: false, data: [{ evil: 1 }] }]];
+  assert.equal(a.restore(badElem).ok, false);
+
+  const badStrVar = JSON.parse(JSON.stringify(snap.envelope));
+  badStrVar.payload.vmState.vars.push(["S$", "x".repeat(5000)]);
+  assert.equal(a.restore(badStrVar).ok, false);
+
+  const badGosub = JSON.parse(JSON.stringify(snap.envelope));
+  badGosub.payload.vmState.gosubStack = [999999];
+  assert.equal(a.restore(badGosub).ok, false);
+
+  const badFor = JSON.parse(JSON.stringify(snap.envelope));
+  badFor.payload.vmState.forStack = [{ varName: "I", stop: 1, step: 1, startIdx: -5, endIdx: 0 }];
+  assert.equal(a.restore(badFor).ok, false);
+
+  const badFb = JSON.parse(JSON.stringify(snap.envelope));
+  const fbBytes = new Uint8Array(160 * 128).fill(20); // >= 16 invalid palette index
+  badFb.payload.vmState.fbBase64 = Buffer.from(fbBytes).toString("base64");
+  assert.equal(a.restore(badFb).ok, false);
+});
+
+test("LowRes NX R2 hardening: keyDown/keyUp ignore prototype keys, WAIT rejects trailing/forbidden tokens (oracle: parser & input invariants)", () => {
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  assert.equal(a.keyDown("toString"), false);
+  assert.equal(a.keyUp("__proto__"), false);
+
+  assert.equal(a.load(new TextEncoder().encode("WAIT SYSTEM\n")).code, "forbidden_command");
+  assert.equal(a.load(new TextEncoder().encode("WAIT 1, 2, 3\n")).code, "syntax_error");
+  assert.equal(a.load(new TextEncoder().encode("WAIT VBL\nEND\n")).ok, true);
+});
+
+test("LowRes NX R2 hardening: IF_INLINE self-GOTO loops to fuel_exhausted, FOR/NEXT mismatch rejected, JOY(0) AND 8 works (oracle: BASIC semantics)", () => {
+  const selfGoto = new TextEncoder().encode("L: IF 1 THEN GOTO L\n");
+  const a1 = createLowresNxAdapter({ maxFuelPerFrame: 200 });
+  assert.equal(a1.load(selfGoto).ok, true);
+  assert.equal(a1.runFrame().code, "fuel_exhausted");
+
+  const mismatch = new TextEncoder().encode("FOR I = 1 TO 2\nNEXT J\n");
+  const a2 = createLowresNxAdapter();
+  assert.equal(a2.load(mismatch).ok, true);
+  assert.equal(a2.runFrame().code, "next_mismatch");
+
+  const bitmask = new TextEncoder().encode(
+    "DO\n  IF JOY(0) AND 8 THEN\n    CLS 11\n  ELSE\n    CLS 8\n  END IF\n  IF (1 XOR 0) = 1 AND (1 = 1) THEN PLOT 0, 0, 7\n  WAIT VBL\nLOOP\n"
+  );
+  const a3 = createLowresNxAdapter();
+  assert.equal(a3.load(bitmask).ok, true);
+  a3.keyDown("ArrowRight");
+  assert.equal(a3.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a3.getFrame(), 1, 1), [0x00, 0xe4, 0x36, 255]); // 11 green
+  assert.deepEqual(pixelRgba(a3.getFrame(), 0, 0), [0xff, 0xf1, 0xe8, 255]); // 7 white
+  a3.keyUp("ArrowRight");
+  assert.equal(a3.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a3.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]); // 8 red
+});
+

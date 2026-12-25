@@ -301,3 +301,137 @@ test("Pyxel build_fixtures.mjs enforces #3352 strict zero-arg CLI contract (orac
   const res = spawnSync(process.execPath, [path.join(fixturesDir, "build_fixtures.mjs"), "--bogus"], { encoding: "utf8" });
   assert.equal(res.status, 2);
 });
+
+test("Pyxel R2 hardening: huge circ/circb bounded & fuel-charged (oracle: screen clipping & fuel cap)", () => {
+  const hugeCircZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "import pyxel\npyxel.init(32, 32)\ndef u():\n    pass\ndef dr():\n    pyxel.cls(0)\n    pyxel.circ(16, 16, 1000000000, 7)\n    pyxel.circb(16, 16, 1000000000, 8)\n    pyxel.circ(10000, 10000, 5, 9)\npyxel.run(u, dr)\n", method: 0 },
+  ]);
+  const a = createPyxelAdapter({ maxFuelPerFrame: 10000 });
+  assert.equal(a.load(hugeCircZip).ok, true);
+  const t0 = performance.now();
+  const r = a.runFrame();
+  assert.equal(r.ok, true);
+  assert.ok(performance.now() - t0 < 100, "huge circ/circb must finish in bounded time");
+  assert.deepEqual(pixelRgba(a.getFrame(), 16, 16), [0xee, 0xee, 0xee, 255]);
+});
+
+test("Pyxel R2 hardening: setInput([]) clears previously held keys (oracle: input state replacement)", () => {
+  const keyZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "import pyxel\npyxel.init(16, 16)\ndef u():\n    pass\ndef dr():\n    pyxel.cls(8 if pyxel.btn(pyxel.KEY_RIGHT) else 0)\npyxel.run(u, dr)\n", method: 0 },
+  ]);
+  const a = createPyxelAdapter();
+  assert.equal(a.load(keyZip).ok, true);
+  assert.equal(a.setInput({ keysDown: ["ArrowRight"] }), true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0xd4, 0x18, 0x6c, 255]);
+  assert.equal(a.setInput({ keysDown: [] }), true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x00, 0x00, 0x00, 255]);
+});
+
+test("Pyxel R2 hardening: restoreState rejects oversized containers & unknown class names (oracle: MAX_CONTAINER_LEN & classesByName)", () => {
+  const a = createPyxelAdapter();
+  assert.equal(a.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  a.runFrame();
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  const bigList = JSON.parse(JSON.stringify(snap.envelope));
+  bigList.payload.vmState.heap.push({ t: "list", items: new Array(4097).fill({ t: "num", v: 1 }) });
+  assert.equal(a.restore(bigList).ok, false);
+
+  const bigDict = JSON.parse(JSON.stringify(snap.envelope));
+  bigDict.payload.vmState.heap.push({ t: "dict", entries: new Array(4097).fill([{ t: "num", v: 1 }, { t: "num", v: 2 }]) });
+  assert.equal(a.restore(bigDict).ok, false);
+
+  const badInst = JSON.parse(JSON.stringify(snap.envelope));
+  badInst.payload.vmState.heap.push({ t: "inst", clsName: "NoSuchClass", fields: [] });
+  assert.equal(a.restore(badInst).ok, false);
+});
+
+test("Pyxel R2 hardening: cross-frame persistent heap enforces MAX_TOTAL_ALLOC (oracle: alloc_limit)", () => {
+  const allocZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(16, 16)\nitems = []\ndef u():\n    for i in range(500):\n        sub = []\n        for j in range(10):\n            sub.append(j)\n        items.append(sub)\ndef dr():\n    pass\npyxel.run(u, dr)\n",
+      method: 0,
+    },
+  ]);
+  const a = createPyxelAdapter({ maxFuelPerFrame: 500000 });
+  assert.equal(a.load(allocZip).ok, true);
+  let res;
+  for (let f = 0; f < 10; f++) {
+    res = a.runFrame();
+    if (!res.ok) break;
+  }
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "alloc_limit");
+});
+
+test("Pyxel R2 hardening: AST depth limits catch unary chains, param annotations & f-strings without RangeError (oracle: ast_depth)", () => {
+  const unaryNot = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "x = " + "not ".repeat(150) + "True\n", method: 0 },
+  ]);
+  const unaryNeg = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "x = " + "-".repeat(150) + "1\n", method: 0 },
+  ]);
+  const deepFstr = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "x = f'{" + "not ".repeat(100) + "True}'\n", method: 0 },
+  ]);
+  const deepParam = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "def f(a = " + "-".repeat(100) + "1):\n    pass\n", method: 0 },
+  ]);
+  const a = createPyxelAdapter();
+  assert.equal(a.load(unaryNot).code, "ast_depth");
+  assert.equal(a.load(unaryNeg).code, "ast_depth");
+  assert.equal(a.load(deepFstr).code, "ast_depth");
+  assert.equal(a.load(deepParam).code, "ast_depth");
+});
+
+test("Pyxel R2 hardening: cyclic container str() and == do not throw RangeError (oracle: cycle-safe pyStr/pyEqual)", () => {
+  const cycZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(16, 16)\na = []\na.append(a)\nb = []\nb.append(b)\ns = str(a)\neq = (a == b)\ndef u():\n    pass\ndef dr():\n    pyxel.cls(11 if s == '[[...]]' and eq else 8)\npyxel.run(u, dr)\n",
+      method: 0,
+    },
+  ]);
+  const a = createPyxelAdapter();
+  assert.equal(a.load(cycZip).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x70, 0xc6, 0xa9, 255]); // 11 lime
+});
+
+test("Pyxel R2 hardening: fake EOCD signature inside ZIP comment does not hijack valid archive (oracle: central dir validation)", () => {
+  // Append a valid fake EOCD record with commentLen=0 inside the real EOCD comment field.
+  const base = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "import pyxel\npyxel.init(8, 8)\ndef u():\n    pass\ndef dr():\n    pyxel.cls(7)\npyxel.run(u, dr)\n", method: 0 },
+  ]);
+  const fake = new Uint8Array(22);
+  const fv = new DataView(fake.buffer);
+  fv.setUint32(0, 0x06054b50, true); // EOCD sig
+  fv.setUint16(10, 1, true); // totalEntries
+  fv.setUint32(12, 46, true); // cdSize
+  fv.setUint32(16, 0, true); // bogus cdOffset pointing to local file header
+  fv.setUint16(20, 0, true); // commentLen=0 so i + 22 + 0 === totalLen!
+
+  const withComment = new Uint8Array(base.length + fake.length);
+  withComment.set(base, 0);
+  const wv = new DataView(withComment.buffer);
+  wv.setUint16(base.length - 2, fake.length, true); // update real EOCD commentLen
+  withComment.set(fake, base.length);
+
+  const parsed = parsePyxapp(withComment);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.startupScript, "main.py");
+});
+
