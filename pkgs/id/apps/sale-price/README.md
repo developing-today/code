@@ -42,3 +42,20 @@ An arcade-quarter challenge mode sits alongside the calculator; with no challeng
 - `hint` reveals the sale-price subtotal (before tax), at most 2 per set, for -25 points: paid from points earned this set first, with any remainder carried as debt that future gains repay, so a hint is never free at score 0 and retrying after a loss or quit does not refund it.
 - Clearing all five rounds shows the win banner with a grade (S only for a flawless, hint-free win; then A/B/C by points earned that set). Losing all 3 lives shows the lose banner with a D/F grade, and `quit` ends a set early with its honest score and grade. `next` after a win starts a harder set — price, discount, and tax keep lifting (rates clamp, price keeps rising) — with the score banked; `next` after a loss or quit retries the same set with the banked score and hint debt kept. Banked score never decreases within a campaign.
 - Challenge commands never touch the workspace history. Snapshots are unchanged when no challenge is active (`sale 60.00 10.00 5.00` for the example); an active challenge appends its state (`... challenge <set> <round> <score> <lives> <phase> <streak> <banked> <hints> <debt> <seed>`, or that suffix alone when no calculation exists). The earlier suffix without `<hints> <debt> <seed>` still restores with those defaulted to 0, and snapshots no reachable play can produce (impossible score, streak, lives, or phase/round combinations) are rejected. Records include the challenge round and score while a challenge is active.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
