@@ -236,7 +236,10 @@ def restic_backup(db, stage_dir, repo, restic_bin, env_extra, snapshot_class):
         "db=%s" % db,
     ):
         cmd += ["--tag", tag]
-    proc = _run(cmd, env=env_extra)
+    # Class-B mode writes one machine-readable JSON record to stdout. Keep
+    # Restic's human progress output on stderr so it cannot corrupt that
+    # record when the daily wrapper captures runner stdout.
+    proc = _run(cmd, env=env_extra, stdout=sys.stderr)
     if proc.returncode != 0:
         raise RuntimeError("restic backup failed (exit %d)" % proc.returncode)
 
@@ -253,7 +256,7 @@ def restic_retention(repo, restic_bin, env_extra, snapshot_class):
     for flag, value in RETENTION:
         cmd += [flag, value]
     cmd.append("--prune")
-    proc = _run(cmd, env=env_extra)
+    proc = _run(cmd, env=env_extra, stdout=sys.stderr)
     if proc.returncode != 0:
         raise RuntimeError("restic forget failed (exit %d)" % proc.returncode)
 
