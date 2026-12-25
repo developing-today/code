@@ -58,7 +58,7 @@ function sampleSnapshot(): B02BridgeRevocationSnapshot {
 
 test("BridgeRevocationRegistry.status reports freshness and active counts", () => {
   const registry = new BridgeRevocationRegistry(memoryStore());
-  registry.install(sampleSnapshot());
+  registry.install(sampleSnapshot(), "tenant-alpha", 1_000);
 
   const live = registry.status(5_000);
   assert.equal(live.bindingId, "tenant-alpha");
@@ -80,7 +80,7 @@ test("BridgeRevocationRegistry.status reports freshness and active counts", () =
 
 test("BridgeRevocationRegistry.activeRecordsAt respects half-open windows", () => {
   const registry = new BridgeRevocationRegistry(memoryStore());
-  registry.install(sampleSnapshot());
+  registry.install(sampleSnapshot(), "tenant-alpha", 1_000);
 
   assert.deepEqual(
     registry.activeRecordsAt(1_500).map((r) => r.id),
