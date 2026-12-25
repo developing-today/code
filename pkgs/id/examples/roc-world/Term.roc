@@ -254,10 +254,10 @@ expect Term.paint_primary(Screen.new(3, 1), Screen.put_text(Screen.new(3, 1), 1,
 expect Term.paint_primary(Screen.put_text(Screen.new(3, 1), 0, 0, "abc", { fg: 0, bg: 0, bold: Bool.False }), Screen.new(3, 1)) == "\u(1b)[1;1H\u(1b)[K\u(1b)[0m"
 expect Term.paint_primary(Screen.new(2, 1), Screen.put_text(Screen.new(2, 1), 0, 0, "a", { fg: 196, bg: 0, bold: Bool.True })) == "\u(1b)[1;1H\u(1b)[0m\u(1b)[1m\u(1b)[38;5;196ma\u(1b)[0m"
 expect Term.paint_primary_full(Screen.put_text(Screen.new(2, 1), 0, 0, "a", { fg: 0, bg: 0, bold: Bool.False })) == "\u(1b)[2J\u(1b)[1;1H\u(1b)[0ma\u(1b)[0m"
-expect match Mode.try_from_name("alternate") { Ok(m) => m == Alternate, Err(_) => Bool.False }
-expect match Mode.try_from_name("primary") { Ok(m) => m == Primary, Err(_) => Bool.False }
-expect match Mode.try_from_name("text") { Ok(m) => m == Text, Err(_) => Bool.False }
-expect match Mode.try_from_name("carrier-pigeon") { Err(UnknownMode) => Bool.True, _ => Bool.False }
+expect Mode.try_from_name("alternate").matched and Mode.try_from_name("alternate").mode == Alternate
+expect Mode.try_from_name("primary").matched and Mode.try_from_name("primary").mode == Primary
+expect Mode.try_from_name("text").matched and Mode.try_from_name("text").mode == Text
+expect !Mode.try_from_name("carrier-pigeon").matched and Mode.try_from_name("carrier-pigeon").mode == Alternate
 expect Mode.uses_ansi(Alternate) == Bool.True
 expect Mode.uses_ansi(Primary) == Bool.True
 expect Mode.uses_ansi(Text) == Bool.False

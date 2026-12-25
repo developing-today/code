@@ -148,9 +148,14 @@ expect TempoMap.is_valid(TempoMap.constant(120)) == Bool.True
 expect TempoMap.is_valid([]) == Bool.False
 expect TempoMap.is_valid([{ tick: 1, bpm: 120 }]) == Bool.False
 expect TempoMap.change_count(TempoMap.constant(120)) == 1
-expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 0) == Ok(120)
-expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16) == Ok(60)
-expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 12289) == Err(TempoMap.Failure.Outside)
-expect TempoMap.at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 32) == Ok(1500000)
-expect TempoMap.span([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16, 32) == Ok(1000000)
-expect TempoMap.span(TempoMap.constant(120), 16, 8) == Err(TempoMap.Failure.Reversed)
+expect match (
+    TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 0),
+    TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16),
+    TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 12289),
+    TempoMap.at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 32),
+    TempoMap.span([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16, 32),
+    TempoMap.span(TempoMap.constant(120), 16, 8),
+) {
+    (Ok(120), Ok(60), Err(TempoMap.Failure.Outside), Ok(1500000), Ok(1000000), Err(TempoMap.Failure.Reversed)) => Bool.True
+    _ => Bool.False
+}

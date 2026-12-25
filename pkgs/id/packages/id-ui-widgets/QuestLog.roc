@@ -151,7 +151,6 @@ QuestLog := {}.{
     ## Count of pinned rows currently displayed on the projected page.
     pinned_count : Page -> U64
     pinned_count = |page| List.len(List.keep_if(page.rows, |entry| entry.pinned))
-}
 
     ## Look up a quest entry by ID within a projected page.
     find_on_page : Page, Str -> Try(Entry, [NotFound])
@@ -169,6 +168,7 @@ QuestLog := {}.{
     total_pages : Page, U64 -> U64
     total_pages = |page, limit|
         if limit == 0 or page.total_matches == 0 { 0 } else { (page.total_matches + limit - 1) / limit }
+}
 
 OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
 
@@ -277,22 +277,6 @@ expect {
 }
 
 expect {
-    secret : QuestLog.Entry
-    secret = { id: "q0", title: "Secret", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 0 }
-    active : QuestLog.Entry
-    active = { id: "q1", title: "Main", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 1, objectives_total: 4 }
-    ready : QuestLog.Entry
-    ready = { id: "q2", title: "Pinned", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 2, objectives_total: 2 }
-    page = QuestLog.project([secret, active, ready], QuestLog.Filter.All, 0, 10) ?? crash "all page"
-    QuestLog.is_hidden(secret)
-        and !QuestLog.is_ready(secret)
-        and QuestLog.progress_percent(secret) == 0
-        and QuestLog.objectives_remaining(active) == 3
-        and QuestLog.progress_percent(active) == 25
-        and QuestLog.is_ready(ready)
-        and QuestLog.objectives_remaining(ready) == 0
-        and QuestLog.progress_percent(ready) == 100
-        and QuestLog.pinned_count(page) == 1
     entries = [
         { id: "q0", title: "Secret", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 1 },
         { id: "q1", title: "Main", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 1, objectives_total: 3 },

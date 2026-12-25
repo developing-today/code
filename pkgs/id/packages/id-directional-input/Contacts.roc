@@ -87,7 +87,7 @@ expect {
             Contacts.count(s1) == 1
                 and Contacts.is_holding(s1, 7)
                 and !Contacts.is_holding(s1, 8)
-                and Contacts.direction_of(s1, 7) == Ok(DirectionInput.Direction.North)
+                and (match Contacts.direction_of(s1, 7) { Ok(DirectionInput.Direction.North) => Bool.True, _ => Bool.False })
         }
         Err(_) => Bool.False
     }
@@ -99,7 +99,7 @@ expect {
         Ok(s1) => match Contacts.hold(s1, 1, DirectionInput.Direction.West) {
             Ok(s2) => {
                 Contacts.count(s2) == 1
-                    and Contacts.direction_of(s2, 1) == Ok(DirectionInput.Direction.West)
+                    and (match Contacts.direction_of(s2, 1) { Ok(DirectionInput.Direction.West) => Bool.True, _ => Bool.False })
             }
             Err(_) => Bool.False
         }

@@ -97,24 +97,7 @@ TradeReview := {}.{
     ## Whether a Change represents an item completely removed from a side.
     is_removed : Change -> Bool
     is_removed = |change| change.previous > 0 and change.current == 0
-}
 
-units_for : List(TradeReview.Line), Str -> U64
-units_for = |lines, item_id| List.fold_until(lines, 0.U64, |_, line|
-    if line.item == item_id { Break(line.units) } else { Continue(0.U64) })
-
-side_difference : List(TradeReview.Line), List(TradeReview.Line) -> List(TradeReview.Change)
-side_difference = |before, after| {
-    changed = List.fold(before, [], |result, old_line| {
-        amount = units_for(after, old_line.item)
-        if amount == old_line.units { result }
-        else { List.append(result, { item: old_line.item, previous: old_line.units, current: amount }) }
-    })
-    List.fold(after, changed, |result, new_line| if units_for(before, new_line.item) != 0 { result }
-        else { List.append(result, { item: new_line.item, previous: 0, current: new_line.units }) })
-}
-
-    ## Return the unit quantity for an item ID on a trade side, or 0 when absent.
     ## Look up a line item by item ID on one side of a trade offer.
     find_line : List(Line), Str -> Try(Line, [NotFound])
     find_line = |lines, item_id| match List.find_first(lines, |line| line.item == item_id) {
@@ -122,6 +105,7 @@ side_difference = |before, after| {
         Err(_) => Err(NotFound)
     }
 
+    ## Return the unit quantity for an item ID on a trade side, or 0 when absent.
     units_for_item : List(Line), Str -> U64
     units_for_item = |lines, item_id| match find_line(lines, item_id) {
         Ok(line) => line.units
@@ -140,6 +124,22 @@ side_difference = |before, after| {
             and left.revision == right.revision
             and same_side(left.give, right.give)
             and same_side(left.receive, right.receive)
+}
+
+units_for : List(TradeReview.Line), Str -> U64
+units_for = |lines, item_id| List.fold_until(lines, 0.U64, |_, line|
+    if line.item == item_id { Break(line.units) } else { Continue(0.U64) })
+
+side_difference : List(TradeReview.Line), List(TradeReview.Line) -> List(TradeReview.Change)
+side_difference = |before, after| {
+    changed = List.fold(before, [], |result, old_line| {
+        amount = units_for(after, old_line.item)
+        if amount == old_line.units { result }
+        else { List.append(result, { item: old_line.item, previous: old_line.units, current: amount }) }
+    })
+    List.fold(after, changed, |result, new_line| if units_for(before, new_line.item) != 0 { result }
+        else { List.append(result, { item: new_line.item, previous: 0, current: new_line.units }) })
+}
 
 valid_id : Str -> Bool
 valid_id = |id| List.len(Str.to_utf8(id)) <= 48 and Str.trim(id) != ""
@@ -248,6 +248,15 @@ expect {
         and !TradeReview.is_added(removed_change)
         and !TradeReview.is_added(modified_change)
         and !TradeReview.is_removed(modified_change)
+}
+
+expect {
+    offer = {
+        trade_id: "trade-99",
+        revision: 1,
+        give: [{ item: "ore", units: 4 }, { item: "wood", units: 2 }],
+        receive: [{ item: "gem", units: 1 }],
+    }
     reordered = { ..offer, give: [{ item: "wood", units: 2 }, { item: "ore", units: 4 }] }
     changed_qty = { ..offer, receive: [{ item: "gem", units: 2 }] }
     bad_trade = { ..offer, trade_id: "   " }

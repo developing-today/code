@@ -278,6 +278,9 @@ expect {
                         }
                 }
         }
+}
+
+expect {
     s0 = TickLoop.start(42.U64, Bool.False)
     TickLoop.is_playing(s0) and
         !TickLoop.is_paused(s0) and
