@@ -15,7 +15,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const ZZT_BOARD_W = 60;
 export const ZZT_BOARD_H = 25;
@@ -703,11 +708,7 @@ function createInitialState(parsed) {
 }
 
 export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid ZZT system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "zzt", "ZZT");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4);
 
@@ -1785,31 +1786,11 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createZztAdapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createZztAdapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createZztAdapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createZztAdapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "zzt") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for ZZT adapter`);
-    }
-    return createZztAdapter();
-  }
-  return createZztAdapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "zzt",
+    "ZZT",
+    ZZT_SYSTEM_DESCRIPTOR,
+  );
+  return createZztAdapter(descriptor);
 }

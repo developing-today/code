@@ -624,3 +624,34 @@ test("save-envelope fails closed on revoked Proxy, hostile migrateSaveEnvelope o
     RangeError,
   );
 });
+
+test("save-envelope reads opts.migrations strictly once and handles revoked Proxy in expected fields (oracle: R3 TOCTOU & formatSafeValue hardening)", () => {
+  const env = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/r3-toctou",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { score: 10 },
+  });
+
+  // 1. migrateSaveEnvelope must read opts.migrations strictly once.
+  let migReads = 0;
+  const migRes = migrateSaveEnvelope(env, {
+    currentVersion: 2,
+    get migrations() {
+      migReads += 1;
+      return migReads === 1 ? { 1: () => ({ clean: true }) } : { 1: () => ({ poisoned: true }) };
+    },
+  });
+  assert.equal(migReads, 1, "opts.migrations must be read strictly once");
+  assert.equal(migRes.ok, true);
+  assert.deepEqual(migRes.value.payload, { clean: true });
+
+  // 2. Revoked Proxy inside expected.systemId must fail closed via formatSafeValue without throwing.
+  const { proxy: revokedSysId, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const valRes = validateSaveEnvelope(env, { systemId: revokedSysId });
+  assert.equal(valRes.ok, false);
+  assert.equal(valRes.code, "system_mismatch");
+});

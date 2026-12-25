@@ -13,7 +13,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const UXN_RAM_BYTES = 65536;
 export const UXN_LOAD_ADDR = 0x0100;
@@ -228,11 +233,7 @@ function createInitialState() {
 }
 
 export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Uxn system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "uxn", "Uxn");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(UXN_WIDTH * UXN_HEIGHT * 4);
 
@@ -1338,31 +1339,11 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createUxnAdapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createUxnAdapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createUxnAdapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createUxnAdapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "uxn") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for Uxn adapter`);
-    }
-    return createUxnAdapter();
-  }
-  return createUxnAdapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "uxn",
+    "Uxn",
+    UXN_SYSTEM_DESCRIPTOR,
+  );
+  return createUxnAdapter(descriptor);
 }

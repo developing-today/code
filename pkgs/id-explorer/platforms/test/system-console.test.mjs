@@ -5,6 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  decodeScreenJsonToRgba,
+  resolveChip8RomUrl,
   resolveSaveLookupIdentity,
   selectChip8CatalogEntry,
   selectStandardCartEntry,
@@ -12,6 +14,8 @@ import {
   verifyShaPrefix,
 } from "../../system/system.mjs";
 import { defaultRegistry } from "../system-registry.mjs";
+import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
+import { sha256Hex } from "../sha256.mjs";
 import { createMemorySaveStore } from "../save-envelope.mjs";
 import { createAdapter as createGbAdapter } from "../adapters/gb.mjs";
 import { createAdapter as createChip8Adapter } from "../adapters/chip8.mjs";
@@ -155,4 +159,67 @@ test("system.mjs passes numeric i32 participant (1, not 1n BigInt) to Roc WebWas
   const src = fs.readFileSync(systemMjsPath, "utf8");
   assert.match(src, /app\.update\(\s*1\s*,\s*cmd\s*\)/);
   assert.doesNotMatch(src, /app\.update\(\s*1n\s*,/);
+});
+
+test("system/index.html uses same-origin favicon (zero data: URI CSP violations under starter.ts img-src 'self') (oracle: R3 C2 #1 CSP compliance)", () => {
+  const html = fs.readFileSync(path.resolve(here, "../../system/index.html"), "utf8");
+  assert.match(html, /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/try\/store\/icon\.svg"\s*\/>/);
+  assert.doesNotMatch(html, /href="data:/i);
+  assert.equal(fs.existsSync(path.resolve(here, "../../store/icon.svg")), true);
+});
+
+test("CHIP-8 staged fixtures manifest, 3 smoke ROMs, and 40 archive ROMs match exact SHA-256 digests and resolveChip8RomUrl paths (oracle: R3 C2 #2 live CHIP-8 staging)", () => {
+  const chip8FixturesDir = path.join(platformsDir, "fixtures/chip8");
+  const smokeManifest = JSON.parse(fs.readFileSync(path.join(chip8FixturesDir, "manifest.json"), "utf8"));
+  assert.equal(Array.isArray(smokeManifest), true);
+  assert.equal(smokeManifest.length, 3);
+
+  for (const entry of smokeManifest) {
+    const sys = defaultRegistry.get(entry.systemId);
+    assert.ok(sys, `missing registry entry for ${entry.systemId}`);
+    const val = validateCartridgeManifest(entry, sys);
+    assert.equal(val.ok, true, `manifest invalid for ${entry.cartridgeId}: ${val.errors?.join("; ")}`);
+    const romUrl = resolveChip8RomUrl(entry);
+    assert.ok(romUrl && romUrl.startsWith("/try/platforms/fixtures/chip8/"));
+    const diskPath = path.join(chip8FixturesDir, romUrl.replace(/^\/try\/platforms\/fixtures\/chip8\//, ""));
+    const bytes = new Uint8Array(fs.readFileSync(diskPath));
+    assert.equal(bytes.byteLength, entry.sizeBytes);
+    assert.equal(sha256Hex(bytes), entry.sha256);
+  }
+
+  const archiveJson = JSON.parse(
+    fs.readFileSync(path.join(platformsDir, "notices/chip8-archive.json"), "utf8"),
+  );
+  assert.equal(archiveJson.cartridges.length, 40);
+  for (const cart of archiveJson.cartridges) {
+    const romUrl = resolveChip8RomUrl(cart);
+    assert.ok(romUrl && romUrl.startsWith("/try/platforms/fixtures/chip8/roms/"), `bad URL for ${cart.cartridgeId}`);
+    const diskPath = path.join(chip8FixturesDir, romUrl.replace(/^\/try\/platforms\/fixtures\/chip8\//, ""));
+    const bytes = new Uint8Array(fs.readFileSync(diskPath));
+    assert.equal(bytes.byteLength, cart.sizeBytes, `size mismatch for ${cart.cartridgeId}`);
+    assert.equal(sha256Hex(bytes), cart.sha256, `sha256 mismatch for ${cart.cartridgeId}`);
+  }
+});
+
+test("decodeScreenJsonToRgba renders CHIP-8 1bpp and XO-CHIP 2bpp dual-plane frames and system.mjs routes Super-CHIP/XO-CHIP carts on active systemId (oracle: R3 C2 #2/#3 rendering & profile routing)", () => {
+  const decoded = decodeScreenJsonToRgba({
+    format: "screen-json-v1",
+    width: 4,
+    height: 1,
+    view: JSON.stringify({ width: 4, height: 1, rows: [" #+@"] }),
+  });
+  assert.ok(decoded);
+  assert.equal(decoded.width, 4);
+  assert.equal(decoded.height, 1);
+  assert.equal(decoded.rgba.length, 16);
+  // ' ' -> dark (#0b1118), '#' -> green, '+' -> yellow, '@' -> white
+  assert.deepEqual(Array.from(decoded.rgba.slice(0, 4)), [11, 17, 24, 255]);
+  assert.deepEqual(Array.from(decoded.rgba.slice(4, 8)), [0, 255, 136, 255]);
+  assert.deepEqual(Array.from(decoded.rgba.slice(8, 12)), [255, 226, 56, 255]);
+  assert.deepEqual(Array.from(decoded.rgba.slice(12, 16)), [248, 250, 252, 255]);
+  assert.equal(decodeScreenJsonToRgba({ format: "screen-json-v1", view: "{bad json" }), null);
+
+  const src = fs.readFileSync(systemMjsPath, "utf8");
+  assert.doesNotMatch(src, /buildChip8DeepLink/, "system.mjs must use buildCartRoute(sys.systemId, ...) for profile routing");
+  assert.match(src, /const resumeRes = activeAdapter\.resume\(\)/);
 });

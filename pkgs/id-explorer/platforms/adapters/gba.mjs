@@ -16,7 +16,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  formatSafeSystemIdLabel,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const GBA_WIDTH = 240;
 export const GBA_HEIGHT = 160;
@@ -966,10 +971,12 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         throw new Error(`Unknown createGbaAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`);
       }
     }
-    if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawSysDesc = arg.systemDescriptor;
+    if (rawSysDesc !== undefined) rawDescriptor = rawSysDesc;
+    const rawCoreOpt = arg.coreWasmBytes;
+    if (rawCoreOpt !== undefined) {
       hasProvidedCoreBytes = true;
-      providedCoreBytes = arg.coreWasmBytes;
+      providedCoreBytes = rawCoreOpt;
     }
   } else if ("systemId" in arg) {
     rawDescriptor = arg;
@@ -980,11 +987,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
     );
   }
 
-  const descRes = validateSystemDescriptor(rawDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid GBA system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(rawDescriptor, "gba", "GBA");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   if (!Number.isInteger(maxFuel) || maxFuel < 1 || maxFuel > GBA_MAX_FUEL_PER_FRAME) {
     const maxFuelStr =
@@ -2039,42 +2042,52 @@ export function createAdapter(options) {
   if (typeof options !== "object" || Array.isArray(options)) {
     return createGbaAdapter(options);
   }
-  if ("coreWasmBytes" in options || "systemDescriptor" in options) {
+  const isDirectDescriptor =
+    !("coreWasmBytes" in options) &&
+    !("systemDescriptor" in options) &&
+    !("descriptor" in options) &&
+    ("limits" in options ||
+      "capabilities" in options ||
+      "license" in options ||
+      "cabinetRoute" in options ||
+      "displayName" in options);
+  if (isDirectDescriptor) {
     return createGbaAdapter(options);
   }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    for (const key of Object.keys(options)) {
-      if (key !== "descriptor" && key !== "systemId" && key !== "seed") {
-        throw new Error(`Unknown createAdapter option '${key}' for GBA adapter`);
-      }
+  for (const key of Object.keys(options)) {
+    if (
+      key !== "coreWasmBytes" &&
+      key !== "systemDescriptor" &&
+      key !== "descriptor" &&
+      key !== "systemId" &&
+      key !== "seed"
+    ) {
+      throw new Error(`Unknown createGbaAdapter option '${key}' for GBA adapter`);
     }
-    return createGbaAdapter({ systemDescriptor: options.descriptor });
   }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createGbaAdapter(options);
+  const rawSystemId = options.systemId;
+  if (rawSystemId !== undefined && rawSystemId !== "gba") {
+    throw new Error(
+      `Unsupported systemId '${formatSafeSystemIdLabel(rawSystemId)}' for GBA adapter`,
+    );
   }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "gba") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for GBA adapter`);
-    }
-    for (const key of Object.keys(options)) {
-      if (key !== "systemId" && key !== "seed") {
-        throw new Error(`Unknown createAdapter option '${key}' for GBA adapter`);
-      }
-    }
-    return createGbaAdapter();
+  const rawSystemDescriptor = options.systemDescriptor;
+  const rawDescriptor = options.descriptor;
+  const rawCoreWasmBytes = options.coreWasmBytes;
+  if (rawSystemDescriptor !== undefined && rawDescriptor !== undefined) {
+    assertDescriptorForSystem(rawDescriptor, "gba", "GBA");
   }
-  const keys = Object.keys(options);
-  if (keys.length === 0 || keys.every((k) => k === "seed")) {
-    return createGbaAdapter();
+  const chosenDesc =
+    rawSystemDescriptor !== undefined ? rawSystemDescriptor : rawDescriptor;
+  const gbaOpts = {};
+  if (chosenDesc !== undefined) {
+    gbaOpts.systemDescriptor = chosenDesc;
   }
-  return createGbaAdapter(options);
+  if (rawCoreWasmBytes !== undefined) {
+    gbaOpts.coreWasmBytes = rawCoreWasmBytes;
+  }
+  if ("systemDescriptor" in gbaOpts || "coreWasmBytes" in gbaOpts) {
+    return createGbaAdapter(gbaOpts);
+  }
+  return createGbaAdapter();
 }

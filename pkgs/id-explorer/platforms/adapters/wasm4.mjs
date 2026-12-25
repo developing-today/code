@@ -17,7 +17,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { BUILTIN_SYSTEMS, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  BUILTIN_SYSTEMS,
+  assertDescriptorForSystem,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WASM_PAGE_BYTES = 65536;
 const MAX_ROM_BYTES = 65536;
@@ -414,14 +419,7 @@ export function validateWasm4Binary(
  * Create a clean-room WASM-4 runtime adapter conforming to Contract #3.
  */
 export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid WASM-4 system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  if (descRes.value.systemId !== "wasm4") {
-    throw new Error(`Unsupported systemId '${descRes.value.systemId}' for WASM-4 adapter`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "wasm4", "WASM-4");
 
   let activeState = null;
   let runtimeEnv = null;
@@ -1222,31 +1220,11 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createWasm4Adapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createWasm4Adapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createWasm4Adapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createWasm4Adapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "wasm4") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for WASM-4 adapter`);
-    }
-    return createWasm4Adapter();
-  }
-  return createWasm4Adapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "wasm4",
+    "WASM-4",
+    BUILTIN_SYSTEMS[0],
+  );
+  return createWasm4Adapter(descriptor);
 }

@@ -545,6 +545,53 @@ test("run_vm_bench rejects display:'framebuffer' adapters returning non-TypedArr
     const textParsed = JSON.parse(textProc.stdout);
     assert.equal(textParsed.results[0].status, "ok");
     assert.equal(textParsed.results[0].budget.passed, true);
+
+    // Intermittent bypass defense (oracle: R3 C1-R2-5 per-frame TypedArray gate):
+    // JSON pixel arrays on frames 1..3 + Uint8Array on final frame 4 MUST still fail with exit 1.
+    const intermittentAdapter = path.join(tmpDir, "hostile-intermittent-fb.mjs");
+    fs.writeFileSync(
+      intermittentAdapter,
+      `export function createAdapter() {
+        let n = 0;
+        const finalRgba = new Uint8Array(16);
+        return {
+          describe: () => ({
+            systemId: "h-intermittent",
+            profileId: "p",
+            runtimeId: "r",
+            capabilities: { display: "framebuffer", stepMode: "frame" },
+            limits: { targetHz: 60, maxFuelPerFrame: 1000 },
+          }),
+          validate: () => ({ ok: true }),
+          load: () => { n = 0; return { ok: true }; },
+          setInput: () => {},
+          runFrame: () => { n += 1; return { ok: true, fuelUsed: 10 }; },
+          getFrame: () => (n < 4 ? { width: 2, height: 2, pixels: [[255, 0, 0, 255]] } : { width: 2, height: 2, rgba: finalRgba }),
+          snapshot: () => ({ ok: true, envelope: { n } }),
+          restore: (env) => { n = env.n; return { ok: true }; },
+          getDiagnostics: () => ({ audioUnderruns: 0, fuelUsed: 10, memBytes: 64 }),
+        };
+      }\n`,
+      "utf8",
+    );
+    const interProc = spawnSync(
+      process.execPath,
+      [RUNNER_PATH, "--adapter", intermittentAdapter, "--frames", "4", "--reps", "2"],
+      { encoding: "utf8" },
+    );
+    assert.equal(
+      interProc.status,
+      1,
+      `expected exit 1 for intermittent non-TypedArray framebuffer adapter, got ${interProc.status}`,
+    );
+    const interParsed = JSON.parse(interProc.stdout);
+    assert.equal(interParsed.results[0].status, "budget-exceeded");
+    assert.equal(interParsed.results[0].budget.passed, false);
+    assert.ok(
+      interParsed.results[0].budget.reasons.some((r) =>
+        r.includes("framebuffer adapter returned non-TypedArray frame"),
+      ),
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

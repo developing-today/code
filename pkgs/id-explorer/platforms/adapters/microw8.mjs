@@ -12,7 +12,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const MW8_WIDTH = 320;
 export const MW8_HEIGHT = 240;
@@ -458,11 +463,7 @@ export function validateMicrow8Binary(
 }
 
 export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid MicroW8 system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "microw8", "MicroW8");
   const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
 
   let active = null;
@@ -1052,31 +1053,11 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createMicrow8Adapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createMicrow8Adapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createMicrow8Adapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createMicrow8Adapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "microw8") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for MicroW8 adapter`);
-    }
-    return createMicrow8Adapter();
-  }
-  return createMicrow8Adapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "microw8",
+    "MicroW8",
+    MICROW8_SYSTEM_DESCRIPTOR,
+  );
+  return createMicrow8Adapter(descriptor);
 }

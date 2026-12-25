@@ -7,6 +7,7 @@ import {
   NOTICE_FILES,
   buildRegistryFallbackNotices,
   extractSafeNoticeEntry,
+  loadNotices,
   renderNoticesDom,
 } from "../notices-panel.mjs";
 
@@ -163,4 +164,52 @@ test("notices-panel validates noticesDocUrl and rejects control chars, backslash
   const { proxy: revokedEntry, revoke: revokeEntry } = Proxy.revocable({}, {});
   revokeEntry();
   assert.equal(extractSafeNoticeEntry(revokedEntry), null);
+});
+
+test("notices-panel fails safely on revoked entries Proxy, hostile Array Proxies, and non-string loadNotices baseUrl (oracle: R3 revoked-Proxy & type hardening)", async () => {
+  const { proxy: revokedArr, revoke: revokeArr } = Proxy.revocable([], {});
+  revokeArr();
+  const doc1 = makeMockDocument();
+  const sec1 = renderNoticesDom(revokedArr, doc1);
+  assert.equal(sec1.children[2].children.length, 17, "revoked entries Proxy must fall back to 17 registry notices");
+
+  const throwingLenProxy = new Proxy([1], {
+    get(target, prop, receiver) {
+      if (prop === "length") throw new Error("length boom");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const doc2 = makeMockDocument();
+  const sec2 = renderNoticesDom(throwingLenProxy, doc2);
+  assert.equal(sec2.children[2].children.length, 17, "throwing .length Proxy must fall back cleanly");
+
+  const throwingIterProxy = new Proxy([{ systemId: "wasm4", component: "WASM-4", spdx: "MIT" }], {
+    get(target, prop, receiver) {
+      if (prop === Symbol.iterator) throw new Error("iterator boom");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const doc3 = makeMockDocument();
+  const sec3 = renderNoticesDom(throwingIterProxy, doc3);
+  assert.equal(sec3.children[2].children.length, 1, "indexed single-read avoids iterator trap");
+
+  const { proxy: revokedItem, revoke: revokeItem } = Proxy.revocable({}, {});
+  revokeItem();
+  const doc4 = makeMockDocument();
+  const sec4 = renderNoticesDom([null, revokedItem], doc4);
+  assert.equal(sec4.children[2].children.length, 17, "0 valid sanitized items must fall back to registry notices");
+  assert.match(sec4.children[1].textContent, /17 verified platform notices/);
+
+  for (const badBase of [null, 42, {}, "", "   "]) {
+    const requestedUrls = [];
+    const loaded = await loadNotices(badBase, async (url) => {
+      requestedUrls.push(url);
+      return { ok: false };
+    });
+    assert.equal(loaded.length, 17);
+    assert.ok(
+      requestedUrls.every((u) => u.startsWith("/try/platforms/notices/")),
+      `expected default /try/platforms/notices/ base for ${String(badBase)}`,
+    );
+  }
 });

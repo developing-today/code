@@ -436,6 +436,85 @@ export function validateSystemDescriptor(descriptor) {
   return { ok: true, value: deepFreeze(d) };
 }
 
+export function formatSafeSystemIdLabel(value) {
+  if (typeof value === "string") return value;
+  if (value === null) return "null";
+  return typeof value;
+}
+
+export function assertDescriptorForSystem(rawDescriptor, allowedSystemIds, adapterName) {
+  const descRes = validateSystemDescriptor(rawDescriptor);
+  if (!descRes.ok) {
+    throw new Error(`Invalid ${adapterName} system descriptor: ${descRes.errors.join("; ")}`);
+  }
+  const allowed = typeof allowedSystemIds === "string" ? [allowedSystemIds] : [...allowedSystemIds];
+  if (!allowed.includes(descRes.value.systemId)) {
+    throw new Error(
+      `Unsupported systemId '${descRes.value.systemId}' for ${adapterName} adapter`,
+    );
+  }
+  return descRes.value;
+}
+
+const DESCRIPTOR_HINT_KEYS = ["limits", "capabilities", "license", "cabinetRoute", "displayName"];
+
+function isDirectDescriptorCandidate(options) {
+  if ("descriptor" in options || "systemDescriptor" in options) {
+    return false;
+  }
+  for (let i = 0; i < DESCRIPTOR_HINT_KEYS.length; i += 1) {
+    if (DESCRIPTOR_HINT_KEYS[i] in options) return true;
+  }
+  return false;
+}
+
+/**
+ * Single-read Contract #3 createAdapter(options) resolver for single-system adapters.
+ * Reads `options.systemId`, `options.systemDescriptor`, and `options.descriptor` at most once,
+ * rejects mismatched systemId / foreign descriptors / conflicting { descriptor, systemId },
+ * and fails fast on revoked Proxies.
+ */
+export function resolveSingleSystemAdapterDescriptor(
+  options,
+  expectedSystemId,
+  adapterName,
+  defaultDescriptor,
+) {
+  if (options === undefined || options === null || typeof options !== "object") {
+    return { descriptor: defaultDescriptor, isDirectDescriptor: false };
+  }
+  // Array.isArray throws immediately on revoked Proxy (fail-fast).
+  if (Array.isArray(options)) {
+    return { descriptor: defaultDescriptor, isDirectDescriptor: false };
+  }
+  if (isDirectDescriptorCandidate(options)) {
+    return {
+      descriptor: assertDescriptorForSystem(options, expectedSystemId, adapterName),
+      isDirectDescriptor: true,
+    };
+  }
+  const rawSystemId = options.systemId;
+  const rawSystemDescriptor = options.systemDescriptor;
+  const rawDescriptor = options.descriptor;
+
+  if (rawSystemId !== undefined && rawSystemId !== expectedSystemId) {
+    throw new Error(
+      `Unsupported systemId '${formatSafeSystemIdLabel(rawSystemId)}' for ${adapterName} adapter`,
+    );
+  }
+  if (rawSystemDescriptor !== undefined && rawDescriptor !== undefined) {
+    assertDescriptorForSystem(rawDescriptor, expectedSystemId, adapterName);
+  }
+  const chosen = rawSystemDescriptor !== undefined ? rawSystemDescriptor : rawDescriptor;
+  if (chosen !== undefined) {
+    return {
+      descriptor: assertDescriptorForSystem(chosen, expectedSystemId, adapterName),
+      isDirectDescriptor: false,
+    };
+  }
+  return { descriptor: defaultDescriptor, isDirectDescriptor: false };
+}
+
 /**
  * Create an immutable system registry over validated descriptors.
  * @param {object[]} descriptors

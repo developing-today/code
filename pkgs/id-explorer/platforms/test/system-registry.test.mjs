@@ -314,37 +314,60 @@ test("validateSystemDescriptor reads Proxy array .length strictly once, fails cl
   }, TypeError);
 });
 
-test("all 20 registered systems support standard Contract #3 createAdapter call shapes and reject mismatched systemId (oracle: Contract #3 factory parity)", async () => {
+test("all 20 registered systems enforce Contract #3 createAdapter parity, single-read TOCTOU, systemId/foreign-descriptor rejection, and revoked-Proxy fail-fast (oracle: Contract #3 R3 factory parity)", async () => {
   const { assertAdapterContract } = await import("../adapter-contract.mjs");
   const { createWasm4Adapter } = await import("../adapters/wasm4.mjs");
+  const { createGbaAdapter } = await import("../adapters/gba.mjs");
+  const { createTic80Adapter } = await import("../adapters/tic80.mjs");
+  const { createUxnAdapter } = await import("../adapters/uxn.mjs");
+  const { createZmachineAdapter } = await import("../adapters/zmachine.mjs");
+  const { createGlulxAdapter } = await import("../adapters/glulx.mjs");
+  const { createPico8Adapter } = await import("../adapters/pico8.mjs");
+  const { createMicrow8Adapter } = await import("../adapters/microw8.mjs");
+  const { createVircon32Adapter } = await import("../adapters/vircon32.mjs");
+  const { createZztAdapter } = await import("../adapters/zzt.mjs");
+  const { createMakeCodeArcadeAdapter } = await import("../adapters/makecode-arcade.mjs");
+  const { createChip8Adapter } = await import("../adapters/chip8.mjs");
 
-  // wasm4 createWasm4Adapter must validate custom descriptors (never return silently corrupted adapter).
+  const nesDesc = defaultRegistry.get("nes");
+  const wasm4Desc = defaultRegistry.get("wasm4");
+
+  // Direct createXxxAdapter factories must validate custom descriptors and reject foreign systemIds.
   assert.throws(() => createWasm4Adapter({ systemId: "wasm4" }), /Invalid WASM-4 system descriptor/);
   assert.throws(
     () => createWasm4Adapter(defaultRegistry.get("tic80")),
     /Unsupported systemId 'tic80' for WASM-4 adapter/,
   );
+  for (const [label, fn, foreign] of [
+    ["tic80", createTic80Adapter, nesDesc],
+    ["uxn", createUxnAdapter, nesDesc],
+    ["zmachine", createZmachineAdapter, nesDesc],
+    ["glulx", createGlulxAdapter, nesDesc],
+    ["pico8", createPico8Adapter, nesDesc],
+    ["microw8", createMicrow8Adapter, nesDesc],
+    ["vircon32", createVircon32Adapter, nesDesc],
+    ["zzt", createZztAdapter, nesDesc],
+    ["makecode-arcade", createMakeCodeArcadeAdapter, nesDesc],
+    ["gba", createGbaAdapter, nesDesc],
+    ["chip8", (d) => createChip8Adapter({ descriptor: d }), nesDesc],
+  ]) {
+    assert.throws(
+      () => fn(foreign),
+      /Unsupported.*systemId/i,
+      `${label} direct factory must reject foreign descriptor`,
+    );
+  }
+  assert.throws(() => createGbaAdapter({ systemDescriptor: nesDesc }), /Unsupported.*systemId/i);
 
-  const strictSystemIdChecks = new Set([
-    "wasm4",
-    "tic80",
-    "uxn",
-    "zmachine",
-    "glulx",
-    "pico8",
-    "microw8",
-    "vircon32",
-    "zzt",
-    "makecode-arcade",
-    "gb",
-    "gbc",
-    "gba",
-  ]);
+  const allSystems = defaultRegistry.list();
+  assert.equal(allSystems.length, 20);
 
-  for (const sys of defaultRegistry.list()) {
+  for (const sys of allSystems) {
     const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
     const mod = await import(relMod);
     assert.equal(typeof mod.createAdapter, "function", `${sys.systemId} must export createAdapter`);
+
+    const foreignSys = sys.systemId === "nes" ? wasm4Desc : nesDesc;
 
     for (const args of [
       [],
@@ -366,22 +389,77 @@ test("all 20 registered systems support standard Contract #3 createAdapter call 
       }
     }
 
-    if (strictSystemIdChecks.has(sys.systemId)) {
-      assert.throws(
-        () => mod.createAdapter({ systemId: "wrong-system" }),
-        /Unsupported.*systemId/i,
-        `${sys.systemId} createAdapter must reject mismatched systemId`,
-      );
-      assert.throws(
-        () => mod.createAdapter({ systemId: Object.create(null) }),
-        Error,
-        `${sys.systemId} createAdapter must safely reject null-proto systemId`,
-      );
-      assert.throws(
-        () => mod.createAdapter({ systemId: Symbol("bad") }),
-        Error,
-        `${sys.systemId} createAdapter must safely reject Symbol systemId`,
-      );
-    }
+    // 1. Mismatched / hostile systemId rejected on ALL 20/20 systems.
+    assert.throws(
+      () => mod.createAdapter({ systemId: "wrong-system" }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter must reject mismatched systemId`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ systemId: Object.create(null) }),
+      Error,
+      `${sys.systemId} createAdapter must safely reject null-proto systemId`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ systemId: Symbol("bad") }),
+      Error,
+      `${sys.systemId} createAdapter must safely reject Symbol systemId`,
+    );
+
+    // 2. Foreign descriptor rejected (direct, descriptor:, systemDescriptor:) and conflicting { descriptor, systemId } rejected.
+    assert.throws(
+      () => mod.createAdapter(foreignSys),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter(foreignDesc) must throw`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ descriptor: foreignSys }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter({ descriptor: foreignDesc }) must throw`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ systemDescriptor: foreignSys }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter({ systemDescriptor: foreignDesc }) must throw`,
+    );
+    assert.throws(
+      () => mod.createAdapter({ descriptor: sys, systemId: "wrong-system" }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} createAdapter({ descriptor, systemId: "wrong-system" }) must throw`,
+    );
+
+    // 3. Single-read TOCTOU immunity on options.systemId and options.descriptor.
+    let sysIdReads = 0;
+    assert.throws(
+      () =>
+        mod.createAdapter({
+          get systemId() {
+            sysIdReads += 1;
+            return sysIdReads === 1 ? "wrong-system" : sys.systemId;
+          },
+        }),
+      /Unsupported.*systemId/i,
+      `${sys.systemId} flipping systemId getter must throw on read #1`,
+    );
+    assert.equal(sysIdReads, 1, `${sys.systemId} must read options.systemId strictly once`);
+
+    let descReads = 0;
+    const descAdapter = mod.createAdapter({
+      get descriptor() {
+        descReads += 1;
+        return descReads === 1 ? sys : foreignSys;
+      },
+    });
+    assert.equal(descReads, 1, `${sys.systemId} must read options.descriptor strictly once`);
+    assertAdapterContract(descAdapter);
+
+    // 4. Revoked Proxy throws eagerly at construction time.
+    const { proxy: revokedOpts, revoke } = Proxy.revocable({}, {});
+    revoke();
+    assert.throws(
+      () => mod.createAdapter(revokedOpts),
+      TypeError,
+      `${sys.systemId} createAdapter(revokedProxy) must fail fast`,
+    );
   }
 });

@@ -14,7 +14,6 @@ import {
 import { createMemorySaveStore } from "../platforms/save-envelope.mjs";
 import {
   CHIP8_PROFILES,
-  buildChip8DeepLink,
   extractCartridgeSlug,
 } from "../platforms/chip8-console.mjs";
 import {
@@ -68,7 +67,44 @@ const CORE_WASM_PATHS = Object.freeze({
   gba: { url: "/try/platforms/fixtures/gba/core/gba_core.wasm", optionKey: "coreWasmBytes" },
 });
 
+const CHIP8_SMOKE_FIXTURES = Object.freeze({
+  chip8: Object.freeze({
+    slug: "base-smoke",
+    cartridgeId: "chip8/base-smoke",
+    systemId: "chip8",
+    profileId: "chip8",
+    title: "Base CHIP-8 Smoke",
+    spdx: "MIT",
+    sizeBytes: 24,
+    sha256: "96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+    url: "/try/platforms/fixtures/chip8/base_smoke.ch8",
+  }),
+  superchip: Object.freeze({
+    slug: "schip-hires-smoke",
+    cartridgeId: "superchip/schip-hires-smoke",
+    systemId: "superchip",
+    profileId: "superchip",
+    title: "Super-CHIP Hi-Res Smoke",
+    spdx: "MIT",
+    sizeBytes: 72,
+    sha256: "8103f921655679445dbed529497ee0860a61402b60b90941b77385e8c4bebec7",
+    url: "/try/platforms/fixtures/chip8/schip_hires_smoke.ch8",
+  }),
+  xochip: Object.freeze({
+    slug: "xochip-dualplane-smoke",
+    cartridgeId: "xochip/xochip-dualplane-smoke",
+    systemId: "xochip",
+    profileId: "xochip",
+    title: "XO-CHIP Dual-Plane Smoke",
+    spdx: "MIT",
+    sizeBytes: 46,
+    sha256: "ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+    url: "/try/platforms/fixtures/chip8/xochip_dualplane_smoke.ch8",
+  }),
+});
+
 const CHIP8_SYSTEMS = new Set(["chip8", "superchip", "xochip"]);
+const CH8_FILENAME_RE = /^[A-Za-z0-9._-]+\.ch8$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const adapterModuleCache = new Map();
 const coreBytesCache = new Map();
@@ -190,6 +226,89 @@ export function selectStandardCartEntry(cartEntries, requestedSlug) {
   return { matched, notFound: matched === null };
 }
 
+export function resolveChip8RomUrl(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  if (typeof entry.url === "string" && entry.url.startsWith("/try/platforms/fixtures/chip8/")) {
+    return entry.url;
+  }
+  const quirkFile = entry.quirks && typeof entry.quirks.file === "string" ? entry.quirks.file : null;
+  if (quirkFile && CH8_FILENAME_RE.test(quirkFile)) {
+    return `/try/platforms/fixtures/chip8/${quirkFile}`;
+  }
+  if (typeof entry.upstreamUrl === "string") {
+    const idx = entry.upstreamUrl.lastIndexOf("/");
+    const filename = idx >= 0 ? entry.upstreamUrl.slice(idx + 1) : "";
+    if (CH8_FILENAME_RE.test(filename)) {
+      return `/try/platforms/fixtures/chip8/roms/${filename}`;
+    }
+  }
+  return null;
+}
+
+export function decodeScreenJsonToRgba(frame) {
+  if (!frame || frame.format !== "screen-json-v1" || !frame.view) return null;
+  let doc = null;
+  if (typeof frame.view === "string") {
+    try {
+      doc = JSON.parse(frame.view);
+    } catch {
+      return null;
+    }
+  } else if (typeof frame.view === "object") {
+    doc = frame.view;
+  }
+  if (!doc || !Array.isArray(doc.rows)) return null;
+  const rows = doc.rows;
+  const width =
+    Number.isInteger(doc.width) && doc.width > 0
+      ? doc.width
+      : Number.isInteger(frame.width) && frame.width > 0
+        ? frame.width
+        : 0;
+  const height =
+    Number.isInteger(doc.height) && doc.height > 0
+      ? doc.height
+      : Number.isInteger(frame.height) && frame.height > 0
+        ? frame.height
+        : rows.length;
+  if (width <= 0 || height <= 0 || width > 1024 || height > 1024) return null;
+
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const row = typeof rows[y] === "string" ? rows[y] : "";
+    for (let x = 0; x < width; x += 1) {
+      const ch = x < row.length ? row.charCodeAt(x) : 32;
+      const off = (y * width + x) * 4;
+      if (ch === 32) {
+        // Dark background (#0b1118)
+        rgba[off] = 11;
+        rgba[off + 1] = 17;
+        rgba[off + 2] = 24;
+        rgba[off + 3] = 255;
+      } else if (ch === 43) {
+        // '+' XO-CHIP plane 2 (bright yellow)
+        rgba[off] = 255;
+        rgba[off + 1] = 226;
+        rgba[off + 2] = 56;
+        rgba[off + 3] = 255;
+      } else if (ch === 64) {
+        // '@' XO-CHIP both planes (bright white)
+        rgba[off] = 248;
+        rgba[off + 1] = 250;
+        rgba[off + 2] = 252;
+        rgba[off + 3] = 255;
+      } else {
+        // '#' plane 1 (phosphor green)
+        rgba[off] = 0;
+        rgba[off + 1] = 255;
+        rgba[off + 2] = 136;
+        rgba[off + 3] = 255;
+      }
+    }
+  }
+  return { width, height, rgba };
+}
+
 function appendFraming(route, framingParams) {
   if (!framingParams || [...framingParams.keys()].length === 0) return route;
   const u = new URL(route, location.origin);
@@ -282,6 +401,7 @@ function renderFrameToDom() {
     ? activeAdapter.getFrame()
     : null;
 
+  let renderedFramebuffer = false;
   if (frame && frame.rgba && ArrayBuffer.isView(frame.rgba) && frame.width > 0 && frame.height > 0) {
     canvas.hidden = false;
     if (canvas.width !== frame.width) canvas.width = frame.width;
@@ -296,9 +416,25 @@ function renderFrameToDom() {
       if (clamped.byteLength === frame.width * frame.height * 4) {
         const img = new ImageData(clamped, frame.width, frame.height);
         ctx.putImageData(img, 0, 0);
+        renderedFramebuffer = true;
       }
     }
-  } else if (activeSystem) {
+  } else {
+    const decoded = decodeScreenJsonToRgba(frame);
+    if (decoded) {
+      canvas.hidden = false;
+      if (canvas.width !== decoded.width) canvas.width = decoded.width;
+      if (canvas.height !== decoded.height) canvas.height = decoded.height;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const img = new ImageData(decoded.rgba, decoded.width, decoded.height);
+        ctx.putImageData(img, 0, 0);
+        renderedFramebuffer = true;
+      }
+    }
+  }
+
+  if (!renderedFramebuffer && activeSystem) {
     canvas.hidden = activeSystem.capabilities.display === "text-stream";
     if (!canvas.hidden) {
       const w = activeSystem.limits.width || 160;
@@ -441,9 +577,7 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
     const shaPrefix = typeof entry.sha256 === "string" && entry.sha256.length >= 8
       ? entry.sha256.slice(0, 12)
       : null;
-    const deepLink = CHIP8_SYSTEMS.has(sys.systemId) && entry.sha256
-      ? appendFraming(buildChip8DeepLink(entry, 12), framingParams)
-      : appendFraming(buildCartRoute(sys.systemId, slug, shaPrefix), framingParams);
+    const deepLink = appendFraming(buildCartRoute(sys.systemId, slug, shaPrefix), framingParams);
 
     const a = document.createElement("a");
     a.className = "cart-link";
@@ -506,6 +640,7 @@ async function tryInitChip8Host() {
 }
 
 async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+  const tStart = performance.now();
   const mod = await importAdapterModule(sys);
   let allArchiveCarts = [];
   try {
@@ -513,11 +648,38 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     if (resp.ok) {
       const json = await resp.json();
       if (Array.isArray(json.cartridges)) {
-        allArchiveCarts = json.cartridges;
+        allArchiveCarts = json.cartridges.map((c) => ({
+          ...c,
+          slug: extractCartridgeSlug(c.cartridgeId),
+          url: resolveChip8RomUrl(c),
+        }));
       }
     }
   } catch {
     allArchiveCarts = [];
+  }
+
+  let smokeEntry = null;
+  try {
+    const mResp = await fetch("/try/platforms/fixtures/chip8/manifest.json");
+    if (mResp.ok) {
+      const parsed = await mResp.json();
+      if (Array.isArray(parsed)) {
+        const match = parsed.find((e) => e && e.systemId === sys.systemId);
+        if (match) {
+          smokeEntry = {
+            ...match,
+            slug: extractCartridgeSlug(match.cartridgeId),
+            url: resolveChip8RomUrl(match),
+          };
+        }
+      }
+    }
+  } catch {
+    smokeEntry = null;
+  }
+  if (!smokeEntry && CHIP8_SMOKE_FIXTURES[sys.systemId]) {
+    smokeEntry = { ...CHIP8_SMOKE_FIXTURES[sys.systemId] };
   }
 
   if (seq !== switchSeq) return;
@@ -526,33 +688,139 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   if (seq !== switchSeq) return;
 
   const profileSpec = CHIP8_PROFILES.find((p) => p.id === sys.profileId) || CHIP8_PROFILES[0];
-  activeAdapter = mod.createAdapter({
+  const adapter = mod.createAdapter({
     profileId: profileSpec.id,
     host: hostRes.ok ? hostRes.host : null,
     executionTier: hostRes.ok ? "roc-wasm" : "degraded-preview",
   });
+  activeAdapter = adapter;
 
+  const allCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
   const { matched, displayedCarts, notFound } = selectChip8CatalogEntry(
-    allArchiveCarts,
+    allCatalogCarts,
     requestedSlug,
     12,
   );
 
-  if (!hostRes.ok) {
-    supportMode = "degraded";
-    degradedReason = hostRes.reason;
-    setStatus(
-      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${displayedCarts.length} shown of ${allArchiveCarts.length || 40} CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
-      "degraded",
-    );
-  } else {
+  const loadChip8Cart = async (entry, expectedShaPrefix = null) => {
+    stopRunLoop();
+    const loadId = (activeLoadSeq += 1);
+    const loadStart = performance.now();
+
+    if (!hostRes.ok) {
+      activeCartEntry = entry;
+      activeCartDigest =
+        typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+          ? entry.sha256.toLowerCase()
+          : null;
+      supportMode = "degraded";
+      degradedReason = hostRes.reason;
+      setStatus(
+        `Selected ${entry.title} (${entry.spdx}) — degraded preview (open /try/player/?app=chip8 for Roc debugger).`,
+        "degraded",
+      );
+      renderDiagnostics();
+      return;
+    }
+
+    const romUrl = resolveChip8RomUrl(entry);
+    if (!romUrl) {
+      supportMode = "degraded";
+      degradedReason = `no ROM path configured for '${entry.cartridgeId}'`;
+      setStatus(degradedReason, "degraded");
+      renderDiagnostics();
+      return;
+    }
+
+    const romResp = await fetch(romUrl);
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    if (!romResp.ok) {
+      supportMode = "degraded";
+      degradedReason = `fixture ${romUrl} returned HTTP ${romResp.status}`;
+      setStatus(`Failed to fetch CHIP-8 ROM ${entry.title}: HTTP ${romResp.status}`, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const romBytes = new Uint8Array(await romResp.arrayBuffer());
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+
+    const val = adapter.validate(romBytes, {
+      cartId: entry.cartridgeId,
+      profileId: sys.profileId,
+    });
+    if (!val || val.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `validate failed: ${val?.code || "invalid_rom"}`;
+      setStatus(`ROM validation failed: ${val?.reason || val?.code || "invalid_rom"}`, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const validatedDigest =
+      typeof val.digest === "string" && SHA256_RE.test(val.digest.toLowerCase())
+        ? val.digest.toLowerCase()
+        : null;
+    if (expectedShaPrefix) {
+      const shaCheck = verifyShaPrefix(validatedDigest, expectedShaPrefix);
+      if (!shaCheck.ok) {
+        supportMode = "degraded";
+        degradedReason = `deep-link sha256 '${expectedShaPrefix}' does not match '${entry.cartridgeId}'`;
+        setStatus(degradedReason, "degraded");
+        renderFrameToDom();
+        renderDiagnostics();
+        return;
+      }
+    }
+
+    const loadRes = adapter.load(romBytes, {
+      cartId: entry.cartridgeId,
+      profileId: sys.profileId,
+    });
+    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
+    if (!loadRes || loadRes.ok === false) {
+      supportMode = "degraded";
+      degradedReason = `load failed: ${loadRes?.code || "load_failed"}`;
+      setStatus(`ROM load failed: ${loadRes?.reason || loadRes?.code || "load_failed"}`, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+
+    const tGuest0 = performance.now();
+    if (sys.systemId === "superchip" && romBytes.byteLength <= 128 && typeof adapter.step === "function") {
+      adapter.step(10);
+    } else {
+      adapter.runFrame({ force: true });
+    }
+    lastGuestMs = performance.now() - tGuest0;
+    lastColdLaunchMs = performance.now() - loadStart;
+
+    activeCartEntry = entry;
+    const loadedDigest =
+      typeof loadRes.digest === "string" && SHA256_RE.test(loadRes.digest.toLowerCase())
+        ? loadRes.digest.toLowerCase()
+        : null;
+    const manifestDigest =
+      typeof entry.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
+        ? entry.sha256.toLowerCase()
+        : null;
+    activeCartDigest = loadedDigest || validatedDigest || manifestDigest || null;
     supportMode = "supported";
     degradedReason = null;
+
+    renderFrameToDom();
+    lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
     setStatus(
-      `${sys.displayName} Roc WASM runtime ready (${profileSpec.width}x${profileSpec.height}, ${displayedCarts.length} of ${allArchiveCarts.length || 40} verified cartridges).`,
+      `Loaded ${entry.title} (${entry.spdx}) on ${sys.displayName} (${profileSpec.width}x${profileSpec.height}).`,
       "supported",
     );
-  }
+    renderDiagnostics();
+  };
+
+  renderCartridgeList(sys, displayedCarts, framingParams, (entry) => loadChip8Cart(entry, null));
 
   if (notFound) {
     activeCartEntry = null;
@@ -560,41 +828,58 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     supportMode = "degraded";
     degradedReason = `unknown cartridge slug '${requestedSlug}' for '${sys.systemId}'`;
     setStatus(degradedReason, "degraded");
-  } else {
+    renderFrameToDom();
+    renderDiagnostics();
+    return;
+  }
+
+  if (requestedShaPrefix) {
+    const shaCheck = verifyShaPrefix(matched?.sha256, requestedShaPrefix);
+    if (!shaCheck.ok) {
+      activeCartEntry = null;
+      activeCartDigest = null;
+      supportMode = "degraded";
+      degradedReason = matched?.cartridgeId
+        ? `deep-link sha256 '${requestedShaPrefix}' does not match '${matched.cartridgeId}'`
+        : shaCheck.reason;
+      setStatus(degradedReason, "degraded");
+      renderFrameToDom();
+      renderDiagnostics();
+      return;
+    }
+  }
+
+  if (!hostRes.ok) {
     activeCartEntry = matched;
     activeCartDigest =
       typeof matched?.sha256 === "string" && SHA256_RE.test(matched.sha256.toLowerCase())
         ? matched.sha256.toLowerCase()
         : null;
-    if (requestedShaPrefix) {
-      const shaCheck = verifyShaPrefix(activeCartEntry?.sha256, requestedShaPrefix);
-      if (!shaCheck.ok) {
-        supportMode = "degraded";
-        degradedReason = activeCartEntry?.cartridgeId
-          ? `deep-link sha256 '${requestedShaPrefix}' does not match '${activeCartEntry.cartridgeId}'`
-          : shaCheck.reason;
-        setStatus(degradedReason, "degraded");
-      }
-    }
+    supportMode = "degraded";
+    degradedReason = hostRes.reason;
+    setStatus(
+      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${displayedCarts.length} shown of ${allArchiveCarts.length || 40} CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
+      "degraded",
+    );
+    renderFrameToDom();
+    renderDiagnostics();
+    return;
   }
 
-  renderCartridgeList(sys, displayedCarts, framingParams, async (entry) => {
+  if (matched) {
+    await loadChip8Cart(matched, requestedShaPrefix);
     if (seq !== switchSeq) return;
-    activeCartEntry = entry;
-    activeCartDigest =
-      typeof entry?.sha256 === "string" && SHA256_RE.test(entry.sha256.toLowerCase())
-        ? entry.sha256.toLowerCase()
-        : null;
-    setStatus(
-      hostRes.ok
-        ? `Selected ${entry.title} (${entry.spdx}) on ${sys.displayName}.`
-        : `Selected ${entry.title} (${entry.spdx}) — degraded preview (open /try/player/?app=chip8 for Roc debugger).`,
-      hostRes.ok ? "supported" : "degraded",
-    );
+    if (supportMode === "supported") {
+      lastColdLaunchMs = performance.now() - tStart;
+      renderDiagnostics();
+    }
+  } else {
+    supportMode = "degraded";
+    degradedReason = "no bundled CHIP-8 fixture configured";
+    setStatus(`${sys.displayName} ready (no default fixture configured).`, "degraded");
+    renderFrameToDom();
     renderDiagnostics();
-  });
-  renderFrameToDom();
-  renderDiagnostics();
+  }
 }
 
 async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
@@ -849,8 +1134,18 @@ function stepOnce() {
 function wireControls() {
   $("btn-run")?.addEventListener("click", () => {
     if (!activeAdapter) return;
-    if (typeof activeAdapter.resume === "function") activeAdapter.resume();
     stopRunLoop();
+    if (typeof activeAdapter.resume === "function") {
+      const resumeRes = activeAdapter.resume();
+      if (resumeRes && resumeRes.ok === false) {
+        setStatus(
+          `Run refused: ${resumeRes.reason || resumeRes.code || "not loaded"}`,
+          "degraded",
+        );
+        renderDiagnostics();
+        return;
+      }
+    }
     const hz = Math.max(1, Math.min(60, activeSystem?.limits?.targetHz || 60));
     runningTimer = setInterval(() => {
       if (!activeAdapter || document.hidden) return;
@@ -861,6 +1156,7 @@ function wireControls() {
       lastFrameMs = lastGuestMs + (lastRenderMs || 0);
       if (res && res.ok === false) {
         stopRunLoop();
+        setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
       }
       renderDiagnostics();
     }, Math.round(1000 / hz));
@@ -888,7 +1184,20 @@ function wireControls() {
     if (res && res.ok === false) {
       setStatus(`Reset refused: ${res.reason || res.code}`, "degraded");
     } else {
-      activeAdapter.runFrame();
+      if (CHIP8_SYSTEMS.has(activeSystem?.systemId)) {
+        if (
+          activeSystem?.systemId === "superchip" &&
+          Number.isInteger(activeCartEntry?.sizeBytes) &&
+          activeCartEntry.sizeBytes <= 128 &&
+          typeof activeAdapter.step === "function"
+        ) {
+          activeAdapter.step(10);
+        } else {
+          activeAdapter.runFrame({ force: true });
+        }
+      } else {
+        activeAdapter.runFrame();
+      }
       renderFrameToDom();
       setStatus(`Reset ${activeCartEntry?.title || activeSystem?.displayName} (same ROM).`, supportMode);
     }

@@ -16,7 +16,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const V32_WIDTH = 640;
 export const V32_HEIGHT = 360;
@@ -475,11 +480,7 @@ function unpackRgbaToBytes(fbWords, out) {
 }
 
 export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Vircon32 system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "vircon32", "Vircon32");
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(V32_PIXELS * 4);
 
@@ -1269,31 +1270,11 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createVircon32Adapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createVircon32Adapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createVircon32Adapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createVircon32Adapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "vircon32") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for Vircon32 adapter`);
-    }
-    return createVircon32Adapter();
-  }
-  return createVircon32Adapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "vircon32",
+    "Vircon32",
+    VIRCON32_SYSTEM_DESCRIPTOR,
+  );
+  return createVircon32Adapter(descriptor);
 }

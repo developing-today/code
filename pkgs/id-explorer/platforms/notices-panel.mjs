@@ -140,7 +140,11 @@ export async function loadNotices(baseUrl = "/try/platforms/notices/", fetchImpl
   if (typeof fetchImpl !== "function") {
     return buildRegistryFallbackNotices();
   }
-  const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  const rawBase =
+    typeof baseUrl === "string" && baseUrl.trim().length > 0
+      ? baseUrl.trim()
+      : "/try/platforms/notices/";
+  const normalizedBase = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
   const results = await Promise.allSettled(
     NOTICE_FILES.map(async (filename) => {
       const resp = await fetchImpl(`${normalizedBase}${filename}`);
@@ -179,7 +183,22 @@ export function renderNoticesDom(entries, doc, opts = {}) {
     rawDocUrl = undefined;
   }
   const validatedDocUrl = safeNoticesDocUrl(rawDocUrl);
-  const list = Array.isArray(entries) && entries.length > 0 ? entries : buildRegistryFallbackNotices();
+  const MAX_NOTICE_ENTRIES = 512;
+  const sanitized = [];
+  try {
+    if (Array.isArray(entries)) {
+      const len = entries.length;
+      if (Number.isInteger(len) && len > 0 && len <= MAX_NOTICE_ENTRIES) {
+        for (let i = 0; i < len; i += 1) {
+          const entry = extractSafeNoticeEntry(entries[i]);
+          if (entry) sanitized.push(entry);
+        }
+      }
+    }
+  } catch {
+    sanitized.length = 0;
+  }
+  const list = sanitized.length > 0 ? sanitized : buildRegistryFallbackNotices();
 
   const section = doc.createElement("section");
   section.setAttribute("role", "region");
@@ -201,9 +220,7 @@ export function renderNoticesDom(entries, doc, opts = {}) {
   const ul = doc.createElement("ul");
   ul.className = "notices-list";
 
-  for (const raw of list) {
-    const entry = extractSafeNoticeEntry(raw);
-    if (!entry) continue;
+  for (const entry of list) {
 
     const li = doc.createElement("li");
     li.className = "notice-item";

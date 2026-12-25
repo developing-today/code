@@ -18,7 +18,11 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WIDTH = 192;
 const HEIGHT = 128;
@@ -2278,11 +2282,21 @@ function createLiko12Vm(disk, maxFuel) {
  * Create a Contract #3 compliant clean-room LIKO-12 adapter.
  */
 export function createLiko12Adapter(options = {}) {
-  const maxFuelPerFrame =
-    Number.isInteger(options.maxFuelPerFrame) && options.maxFuelPerFrame > 0
+  const { descriptor: validatedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "liko12",
+    "LIKO-12",
+    LIKO12_SYSTEM_DESCRIPTOR,
+  );
+  const rawMaxFuel =
+    !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
       ? options.maxFuelPerFrame
-      : DEFAULT_MAX_FUEL;
-  const descRes = validateSystemDescriptor(LIKO12_SYSTEM_DESCRIPTOR);
+      : undefined;
+  const maxFuelPerFrame =
+    Number.isInteger(rawMaxFuel) && rawMaxFuel > 0
+      ? rawMaxFuel
+      : validatedDesc.limits.maxFuelPerFrame || DEFAULT_MAX_FUEL;
+  const descRes = validateSystemDescriptor(validatedDesc);
   if (!descRes.ok) throw new Error(`invalid LIKO-12 descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
@@ -2534,7 +2548,5 @@ export function createLiko12Adapter(options = {}) {
 }
 
 export function createAdapter(options) {
-  return createLiko12Adapter(
-    options && typeof options === "object" && !Array.isArray(options) ? options : {}
-  );
+  return createLiko12Adapter(options);
 }

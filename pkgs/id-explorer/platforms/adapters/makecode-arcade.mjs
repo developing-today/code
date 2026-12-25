@@ -14,7 +14,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const ARCADE_SCHEMA = "id.arcade-bundle/v1";
 export const ARCADE_WIDTH = 160;
@@ -477,11 +482,11 @@ function createInitialState(parsed) {
 }
 
 export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid Arcade system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(
+    systemDescriptor,
+    "makecode-arcade",
+    "MakeCode Arcade",
+  );
   const maxFuel = descriptor.limits.maxFuelPerFrame;
   const rgbaOut = new Uint8Array(ARCADE_PIXELS * 4);
 
@@ -1231,31 +1236,11 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createMakeCodeArcadeAdapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createMakeCodeArcadeAdapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createMakeCodeArcadeAdapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createMakeCodeArcadeAdapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "makecode-arcade") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for MakeCode Arcade adapter`);
-    }
-    return createMakeCodeArcadeAdapter();
-  }
-  return createMakeCodeArcadeAdapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "makecode-arcade",
+    "MakeCode Arcade",
+    MAKECODE_ARCADE_SYSTEM_DESCRIPTOR,
+  );
+  return createMakeCodeArcadeAdapter(descriptor);
 }

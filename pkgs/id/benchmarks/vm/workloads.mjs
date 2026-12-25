@@ -760,6 +760,7 @@ function runChip8Iteration(rom, seed, inputs) {
   let inputToVisibleTotal = 0;
   let fuelUsedTotal = 0;
   let lastFrameBytes = null;
+  let allFramesAreTypedArray = inputs.length > 0;
 
   for (let f = 0; f < inputs.length; f += 1) {
     const tFrameStart = performance.now();
@@ -773,6 +774,9 @@ function runChip8Iteration(rom, seed, inputs) {
 
     const tRenderStart = performance.now();
     lastFrameBytes = vm.copyDirtyFrame();
+    if (!(lastFrameBytes instanceof Uint8Array)) {
+      allFramesAreTypedArray = false;
+    }
     const tRenderEnd = performance.now();
 
     const frameElapsed = tRenderEnd - tFrameStart;
@@ -817,6 +821,7 @@ function runChip8Iteration(rom, seed, inputs) {
     peakMemoryBytes: vm.memoryFootprintBytes(),
     fuelUsedMaxPerFrame: Math.ceil(fuelUsedTotal / inputs.length),
     artifactBytes: rom.byteLength,
+    allFramesAreTypedArray,
     lastFrameIsTypedArray: lastFrameBytes instanceof Uint8Array,
     audioUnderruns: 0,
   };
@@ -851,6 +856,7 @@ async function runWasm4Iteration(wasmBytes, seed, inputs) {
   let renderTotal = 0;
   let inputToVisibleTotal = 0;
   let lastFrameBytes = null;
+  let allFramesAreTypedArray = inputs.length > 0;
   const fbScratch = new Uint8Array(FB_LEN);
 
   for (let f = 0; f < inputs.length; f += 1) {
@@ -868,6 +874,9 @@ async function runWasm4Iteration(wasmBytes, seed, inputs) {
     const memView = new Uint8Array(memory.buffer, fbPtr, FB_LEN);
     fbScratch.set(memView);
     lastFrameBytes = fbScratch;
+    if (!(lastFrameBytes instanceof Uint8Array)) {
+      allFramesAreTypedArray = false;
+    }
     const tRenderEnd = performance.now();
 
     const guestElapsed = tGuestEnd - tGuestStart;
@@ -913,9 +922,20 @@ async function runWasm4Iteration(wasmBytes, seed, inputs) {
     peakMemoryBytes: memory.buffer.byteLength,
     fuelUsedMaxPerFrame: 160, // exact bounded framebuffer loop iterations in Wasm step()
     artifactBytes: wasmBytes.byteLength,
+    allFramesAreTypedArray,
     lastFrameIsTypedArray: lastFrameBytes instanceof Uint8Array,
     audioUnderruns: 0,
   };
+}
+
+function isTypedFramebuffer(frame) {
+  return (
+    frame instanceof Uint8Array ||
+    frame instanceof Uint32Array ||
+    ArrayBuffer.isView(frame) ||
+    ArrayBuffer.isView(frame?.rgba) ||
+    ArrayBuffer.isView(frame?.data)
+  );
 }
 
 const REQUIRED_ADAPTER_METHODS = [
@@ -1166,6 +1186,7 @@ export async function loadAdapterWorkload(adapterPath) {
       let fuelUsed = 0;
       let memBytes = 0;
       let lastFrame = null;
+      let allFramesAreTypedArray = inputs.length > 0;
 
       for (let f = 0; f < inputs.length; f += 1) {
         const tFrameStart = performance.now();
@@ -1201,6 +1222,9 @@ export async function loadAdapterWorkload(adapterPath) {
         const tRenderStart = performance.now();
         const frame = adapter.getFrame();
         lastFrame = frame;
+        if (!isTypedFramebuffer(frame)) {
+          allFramesAreTypedArray = false;
+        }
         frameBytesFromAdapter(frame);
         const tRenderEnd = performance.now();
 
@@ -1258,12 +1282,8 @@ export async function loadAdapterWorkload(adapterPath) {
         peakMemoryBytes: memBytes,
         fuelUsedMaxPerFrame: fuelUsed,
         artifactBytes: fixtureBytes.byteLength,
-        lastFrameIsTypedArray:
-          lastFrame instanceof Uint8Array ||
-          lastFrame instanceof Uint32Array ||
-          ArrayBuffer.isView(lastFrame) ||
-          ArrayBuffer.isView(lastFrame?.rgba) ||
-          ArrayBuffer.isView(lastFrame?.data),
+        allFramesAreTypedArray,
+        lastFrameIsTypedArray: isTypedFramebuffer(lastFrame),
         audioUnderruns,
       };
     },
@@ -1379,7 +1399,10 @@ export function summarizeIterations(
   if (!noSilentTickSkip) {
     reasons.push(`ticksSkipped ${ticksSkippedTotal} violates noSilentTickSkip`);
   }
-  if (opts?.requiresTypedFramebuffer && iterations.some((it) => !it.lastFrameIsTypedArray)) {
+  if (
+    opts?.requiresTypedFramebuffer &&
+    iterations.some((it) => !it.allFramesAreTypedArray || !it.lastFrameIsTypedArray)
+  ) {
     reasons.push("framebuffer adapter returned non-TypedArray frame");
   }
 

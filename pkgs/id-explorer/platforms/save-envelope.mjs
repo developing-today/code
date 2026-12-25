@@ -49,7 +49,13 @@ function formatSafeValue(value) {
   if (value === undefined) return "undefined";
   const t = typeof value;
   if (t === "string" || t === "number" || t === "boolean") return String(value);
-  if (t === "object") return Array.isArray(value) ? "[array]" : "[object]";
+  if (t === "object") {
+    try {
+      return Array.isArray(value) ? "[array]" : "[object]";
+    } catch {
+      return "[object]";
+    }
+  }
   return `[${t}]`;
 }
 
@@ -592,7 +598,8 @@ export function migrateSaveEnvelope(blob, opts = {}) {
       };
     }
     currentVersion = opts.currentVersion;
-    migrations = opts.migrations === undefined ? {} : opts.migrations;
+    const rawMigrations = opts.migrations;
+    migrations = rawMigrations === undefined ? {} : rawMigrations;
   } catch {
     return {
       ok: false,

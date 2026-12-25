@@ -14,7 +14,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const WIDTH = 240;
 const HEIGHT = 136;
@@ -2388,11 +2393,7 @@ function makeStandardLuaLibs(rngNext, rngSeed) {
 // ---------- Adapter ----------
 
 export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
-  const validDesc = validateSystemDescriptor(systemDescriptor);
-  if (!validDesc.ok) {
-    throw new Error(`Invalid TIC-80 system descriptor: ${validDesc.errors.join("; ")}`);
-  }
-  const descriptor = validDesc.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "tic80", "TIC-80");
 
   const rgbaOut = new Uint8Array(FB_PIXELS * 4);
   let loaded = false;
@@ -3576,31 +3577,11 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
 }
 
 export function createAdapter(options) {
-  if (!options || typeof options !== "object" || Array.isArray(options)) {
-    return createTic80Adapter();
-  }
-  if ("systemDescriptor" in options && options.systemDescriptor !== undefined) {
-    return createTic80Adapter(options.systemDescriptor);
-  }
-  if ("descriptor" in options && options.descriptor !== undefined) {
-    return createTic80Adapter(options.descriptor);
-  }
-  const isDescriptorLike =
-    "limits" in options ||
-    "capabilities" in options ||
-    "license" in options ||
-    "cabinetRoute" in options ||
-    "displayName" in options;
-  if (isDescriptorLike) {
-    return createTic80Adapter(options);
-  }
-  if ("systemId" in options && options.systemId !== undefined) {
-    const rawId = options.systemId;
-    if (rawId !== "tic80") {
-      const label = typeof rawId === "string" ? rawId : typeof rawId;
-      throw new Error(`Unsupported systemId '${label}' for TIC-80 adapter`);
-    }
-    return createTic80Adapter();
-  }
-  return createTic80Adapter();
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "tic80",
+    "TIC-80",
+    TIC80_SYSTEM_DESCRIPTOR,
+  );
+  return createTic80Adapter(descriptor);
 }
