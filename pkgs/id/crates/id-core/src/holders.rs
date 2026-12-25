@@ -296,7 +296,7 @@ impl ProviderTable {
             .and_then(|m| m.get(hash))
             .map(|hm| {
                 let mut v: Vec<HolderEntry> = hm.values().cloned().collect();
-                v.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+                v.sort_by_key(|a| std::cmp::Reverse(a.last_seen));
                 v
             })
             .unwrap_or_default()
