@@ -973,7 +973,7 @@ fn store_commit_drives_registered_feeds() {
 
     // Re-committing the identical batch changes nothing: the store
     // commit path is idempotent and no subscriber is woken.
-    let outcomes = driver.commit(&mut host, remaining.clone(), Vec::new());
+    let outcomes = driver.commit(&mut host, remaining, Vec::new());
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!(outcome.head, None);
     assert_eq!((outcome.asserted, outcome.withdrawn), (0, 0));

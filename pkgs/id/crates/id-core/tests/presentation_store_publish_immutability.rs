@@ -18,7 +18,7 @@ fn publish_numbers_revisions_per_asset_and_keeps_prior_revisions_immutable() {
         .publish(hero.clone(), [cape.clone(), cape.clone()])
         .unwrap();
     let h2 = store.publish(hero.clone(), [hood.clone()]).unwrap();
-    let m1 = store.publish(mount.clone(), [saddle.clone()]).unwrap();
+    let m1 = store.publish(mount.clone(), [saddle]).unwrap();
 
     assert_eq!(h1.revision, 1);
     assert_eq!(h2.revision, 2);

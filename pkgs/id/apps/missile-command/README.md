@@ -2,7 +2,7 @@
 
 A real-time arcade defence of six cities (`C`) and three silos (`A`) on the ground row of a 25 by 14 sky. Warheads (`v`) fall from the top toward a city or silo, and you stop them with interceptors.
 
-Move the crosshair (`+`) with W, A, S and D and launch from the left, middle or right silo with J, K or L, or from the nearest silo with stock with F. Each interceptor (`^`) flies two cells a beat and bursts where the crosshair stood. Its cloud (`*`) grows from radius 1 to 2 and back over four beats. Every warhead caught in a cloud is destroyed for 25 points and bursts in a smaller cloud of its own for two beats, so one well-placed shot can set off a chain.
+**Goal:** keep at least one city alive through wave 5. Move the crosshair (`+`) with W, A, S and D (arrow keys, capitals and words like `up` work too) and launch from the left, middle or right silo with J, K or L, or from the nearest silo with stock with F (or Space). Q, E, Z and C leap five cells diagonally and G tracks the lowest warhead. The view declares an on-screen button row — `[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]` — and every alias canonicalises to the same tape token, so snapshots and replays are unchanged. R / `[Restart]` replays the seed; N / `[Next]` starts seed + 1 (wrapping after 89). Each interceptor (`^`) flies two cells a beat and bursts where the crosshair stood. Its cloud (`*`) grows from radius 1 to 2 and back over four beats. Every warhead caught in a cloud is destroyed for 25 points and bursts in a smaller cloud of its own for two beats, so one well-placed shot can set off a chain — lead each warhead and burst where it will be.
 
 | Wave | Warheads | Launch gap | Fall speed      |
 | ---: | -------: | ---------: | --------------- |
@@ -12,9 +12,9 @@ Move the crosshair (`+`) with W, A, S and D and launch from the left, middle or 
 |    4 |       14 |    4 beats | 1 row / 2 beats |
 |    5 |       16 |    3 beats | 1 row / 2 beats |
 
-From the second wave about one warhead in four is a MIRV (`V`). On row 5 it splits, sending two more warheads at targets of their own. A warhead that lands destroys the city or silo it was aimed at, and a destroyed silo loses its stock for the rest of the wave.
+From the second wave about one warhead in four is a MIRV (`V`). On row 5 it splits, sending two more warheads at targets of their own; the notice line warns while one is in the sky. A warhead that lands destroys the city or silo it was aimed at — the notice announces the loss and how many cities remain — and a destroyed silo loses its stock for the rest of the wave. Warheads about to land raise a `DANGER` warning, and empty silos warn that there is nothing left to fire.
 
-A wave ends when the sky is clear: each surviving city scores 100 and each unspent interceptor 5, then the silos are rebuilt and restocked with 10 each. Losing every city ends the game; surviving the fifth wave wins.
+A wave ends when the sky is clear: each surviving city scores 100 and each unspent interceptor 5 (the notice previews that bonus live), then the silos are rebuilt and restocked with 10 each. Losing every city ends the game; surviving the fifth wave wins. Either way, `[Next]` starts the next seed and `[Restart]` replays the same one.
 
 Where each warhead starts, what it aims at, which ones split and where their children go all come from one stream seeded by the run, so the same seed and keys always replay the same game. The first key starts the beat, one every 200 ms; in the terminal, enter `tick` for one beat. Saves replay at most 8,000 inputs, beats included.
 
@@ -23,4 +23,4 @@ Where each warhead starts, what it aims at, which ones split and where their chi
 - **Manifest:** `pkgs/id/apps/missile-command/app.toml` (`id = "missile-command"`, `version = "0.1.0"`, `route = "/missile-command"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/missile-command-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` emits `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)` for `time.tick:200`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `test-web.mjs`, and `game/Game.roc` (18 `expect` checks via `roc test pkgs/id/apps/missile-command/game/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `test-web.mjs`, and `game/Game.roc` (23 `expect` checks via `roc test pkgs/id/apps/missile-command/game/main.roc`)

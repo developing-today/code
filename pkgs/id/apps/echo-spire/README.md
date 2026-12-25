@@ -104,3 +104,5 @@ Declared in `app.toml` and `game/Game.roc`:
 - **Web WASM bundle:** `web/echo-spire-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
 - **Build script:** `web/build.sh`
+
+Arrows (`^<v>`) move, `hint` reports exit direction/distance, par, dash state and neighbouring hazards, and the view shows a live grade (S/A/B/C/D by rooms cleared), a next-tick danger line, and a `[dash] [wait] [hint] [retry] [next]` button row.

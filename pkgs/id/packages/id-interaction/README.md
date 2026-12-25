@@ -67,13 +67,13 @@ expect match Form.text(entries, "page") {
   `extend` flag), `jump` (`ToStart`/`ToEnd` edge jump with an `extend`
   flag), `toggle` (single-row toggle), `flip` (swaps normalized `anchor`
   and `cursor`), `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
-  `collapse_to_cursor`, and `collapse_to_anchor`.
+  `collapse_to_cursor`, `collapse_to_anchor`, `from_bounds` (constructs a forward selection for half-open `[start, end)` clamped to `total`, or `Empty`), `first_row` and `last_row` (`Try(U64, [Empty])`), `intersects` (half-open `[start, end)` overlap check), and `normalize_direction` (reorients an active selection so `anchor <= cursor` while preserving the covered span).
 - **Page** returns half-open offsets and zero-based page numbers. `window` clamps
   outdated page numbers, `reveal` finds the page for a row index, and `reflow`
   preserves focus across page-size changes (plus `count`, `is_empty`,
   `first`, `last`, `has_prev`, `has_next`, `prev`, `next`, `advance_by`,
   `retreat_by`, `contains`, `page_of` returning `Try(U64, [ZeroSize, OutOfRange])`,
-  and `local_index` / `global_index` returning `OutOfWindow`). Zero page size produces `Err(ZeroSize)`. Empty lists have zero
+  `local_index` / `global_index` returning `OutOfWindow`, `remaining_pages` (pages strictly following this window), `rows_after` (rows in `total` strictly after `end`), `is_first`, and `is_last`). Zero page size produces `Err(ZeroSize)`. Empty lists have zero
   pages and offsets. Both page calculation and selection use constant space even for
   U64-sized lists.
 

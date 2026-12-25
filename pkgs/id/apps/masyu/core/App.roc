@@ -44,6 +44,7 @@ Model : {
     solved : U64,
     hints : U64,
     viewer : Str,
+    history : List({ right : List(Bool), down : List(Bool) }),
     moves : List(Str),
     journal : List(Str),
     steps : U64,
@@ -148,6 +149,7 @@ new_match = |seed, viewer| {
         solved: 0,
         hints: 0,
         viewer: viewer,
+        history: [],
         moves: [],
         journal: [],
         steps: 0,
@@ -205,6 +207,7 @@ deal = |model| {
             solution: List.map(flat_map(loop_rows, |r| r), |b| fix(hex_value(b))),
             right: List.repeat(Bool.False, size),
             down: List.repeat(Bool.False, size),
+            history: [],
             phase: "draw",
         },
         "puzzle ${U64.to_str(puzzle)}: ${U64.to_str(height)} by ${U64.to_str(width)}",
@@ -331,6 +334,7 @@ update = |model, _pid, raw| {
         "reset" => act(model, Str.join_with(List.prepend(cmd.args, "reset"), " "))
         "check" => act(model, Str.join_with(List.prepend(cmd.args, "check"), " "))
         "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
+        "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
         "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
         "new" => handle_new(model, arg(cmd.args, 0))
         "help" => { ..model, last_msg: help_text }
@@ -341,7 +345,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|spectator | link <row> <col> <up|down|left|right> | reset | check | hint | next | new <seed> | quit. Rows and columns count from 0; o is a white pearl, * a black pearl"
+help_text = "COMMANDS: as p1|spectator | link <row> <col> <up|down|left|right> | reset | check | hint | undo | next | new <seed> | quit. Rows and columns count from 0; o is a white pearl, * a black pearl"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -381,13 +385,16 @@ act = |model, text| {
             "reset" => do_reset(model)
             "check" => do_check(model)
             "hint" => do_hint(model)
+            "undo" => do_undo(model)
             "next" => do_next(model)
             _ => fail(model, "unknown_move")
         }
         if Str.starts_with(moved.last_msg, "ERROR") {
             moved
-        } else {
+        } else if arg(words, 0) == "check" or arg(words, 0) == "next" or arg(words, 0) == "undo" {
             { ..moved, moves: List.append(model.moves, Str.join_with(words, " ")) }
+        } else {
+            { ..moved, moves: List.append(model.moves, Str.join_with(words, " ")), history: List.append(model.history, { right: model.right, down: model.down }) }
         }
     }
 }
@@ -403,7 +410,7 @@ settle : Model, Str -> Model
 settle = |model, said| {
     if solved_now(model) {
         done = log({ ..model, phase: "done", solved: model.solved + 1 }, "puzzle ${U64.to_str(model.puzzle)} solved")
-        { ..done, last_msg: "${said} SOLVED puzzle ${U64.to_str(model.puzzle)}" }
+        { ..done, last_msg: "${said} SOLVED puzzle ${U64.to_str(model.puzzle)} score=${U64.to_str(score(done))} grade=${grade(done)} say next" }
     } else {
         { ..model, last_msg: said }
     }
@@ -497,6 +504,38 @@ do_hint = |model| {
 do_next : Model -> Model
 do_next = |model| if model.phase == "draw" { fail(model, "puzzle_in_progress") } else { deal(model) }
 
+## Take back the last link, reset or hint (a hint still counts).
+do_undo : Model -> Model
+do_undo = |model| {
+    if model.phase != "draw" {
+        fail(model, "solved_say_next")
+    } else {
+        match List.last(model.history) {
+            Err(_) => fail(model, "nothing_to_undo")
+            Ok(prev) => {
+                undone = { ..model, right: prev.right, down: prev.down, history: List.take_first(model.history, List.len(model.history) - 1) }
+                { ..undone, last_msg: "UNDO score=${U64.to_str(score(undone))}" }
+            }
+        }
+    }
+}
+
+## Live arcade score: 100 a pearl met, 25 off a dead end, 50 off a
+## branch, 150 off a hint, 500 for the solve.
+score : Model -> U64
+score = |model| {
+    met = List.len(List.keep_if(pearls(model), |i| pearl_met(model, i)))
+    ends = List.len(List.keep_if(cells_of(model), |i| degree(model, i) == 1))
+    branches = List.len(List.keep_if(cells_of(model), |i| degree(model, i) > 2))
+    gain = met * 100 + if model.phase == "done" { 500 } else { 0 }
+    loss = ends * 25 + branches * 50 + model.hints * 150
+    if gain > loss { gain - loss } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
+
+
 # --- Projection ----------------------------------------------------------------
 
 glyph : Model, U64 -> Str
@@ -530,11 +569,11 @@ projection : Model -> List(Str)
 projection = |model| {
     drawn = List.len(List.keep_if(all_edges(model), |k| has_edge(model, k)))
     state = if model.phase == "done" { "solved; say next for another puzzle" } else { "${U64.to_str(drawn)} lines drawn" }
-    List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tally: ${tally(model)}"], grid_lines(model))
+    List.concat(List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tally: ${tally(model)} score=${U64.to_str(score(model))}"], grid_lines(model)), ["[Hint] [Check] [Undo] [Reset] [Next]"])
 }
 
 status_line : Model -> Str
-status_line = |model| "MASYU viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} solved=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)}"
+status_line = |model| "MASYU viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} solved=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)} score=${U64.to_str(score(model))}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -557,6 +596,8 @@ layout = |model, width, height| {
     Ui.render_json(Ui.doc("Masyu", root, [
         Ui.action("check", "check", "Check"),
         Ui.action("hint", "hint", "Hint"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("reset", "reset", "Reset"),
         Ui.action("next", "next", "Next puzzle"),
         Ui.action("new", "new 1", "New match"),
         Ui.action("help", "help", "Help"),
@@ -585,6 +626,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "lines", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.map(RocList.indices(model.cols), |c| hex_digit(bits(model, r * model.cols + c))))))) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
+    { key: "score", value: num(score(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -808,4 +850,18 @@ expect {
     has_text(run(m, ["help"]).last_msg, "COMMANDS") and run(m, ["quit"]).last_msg == "BYE masyu"
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
+}
+
+# Arcade layer: live score, undo, button row; undo replays from a snapshot.
+expect {
+    m = init(15)
+    h = run(m, ["hint"])
+    u = run(h, ["undo"])
+    score(m) == 0
+    and u.right == m.right
+    and u.down == m.down
+    and u.hints == 1
+    and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and List.any(projection(m), |l| l == "[Hint] [Check] [Undo] [Reset] [Next]")
+    and restore(snapshot(u)) == u
 }

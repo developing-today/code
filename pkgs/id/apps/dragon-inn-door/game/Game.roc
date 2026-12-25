@@ -60,6 +60,7 @@ Model : {
     journal : Quest.Journal,
     kills : U64,
     dragon_slain : U64,
+    wins : U64,
     prestige : U64,
     events : List(Str),
     command_log : List(Str),
@@ -588,6 +589,7 @@ init = |seed| {
         journal: init_journal,
         kills: 0,
         dragon_slain: 0,
+        wins: 0,
         prestige: 0,
         events: ["Day 1: Arrived at the Red Dragon Inn in Redbrook."],
         command_log: [],
@@ -705,6 +707,93 @@ sanitize_cmd = |raw| {
     }
 }
 
+# Difficulty scales with completed runs (wins): a harder dragon, tougher
+# forest foes, and an earlier deadline for each new hero after a win.
+dragon_hp_for : U64 -> U64
+dragon_hp_for = |wins| 140 + wins * 40
+
+dragon_attack_for : U64 -> U64
+dragon_attack_for = |wins| 20 + wins * 3
+
+dragon_deadline_for : U64 -> U64
+dragon_deadline_for = |wins| if wins >= 5 { 15 } else { 30 - wins * 3 }
+
+canonical_place : Str -> Str
+canonical_place = |dest| match dest {
+    "tavern" => "inn"
+    "woods" => "forest"
+    "shop" => "armory"
+    "yard" => "master"
+    "lair" => "dragon"
+    _ => dest
+}
+
+canonical_item_arg : Str -> Str
+canonical_item_arg = |raw| match find_shop_item(raw) {
+    Ok(item) => item.id
+    Err(_) => normalize_item_key(raw)
+}
+
+# Every alias is rewritten to its canonical command before dispatch and
+# before the command log records it, so a DI1 tape only ever contains
+# canonical commands and replays byte-for-byte. Legacy tapes that still
+# hold aliases are rewritten by canonical_tape on restore (below).
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    parts = List.keep_if(Str.split_on(sanitize_cmd(raw), " "), |part| part != "")
+    joined = Str.join_with(parts, " ")
+    verb = List.first(parts) ?? ""
+    arg1 = List.get(parts, 1) ?? ""
+    arg2 = List.get(parts, 2) ?? ""
+    rest = Str.join_with(List.drop_first(parts, 1), " ")
+    if joined == "f" or joined == "fight" {
+        "forest"
+    } else if joined == "a" {
+        "attack"
+    } else if joined == "h" {
+        "heal"
+    } else if joined == "run" {
+        "flee"
+    } else if joined == "?" {
+        "help"
+    } else if joined == "map" {
+        "legend"
+    } else if joined == "inventory" or joined == "bag" {
+        "inv"
+    } else if joined == "journal" {
+        "quests"
+    } else if joined == "next day" {
+        "nextday"
+    } else if joined == "goal" or joined == "objective" {
+        "hint"
+    } else if verb == "go" {
+        if arg1 == "" { "go" } else { "go ${canonical_place(arg1)}" }
+    } else if verb == "bank" {
+        action = match arg1 {
+            "dep" => "deposit"
+            "d" => "deposit"
+            "wd" => "withdraw"
+            "w" => "withdraw"
+            _ => arg1
+        }
+        amount = match U64.from_str(arg2) {
+            Ok(n) => n.to_str()
+            Err(_) => arg2
+        }
+        if arg1 == "" {
+            "bank"
+        } else if arg2 == "" {
+            "bank ${action}"
+        } else {
+            "bank ${action} ${amount}"
+        }
+    } else if verb == "buy" or verb == "equip" {
+        if rest == "" { verb } else { "${verb} ${canonical_item_arg(rest)}" }
+    } else {
+        joined
+    }
+}
+
 location_name : Location -> Str
 location_name = |loc| match loc {
     Inn => "Red Dragon Inn"
@@ -778,19 +867,28 @@ encounter_pool = |level| {
     List.keep_if(all, |e| e.min_level <= level)
 }
 
+scale_encounter : Encounter, U64 -> Encounter
+scale_encounter = |enc, wins| {
+    ..enc,
+    hp: enc.hp + wins * 4,
+    max_hp: enc.max_hp + wins * 4,
+    attack: enc.attack + wins,
+    xp: enc.xp + wins * 5,
+    gold: enc.gold + wins * 5,
+}
+
 pick_encounter : Model -> { encounter : Encounter, rng : U64 }
 pick_encounter = |m| {
     pool = encounter_pool(m.level)
-    if m.seed == 0 and m.kills == 0 {
-        fallback = { id: "goblin", name: "Forest Goblin", min_level: 1, hp: 18, max_hp: 18, attack: 7, defense: 1, xp: 22, gold: 25, quest_tag: "goblin" }
+    fallback = { id: "goblin", name: "Forest Goblin", min_level: 1, hp: 18, max_hp: 18, attack: 7, defense: 1, xp: 22, gold: 25, quest_tag: "goblin" }
+    if m.seed == 0 and m.kills == 0 and m.wins == 0 {
         { encounter: List.first(pool) ?? fallback, rng: Combat.step_seed(m.rng) }
     } else {
         s1 = Combat.step_seed(m.rng)
         n = List.len(pool)
         idx = if n == 0 { 0 } else { s1 % n }
-        fallback = { id: "goblin", name: "Forest Goblin", min_level: 1, hp: 18, max_hp: 18, attack: 7, defense: 1, xp: 22, gold: 25, quest_tag: "goblin" }
         enc = List.get(pool, idx) ?? fallback
-        { encounter: enc, rng: s1 }
+        { encounter: scale_encounter(enc, m.wins), rng: s1 }
     }
 }
 
@@ -869,10 +967,11 @@ make_red_dragon = {
 start_dragon_fight : Model -> Combat.BossFight
 start_dragon_fight = |m| {
     base = make_red_dragon
+    boss = { ..base.boss, health: make_health(dragon_hp_for(m.wins), 1), attack: dragon_attack_for(m.wins) }
     hero_c = make_hero_combatant(m)
-    match Combat.init_boss_fight(base.boss, [hero_c], base.phases, base.enrage_tick, base.loot_table, m.rng) {
+    match Combat.init_boss_fight(boss, [hero_c], base.phases, base.enrage_tick, base.loot_table, m.rng) {
         Ok(f) => f
-        Err(_) => { ..base, party: [hero_c], seed: m.rng }
+        Err(_) => { ..base, boss, party: [hero_c], seed: m.rng }
     }
 }
 
@@ -893,7 +992,7 @@ apply_death_penalty = |m, killer| {
             location: Inn,
             phase: "lost",
             events: append_event(m.events, "Slain permanently by ${killer}."),
-            notice: "You fell to ${killer} and have no lives left. Type 'reset' to begin anew.",
+            notice: "You fell to ${killer} and have no lives left. Type 'next' for a new hero or 'reset' to begin anew.",
         }
     } else {
         loss = hero_gold(m) / 2
@@ -936,7 +1035,7 @@ grant_loot_items = |inv, grants| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
+    cmd = canonical_cmd(raw)
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -952,7 +1051,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = RocText.lowercase(Str.trim(line))
+    cmd = canonical_cmd(line)
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -975,8 +1074,12 @@ dispatch = |m, cmd| {
         { ..m, inspect: if m.inspect == "quests" { "" } else { "quests" } }
     } else if cmd == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+    } else if cmd == "hint" {
+        { ..m, inspect: "", notice: hint_text(m) }
+    } else if cmd == "next" and (m.phase == "won" or m.phase == "lost") {
+        cmd_next_run(m)
     } else if m.phase == "lost" {
-        { ..m, notice: "Game over! Type 'reset' to start a new run." }
+        { ..m, notice: "Game over! Type 'next' for a new hero, 'hint' for guidance, or 'reset' to start over." }
     } else {
         base = { ..m, inspect: "" }
         parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
@@ -1002,13 +1105,14 @@ dispatch = |m, cmd| {
             "challenge" => cmd_challenge(base)
             "dragon" => cmd_dragon(base)
             "nextday" => cmd_nextday(base)
-            "next" => if arg1 == "day" { cmd_nextday(base) } else { { ..base, notice: "Unknown command '${cmd}'. Type 'help'." } }
+            "next" => { ..base, notice: hint_text(base) }
+            "hint" => { ..base, notice: hint_text(base) }
             "forage" => cmd_inn_action(base, Inn.Action.Forage, "Foraged +2 wood, +1 herb.")
             "brew" => cmd_inn_action(base, Inn.Action.Batch, "Brewed a cellar batch (+4 inn coins).")
             "repair" => cmd_inn_action(base, Inn.Action.Repair, "Repaired the inn (+3 inn coins, +2 renown).")
             "story" => cmd_inn_action(base, Inn.Action.Story, "Hosted a story night (+1 renown).")
             "order" => cmd_inn_order(base, arg1)
-            _ => { ..base, notice: "Unknown command '${cmd}'. Type 'help' for commands." }
+            _ => { ..base, notice: "Unknown command '${cmd}'. Type 'hint' for your next objective or 'help' for commands." }
         }
     }
 }
@@ -1181,7 +1285,7 @@ resolve_dragon_attack = |m, fight| {
                     rng: res1.fight.seed,
                     phase: "won",
                     events: append_event(m.events, "Slayed Vermithrax the Red! (#${(m.dragon_slain + 1).to_str()})"),
-                    notice: "DRAGON SLAIN! You strike Vermithrax for ${res1.damage.to_str()}! +200 XP, +500g, +100 prestige.${loot_note}",
+                    notice: "DRAGON SLAIN! You strike Vermithrax for ${res1.damage.to_str()}! +200 XP, +500g, +100 prestige.${loot_note} Type 'next' for a harder hero or 'reset'.",
                 }
             } else {
                 # Queue a telegraphed Flame Breath every 3rd tick
@@ -1418,6 +1522,8 @@ cmd_equip : Model, Str -> Model
 cmd_equip = |m, raw_item| {
     if m.mode != Explore {
         { ..m, notice: "No time to swap gear mid-fight! Finish or flee first." }
+    } else if raw_item == "" {
+        { ..m, notice: "Usage: equip <item> (type 'inv' to see your bag)." }
     } else {
     key = normalize_item_key(raw_item)
     found = List.fold_until(m.inv.bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
@@ -1509,6 +1615,9 @@ cmd_rest = |m| {
 
 cmd_talk : Model -> Model
 cmd_talk = |m| {
+    if m.mode != Explore {
+        { ..m, notice: "No time to chat mid-fight! 'attack', 'heal', or 'flee' first." }
+    } else {
     target_id = match npc_id_at(m.location) {
         Ok(id) => id
         Err(_) => "bartender"
@@ -1578,6 +1687,7 @@ cmd_talk = |m| {
             }
         }
     }
+    }
 }
 
 cmd_challenge : Model -> Model
@@ -1622,7 +1732,7 @@ cmd_dragon = |m| {
     if m.mode != Explore {
         { ..m, notice: "Finish your current fight first." }
     } else if m.dragon_slain > 0 {
-        { ..m, notice: "Vermithrax is already slain. Type 'reset' for a new run." }
+        { ..m, notice: "Vermithrax is already slain. Type 'next' for a harder hero or 'reset' for a new run." }
     } else if !Health.is_alive(m.hero_hp) {
         { ..m, notice: "You must be alive to face the Red Dragon." }
     } else {
@@ -1647,7 +1757,7 @@ cmd_nextday = |m| {
             Err(_) => { ..m, notice: "Cannot advance to the next day right now." }
             Ok(next_inn) => {
                 restored_hp = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2).state
-                deadline_hit = next_inn.day > 30 and m.dragon_slain == 0
+                deadline_hit = next_inn.day > dragon_deadline_for(m.wins) and m.dragon_slain == 0
                 {
                     ..m,
                     location: Inn,
@@ -1657,9 +1767,9 @@ cmd_nextday = |m| {
                     phase: if deadline_hit { "lost" } else { m.phase },
                     events: append_event(m.events, "Dawn of Day ${next_inn.day.to_str()}: fights & tavern turns refreshed."),
                     notice: if deadline_hit {
-                        "Day ${next_inn.day.to_str()}: the dragon burned Redbrook while you tarried. Game over — type 'reset'."
+                        "Day ${next_inn.day.to_str()}: the dragon burned Redbrook while you tarried. Game over - type 'next' for a new hero or 'reset'."
                     } else {
-                        "Day ${next_inn.day.to_str()} dawns! ${m.max_fights.to_str()} forest fights and ${next_inn.turns.to_str()} tavern turns ready. Dragon due by day 30."
+                        "Day ${next_inn.day.to_str()} dawns! ${m.max_fights.to_str()} forest fights and ${next_inn.turns.to_str()} tavern turns ready. Dragon due by day ${dragon_deadline_for(m.wins).to_str()}."
                     },
                 }
             }
@@ -1669,6 +1779,9 @@ cmd_nextday = |m| {
 
 cmd_inn_action : Model, Inn.Action, Str -> Model
 cmd_inn_action = |m, action, ok_msg| {
+    if m.mode != Explore {
+        { ..m, notice: "Inn chores wait until the fight ends! 'attack', 'heal', or 'flee' first." }
+    } else {
     match Inn.act(m.inn_state, action) {
         Ok(next_inn) => {
             {
@@ -1686,10 +1799,14 @@ cmd_inn_action = |m, action, ok_msg| {
         Err(AlreadyToday) => { ..m, location: Inn, notice: "Already done today. Run 'nextday' for tomorrow." }
         Err(_) => { ..m, location: Inn, notice: "Inn action unavailable right now." }
     }
+    }
 }
 
 cmd_inn_order : Model, Str -> Model
 cmd_inn_order = |m, kind| {
+    if m.mode != Explore {
+        { ..m, notice: "Cellar orders wait until the fight ends! 'attack', 'heal', or 'flee' first." }
+    } else {
     order_res = match kind {
         "provisions" => Ok(Inn.Order.Provisions)
         "preserves" => Ok(Inn.Order.Preserves)
@@ -1713,6 +1830,200 @@ cmd_inn_order = |m, kind| {
             Err(NotEnoughStock) => { ..m, location: Inn, notice: "Not enough wood/herbs in cellar stock." }
             Err(_) => { ..m, location: Inn, notice: "Order could not be dispatched." }
         }
+    }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Next Objective, Danger Warnings, Buttons, Next Run
+# ---------------------------------------------------------------------------
+
+# The single next objective, named with the exact command to type. Used by
+# the 'hint' command and printed live in the main view.
+hint_text : Model -> Str
+hint_text = |m| {
+    deadline = dragon_deadline_for(m.wins)
+    if m.phase == "won" {
+        "Objective complete: Vermithrax is slain! Type 'next' for a new hero against a harder dragon (${dragon_hp_for(m.wins + 1).to_str()} HP, due by day ${dragon_deadline_for(m.wins + 1).to_str()}), or 'reset'."
+    } else if m.phase == "lost" {
+        "This hero's tale has ended. Type 'next' for a new hero on day 1 (prestige and wins carry over), or 'reset'."
+    } else {
+        match m.mode {
+            ForestFight(enc) => {
+                if m.hero_hp.hp * 4 <= m.hero_hp.max_hp and tonic_count(m) > 0 {
+                    "Objective: survive ${enc.name} (${enc.hp.to_str()} HP) - 'heal' now, then 'attack'."
+                } else if m.hero_hp.hp * 4 <= m.hero_hp.max_hp {
+                    "Objective: survive ${enc.name} (${enc.hp.to_str()} HP) - no tonics left, consider 'flee'."
+                } else {
+                    "Objective: slay ${enc.name} (${enc.hp.to_str()}/${enc.max_hp.to_str()} HP) with 'attack' for ${enc.xp.to_str()} XP and ${enc.gold.to_str()}g."
+                }
+            }
+            MasterDuel(_) => "Objective: beat Master Turgon with 'attack' ('heal' if hurt, 'flee' to forfeit) to reach level ${(m.level + 1).to_str()}."
+            DragonFight(fight) => {
+                tele = match fight.telegraph {
+                    Charging(t) => " ${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s) - 'heal' or finish it fast!"
+                    None => ""
+                }
+                "Objective: slay Vermithrax (${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()} HP) with 'attack'.${tele}"
+            }
+            Explore => {
+                if m.hero_hp.hp * 4 <= m.hero_hp.max_hp {
+                    "Objective: recover first - 'rest' at the inn, 'heal' at the healer, or drink a tonic with 'heal'."
+                } else {
+                    quest_hint(m, deadline)
+                }
+            }
+        }
+    }
+}
+
+quest_hint : Model, U64 -> Str
+quest_hint = |m, deadline| {
+    forest_q = Quest.get_status(m.journal, "q_forest")
+    troll_q = Quest.get_status(m.journal, "q_troll")
+    if forest_q == Ok(Available) {
+        "Objective: 'talk' to Barnaby at the inn to accept Clear the Whispering Woods and Slay the Red Dragon (due by day ${deadline.to_str()})."
+    } else if forest_q == Ok(Active) and !quest_done(m, "q_forest") {
+        if m.fights_left == 0 {
+            "Objective: no forest fights left today - do inn chores ('repair', 'story') or 'nextday', then hunt goblins for Clear the Whispering Woods."
+        } else {
+            "Objective: 'forest' and slay goblins (${quest_progress(m, "q_forest")}) for Clear the Whispering Woods."
+        }
+    } else if forest_q == Ok(Active) {
+        "Objective: 'talk' to Barnaby at the inn to turn in Clear the Whispering Woods and unlock the troll bounty."
+    } else if m.xp >= xp_for_next(m.level) {
+        "Objective: 'challenge' Master Turgon now - you have ${m.xp.to_str()}/${xp_for_next(m.level).to_str()} XP for level ${(m.level + 1).to_str()}."
+    } else if troll_q == Ok(Available) {
+        "Objective: 'talk' to Hilda at the armory ('go armory') to accept the Mossbridge Troll Bounty."
+    } else if troll_q == Ok(Active) and !quest_done(m, "q_troll") and m.fights_left > 0 {
+        "Objective: 'forest' and hunt the Mossbridge Troll for Hilda's bounty (level 2+ foes)."
+    } else if troll_q == Ok(Active) and quest_done(m, "q_troll") {
+        "Objective: 'talk' to Hilda at the armory ('go armory') to claim the troll bounty."
+    } else if m.fights_left > 0 and (m.level < 3 or hero_attack(m) < 16) {
+        "Objective: 'forest' for XP and gold - ${m.xp.to_str()}/${xp_for_next(m.level).to_str()} XP to challenge the Master, dragon due by day ${deadline.to_str()} (day ${m.inn_state.day.to_str()})."
+    } else if m.inn_state.renown < 4 and m.inn_state.turns > 0 {
+        "Objective: raise inn renown ${m.inn_state.renown.to_str()}/4 with 'repair' and 'story' to open the cellar, then 'order' commissions."
+    } else if hero_attack(m) < 16 {
+        "Objective: upgrade steel - 'buy long_sword' or 'buy dragon_bane' at the armory, then 'equip' it (ATK ${hero_attack(m).to_str()} now, ${hero_gold(m).to_str()}g in purse)."
+    } else if m.fights_left == 0 and m.inn_state.turns == 0 {
+        "Objective: the day is spent - 'nextday' to refresh fights and tavern turns (dragon due by day ${deadline.to_str()})."
+    } else {
+        "Objective: you look ready - 'dragon' to face Vermithrax (${dragon_hp_for(m.wins).to_str()} HP) before day ${deadline.to_str()} ends."
+    }
+}
+
+quest_done : Model, Str -> Bool
+quest_done = |m, quest_id| match Quest.get_quest(m.journal, quest_id) {
+    Ok(entry) => Quest.all_required_done(entry)
+    Err(_) => Bool.False
+}
+
+quest_progress : Model, Str -> Str
+quest_progress = |m, quest_id| match Quest.get_quest(m.journal, quest_id) {
+    Ok(entry) => Str.join_with(List.map(entry.objectives, |o| "${o.progress.to_str()}/${o.required.to_str()}"), ", ")
+    Err(_) => "0/0"
+}
+
+# Live danger warnings for the header: low HP, a lethal next hit, the
+# dragon deadline closing in, or a spent day.
+danger_line : Model -> Str
+danger_line = |m| {
+    deadline = dragon_deadline_for(m.wins)
+    days_left = if m.inn_state.day >= deadline { 0 } else { deadline - m.inn_state.day }
+    w0 : List(Str)
+    w0 = []
+    w1 = if m.phase == "won" {
+        List.append(w0, "run complete - type 'next' for a harder hero")
+    } else if m.phase == "lost" {
+        List.append(w0, "game over - type 'next' for a new hero")
+    } else {
+        w0
+    }
+    w2 = if m.phase == "in_progress" and m.hero_hp.hp * 4 <= m.hero_hp.max_hp {
+        List.append(w1, "low HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} - 'heal', 'rest', or 'flee'")
+    } else {
+        w1
+    }
+    w3 = match m.mode {
+        ForestFight(enc) => {
+            if Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp {
+                List.append(w2, "${enc.name}'s next hit can kill you")
+            } else {
+                w2
+            }
+        }
+        DragonFight(fight) => {
+            if fight.enraged {
+                List.append(w2, "Vermithrax is ENRAGED - finish it or 'flee'")
+            } else {
+                w2
+            }
+        }
+        _ => w2
+    }
+    w4 = if m.phase == "in_progress" and m.dragon_slain == 0 and days_left <= 3 {
+        List.append(w3, "Vermithrax burns Redbrook after day ${deadline.to_str()} (${days_left.to_str()} day(s) left)")
+    } else {
+        w3
+    }
+    w5 = if m.phase == "in_progress" and m.mode == Explore and m.fights_left == 0 {
+        List.append(w4, "no forest fights left today - inn chores or 'nextday'")
+    } else {
+        w4
+    }
+    if List.len(w5) == 0 {
+        ""
+    } else {
+        "\nWARNING: ${Str.join_with(w5, "; ")}"
+    }
+}
+
+# Declared button row for host default-controls decks, the text box, and
+# the Quake terminal: every bracketed label is a command that can be sent
+# verbatim, chosen for the current mode and location.
+button_row : Model -> Str
+button_row = |m| {
+    labels = if m.phase == "won" or m.phase == "lost" {
+        "[next] [reset] [hint] [help]"
+    } else {
+        match m.mode {
+            ForestFight(_) => "[attack] [heal] [flee] [hint] [help]"
+            MasterDuel(_) => "[attack] [heal] [flee] [hint] [help]"
+            DragonFight(_) => "[attack] [heal] [flee] [hint] [help]"
+            Explore => match m.location {
+                Inn => "[forest] [talk] [rest] [forage] [hint] [nextday]"
+                Forest => "[forest] [rest] [hint] [nextday] [help]"
+                Armory => "[buy] [equip] [talk] [forest] [hint]"
+                Bank => "[inv] [quests] [forest] [hint] [help]"
+                Healer => "[heal] [rest] [forest] [hint] [help]"
+                Master => "[challenge] [talk] [forest] [hint] [help]"
+                DragonLair => "[dragon] [forest] [rest] [hint] [help]"
+            }
+        }
+    }
+    "Buttons: ${labels}"
+}
+
+# After a win or a loss, 'next' starts a new hero on day 1 instead of a
+# dead end: prestige and wins carry over, and after a win the dragon,
+# forest foes, and deadline all get harder. The command log is preserved
+# so the DI1 tape replays the whole saga, this command included.
+cmd_next_run : Model -> Model
+cmd_next_run = |m| {
+    fresh = init(m.seed)
+    new_wins = if m.phase == "won" { m.wins + 1 } else { m.wins }
+    {
+        ..fresh,
+        wins: new_wins,
+        prestige: m.prestige,
+        rng: Combat.step_seed(m.rng),
+        command_log: m.command_log,
+        events: append_event(fresh.events, "A new hero arrives in Redbrook (wins ${new_wins.to_str()}, prestige ${m.prestige.to_str()} carried over)."),
+        notice: if m.phase == "won" {
+            "A new hero arrives! Vermithrax returns stronger (${dragon_hp_for(new_wins).to_str()} HP, ATK ${dragon_attack_for(new_wins).to_str()}), due by day ${dragon_deadline_for(new_wins).to_str()}. Type 'hint' for your first objective."
+        } else {
+            "A new hero arrives on day 1 (wins ${new_wins.to_str()}, prestige ${m.prestige.to_str()} carried over). Slay Vermithrax by day ${dragon_deadline_for(new_wins).to_str()} - type 'hint'."
+        },
     }
 }
 
@@ -1751,10 +2062,20 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 status_header : Model -> Str
 status_header = |m| {
     conserved_tag = if Currency.conserved(m.bank) { "OK" } else { "ERR" }
+    deadline = dragon_deadline_for(m.wins)
+    days_left = if m.inn_state.day >= deadline { 0 } else { deadline - m.inn_state.day }
+    goal = if m.phase == "won" {
+        "Goal: complete - type 'next' for a harder hero"
+    } else if m.phase == "lost" {
+        "Goal: failed - type 'next' for a new hero"
+    } else {
+        "Goal: slay Vermithrax by day ${deadline.to_str()} (${days_left.to_str()} day(s) left)"
+    }
     banner = "=== DRAGON INN DOOR ===  Day ${m.inn_state.day.to_str()} | ${location_name(m.location)} | Fights ${m.fights_left.to_str()}/${m.max_fights.to_str()}"
     line1 = "HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} (Lives ${m.hero_hp.lives.to_str()}) | LVL ${m.level.to_str()} | XP ${m.xp.to_str()}/${xp_for_next(m.level).to_str()} | Slain ${m.dragon_slain.to_str()}"
     line2 = "Gold ${hero_gold(m).to_str()}g | Bank ${vault_gold(m).to_str()}g [${conserved_tag}] | Wpn ${weapon_name(m)} | Arm ${armor_name(m)}"
-    "${banner}\n${line1}\n${line2}"
+    line3 = "Score ${score_of(m).to_str()} | Renown ${m.inn_state.renown.to_str()}/4 | Prestige ${m.prestige.to_str()} | Wins ${m.wins.to_str()} | ${goal}"
+    "${banner}\n${line1}\n${line2}\n${line3}${danger_line(m)}"
 }
 
 view_main : Model -> Str
@@ -1798,8 +2119,8 @@ view_main = |m| {
             map_block
         }
     }
-    hint = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | inv | quests | graph | help"
-    "${header}\n${body}\n> ${m.notice}\n${hint}"
+    hint = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | inv | quests | graph | help"
+    "${header}\n${body}\n> ${m.notice}\nNext: ${hint_text(m)}\n${button_row(m)}\n${hint}"
 }
 
 view_inventory : Model -> Str
@@ -1817,7 +2138,7 @@ view_inventory = |m| {
         ],
         bag_lines,
     )
-    Str.join_with(List.append(lines, "Type 'inv' to close, or 'equip <item>'."), "\n")
+    Str.join_with(List.concat(lines, ["Type 'inv' to close, or 'equip <item>'.", button_row(m)]), "\n")
 }
 
 view_quests : Model -> Str
@@ -1834,7 +2155,7 @@ view_quests = |m| {
         "  [${st}] ${e.def.title} (${objs}) -> +${e.def.reward.xp.to_str()} XP, +${e.def.reward.gold.to_str()}g"
     })
     lines = List.concat([status_header(m), "--- QUEST JOURNAL ---"], q_lines)
-    Str.join_with(List.append(lines, "Talk to NPCs at inn/armory/master to accept or turn in quests."), "\n")
+    Str.join_with(List.concat(lines, ["Talk to NPCs at inn/armory/master to accept or turn in quests.", button_row(m)]), "\n")
 }
 
 view_graph : Model -> Str
@@ -1842,7 +2163,7 @@ view_graph = |m| {
     triples = graph_triples(m)
     t_lines = List.map(triples, |t| "  (${t.s}, ${t.p}, ${t.o})")
     lines = List.concat([status_header(m), "--- ID-GRAPH TRIPLES (id.dragon-inn-door/v1) ---"], t_lines)
-    Str.join_with(List.append(lines, "Type 'graph' to close."), "\n")
+    Str.join_with(List.concat(lines, ["Type 'graph' to close.", button_row(m)]), "\n")
 }
 
 view_help : Model -> Str
@@ -1863,7 +2184,10 @@ view_help = |m| {
         "  forage | brew | repair | story | order <provisions|preserves|crates>",
         "  challenge               Duel Master Turgon to level up",
         "  dragon                  Face Vermithrax the Red (3-phase boss)",
+        "  hint                    Name your next objective (also printed live as Next:)",
+        "  next                    After a win/loss: new hero, harder dragon (wins carry over)",
         "  nextday | graph | legend | reset | help | records",
+        button_row(m),
     ], "\n")
 }
 
@@ -1880,6 +2204,7 @@ view_legend = |m| {
         "  master : Training Yard (duel Master Turgon when XP >= level*40)",
         "  dragon : Dragon's Lair (Vermithrax the Red multi-phase boss)",
         "Type 'legend' to close.",
+        button_row(m),
     ], "\n")
 }
 
@@ -1923,7 +2248,7 @@ graph_triples = |m| {
 }
 
 score_of : Model -> U64
-score_of = |m| m.xp + m.dragon_slain * 1000 + m.level * 100 + m.kills * 10 + m.prestige
+score_of = |m| m.xp + m.dragon_slain * 1000 + m.wins * 1000 + m.level * 100 + m.kills * 10 + m.prestige
 
 records : Model -> Str
 records = |m| {
@@ -1961,6 +2286,7 @@ records = |m| {
         "\"kills\":${m.kills.to_str()}",
         "\"dragon_slain\":${m.dragon_slain.to_str()}",
         "\"prestige\":${m.prestige.to_str()}",
+        "\"wins\":${m.wins.to_str()}",
         "\"renown\":${m.inn_state.renown.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"inn_snapshot\":${JsonText.quote(inn_tok)}",
@@ -1976,8 +2302,31 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| CommandLog.write("DI1", m.seed, m.command_log)
 
+# Legacy DI1 tapes recorded raw aliases (f, a, run, next day, go tavern,
+# bank dep, buy sword, ...). Rewrite each taped command to canonical form
+# before the strict replay check so those snapshots still restore; the
+# seed and count fields are passed through untouched, so malformed or
+# tampered tapes (bad seed, count mismatch) still fall back to init(0).
+canonical_tape : Str -> Str
+canonical_tape = |raw| {
+    parts = Str.split_on(raw, ":")
+    if List.len(parts) == 4 and (List.first(parts) ?? "") == "DI1" {
+        seed = List.get(parts, 1) ?? ""
+        count = List.get(parts, 2) ?? ""
+        tape = List.get(parts, 3) ?? ""
+        cmds = if tape == "" { [] } else { Str.split_on(tape, ";") }
+        if count == List.len(cmds).to_str() {
+            "DI1:${seed}:${count}:${Str.join_with(List.map(cmds, canonical_cmd), ";")}"
+        } else {
+            raw
+        }
+    } else {
+        raw
+    }
+}
+
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "DI1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| CommandLog.restore(canonical_tape(raw), "DI1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
@@ -1993,6 +2342,7 @@ same_model = |a, b| {
         a.xp == b.xp and
         a.kills == b.kills and
         a.dragon_slain == b.dragon_slain and
+        a.wins == b.wins and
         a.prestige == b.prestige and
         a.phase == b.phase and
         a.notice == b.notice and
@@ -2001,7 +2351,7 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (32 tests)
+# Unit & Property Expect Tests (43 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: health, inventory, currency conservation, day 1, full quota.
@@ -2297,4 +2647,88 @@ expect {
     s0 = { ..init(0), dragon_slain: 1, phase: "won" }
     s1 = update(s0, 1, "dragon")
     Str.contains(s1.notice, "already slain")
+}
+
+# 35. Live score/renown/goal, next objective, and declared button row in view.
+expect {
+    v = view(init(0))
+    combat_v = view(update(init(0), 1, "forest"))
+    Str.contains(v, "Score 100") and
+        Str.contains(v, "Renown 0/4") and
+        Str.contains(v, "Goal: slay Vermithrax by day 30") and
+        Str.contains(v, "Next: Objective:") and
+        Str.contains(v, "Buttons: [forest] [talk] [rest] [forage] [hint] [nextday]") and
+        Str.contains(combat_v, "Buttons: [attack] [heal] [flee] [hint] [help]")
+}
+
+# 36. Aliases canonicalise before recording; legacy alias tapes still restore.
+expect {
+    s = play(init(0), ["f", "a", "run"])
+    t = play(init(0), ["go shop", "go tavern", "bank dep 040", "buy sword"])
+    s.command_log == ["forest", "attack", "flee"] and
+        snapshot(s) == "DI1:0:3:forest;attack;flee" and
+        same_model(restore("DI1:0:3:f;a;run"), s) and
+        t.command_log == ["go armory", "go inn", "bank deposit 40", "buy short_sword"] and
+        same_model(restore("DI1:0:4:go shop;go tavern;bank dep 40;buy sword"), t)
+}
+
+# 37. Hint names the next objective as state progresses; 'goal' aliases to it.
+expect {
+    start = update(init(0), 1, "goal")
+    talked = play(init(0), ["talk", "hint"])
+    hurt = { ..init(0), hero_hp: Health.apply_damage(init(0).hero_hp, 35).state }
+    s1 = update(init(0), 1, "talk")
+    s2 = { ..s1, journal: Quest.record_event(s1.journal, Defeated("goblin", 2)) }
+    s3 = update(s2, 1, "talk")
+    ready = update({ ..s3, xp: 50 }, 1, "hint")
+    Str.contains(start.notice, "talk") and
+        start.command_log == ["hint"] and
+        Str.contains(talked.notice, "goblins") and
+        Str.contains(update(hurt, 1, "hint").notice, "recover") and
+        Str.contains(ready.notice, "challenge")
+}
+
+# 38. 'next' after a win starts a harder hero; after a loss it restores cleanly.
+expect {
+    won = { ..init(0), phase: "won", dragon_slain: 1, prestige: 100 }
+    n1 = update(won, 1, "next")
+    lair = update(n1, 1, "dragon")
+    harder = match lair.mode {
+        DragonFight(f) => f.boss.health.hp == 180 and f.boss.attack == 23
+        _ => Bool.False
+    }
+    lost = play(init(0), List.repeat("nextday", 31))
+    n2 = update(lost, 1, "next")
+    n1.phase == "in_progress" and n1.wins == 1 and n1.prestige == 100 and
+        n1.dragon_slain == 0 and n1.inn_state.day == 1 and harder and
+        lost.phase == "lost" and n2.phase == "in_progress" and n2.wins == 0 and
+        n2.inn_state.day == 1 and same_model(restore(snapshot(n2)), n2)
+}
+
+# 39. Illegal commands give feedback instead of acting silently.
+expect {
+    unknown = update(init(0), 1, "xyzzy")
+    chores = play(init(0), ["forest", "forage"])
+    chatting = play(init(0), ["forest", "talk"])
+    bare_equip = update(init(0), 1, "equip")
+    Str.contains(unknown.notice, "Unknown command") and
+        Str.contains(unknown.notice, "hint") and
+        Str.contains(chores.notice, "fight ends") and chores.inn_state.turns == 3 and
+        Str.contains(chatting.notice, "mid-fight") and
+        Str.contains(bare_equip.notice, "Usage: equip")
+}
+
+# 40. Danger warnings fire for low HP and the closing dragon deadline.
+expect {
+    hurt = { ..init(0), hero_hp: Health.apply_damage(init(0).hero_hp, 35).state }
+    late = { ..init(0), inn_state: { ..init(0).inn_state, day: 28 } }
+    Str.contains(view(hurt), "WARNING: low HP") and
+        Str.contains(view(late), "Vermithrax burns Redbrook after day 30 (2 day(s) left)")
+}
+
+# 41. Score is live: it moves with play and is printed in the view.
+expect {
+    s = play(init(0), ["forest", "a", "a", "a"])
+    score_of(s) == 132 and score_of(s) > score_of(init(0)) and
+        Str.contains(view(s), "Score 132")
 }

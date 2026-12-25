@@ -862,7 +862,7 @@ where
     if actual != entry.blake3 {
         return Err(IdBundleError::EntryDigestMismatch {
             name: entry.name.clone(),
-            expected: entry.blake3.clone(),
+            expected: entry.blake3,
             actual,
         });
     }

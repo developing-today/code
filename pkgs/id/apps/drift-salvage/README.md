@@ -1,6 +1,6 @@
 # Drift Salvage
 
-Guide the tug (`@`) through four intersecting streams of rock. Pick up all four crates (`*`), return to the home dock (`H`) and **stop**. Both edges wrap on each axis. Passing over home at speed leaves the cargo aboard.
+Guide the tug (`@`) through four intersecting streams of rock. Pick up all four crates (`*`), return to the home dock (`H`) and **stop**. Both edges wrap on each axis. Passing over home at speed leaves the cargo aboard. Docking banks the sector score; press `n`/`next` for the next sector — cargo shifts, fuel and time shrink, and the clock ticks faster.
 
 | Input           | Effect                                              |
 | --------------- | --------------------------------------------------- |
@@ -25,6 +25,6 @@ All three hosts use the same integer simulation. A D1 snapshot stores the orbit 
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/drift-salvage-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:350"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (17 inline `expect` checks).
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:350"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (22 inline `expect` checks).
 
 Test and build each target from `pkgs/id` using `roc test apps/drift-salvage/game/main.roc`, `bash apps/drift-salvage/program/build.sh`, `bash apps/drift-salvage/web/build.sh`, and `bash apps/drift-salvage/stdio/build.sh`.

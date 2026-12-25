@@ -1,5 +1,7 @@
 # Six contracts for each player, five dice and three rolls per turn.
 import lib.RocText
+import lib.Pointer
+import lib.RocJson
 import rng.Rng
 import kit.Tape
 
@@ -122,13 +124,15 @@ roll = |m, mask| {
 
 bank : Model, U64 -> Model
 bank = |m, target| {
-    gain = (List.get(card(m.dice), target) ?? 0)
+    base_gain = (List.get(card(m.dice), target) ?? 0)
+    bonus = if base_gain >= 30 { 5 } else { 0 }
+    gain = base_gain + bonus
     seat = m.seat - 1
     scores = put(m.scores, seat, (List.get(m.scores, seat) ?? 0) + gain)
     used = put(m.used, seat, (List.get(m.used, seat) ?? 0) + bit(target))
     done = m.turn == 23
     code = 42 + target
-    notice = "P${m.seat.to_str()}  ${name(target)} +${gain.to_str()}"
+        notice = if bonus > 0 { "P${m.seat.to_str()}  ${name(target)} +${gain.to_str()} (vault bonus +5)" } else { "P${m.seat.to_str()}  ${name(target)} +${gain.to_str()}" }
     next = {
         ..m, done: done, scores: scores, used: used, notice: notice, turn: m.turn + 1,
         seat: if done { m.seat } else { m.seat % 4 + 1 }, path: "${m.path}${code.to_str()}",
@@ -188,27 +192,33 @@ auto_move = |m|
         }
     }
 
-# Button/word aliases canonicalise to the single keys; only roll/bank
-# decisions enter the snapshot path, so aliases replay identically.
-canonical : Str -> Str
-canonical = |key|
-    if key == "roll" { "x" }
-    else if key == "hold" { "z" }
-    else if key == "bank" { "f" }
-    else if key == "left" { "a" }
-    else if key == "right" { "d" }
-    else if key == "up" { "w" }
-    else if key == "down" { "s" }
-    else if key == "auto" { "b" }
-    else if key == "advance" { "c" }
-    else if key == "humans" { "u" }
-    else if key == "difficulty" { "v" }
-    else { key }
+## On-screen buttons (last view line) so nav/hold/roll/bank need no keyboard.
+button_key : Model, U64 -> Str
+button_key = |m, x|
+    if x < 4 { "a" }
+    else if x < 8 { "d" }
+    else if x < 17 { "z" }
+    else if x < 26 { "x" }
+    else if x < 35 { "f" }
+    else if x < 48 { "s" }
+    else if x < 56 { if m.done { "reset" } else if cpu(m) { "c" } else { "b" } }
+    else { "" }
+
+pointer : Model, Str -> Model
+pointer = |m, key| match RocJson.decode(key) {
+    Ok(doc) => {
+        tap = Pointer.read(doc)
+        if tap.release and tap.is_click and tap.button == "primary" and (tap.y == 9 or tap.y == 10) {
+            update(m, 1, button_key(m, tap.x))
+        } else { m }
+    }
+    Err(_) => m
+}
 
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
-    key = canonical(raw)
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, key|
+    if Str.contains(key, "{") { pointer(m, key) }
+    else if key == "reset" { init(m.seed) }
     else if m.done { m }
     else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
@@ -223,7 +233,6 @@ update = |m, _pid, raw| {
     else if key == "d" { { ..m, cursor: (m.cursor + 1) % 5 } }
     else if key == "z" and m.rolls < 3 { { ..m, mask: toggle(m.mask, m.cursor) } }
     else { m }
-}
 
 view : Model -> Str
 view = |m| {
@@ -231,20 +240,20 @@ view = |m| {
     title = "VAULT DICE  ${round.to_str()}/6"
     dice = if m.rolls == 0 { "- - - - -" } else { Str.join_with(List.map(m.dice, |die| die.to_str()), " ") }
     locks = Str.join_with(List.map(slots, |i| if marked(m.mask, i) { "H" } else { "." }), " ")
-    line = "Die  ${(m.cursor + 1).to_str()}   Rolls  ${m.rolls.to_str()}/3"
+    line = "Die  ${(m.cursor + 1).to_str()}   Rolls  ${m.rolls.to_str()}"
     preview =
         if m.done { "All contracts complete" }
         else if m.rolls == 0 { "X roll  /  3 tries per turn" }
         else {
-            values = card(m.dice)
-            best = List.fold(available(m), m.target, |prev, c| if (List.get(values, c) ?? 0) > (List.get(values, prev) ?? 0) { c } else { prev })
-            "W/S  ${name(m.target)} +${(List.get(values, m.target) ?? 0).to_str()}   Best ${name(best)} +${(List.get(values, best) ?? 0).to_str()}"
+            preview_gain = (List.get(card(m.dice), m.target) ?? 0)
+            preview_bonus = if preview_gain >= 30 { " +5 vault bonus" } else { "" }
+            "W/S  ${name(m.target)} +${preview_gain.to_str()}${preview_bonus}   F bank"
         }
     hint =
         if m.done { "Final scores" }
-        else if m.rolls == 3 or m.mask == 31 { "[Bank] or W/S choose  Type 'bank'" }
-        else { "[<][>] die  [Hold]  [Roll]  Type 'roll', 'hold' or 'bank'" }
-    "${title}\n${standings(m)}\nDice  ${dice}\nLocks  ${locks}\n${line}\n${preview}\n${m.notice}\n${hint}\n${settings(m)}"
+        else if m.rolls == 3 or m.mask == 31 { "Bank or choose a contract" }
+        else { "A/D die  Z hold  X roll" }
+    "${title}\n${standings(m)}\nDice  ${dice}\nLocks  ${locks}\n${line}\n${preview}\n${m.notice}\n${hint}\n${settings(m)}\n[<] [>] [Hold Z] [Roll X] [Bank F] [Contract S] [Auto B]"
 }
 
 # Each of 24 turns commits up to three rolls and one bank. Preserve
@@ -389,8 +398,11 @@ expect play(finish, "wxsdcvbf") == finish and update(finish, 1, "reset") == init
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
 expect Str.contains(records(finish), "vault-dice") and Str.contains(view(finish), "Final scores")
 
-# Lane RA: word aliases equal the keys; best-contract preview shows.
-expect update(init(3), 1, "roll") == update(init(3), 1, "x")
-expect update(update(init(3), 1, "roll"), 1, "right") == update(update(init(3), 1, "x"), 1, "d")
-expect Str.contains(view(update(init(3), 1, "roll")), "Best ")
-expect restore(snapshot(update(update(init(3), 1, "roll"), 1, "bank"))) == update(update(init(3), 1, "x"), 1, "f")
+# Lane QY oracles: vault bonus, button row drives roll/bank.
+expect {
+    crown = { ..play(init(1), "x"), dice: [4, 4, 4, 4, 4], target: 5 }
+    banked = bank(crown, 5)
+    (List.get(banked.scores, 0) ?? 0) == 55 and Str.contains(banked.notice, "vault bonus")
+}
+expect update(init(7), 1, Pointer.click("primary", 20, 9)) == play(init(7), "x")
+expect Str.contains(view(init(7)), "[Roll X]") and Str.contains(view(init(7)), "[Bank F]")

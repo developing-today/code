@@ -75,7 +75,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/slitherlink/stdio/build.sh
 node pkgs/id/apps/slitherlink/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/slitherlink/game/main.roc` runs the 47 inline `expect`
+- `roc test pkgs/id/apps/slitherlink/game/main.roc` runs the 50 inline `expect`
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/slitherlink.wasm` and `web/build.sh`
   outputs `web/slitherlink-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
@@ -84,3 +84,5 @@ node pkgs/id/apps/slitherlink/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
 `web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.
+
+Arcade flow (lane RR): live score (50 per satisfied clue + 500 solved) with clues-met progress in the view and `records`, `[Undo] [Hint] [Next] [Reset]` buttons, `undo` (replays history one move shorter, even after the win), `hint` (fixes the first edge disagreeing with the unique solution, recorded as the canonical move), and `next` after solving deals seed+1 at the same size.

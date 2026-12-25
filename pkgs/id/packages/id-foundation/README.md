@@ -22,7 +22,10 @@ expect Duration.format(3661) == "1:01:01"
   strip trailing fractional zeros), while `scale_factor`, `whole_part`,
   `fractional_part`, `from_parts` (`InvalidScale` / `Precision` / `Overflow`),
   `add_checked` (`Overflow`), `sub_checked` (`Underflow`), and `rescale`
-  (`InvalidScale` / `Precision` / `Overflow`) manipulate scaled values. Use
+  (`InvalidScale` / `Precision` / `Overflow`), `abs_diff`, `mul_u64_checked`
+  (`Overflow`), `div_u64_checked` (`DivisionByZero`), `div_u64_exact`
+  (`DivisionByZero` / `Precision`), and `sum_checked` (`Overflow`) manipulate
+  scaled values. Use
   id-portions for its narrower
   six-digit input policy and sentinel contract.
 - **Ratio** compares two fractions exactly by Euclidean division, even where a
@@ -33,7 +36,9 @@ expect Duration.format(3661) == "1:01:01"
   without overflowing cross products (left wins ties). Additional helpers
   include `is_proper`, `is_between` (`ZeroDenominator` / `InvertedBounds`),
   `clamp` (`ZeroDenominator` / `InvertedBounds`), and `whole_and_remainder`
-  (`{ whole, remainder }`). A zero denominator returns `ZeroDenominator`.
+  (`{ whole, remainder }`), `from_whole`, `is_reduced`, `compare_fractions`,
+  `scale_floor`, `percent_floor`, `basis_points_floor`, `is_unit`, and
+  `complement` (`ExceedsOne`). A zero denominator returns `ZeroDenominator`.
 - **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
   `Parts` (`{ hours, minutes, seconds }`), and `from_hms` validates minutes and seconds in
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
@@ -51,8 +56,7 @@ expect Duration.format(3661) == "1:01:01"
   suffixes matching `parse_human`), `format_compact` (`M:SS` under one hour,
   `H:MM:SS` at or above), `parse_compact` (accepts `M:SS`/`MM:SS` and `H:MM:SS`,
   `InvalidDuration` / `Overflow`), `format_iso8601` (e.g. `"PT0S"`, `"PT1M5S"`,
-  suffixes matching `parse_human`), `format_iso8601` (e.g. `"PT0S"`, `"PT1M5S"`,
-  `"P2DT3H5S"`), and `parse_human` (`InvalidDuration` / `Overflow`).
+  `"P2DT3H5S"`), `is_multiple_of`, and `parse_human` (`InvalidDuration` / `Overflow`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
   tabs are ordinary characters. `arg` returns an empty string for missing
   arguments. `command` checks the raw UTF-8 byte budget before splitting and
@@ -74,11 +78,3 @@ Run `roc test tests/package.roc` from this directory for the external consumer.
 an hour use one or two minute digits and exactly two second digits, and
 otherwise use the usual `H:MM:SS` form. Minutes and seconds are 0–59.
 The existing `Duration.parse` still requires three fields.
-  `from_weeks` (`Overflow`), `to_minutes_floor`, `to_hours_floor`,
-  `to_days_floor`, `to_weeks_floor`, `to_minutes_ceil`, `to_hours_ceil`,
-  `to_days_ceil`, `to_weeks_ceil`, `quantize_floor` (rounds down to a multiple
-  of `step`; returns `seconds` when `step == 0`), `quantize_ceil` (rounds up
-  to a multiple of `step`, saturating at `U64` max; returns `seconds` when
-  `step == 0`), `remaining`, `progress_permille` (`0..1000`), `sum_saturating`,
-  `div_ceil` (`DivideByZero`), `is_within` (inclusive range check),
-  `split_days` (`{ days, remainder }`), `from_millis_floor`,

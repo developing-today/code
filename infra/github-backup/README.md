@@ -61,7 +61,9 @@ reconcile-YYYY-MM-DD.md  weekly sweep reports
   downloads and compares the remote bytes. It requires the caller to configure
   `r2bak` from runtime credentials (the laptop backup scripts use Bitwarden by
   secret name). `bin/bundle_r2_all.py` attempts each of the four fleet repos
-  in the plan, and the user systemd `github-backup-r2.timer` runs it daily.
+  in the plan; its former daily `github-backup-r2.timer` is retired in R2 ->
+  Drive migration phase 2 and replaced in `nixos/home/github-backup.nix` by
+  `github-backup-drive.timer` (daily `02:30` + `30m` randomized delay).
   This does not provision a bucket or provide freshness/lag reporting.
 - **Plain Git mirror:** `bin/plain_mirror.py --repo OWNER/REPO` pushes every
   branch and tag from a planned local mirror to the corresponding pre-created

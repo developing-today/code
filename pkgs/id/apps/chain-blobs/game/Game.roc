@@ -13,6 +13,7 @@ import lib.RocText
 ## - Stage (1..5), Endless, and Fever (pre-built 3-chain) modes
 ## - Deterministic seed (id-rng) and multi-attempt replay overlay (id-replay-overlay)
 ## - Canonical versioned CB1:<seed>:<count>:<tape> snapshot/restore
+## - Declared button row, pause toggle, `next` after clear/top-out, DANGER stack warning
 
 Cell : [Empty, Red, Green, Blue, Yellow, Nuisance]
 Dir : [Up, Right, Down, Left]
@@ -71,6 +72,7 @@ Model : {
     mode : GameMode,
     stage : U64,
     phase : Phase,
+    paused : Bool,
     board : List(Cell),
     active : Pair,
     next : NextPair,
@@ -427,6 +429,7 @@ init_with_mode = |seed, mode, raw_stage, overlay, attempt_num| {
         mode,
         stage,
         phase: InProgress,
+        paused: Bool.False,
         board,
         active: first_pair,
         next: d2.pair,
@@ -850,9 +853,9 @@ lock_active_pair = |m| {
     }
     if won {
         win_note = if m.mode == Fever {
-            "FEVER CLEAR! ${casc.chains.to_str()}-chain for +${casc.score_gained.to_str()} pts!"
+            "FEVER CLEAR! ${casc.chains.to_str()}-chain for +${casc.score_gained.to_str()} pts! Type 'next'."
         } else {
-            "STAGE ${m.stage.to_str()} CLEAR! Score ${new_stage_score.to_str()}/${m.target_score.to_str()}!"
+            "STAGE ${m.stage.to_str()} CLEAR! Score ${new_stage_score.to_str()}/${m.target_score.to_str()}! Type 'next'."
         }
         commit_attempt({ ..base, phase: Won, notice: clip_str(win_note, 74) }, Cleared)
     } else if topped {
@@ -867,7 +870,7 @@ lock_active_pair = |m| {
             {
                 ..base,
                 phase: Lost,
-                notice: "TOP OUT: spawn blocked at col 2! Final score ${new_score.to_str()}. Type 'reset'.",
+                notice: "TOP OUT at col 2! Score ${new_score.to_str()}. Type 'next' to retry.",
             },
             Failed(fail_info),
         )
@@ -1123,9 +1126,43 @@ tick_gravity = |m, steps| {
     }
 }
 
+## `next` after Won: next stage (Endless after stage 5 / Fever clear).
+## `next` after Lost: retry the same mode/stage. Recorded on the tape via
+## dispatch, so snapshot replay reproduces it; switch_board keeps the log
+## and overlay (the finished attempt was already committed on win/loss).
+cmd_next : Model -> Model
+cmd_next = |m| {
+    if m.phase == InProgress {
+        { ..m, inspect: "", notice: "'next' works after a clear or top-out." }
+    } else if m.phase == Lost {
+        switch_board(m, m.mode, m.stage)
+    } else if m.mode == Stage and m.stage < 5 {
+        switch_board(m, Stage, m.stage + 1)
+    } else {
+        switch_board(m, Endless, m.stage)
+    }
+}
+
+## Button-row labels parse as their commands, canonicalized before recording
+## so the tape (and snapshot) only ever holds the plain verb.
+canonical_cmd : Str -> Str
+canonical_cmd = |cmd| match cmd {
+    "[<]" => "left"
+    "<" => "left"
+    "[>]" => "right"
+    ">" => "right"
+    "[rot]" => "rot"
+    "[down]" => "down"
+    "[drop]" => "drop"
+    "[hint]" => "hint"
+    "[pause]" => "pause"
+    "[reset]" => "reset"
+    _ => cmd
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
+    cmd = canonical_cmd(RocText.lowercase(Str.trim(raw)))
     if cmd == "" {
         m
     } else if cmd == "tick" {
@@ -1134,6 +1171,8 @@ update = |m, _pid, raw| {
         # locking when blocked. Recorded so snapshot replay reproduces it.
         if m.phase != InProgress {
             m
+        } else if m.paused {
+            record_cmd(m, cmd)
         } else {
             steps = if m.stage >= 3 or m.pieces_locked >= 20 { 2 } else { 1 }
             record_cmd(tick_gravity(m, steps), cmd)
@@ -1174,6 +1213,8 @@ dispatch = |m, cmd, verb, arg1| {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else if cmd == "replay" {
         { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
+    } else if verb == "next" {
+        cmd_next(m)
     } else if verb == "stage" {
         match RocText.canonical_u64(arg1) {
             Ok(n) =>
@@ -1193,18 +1234,31 @@ dispatch = |m, cmd, verb, arg1| {
         }
     } else if m.phase != InProgress {
         msg = match m.phase {
-            Won => "Cleared! Type 'stage <1..5>', 'mode <...>', or 'reset'."
-            Lost => "Game over! Type 'reset' or 'stage <1..5>'."
+            Won => "Cleared! Type 'next', 'stage <1..5>', 'mode <...>', or 'reset'."
+            Lost => "Game over! Type 'next' to retry, 'reset', or 'stage <1..5>'."
             InProgress => ""
         }
         { ..m, inspect: "", notice: msg }
+    } else if verb == "pause" or verb == "p" {
+        {
+            ..m,
+            inspect: "",
+            paused: !m.paused,
+            notice: if m.paused { "Resumed." } else { "PAUSED. Type 'pause' to resume." },
+        }
+    } else if verb == "resume" or verb == "unpause" {
+        { ..m, inspect: "", paused: Bool.False, notice: "Resumed." }
+    } else if m.paused {
+        { ..m, inspect: "", notice: "PAUSED. Type 'pause' to resume." }
     } else {
         base = { ..m, inspect: "" }
         match verb {
             "left" => cmd_move_horiz(base, -1)
+            "<" => cmd_move_horiz(base, -1)
             "l" => cmd_move_horiz(base, -1)
             "a" => cmd_move_horiz(base, -1)
             "right" => cmd_move_horiz(base, 1)
+            ">" => cmd_move_horiz(base, 1)
             "r" => cmd_move_horiz(base, 1)
             "d" => cmd_move_horiz(base, 1)
             "rot" => cmd_rotate(base, Bool.True)
@@ -1225,6 +1279,16 @@ dispatch = |m, cmd, verb, arg1| {
 # ---------------------------------------------------------------------------
 # Escape-Free ASCII View (0x1B-free, <= 78 cols)
 # ---------------------------------------------------------------------------
+
+buttons_row : Str
+buttons_row = "[<] [>] [Rot] [Down] [Drop] [Hint] [Pause] [Reset]"
+
+## Settled stack in the top 4 rows (row 3 or higher) is within ~3 rows of
+## the spawn top-out. Settled board only: the active pair spawns at rows 0-1.
+is_danger : List(Cell) -> Bool
+is_danger = |board| {
+    List.any(range_u64(0, well_cols * 4), |idx| (List.get(board, idx) ?? Empty) != Empty)
+}
 
 render_cell : Model, U64, U64 -> Str
 render_cell = |m, col, row| {
@@ -1290,8 +1354,9 @@ status_stats : Model -> Str
 status_stats = |m| {
     target_txt = if m.target_score > 0 { "/${m.target_score.to_str()}" } else { "" }
     st = phase_slug(m.phase)
+    paused_txt = if m.paused { " | PAUSED" } else { "" }
     clip_str(
-        "Score: ${m.score.to_str()}${target_txt} | Chain: ${m.last_chain.to_str()}/${m.max_chain.to_str()} | Pops: ${m.pops.to_str()} | #:${U64.to_str(count_nuisance(m.board))} | ${st}",
+        "Score: ${m.score.to_str()}${target_txt} | Chain: ${m.last_chain.to_str()}/${m.max_chain.to_str()} | Pops: ${m.pops.to_str()} | #:${U64.to_str(count_nuisance(m.board))} | ${st}${paused_txt}",
         max_view_cols,
     )
 }
@@ -1307,9 +1372,20 @@ view_board = |m| {
     bot_border = "+------------+  ${List.get(sides, 13) ?? ""}"
     col_labels = " 0 1 2 3 4 5"
     notice_line = clip_str("> ${m.notice}", max_view_cols)
+    danger_lines = if m.phase == InProgress and is_danger(m.board) {
+        ["!! DANGER: stack near top-out !!"]
+    } else {
+        []
+    }
     all_lines = List.concat(
         [status_banner(m), status_stats(m), top_border],
-        List.concat(rows, [bot_border, col_labels, notice_line]),
+        List.concat(
+            rows,
+            List.concat(
+                [bot_border, col_labels, notice_line],
+                List.concat(danger_lines, [buttons_row]),
+            ),
+        ),
     )
     Str.join_with(List.map(all_lines, |l| clip_str(l, max_view_cols)), "\n")
 }
@@ -1332,6 +1408,10 @@ view_help = |m| {
         "  stage <1..5>      Load stage 1..5 in stage mode",
         "  mode <m>          Switch mode: endless | fever | stage",
         "  hint | reset      Suggest best drop | reset current seed",
+        "  pause | p         Toggle pause (tick/moves frozen while paused)",
+        "  next              After clear: next stage/endless; after loss: retry",
+        "  Buttons: [<] [>] [Rot] [Down] [Drop] [Hint] [Pause] [Reset]",
+        "  DANGER warns when the settled stack reaches row 3 or higher.",
         "  seed <n>          Re-seed deterministically",
         "  replay | records  Toggle replay overlay summary | JSON records",
         "  help | ?          Toggle this help screen",
@@ -1402,6 +1482,7 @@ records = |m| {
     mode_s = mode_slug(m.mode)
     phase_s = phase_slug(m.phase)
     nuis_left = count_nuisance(m.board)
+    paused_json = if m.paused { "true" } else { "false" }
     summary = "Chain Blobs ${mode_s} stage ${m.stage.to_str()}, score ${m.score.to_str()}, max chain ${m.max_chain.to_str()}, pops ${m.pops.to_str()}"
     app_result = Str.join_with([
         "{\"app_id\":\"chain-blobs\"",
@@ -1418,6 +1499,7 @@ records = |m| {
         "\"mode\":${JsonText.quote(mode_s)}",
         "\"stage\":${m.stage.to_str()}",
         "\"phase\":${JsonText.quote(phase_s)}",
+        "\"paused\":${paused_json}",
         "\"score\":${m.score.to_str()}",
         "\"max_chain\":${m.max_chain.to_str()}",
         "\"pops\":${m.pops.to_str()}",
@@ -1486,6 +1568,7 @@ same_model = |a, b| {
         a.nuisance_cleared == b.nuisance_cleared and
         a.pieces_locked == b.pieces_locked and
         a.phase == b.phase and
+        a.paused == b.paused and
         a.board == b.board and
         a.active == b.active and
         a.next == b.next
@@ -1500,7 +1583,7 @@ has_no_escape : Str -> Bool
 has_no_escape = |text| !List.any(Str.to_utf8(text), |b| b == 27)
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (34 tests)
+# Unit & Property Expect Tests (40 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init invariants: 6x12 board, stage 1, seed 0, spawn at (2,1) Up.
@@ -1888,4 +1971,81 @@ expect {
     blocked_board = set_cell(empty_board, spawn_col, spawn_row, Red)
     is_topped_out(blocked_board) and !is_topped_out(empty_board) and
         update(s0, 1, "tick").active.row == s0.active.row + 1
+}
+
+# 37. Declared button row renders in view and every label parses as its
+#     command (canonicalized on the tape, so alias parity is exact).
+expect {
+    s0 = init(0)
+    moved = play(s0, ["left"])
+    Str.contains(view(s0), "[<] [>] [Rot] [Down] [Drop] [Hint] [Pause] [Reset]") and
+        same_model(update(s0, 1, "[<]"), update(s0, 1, "left")) and
+        same_model(update(s0, 1, "<"), update(s0, 1, "left")) and
+        same_model(update(s0, 1, "[>]"), update(s0, 1, "right")) and
+        same_model(update(s0, 1, ">"), update(s0, 1, "right")) and
+        same_model(update(s0, 1, "[Rot]"), update(s0, 1, "rot")) and
+        same_model(update(s0, 1, "[Down]"), update(s0, 1, "down")) and
+        same_model(update(s0, 1, "[Drop]"), update(s0, 1, "drop")) and
+        same_model(update(s0, 1, "[Hint]"), update(s0, 1, "hint")) and
+        same_model(update(s0, 1, "[Pause]"), update(s0, 1, "pause")) and
+        same_model(update(moved, 1, "[Reset]"), update(moved, 1, "reset"))
+}
+
+# 38. Pause freezes tick/moves/drop; toggling (or resume) unfreezes.
+#     Paused state is tape-derived, so snapshot/restore round-trips it.
+expect {
+    p = update(init(0), 1, "pause")
+    frozen = play(p, ["tick", "left", "right", "rot", "down", "drop", "hint"])
+    resumed = update(frozen, 1, "pause")
+    moved = update(resumed, 1, "left")
+    p.paused and
+        Str.contains(view(p), "PAUSED") and
+        frozen.paused and
+        frozen.active == p.active and
+        frozen.board == p.board and
+        frozen.tick == p.tick and
+        frozen.score == p.score and
+        frozen.pieces_locked == 0 and
+        !resumed.paused and
+        !update(p, 1, "resume").paused and
+        moved.active.col == 1 and
+        same_model(restore(snapshot(frozen)), frozen) and
+        same_model(restore(snapshot(moved)), moved)
+}
+
+# 39. `next`: Won advances a stage (Endless after stage 5 / Fever clear),
+#     Lost retries the same mode/stage, InProgress is a no-op. A real
+#     Fever clear + `next` round-trips through snapshot/restore.
+expect {
+    won2 = update({ ..init(0), phase: Won, stage: 2 }, 1, "next")
+    won5 = update({ ..init(0), phase: Won, stage: 5 }, 1, "next")
+    lost3 = update({ ..init(0), phase: Lost, stage: 3 }, 1, "next")
+    lost_fever = update({ ..init(0), mode: Fever, phase: Lost }, 1, "next")
+    fever_next = play(init(0), ["mode fever", "right", "right", "drop", "next"])
+    noop = update(init(0), 1, "next")
+    won2.stage == 3 and won2.mode == Stage and won2.phase == InProgress and
+        count_nuisance(won2.board) == 8 and
+        won5.mode == Endless and won5.phase == InProgress and
+        lost3.stage == 3 and lost3.mode == Stage and lost3.phase == InProgress and
+        count_nuisance(lost3.board) == 8 and lost3.score == 0 and
+        lost_fever.mode == Fever and lost_fever.phase == InProgress and
+        count_nuisance(lost_fever.board) == 1 and
+        fever_next.mode == Endless and fever_next.phase == InProgress and
+        same_model(restore(snapshot(fever_next)), fever_next) and
+        noop.stage == 1 and noop.phase == InProgress and
+        Str.contains(noop.notice, "next")
+}
+
+# 40. DANGER warning when the settled stack reaches row 3 or higher
+#     (within ~3 rows of spawn top-out); absent for lower stacks/spawn.
+expect {
+    high = { ..init(0), board: set_cell(empty_board, 0, 3, Red) }
+    safe = { ..init(0), board: set_cell(empty_board, 0, 4, Red) }
+    hv = view(high)
+    is_danger(high.board) and !is_danger(safe.board) and !is_danger(init(0).board) and
+        Str.contains(hv, "DANGER") and
+        Str.contains(hv, buttons_row) and
+        !Str.contains(view(safe), "DANGER") and
+        !Str.contains(view(init(0)), "DANGER") and
+        has_no_escape(hv) and all_lines_within(hv, 78)
 }

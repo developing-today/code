@@ -112,6 +112,10 @@ max_line_width = 76
 unassigned_slot : U8
 unassigned_slot = 255
 
+# Arcade stakes: this many rejected waves seal the ledger (a loss).
+max_wrong_waves : U64
+max_wrong_waves = 6
+
 # ---------------------------------------------------------------------------
 # Chapter Definitions (Ch 1 wraps Ledger.roc; Ch 2 & Ch 3 extend the arc)
 # ---------------------------------------------------------------------------
@@ -307,7 +311,7 @@ init = |seed| {
         hints_used: 0,
         undo_count: 0,
         inspect: "",
-        notice: "Welcome! Ch 1 (${edition_title(ed)}) loaded. Try 'clues', 'guess <g> <word>', 'wave'.",
+        notice: "Welcome! Decode 15 glyphs across 3 chapters; 6 wrong waves seal the ledger. Try 'clues'.",
         command_log: [],
         events: ["Opened ledger (${edition_slug(ed)}, seed ${norm_seed.to_str()})."],
     }
@@ -455,22 +459,53 @@ total_glyphs = 15
 is_all_solved : Model -> Bool
 is_all_solved = |m| m.ch1_ledger.solved and m.ch2.solved and m.ch3.solved
 
-outcome_of : Model -> Str
-outcome_of = |m| if is_all_solved(m) { "won" } else { "in_progress" }
+chapter_solved : Model, U64 -> Bool
+chapter_solved = |m, num| match num {
+    1 => m.ch1_ledger.solved
+    2 => m.ch2.solved
+    _ => m.ch3.solved
+}
 
-score_of : Model -> U64
-score_of = |m| {
-    glyph_pts = total_confirmed_glyphs(m) * 50
+strikes_left : Model -> U64
+strikes_left = |m| if m.wrong_waves >= max_wrong_waves { 0 } else { max_wrong_waves - m.wrong_waves }
+
+is_lost : Model -> Bool
+is_lost = |m| !is_all_solved(m) and m.wrong_waves >= max_wrong_waves
+
+outcome_of : Model -> Str
+outcome_of = |m| if is_all_solved(m) { "won" } else if is_lost(m) { "lost" } else { "in_progress" }
+
+glyph_points : Model -> U64
+glyph_points = |m| total_confirmed_glyphs(m) * 50
+
+chapter_bonus_points : Model -> U64
+chapter_bonus_points = |m| {
     ch1_pts : U64
     ch1_pts = if m.ch1_ledger.solved { 200 } else { 0 }
     ch2_pts : U64
     ch2_pts = if m.ch2.solved { 250 } else { 0 }
     ch3_pts : U64
     ch3_pts = if m.ch3.solved { 300 } else { 0 }
-    perfect_pts : U64
-    perfect_pts = if is_all_solved(m) and m.wrong_waves == 0 and m.hints_used == 0 { 250 } else { 0 }
-    gross = glyph_pts + ch1_pts + ch2_pts + ch3_pts + perfect_pts
-    penalty = m.wrong_waves * m.wrong_waves * 15 + m.hints_used * 40
+    ch1_pts + ch2_pts + ch3_pts
+}
+
+perfect_points : Model -> U64
+perfect_points = |m| if is_all_solved(m) and m.wrong_waves == 0 and m.hints_used == 0 { 250 } else { 0 }
+
+perfect_alive : Model -> Bool
+perfect_alive = |m| m.wrong_waves == 0 and m.hints_used == 0
+
+penalty_points : Model -> U64
+penalty_points = |m| m.wrong_waves * m.wrong_waves * 15 + m.hints_used * 40
+
+# Marginal cost of the next rejected wave: 15*((w+1)^2 - w^2).
+next_wrong_wave_cost : Model -> U64
+next_wrong_wave_cost = |m| 15 * (2 * m.wrong_waves + 1)
+
+score_of : Model -> U64
+score_of = |m| {
+    gross = glyph_points(m) + chapter_bonus_points(m) + perfect_points(m)
+    penalty = penalty_points(m)
     if gross > penalty { gross - penalty } else { 0 }
 }
 
@@ -504,9 +539,103 @@ meaning_label = |spec, ch_num, slot| {
     else { List.get(spec.meanings, slot.to_u64()) ?? "____" }
 }
 
+WaveStatus : {
+    drafted : U64,
+    needed : U64,
+    remaining : U64,
+    ready : Bool,
+}
+
+# How close the active chapter is to a legal confirmation wave.
+wave_status : Model -> WaveStatus
+wave_status = |m| {
+    spec = chapter_spec(m, m.active_chapter)
+    indices = List.map_with_index(spec.glyphs, |_g, i| i)
+    remaining = List.len(List.keep_if(indices, |i| !is_confirmed_at(m, m.active_chapter, i)))
+    drafted = List.len(List.keep_if(indices, |i| {
+        !is_confirmed_at(m, m.active_chapter, i) and
+            !is_unassigned(m.active_chapter, draft_at(m, m.active_chapter, i))
+    }))
+    needed = if m.active_chapter == 1 { remaining }
+        else if remaining < 3 { remaining }
+        else { 3 }
+    {
+        drafted: drafted,
+        needed: needed,
+        remaining: remaining,
+        ready: remaining > 0 and drafted >= needed,
+    }
+}
+
+strike_tail : U64 -> Str
+strike_tail = |wrong_after| {
+    if wrong_after >= max_wrong_waves { " LEDGER SEALED: type 'again' or 'new'." }
+    else if wrong_after + 2 >= max_wrong_waves { " WARNING: ${(max_wrong_waves - wrong_after).to_str()} strike(s) left!" }
+    else { " (${(max_wrong_waves - wrong_after).to_str()} strikes left.)" }
+}
+
 # ---------------------------------------------------------------------------
 # Command Execution
 # ---------------------------------------------------------------------------
+
+# Word aliases are welcome at the text box / button row, but history and
+# snapshot tapes store only canonical commands: canonical verb, glyph by
+# index, word by text. Old alias tapes still restore (see `restore`).
+canon_verb : Str -> Str
+canon_verb = |verb| match verb {
+    "g" => "guess"
+    "assign" => "guess"
+    "draft" => "guess"
+    "c" => "clear"
+    "submit" => "wave"
+    "confirm" => "wave"
+    "verify" => "wave"
+    "u" => "undo"
+    "h" => "hint"
+    "tablets" => "clues"
+    "witness" => "clues"
+    "journal" => "notes"
+    "ch" => "chapter"
+    "?" => "help"
+    "l" => "look"
+    "status" => "look"
+    _ => verb
+}
+
+canon_glyph : ChapterSpec, Str -> Str
+canon_glyph = |spec, arg| match parse_glyph_index(spec, arg) {
+    Ok(idx) => idx.to_str()
+    Err(_) => arg
+}
+
+canon_word : ChapterSpec, Str -> Str
+canon_word = |spec, arg| match parse_meaning_index(spec, arg) {
+    Ok(idx) => List.get(spec.meanings, idx.to_u64()) ?? arg
+    Err(_) => arg
+}
+
+canonical_cmd : Model, Str -> Str
+canonical_cmd = |m, cmd| {
+    parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+    verb = canon_verb(List.first(parts) ?? "")
+    arg1 = List.get(parts, 1) ?? ""
+    arg2 = List.get(parts, 2) ?? ""
+    spec = chapter_spec(m, m.active_chapter)
+    if verb == "guess" {
+        Str.join_with(List.keep_if(["guess", canon_glyph(spec, arg1), canon_word(spec, arg2)], |p| p != ""), " ")
+    } else if verb == "clear" {
+        Str.join_with(List.keep_if(["clear", canon_glyph(spec, arg1)], |p| p != ""), " ")
+    } else if verb == "note" {
+        text = Str.join_with(List.drop_first(parts, 2), " ")
+        Str.join_with(List.keep_if(["note", canon_glyph(spec, arg1), text], |p| p != ""), " ")
+    } else if verb == "chapter" {
+        Str.join_with(List.keep_if(["chapter", arg1], |p| p != ""), " ")
+    } else if List.any(["help", "clues", "notes", "graph", "records", "look", "next", "wave", "undo", "hint"], |v| v == verb) {
+        verb
+    } else {
+        cmd
+    }
+}
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
@@ -514,9 +643,12 @@ update = |m, _pid, raw| {
     lower = ascii_lower(sanitized)
     if lower == "" or lower == "tick" {
         m
-    } else if lower == "reset" {
+    } else if lower == "reset" or lower == "again" or lower == "retry" or lower == "restart" {
         fresh = init(m.seed)
         { ..fresh, notice: "Ledger reset (seed ${m.seed.to_str()}, ${edition_title(fresh.edition)} edition)." }
+    } else if lower == "new" {
+        fresh = init(m.seed + 1)
+        { ..fresh, notice: "New ledger: seed ${fresh.seed.to_str()} (${edition_title(fresh.edition)} edition). Decode 15 glyphs; 6 strikes." }
     } else if Str.starts_with(lower, "seed ") {
         arg = Str.trim(Str.drop_prefix(lower, "seed "))
         match RocText.canonical_u64(arg) {
@@ -538,10 +670,11 @@ update = |m, _pid, raw| {
             lower
         }
         if List.len(m.command_log) >= max_command_log {
-            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'again' or 'new' for a new tape." }
         } else {
-            next = dispatch(m, norm_cmd)
-            record_cmd(next, norm_cmd)
+            canon_cmd = canonical_cmd(m, norm_cmd)
+            next = dispatch(m, canon_cmd)
+            record_cmd(next, canon_cmd)
         }
     }
 }
@@ -562,38 +695,29 @@ dispatch = |m, cmd| {
     verb = List.first(parts) ?? ""
     arg1 = List.get(parts, 1) ?? ""
     arg2 = List.get(parts, 2) ?? ""
-    match verb {
-        "help" => toggle_inspect(m, "help")
-        "?" => toggle_inspect(m, "help")
-        "clues" => toggle_inspect(m, "clues")
-        "tablets" => toggle_inspect(m, "clues")
-        "witness" => toggle_inspect(m, "clues")
-        "notes" => toggle_inspect(m, "notes")
-        "journal" => toggle_inspect(m, "notes")
-        "graph" => toggle_inspect(m, "graph")
-        "records" => toggle_inspect(m, "records")
-        "status" => { ..m, inspect: "", notice: "Viewing Chapter ${m.active_chapter.to_str()}." }
-        "look" => { ..m, inspect: "", notice: "Viewing Chapter ${m.active_chapter.to_str()}." }
-        "l" => { ..m, inspect: "", notice: "Viewing Chapter ${m.active_chapter.to_str()}." }
-        "chapter" => cmd_chapter({ ..m, inspect: "" }, arg1)
-        "ch" => cmd_chapter({ ..m, inspect: "" }, arg1)
-        "next" => cmd_next({ ..m, inspect: "" })
-        "guess" => cmd_guess({ ..m, inspect: "" }, arg1, arg2)
-        "assign" => cmd_guess({ ..m, inspect: "" }, arg1, arg2)
-        "draft" => cmd_guess({ ..m, inspect: "" }, arg1, arg2)
-        "g" => cmd_guess({ ..m, inspect: "" }, arg1, arg2)
-        "clear" => cmd_clear({ ..m, inspect: "" }, arg1)
-        "c" => cmd_clear({ ..m, inspect: "" }, arg1)
-        "note" => cmd_note({ ..m, inspect: "" }, arg1, Str.join_with(List.drop_first(parts, 2), " "))
-        "wave" => cmd_wave({ ..m, inspect: "" })
-        "submit" => cmd_wave({ ..m, inspect: "" })
-        "confirm" => cmd_wave({ ..m, inspect: "" })
-        "verify" => cmd_wave({ ..m, inspect: "" })
-        "undo" => cmd_undo({ ..m, inspect: "" })
-        "u" => cmd_undo({ ..m, inspect: "" })
-        "hint" => cmd_hint({ ..m, inspect: "" })
-        "h" => cmd_hint({ ..m, inspect: "" })
-        _ => { ..m, notice: "Unknown command '${sanitize_text(cmd)}'. Type 'help'." }
+    # `cmd` is canonical (aliases normalized in `update`); a sealed
+    # ledger only allows viewing and restarting.
+    if is_lost(m) and List.any(["guess", "clear", "note", "wave", "undo", "hint"], |v| v == verb) {
+        { ..m, inspect: "", notice: "Ledger sealed (${max_wrong_waves.to_str()} wrong waves). Type 'again' (same seed) or 'new'." }
+    } else {
+        match verb {
+            "help" => toggle_inspect(m, "help")
+            "clues" => toggle_inspect(m, "clues")
+            "notes" => toggle_inspect(m, "notes")
+            "graph" => toggle_inspect(m, "graph")
+            "records" => toggle_inspect(m, "records")
+            "look" => { ..m, inspect: "", notice: "Viewing Chapter ${m.active_chapter.to_str()}." }
+            "chapter" => cmd_chapter({ ..m, inspect: "" }, arg1)
+            "next" => cmd_next({ ..m, inspect: "" })
+            "guess" => cmd_guess({ ..m, inspect: "" }, arg1, arg2)
+            "clear" => cmd_clear({ ..m, inspect: "" }, arg1)
+            "note" => cmd_note({ ..m, inspect: "" }, arg1, Str.join_with(List.drop_first(parts, 2), " "))
+            "wave" => cmd_wave({ ..m, inspect: "" })
+            "undo" => cmd_undo({ ..m, inspect: "" })
+            "hint" => cmd_hint({ ..m, inspect: "" })
+            "seed" => { ..m, notice: "Usage: seed <non-negative integer>" }
+            _ => { ..m, notice: "Unknown command '${sanitize_text(cmd)}'. Type 'help'." }
+        }
     }
 }
 
@@ -610,20 +734,54 @@ cmd_chapter = |m, arg| {
     }
 }
 
+next_unsolved_after : Model, U64, U64 -> U64
+next_unsolved_after = |m, candidate, tries| {
+    if tries == 0 or !chapter_solved(m, candidate) { candidate }
+    else {
+        wrapped = if candidate == 3 { 1 } else { candidate + 1 }
+        next_unsolved_after(m, wrapped, tries - 1)
+    }
+}
+
 cmd_next : Model -> Model
 cmd_next = |m| {
-    next_ch = if m.active_chapter == 1 { 2 } else if m.active_chapter == 2 { 3 } else { 1 }
-    spec = chapter_spec(m, next_ch)
-    { ..m, active_chapter: next_ch, notice: "Chapter ${next_ch.to_str()}: ${spec.title} (${spec.dialect} dialect)." }
+    if is_all_solved(m) {
+        { ..m, notice: "All chapters decoded! Score ${score_of(m).to_str()}. Type 'again' or 'new' for another ledger." }
+    } else {
+        stepped = if m.active_chapter == 3 { 1 } else { m.active_chapter + 1 }
+        # From a finished chapter, jump to the next unsolved one; while
+        # exploring an open chapter, `next` simply cycles 1 -> 2 -> 3.
+        next_ch = if chapter_solved(m, m.active_chapter) {
+            next_unsolved_after(m, stepped, 3)
+        } else {
+            stepped
+        }
+        spec = chapter_spec(m, next_ch)
+        { ..m, active_chapter: next_ch, notice: "Chapter ${next_ch.to_str()}: ${spec.title} (${spec.dialect} dialect)." }
+    }
 }
 
 cmd_guess : Model, Str, Str -> Model
 cmd_guess = |m, glyph_arg, meaning_arg| {
     spec = chapter_spec(m, m.active_chapter)
-    match (parse_glyph_index(spec, glyph_arg), parse_meaning_index(spec, meaning_arg)) {
-        (Ok(g_idx), Ok(m_idx)) => apply_guess(m, spec, g_idx, m_idx)
-        (Err(_), _) => { ..m, notice: "Unknown glyph '${glyph_arg}'. Use 0..${(List.len(spec.glyphs) - 1).to_str()} or code." }
-        (_, Err(_)) => { ..m, notice: "Unknown word '${meaning_arg}'. Words: ${Str.join_with(spec.meanings, ", ")}." }
+    if glyph_arg == "" or meaning_arg == "" {
+        { ..m, notice: "Usage: guess <glyph> <word>. Words: ${Str.join_with(spec.meanings, ", ")}." }
+    } else {
+        match (parse_glyph_index(spec, glyph_arg), parse_meaning_index(spec, meaning_arg)) {
+            (Ok(g_idx), Ok(m_idx)) => apply_guess(m, spec, g_idx, m_idx)
+            (Err(_), _) => { ..m, notice: "Unknown glyph '${glyph_arg}'. Use 0..${(List.len(spec.glyphs) - 1).to_str()} or code." }
+            (_, Err(_)) => { ..m, notice: "Unknown word '${meaning_arg}'. Words: ${Str.join_with(spec.meanings, ", ")}." }
+        }
+    }
+}
+
+draft_tail : Model -> Str
+draft_tail = |m| {
+    status = wave_status(m)
+    if status.ready {
+        " Wave READY (${status.drafted.to_str()}/${status.needed.to_str()}): 'wave' locks it; wrong costs -${next_wrong_wave_cost(m).to_str()} pts + 1 strike."
+    } else {
+        " Drafted ${status.drafted.to_str()}/${status.needed.to_str()} for a wave."
     }
 }
 
@@ -637,12 +795,8 @@ apply_guess = |m, spec, g_idx, m_idx| {
     if m.active_chapter == 1 {
         match Ledger.assign(m.ch1_ledger, g_idx, m_idx) {
             Ok(next_ledger) => {
-                {
-                    ..m,
-                    ch1_ledger: next_ledger,
-                    undo_stack: push_undo(m),
-                    notice: "Drafted [${g_code}] = ${word} (Ch 1). Draft all 4 and run 'wave'.",
-                }
+                updated = { ..m, ch1_ledger: next_ledger, undo_stack: push_undo(m) }
+                { ..updated, notice: "Drafted [${g_code}] = ${word} (Ch 1).${draft_tail(updated)}" }
             }
             Err(Ledger.Failure.Finished) => { ..m, notice: "Chapter 1 is already confirmed and locked." }
             Err(Ledger.Failure.UsedMeaning) => { ..m, notice: "Word '${word}' is already assigned to another glyph." }
@@ -658,12 +812,9 @@ apply_guess = |m, spec, g_idx, m_idx| {
             { ..m, notice: "Word '${word}' is already assigned to another glyph." }
         } else {
             next_ch = { ..ch, drafts: set_u8(ch.drafts, g_idx, m_idx) }
-            updated = if m.active_chapter == 2 { { ..m, ch2: next_ch } } else { { ..m, ch3: next_ch } }
-            {
-                ..updated,
-                undo_stack: push_undo(m),
-                notice: "Drafted [${g_code}] = ${word} (Ch ${m.active_chapter.to_str()}). Use 'wave' to verify.",
-            }
+            base = if m.active_chapter == 2 { { ..m, ch2: next_ch } } else { { ..m, ch3: next_ch } }
+            updated = { ..base, undo_stack: push_undo(m) }
+            { ..updated, notice: "Drafted [${g_code}] = ${word} (Ch ${m.active_chapter.to_str()}).${draft_tail(updated)}" }
         }
     }
 }
@@ -753,22 +904,27 @@ cmd_wave = |m| {
     if m.active_chapter == 1 {
         match Ledger.submit_for(m.edition, m.ch1_ledger) {
             Ok(solved_ledger) => {
-                {
+                updated = {
                     ..m,
                     ch1_ledger: solved_ledger,
                     waves_passed: m.waves_passed + 1,
                     events: append_event(m.events, "Confirmed Chapter 1 (${edition_title(m.edition)})."),
-                    notice: "WAVE CONFIRMED! All 4 Ch 1 glyphs locked. Type 'next' for Chapter 2!",
                 }
+                tail = if is_all_solved(updated) {
+                    " ALL CHAPTERS DECODED! Type 'again' or 'new'."
+                } else {
+                    " Type 'next' for the next unsolved chapter."
+                }
+                { ..updated, notice: "WAVE CONFIRMED! All 4 Ch 1 glyphs locked. Score ${score_of(updated).to_str()}.${tail}" }
             }
-            Err(Ledger.Failure.Finished) => { ..m, notice: "Chapter 1 is already confirmed! Type 'next' for Chapter 2." }
-            Err(Ledger.Failure.Incomplete) => { ..m, notice: "Ch 1 wave needs all 4 glyphs drafted before verifying." }
+            Err(Ledger.Failure.Finished) => { ..m, notice: "Chapter 1 is already confirmed! Type 'next' for the next unsolved chapter." }
+            Err(Ledger.Failure.Incomplete) => { ..m, notice: "Ch 1 wave needs all 4 glyphs drafted (${(wave_status(m)).drafted.to_str()}/4 so far; no strike charged)." }
             Err(Ledger.Failure.Wrong) => {
                 {
                     ..m,
                     wrong_waves: m.wrong_waves + 1,
                     events: append_event(m.events, "Rejected wave on Chapter 1."),
-                    notice: "Wave rejected! At least one Ch 1 hypothesis is wrong (no leak).",
+                    notice: "Wave rejected! At least one Ch 1 hypothesis is wrong (no leak). -${next_wrong_wave_cost(m).to_str()} pts.${strike_tail(m.wrong_waves + 1)}",
                 }
             }
             Err(_) => { ..m, notice: "Ch 1 ledger state invalid." }
@@ -777,7 +933,11 @@ cmd_wave = |m| {
         spec = chapter_spec(m, m.active_chapter)
         ch = if m.active_chapter == 2 { m.ch2 } else { m.ch3 }
         if ch.solved {
-            { ..m, notice: "Chapter ${m.active_chapter.to_str()} is already confirmed!" }
+            if is_all_solved(m) {
+                { ..m, notice: "All chapters decoded! Score ${score_of(m).to_str()}. Type 'again' or 'new'." }
+            } else {
+                { ..m, notice: "Chapter ${m.active_chapter.to_str()} is already confirmed! Type 'next' to continue." }
+            }
         } else {
             unconfirmed_indices = List.keep_if(
                 List.map_with_index(ch.confirmed, |c, i| (i, c)),
@@ -791,7 +951,7 @@ cmd_wave = |m| {
             rem_len = List.len(unconfirmed_indices)
             if wave_len == 0 or (wave_len < 3 and wave_len < rem_len) {
                 needed = if rem_len < 3 { rem_len } else { 3 }
-                { ..m, notice: "Draft at least ${needed.to_str()} unconfirmed glyphs for a confirmation wave." }
+                { ..m, notice: "Draft at least ${needed.to_str()} unconfirmed glyphs for a wave (${wave_len.to_str()} drafted; no strike charged)." }
             } else {
                 all_match = List.all(wave_indices, |i| {
                     (List.get(ch.drafts, i) ?? unassigned_slot) == (List.get(spec.solution, i) ?? 254)
@@ -802,29 +962,29 @@ cmd_wave = |m| {
                     next_ch = { ..ch, confirmed: next_confirmed, solved: all_now }
                     updated = if m.active_chapter == 2 { { ..m, ch2: next_ch } } else { { ..m, ch3: next_ch } }
                     win_tail = if is_all_solved(updated) {
-                        " ALL CHAPTERS DECODED! You mastered the Ledger!"
+                        " ALL CHAPTERS DECODED! Type 'again' or 'new'."
                     } else if all_now {
                         " Chapter ${m.active_chapter.to_str()} complete! Type 'next' to continue."
                     } else {
-                        " Remaining: ${(rem_len - wave_len).to_str()} glyph(s)."
+                        " Remaining: ${(rem_len - wave_len).to_str()} glyph(s) in this chapter."
                     }
                     ev_msg = if all_now {
                         "Confirmed Chapter ${m.active_chapter.to_str()} (${wave_len.to_str()} glyphs)."
                     } else {
                         "Wave confirmed ${wave_len.to_str()} glyphs in Ch ${m.active_chapter.to_str()}."
                     }
-                    {
+                    scored = {
                         ..updated,
                         waves_passed: m.waves_passed + 1,
                         events: append_event(m.events, ev_msg),
-                        notice: "WAVE CONFIRMED! Locked ${wave_len.to_str()} glyph(s).${win_tail}",
                     }
+                    { ..scored, notice: "WAVE CONFIRMED! Locked ${wave_len.to_str()} glyph(s). Score ${score_of(scored).to_str()}.${win_tail}" }
                 } else {
                     {
                         ..m,
                         wrong_waves: m.wrong_waves + 1,
                         events: append_event(m.events, "Rejected ${wave_len.to_str()}-glyph wave in Ch ${m.active_chapter.to_str()}."),
-                        notice: "Wave rejected! Revise your ${wave_len.to_str()} drafted glyph(s) (no leak).",
+                        notice: "Wave rejected! Revise your ${wave_len.to_str()} drafted glyph(s) (no leak). -${next_wrong_wave_cost(m).to_str()} pts.${strike_tail(m.wrong_waves + 1)}",
                     }
                 }
             }
@@ -864,6 +1024,17 @@ restore_unconfirmed = |current, confirmed, previous| {
     })
 }
 
+meaning_holder_code : Model, ChapterSpec, U8, U64, U64 -> Str
+meaning_holder_code = |m, spec, meaning, target_idx, idx| {
+    match List.get(spec.glyphs, idx) {
+        Err(_) => ""
+        Ok(g) => {
+            if idx != target_idx and draft_at(m, m.active_chapter, idx) == meaning { g.code }
+            else { meaning_holder_code(m, spec, meaning, target_idx, idx + 1) }
+        }
+    }
+}
+
 cmd_hint : Model -> Model
 cmd_hint = |m| {
     if m.hints_used >= 3 {
@@ -879,13 +1050,15 @@ cmd_hint = |m| {
                     Err(_) => g_idx.to_str()
                 }
                 word = List.get(spec.meanings, right_m.to_u64()) ?? right_m.to_str()
+                holder = meaning_holder_code(m, spec, right_m, g_idx, 0)
+                holder_tail = if holder == "" { "" } else { " Clear [${holder}] first - it currently holds that word." }
                 # Reveal only: the player still drafts it themselves, so a
                 # hint is information, not an auto-solve button.
                 {
                     ..m,
                     hints_used: m.hints_used + 1,
                     events: append_event(m.events, "Hint used on Ch ${m.active_chapter.to_str()} [${g_code}] -> ${word}."),
-                    notice: "HINT (-40 pts, ${(3 - m.hints_used - 1).to_str()} left): [${g_code}] means '${word}'. Draft it with 'guess ${g_code} ${word}'.",
+                    notice: "HINT (-40 pts, ${(3 - m.hints_used - 1).to_str()} left): [${g_code}] means '${word}'. Draft it with 'guess ${g_code} ${word}'.${holder_tail}",
                 }
             }
         }
@@ -962,6 +1135,7 @@ view_header = |m| {
         "=== LEXICON LEDGER ===  seed ${m.seed.to_str()} (${edition_slug(m.edition)}) | ${solved_tag}",
         "Ch ${spec.num.to_str()}/3: ${spec.title} | Score ${score_of(m).to_str()} | Glyphs ${total_confirmed_glyphs(m).to_str()}/15",
         "Chapters: [1:${c1}] [2:${c2}] [3:${c3}] | Waves +${m.waves_passed.to_str()}/-${m.wrong_waves.to_str()} | Hints ${m.hints_used.to_str()}",
+        "Goal: decode all 15 glyphs (3 chapters) | Strikes left ${strikes_left(m).to_str()}/${max_wrong_waves.to_str()}",
     ]
 }
 
@@ -993,11 +1167,47 @@ view_main = |m| {
         "--------------------------------------------------------------------------",
     ]
     notice_lines = wrap_words("> ", m.notice, max_line_width)
-    hint_line = ["Cmd: guess <g> <word> | clear <g> | note <g> <txt> | wave | undo | hint"]
-    hint_line2 = ["View: clues | notes | chapter <1|2|3> | next | graph | records | help"]
+    status = wave_status(m)
+    status_text = if is_all_solved(m) {
+        "All chapters decoded - press [again] or [new] for another ledger."
+    } else if is_lost(m) {
+        "Ledger sealed - press [again] (same seed) or [new] (next seed)."
+    } else if chapter_solved(m, ch_num) {
+        "Chapter complete - press [next] for the next unsolved chapter."
+    } else if status.ready {
+        "Wave READY (${status.drafted.to_str()}/${status.needed.to_str()} drafted). Wrong wave: -${next_wrong_wave_cost(m).to_str()} pts + 1 strike."
+    } else {
+        "Wave not ready: ${status.drafted.to_str()}/${status.needed.to_str()} drafted - draft ${(status.needed - status.drafted).to_str()} more, then [wave]."
+    }
+    perfect_tag = if perfect_points(m) > 0 { "+250 earned" }
+        else if perfect_alive(m) { "+250 alive" }
+        else { "perfect lost" }
+    score_text = "Score ${score_of(m).to_str()} = glyphs ${glyph_points(m).to_str()} + chapters ${chapter_bonus_points(m).to_str()} + perfect ${perfect_points(m).to_str()} - penalties ${penalty_points(m).to_str()} (${perfect_tag})"
+    warning_lines = if is_all_solved(m) {
+        ["*** ALL CHAPTERS DECODED - type 'again' or 'new' for another ledger ***"]
+    } else if is_lost(m) {
+        ["*** LEDGER SEALED - out of strikes. Type 'again' or 'new'. ***"]
+    } else if strikes_left(m) <= 2 {
+        ["*** WARNING: ${strikes_left(m).to_str()} strike(s) left - wrong waves seal the ledger at 0 ***"]
+    } else {
+        []
+    }
+    button_row = if is_all_solved(m) or is_lost(m) {
+        ["Buttons: [again] [new] [clues] [notes] [help]"]
+    } else {
+        ["Buttons: [clues] [wave] [hint] [undo] [notes] [next] [help]"]
+    }
+    text_line = ["Text box: guess <g> <word> | clear <g> | note <g> <txt> | chapter <1-3>"]
+    status_lines = List.concat(wrap_words("", status_text, max_line_width), wrap_words("", score_text, max_line_width))
     all_lines = List.concat(
         List.concat(view_header(m), List.concat(["--- GLYPH BOARD (${spec.dialect}) ---"], glyph_rows)),
-        List.concat(vocab_line, List.concat(clue_preview, List.concat(footer, List.concat(notice_lines, List.concat(hint_line, hint_line2))))),
+        List.concat(
+            vocab_line,
+            List.concat(
+                clue_preview,
+                List.concat(footer, List.concat(status_lines, List.concat(warning_lines, List.concat(notice_lines, List.concat(button_row, text_line))))),
+            ),
+        ),
     )
     Str.join_with(all_lines, "\n")
 }
@@ -1066,13 +1276,18 @@ view_help = |m| {
             "  hint               Reveal one glyph (-40 pts, alias: h)",
             "  clues              View all tablets & witness statements",
             "  notes              View hypothesis journal notes (alias: journal)",
-            "  chapter <1|2|3>    Switch chapter (alias: ch, next)",
+            "  chapter <1|2|3>    Switch chapter (alias: ch); next = next chapter",
             "  seed <n>           Restart with deterministic seed n",
+            "  again | new        Restart same seed | fresh ledger, next seed",
             "  graph | records    Toggle graph triples or JSON export",
             "  look | reset       Return to board or reset current seed",
-            "--- CONFIRMATION WAVES ---",
+            "  Buttons row on the board lists tappable commands; the text",
+            "  box still accepts every command and word alias (g, h, u, ...).",
+            "--- CONFIRMATION WAVES & STRIKES ---",
             "  Ch 1 (4 glyphs): requires all 4 drafted (via id-lexicon-ledger).",
             "  Ch 2 (5) & Ch 3 (6): draft 3+ unconfirmed (or all remaining) & 'wave'.",
+            "  Goal: decode all 15 glyphs. 6 wrong waves seal the ledger (lose);",
+            "  the board warns at 2 strikes left and prices the next wrong wave.",
         ],
     )
     Str.join_with(lines, "\n")
@@ -1194,6 +1409,7 @@ records = |m| {
         "\"total_glyphs\":${total_glyphs.to_str()}",
         "\"waves_passed\":${m.waves_passed.to_str()}",
         "\"wrong_waves\":${m.wrong_waves.to_str()}",
+        "\"strikes_left\":${strikes_left(m).to_str()}",
         "\"hints_used\":${m.hints_used.to_str()}",
         "\"undo_count\":${m.undo_count.to_str()}",
         "\"score\":${pts.to_str()}",
@@ -1229,8 +1445,10 @@ restore = |raw| {
                         if List.len(cmds) != count or List.any(cmds, |c| c == "") {
                             init(0)
                         } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
+                            match replay_cmds(init(seed), cmds, 0) {
+                                Ok(replayed) => replayed
+                                Err(_) => init(0)
+                            }
                         }
                     }
                 }
@@ -1238,6 +1456,28 @@ restore = |raw| {
             }
         }
         _ => init(0)
+    }
+}
+
+# Replay a tape step by step. New tapes are canonical, but tapes written
+# before canonicalization may carry word aliases (`g aln 2`, `submit`,
+# `ch 2`): accept a step when the command it records is exactly the
+# canonical form of the taped command in that state. Anything `update`
+# would not record (seed/reset/again/new/empty) or would reformat
+# (case, spacing) is rejected, as before.
+replay_cmds : Model, List(Str), U64 -> Try(Model, [Invalid])
+replay_cmds = |m, cmds, idx| {
+    match List.get(cmds, idx) {
+        Err(_) => Ok(m)
+        Ok(cmd) => {
+            next = update(m, 1, cmd)
+            recorded = List.last(next.command_log) ?? ""
+            if List.len(next.command_log) == List.len(m.command_log) + 1 and recorded == canonical_cmd(m, cmd) {
+                replay_cmds(next, cmds, idx + 1)
+            } else {
+                Err(Invalid)
+            }
+        }
     }
 }
 
@@ -1288,7 +1528,7 @@ solve_ch3_observatory : Model -> Model
 solve_ch3_observatory = |m| play(m, ["ch 3", "guess 0 forge", "guess 1 ember", "guess 2 anvil", "wave", "guess 3 bell", "guess 4 echo", "guess 5 iron", "wave"])
 
 # ---------------------------------------------------------------------------
-# Authored Expect Tests (34 tests)
+# Authored Expect Tests (41 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants for seed 0 (Garden edition).
@@ -1558,5 +1798,85 @@ expect {
 # 35. Quarter-test regression: wrong waves cost quadratically, next wraps.
 expect {
     s = play(init(0), ["next", "next", "next"])
-    s.active_chapter == 1
+    wrong = play(init(0), ["guess 0 seed", "guess 1 water", "guess 2 grow", "guess 3 sun", "wave", "wave"])
+    s.active_chapter == 1 and wrong.wrong_waves == 2 and
+        penalty_points(wrong) == 60 and next_wrong_wave_cost(wrong) == 75 and
+        strikes_left(wrong) == 4
+}
+
+# 36. Word aliases normalize to canonical history/tape keys; old alias
+# snapshots still restore to the same model as the canonical tape.
+expect {
+    s = play(init(0), ["g aln 2", "assign g1 seed", "draft cyr grow", "guess drn 1", "submit"])
+    old = restore("LL1:0:5:g aln 2;assign g1 seed;draft cyr grow;guess drn 1;submit")
+    noted = restore("LL1:0:2:note aln Painted mark;h")
+    s.ch1_ledger.solved and
+        snapshot(s) == "LL1:0:5:guess 0 water;guess 1 seed;guess 2 grow;guess 3 sun;wave" and
+        same_model(old, s) and
+        note_at(noted, 1, 0) == "Painted mark" and noted.hints_used == 1 and
+        snapshot(noted) == "LL1:0:2:note 0 Painted mark;hint"
+}
+
+# 37. Six wrong waves seal the ledger (lose); play locks, again/new restart.
+expect {
+    wrong_drafts = ["guess 0 seed", "guess 1 water", "guess 2 grow", "guess 3 sun"]
+    lost = play(play(init(0), wrong_drafts), ["wave", "wave", "wave", "wave", "wave", "wave"])
+    blocked = update(lost, 1, "guess 0 water")
+    again = update(lost, 1, "again")
+    fresh = update(lost, 1, "new")
+    outcome_of(lost) == "lost" and strikes_left(lost) == 0 and
+        Str.contains(lost.notice, "LEDGER SEALED") and
+        Str.contains(view(lost), "Buttons: [again] [new]") and
+        Str.contains(records(lost), "\"outcome\":\"lost\"") and
+        draft_at(blocked, 1, 0) == draft_at(lost, 1, 0) and
+        Str.contains(blocked.notice, "sealed") and
+        again.seed == 0 and again.wrong_waves == 0 and List.len(again.command_log) == 0 and
+        fresh.seed == 1 and edition_slug(fresh.edition) == "observatory"
+}
+
+# 38. Full playthrough to completion via next buttons; snapshot round-trips.
+expect {
+    s = play(init(0), [
+        "guess 0 water", "guess 1 seed", "guess 2 grow", "guess 3 sun", "wave", "next",
+        "guess 0 tide", "guess 1 beacon", "guess 2 anchor", "wave",
+        "guess 3 harbor", "guess 4 voyage", "wave", "next",
+        "guess 0 bell", "guess 1 iron", "guess 2 echo", "wave",
+        "guess 3 ember", "guess 4 anvil", "guess 5 forge", "wave",
+    ])
+    is_all_solved(s) and outcome_of(s) == "won" and score_of(s) == 1750 and
+        Str.contains(view(s), "ALL CHAPTERS DECODED") and
+        Str.contains(view(s), "Buttons: [again] [new]") and
+        same_model(restore(snapshot(s)), s)
+}
+
+# 39. Board declares goal, button row, wave readiness/cost, score breakdown.
+expect {
+    start = view(init(0))
+    ready = play(init(0), ["guess 0 water", "guess 1 seed", "guess 2 grow", "guess 3 sun"])
+    warned = play(init(0), ["guess 0 seed", "guess 1 water", "guess 2 grow", "guess 3 sun", "wave", "wave", "wave", "wave"])
+    Str.contains(start, "Goal: decode all 15 glyphs") and
+        Str.contains(start, "Buttons: [clues] [wave] [hint] [undo] [notes] [next] [help]") and
+        Str.contains(start, "Text box: guess <g> <word>") and
+        Str.contains(start, "Wave not ready: 0/4") and
+        Str.contains(view(ready), "Wave READY (4/4 drafted). Wrong wave: -15 pts") and
+        Str.contains(view(ready), "+250 alive") and
+        Str.contains(warned.notice, "WARNING: 2 strike(s) left") and
+        Str.contains(view(warned), "*** WARNING: 2 strike(s) left")
+}
+
+# 40. `next` from a finished chapter jumps to the next unsolved chapter.
+expect {
+    s = solve_ch3_garden(solve_ch1_garden(init(0)))
+    jumped = update(s, 1, "next")
+    done = solve_ch2_garden(s)
+    stayed = update(done, 1, "next")
+    s.active_chapter == 3 and jumped.active_chapter == 2 and
+        stayed.active_chapter == done.active_chapter and
+        Str.contains(stayed.notice, "again")
+}
+
+# 41. Hint warns when another glyph currently holds the revealed word.
+expect {
+    s = play(init(0), ["guess 1 water", "hint"])
+    Str.contains(s.notice, "Clear [brk] first")
 }

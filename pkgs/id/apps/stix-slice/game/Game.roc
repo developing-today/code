@@ -993,10 +993,10 @@ record_cmd = |m, raw_cmd| {
 
 parse_dir : Str -> Try({ dx : I64, dy : I64 }, [NotDir])
 parse_dir = |tok| match tok {
-    "u" | "up" | "w" | "n" | "north" => Ok({ dx: 0, dy: -1 })
-    "d" | "down" | "s" | "south" => Ok({ dx: 0, dy: 1 })
-    "l" | "left" | "a" | "west" => Ok({ dx: -1, dy: 0 })
-    "r" | "right" | "e" | "east" => Ok({ dx: 1, dy: 0 })
+    "u" | "up" | "w" | "n" | "north" | "^" => Ok({ dx: 0, dy: -1 })
+    "d" | "down" | "s" | "south" | "v" => Ok({ dx: 0, dy: 1 })
+    "l" | "left" | "a" | "west" | "<" => Ok({ dx: -1, dy: 0 })
+    "r" | "right" | "e" | "east" | ">" => Ok({ dx: 1, dy: 0 })
     _ => Err(NotDir)
 }
 
@@ -1025,6 +1025,12 @@ update = |m, _ts, raw_input| {
             match U64.from_str(arg1) {
                 Ok(n) => init(n)
                 Err(_) => record_cmd({ ..m, notice: "Usage: seed <number>" }, clean)
+            }
+        } else if head == "next" {
+            if m.phase == "in_progress" {
+                record_cmd({ ..m, notice: "Finish this run first: slice 75% per stage, or lose all lives. Next opens a fresh seed after won/lost." }, clean)
+            } else {
+                init(m.seed + 1)
             }
         } else if head == "reset" or head == "restart" or head == "new" {
             init(m.seed)
@@ -1208,9 +1214,11 @@ view_main = |m| {
     markers = Overlay.failure_markers(m.overlay, dur)
     grid_lines = render_grid_lines(m, markers, [])
     hint = "Cmd: u/d/l/r [n] | fast | slow | wait | replay | seed <n> | help"
+    buttons = "[^ u] [v d] [< l] [> r] [Fast fast] [Slow slow]\n[Wait wait] [Next next] [Reset reset]"
+    danger = if m.drawing { "DANGER: fuse line exposed - reach claimed territory before the Qix cuts it!" } else if m.phase == "in_progress" and m.lives == 1 { "DANGER: last life!" } else if m.phase != "in_progress" { "Run ${m.phase}: Next opens a fresh seed, Reset retries this one." } else { "Goal: claim 75% of each stage (85%+ bonus)." }
     lines = List.concat(
         [status_header(m)],
-        List.concat(grid_lines, ["> ${m.notice}", hint]),
+        List.concat(grid_lines, ["> ${m.notice}", danger, buttons, hint]),
     )
     Str.join_with(lines, "\n")
 }
@@ -1253,6 +1261,7 @@ view_help = |m| {
         "  replay [tick]    Toggle multi-attempt replay overlay (or scrub tick)",
         "  seed <n>         Restart with deterministic seed n",
         "  reset            Restart current seed at Stage 1",
+        "  next             After won/lost, fresh seed+1 run",
         "  legend | records | help",
         "Goal: capture >=75% per stage (85%+ = +500, 90%+ = +1000 bonus).",
     ], "\n")
@@ -1693,3 +1702,10 @@ expect {
     slow1.sparx == slow2.sparx and slow1.qix == slow2.qix and
         idle1.sparx == fast1.sparx
 }
+
+# Lane SW: next-after-end, arrow buttons, danger/button row in view.
+expect update({ ..init(0), phase: "won" }, 1, "next") == init(1)
+expect update({ ..init(3), phase: "lost" }, 1, "next") == init(4)
+expect update(init(0), 1, "next").phase == "in_progress"
+expect update(init(0), 1, "^").py == update(init(0), 1, "u").py
+expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), drawing: Bool.True }), "DANGER: fuse line exposed")

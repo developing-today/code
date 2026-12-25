@@ -79,3 +79,5 @@ Declared in `app.toml` (`id = "cube-drills"`, `version = "0.1.0"`, `primary_genr
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cube-drills-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` defines `wants = |_model| "{}"`)
 - **Tests:** 27 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+
+Lane SF: `undo` replays the drill without the last answer, `next` after a finished drill deals seed+1, live points (100/right + 25/best-streak) and S/A/B/C grade, pip-race feedback line that never reveals the answer, `[Undo] [Next] [Restart]` buttons beside the answer bar.

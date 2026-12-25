@@ -176,14 +176,38 @@ auto_play = |m| {
     }
 }
 
+# Word/button aliases canonicalise to the tape keys, so the default
+# button deck, text box and terminal drive the same moves as WASD/X.
+normalize : Str -> Str
+normalize = |key|
+    if key == "left" { "a" } else if key == "right" { "d" }
+    else if key == "up" { "w" } else if key == "down" { "s" }
+    else if key == "play" or key == "enter" or key == "space" { "x" }
+    else if key == "auto" { "b" } else if key == "cpu" { "c" }
+    else if key == "humans" { "u" } else if key == "level" { "v" }
+    else if key == "hint" { "h" } else if key == "next" { "n" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, key| step(m, pid, normalize(key))
+
+step : Model, U64, Str -> Model
+step = |m, pid, key|
     if pid == 0 { m }
     else if key == "reset" { init(m.seed) }
+    else if !playing(m) and key == "n" {
+        fresh = init(m.seed + 1)
+        { ..fresh, humans: m.humans, difficulty: m.difficulty }
+    }
     else if !playing(m) { m }
     else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
     else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
     else if cpu(m) { if key == "c" { auto_play(m) } else { m } }
+    else if key == "h" {
+        best = List.fold(List.map_with_index(m.choices, |_move, i| i), 0, |acc, i|
+            if reward(m.board, at(m.choices, i)) > reward(m.board, at(m.choices, acc)) { i } else { acc })
+        { ..m, cursor: best }
+    }
     else if key == "b" { auto_play(m) }
     else if key == "x" { commit(m, m.cursor) }
     else if key == "w" { { ..m, cursor: (m.cursor + List.len(m.choices) * 8 - 8) % List.len(m.choices) } }
@@ -218,12 +242,13 @@ view = |m| {
         "${acc}\n${cells}"
     })
     scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
-    help = if !playing(m) { "reset for another match" }
+    help = if !playing(m) { "N next / reset for another match" }
         else if cpu(m) { "C computer move" }
-        else { "A/D choose   X play   B auto" }
+        else { "A/D choose   X play   H hint   B auto" }
+    buttons = "[Left] [Right] [Up] [Down] [Play] [Hint] [Auto] [Next]"
     hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
     price = if playing(m) { "Cargo +${reward(m.board, move).to_str()}   W/S skip 8" } else { "No pairs left" }
-    "DOMINO DOCKS   ${status(m)}\n${setup}${grid}\n${scores}\nEqual cargo pays +4.\n${price}\n${hint}${help}"
+    "DOMINO DOCKS   ${status(m)}\n${setup}${grid}\n${scores}\nEqual cargo pays +4. Richest dock wins.\n${price}\n${hint}${help}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -366,3 +391,10 @@ expect {
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
     and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
 }
+
+# Lane SA: word/button aliases, hint jumps to the richest pair, next match.
+expect update(init(0), 1, "right") == update(init(0), 1, "d")
+    and reward(init(0).board, at(init(0).choices, update(init(0), 1, "hint").cursor)) >= reward(init(0).board, at(init(0).choices, 0))
+    and Str.contains(view(init(0)), "[Play] [Hint]")
+    and update({ ..init(0), outcome: "p1", humans: 3 }, 1, "next").seed == 1
+    and update({ ..init(0), outcome: "p1", humans: 3 }, 1, "next").humans == 3

@@ -42,6 +42,8 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    prev : Str,
+    hints : U64,
 }
 
 App := {}.{
@@ -147,6 +149,8 @@ new_game = |seed, suits| {
         journal: [],
         steps: 0,
         last_msg: "",
+        prev: "",
+        hints: 0,
     }
     logged = log(fresh, "new game, ${suits_word(suits)}")
     { ..logged, last_msg: "NEW game, ${suits_word(suits)}" }
@@ -165,6 +169,9 @@ update = |model, _pid, raw| {
         "move" => handle_move(model, cmd.args)
         "m" => handle_move(model, cmd.args)
         "deal" => handle_deal(model)
+        "hint" => handle_hint(model)
+        "undo" => handle_undo(model)
+        "next" => if won(model) { new_game(norm_seed(model.seed + 1), model.suits) } else { { ..model, last_msg: "ERROR: next_after_win" } }
         "new" => handle_new(model, cmd.args)
         "restart" => restarted(model)
         "help" => { ..model, last_msg: help_text }
@@ -175,7 +182,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | deal | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
+help_text = "COMMANDS: move <from> <to> [count] | deal | hint (-10) | undo | next after a win | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -295,7 +302,10 @@ follows = |card, below| suit(card) == suit(below) and rank(below) == rank(card) 
 
 ## Make a legal move of `n` cards, then take off a finished run.
 place : Model, U64, U64, U64 -> Model
-place = |model, from, to, n| {
+place = |m, from, to, n| place_inner({ ..m, prev: snapshot({ ..m, prev: "" }) }, from, to, n)
+
+place_inner : Model, U64, U64, U64 -> Model
+place_inner = |model, from, to, n| {
     src = list_at(model.piles, from)
     keep = List.len(src) - n
     moving = List.drop_first(src, keep)
@@ -363,12 +373,38 @@ handle_deal = |model| {
             stock: List.drop_first(model.stock, pile_count),
             moves: model.moves + 1,
             score: if model.score > 0 { model.score - 1 } else { 0 },
+            prev: snapshot({ ..model, prev: "" }),
         }
         logged = log(dealt, "${U64.to_str(dealt.moves)}. dealt ten cards, ${U64.to_str(deals_left(dealt))} deals left")
         swept = List.fold(RocList.indices(pile_count), logged, |m, i| collect(m, i))
         finished(swept, "DEALT ten cards, ${U64.to_str(deals_left(swept))} deals left")
     }
 }
+
+## Hint names a legal move (preferring one that lands on a card, then one
+## that uncovers a face-down card) for 10 points; it moves nothing.
+handle_hint : Model -> Model
+handle_hint = |model| {
+    pairs = List.join_map(RocList.indices(pile_count), |from| List.map(RocList.indices(pile_count), |to| { from: from, to: to }))
+    legal = List.keep_if(pairs, |p| move_refusal(model, p.from, p.to, 0) == "")
+    useful = List.keep_if(legal, |p| !(List.is_empty(list_at(model.piles, p.to))) or at(model.down, p.from) > 0)
+    pick = List.first(if List.is_empty(useful) { legal } else { useful })
+    match pick {
+        Ok(p) => { ..model, hints: model.hints + 1, score: if model.score >= 10 { model.score - 10 } else { 0 }, last_msg: "HINT move ${U64.to_str(p.from + 1)} ${U64.to_str(p.to + 1)} (-10 pts)" }
+        Err(_) => { ..model, last_msg: if List.is_empty(model.stock) { "HINT no moves and no stock: restart or new" } else { "HINT no moves: deal" } }
+    }
+}
+
+## Undo takes back the last move or deal (one level; the restored table
+## has no further undo).
+handle_undo : Model -> Model
+handle_undo = |model|
+    if model.prev == "" {
+        { ..model, last_msg: "ERROR: nothing_to_undo" }
+    } else {
+        restored = restore(model.prev)
+        { ..restored, prev: "", hints: model.hints, steps: model.steps, last_msg: "UNDO" }
+    }
 
 won : Model -> Bool
 won = |model| List.len(model.done) >= 8
@@ -431,6 +467,9 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("Spider Solitaire", root, [
         Ui.action("deal", "deal", "Deal from the stock"),
+        Ui.action("hint", "hint", "Hint (-10)"),
+        Ui.action("undo", "undo", "Undo last move"),
+        Ui.action("next", "next", "Next game after a win"),
         Ui.action("new", "new", "New game"),
         Ui.action("restart", "restart", "Restart game"),
         Ui.action("help", "help", "Help"),
@@ -456,6 +495,8 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "won", value: RocJson.Bool(won(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
+    { key: "hints", value: num(model.hints) },
+    { key: "can_undo", value: RocJson.Bool(model.prev != "") },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
         key: "app_result",
@@ -486,6 +527,8 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "prev", value: RocJson.String(model.prev) },
+    { key: "hints", value: num(model.hints) },
 ]), "{}")
 
 ## A restore refuses any table whose cards, counting the finished runs, are
@@ -527,6 +570,8 @@ restore = |raw| match RocJson.decode(raw) {
                     journal: Panel.journal_read(obj, max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spider-solitaire")),
+                    prev: RocJson.get_string_or(obj, "prev", ""),
+                    hints: RocJson.get_u64_or(obj, "hints", 0),
                 }
             }
         }
@@ -799,4 +844,16 @@ expect {
     and restore(snapshot({ ..played, down: RocList.replace_at(played.down, 0, 99) })) == init(0)
     and (List.is_empty(played.stock) or restore(snapshot(bent)) == init(0))
     and restore("junk") == init(0)
+}
+
+## Arcade pass: hint names a legal move at a score cost, undo restores the
+## table, next only after a win, snapshot round-trips prev/hints.
+expect {
+    m = update(init(0), 1, "hint")
+    Str.starts_with(m.last_msg, "HINT ") and m.hints == 1 and m.score == 490 and restore(snapshot(m)) == m
+}
+expect {
+    moved = update(init(0), 1, "deal")
+    undone = update(moved, 1, "undo")
+    moved.moves == 1 and undone.moves == 0 and undone.score == 500 and List.len(undone.stock) == 50 and update(init(0), 1, "next").last_msg == "ERROR: next_after_win" and restore(snapshot(moved)) == moved
 }

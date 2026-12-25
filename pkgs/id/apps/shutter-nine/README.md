@@ -10,19 +10,19 @@ Shut numbered wooden tiles to match each dice roll. Every closed tile adds its f
 
 ## Play & Commands
 
-- `a` / `d`: Move cursor left/right (wraps around).
-- `x`: Toggle pick/unpick on the highlighted open tile (`+` marks picks, `#` marks shut tiles).
+- `a` / `d` (also `left`/`right`, `ArrowLeft`/`ArrowRight`, `west`/`east`, `up`/`down`): Move cursor left/right (wraps around). All arrow/word/button aliases are canonicalised to one token before dispatch, so snapshot/tape replay stays valid whichever alias was used.
+- `x` (also `pick` / `toggle` / `select` / `space`): Toggle pick/unpick on the highlighted open tile (`+` marks picks, `#` marks shut tiles).
 - `1`..`9` (and `10`..`12` in `12-tile`): Direct toggle by tile number.
-- `z`: Shut the picked tiles if they sum exactly to the target.
-- `u` / `undo`: Undo the last selection change in the current turn.
+- `z` (also `shut` / `close` / `confirm` / `enter`): Shut the picked tiles if they sum exactly to the target.
+- `u` / `undo` / `[Undo]` (also `back` / `takeback`): Undo selection changes first; with no selection steps left, take back the last shut turn (replayed deterministically from the seed). Undo is a no-op once a round has finished and been recorded.
 - `c` / `clear` / `0`: Clear current selections (undoable).
-- `h` / `hint`: Toggle the optimal-move probability panel (valid combinations, exact next-roll survival odds out of `36`, die mode after moving, and remaining sum).
+- `h` / `hint` / `[Hint]` (also `tip` / `advice`): Toggle the optimal-move probability panel (valid combinations, exact next-roll survival odds out of `36`, die mode after moving, and remaining sum). Available even after the round ends.
 - `b` / `best`: Load the highest-ranked valid combination into the current selection (press `z` to confirm).
 - `l` / `legend`: Toggle the symbol and rules legend.
 - `help`: Toggle the command reference panel.
-- `n` / `next`: Advance to Round 2 in `double-round`, or start the next seeded match while keeping session `best`, `won/played`, `streak`, and `total`.
-- `reset`: Restart the current variant at the same seed.
-- `records`: Print JSON telemetry including `app_result` (`result_kind: "completion"`).
+- `n` / `next` / `[Next]` (also `continue` / `advance`): Advance to Round 2 in `double-round`; after a **win**, start the next seed (`+137 mod 6000`) on a harder board (`9-tile` -> `12-tile` -> `double-round` -> `double-round`); after a blocked round, retry the same variant at the next seed. Session `best`, `won/played`, `streak`, and `total` are kept.
+- `reset` / `[Reset]` (also `restart` / `replay`): Restart the current variant at the same seed, keeping session records and UI toggles.
+- `records`: Print JSON telemetry including live `live_score`/`score_pct`/`phase`/`target`/`picked_value` plus `app_result` (`result_kind: "completion"`). The view footer shows a `[Hint] [Undo] [Next] [Reset] [Best] [Clear] [Legend] [Help]` button row and a live-score line (`Live: n/max pts (pct%) | Best ... | To shut ... | Turn ...`).
 
 ## Seed-zero route (`9-tile`)
 
@@ -41,14 +41,14 @@ Only tile `1` remains: `blocked` with `44/45` points in six turns. Shutting ever
 
 ## Portability & Saves
 
-This pure solo game (`id = "shutter-nine"`, `version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/shutter-nine"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 32 inline `expect` tests in `game/Game.roc`) needs no clock or network and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/shutter-nine-web.wasm"`. Seeds wrap modulo `6000`. The canonical `S2|v=2|...` snapshot encodes mode, seed, round, session bests/stats, cursor, picks, UI toggles, turn history (replayed strictly against rolled dice targets), Round 1 history for `double-round`, and the current turn's undo stack. Legacy `S1` snapshots are still decoded strictly for compatibility. Any malformed or non-canonical save falls back to `init(0)`.
+This pure solo game (`id = "shutter-nine"`, `version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/shutter-nine"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 40 inline `expect` tests in `game/Game.roc`) needs no clock or network and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/shutter-nine-web.wasm"`. Seeds wrap modulo `6000`. The canonical `S2|v=2|...` snapshot encodes mode, seed, round, session bests/stats, cursor, picks, UI toggles, turn history (replayed strictly against rolled dice targets), Round 1 history for `double-round`, and the current turn's undo stack. Legacy `S1` snapshots are still decoded strictly for compatibility. Any malformed or non-canonical save falls back to `init(0)`.
 
 ## Build and test
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-# Run the 32 inline `expect` tests in game/Game.roc
+# Run the 40 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh

@@ -13,7 +13,12 @@ a different contract each time. The highest total wins. Tied leaders draw.
 | Crown    | 40 for four matching dice or 50 for five          |
 
 Before rolling, **U** cycles 1–4 humans and **V** sets CPU difficulty.
-Roll with **[Roll]**/**X**/`roll`. Navigate with **[<][>]**/**A/D**/`left`/`right` and toggle holds with **[Hold]**/**Z**/`hold` to preserve dice across rolls. Preview unspent contracts with **W/S**/`up`/`down` (the best available contract is shown alongside). **[Bank]**/**F**/`bank` banks the preview, even when it scores zero. A new roll resets
+Roll with **X**. Navigate with **A/D** and toggle holds with **Z** to
+preserve dice across rolls. Preview unspent contracts with **W/S**.
+**F** banks the preview, even when it scores zero. Banking 30 or more
+pays a +5 vault bonus. The bottom button row ([<] [>] [Hold Z]
+[Roll X] [Bank F] [Contract S] [Auto B]) drives nav, hold, roll and
+bank by tap/click, no keyboard needed. A new roll resets
 the preview to the first available contract and preserves holds.
 
 Easy computers bank their first roll. Normal computers keep matching
@@ -38,7 +43,7 @@ Declared in `app.toml` (`id = "vault-dice"`, `version = "0.1.0"`, `[program] kin
 Run in the pinned ID build environment from `pkgs/id/apps/vault-dice/` (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 29 expect checks in game/Game.roc
+roc test game/main.roc        # 25 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

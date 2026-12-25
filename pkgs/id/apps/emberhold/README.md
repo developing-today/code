@@ -48,3 +48,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Arrows (`^<v>`), plain words (`north`, `forge`, `build`, `wait`, `shift`) and the on-screen button row all work and canonicalise to the tape keys, so saves stay identical. The view shows live score and names tonight's danger (quake/avalanche/flood deadline, starvation, coal). `undo` rewinds one shift; after a verdict `next` sails to the next valley.
